@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
+import weakref
 
 
 SUBPROCESS_TERMINATE_GRACE_SECONDS = 10.0
@@ -447,6 +448,8 @@ def start_owned_subprocess(command, *, gpu_lease_fd=None, task_lease_fd=None,
         if (type(worker_pid) is int and worker_pid > 0
                 and isinstance(worker_identity, str) and worker_identity):
             process._alexandria_worker_group = (worker_pid, worker_identity)
+            if isinstance(control, socket.socket):
+                process._alexandria_control = control = _OwnerControl(control, process)
         return process
     except BaseException:
         control.close()
@@ -464,6 +467,32 @@ def start_owned_subprocess(command, *, gpu_lease_fd=None, task_lease_fd=None,
         raise
     finally:
         child_control.close()
+
+
+class _OwnerControl(socket.socket):
+    """A Linux owner's channel. Closing it stops the work, even if the owner was killed.
+
+    A live owner kills its tree when the channel closes. Callers rely on that:
+    they stop a worker only while poll() is None, which a killed owner never is,
+    and then close the channel (#4005).
+    """
+
+    def __init__(self, control, process):
+        family, kind, proto = control.family, control.type, control.proto
+        fd = control.detach()
+        try:
+            super().__init__(family=family, type=kind, proto=proto, fileno=fd)
+        except BaseException:
+            os.close(fd)
+            raise
+        # Weak, so that a dropped process still closes its channel at once.
+        self._process = weakref.ref(process)
+
+    def close(self):
+        super().close()
+        process = self._process()
+        if process is not None:
+            _wait_for_orphaned_worker_group_exit(process, timeout=SUBPROCESS_TERMINATE_GRACE_SECONDS)
 
 
 def _parse_proc_stat_fields(raw):
@@ -570,8 +599,13 @@ def _get_tracked_worker_group(process):
 
 
 def _get_live_pgrp_members(pgrp):
-    """Return `{pid: birth_time}` for live processes currently in `pgrp`."""
+    """Return `{pid: birth_time}` for live processes in group or session `pgrp`.
+
+    The worker leads its own session. A descendant that moved to another group
+    with setpgid() keeps that session, and a live member pins both numbers.
+    """
     found = {}
+    wanted = str(pgrp).encode("ascii")
     try:
         entries = list(Path("/proc").iterdir())
     except OSError:
@@ -582,11 +616,11 @@ def _get_live_pgrp_members(pgrp):
             continue
         pid = int(name)
         try:
-            state, _ppid, proc_pgrp, identity = _get_process_stat(pid)
+            fields = _read_proc_stat_fields(pid)
         except (OSError, ValueError):
             continue
-        if proc_pgrp == pgrp and state not in _DEAD_PROC_STATES:
-            found[pid] = identity
+        if wanted in fields[2:4] and fields[0] not in _DEAD_PROC_STATES:
+            found[pid] = fields[19].decode("ascii")
     return found
 
 
@@ -597,19 +631,18 @@ def _refresh_orphaned_worker_members(process):
         return False, None, {}
     worker_pid, worker_identity = group
     existing = getattr(process, "_alexandria_orphaned_members", None)
-    members = dict(existing) if isinstance(existing, dict) else {}
-    members.pop(worker_pid, None)
-    members[worker_pid] = worker_identity
+    pending = list(existing.items()) if isinstance(existing, dict) else []
+    pending.append((worker_pid, worker_identity))
     verified = {}
-    pending = list(members.items())
     seen = set()
     leader_pgrp = None
     pgrp_scanned = False
     while pending:
         pid, identity = pending.pop()
-        if pid in seen:
+        key = (pid, identity)
+        if key in seen:
             continue
-        seen.add(pid)
+        seen.add(key)
         try:
             state, _ppid, proc_pgrp, current_identity = _get_process_stat(pid)
         except (FileNotFoundError, ProcessLookupError):
@@ -617,7 +650,8 @@ def _refresh_orphaned_worker_members(process):
         if current_identity != identity or state in _DEAD_PROC_STATES:
             continue
         verified[pid] = identity
-        if pid == worker_pid:
+        is_original_leader = pid == worker_pid and identity == worker_identity
+        if is_original_leader:
             leader_pgrp = proc_pgrp
         if not pgrp_scanned and proc_pgrp == worker_pid:
             pgrp_members = _get_live_pgrp_members(worker_pid)
@@ -630,15 +664,17 @@ def _refresh_orphaned_worker_members(process):
             if w_identity != identity or w_state in _DEAD_PROC_STATES:
                 verified.pop(pid, None)
                 continue
+            if is_original_leader:
+                leader_pgrp = w_pgrp
             if w_pgrp == worker_pid:
                 pgrp_scanned = True
                 for gpid, gidentity in pgrp_members.items():
-                    if gpid not in seen:
+                    if (gpid, gidentity) not in seen:
                         pending.append((gpid, gidentity))
         for child_pid, child_identity in _get_descendants_of(pid, identity).items():
-            if child_pid not in seen:
+            if (child_pid, child_identity) not in seen:
                 pending.append((child_pid, child_identity))
-    leader_live = worker_pid in verified
+    leader_live = verified.get(worker_pid) == worker_identity
     if not leader_live:
         leader_pgrp = None
     process._alexandria_orphaned_members = verified

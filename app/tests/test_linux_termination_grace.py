@@ -554,6 +554,97 @@ class LinuxTerminationGraceTest(unittest.TestCase):
         self.assertFalse(ownership.is_subprocess_tree_running(proc))
         self.assertFalse(pid_is_live(release_worker))
 
+    def start_with_killed_owner(self, body, tmp, names=("worker",)):
+        """Start a worker that writes one PID file per name, then SIGKILL its owner alone."""
+        code = ("import os, pathlib, signal, sys, time\n"
+                "def note(name):\n"
+                "    path = pathlib.Path(sys.argv[1], name)\n"
+                "    path.with_suffix('.tmp').write_text(str(os.getpid()), encoding='utf-8')\n"
+                "    path.with_suffix('.tmp').rename(path)\n") + body
+        process = ownership.start_owned_subprocess(
+            [sys.executable, "-c", code, tmp], start_new_session=True, stdout=subprocess.DEVNULL)
+        self.addCleanup(cleanup_owned_process, process)
+        self.assertTrue(wait_until(lambda: all(Path(tmp, name).exists() for name in names)))
+        pids = [int(Path(tmp, name).read_text(encoding="utf-8")) for name in names]
+        for pid in pids:
+            self.addCleanup(cleanup_pid, pid)
+        os.kill(process.pid, signal.SIGKILL)
+        self.assertEqual(-signal.SIGKILL, process.wait(timeout=5))
+        return process, pids
+
+    def test_closing_the_channel_stops_a_worker_whose_owner_was_killed(self):
+        """#4005: exports and benchmarks stop work only while poll() is None, then close."""
+        with tempfile.TemporaryDirectory() as tmp:
+            process, (worker,) = self.start_with_killed_owner(
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); note('worker'); time.sleep(60)", tmp)
+            self.assertIsInstance(process._alexandria_control, ownership._OwnerControl)
+            self.assertIsNotNone(process.poll())
+            self.assertTrue(pid_is_live(worker))
+            process._alexandria_control.close()
+            self.assertFalse(pid_is_live(worker))
+            process._alexandria_control.close()
+
+    def test_member_that_left_the_group_but_not_the_session_is_stopped(self):
+        """#4005: setpgid() and a dead parent hide a helper from the group and the tree."""
+        body = ("def helper():\n"
+                "    os.setpgid(0, 0); note('helper'); time.sleep(60)\n"
+                "middle = os.fork()\n"
+                "if middle == 0:\n"
+                "    if os.fork() == 0: helper()\n"
+                "    os._exit(0)\n"
+                "os.waitpid(middle, 0); note('worker'); time.sleep(60)")
+        with tempfile.TemporaryDirectory() as tmp:
+            process, pids = self.start_with_killed_owner(body, tmp, ("worker", "helper"))
+            ownership.stop_owned_subprocess(process, timeout=1)
+            self.assertEqual([False, False], [pid_is_live(pid) for pid in pids])
+
+    def test_interrupt_wakes_a_paused_worker_whose_owner_was_killed(self):
+        body = ("signal.signal(signal.SIGINT, lambda *_: (note('interrupted'), os._exit(0)))\n"
+                "note('worker'); time.sleep(60)")
+        with tempfile.TemporaryDirectory() as tmp:
+            process, (worker,) = self.start_with_killed_owner(body, tmp)
+            ownership.send_subprocess_signal(process, signal.SIGSTOP)
+            self.assertTrue(wait_until(
+                lambda: Path(f"/proc/{worker}/stat").read_bytes().rsplit(b")", 1)[1].split()[0] == b"T"
+            ))
+            ownership.stop_owned_subprocess(process, interrupt=True, timeout=3)
+            self.assertTrue(Path(tmp, "interrupted").exists())
+
+    def test_forced_stop_waits_for_the_orphans_even_without_a_caller_grace(self):
+        for timeout, force, expected in ((0, True, 10.0), (2, False, 2)):
+            with self.subTest(timeout=timeout, force=force), \
+                 patch.object(ownership, "is_subprocess_tree_running", return_value=False), \
+                 patch.object(ownership, "send_subprocess_signal"), \
+                 patch.object(ownership, "_is_orphaned_worker_group_running", return_value=True), \
+                 patch.object(ownership, "_wait_for_orphaned_worker_group_exit") as waited:
+                process = Mock()
+                ownership.stop_owned_subprocess(process, timeout=timeout, force_after_grace=force)
+            waited.assert_called_once_with(process, timeout=expected)
+
+    def test_group_scan_continues_past_a_process_that_vanished(self):
+        me = os.getpid()
+        real = ownership._read_proc_stat_fields
+
+        def only_me(pid):
+            if pid != me:
+                raise ProcessLookupError(pid)
+            return real(pid)
+
+        with patch.object(ownership, "_read_proc_stat_fields", side_effect=only_me):
+            self.assertEqual({me: ownership.get_process_identity(me)},
+                             ownership._get_live_pgrp_members(os.getpgid(0)))
+
+    def test_group_members_get_a_signal_once(self):
+        process = Mock(_alexandria_worker_group=(555, "100"), poll=Mock(return_value=-9))
+        stats = {555: (b"S", 1, 555, "100"), 666: (b"S", 555, 555, "200"), 777: (b"S", 555, 777, "300")}
+        with patch.object(ownership, "_refresh_orphaned_worker_members",
+                          return_value=(True, 555, {555: "100", 666: "200", 777: "300"})), \
+             patch.object(ownership, "_get_process_stat", side_effect=stats.get), \
+             patch.object(ownership.os, "killpg"), \
+             patch.object(ownership, "_send_verified_pid_signal", return_value=True) as direct:
+            self.assertTrue(ownership._signal_orphaned_worker_group(process, signal.SIGTERM))
+        direct.assert_called_once_with(777, "300", signal.SIGTERM)
+
     def test_worker_sigkill_and_recycled_pid_never_signal_unrelated_processes(self):
         """#4005: worker killed with SIGKILL (owner exits -9) and stale birth time stay safe."""
         unrelated = subprocess.Popen(

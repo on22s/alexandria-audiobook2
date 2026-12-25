@@ -449,6 +449,157 @@ class OrphanWorkerGroupUnitTests(unittest.TestCase):
         self.assertEqual({}, verified5)
         scan5.assert_called_once_with(555)
 
+        # Witness turned zombie mid-scan (same identity and PGID) -> pruned and scan discarded.
+        proc6 = SimpleNamespace(
+            _alexandria_worker_group=(555, "100"),
+            _alexandria_orphaned_members={666: "200"},
+        )
+        with patch.object(ownership, "_get_process_stat", side_effect=[
+            FileNotFoundError(errno.ENOENT, "leader reaped"),
+            (b"S", 1, 555, "200"),
+            (b"Z", 1, 555, "200"),
+        ]), \
+             patch.object(ownership, "_get_descendants_of", return_value={}), \
+             patch.object(ownership, "_get_live_pgrp_members", return_value={777: "300"}) as scan6:
+            _l, _p, verified6 = ownership._refresh_orphaned_worker_members(proc6)
+        self.assertEqual({}, verified6)
+        scan6.assert_called_once_with(555)
+
+        # Leader left PGID mid-scan -> leader_pgrp updates to the post-scan PGID.
+        proc7 = SimpleNamespace(_alexandria_worker_group=(555, "100"))
+        with patch.object(ownership, "_get_process_stat", side_effect=[
+            (b"S", 1, 555, "100"),
+            (b"S", 1, 888, "100"),
+        ]), \
+             patch.object(ownership, "_get_descendants_of", return_value={}), \
+             patch.object(ownership, "_get_live_pgrp_members", return_value={777: "300"}):
+            leader_live7, leader_pgrp7, verified7 = ownership._refresh_orphaned_worker_members(proc7)
+        self.assertTrue(leader_live7)
+        self.assertEqual(888, leader_pgrp7)
+        self.assertEqual({555: "100"}, verified7)
+
+    def test_refresh_tracks_reused_pids_by_identity_across_pgrp_descendants_and_worker_pid(self):
+        # Stale (777, "150") must not hide a new live same-PGID member (777, "300").
+        proc = SimpleNamespace(
+            _alexandria_control=Mock(),
+            _alexandria_worker_group=(555, "100"),
+            _alexandria_orphaned_members={666: "200", 777: "150"},
+            poll=Mock(return_value=-9),
+        )
+        live = {
+            666: (b"S", 1, 555, "200"),
+            777: (b"S", 1, 555, "300"),
+        }
+
+        def fake_stat(pid):
+            if pid not in live:
+                raise FileNotFoundError(errno.ENOENT, "gone")
+            return live[pid]
+
+        signaled = []
+
+        def fake_signal(pid, identity, sig):
+            signaled.append((pid, identity, sig))
+            if pid in live and live[pid][3] == identity:
+                del live[pid]
+                return True
+            return False
+
+        sigkill = getattr(signal, "SIGKILL", 9)
+        with patch.object(ownership.sys, "platform", "linux"), \
+             patch.object(ownership, "_get_process_stat", side_effect=fake_stat), \
+             patch.object(ownership, "_get_live_pgrp_members",
+                          side_effect=lambda pg: {p: s[3] for p, s in live.items() if s[2] == pg}), \
+             patch.object(ownership, "_get_descendants_of", return_value={}), \
+             patch.object(ownership, "_send_verified_pid_signal", side_effect=fake_signal):
+            self.assertTrue(ownership._signal_orphaned_worker_group(proc, sigkill))
+            self.assertFalse(ownership._is_orphaned_worker_group_running(proc))
+        self.assertIn((777, "300", sigkill), signaled)
+        self.assertEqual({}, live)
+
+        # Stale (777, "150") must not hide a direct descendant (777, "300") of detached 666.
+        proc2 = SimpleNamespace(
+            _alexandria_worker_group=(555, "100"),
+            _alexandria_orphaned_members={666: "200", 777: "150"},
+        )
+        live2 = {666: (b"S", 1, 666, "200"), 777: (b"S", 666, 777, "300")}
+        with patch.object(ownership, "_get_process_stat",
+                          side_effect=lambda p: live2[p] if p in live2 else (_ for _ in ()).throw(FileNotFoundError())), \
+             patch.object(ownership, "_get_descendants_of",
+                          side_effect=lambda r, i: {777: "300"} if (r, i) == (666, "200") else {}):
+            _l, _p, verified2 = ownership._refresh_orphaned_worker_members(proc2)
+        self.assertEqual({666: "200", 777: "300"}, verified2)
+
+        # Descendant of detached 666 reusing dead worker_pid (555, "999") is tracked without
+        # falsely setting leader_live=True, and survives a second refresh after 666 exits.
+        proc3 = SimpleNamespace(
+            _alexandria_worker_group=(555, "100"),
+            _alexandria_orphaned_members={666: "200"},
+        )
+        live3 = {666: (b"S", 1, 666, "200"), 555: (b"S", 666, 555, "999")}
+        with patch.object(ownership, "_get_process_stat",
+                          side_effect=lambda p: live3[p] if p in live3 else (_ for _ in ()).throw(FileNotFoundError())), \
+             patch.object(ownership, "_get_descendants_of",
+                          side_effect=lambda r, i: {555: "999"} if (r, i) == (666, "200") else {}), \
+             patch.object(ownership, "_get_live_pgrp_members", return_value={555: "999"}):
+            leader_live3, leader_pgrp3, verified3 = ownership._refresh_orphaned_worker_members(proc3)
+            self.assertFalse(leader_live3)
+            self.assertIsNone(leader_pgrp3)
+            self.assertEqual({666: "200", 555: "999"}, verified3)
+            del live3[666]
+            leader_live4, leader_pgrp4, verified4 = ownership._refresh_orphaned_worker_members(proc3)
+            self.assertFalse(leader_live4)
+            self.assertIsNone(leader_pgrp4)
+            self.assertEqual({555: "999"}, verified4)
+
+    def test_dead_state_rechecks_and_force_after_grace_orphan_wait_floor(self):
+        # _send_verified_pid_signal rejects a target that turned zombie after pidfd_open.
+        sent = Mock()
+        pidfds = SimpleNamespace(pidfd_open=Mock(return_value=88), pidfd_send_signal=sent)
+        with patch.object(ownership, "ensure_pidfd_support", return_value=pidfds), \
+             patch.object(ownership, "_get_process_stat", return_value=(b"Z", 1, 555, "expected")), \
+             patch.object(ownership.os, "close") as closed:
+            self.assertFalse(ownership._send_verified_pid_signal(555, "expected", signal.SIGTERM))
+        sent.assert_not_called()
+        closed.assert_called_once_with(88)
+
+        # _signal_orphaned_worker_group skips os.killpg if TOCTOU recheck sees changed PGID or zombie.
+        for stat_value in ((b"S", 1, 999, "100"), (b"Z", 1, 555, "100")):
+            with self.subTest(stat_value=stat_value):
+                proc = SimpleNamespace(
+                    _alexandria_control=Mock(),
+                    _alexandria_worker_group=(555, "100"),
+                    poll=Mock(return_value=-9),
+                )
+                with patch.object(ownership.sys, "platform", "linux"), \
+                     patch.object(ownership, "_refresh_orphaned_worker_members",
+                                  return_value=(True, 555, {555: "100"})), \
+                     patch.object(ownership, "_get_process_stat", return_value=stat_value), \
+                     patch.object(ownership.os, "killpg", create=True) as killpg, \
+                     patch.object(ownership, "_send_verified_pid_signal", return_value=False) as pidfd_sig:
+                    self.assertFalse(ownership._signal_orphaned_worker_group(proc, signal.SIGTERM))
+                killpg.assert_not_called()
+                pidfd_sig.assert_called_once_with(555, "100", signal.SIGTERM)
+
+        # stop_owned_subprocess applies SUBPROCESS_TERMINATE_GRACE_SECONDS floor when force_after_grace=True.
+        for force, expected_timeout in ((True, ownership.SUBPROCESS_TERMINATE_GRACE_SECONDS), (False, 0.1)):
+            with self.subTest(force_after_grace=force):
+                proc = SimpleNamespace(
+                    _alexandria_control=Mock(),
+                    _alexandria_worker_group=(555, "100"),
+                    poll=Mock(return_value=-9),
+                    wait=Mock(return_value=-9),
+                )
+                sigkill = getattr(signal, "SIGKILL", 9)
+                with patch.object(ownership.sys, "platform", "linux"), \
+                     patch.object(ownership.signal, "SIGKILL", sigkill, create=True), \
+                     patch.object(ownership, "is_subprocess_tree_running", return_value=False), \
+                     patch.object(ownership, "send_subprocess_signal"), \
+                     patch.object(ownership, "_is_orphaned_worker_group_running", return_value=True), \
+                     patch.object(ownership, "_wait_for_orphaned_worker_group_exit") as wait_orphan:
+                    ownership.stop_owned_subprocess(proc, timeout=0.1, force_after_grace=force)
+                wait_orphan.assert_called_once_with(proc, timeout=expected_timeout)
+
 
 if __name__ == "__main__":
     unittest.main()
