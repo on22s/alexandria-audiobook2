@@ -17895,6 +17895,10 @@
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_unrelated_prebuilder_error_is_not_cancelled_by_message_alone"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_wrong_published_hash_refuses_before_full_buffering"
   ]
+  , "test_qwen_readalong_workflow": [
+    "tests.test_qwen_readalong_workflow.QwenReadalongWorkflowTests.test_matcher_distinguishes_directory_glob_from_root_file"
+    , "tests.test_qwen_readalong_workflow.QwenReadalongWorkflowTests.test_qwen_readalong_workflow_parses_and_every_path_pattern_matches_tracked_files"
+  ]
   , "test_qwen_repairs": [
     "tests.test_qwen_repairs.CompletenessTests.test_arbitrary_device_string_not_ready"
     , "tests.test_qwen_repairs.CompletenessTests.test_complete_model_ready"
