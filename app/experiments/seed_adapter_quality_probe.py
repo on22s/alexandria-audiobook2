@@ -169,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 render(engine, text, "", "SPEAKER_A", {"SPEAKER_A": entry}, entry, raw)
             except GenerationFailed as exc:
-                raise SystemExit(f"render failed for line {line_index} {arm_name}: {exc}")
+                raise SystemExit(f"render failed for line {line_index} {arm_name}: {exc}") from exc
             label = string.ascii_uppercase[sample_index]
             blind_name = f"set_{line_index}_{label}.wav"
             blind_path = os.path.join(args.work, blind_name)

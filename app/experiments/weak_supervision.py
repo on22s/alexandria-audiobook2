@@ -240,9 +240,9 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump({"n_scored": len(rows), "lf_accuracy": dict(zip(
-            [f.__name__ for f in LFS], [float(a) for a in acc])),
+            [f.__name__ for f in LFS], [float(a) for a in acc], strict=True)),
             "confident_narration": len(high),
-            "rows": [{**r, "p_narration": float(p)} for r, p in zip(rows, probs)][:4000]},
+            "rows": [{**r, "p_narration": float(p)} for r, p in zip(rows, probs, strict=True)][:4000]},
             handle, indent=1)
     print("\nwrote", args.out)
 

@@ -168,7 +168,8 @@ def feature_gap(first, second):
 def load_selected_pairs(source, limit):
     """Recover the mechanism experiment's passages and their prose pairs."""
     from experiments.private_data_guard import is_counts_only_summary
-    doc = json.load(open(source, encoding="utf-8"))
+    with open(source, encoding="utf-8") as handle:
+        doc = json.load(handle)
     if is_counts_only_summary(doc):
         raise ValueError(
             f"source {source} holds counts only without raw rows; pass a local private copy"

@@ -1,0 +1,460 @@
+"""Tests for the single private-output guard, tracked source-text gate, and script rules.
+
+Covers #3230 and #3231 using synthetic inputs only:
+- ``app/experiments/private_data_guard.py`` (output routing + fail-loud readers)
+- ``tools/audit/check_tracked_source_text.py`` (tracked + staged pre-commit gate)
+- ``ExperimentRecord.write`` / ``enable_checkpoint`` tracked-path refusal
+- Guarded writer/reader regressions (fixtures, pronunciation, listening, ledgers)
+- Non-prose synthetic probe integrity and discriminability
+- Bounded Hypothesis property rules via ``tests.hypothesis_profile``
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import tests.hypothesis_profile  # noqa: F401
+from hypothesis import example, given
+from hypothesis import strategies as st
+
+REPO = Path(__file__).resolve().parents[2]
+APP = REPO / "app"
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+
+from experiments.manifest import ExperimentRecord
+from experiments.private_data_guard import (
+    PrivateInputUnavailableError,
+    PrivateOutputPathError,
+    ensure_private_output_path,
+    get_private_output_path,
+    is_counts_only_summary,
+    require_private_file,
+    require_private_json,
+)
+from experiments import proper_noun_pronunciation as pnp
+from tools.audit import check_tracked_source_text as gate
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"):
+        env.pop(key, None)
+    env.setdefault("GIT_AUTHOR_NAME", "test")
+    env.setdefault("GIT_AUTHOR_EMAIL", "test@example.invalid")
+    env.setdefault("GIT_COMMITTER_NAME", "test")
+    env.setdefault("GIT_COMMITTER_EMAIL", "test@example.invalid")
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+
+def _init_scratch_repo(root: Path) -> Path:
+    _git(root, "init", "-q")
+    (root / ".gitignore").write_text("ab_test_runtime/local_only/\n", encoding="utf-8")
+    (root / "ab_test_runtime" / "experiments").mkdir(parents=True, exist_ok=True)
+    tracked = root / "ab_test_runtime" / "experiments" / "tracked_summary.json"
+    tracked.write_text('{"counts": {"rows": 5}}\n', encoding="utf-8")
+    _git(root, "add", ".gitignore", "ab_test_runtime/experiments/tracked_summary.json")
+    _git(root, "commit", "-q", "-m", "initial")
+    return root
+
+
+class PrivateDataGuardTests(unittest.TestCase):
+    def test_get_private_output_path_stays_under_local_only_and_rejects_escape(self):
+        path = get_private_output_path("experiments/demo.json", repo=REPO)
+        self.assertEqual(REPO / "ab_test_runtime" / "local_only" / "experiments" / "demo.json", path)
+        with self.assertRaises(PrivateOutputPathError):
+            get_private_output_path("/tmp/escape.json", repo=REPO)
+        with self.assertRaises(PrivateOutputPathError):
+            get_private_output_path("../escape.json", repo=REPO)
+
+    def test_ensure_private_output_path_rules_in_git_repo(self):
+        with tempfile.TemporaryDirectory() as outer, tempfile.TemporaryDirectory() as external:
+            repo = _init_scratch_repo(Path(outer))
+            tracked = repo / "ab_test_runtime" / "experiments" / "tracked_summary.json"
+            untracked_visible = repo / "ab_test_runtime" / "experiments" / "new_private.json"
+            ignored = repo / "ab_test_runtime" / "local_only" / "experiments" / "raw.json"
+            ext_out = Path(external) / "raw.json"
+
+            # External path and gitignored local_only path are allowed.
+            self.assertEqual(ext_out, ensure_private_output_path(ext_out))
+            self.assertEqual(ignored, ensure_private_output_path(ignored, repo=repo))
+
+            # Tracked file is always refused.
+            with self.assertRaises(PrivateOutputPathError):
+                ensure_private_output_path(tracked, repo=repo)
+            with self.assertRaises(PrivateOutputPathError):
+                ensure_private_output_path(tracked, repo=repo, allow_public_source=True)
+
+            # Non-ignored untracked in-repo file is refused for private outputs,
+            # but allowed when explicitly marked public/synthetic.
+            with self.assertRaises(PrivateOutputPathError):
+                ensure_private_output_path(untracked_visible, repo=repo)
+            self.assertEqual(
+                untracked_visible,
+                ensure_private_output_path(untracked_visible, repo=repo, allow_public_source=True),
+            )
+
+            # Symlink inside local_only pointing at a tracked file is refused.
+            link = repo / "ab_test_runtime" / "local_only" / "sneaky_link.json"
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(tracked)
+            with self.assertRaises(PrivateOutputPathError):
+                ensure_private_output_path(link, repo=repo)
+
+    def test_require_private_json_fails_loudly_on_missing_counts_only_and_synthetic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = root / "absent.json"
+            with self.assertRaises(PrivateInputUnavailableError):
+                require_private_file(missing, label="demo input")
+            with self.assertRaises(PrivateInputUnavailableError):
+                require_private_json(missing, label="demo json")
+
+            counts_only = root / "counts.json"
+            counts_only.write_text('{"counts": {"rows": 12}}\n', encoding="utf-8")
+            self.assertTrue(is_counts_only_summary(json.loads(counts_only.read_text())))
+            with self.assertRaisesRegex(PrivateInputUnavailableError, "counts only"):
+                require_private_json(counts_only, require_list_key="rows")
+
+            synthetic = root / "synth.json"
+            synthetic.write_text('{"synthetic": true, "entries": [{"id": "1"}]}\n', encoding="utf-8")
+            with self.assertRaisesRegex(PrivateInputUnavailableError, "synthetic"):
+                require_private_json(synthetic, require_list_key="entries", reject_synthetic=True)
+            loaded = require_private_json(synthetic, require_list_key="entries", reject_synthetic=False)
+            self.assertEqual(1, len(loaded["entries"]))
+
+            incomplete = root / "incomplete.json"
+            incomplete.write_text('{"rows": []}\n', encoding="utf-8")
+            with self.assertRaisesRegex(PrivateInputUnavailableError, "non-empty 'rows'"):
+                require_private_json(incomplete, require_list_key="rows")
+
+    def test_experiment_record_refuses_tracked_path_and_allows_local_only(self):
+        with tempfile.TemporaryDirectory() as outer:
+            repo = _init_scratch_repo(Path(outer))
+            gold = repo / "private_gold.json"
+            gold.write_text(
+                json.dumps({"entries": [{"id": "1", "line": "Synthetic line.", "expected_speaker": "ROWAN"}]}),
+                encoding="utf-8",
+            )
+            env = {"loaded": True, "context_length": 4096, "parallel": 1, "verified_model": "demo"}
+            record = ExperimentRecord(
+                "demo_exp", str(repo), "demo", "http://127.0.0.1:8090/v1",
+                str(gold), {"temperature": 0.0}, environment=env,
+            )
+            record.add("base", "1", "Synthetic line.", "ROWAN", "ROWAN", True)
+
+            tracked = repo / "ab_test_runtime" / "experiments" / "tracked_summary.json"
+            before = tracked.read_bytes()
+            with self.assertRaises(PrivateOutputPathError):
+                record.write(str(tracked))
+            self.assertEqual(before, tracked.read_bytes())
+
+            with self.assertRaises(PrivateOutputPathError):
+                record.enable_checkpoint(str(tracked))
+
+            local_out = repo / "ab_test_runtime" / "local_only" / "demo_run.json"
+            written = record.write(str(local_out))
+            self.assertEqual(str(local_out), written)
+            self.assertTrue(local_out.is_file())
+
+
+class TrackedSourceTextGateTests(unittest.TestCase):
+    def test_live_repository_passes_tracked_source_text_gate(self):
+        problems = gate.check_repository(REPO)
+        self.assertEqual([], problems, f"Gate reported violations: {problems[:5]}")
+
+    def test_pronunciation_lexicon_and_ledgers_follow_policy(self):
+        import pronunciation
+        self.assertEqual({}, pronunciation.load_lexicon())
+        pron_doc = json.loads((REPO / "pronunciation.json").read_text(encoding="utf-8"))
+        self.assertEqual({}, pron_doc.get("names"))
+
+        # #3231: original 100/899 snapshot cleaned + fresh 133/1077 ledger beside it.
+        old_ledger = json.loads(
+            (REPO / "ab_test_runtime/audit/alias_correction_rescore.json").read_text(encoding="utf-8")
+        )
+        new_ledger = json.loads(
+            (REPO / "ab_test_runtime/audit/alias_correction_rescore_current.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(100, old_ledger["artifacts_changed"])
+        self.assertEqual(899, old_ledger["row_evaluations_changed"])
+        self.assertEqual(133, new_ledger["artifacts_changed"])
+        self.assertEqual(1077, new_ledger["row_evaluations_changed"])
+        for doc in (old_ledger, new_ledger):
+            self.assertNotIn("correction", doc)
+            for item in doc["artifacts"]:
+                self.assertNotIn("changed_ids", item)
+                self.assertIn("artifact", item)
+                self.assertIn("changed_row_evaluations", item)
+                self.assertIsInstance(item.get("arms"), dict)
+        self.assertIn("local", new_ledger["scope"].lower())
+
+        # Routing counts replace untracked distill/routed dumps with neutral R01..R12 groups.
+        routing = json.loads(
+            (REPO / "ab_test_runtime/audit/routing_counts.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual([f"R{i:02d}" for i in range(1, 13)], sorted(routing.keys()))
+
+        # Pending licence manifest exists and every listed file is present.
+        pending = gate.load_pending_licence_files()
+        self.assertGreater(len(pending), 200)
+        missing = [rel for rel in pending if not (REPO / rel).is_file()]
+        self.assertEqual([], missing[:5])
+
+    def test_gate_catches_planted_violations(self):
+        planted_cases = [
+            ("ab_test_runtime/distill/train__sample.jsonl", b'{"line":"hi"}\n', "forbidden"),
+            ("ab_test_runtime/views/tts_adapter_demo.html", b"<html>hi</html>", "HTML"),
+            ("ab_test_runtime/unseen_holdout/v1/holdout.json",
+             json.dumps({"clips": [{"text": "Private book sentence."}]}).encode(), "raw field"),
+            ("ab_test_runtime/experiments/raw_rows.json",
+             json.dumps({"rows": [{"id": "1", "line": "Private sentence.", "expected": "ROWAN"}]}).encode(),
+             "raw source/label"),
+            ("ab_test_runtime/experiments/instruct_demo.json",
+             json.dumps({"comparisons": [{"speaker": "MARA", "text": "Private passage."}]}).encode(),
+             "raw source/label"),
+            ("ab_test_runtime/experiments/lexicon_demo.json",
+             json.dumps({"roots": ["/run/media/alice/books"], "counts": {"n": 1}}).encode(),
+             "local machine"),
+            ("pronunciation.json",
+             json.dumps({"names": {"Rowan": ""}}).encode(), "empty placeholder"),
+            ("ab_test_runtime/audit/alias_correction_rescore.json",
+             json.dumps({"correction": {"from": "A", "to": "B"}, "artifacts": []}).encode(),
+             "correction"),
+            ("ab_test_runtime/audit/alias_correction_rescore_current.json",
+             json.dumps({"artifacts": [{"artifact": "x.json", "changed_ids": ["1"]}]}).encode(),
+             "changed_ids"),
+            ("app/fixtures/attribution_gold_demo.json",
+             json.dumps({"entries": [{"id": "1", "line": "Private.", "expected_speaker": "ROWAN"}]}).encode(),
+             "synthetic"),
+            ("app/experiments/nonprose_category_probes.json",
+             json.dumps({"synthetic": True, "probes": [{"text": "ISBN 00", "source_sha256": "0" * 64}], "controls": []}).encode(),
+             "controls"),
+            ("app/experiments/pitch_profile_passages.json",
+             json.dumps({"synthetic": True, "passages": [{"text": "Line.", "source_sha256": "0" * 64}]}).encode(),
+             "sha256 mismatch"),
+        ]
+        for rel, payload, expected_fragment in planted_cases:
+            with self.subTest(rel=rel):
+                problems = gate.inspect_path_bytes(rel, payload)
+                self.assertTrue(problems, f"Expected violation for {rel}")
+                self.assertTrue(
+                    any(expected_fragment.lower() in msg.lower() for msg in problems),
+                    f"Expected {expected_fragment!r} in {problems!r}",
+                )
+
+    def test_staged_gate_blocks_private_rows_and_allows_counts_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_scratch_repo(Path(tmp))
+            ok_file = repo / "ab_test_runtime" / "experiments" / "clean_counts.json"
+            ok_file.write_text('{"counts": {"rows": 10, "correct": 8}}\n', encoding="utf-8")
+            _git(repo, "add", "ab_test_runtime/experiments/clean_counts.json")
+            self.assertEqual([], gate.check_staged(repo))
+            self.assertEqual(0, gate.main(["--staged", "--repo", str(repo)]))
+
+            bad_file = repo / "ab_test_runtime" / "experiments" / "leaked.json"
+            bad_file.write_text(
+                json.dumps({"rows": [{"id": "1", "line": "Private quote.", "expected": "MARA"}]}),
+                encoding="utf-8",
+            )
+            _git(repo, "add", "ab_test_runtime/experiments/leaked.json")
+            staged_problems = gate.check_staged(repo)
+            self.assertEqual(1, len(staged_problems))
+            self.assertIn("leaked.json", staged_problems[0])
+            self.assertEqual(1, gate.main(["--staged", "--repo", str(repo)]))
+
+
+class ScriptGuardsAndRegressionTests(unittest.TestCase):
+    def test_proper_noun_pronunciation_literal_pattern_and_tracked_refusal(self):
+        # Parenthesized character names must be matched literally, never as regex groups.
+        pattern = pnp.compile_literal_name_pattern("Tessa (Young)")
+        self.assertIsNotNone(pattern.search("Later Tessa (Young) arrived."))
+        self.assertIsNone(pattern.search("Later Tessa Young arrived."))
+        self.assertIsNone(pattern.search("Later xTessa (Young) arrived."))
+
+        chunks = [
+            {"text": "Tessa (Young) opened the wooden lantern door carefully and stepped out into the quiet courtyard."},
+            {"text": "Tessa Young walked past the harbour gate in silence without looking back at the sea."},
+            {"text": "She heard Tessa (Young) calling from the north bridge while the bells rang across town."},
+        ]
+        selected = pnp.select_consistency_lines(
+            chunks, "Tessa (Young)", limit=5, classify_fn=lambda _t: "prose",
+        )
+        self.assertEqual([chunks[0], chunks[2]], selected)
+
+        # No hardcoded private defaults: omitting --substitutes-file / --consistency-name exits 2.
+        with self.assertRaises(SystemExit) as cm:
+            pnp.main([])
+        self.assertEqual(2, cm.exception.code)
+
+        # Tracked output path is refused before loading models or inputs.
+        tracked = str(REPO / "ab_test_runtime" / "experiments" / "proper_noun_pronunciation.json")
+        with self.assertRaises(PrivateOutputPathError):
+            pnp.main([
+                "--substitutes-file", "/nonexistent/subs.json",
+                "--consistency-name", "Tessa (Young)",
+                "--out", tracked,
+            ])
+
+    def test_finalise_fixture_refuses_tracked_path_and_preserves_aliases(self):
+        from experiments import finalise_fixture
+        tracked = str(REPO / "app" / "fixtures" / "attribution_gold_seriesb03.json")
+        with self.assertRaises(PrivateOutputPathError):
+            finalise_fixture.finalise("demo", "/nonexistent/bundle.json", tracked)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / "bundle.json"
+            bundle.write_text(json.dumps({
+                "book": "demo",
+                "entries": [
+                    {"id": "0001", "line": "Synthetic spoken line.", "expected_speaker": "MARA", "note": "direct"},
+                ],
+                "aliases": [["MARA", "MARA VANCE"]],
+            }), encoding="utf-8")
+            out = root / "gold_demo.json"
+            finalise_fixture.finalise("demo", bundle, out)
+            written = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(1, len(written["entries"]))
+            self.assertEqual("MARA", written["entries"][0]["expected_speaker"])
+            self.assertIn(["MARA", "MARA VANCE"], written["aliases"])
+
+            # Re-finalising merges new alias groups with prior alias groups.
+            bundle2 = root / "bundle2.json"
+            bundle2.write_text(json.dumps({
+                "book": "demo",
+                "entries": [
+                    {"id": "0001", "line": "Synthetic spoken line.", "expected_speaker": "MARA", "note": "direct"},
+                ],
+                "aliases": [["MARA", "M. VANCE"]],
+            }), encoding="utf-8")
+            finalise_fixture.finalise("demo", bundle2, out)
+            merged = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual([["M. VANCE", "MARA", "MARA VANCE"]], merged["aliases"])
+
+            # Corrupt existing fixture is refused loudly rather than silently clobbered.
+            out.write_text("{not valid json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                finalise_fixture.finalise("demo", bundle, out)
+
+    def test_readers_fail_loudly_on_counts_only_repo_summaries(self):
+        from experiments import (
+            confidence,
+            lexicon_from_measurements,
+            nonprose_replication,
+            pair_e_row,
+            shipping_readiness,
+        )
+        counts_exp = REPO / "ab_test_runtime" / "experiments" / "lora_serving_eval__local-rocm-lora.json"
+        self.assertTrue(counts_exp.is_file())
+        with self.assertRaises(ValueError):
+            shipping_readiness.get_paired_serving_run(str(counts_exp))
+
+        respell_counts = REPO / "ab_test_runtime" / "experiments" / "respelling_measure_rescored.json"
+        with self.assertRaises(PrivateInputUnavailableError):
+            pair_e_row.load(str(respell_counts))
+        with self.assertRaises(PrivateInputUnavailableError):
+            lexicon_from_measurements.load(str(respell_counts))
+
+        nonprose_counts = REPO / "ab_test_runtime" / "experiments" / "prose_vs_nonprose_v3.json"
+        with self.assertRaises(ValueError):
+            nonprose_replication.load_selected_pairs(str(nonprose_counts), 2)
+
+        conf_counts = REPO / "ab_test_runtime" / "experiments" / "closed_set__seriesb03__qwen__qwen3-14b__local-llamacpp.json"
+        with self.assertRaises(PrivateInputUnavailableError):
+            confidence.load(str(conf_counts))
+
+
+class NonProseSyntheticProbeQualityTests(unittest.TestCase):
+    def test_nonprose_probes_have_valid_digests_and_discriminate_from_prose(self):
+        from experiments.prose_vs_nonprose import nonprose_score
+
+        path = REPO / "app" / "experiments" / "nonprose_category_probes.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(doc.get("synthetic"))
+        probes = doc["probes"]
+        controls = doc["controls"]
+        self.assertEqual(24, len(probes))
+        self.assertEqual(24, len(controls))
+        self.assertEqual(6, len({p["category"] for p in probes}))
+
+        # Verify every digest matches its text.
+        for item in probes + controls:
+            text = " ".join(item["text"].split())
+            expected = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            self.assertEqual(expected, item["source_sha256"])
+
+        # Synthetic non-prose probes must score materially higher than their prose controls
+        # so an all-prose replacement mutant cannot pass silently.
+        probe_mean = sum(nonprose_score(p["text"]) for p in probes) / len(probes)
+        control_mean = sum(nonprose_score(c["text"]) for c in controls) / len(controls)
+        self.assertGreater(probe_mean, control_mean + 0.20)
+        self.assertEqual([], gate.inspect_json_document("app/experiments/nonprose_category_probes.json", doc))
+
+
+class TrackedSourceTextPropertyTests(unittest.TestCase):
+    @given(
+        container=st.sampled_from(sorted(gate.ROW_CONTAINER_KEYS)),
+        field=st.sampled_from(["line", "text", "raw_response", "reasoning", "expected_speaker", "transcript"]),
+        value=st.text(alphabet=st.characters(min_codepoint=33, max_codepoint=126), min_size=1, max_size=40),
+    )
+    @example(container="comparisons", field="text", value="Sample line.")
+    def test_property_gate_always_rejects_raw_text_in_any_row_container(
+        self, container: str, field: str, value: str,
+    ):
+        doc = {container: [{field: value}]}
+        problems = gate.inspect_json_document("ab_test_runtime/experiments/generated_probe.json", doc)
+        self.assertTrue(problems, f"Gate missed {container}[].{field}")
+
+    @given(
+        counts=st.dictionaries(
+            keys=st.text(alphabet="abcdefghijklmnopqrstuvwxyz_", min_size=1, max_size=16),
+            values=st.integers(min_value=0, max_value=100000),
+            min_size=1,
+            max_size=10,
+        )
+    )
+    def test_property_gate_always_accepts_numeric_counts_only_summaries(self, counts: dict[str, int]):
+        doc = {"counts": counts}
+        self.assertTrue(is_counts_only_summary(doc))
+        self.assertEqual(
+            [],
+            gate.inspect_json_document("ab_test_runtime/experiments/generated_counts.json", doc),
+        )
+
+    @given(
+        base=st.text(alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", min_size=2, max_size=12),
+        tag=st.text(alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", min_size=2, max_size=8),
+        wrapper=st.sampled_from([("(", ")"), ("[", "]"), (".", "."), ("+", "*"), ("?", "!")]),
+    )
+    @example(base="Tessa", tag="Young", wrapper=("(", ")"))
+    def test_property_literal_name_pattern_handles_regex_metacharacters(
+        self, base: str, tag: str, wrapper: tuple[str, str],
+    ):
+        name = f"{base} {wrapper[0]}{tag}{wrapper[1]}"
+        pattern = pnp.compile_literal_name_pattern(name)
+        self.assertIsNotNone(pattern.search(f"Look at {name} now."))
+        # Prefix-glued word character before leading alpha base must not match.
+        self.assertIsNone(pattern.search(f"Look at z{name} now."))
+        # Variant with metacharacters stripped must not match.
+        stripped = f"{base} {tag}"
+        self.assertIsNone(pattern.search(f"Look at {stripped} now."))
+
+
+if __name__ == "__main__":
+    unittest.main()

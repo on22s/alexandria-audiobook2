@@ -270,7 +270,6 @@ app/experiments/pdnc_review_effect.py	BLE001	383cb1f3fd4e527a	main - Boundary re
 app/experiments/pdnc_trainset.py	BLE001	c65e5eadc4c76bc9	convert - Keep fixture parsing policy. Review lost labels and spans.
 app/experiments/pdnc_trainset.py	S112	cbc2b4885462b237	convert - Keep fixture parsing policy. Review lost labels and spans.
 app/experiments/pitch_profile_matrix.py	BLE001	dc11ad56394dcd3b	measure_pitch - Boundary reports failure or records an unavailable result.
-app/experiments/proper_noun_pronunciation.py	BLE001	e995036cdf3c6936 4cf7aaa14d1ac211 7ed81e25c913b4d4	main - Boundary reports failure or records an unavailable result.
 app/experiments/prose_vs_nonprose.py	BLE001	c65e5eadc4c76bc9	load_chunks - Keep existing input selection. Review unreported omissions.
 app/experiments/prose_vs_nonprose.py	BLE001	69b004c275d9c4cc	main - Boundary reports failure or records an unavailable result.
 app/experiments/prose_vs_nonprose.py	S112	cbc2b4885462b237	load_chunks - Keep existing input selection. Review unreported omissions.
@@ -314,7 +313,6 @@ app/experiments/run_lengths.py	BLE001	c65e5eadc4c76bc9	main - Keep existing inpu
 app/experiments/run_lengths.py	S112	cbc2b4885462b237	main - Keep existing input selection. Review unreported omissions.
 app/experiments/run_listening_critic_validation.py	B007	4a48e3fc1c4beca5	Retain the existing loop unpacking.
 app/experiments/run_listening_critic_validation.py	BLE001	32cc586284fa5b4d 3348277fdd0fe6d9	main - Boundary reports failure or records an unavailable result.
-app/experiments/satella_quality_probe.py	B904	b629069a91b72551	Preserve exception chains and existing error reporting.
 app/experiments/scale_vs_register.py	BLE001	17352c489775b19e	score - Existing scoring counts failed requests as misses. Review separately.
 app/experiments/scene_cast.py	BLE001	bdcca62889aa2254	module - Boundary reports failure or records an unavailable result.
 app/experiments/scene_context_listening.py	B905	e8fc0eeb7b9a27c7 ba960bd8a89b9b0b	Preserve zip truncation until input lengths are checked.
@@ -332,7 +330,6 @@ app/experiments/text_audio_alignment_pilot.py	BLE001	c2720ab9ed83a76c	main - Bou
 app/experiments/thinking_width_factorial.py	B007	64ab424b84ccaa22	Retain the existing loop unpacking.
 app/experiments/thinking_width_factorial.py	BLE001	3f1eee664259aede	module - Boundary reports failure or records an unavailable result.
 app/experiments/three_pass_vs_single.py	BLE001	5360c45b8a0bd42f	main - Boundary reports failure or records an unavailable result.
-app/experiments/time_skip_traits.py	B905	f53d011e9f64fdac 33657be363b2c109 1172944671da2194 1172944671da2194	Preserve zip truncation until input lengths are checked.
 app/experiments/training_composition.py	B007	e79df7a5e05bbb03	Retain the existing loop unpacking.
 app/experiments/training_determinism.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
 app/experiments/trivial_baselines.py	B023	28f62bebe79a1390 dfd4fff9d3e4c042 36e2443e6d6d36b1	Keep loop closure binding pending a lifetime review.
@@ -358,7 +355,7 @@ app/experiments/voice_drift.py	BLE001	30bd5948b6ddfb4e	ecapa - Boundary reports 
 app/experiments/voice_drift.py	BLE001	6abf2c2bb04f8e10	run_drift - Boundary reports failure or records an unavailable result.
 app/experiments/voting.py	B007	64ab424b84ccaa22	Retain the existing loop unpacking.
 app/experiments/voting.py	BLE001	66bde51e35c0941c	module - Boundary reports failure or records an unavailable result.
-app/experiments/weak_supervision.py	B905	1d55e5d560767e8b 2896305dcd1a503b 10a13510154d5840 30dde0766fa320a3	Preserve zip truncation until input lengths are checked.
+app/experiments/weak_supervision.py	B905	1d55e5d560767e8b 2896305dcd1a503b	Preserve zip truncation until input lengths are checked.
 app/export_quality.py	B905	4b7669c827b854e1	Preserve zip truncation until input lengths are checked.
 app/export_quality.py	BLE001	72d67051dde1f6f3	notify_completed_export - Boundary reports failure or records an unavailable result.
 app/export_quality_session.py	BLE001	81da21464897dc47	__init__ - Boundary reports failure or records an unavailable result.

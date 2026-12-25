@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
                 wav = os.path.join(args.out_dir, f"{i:02d}_{arm}.wav")
                 render(engine, text, "", args.speaker, vc, voice, wav)
                 got[arm] = validate(text, transcribe(wav))
-        except (GenerationFailed, Exception) as exc:  # noqa: BLE001
+        except (GenerationFailed, OSError, RuntimeError, ValueError) as exc:
             skipped.append({"line": i, "error": str(exc)[:120]})
             continue
         row = {"line": i, "names": names, "text": original, "substituted_text": swapped}
@@ -175,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             render(engine, c["text"], "", args.speaker, vc, voice, wav)
             consistency["files"].append(os.path.relpath(wav, REPO))
-        except Exception as exc:  # noqa: BLE001
+        except (GenerationFailed, OSError, RuntimeError, ValueError) as exc:
             consistency.setdefault("errors", []).append(str(exc)[:100])
 
     out = {
@@ -192,8 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from experiments.provenance import provenance
         out["provenance"] = provenance(__file__, args)
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        out["provenance"] = {"error": str(exc)[:120]}
     out_target.parent.mkdir(parents=True, exist_ok=True)
     atomic_json_write(out, str(out_target))
     print(f"wrote {out_target}")

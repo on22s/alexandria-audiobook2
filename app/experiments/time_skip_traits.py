@@ -79,7 +79,7 @@ def get_flips(ages):
     collapsed = [age for i, age in enumerate(runs) if i == 0 or age != runs[i - 1]]
     return sum(
         1
-        for a, b, c in zip(collapsed, collapsed[1:], collapsed[2:])
+        for a, b, c in zip(collapsed, collapsed[1:], collapsed[2:], strict=False)
         if a == c and get_age_distance(a, b) >= 2
     )
 
@@ -89,7 +89,7 @@ def score_run(entries, *, protagonist=DEFAULT_PROTAGONIST):
     by_chapter = collections.defaultdict(list)
     lines_by_speaker = collections.defaultdict(list)
     adult_after_prologue = 0
-    for entry, chapter in zip(entries, chapters):
+    for entry, chapter in zip(entries, chapters, strict=True):
         if "speaker_age_group" not in entry:
             continue
         lines_by_speaker[entry["speaker"]].append(entry)
@@ -116,12 +116,12 @@ def score_run(entries, *, protagonist=DEFAULT_PROTAGONIST):
     states = [s["age_group"] for s in summary["states"]]
     grew = any(
         AGE_GROUP_NAMES.index(b) > AGE_GROUP_NAMES.index(a)
-        for a, b in zip(states, states[1:])
+        for a, b in zip(states, states[1:], strict=False)
         if "unknown" not in (a, b)
     )
     fell = any(
         AGE_GROUP_NAMES.index(a) - AGE_GROUP_NAMES.index(b) >= 2
-        for a, b in zip(states, states[1:])
+        for a, b in zip(states, states[1:], strict=False)
         if "unknown" not in (a, b)
     )
     flips = {
