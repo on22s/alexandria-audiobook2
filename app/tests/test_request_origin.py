@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tests import hypothesis_profile
 from hypothesis import example, given, strategies as st
 
-from request_origin import get_request_refusal, is_allowed_host
+from request_origin import get_request_refusal, is_allowed_host, is_allowed_source
 
 CORS = ["http://127.0.0.1:4200", "http://localhost:4200"]
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -38,12 +38,14 @@ class HostTests(unittest.TestCase):
 
     def test_a_configured_hostname_is_allowed(self):
         self.assertFalse(is_allowed_host("box.lan:4200"))
-        self.assertTrue(is_allowed_host("box.lan:4200", [" Box.LAN "]))
+        self.assertTrue(is_allowed_host("box.lan:4200", [None, 123, " Box.LAN "]))
         self.assertFalse(is_allowed_host("evil.com@box.lan:4200", ["box.lan"]))
+        self.assertFalse(is_allowed_host("box.lan:", ["box.lan"]))
 
     def test_bracketed_ipv6_hosts_with_and_without_port_are_allowed(self):
         for host in ("[::1]", "[::1]:8000", "[2001:DB8::1]:8000", "[2606:4700:4700::1111]",
-                     "[2606:4700:4700::1111]:8443", "[fe80::1%25eth0]:8000", "alexandria_app:4200"):
+                     "[2606:4700:4700::1111]:8443", "[fe80::1%25eth0]:8000",
+                     "a.b.localhost", "alexandria_app:4200"):
             self.assertTrue(is_allowed_host(host), host)
 
     def test_malformed_and_spoofed_host_headers_are_refused(self):
@@ -57,6 +59,9 @@ class HostTests(unittest.TestCase):
             "127.0.0.1\r\n:8000", "localhost\n", "localhost\u00a0", "localhost\u2028",
             "localhost\x00", "localhost\x1f", "localhost\x7f",
             "localhost:0", "127.0.0.1:0", "[::1]:0", "localhost:00",
+            "localhost:", "127.0.0.1:", "[::1]:",
+            ".localhost", "..localhost", ".a.localhost", "a..localhost",
+            123, b"localhost", ["localhost"],
         )
         for host in bad_hosts:
             self.assertFalse(is_allowed_host(host, ["box.lan"]), host)
@@ -103,7 +108,7 @@ class OriginTests(unittest.TestCase):
     def test_configured_origins_are_allowed(self):
         self.assertEqual("origin", refusal(origin="https://audio.example.com"))
         self.assertIsNone(refusal(origin="https://audio.example.com",
-                                  origins=CORS + ["https://audio.example.com"]))
+                                  origins=CORS + [None, 123, " https://audio.example.com "]))
         self.assertIsNone(refusal(referer="https://[2606:4700:4700::2222]:8443/app",
                                   origins=CORS + ["https://[2606:4700:4700::2222]:8443"]))
 
@@ -141,6 +146,69 @@ class OriginTests(unittest.TestCase):
         self.assertEqual("origin", refusal(host="box", origin="http://box:0"))
         self.assertEqual("origin", refusal(host="[::1]", origin="http://[::1]:0"))
         self.assertEqual("origin", refusal(host="[::1]", referer="http://[::1]:0/"))
+
+    def test_malformed_origin_and_referer_authorities_are_refused(self):
+        bad_origins = (
+            "http://evil.com@127.0.0.1:8000",
+            "http://evil.com\\@127.0.0.1:8000",
+            "http://@127.0.0.1:8000",
+            "http://evil.com@[::1]:8000",
+            "http://127.0.0.1:8000\\evil",
+            "http://127.0.0.1:8000/",
+            "http://127.0.0.1:8000/evil",
+            "http://127.0.0.1:8000?",
+            "http://127.0.0.1:8000?evil",
+            "http://127.0.0.1:8000#",
+            "http://127.0.0.1:8000#evil",
+            "http:127.0.0.1:8000",
+            "http:/127.0.0.1:8000",
+            " http://127.0.0.1:8000",
+            "http://127.0.0.1:8000 ",
+            "http://127.0.0.1\t:8000",
+            "http://127.0.0.1\r\n:8000",
+            "http://loca\nlhost:8000",
+            "http://localhost\u00a0",
+            "http://localhost\x00",
+            "http://localhost\x7f",
+            "http://127.0.0.1:",
+            "http://[::1]:",
+            "http://.localhost:8000",
+            "http://..localhost:8000",
+            "http://.a.localhost:8000",
+            "http://a..localhost:8000",
+        )
+        for orig in bad_origins:
+            self.assertEqual("origin", refusal(host="box:8000", origin=orig), orig)
+        for orig in (
+            "http://evil.com@allowed.example",
+            "http://allowed.example/",
+            "http://allowed.example/path",
+            "http://allowed.example?q=1",
+            "http://allowed.example#f",
+        ):
+            self.assertEqual(
+                "origin",
+                refusal(host="box", origin=orig, origins=["http://allowed.example"]),
+                orig,
+            )
+        for bad_ref in (
+            "http://evil.com@[::1]:8000/",
+            "http://evil.com\\@127.0.0.1:8000/",
+            "http://127.0.0.1:8000\\evil",
+            "http://127.0.0.1\t:8000/",
+            "http://127.0.0.1\r\n:8000/",
+            " http://[::1]:8000/",
+            "http://[::1]:8000/a\x00b",
+            "http://[::1]:/",
+            "http://.localhost:8000/",
+            "http://..localhost:8000/",
+            123,
+            b"http://[::1]:8000/",
+        ):
+            self.assertEqual("origin", refusal(host="box:8000", referer=bad_ref), bad_ref)
+        self.assertFalse(is_allowed_source(123, "127.0.0.1:8000"))
+        self.assertIsNone(refusal(host="127.0.0.1:8000", referer="http://127.0.0.1:8000/user@home?a=1#frag"))
+        self.assertIsNone(refusal(host="[::1]:8000", referer="HTTP://[::1]:8000/@user/page?a=1#frag"))
 
 
 class AppGateTests(unittest.TestCase):
@@ -190,10 +258,36 @@ class AppGateTests(unittest.TestCase):
                 headers={"Host": "[::1]:4200", "Referer": "http://[::1]:4200/static/index.html"})
             self.assertEqual((200, True), (response.status_code, state["cancel"]), response.text)
 
-        for bad_host in ("evil.com@127.0.0.1:4200", "localhost:0", "[::1]:0"):
+        for bad_host in ("evil.com@127.0.0.1:4200", "localhost:0", "[::1]:0", "localhost:", ".localhost", "..localhost"):
             response = self.client.get("/api/config", headers={"Host": bad_host})
             self.assertEqual(400, response.status_code, (bad_host, response.text))
             self.assertIn("ALEXANDRIA_ALLOWED_HOSTS", response.text)
+
+        for bad_origin in (
+            "http://evil.com@127.0.0.1:4200",
+            "http://evil.com\\@127.0.0.1:4200",
+            "http://127.0.0.1:4200/evil",
+            "http://127.0.0.1:4200?evil",
+            "http://127.0.0.1:4200#evil",
+            "http://127.0.0.1\t:4200",
+            "http://127.0.0.1:",
+            "http://[::1]:",
+            "http://.localhost:4200",
+        ):
+            response = self.client.post(
+                "/api/benchmark/cancel",
+                headers={"Host": "127.0.0.1:4200", "Origin": bad_origin})
+            self.assertEqual(403, response.status_code, (bad_origin, response.text))
+
+        for bad_referer in (
+            "http://evil.com@[::1]:4200/",
+            "http://evil.com\\@127.0.0.1:4200/",
+            "http://[::1]:/",
+        ):
+            response = self.client.post(
+                "/api/benchmark/cancel",
+                headers={"Host": "[::1]:4200", "Referer": bad_referer})
+            self.assertEqual(403, response.status_code, (bad_referer, response.text))
 
 
 _BARE_HOSTS = st.sampled_from([
@@ -235,8 +329,9 @@ _MALFORMED_HOSTS = st.one_of(
         lambda t: _inject_char(t[0], t[1], t[2])),
     st.tuples(
         st.sampled_from(["127.0.0.1", "localhost", "[::1]", "mybox", "box.lan", "4200.localhost"]),
-        st.sampled_from(["0", "00", "0000"]),
+        st.sampled_from(["", "0", "00", "0000"]),
     ).map(lambda t: f"{t[0]}:{t[1]}"),
+    st.sampled_from([".localhost", "..localhost", ".a.localhost", "a..localhost"]),
 )
 _VALID_HOSTS = st.tuples(
     st.one_of(
@@ -266,7 +361,7 @@ _ARBITRARY_URL_STRINGS = st.one_of(
 class RequestOriginPropertyTests(unittest.TestCase):
     def test_properties_use_shared_hypothesis_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertGreaterEqual(len(configured), 4)
+        self.assertGreaterEqual(len(configured), 5)
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
@@ -319,6 +414,10 @@ class RequestOriginPropertyTests(unittest.TestCase):
     @example(bad_host="127.0.0.1:8000#evil.com")
     @example(bad_host="localhost:0")
     @example(bad_host="[::1]:0")
+    @example(bad_host="localhost:")
+    @example(bad_host="[::1]:")
+    @example(bad_host=".localhost")
+    @example(bad_host="..localhost")
     @example(bad_host=" local host")
     @example(bad_host="127.0.0.1\r\n:8000")
     @example(bad_host="localhost\x00")
@@ -329,6 +428,25 @@ class RequestOriginPropertyTests(unittest.TestCase):
         refused = get_request_refusal("POST", bad_host, "http://127.0.0.1:8000", None, CORS, ("box.lan",))
         self.assertIsNotNone(refused)
         self.assertEqual("host", refused[0])
+
+    @example(scheme="http", bad_authority="evil.com@127.0.0.1:8000")
+    @example(scheme="http", bad_authority="evil.com\\@127.0.0.1:8000")
+    @example(scheme="http", bad_authority="127.0.0.1:8000/evil")
+    @example(scheme="http", bad_authority="127.0.0.1:8000?evil")
+    @example(scheme="http", bad_authority="127.0.0.1:8000#evil")
+    @example(scheme="http", bad_authority="127.0.0.1\t:8000")
+    @example(scheme="http", bad_authority="127.0.0.1:")
+    @example(scheme="http", bad_authority="[::1]:")
+    @example(scheme="http", bad_authority=".localhost")
+    @given(
+        scheme=st.sampled_from(["http", "https"]),
+        bad_authority=_MALFORMED_HOSTS,
+    )
+    def test_malformed_origin_headers_are_always_rejected(self, scheme, bad_authority):
+        origin = f"{scheme}://{bad_authority}"
+        refused = get_request_refusal("POST", "box:8000", origin, None, CORS + ["http://box.lan:4200"])
+        self.assertIsNotNone(refused, origin)
+        self.assertEqual("origin", refused[0], origin)
 
     @example(host="[::1]")
     @example(host="[::1]:8000")
