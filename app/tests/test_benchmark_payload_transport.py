@@ -91,7 +91,7 @@ class BenchmarkPayloadTransportTests(unittest.TestCase):
             ssh.write_text('#!' + sys.executable + '\n'
                 'import json,os,pathlib,shlex,sys\n'
                 f'with pathlib.Path({str(record)!r}).open("a") as f:f.write(json.dumps(sys.argv[1:])+"\\n")\n'
-                'args=shlex.split(sys.argv[2]);os.execv(args[0],args)\n')
+                'args=shlex.split(sys.argv[-1]);os.execv(args[0],args)\n')
             ssh.chmod(0o700)
             settings = {'remote_python': sys.executable, 'remote_root': tmp}
             state = {'cancel': False}
@@ -106,6 +106,7 @@ class BenchmarkPayloadTransportTests(unittest.TestCase):
                 self.assertEqual([], state['processes'])
                 for line in record.read_text().splitlines():
                     argv = json.loads(line)
+                    self.assertEqual(['--', 'fixture-host'], argv[:2])
                     self.assertLess(max(len(arg.encode()) for arg in argv), 4096)
                     self.assertNotIn('synthetic', line)
             finally:

@@ -56,7 +56,9 @@ def build_script_generation_manifest(specs, uploads_dir, repetitions=1,
     fixtures = []
     for spec in specs:
         try:
-            path = get_benchmark_file_path(uploads_dir, os.path.abspath(spec.get("path") or ""))
+            path = get_benchmark_file_path(
+                uploads_dir, os.path.abspath(spec.get("path") or ""), allow_absolute=True
+            )
         except ValueError as exc:
             raise ValueError("benchmark source must be a file inside uploads") from exc
         with open(path, "rb") as source_file:
@@ -105,7 +107,9 @@ def build_script_review_manifest(specs, scripts_dir, repetitions=1,
     fixtures = []
     for spec in specs:
         try:
-            path = get_benchmark_file_path(scripts_dir, os.path.abspath(spec.get("path") or ""))
+            path = get_benchmark_file_path(
+                scripts_dir, os.path.abspath(spec.get("path") or ""), allow_absolute=True
+            )
         except ValueError as exc:
             raise ValueError("review source must be a file inside scripts") from exc
         with open(path, "rb") as source_file:

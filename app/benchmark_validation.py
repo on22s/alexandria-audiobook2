@@ -1,34 +1,111 @@
 """Shared read-only validation for benchmark execution inputs."""
 
 import os
+from pathlib import PureWindowsPath
+import posixpath
+import re
 from utils import is_path_inside
 from lora_evidence import get_file_sha256
 from speaker_identity import get_normalized_speaker_label
 
 
-def get_benchmark_file_path(root, name):
+_SSH_ALIAS_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,254}\Z")
+
+
+def _has_control_or_nul(value: str) -> bool:
+    """Return True if value contains NUL or any ASCII control character."""
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def validate_benchmark_ssh_alias(ssh_alias) -> str:
+    """Require a literal SSH host alias safe against ssh/scp option or URI injection."""
+    if not isinstance(ssh_alias, str) or not _SSH_ALIAS_RE.fullmatch(ssh_alias):
+        raise ValueError("Invalid SSH host alias")
+    return ssh_alias
+
+
+def validate_benchmark_relative_path(name, *, allow_dot=False, allow_backslash=True,
+                                     description="benchmark path") -> str:
+    """Require a clean relative path with no drive, UNC, root, traversal, or control chars."""
+    if not isinstance(name, str) or not name or _has_control_or_nul(name):
+        raise ValueError(f"{description} must be a safe relative path")
+    if os.path.isabs(name) or name.startswith(("/", "\\")):
+        raise ValueError(f"{description} must be a safe relative path")
+    win_path = PureWindowsPath(name)
+    if win_path.drive or win_path.root:
+        raise ValueError(f"{description} must be a safe relative path")
+    if not allow_backslash and "\\" in name:
+        raise ValueError(f"{description} must be a safe relative path")
+    if allow_dot and name == ".":
+        return name
+    normalized = name.replace("\\", "/") if allow_backslash else name
+    if any(part in ("", ".", "..") for part in normalized.split("/")):
+        raise ValueError(f"{description} must be a safe relative path")
+    return name
+
+
+def validate_remote_posix_path(path, *, description="remote path") -> str:
+    """Require a normalized absolute POSIX path with no traversal, backslash, or control chars."""
+    if (not isinstance(path, str) or not path
+            or _has_control_or_nul(path) or "\\" in path
+            or not path.startswith("/")
+            or any(part in ("", ".", "..") for part in path[1:].split("/"))
+            or posixpath.normpath(path) != path):
+        raise ValueError(f"{description} must be a clean absolute POSIX path")
+    return path
+
+
+def get_remote_staging_path(remote_root, relative_path) -> str:
+    """Join a validated POSIX staging root and relative path without allowing escape."""
+    validate_remote_posix_path(remote_root, description="remote staging root")
+    validate_benchmark_relative_path(
+        relative_path, allow_dot=False, allow_backslash=False,
+        description="remote staging path",
+    )
+    remote_path = posixpath.join(remote_root, relative_path)
+    normalized = posixpath.normpath(remote_path)
+    if normalized != remote_path or not normalized.startswith(remote_root + "/"):
+        raise ValueError("remote staging path escapes its staging root")
+    return remote_path
+
+
+def get_benchmark_file_path(root, name, *, allow_absolute=False):
     """Resolve an existing fixture file without allowing it outside its root."""
-    if not isinstance(name, str) or not name:
+    if not isinstance(name, str) or not name or _has_control_or_nul(name):
         raise ValueError("benchmark file is outside the project or missing")
+    if not allow_absolute:
+        try:
+            validate_benchmark_relative_path(
+                name, allow_dot=False, allow_backslash=True, description="benchmark file"
+            )
+        except ValueError as exc:
+            raise ValueError("benchmark file is outside the project or missing") from exc
     path = os.path.realpath(os.path.join(root, name))
     if not is_path_inside(path, root) or not os.path.isfile(path):
         raise ValueError("benchmark file is outside the project or missing")
     return path
 
 
-def get_benchmark_directory_path(root, name):
+def get_benchmark_directory_path(root, name, *, allow_absolute=False):
     """Resolve an existing fixture directory within its invocation root."""
-    if not isinstance(name, str) or not name:
+    if not isinstance(name, str) or not name or _has_control_or_nul(name):
         raise ValueError("benchmark directory is outside the project or missing")
+    if not allow_absolute:
+        try:
+            validate_benchmark_relative_path(
+                name, allow_dot=True, allow_backslash=True, description="benchmark directory"
+            )
+        except ValueError as exc:
+            raise ValueError("benchmark directory is outside the project or missing") from exc
     path = os.path.realpath(os.path.join(root, name))
     if not is_path_inside(path, root) or not os.path.isdir(path):
         raise ValueError("benchmark directory is outside the project or missing")
     return path
 
 
-def get_benchmark_verified_file_path(root, name, expected_sha256, description):
+def get_benchmark_verified_file_path(root, name, expected_sha256, description, *, allow_absolute=False):
     """Resolve a contained fixture file and verify its declared byte identity."""
-    path = get_benchmark_file_path(root, name)
+    path = get_benchmark_file_path(root, name, allow_absolute=allow_absolute)
     if get_file_sha256(path) != expected_sha256:
         raise ValueError(f"{description} hash changed")
     return path
@@ -48,7 +125,8 @@ def get_benchmark_training_audio_path(root, relative):
 def get_benchmark_archive_audio_path(root, name):
     """Keep portable dedup ZIP member names unchanged and contained."""
     if (not isinstance(name, str) or not name
-            or any(char in name for char in ("\\", ":", "\x00"))
+            or _has_control_or_nul(name)
+            or any(char in name for char in ("\\", ":"))
             or any(part in ("", ".", "..") for part in name.split("/"))):
         raise ValueError(f"unsafe dedup audio member name: {name!r}")
     return get_benchmark_file_path(root, name)
@@ -57,7 +135,8 @@ def get_benchmark_archive_audio_path(root, name):
 def get_benchmark_artifact_name(name, description="benchmark artifact"):
     """Require one literal path component using the existing TTS name policy."""
     if (not isinstance(name, str) or not name or name in (".", "..")
-            or any(char in name for char in ("/", "\\", ":", "\x00"))):
+            or _has_control_or_nul(name)
+            or any(char in name for char in ("/", "\\", ":"))):
         raise ValueError(f"{description} must be a literal filename or directory name")
     return name
 
@@ -74,10 +153,13 @@ def get_benchmark_output_path(root, name):
 
 def get_adapter_artifact_path(adapter_path, filename):
     """Resolve a fixture artifact without escaping its local or staged adapter."""
-    if (not isinstance(filename, str) or not filename or
-            os.path.isabs(filename) or "\\" in filename or
-            ".." in filename.split("/")):
-        raise ValueError("LoRA adapter artifact path is outside the adapter or invalid")
+    try:
+        validate_benchmark_relative_path(
+            filename, allow_dot=False, allow_backslash=False,
+            description="LoRA adapter artifact path",
+        )
+    except ValueError as exc:
+        raise ValueError("LoRA adapter artifact path is outside the adapter or invalid") from exc
     artifact_path = os.path.realpath(os.path.join(adapter_path, filename))
     if not is_path_inside(artifact_path, adapter_path) or not os.path.isfile(artifact_path):
         raise ValueError(f"LoRA adapter artifact is outside the adapter or missing: {filename}")
