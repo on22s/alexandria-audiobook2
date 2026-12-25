@@ -65,6 +65,7 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             "http://127.0.0.1:7860",
             "http://127.0.0.1:7860/",
             "http://localhost:7860",
+            "http://0.0.0.0:7860",  # What Gradio prints for a server bound to every interface.
             "http://[::1]:7860",
             "http://[::ffff:127.0.0.1]:7860",
             "http://192.168.1.5:7860",
@@ -87,10 +88,19 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
                     self.assertEqual(url, client.url)
                 finally:
                     client.close()
-        # Uppercase scheme is normalized to lowercase so gradio_client treats it as HTTP(S).
+        # Uppercase scheme stays preserved in settings (matching Setup's exact
+        # snapshot check) while get_external_tts_urls normalizes it for gradio_client.
+        self.assertEqual(
+            "HTTP://127.0.0.1:7860",
+            client_mod.get_external_tts_settings({"mode": "external", "url": "  HTTP://127.0.0.1:7860  "})["url"],
+        )
         self.assertEqual(
             ["http://127.0.0.1:7860"],
             client_mod.get_external_tts_urls({"mode": "external", "url": "  HTTP://127.0.0.1:7860  "}),
+        )
+        self.assertEqual(
+            ["HTTPS://192.168.1.5:7860"],
+            client_mod.get_external_tts_settings({"mode": "external", "external_urls": ["  HTTPS://192.168.1.5:7860  "]})["external_urls"],
         )
         self.assertEqual(
             ["https://192.168.1.5:7860"],
@@ -118,6 +128,7 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             "http://127.0.0.1:abc",
             "http://127.0.0.1:7860/a\r\nb",
             "http://127.0.0.1:7860\x00",
+            "http://127.0.0.1\\path",
             "http://127.0.0.1\\@169.254.169.254/",
             "http://169.254.169.254/latest/meta-data/",
             "http://169.254.0.1:7860",
@@ -143,7 +154,6 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             "http://100.100.100.200/",
             "http://metadata.google.internal/computeMetadata/v1/",
             "http://METADATA.GOOGLE.INTERNAL./",
-            "http://0.0.0.0:7860",
             "http://[::]:7860",
             "http://0:7860",
             "http://224.0.0.1:7860",
@@ -277,6 +287,13 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             client_mod.get_external_tts_settings({"mode": "local", "external_urls": [42]})
 
+        # A pool replaces the single URL, so an unused odd URL must not stop the pool.
+        for unused in ("127.0.0.1:7860", "file:///stale", ""):
+            with self.subTest(unused=unused):
+                cfg = {"mode": "external", "url": unused, "external_urls": ["http://127.0.0.1:7860"]}
+                self.assertEqual(["http://127.0.0.1:7860"], client_mod.get_external_tts_urls(cfg))
+                self.assertEqual(["http://127.0.0.1:7860"], tts.TTSEngine({"tts": cfg})._external_urls)
+
         # (b) External mode strictly rejects blank/unsafe URLs and bad timeouts.
         strict_configs = [
             {"mode": "external", "url": ""},
@@ -397,6 +414,29 @@ class ExternalTTSCopyInputsSafetyTests(unittest.TestCase):
             with mock.patch.object(client_mod.os, "fstat", return_value=other_inode_stat):
                 with self.assertRaisesRegex(ValueError, "changed during open"):
                     client_mod.copy_external_inputs({"meta": {"_type": "gradio.FileData"}, "path": str(regular)}, dst)
+            self.assertEqual([], list(dst.iterdir()))
+
+            # fstat size check rejects a file that grew between lstat and fstat before opening destination.
+            grown_fstat = SimpleNamespace(
+                st_mode=real_lstat.st_mode,
+                st_size=33,
+                st_dev=real_lstat.st_dev,
+                st_ino=real_lstat.st_ino,
+            )
+            opened_paths = []
+            real_open = os.open
+
+            def track_open(path, flags, *args):
+                opened_paths.append(Path(path))
+                return real_open(path, flags, *args)
+
+            with mock.patch.object(client_mod.os, "fstat", return_value=grown_fstat), \
+                    mock.patch.object(client_mod.os, "open", side_effect=track_open):
+                with self.assertRaisesRegex(ValueError, "byte limit"):
+                    client_mod.copy_external_inputs(
+                        {"meta": {"_type": "gradio.FileData"}, "path": str(regular)}, dst, max_file_bytes=32
+                    )
+            self.assertEqual([regular], opened_paths)
             self.assertEqual([], list(dst.iterdir()))
 
             # Verify POSIX O_NOFOLLOW and O_NONBLOCK flags are requested when available.
@@ -580,7 +620,6 @@ class ExternalTTSWorkerResultSafetyTests(unittest.TestCase):
                     ("list_int_fd", [fd]),
                     ("bool_true", True),
                     ("tuple_bool_true", (True,)),
-                    ("tuple_none", (None,)),
                     ("nul_path", ("bad\x00.wav",)),
                 ]
                 for label, bad_result in bad_results:
@@ -627,8 +666,9 @@ class ExternalTTSWorkerResultSafetyTests(unittest.TestCase):
                 self.assertEqual("audio.wav", written.get("audio"))
                 self.assertEqual(b"RIFF_SYNTHETIC", (workspace / "audio.wav").read_bytes())
 
-            # Empty string, missing file, and >255-byte missing path return audio=None cleanly.
-            for missing_result in ("", ("",), str(root / "does_not_exist.wav"), str(root / ("a" * 300 + ".wav"))):
+            # A server's (None, "Error: ...") reply, an empty string, a missing file, and a
+            # >255-byte missing path return audio=None cleanly.
+            for missing_result in ((None, "Error: synthetic"), [None, "Error: synthetic"], (None,), "", ("",), str(root / "does_not_exist.wav"), str(root / ("a" * 300 + ".wav"))):
                 workspace = root / f"request-{req_id}"
                 if (workspace / "audio.wav").exists():
                     (workspace / "audio.wav").unlink()
@@ -636,6 +676,13 @@ class ExternalTTSWorkerResultSafetyTests(unittest.TestCase):
                 written = _run_worker_once(root, req, fake_sdk)
                 self.assertIsNone(written.get("audio"))
                 self.assertNotIn("error", written)
+
+            # Output over the byte cap is refused and leaves no partial copy.
+            fake_sdk = SimpleNamespace(Client=lambda _u: SimpleNamespace(predict=lambda *_a, **_kw: (str(audio),)))
+            with mock.patch.object(client_mod, "MAX_INPUT_FILE_BYTES", 4):
+                written = _run_worker_once(root, req, fake_sdk)
+            self.assertEqual("ValueError", written.get("type"))
+            self.assertFalse((root / f"request-{req_id}" / "audio.wav").exists())
 
             # Symlink output is refused.
             if can_symlink():
@@ -670,7 +717,7 @@ class ExternalTTSWorkerResultSafetyTests(unittest.TestCase):
             st.dictionaries(st.integers(0, 2), st.text(max_size=8), max_size=2),
             st.just(()),
             st.just([]),
-            st.tuples(st.one_of(st.none(), st.booleans(), st.integers(0, 1024))),
+            st.tuples(st.one_of(st.booleans(), st.integers(0, 1024))),
         )
     )
     @example(bad_value=None)

@@ -15,7 +15,6 @@ import sys
 import tempfile
 import threading
 import time
-import unicodedata
 from urllib.parse import urlsplit
 import uuid
 import weakref
@@ -46,6 +45,7 @@ _DISALLOWED_EXTERNAL_HOSTS = frozenset({
     "metadata.azure.internal",
     "metadata.aws.internal",
 })
+_IPV4_ANY = ipaddress.IPv4Address(0)
 _DISALLOWED_IPV4 = frozenset({
     ipaddress.IPv4Address("100.100.100.200"),
     ipaddress.IPv4Address("255.255.255.255"),
@@ -124,7 +124,9 @@ def _validate_non_bracket_host(host):
     except ValueError:
         ip_obj = None
     if ip_obj is not None:
-        if _is_disallowed_ip(ip_obj):
+        # Gradio prints http://0.0.0.0:PORT for a server bound to every interface. It is
+        # this computer, which 127.0.0.1 already reaches, so refusing it protects nothing.
+        if _is_disallowed_ip(ip_obj) and ip_obj != _IPV4_ANY:
             raise ValueError("External TTS server URL host is not allowed.")
         return
     if _parse_legacy_ipv4_candidates(normalized_host):
@@ -188,9 +190,6 @@ def validate_external_tts_url(url):
             except UnicodeError as error:
                 raise ValueError("External TTS server URL has an invalid internationalized host.") from error
             _validate_non_bracket_host(idna_host)
-            nfkc_host = unicodedata.normalize("NFKC", host).lower()
-            if nfkc_host != host:
-                _validate_non_bracket_host(nfkc_host)
     # Normalize scheme to lowercase so gradio_client always recognizes http(s)://
     # rather than falling back to Hugging Face Space lookup.
     return prefix + candidate[len(prefix):]
@@ -243,11 +242,23 @@ def get_external_tts_settings(tts_settings):
         settings['external_urls'] = [url.strip() for url in pool if url.strip()]
         settings['external_timeout_seconds'] = int(settings['external_timeout_seconds'] or default_timeout)
         return settings
-    settings['external_urls'] = [validate_external_tts_url(url) for url in pool if url.strip()]
+    # Validate every active URL while keeping the trimmed user spelling in
+    # settings so Setup's exact-string comparison still matches saved values.
+    validated_pool = []
+    for url in pool:
+        if url.strip():
+            validate_external_tts_url(url)
+            validated_pool.append(url.strip())
+    settings['external_urls'] = validated_pool
     raw_url = settings['url']
     if not isinstance(raw_url, str):
         raise ValueError("Saved TTS server URL is invalid.")
-    settings['url'] = validate_external_tts_url(raw_url) if raw_url.strip() else ""
+    if settings['external_urls']:
+        settings['url'] = raw_url.strip()  # A pool replaces the single URL; nothing connects to it.
+    else:
+        if raw_url.strip():
+            validate_external_tts_url(raw_url)
+        settings['url'] = raw_url.strip()
     settings['external_timeout_seconds'] = _parse_external_timeout_seconds(
         settings['external_timeout_seconds'], default_timeout)
     return settings
@@ -258,7 +269,7 @@ def get_external_tts_urls(tts_settings):
     if not _is_external_tts_mode(settings['mode']):
         return settings['external_urls'] or [settings['url']]
     if settings['external_urls']:
-        return list(settings['external_urls'])
+        return [validate_external_tts_url(url) for url in settings['external_urls']]
     return [validate_external_tts_url(settings['url'])]
 
 
@@ -741,7 +752,8 @@ def _get_prediction_audio_path(result):
     elif isinstance(result, (tuple, list)):
         if not result:
             raise ValueError("External TTS provider returned an empty result.")
-        source = result[0]
+        # Qwen3-TTS servers answer (None, "Error: ...") when a render fails: no audio, not a bad path.
+        source = "" if result[0] is None else result[0]
     else:
         raise ValueError("External TTS provider returned a malformed result.")
     if not isinstance(source, str):
