@@ -109,8 +109,12 @@ def _capture_saved_book_metadata(safe_name: str):
             os.path.dirname(meta_path), os.path.basename(meta_path),
             limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True,
         )
-        metadata = safe_load_json(meta_path, default={}, content=meta_raw) if meta_raw is not None else {}
-        _check_json_depth(metadata)
+        if meta_raw is not None:
+            raw_value = safe_load_json(meta_path, default=None, content=meta_raw)
+            _check_json_depth(raw_value)
+            metadata = raw_value if isinstance(raw_value, dict) else {}
+        else:
+            metadata = {}
         bracket_roles = get_book_bracket_roles(metadata)
         model_system = is_model_system_allowed(metadata)
     except (OSError, ValueError, RecursionError):
@@ -1067,7 +1071,7 @@ def _preflight_saved_script_sync(name: str, request: ScriptPreflightRequest):
         try:
             entries = json.loads(script_bytes.decode("utf-8"))
             _check_json_depth(entries)
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise HTTPException(status_code=422, detail=f"Saved script '{name}' is not valid JSON.") from exc
         if not isinstance(entries, list):
             raise HTTPException(status_code=422, detail=f"Saved script '{name}' must contain a list of entries.")
@@ -1130,7 +1134,7 @@ def get_repair_script_snapshot(path):
     try:
         entries = json.loads(script_bytes.decode("utf-8"))
         _check_json_depth(entries)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
         _raise_invalid_repair_script(exc)
     if not isinstance(entries, list):
         raise HTTPException(status_code=422, detail="Saved script must contain a JSON array.")

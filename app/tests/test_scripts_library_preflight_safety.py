@@ -365,6 +365,7 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
         )
         (self.scripts_dir / "not_list.json").write_text('{"a": 1}', encoding="utf-8")
         (self.scripts_dir / "deep_json.json").write_text("[" * 1500 + "]" * 1500, encoding="utf-8")
+        (self.scripts_dir / "huge_int.json").write_text("[1" + "0" * 5000 + "]", encoding="utf-8")
 
         with self._client(max_script_bytes=120) as client:
             for name in ("sym_out", "sym_dangling", "hard_script", "dir_script", "big_script"):
@@ -413,7 +414,7 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
             (self.scripts_dir / "depth_65.json").write_text("[" * 65 + "]" * 65, encoding="utf-8")
             ok_64 = client.post("/api/scripts/depth_64/preflight", json={})
             self.assertEqual(200, ok_64.status_code, ok_64.text)
-            for deep_name in ("depth_65", "deep_json"):
+            for deep_name in ("depth_65", "deep_json", "huge_int"):
                 with self.subTest(deep_preflight=deep_name):
                     deep_resp = client.post(f"/api/scripts/{deep_name}/preflight", json={})
                     self.assertEqual(422, deep_resp.status_code, deep_resp.text)
@@ -578,7 +579,8 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
                 '{"speaker": "Narrator", "text": ' + "[" * 1500 + "0" + "]" * 1500 + "}]"
             )
             (self.scripts_dir / "deep_speaker_ctx.json").write_text(deep_ctx_payload, encoding="utf-8")
-            for deep_name in ("deep_500", "deep_repair", "deep_speaker_ctx"):
+            (self.scripts_dir / "huge_int_repair.json").write_text("[1" + "0" * 5000 + "]", encoding="utf-8")
+            for deep_name in ("deep_500", "deep_repair", "deep_speaker_ctx", "huge_int_repair"):
                 for method, route, body in (
                     ("post", f"/api/scripts/{deep_name}/repair/deterministic/preview", {"source_filename": "valid.txt"}),
                     ("post", f"/api/scripts/{deep_name}/repair/deterministic/apply", {"source_filename": "valid.txt", "expected_sha256": "a" * 64}),
@@ -728,11 +730,17 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
         self.assertEqual(active_before, active_script.read_bytes())
         meta_path.unlink()
 
-        # Deeply nested JSON inside .meta.json maps to 409 on all Pythons via _check_json_depth
-        meta_path.write_text('{"book_id": "ok", "nested": ' + "[" * 100 + "0" + "]" * 100 + "}", encoding="utf-8")
-        resp = run_load()
-        self.assertEqual(409, resp.status_code, resp.text)
-        self.assertEqual(active_before, active_script.read_bytes())
+        # Deeply nested JSON (dict or non-dict list) inside .meta.json maps to 409 on all Pythons via _check_json_depth
+        for deep_meta in (
+            '{"book_id": "ok", "nested": ' + "[" * 100 + "0" + "]" * 100 + "}",
+            "[" * 100 + "]" * 100,
+            "[" * 2000 + "]" * 2000,
+        ):
+            with self.subTest(deep_meta_len=len(deep_meta)):
+                meta_path.write_text(deep_meta, encoding="utf-8")
+                resp = run_load()
+                self.assertEqual(409, resp.status_code, resp.text)
+                self.assertEqual(active_before, active_script.read_bytes())
 
         # Explicit RecursionError while parsing .meta.json maps to 409 on all Pythons
         meta_path.write_text('{"book_id": "ok"}', encoding="utf-8")
