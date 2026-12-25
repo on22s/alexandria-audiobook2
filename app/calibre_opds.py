@@ -550,32 +550,47 @@ def _transport_get(transport, url, headers, timeout, deadline, should_cancel):
     return transport.get(url, headers, timeout)
 
 
-def _get_header_values(response, name):
-    """Return all string values for HTTP header ``name`` (ASCII case-insensitive)."""
+def _header_key_matches(key, target, target_bytes):
+    if isinstance(key, str):
+        return key.isascii() and key.lower() == target
+    if isinstance(key, (bytes, bytearray)):
+        return key.isascii() and bytes(key).lower() == target_bytes
+    return False
+
+
+def _get_header_values(response, name, *, include_non_str=False):
+    """Return values for HTTP header ``name`` (ASCII case-insensitive)."""
     target = name.lower()
+    target_bytes = target.encode("ascii")
     if isinstance(response, _HttpResponse):
-        return [
-            value for key, value in response._header_pairs
-            if isinstance(key, str) and key.isascii() and key.lower() == target
-            and isinstance(value, str)
-        ]
-    headers = getattr(response, "headers", None)
-    if not headers:
-        return []
-    items = getattr(headers, "items", None)
-    if callable(items):
-        return [
-            value for key, value in items()
-            if isinstance(key, str) and key.isascii() and key.lower() == target
-            and isinstance(value, str)
-        ]
-    get = getattr(headers, "get", None)
-    if callable(get):
-        for candidate in (name, target, name.upper()):
-            value = get(candidate)
-            if isinstance(value, str):
-                return [value]
-    return []
+        pairs = response._header_pairs
+    else:
+        headers = getattr(response, "headers", None)
+        if not headers:
+            return []
+        items = getattr(headers, "items", None)
+        if callable(items):
+            pairs = items()
+        else:
+            get = getattr(headers, "get", None)
+            if callable(get):
+                for candidate in (name, target, name.upper()):
+                    value = get(candidate)
+                    if value is not None and (include_non_str or isinstance(value, str)):
+                        return [value]
+                for candidate in (name.encode("ascii"), target_bytes, name.upper().encode("ascii")):
+                    try:
+                        value = get(candidate)
+                    except (AttributeError, TypeError):
+                        continue
+                    if value is not None and (include_non_str or isinstance(value, str)):
+                        return [value]
+            return []
+    return [
+        value for key, value in pairs
+        if _header_key_matches(key, target, target_bytes)
+        and (include_non_str or isinstance(value, str))
+    ]
 
 
 def _get_header(response, name):
@@ -896,9 +911,14 @@ def capture_epub(target, staging_dir, *, root_url=None, policy=None, auth=None,
         # invalid type leaks nothing and touches no other file. If the
         # allocation itself fails the finally below still closes the
         # response and no partial file is left behind.
-        raw_content_types = [
-            value for value in _get_header_values(response, "Content-Type") if value
-        ]
+        raw_content_types = []
+        for value in _get_header_values(response, "Content-Type", include_non_str=True):
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ProtectedOrUnsupportedError("unsupported download type: invalid header")
+            if value:
+                raw_content_types.append(value)
         if not raw_content_types:
             mime = EPUB_MIME
         else:

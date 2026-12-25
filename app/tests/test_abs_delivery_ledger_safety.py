@@ -171,6 +171,7 @@ class AbsLedgerValidationSafetyTests(unittest.TestCase):
         self.assertFalse(delivery._has_byte_proof(dict(base, output_bytes=True)))
         self.assertFalse(delivery._has_byte_proof(dict(base, reconciled_verified_at=True)))
         self.assertFalse(delivery._has_byte_proof(dict(base, reconciled_verified_at=0)))
+        self.assertFalse(delivery._has_byte_proof(dict(base, reconciled_verified_at=-1.0)))
         self.assertFalse(delivery._has_byte_proof(dict(base, reconciled_verified_at=float("nan"))))
         self.assertFalse(delivery._has_byte_proof(dict(base, reconciled_verified_at=None)))
 
@@ -262,6 +263,8 @@ class AbsPerDirRecoveryTrackingTests(unittest.TestCase):
                 with self.subTest(alias=alias):
                     rows = delivery.get_ledger(alias)
                     self.assertEqual(rows[0]["status"], "sent")
+                    self.assertEqual(delivery.demote_interrupted_deliveries(alias), [])
+                    self.assertEqual(delivery.get_ledger(alias)[0]["status"], "sent")
 
     def test_relocated_symlink_target_triggers_recovery_for_new_target(self):
         with tempfile.TemporaryDirectory() as root:

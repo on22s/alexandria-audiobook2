@@ -52,6 +52,16 @@ class _GetOnlyHeaders:
         return self._mapping.get(key, default)
 
 
+class _ItemsHeaders:
+    """Minimal header container yielding raw (key, value) pairs from .items()."""
+
+    def __init__(self, pairs):
+        self._pairs = list(pairs)
+
+    def items(self):
+        return list(self._pairs)
+
+
 class _SequenceTransport:
     def __init__(self, responses):
         self._responses = list(responses)
@@ -189,9 +199,21 @@ class CalibreOpdsMimeCaseTests(unittest.TestCase):
             {"Content-Type": "application/epub+zip", "content-type": "text/html"},
             {"content-type": "text/html", "Content-Type": "application/epub+zip"},
             {"Content-Type": "", "content-type": "text/html"},
+            {"Content-Type": b"text/html"},
+            {"content-type": b"text/html"},
+            {"Content-Type": 123},
+            {"Content-Type": ["text/html"]},
+            {"content-type": ["text/html"]},
+            {"Content-Type": {"mime": "text/html"}},
+            {"Content-Type": "application/epub+zip", "content-type": b"text/html"},
+            {b"content-type": "text/html"},
+            {b"Content-Type": b"text/html"},
+            _ItemsHeaders([(bytearray(b"content-type"), "text/html")]),
             requests.structures.CaseInsensitiveDict({"content-type": "text/html"}),
             _GetOnlyHeaders({"content-type": "text/html"}),
             _GetOnlyHeaders({"CONTENT-TYPE": "text/html"}),
+            _GetOnlyHeaders({b"content-type": "text/html"}),
+            _GetOnlyHeaders({"Content-Type": b"text/html"}),
         ]
         for headers in bad_headers_list:
             with self.subTest(headers=headers):
@@ -214,6 +236,7 @@ class CalibreOpdsMimeCaseTests(unittest.TestCase):
     def test_allowed_mime_variants_preserve_normalized_mime_type(self):
         cases = [
             ({"content-type": "application/epub+zip"}, "application/epub+zip"),
+            ({"content-type": " application/epub+zip ; charset=utf-8"}, "application/epub+zip"),
             ({"CONTENT-TYPE": "APPLICATION/EPUB+ZIP; charset=binary"}, "application/epub+zip"),
             ({"content-type": "application/octet-stream"}, "application/octet-stream"),
             ({"CoNtEnT-tYpE": "application/zip; name=book.epub"}, "application/zip"),
@@ -246,6 +269,13 @@ class CalibreOpdsMimeCaseTests(unittest.TestCase):
         # Kelvin sign U+212A lowercases to ASCII 'k'; ASCII-only lookup must ignore it.
         fake_kelvin = _FakeResponse(headers={"X-\u212aey": "lookalike"}, chunks=EPUB_BYTES)
         self.assertEqual(opds._get_header_values(fake_kelvin, "X-Key"), [])
+        self.assertEqual(opds._get_header_values(_FakeResponse(headers={"X-Key": b"raw"}), "X-Key"), [])
+        self.assertEqual(opds._get_header_values(_FakeResponse(headers=_GetOnlyHeaders({"X-Key": b"raw"})), "X-Key"), [])
+        raw_stub = type("_Raw", (), {"status": 200, "getheaders": lambda self: [("X-Key", b"raw"), ("x-key", "   "), ("X-KEY", "ok")]})()
+        http_resp = opds._HttpResponse(raw_stub, "http://127.0.0.1/")
+        self.assertEqual(opds._get_header_values(http_resp, "X-Key"), ["   ", "ok"])
+        self.assertEqual(opds._get_header(http_resp, "X-Key"), "ok")
+        self.assertEqual(opds._get_header(_FakeResponse(headers={"Location": "   ", "location": "/opds/final"}), "Location"), "/opds/final")
         fake = _FakeResponse(headers={"Content-Typ\u0130": "text/html"}, chunks=EPUB_BYTES)
         transport = _SequenceTransport([fake])
         with tempfile.TemporaryDirectory() as td:
