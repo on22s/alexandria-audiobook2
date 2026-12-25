@@ -1407,6 +1407,7 @@ def render_pc98_chrome_cases():
         const focusOutline = {
             style: focusStyle.outlineStyle,
             width: focusStyle.outlineWidth,
+            color: focusStyle.outlineColor,
         };
         reviewCheck.blur();
         const beforeClick = reviewCheck.checked;
@@ -1423,8 +1424,10 @@ def render_pc98_chrome_cases():
             height: checkStyle.height,
             rectWidth: Math.round(checkRect.width),
             rectHeight: Math.round(checkRect.height),
+            flexGrow: checkStyle.flexGrow,
             flexShrink: checkStyle.flexShrink,
             accentColor: checkStyle.accentColor,
+            labelDisplay: labelStyle.display,
             labelMinHeight: labelStyle.minHeight,
             labelRectWidth: Math.round(labelRect.width),
             labelRectHeight: Math.round(labelRect.height),
@@ -1990,16 +1993,24 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                 self.assertEqual(16, chk["rectWidth"])
                 self.assertEqual(16, chk["rectHeight"])
                 self.assertEqual("12px 12px", chk["bgSize"])
+                self.assertEqual("0", chk["flexGrow"])
                 self.assertEqual("0", chk["flexShrink"])
                 self.assertEqual("auto", chk["accentColor"])
+                self.assertEqual("flex", chk["labelDisplay"])
                 self.assertEqual("44px", chk["labelMinHeight"])
                 self.assertGreaterEqual(chk["labelRectHeight"], 44)
                 self.assertGreaterEqual(chk["labelRectWidth"], 44)
                 self.assertEqual("pointer", chk["labelCursor"])
-                self.assertEqual({"style": "solid", "width": "3px"}, chk["focusOutline"])
+                self.assertEqual(
+                    {"style": "solid", "width": "3px", "color": _hex_to_rgb(toks["--pc98-title-ink"] if theme == "pc98" else toks["--text-primary"])},
+                    chk["focusOutline"],
+                )
                 self.assertTrue(chk["togglesOnLabelClick"])
-                want_bg = _hex_to_rgb(toks["--pc98-title-accent"] if theme == "pc98" else toks["--pc98-sel-bg"])
-                self.assertEqual(want_bg, chk["bg"])
+                want_bg_hex = toks["--pc98-title-accent"] if theme == "pc98" else toks["--pc98-sel-bg"]
+                self.assertEqual(_hex_to_rgb(want_bg_hex), chk["bg"])
+                check_fill = _extract_svg_fill_hex(chk["bgImage"])
+                self.assertEqual("#000000", check_fill)
+                self.assertGreaterEqual(contrast_ratio(check_fill, want_bg_hex), 3.0)
             with self.subTest(theme=theme, check="bare-checkbox-16px"):
                 bare = row["bareCheckbox"]
                 self.assertEqual("none", bare["appearance"])
@@ -2027,13 +2038,17 @@ class Pc98RenderedChromeTests(unittest.TestCase):
             self.assertGreater(chk["rectHeight"], 0)
             self.assertLessEqual(chk["rectWidth"], 20)
             self.assertLessEqual(chk["rectHeight"], 20)
+            self.assertEqual("0", chk["flexGrow"])
             self.assertEqual("0", chk["flexShrink"])
             self.assertNotEqual("auto", chk["accentColor"])
+            self.assertEqual("flex", chk["labelDisplay"])
             self.assertEqual("44px", chk["labelMinHeight"])
             self.assertGreaterEqual(chk["labelRectHeight"], 44)
             self.assertGreaterEqual(chk["labelRectWidth"], 44)
             self.assertEqual("pointer", chk["labelCursor"])
-            self.assertEqual({"style": "solid", "width": "3px"}, chk["focusOutline"])
+            self.assertEqual("solid", chk["focusOutline"]["style"])
+            self.assertEqual("3px", chk["focusOutline"]["width"])
+            self.assertNotIn(chk["focusOutline"]["color"], ("transparent", "rgba(0, 0, 0, 0)"))
             self.assertTrue(chk["togglesOnLabelClick"])
 
     def test_polish_pass_chrome_consistency(self):
