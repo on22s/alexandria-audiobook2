@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
+import core
 from routers import dataset_builder
 from tests.test_support import can_symlink, use_private_cpu_fixture_lock
 
@@ -24,6 +25,9 @@ class DatasetBuilderRegressionTests(unittest.TestCase):
                          "status": "done", "audio_url": "/old.wav", "description": "warm"}
         self.state = {"description": "warm", "global_seed": "0",
                       "samples": [copy.deepcopy(self.original)]}
+        data_dir_patch = patch.object(core, "DATA_DIR", str(self.root))
+        data_dir_patch.start()
+        self.addCleanup(data_dir_patch.stop)
         for attr, value in (("DATASET_BUILDER_DIR", str(self.root)),
                             ("process_state", {"dataset_builder": {"running": False}})):
             patcher = patch.object(dataset_builder, attr, value)
@@ -290,7 +294,8 @@ class DatasetReferenceIndexTests(unittest.TestCase):
             with self.subTest(index=index), tempfile.TemporaryDirectory() as tmp, TestClient(api) as client:
                 builder, work, output = self._prepare(Path(tmp))
                 original = {p.name: p.read_bytes() for p in work.iterdir()}
-                with patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder)), \
+                with patch.object(core, 'DATA_DIR', tmp), \
+                     patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder)), \
                      patch.object(dataset_builder, 'LORA_DATASETS_DIR', str(output)), \
                      patch.object(dataset_builder, 'process_state', {'dataset_builder': {'running': False}}), \
                      patch.object(dataset_builder, '_load_builder_state', wraps=dataset_builder._load_builder_state) as load:
@@ -312,7 +317,8 @@ class DatasetReferenceIndexTests(unittest.TestCase):
                 body = {'name': 'voice'}
                 if choice != 'omitted':
                     body['ref_index'] = choice
-                with patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder)), \
+                with patch.object(core, 'DATA_DIR', tmp), \
+                     patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder)), \
                      patch.object(dataset_builder, 'LORA_DATASETS_DIR', str(output)), \
                      patch.object(dataset_builder, 'process_state', {'dataset_builder': {'running': False}}):
                     response = client.post('/api/dataset_builder/save', json=body)
@@ -461,7 +467,8 @@ class DatasetBenchmarkThreadTests(unittest.TestCase):
             engine = SimpleNamespace(generate_voice_design=render)
             original_dir = dataset_builder.DATASET_BUILDER_DIR
             original_engine = dataset_builder.project_manager.get_engine
-            with patch.object(core, "process_state", state), \
+            with patch.object(core, "DATA_DIR", tmp), \
+                 patch.object(core, "process_state", state), \
                  patch.object(core, "_gpu_leases", {}), \
                  patch.object(core, "acquire_gpu_lock", return_value=None), \
                  patch.object(dataset_builder, "process_state", state), \

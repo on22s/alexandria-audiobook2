@@ -27,7 +27,8 @@ def _run_startup(root, *, hooks=None):
 
     scripts_dir = root / "scripts"
     scripts_dir.mkdir(exist_ok=True)
-    with patch.object(app_module, "DATA_DIR", str(root)), \
+    with patch("core.DATA_DIR", str(root)), \
+         patch.object(app_module, "DATA_DIR", str(root)), \
          patch.object(app_module, "SCRIPTS_DIR", str(scripts_dir)), \
          patch.object(app_module, "reset_stuck_chunks",
                       side_effect=lambda: (steps.__setitem__("reset", True), 0)[1]), \
@@ -184,7 +185,8 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
             journal = root / books.JOURNAL
             damaged = b"{truncated-after-power-loss"
             journal.write_bytes(damaged)
-            with patch.object(app_module, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(app_module, "DATA_DIR", str(root)), \
                  patch.object(app_module, "SCRIPTS_DIR", str(root / "scripts")), \
                  patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(root / "scripts")), \
