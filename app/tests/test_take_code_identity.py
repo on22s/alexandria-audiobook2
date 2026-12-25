@@ -10,8 +10,10 @@ import builtins
 from functools import lru_cache
 import importlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -563,7 +565,7 @@ class LoadedSourceTests(unittest.TestCase):
             self.addCleanup(table.pop, self.NAME, None)
 
     def load(self, source):
-        self.path.write_text(source)
+        self.path.write_text(source, encoding='utf-8', newline='')
         importlib.invalidate_caches()
         return importlib.import_module(self.NAME)
 
@@ -571,7 +573,7 @@ class LoadedSourceTests(unittest.TestCase):
         source = 'LEVEL = 1' + self.STAMP
         module = self.load(source)
         self.assertEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
-        self.path.write_text('LEVEL = 2' + self.STAMP)
+        self.path.write_text('LEVEL = 2' + self.STAMP, encoding='utf-8', newline='')
         self.assertEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
         module._LOADED_RECOVERY_CODE_SHA256 = 'f' * 64
         self.assertIsNone(loaded_module_code.get_loaded_module_source(self.NAME))
@@ -582,6 +584,33 @@ class LoadedSourceTests(unittest.TestCase):
         with patch.object(builtins, 'open', side_effect=AssertionError('file read or write')):
             self.load(source)
         self.assertEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
+
+    def test_loaded_source_writes_preserve_lf_bytes_when_default_newline_is_crlf(self):
+        # Simulate Windows default newline translation (`\n` -> `\r\n` when newline is omitted).
+        real_write_text = Path.write_text
+
+        def windows_write_text(path_self, data, encoding=None, errors=None, newline=None):
+            if newline is None:
+                data = data.replace('\n', '\r\n')
+            return real_write_text(path_self, data, encoding=encoding, errors=errors, newline='')
+
+        with patch.object(Path, 'write_text', windows_write_text):
+            self.test_the_source_of_the_running_code_survives_a_new_file()
+            self.assertEqual(('LEVEL = 2' + self.STAMP).encode(), self.path.read_bytes())
+            for table in (sys.modules, loaded_module_code._LOADED_SOURCES):
+                table.pop(self.NAME, None)
+            self.test_the_stamp_reads_code_and_leaves_open_alone()
+
+        # Genuine CRLF bytes on disk remain exact bytes and are not silently normalized to LF.
+        for table in (sys.modules, loaded_module_code._LOADED_SOURCES):
+            table.pop(self.NAME, None)
+        source = 'LEVEL = 1' + self.STAMP
+        crlf_bytes = source.replace('\n', '\r\n').encode()
+        self.path.write_bytes(crlf_bytes)
+        importlib.invalidate_caches()
+        importlib.import_module(self.NAME)
+        self.assertEqual(crlf_bytes, loaded_module_code.get_loaded_module_source(self.NAME))
+        self.assertNotEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
 
     def test_a_module_without_a_stamp_has_no_proven_source(self):
         self.load('LEVEL = 1')
@@ -870,6 +899,345 @@ class ReviewTests(unittest.TestCase):
                  if (library := get_library(module)) and library not in sys.stdlib_module_names}
         self.assertEqual(sorted(self.LIBRARIES), sorted(found))
 
+    # Covered values allowed to differ between importing render modules alone and importing the whole app (#3802).
+    IMPORT_VALUE_CHANGES = {}
+
+    _VALUE_SNAPSHOT_SCRIPT = r"""
+import ast
+import hashlib
+import importlib
+import json
+from pathlib import Path
+import re
+import sys
+import types
+from unittest.mock import patch
+
+mode, out_path, app_dir_str, extra_path, extra_module = sys.argv[1:6]
+app_dir = Path(app_dir_str).resolve()
+for entry in (str(app_dir.parent), str(app_dir)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
+if extra_path and extra_path not in sys.path:
+    sys.path.insert(0, extra_path)
+
+import take_code_identity as identity
+
+
+def get_source(name):
+    for folder in (app_dir, app_dir.parent):
+        path = folder / (name + '.py')
+        if path.is_file():
+            return path.read_bytes()
+    return None
+
+
+code = identity._read_take_code(get_source)
+covered = sorted(name for name, mod in code.modules.items() if mod is not None)
+
+
+def digest_text(prefix, text):
+    if len(text) <= 240:
+        return f'{prefix}:{text}'
+    digest = hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
+    return f'{prefix}:len={len(text)}:sha256={digest}:{text[:80]}'
+
+
+def fingerprint(value, depth=0, seen=frozenset()):
+    if isinstance(value, types.ModuleType):
+        return f'module:{value.__name__}'
+    if isinstance(value, (staticmethod, classmethod)):
+        return f'{type(value).__name__}:{fingerprint(value.__func__, depth, seen)}'
+    if isinstance(value, types.CodeType):
+        consts = [fingerprint(item, depth + 1, seen) for item in value.co_consts]
+        payload = repr((value.co_code, value.co_names, value.co_varnames, value.co_freevars, consts))
+        return digest_text('code', payload)
+    if isinstance(value, types.FunctionType):
+        if id(value) in seen:
+            return f'function-cycle:{value.__module__}.{value.__qualname__}'
+        next_seen = seen | {id(value)}
+        closure = []
+        for cell in value.__closure__ or ():
+            try:
+                closure.append(fingerprint(cell.cell_contents, depth + 1, next_seen))
+            except ValueError:
+                closure.append('<empty-cell>')
+        payload = repr((
+            value.__module__,
+            value.__qualname__,
+            fingerprint(value.__code__, depth + 1, next_seen),
+            fingerprint(value.__defaults__, depth + 1, next_seen),
+            fingerprint(value.__kwdefaults__, depth + 1, next_seen),
+            closure,
+        ))
+        return digest_text('function', payload)
+    if isinstance(value, type):
+        if depth >= 1 or id(value) in seen:
+            return f'class:{value.__module__}.{value.__qualname__}'
+        next_seen = seen | {id(value)}
+        members = {
+            name: fingerprint(member, depth + 1, next_seen)
+            for name, member in sorted(vars(value).items())
+            if not name.startswith('__')
+        }
+        return digest_text(f'class:{value.__module__}.{value.__qualname__}', json.dumps(members, sort_keys=True))
+    if isinstance(value, dict):
+        if depth >= 5 or id(value) in seen:
+            return 'dict-depth'
+        next_seen = seen | {id(value)}
+        items = [(fingerprint(k, 5, next_seen), fingerprint(v, depth + 1, next_seen)) for k, v in value.items()]
+        return digest_text('dict', repr(items))
+    if isinstance(value, (list, tuple)):
+        if depth >= 5 or id(value) in seen:
+            return f'{type(value).__name__}-depth'
+        next_seen = seen | {id(value)}
+        items = [fingerprint(item, depth + 1, next_seen) for item in value]
+        return digest_text(type(value).__name__, repr(items))
+    if isinstance(value, (set, frozenset)):
+        if depth >= 5 or id(value) in seen:
+            return f'{type(value).__name__}-depth'
+        next_seen = seen | {id(value)}
+        items = sorted(fingerprint(item, depth + 1, next_seen) for item in value)
+        return digest_text(type(value).__name__, repr(items))
+    wrapped = getattr(value, '__wrapped__', None)
+    if wrapped is not None and wrapped is not value and depth < 2 and id(value) not in seen:
+        next_seen = seen | {id(value)}
+        return digest_text(
+            f'wrapped:{type(value).__module__}.{type(value).__qualname__}',
+            fingerprint(wrapped, depth + 1, next_seen),
+        )
+    text = re.sub(r' at 0x[0-9a-fA-F]+', '', repr(value))
+    return digest_text(f'{type(value).__module__}.{type(value).__qualname__}', text)
+
+
+def capture_snapshot():
+    values = {}
+    for key in sorted(code.found):
+        mod_name, _, rest = key.partition('.')
+        if mod_name not in sys.modules or rest == '<import>':
+            continue
+        if '.' not in rest:
+            values[key] = fingerprint(getattr(sys.modules[mod_name], rest, '<missing>'))
+        else:
+            cls_name, _, attr_name = rest.partition('.')
+            cls = getattr(sys.modules[mod_name], cls_name, None)
+            if cls is not None:
+                raw = cls.__dict__.get(attr_name, getattr(cls, attr_name, '<missing>'))
+                values[key] = fingerprint(raw)
+    for mod_name, mod_info in code.modules.items():
+        if mod_info is None or mod_name not in sys.modules:
+            continue
+        nodes = (part for key, defs in code.found.items() if key.startswith(mod_name + '.')
+                 for node in defs for part in ast.walk(node))
+        for node in nodes:
+            if not isinstance(node, ast.Attribute):
+                continue
+            attr_path = ast.unparse(node)
+            if not re.fullmatch(r'\w+(\.\w+)+', attr_path):
+                continue
+            if re.match(r'(sys|os)\.(modules|environ|argv|path|std\w+)', attr_path):
+                continue
+            parts = attr_path.split('.')
+            root = getattr(sys.modules[mod_name], parts[0], None)
+            if not isinstance(root, types.ModuleType):
+                continue
+            current = root
+            found_attr = True
+            for part in parts[1:]:
+                if hasattr(current, part):
+                    current = getattr(current, part)
+                else:
+                    found_attr = False
+                    break
+            if found_attr:
+                values[f'lib:{mod_name}:{attr_path}'] = fingerprint(current, 1)
+    return {
+        'meta': {'loaded_app': 'app' in sys.modules, 'loaded_core': 'core' in sys.modules},
+        'values': values,
+    }
+
+
+if mode == 'app':
+    importlib.import_module('app')
+    if extra_module:
+        importlib.import_module(extra_module)
+    for name in covered:
+        importlib.import_module(name)
+    result = capture_snapshot()
+elif mode == 'render':
+    for name in covered:
+        importlib.import_module(name)
+    if extra_module:
+        importlib.import_module(extra_module)
+    result = capture_snapshot()
+elif mode == 'self_test':
+    for name in covered:
+        importlib.import_module(name)
+    baseline = capture_snapshot()['values']
+    audio_validation = sys.modules['audio_validation']
+    speech_policy = sys.modules['speech_policy']
+    tts = sys.modules['tts']
+    orig_max = audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT
+    orig_symbols = dict(speech_policy.SPOKEN_SYMBOLS)
+    orig_save_wav = tts.TTSEngine.__dict__['_save_wav']
+    orig_sf_read = tts.sf.read
+
+    def run_case(mutate, restore):
+        try:
+            mutate()
+            after = capture_snapshot()['values']
+            return sorted(k for k in baseline if baseline[k] != after.get(k))
+        finally:
+            restore()
+
+    def restore_max():
+        audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT = orig_max
+
+    def restore_symbols():
+        speech_policy.SPOKEN_SYMBOLS.clear()
+        speech_policy.SPOKEN_SYMBOLS.update(orig_symbols)
+
+    def restore_save_wav():
+        tts.TTSEngine._save_wav = orig_save_wav
+
+    def restore_sf_read():
+        tts.sf.read = orig_sf_read
+
+    def mutate_vars():
+        vars(audio_validation)['MAXIMUM_SECONDS_PER_SPEECH_UNIT'] = 9.0
+
+    def mutate_dunder_dict():
+        audio_validation.__dict__['MAXIMUM_SECONDS_PER_SPEECH_UNIT'] = 9.0
+
+    def mutate_computed_import():
+        mod = importlib.import_module('audio_' + 'validation')
+        mod.MAXIMUM_SECONDS_PER_SPEECH_UNIT = 9.0
+
+    def mutate_dict_update():
+        dict.update(speech_policy.SPOKEN_SYMBOLS, {'&': 'plus'})
+
+    def mutate_alias_loop():
+        for table in (speech_policy.SPOKEN_SYMBOLS,):
+            table['&'] = 'plus'
+
+    def mutate_mock_patch():
+        patcher = patch.object(audio_validation, 'MAXIMUM_SECONDS_PER_SPEECH_UNIT', 9.0)
+        patcher.start()
+        return patcher
+
+    def mutate_engine_method():
+        tts.TTSEngine._save_wav = staticmethod(str.upper)
+
+    def mutate_library_attr():
+        tts.sf.read = print
+
+    cases = {
+        'vars()': run_case(mutate_vars, restore_max),
+        '__dict__': run_case(mutate_dunder_dict, restore_max),
+        'computed_import': run_case(mutate_computed_import, restore_max),
+        'dict.update()': run_case(mutate_dict_update, restore_symbols),
+        'alias_loop': run_case(mutate_alias_loop, restore_symbols),
+        'engine_method': run_case(mutate_engine_method, restore_save_wav),
+        'library_attr': run_case(mutate_library_attr, restore_sf_read),
+    }
+    patcher = mutate_mock_patch()
+    try:
+        after_patch = capture_snapshot()['values']
+        cases['mock.patch.object'] = sorted(k for k in baseline if baseline[k] != after_patch.get(k))
+    finally:
+        patcher.stop()
+    result = {'cases': cases}
+else:
+    raise ValueError(f'unknown mode: {mode}')
+
+Path(out_path).write_text(json.dumps(result, sort_keys=True), encoding='utf-8', newline='')
+"""
+
+    @classmethod
+    def _run_value_snapshot(cls, mode, data_dir, *, extra_path='', extra_module=''):
+        out_path = Path(data_dir) / f'snapshot_{mode}_{extra_module or "clean"}.json'
+        env = dict(os.environ)
+        env.pop('ARGV0', None)
+        env['ALEXANDRIA_DATA_DIR'] = str(data_dir)
+        env['PYTHONHASHSEED'] = '0'
+        env['PYTHONDONTWRITEBYTECODE'] = '1'
+        completed = subprocess.run(
+            [sys.executable, '-c', cls._VALUE_SNAPSHOT_SCRIPT, mode, str(out_path),
+             str(APP), extra_path, extra_module],
+            cwd=str(APP),
+            env=env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=120,
+        )
+        if completed.returncode != 0:
+            raise AssertionError(
+                f'value snapshot subprocess ({mode}) failed with rc={completed.returncode}:\n'
+                f'{completed.stderr[-2000:]}'
+            )
+        return json.loads(out_path.read_text(encoding='utf-8'))
+
+    def test_importing_the_app_changes_no_covered_value(self):
+        """Compare imported values between render-only and full-app processes (#3802)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            render = self._run_value_snapshot('render', tmp)
+            full_app = self._run_value_snapshot('app', tmp)
+        self.assertEqual({'loaded_app': False, 'loaded_core': False}, render['meta'])
+        self.assertEqual({'loaded_app': True, 'loaded_core': True}, full_app['meta'])
+        render_values = render['values']
+        app_values = full_app['values']
+        self.assertEqual(set(render_values), set(app_values))
+        self.assertLessEqual(
+            {'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+             'speech_policy.SPOKEN_SYMBOLS',
+             'tts.TTSEngine._save_wav',
+             'lib:tts:sf.read'},
+            set(render_values),
+        )
+        diffs = {key: (render_values[key], app_values[key])
+                 for key in sorted(render_values) if render_values[key] != app_values[key]}
+        self.assertEqual(sorted(self.IMPORT_VALUE_CHANGES), sorted(diffs), diffs)
+
+    def test_value_comparison_catches_dynamic_mutations(self):
+        """Value snapshots detect dynamic mutations that AST spelling checks miss (#3802)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_dir = Path(tmp) / 'extra'
+            mod_dir.mkdir()
+            (mod_dir / 'dynamic_mutation_probe.py').write_text(
+                "import audio_validation, speech_policy\n"
+                "vars(audio_validation)['MAXIMUM_SECONDS_PER_SPEECH_UNIT'] = 9.0\n"
+                "dict.update(speech_policy.SPOKEN_SYMBOLS, {'&': 'plus'})\n",
+                encoding='utf-8',
+                newline='',
+            )
+            clean = self._run_value_snapshot('render', tmp)['values']
+            mutated = self._run_value_snapshot(
+                'render', tmp, extra_path=str(mod_dir), extra_module='dynamic_mutation_probe',
+            )['values']
+            self._assert_dynamic_self_test(tmp)
+        diffs = {key for key in clean if clean[key] != mutated.get(key)}
+        self.assertLessEqual(
+            {'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT', 'speech_policy.SPOKEN_SYMBOLS'},
+            diffs,
+        )
+
+    def _assert_dynamic_self_test(self, data_dir):
+        cases = self._run_value_snapshot('self_test', data_dir)['cases']
+        expected = {
+            'vars()': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            '__dict__': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            'computed_import': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            'mock.patch.object': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            'dict.update()': 'speech_policy.SPOKEN_SYMBOLS',
+            'alias_loop': 'speech_policy.SPOKEN_SYMBOLS',
+            'engine_method': 'tts.TTSEngine._save_wav',
+            'library_attr': 'lib:tts:sf.read',
+        }
+        for label, key in expected.items():
+            with self.subTest(label):
+                self.assertIn(key, cases[label])
+
     def test_every_way_to_change_a_library_is_seen(self):
         for line, change in (
                 ('import soundfile\nsoundfile.write = quiet', 'soundfile.write'),
@@ -1007,7 +1375,8 @@ class RenderTraceTests(unittest.TestCase):
                 manager._update_chunk_fields_by_uid('line-0', text='One. Two 1999. Three!', instruct='warm')
                 manager._update_chunk_fields_by_uid('line-1', text='Ann Ann', pronunciation_rules=[rule(uid='line-1')])
                 manager.engine = engine
-                (root / 'voice_config.json').write_text(json.dumps({'NARRATOR': self.VOICES[kind]}))
+                (root / 'voice_config.json').write_text(
+                    json.dumps({'NARRATOR': self.VOICES[kind]}), encoding='utf-8', newline='')
                 with trace:
                     asyncio.run(render(mode, indices))
                 rows = manager.load_chunks()
