@@ -1786,6 +1786,38 @@ def _get_abs_config_snapshot(config_path):
             os.close(fd)
 
 
+def _replace_abs_config(temporary, abs_path):
+    """os.replace with the short Windows sharing-violation retry of atomic_json_write."""
+    for attempt in range(5):
+        try:
+            os.replace(temporary, abs_path)
+            return
+        except OSError as error:
+            if attempt == 4 or getattr(error, 'winerror', None) not in (5, 32):
+                raise
+            time.sleep(0.05 * (2 ** attempt))
+
+
+def _get_abs_send_state(delivery):
+    """Copy the live previews and cancel events that save_server_config clears."""
+    with delivery._preview_lock:
+        return dict(delivery._previews), dict(delivery._cancel_events)
+
+
+def _restore_abs_send_state(delivery, send_state, *, config_restored):
+    """A failed save must not take away Cancel or a preview of the unchanged server."""
+    previews, cancel_events = send_state
+    with delivery._preview_lock:
+        for preview_id, event in cancel_events.items():
+            # An upload that ended meanwhile has no progress entry; leave it gone.
+            if preview_id in delivery._upload_progress:
+                delivery._cancel_events.setdefault(preview_id, event)
+        if config_restored:
+            for preview_id, preview in previews.items():
+                if preview_id not in delivery._upload_progress:
+                    delivery._previews.setdefault(preview_id, preview)
+
+
 def _restore_abs_config_bytes(config_path, snapshot):
     abs_path = os.path.abspath(config_path)
     directory = os.path.dirname(abs_path) or '.'
@@ -1805,7 +1837,7 @@ def _restore_abs_config_bytes(config_path, snapshot):
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temporary, previous_mode)
-        os.replace(temporary, abs_path)
+        _replace_abs_config(temporary, abs_path)
         replaced = True
         _sync_abs_config_dir(directory)
     finally:
@@ -1848,17 +1880,21 @@ def _save_abs_config_sync(request):
                     )
                     raise delivery.DeliveryError(
                         'Could not safely back up the existing Audiobookshelf server settings '
-                        'before saving the API key. Nothing was changed.',
+                        'before saving the API key. Nothing was changed. Save the server once '
+                        'without the API key to replace the settings file, then add the key.',
                         503,
                     ) from snapshot_error
+                send_state = _get_abs_send_state(delivery)
             config = delivery.save_server_config(DATA_DIR, request.base_url,
                                                  request.library_id, request.folder_id)
             if raw_key is not None:
                 try:
                     stored = delivery.save_api_key(config['base_url'], raw_key)
                 except BaseException as error:
+                    config_restored = False
                     try:
                         _restore_abs_config_bytes(config_path, snapshot)
+                        config_restored = True
                     except OSError as rollback_error:
                         logger.warning(
                             'Could not restore Audiobookshelf server config after key save failed: %s',
@@ -1876,6 +1912,8 @@ def _save_abs_config_sync(request):
                                 f'{error} {recovery_note}',
                                 error.status,
                             ) from error
+                    finally:
+                        _restore_abs_send_state(delivery, send_state, config_restored=config_restored)
                     raise
         key_present, key_status = _read_abs_key_presence(config['base_url'])
     except delivery.DeliveryError as error:

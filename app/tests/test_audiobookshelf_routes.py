@@ -7,6 +7,7 @@ import os
 import stat
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +15,8 @@ from unittest.mock import patch
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+import tests.hypothesis_profile  # noqa: F401 - activates deterministic CI profile
+from hypothesis import given, strategies as st
 
 from export_quality import get_export_file_version
 from routers import editor
@@ -538,9 +541,26 @@ class AbsRouteTests(unittest.TestCase):
                     'base_url': new_base, 'api_key': 'route-secret',
                 })
             self.assertEqual(503, response.status_code, response.text)
+            self.assertIn(
+                'Save the server once without the API key to replace the settings file, then add the key.',
+                response.text,
+            )
             self.assertTrue(cfg_path.is_symlink())
             self.assertEqual(b'external-content-do-not-copy', outside.read_bytes())
             self.assertNotIn('external-content-do-not-copy', '\n'.join(sym_logs.output))
+            # Following the recovery hint replaces the symlink, then saving with a key succeeds.
+            with patch_dir, patch_keyring, client:
+                recovered = client.post('/api/abs/config', json={'base_url': new_base})
+                self.assertEqual(200, recovered.status_code, recovered.text)
+                self.assertFalse(cfg_path.is_symlink())
+                self.assertEqual(b'external-content-do-not-copy', outside.read_bytes())
+                with_key = client.post('/api/abs/config', json={
+                    'base_url': new_base, 'api_key': 'route-secret',
+                })
+                self.assertEqual(200, with_key.status_code, with_key.text)
+                self.assertEqual('route-secret',
+                                 self.fake.get_password(delivery.CREDENTIAL_SERVICE, new_base))
+            self.fake.store.clear()
             cfg_path.unlink()
 
         # Dangling symlink: refused and preserved intact.
@@ -680,6 +700,12 @@ class AbsRouteTests(unittest.TestCase):
 
         # TOCTOU: file vanishes between os.lstat and os.open -> treated as absent and unlinked on rollback.
         real_lstat = os.lstat
+        unlink_synced = []
+        real_sync_dir = editor._sync_abs_config_dir
+
+        def spy_unlink_sync(directory):
+            unlink_synced.append(directory)
+            return real_sync_dir(directory)
 
         def vanish_on_open(path, flags, *args, **kwargs):
             if os.path.abspath(str(path)) == os.path.abspath(cfg_path):
@@ -688,31 +714,49 @@ class AbsRouteTests(unittest.TestCase):
 
         with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'lstat', side_effect=real_lstat), \
-                patch.object(os, 'open', side_effect=vanish_on_open), client:
+                patch.object(os, 'open', side_effect=vanish_on_open), \
+                patch.object(editor, '_sync_abs_config_dir', side_effect=spy_unlink_sync), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
             })
         self.assertEqual(503, response.status_code, response.text)
         self.assertFalse(cfg_path.exists())
+        self.assertEqual([os.path.realpath(self.data_dir)],
+                         [os.path.realpath(d) for d in unlink_synced])
 
-        # Mode preservation and best-effort directory fsync (EINVAL after replace does not falsely fail).
+        # Mode preservation, restored-file fsync, and best-effort directory fsync (EINVAL ignored).
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
         os.chmod(cfg_path, 0o644)
         before_mode = stat.S_IMODE(cfg_path.stat().st_mode)
         real_fsync = os.fsync
+        real_save_cfg = delivery.save_server_config
+        rollback_reg_fsyncs = []
+        in_rollback = False
+
+        def track_save_cfg(*args, **kwargs):
+            nonlocal in_rollback
+            try:
+                return real_save_cfg(*args, **kwargs)
+            finally:
+                in_rollback = True
 
         def fsync_dir_einval(fd):
-            if stat.S_ISDIR(os.fstat(fd).st_mode):
+            st_mode = os.fstat(fd).st_mode
+            if stat.S_ISDIR(st_mode):
                 raise OSError(errno.EINVAL, 'Invalid argument')
+            if in_rollback and stat.S_ISREG(st_mode):
+                rollback_reg_fsyncs.append(fd)
             return real_fsync(fd)
 
         with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(delivery, 'save_server_config', side_effect=track_save_cfg), \
                 patch.object(os, 'fsync', side_effect=fsync_dir_einval), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
             })
         self.assertEqual(503, response.status_code, response.text)
         self.assertNotIn('could not be restored', response.text)
+        self.assertGreaterEqual(len(rollback_reg_fsyncs), 1)
         self.assertEqual(before_mode, stat.S_IMODE(cfg_path.stat().st_mode))
         self.assertEqual('lib_1', delivery.get_server_config(self.data_dir).get('library_id'))
 
@@ -741,6 +785,119 @@ class AbsRouteTests(unittest.TestCase):
             self.assertTrue(all(d != '' for d in synced_dirs))
         finally:
             os.chdir(old_cwd)
+
+    def test_failed_key_save_keeps_cancel_and_the_live_preview(self):
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        for rollback_fails in (False, True):
+            with self.subTest(rollback_fails=rollback_fails):
+                running, finished = threading.Event(), threading.Event()
+                now = time.time()
+                state = {
+                    '_previews': {
+                        'shown': {'preview_id': 'shown', 'created_at': now},
+                        'uploading': {'preview_id': 'uploading', 'created_at': now},
+                    },
+                    '_cancel_events': {'uploading': running, 'ended': finished},
+                    '_upload_progress': {'uploading': {'sent': 1, 'total': 9}},
+                }
+
+                def replace(src, dst, rollback_fails=rollback_fails, real_replace=os.replace):
+                    if rollback_fails and os.path.basename(src).startswith('.publication-'):
+                        raise OSError('rollback failed')
+                    return real_replace(src, dst)
+
+                client, patch_dir, _ = self._client()
+                with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                        patch.object(os, 'replace', side_effect=replace), \
+                        patch.multiple(delivery, **state), client:
+                    response = client.post('/api/abs/config', json={
+                        'base_url': self.base, 'api_key': 'route-secret'})
+                    self.assertEqual(503, response.status_code, response.text)
+                    self.assertEqual(not rollback_fails, delivery.get_preview('shown') is not None)
+                    self.assertIsNone(delivery.get_preview('uploading'))
+                    cancelled = client.post('/api/abs/cancel', json={'preview_id': 'uploading'})
+                    self.assertTrue(cancelled.json()['cancelling'])
+                    self.assertTrue(running.is_set())
+                    self.assertFalse(delivery.cancel_preview_upload('ended'))
+
+    def test_config_rollback_retries_a_windows_sharing_violation(self):
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        config_file = Path(self.data_dir, delivery.CONFIG_NAME)
+        before = config_file.read_bytes()
+        real_replace = os.replace
+
+        for winerror in (32, 5):
+            with self.subTest(winerror=winerror):
+                blocked = []
+                sleeps = []
+
+                def replace(src, dst, blocked=blocked, winerror=winerror):
+                    if os.path.basename(src).startswith('.publication-') and len(blocked) < 2:
+                        blocked.append(src)
+                        error = PermissionError(errno.EACCES, 'in use')
+                        error.winerror = winerror
+                        raise error
+                    return real_replace(src, dst)
+
+                client, patch_dir, _ = self._client()
+                with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                        patch.object(os, 'replace', side_effect=replace), \
+                        patch.object(editor.time, 'sleep', side_effect=sleeps.append), client:
+                    response = client.post('/api/abs/config', json={
+                        'base_url': 'http://127.0.0.1:65534', 'api_key': 'route-secret'})
+                self.assertEqual(503, response.status_code, response.text)
+                self.assertNotIn('could not be restored', response.text)
+                self.assertEqual(2, len(blocked))
+                self.assertEqual([0.05, 0.1], sleeps)
+                self.assertEqual(before, config_file.read_bytes())
+
+        # Exhausting all 5 attempts sleeps 4 times with exponential backoff and reports failure.
+        exhausted_attempts = []
+        exhausted_sleeps = []
+
+        def always_locked(src, dst):
+            if os.path.basename(src).startswith('.publication-'):
+                exhausted_attempts.append(src)
+                error = PermissionError(errno.EACCES, 'still locked')
+                error.winerror = 32
+                raise error
+            return real_replace(src, dst)
+
+        client, patch_dir, _ = self._client()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'replace', side_effect=always_locked), \
+                patch.object(editor.time, 'sleep', side_effect=exhausted_sleeps.append), \
+                self.assertLogs(editor.logger, level='WARNING'), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': 'http://127.0.0.1:65534', 'api_key': 'route-secret'})
+        self.assertEqual(503, response.status_code, response.text)
+        self.assertIn('Previous server settings could not be restored', response.text)
+        self.assertEqual(5, len(exhausted_attempts))
+        self.assertEqual([0.05, 0.1, 0.2, 0.4], exhausted_sleeps)
+
+        # Non-5/32 OSError raises immediately without sleeping.
+        other_attempts = []
+        other_sleeps = []
+
+        def other_error(src, dst):
+            if os.path.basename(src).startswith('.publication-'):
+                other_attempts.append(src)
+                error = OSError(errno.EEXIST, 'other')
+                error.winerror = 183
+                raise error
+            return real_replace(src, dst)
+
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'replace', side_effect=other_error), \
+                patch.object(editor.time, 'sleep', side_effect=other_sleeps.append), \
+                self.assertLogs(editor.logger, level='WARNING'), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': 'http://127.0.0.1:65534', 'api_key': 'route-secret'})
+        self.assertEqual(503, response.status_code, response.text)
+        self.assertIn('Previous server settings could not be restored', response.text)
+        self.assertEqual(1, len(other_attempts))
+        self.assertEqual([], other_sleeps)
 
     def test_save_config_valid_variants_keep_existing_behavior(self):
         client, patch_dir, patch_keyring = self._client()
@@ -1285,6 +1442,146 @@ class AbsConfigAsyncRouteTests(unittest.IsolatedAsyncioTestCase):
         body = result.json()
         self.assertEqual(self.base, body['base_url'])
         self.assertTrue(body['has_key'])
+
+
+class AbsConfigPropertyTests(unittest.TestCase):
+    """Property: any refused POST /api/abs/config leaves prior state intact (#4083)."""
+
+    @given(
+        prior_bytes=st.one_of(st.none(), st.binary(max_size=128)),
+        prior_mode=st.sampled_from((0o600, 0o644)),
+        prior_key=st.one_of(
+            st.none(),
+            st.text(alphabet='abcdefgh0123456789-_', min_size=1, max_size=24).map(lambda s: f'prior-{s}'),
+        ),
+        has_preview=st.booleans(),
+        has_running_upload=st.booleans(),
+        has_ended_upload=st.booleans(),
+        failure_kind=st.sampled_from(('config_delivery', 'config_oserror', 'key_503', 'key_400', 'key_abort')),
+        new_key=st.text(alphabet='xyzXYZ0123456789-_', min_size=1, max_size=24).map(lambda s: f'newtok-{s}'),
+        new_lib=st.one_of(st.none(), st.text(alphabet='lib_0123', min_size=1, max_size=12)),
+        new_fol=st.one_of(st.none(), st.text(alphabet='fol_0123', min_size=1, max_size=12)),
+    )
+    def test_refused_save_leaves_config_mode_key_preview_and_cancel_intact(
+        self,
+        prior_bytes,
+        prior_mode,
+        prior_key,
+        has_preview,
+        has_running_upload,
+        has_ended_upload,
+        failure_kind,
+        new_key,
+        new_lib,
+        new_fol,
+    ):
+        class _PropertyAbort(BaseException):
+            pass
+
+        base_url = 'http://127.0.0.1:13378'
+        other_url = 'http://127.0.0.1:13379'
+        with tempfile.TemporaryDirectory() as data_dir:
+            cfg_path = Path(data_dir, delivery.CONFIG_NAME)
+            expected_mode = None
+            if prior_bytes is not None:
+                cfg_path.write_bytes(prior_bytes)
+                os.chmod(cfg_path, prior_mode)
+                expected_mode = stat.S_IMODE(cfg_path.stat().st_mode)
+
+            fake_keyring = UnwritableKeyring() if failure_kind == 'key_503' else FakeKeyring()
+            if prior_key is not None:
+                fake_keyring.store[(delivery.CREDENTIAL_SERVICE, base_url)] = prior_key
+            before_store = dict(fake_keyring.store)
+
+            now = time.time()
+            previews = {}
+            cancel_events = {}
+            upload_progress = {}
+            preview_obj = {'preview_id': 'pv_shown', 'created_at': now}
+            running_event = threading.Event()
+            ended_event = threading.Event()
+            if has_preview:
+                previews['pv_shown'] = preview_obj
+            if has_running_upload:
+                cancel_events['pv_running'] = running_event
+                upload_progress['pv_running'] = {'sent': 1, 'total': 9}
+            if has_ended_upload:
+                cancel_events['pv_ended'] = ended_event
+
+            req = editor.AbsConfigRequest(
+                base_url=other_url,
+                api_key=new_key,
+                library_id=new_lib,
+                folder_id=new_fol,
+            )
+
+            patches = [
+                patch.object(editor, 'DATA_DIR', data_dir),
+                patch.object(delivery, '_get_keyring', return_value=fake_keyring),
+                patch.multiple(
+                    delivery,
+                    _previews=previews,
+                    _cancel_events=cancel_events,
+                    _upload_progress=upload_progress,
+                ),
+            ]
+            if failure_kind == 'config_delivery':
+                patches.append(patch.object(
+                    delivery, 'save_server_config',
+                    side_effect=delivery.DeliveryError('Invalid library_id.', 400),
+                ))
+            elif failure_kind == 'config_oserror':
+                patches.append(patch.object(
+                    delivery, 'save_server_config',
+                    side_effect=OSError('disk full'),
+                ))
+            elif failure_kind == 'key_400':
+                patches.append(patch.object(
+                    delivery, 'save_api_key',
+                    side_effect=delivery.DeliveryError('Key rejected.', 400),
+                ))
+            elif failure_kind == 'key_abort':
+                patches.append(patch.object(
+                    delivery, 'save_api_key',
+                    side_effect=_PropertyAbort('abort'),
+                ))
+
+            for item in patches:
+                item.start()
+            try:
+                if failure_kind == 'config_oserror':
+                    with self.assertRaises(OSError):
+                        editor._save_abs_config_sync(req)
+                elif failure_kind == 'key_abort':
+                    with self.assertRaises(_PropertyAbort):
+                        editor._save_abs_config_sync(req)
+                else:
+                    with self.assertRaises(HTTPException) as ctx:
+                        editor._save_abs_config_sync(req)
+                    detail = str(ctx.exception.detail)
+                    self.assertNotIn(new_key, detail)
+                    if prior_key is not None:
+                        self.assertNotIn(prior_key, detail)
+
+                if prior_bytes is None:
+                    self.assertFalse(cfg_path.exists())
+                else:
+                    self.assertTrue(cfg_path.exists())
+                    self.assertEqual(prior_bytes, cfg_path.read_bytes())
+                    self.assertEqual(expected_mode, stat.S_IMODE(cfg_path.stat().st_mode))
+
+                self.assertEqual([], [p.name for p in Path(data_dir).iterdir()
+                                      if p.name.startswith('.publication-')])
+                self.assertEqual(before_store, fake_keyring.store)
+                self.assertEqual(has_preview, delivery.get_preview('pv_shown') == preview_obj)
+                if has_running_upload:
+                    self.assertTrue(delivery.cancel_preview_upload('pv_running'))
+                    self.assertTrue(running_event.is_set())
+                if has_ended_upload and failure_kind.startswith('key_'):
+                    self.assertFalse(delivery.cancel_preview_upload('pv_ended'))
+            finally:
+                for item in reversed(patches):
+                    item.stop()
 
 
 if __name__ == '__main__':
