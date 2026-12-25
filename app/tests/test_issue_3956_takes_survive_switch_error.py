@@ -201,6 +201,21 @@ def _damage_recording(recording, fault):
 
 
 @contextlib.contextmanager
+def _replace_while_opening(recording):
+    """Another program puts the same recording there again, between the look at the file and the opening."""
+    real_open = os.open
+
+    def replace_first(path, *args, **options):
+        if isinstance(path, (str, os.PathLike)) and Path(path) == recording:
+            copy = recording.with_suffix('.new')
+            copy.write_bytes(recording.read_bytes())
+            os.replace(copy, recording)
+        return real_open(path, *args, **options)
+    with patch.object(os, 'open', replace_first):
+        yield
+
+
+@contextlib.contextmanager
 def _close_folder(folder):
     """Nobody may open the folder. Made up with a refused lstat, so it is the same for root and on Windows."""
     def refuse(real):
@@ -261,6 +276,15 @@ class SwitchErrorTests(unittest.TestCase):
                 self.assertEqual(('error.file.take_copy', {'name': 'u1.wav'}), (refusal.key, refusal.values))
                 self.assertIn('u1.wav', str(caught.exception))
                 self.assertNotIn(str(library.root), str(caught.exception))
+
+    def test_a_take_that_another_program_replaces_while_it_is_opened_stops_the_switch(self):
+        for path, switch in self.PATHS.items():
+            with self.subTest(path=path), self._library() as library:
+                before = library.get_files()
+                with _replace_while_opening(library.root / 'voicelines' / 'u1.wav'), \
+                        self.assertRaises(TakeCopyError) as caught:
+                    switch(library)
+                self.assertEqual(('u1.wav', before, []), (caught.exception.take, library.get_files(), library.get_pending()))
 
     def test_a_recordings_folder_that_cannot_be_opened_stops_the_switch(self):
         for path, switch in self.PATHS.items():

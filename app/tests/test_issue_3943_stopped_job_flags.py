@@ -191,6 +191,17 @@ class EveryTaskTests(unittest.TestCase):
                 thread.join()
             self.assertEqual((False, False, False), (state["running"], state["paused"], state["cancel"]))
 
+    def test_a_cancel_of_a_persona_job_that_has_just_ended_changes_nothing(self):
+        class JustEnded(dict):
+            """The job ends between the two looks of the route: the first one still says that it runs."""
+            def __getitem__(self, key):
+                return True if key == "running" else super().__getitem__(key)
+
+        state = JustEnded(core.process_state["persona"], running=False, cancel=False, logs=[])
+        with patch.dict(core.process_state, persona=state):
+            answer = self.jobs.client.post("/api/cancel_persona", json={})
+        self.assertEqual(({"status": "idle"}, False, []), (answer.json(), state["cancel"], state["logs"]))
+
     def test_a_batch_goes_on_unpaused_when_its_paused_worker_dies(self):
         self.jobs.patches[2].stop()  # A real worker this time.
         try:

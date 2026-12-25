@@ -12216,6 +12216,7 @@
   , "test_issue_3943_stopped_job_flags": [
     "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_batch_goes_on_unpaused_when_its_paused_worker_dies"
     , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_cancel_at_the_moment_of_the_end_leaves_no_flag"
+    , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_cancel_of_a_persona_job_that_has_just_ended_changes_nothing"
     , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_cancelled_job_stays_cancelled_until_the_next_start"
     , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_job_whose_worker_could_not_be_cleaned_up_has_no_flag_either"
     , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_refused_start_gives_back_the_status_of_the_job_before_it"
@@ -12237,6 +12238,7 @@
     , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_hard_linked_take_is_copied_too"
     , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_line_list_that_cannot_be_read_stops_the_switch"
     , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_recordings_folder_that_cannot_be_opened_stops_the_switch"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_take_that_another_program_replaces_while_it_is_opened_stops_the_switch"
     , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_take_that_another_windows_program_holds_is_named_as_in_use"
     , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_take_that_cannot_be_read_stops_the_switch_and_is_named"
     , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_an_error_at_any_call_keeps_every_take_when_a_saved_book_is_loaded"
