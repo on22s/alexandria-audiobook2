@@ -388,11 +388,11 @@ def get_persona_state_chunk_indices(script_entries, chunks, speaker, *, state_ta
 
     # Use the same speech preparation as chunk construction, retaining source
     # indices across omitted punctuation and split/verbalized symbols.
-    from project import get_speakable_entries
+    from project import SIGNS_OF_3768, get_speakable_entries
     chunk_rows = [(index, normalize(chunk.get("text"))) for index, chunk in enumerate(chunks)
                   if isinstance(chunk, dict) and str(chunk.get("speaker") or "").strip() == speaker]
-    # A book saved before #3768 has the breaks of the former rule.
-    for contextual_breaks in (True, False):
+    # A book saved before #3831 or #3768 has the breaks of a former rule.
+    for contextual_breaks in (True, SIGNS_OF_3768, False):
         prepared = get_speakable_entries([{**entry, "_source_entry_index": index}
                                           for index, entry in enumerate(script_entries) if isinstance(entry, dict)],
                                          contextual_breaks=contextual_breaks)

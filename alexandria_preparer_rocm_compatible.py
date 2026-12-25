@@ -105,6 +105,8 @@ os.environ["PYTORCH_HIP_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["HSA_ENABLE_SDMA"] = "0"
 os.environ["GPU_MAX_HW_QUEUES"] = "2"
+# Transformers 5 otherwise downloads compiled code for a model on a GPU, and fails offline.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
 import argparse
 import bisect
@@ -247,7 +249,11 @@ def log_torch_info():
 # Check available ASR options
 WHISPERX_AVAILABLE = False
 TRANSFORMERS_WHISPER_AVAILABLE = False
-WAV2VEC2_MODEL_REVISION = "f6b48018ad95afcf85637f433dc0fc4f4672ce34"
+_MODEL_REVISIONS = json.loads(
+    (Path(script_dir) / "app" / "model_revisions.json").read_text(encoding="utf-8")
+)
+WAV2VEC2_MODEL_REVISION = _MODEL_REVISIONS["facebook/wav2vec2-large-960h"]
+DIARIZATION_MODEL_REVISION = _MODEL_REVISIONS["pyannote/speaker-diarization-community-1"]
 
 _whisper_runtime = get_whisper_cpp_runtime(script_dir)
 WHISPER_CPP_BIN = _whisper_runtime['binary']
@@ -1268,7 +1274,10 @@ def _load_diarization_pipeline(hf_token: str, device: str):
         return None
 
     logger.info(f"▶ Initializing pyannote.audio diarization (device={device})...")
-    pipeline = Pipeline.from_pretrained(DIARIZATION_MODEL_ID, token=hf_token)
+    # revision pinned via app/model_revisions.json.
+    pipeline = Pipeline.from_pretrained(  # nosec B615
+        DIARIZATION_MODEL_ID, revision=DIARIZATION_MODEL_REVISION, token=hf_token
+    )
     if pipeline is None:
         raise ValueError("Failed to load pyannote pipeline. Check your token and model permissions.")
 

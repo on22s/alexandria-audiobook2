@@ -75,6 +75,9 @@ class ModelLifecycleTests(unittest.TestCase):
             stack.enter_context(patch.object(engine, '_vram_snapshot', return_value={}))
             stack.enter_context(patch.object(tts.device_utils, 'compute_dtype', return_value=torch.bfloat16))
             stack.enter_context(patch.object(tts.TTSEngine, '_resolve_local_model_path', return_value=None))
+            # Without this the engine downloads the real models, 4.5 GB each.
+            stack.enter_context(patch('huggingface_hub.snapshot_download',
+                                      side_effect=lambda repo_id, **kwargs: repo_id))
             stack.enter_context(patch('torch.cuda.mem_get_info', side_effect=free))
             stack.enter_context(patch('torch.cuda.memory_reserved', return_value=0))
             stack.enter_context(patch('torch.cuda.memory_allocated', return_value=0))

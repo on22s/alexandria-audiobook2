@@ -200,7 +200,7 @@ class SceneBreakExtractionTests(unittest.TestCase):
         self.assertNotIn(SCENE_BREAK_MARKER, extract(body))
 
     def test_rule_beside_a_printed_scene_break_ornament_adds_no_marker(self):
-        for ornament in ('* * *', '◆ ◆ ◆', '•••', '───'):
+        for ornament in ('* * *', '◆ ◆ ◆', '•••', '───', '❦ ❦ ❦', '✿ ✿', '—<br/>❦<br/>—'):
             with self.subTest(ornament=ornament):
                 self.assertNotIn(
                     SCENE_BREAK_MARKER,
@@ -212,8 +212,9 @@ class SceneBreakExtractionTests(unittest.TestCase):
                             '</p><hr/><p>Scene two.</p>'))
 
     def test_rule_beside_a_silent_glyph_ornament_keeps_its_pause(self):
-        # These glyphs need the rule's marker to pause in a single entry.
-        for ornament in ('❦ ❦ ❦', '—', '✿ ✿', '—<br/>❦<br/>—'):
+        # These non-ornament glyphs still need the rule's marker to pause in a single entry
+        # (❦ and ✿ are now printed scene-break ornaments per #3834, covered above).
+        for ornament in ('—', '†', '—<br/>†<br/>—'):
             with self.subTest(ornament=ornament):
                 text = extract('<p>Scene one.</p><hr/><p>' + ornament +
                                '</p><p>Scene two.</p>')

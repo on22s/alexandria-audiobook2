@@ -14,7 +14,7 @@ from epub_readaloud import get_spoken_words, map_spine_to_chunks
 from project import EXPLICIT_SILENCE_MS, ProjectManager, group_into_chunks
 from scene_breaks import is_scene_break_ornament
 from speaker_traits import get_persona_state_chunk_indices
-from speech_policy import SPEECH_BREAKS, get_inline_sign_text, get_scene_break_text, has_former_scene_break
+from speech_policy import SIGNS_OF_3768, SPEECH_BREAKS, get_inline_sign_text, get_scene_break_text, has_former_scene_break
 from speech_text import get_speech_risks, normalize_for_speech
 import stored_company_grouping
 from tts import compute_timeline
@@ -155,10 +155,11 @@ DIVIDERS = [
     ("彼は去った。◆彼女は残った。", ["彼は去った。", "彼女は残った。"]),
     ("Apples • Oranges • Pears", ["Apples", "Oranges", "Pears"]),
     ("First part ■ second part.", ["First part", "second part."]),
-    ("He left.\n♥ ◆ ♥\nShe stayed.", ["He left. heart", "heart She stayed."]),
-    ("He left.\n――☆――\nShe stayed.", ["He left.", "star", "She stayed."]),
-    ("He left.\n☆─☆\nShe stayed.", ["He left. star", "star She stayed."]),
-    ("He left.\n☆・☆ ─\nShe stayed.", ["He left. star ・ star", "She stayed."]),
+    # Ornament lines with ☆ or ♥ divide silently instead of speaking "star"/"heart" (#3877).
+    ("He left.\n♥ ◆ ♥\nShe stayed.", ["He left.", "She stayed."]),
+    ("He left.\n――☆――\nShe stayed.", ["He left.", "She stayed."]),
+    ("He left.\n☆─☆\nShe stayed.", ["He left.", "She stayed."]),
+    ("He left.\n☆・☆ ─\nShe stayed.", ["He left.", "She stayed."]),
     ("He left.\n― 3 ―\nShe stayed.", ["He left.", "3", "She stayed."]),
     ("He left.\n────The Gate────\nShe stayed.", ["He left.", "The Gate", "She stayed."]),
     ("彼は去った。\n――第三章――\n彼女は残った。", ["彼は去った。", "第三章", "彼女は残った。"]),
@@ -322,8 +323,12 @@ class SignContextTests(unittest.TestCase):
             self.assertEqual(1, len(get_takes(f"He left.\n──{speech}──\nShe stayed.")), speech)
 
     def test_stars_and_halfwidth_marks_are_read_as_before(self):
-        for text in ("He was a ★·★·★ hero.", "He left.\n*:･ﾟ✧*:･ﾟ✧\nShe stayed.", "He left.\n*｡ﾟ*\nShe stayed.", "He left.\n*｡ﾞ*\nShe stayed."):
-            self.assertEqual(get_takes(text, contextual_breaks=False), get_takes(text), text)
+        # Inline star runs keep their stars instead of collapsing into a silent emoji divider.
+        self.assertEqual(get_takes("He was a ★·★·★ hero.", contextual_breaks=False), get_takes("He was a ★·★·★ hero."))
+        # Halfwidth kana voicing-mark ornaments divide silently (#3878); old saved
+        # takes with ･ﾟ remain supported by map_spine_to_chunks.
+        for text in ("He left.\n*:･ﾟ✧*:･ﾟ✧\nShe stayed.", "He left.\n*｡ﾟ*\nShe stayed.", "He left.\n*｡ﾞ*\nShe stayed."):
+            self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)], get_takes(text), text)
         for text in ("The hotel has ★─★ on its door.", "She got ★·3 for it."):
             self.assertEqual(1, len(get_takes(text)), text)
 
@@ -387,6 +392,174 @@ class SignContextTests(unittest.TestCase):
         for text in ("— Chapter 1", "- -Chapter 1 -", "—Chapter 1\nHe left—", "x- Chapter 1 -", "—", "- -", ""):
             self.assertFalse(project.is_keyword_chapter_heading(text), text)
         self.assertEqual("The Gate —", project.get_heading_core("The Gate —"))
+
+    def test_cjk_zero_sign_between_digits_is_spoken_as_zero(self):
+        """○ (U+25CB) inside CJK numerals reads as 〇 (U+3007) without breaking hidden names (#3831)."""
+        for source, expected in (
+            ("那是一九○三年的事。", "那是一九〇三年的事。"),
+            ("二○○三年，他回来了。", "二〇〇三年，他回来了。"),
+            ("彼は一九○三年に生まれた。", "彼は一九〇三年に生まれた。"),
+            ("一九八○年代の話。", "一九八〇年代の話。"),
+            ("三○一号室で待っている。", "三〇一号室で待っている。"),
+            ("二○○○年になった。", "二〇〇〇年になった。"),
+            ("第一百○三章。", "第一百〇三章。"),
+            ("他生于二○○○", "他生于二〇〇〇"),
+            ("一九三○至一九四○", "一九三〇至一九四〇"),  # any word can follow one zero, or nothing
+            ("他跑了三○公里。", "他跑了三〇公里。"),
+            ("他二○岁。", "他二〇岁。"),
+            ("五○○多人来了。", "五〇〇多人来了。"),
+            ("三○○餘年。", "三〇〇餘年。"),
+            ("一九○○到一九○五年。", "一九〇〇到一九〇五年。"),
+            ("三○○至五○○人。", "三〇〇至五〇〇人。"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual([(expected, None)], get_takes(source))
+                self.assertEqual(expected, normalize_for_speech(source).removesuffix("." if expected[-1] == "〇" else ""))
+        for guard in ("（○○と○○）", "ある○月○日に出会った。", "一 ○ 二", "第一○○中学", "他有二十○个。", "王五○○到了。"):
+            with self.subTest(guard=guard):
+                self.assertNotIn("〇", normalize_for_speech(guard))
+        self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)],
+                         get_takes("He left.\n○\nShe stayed."))
+
+    def test_bracketed_hidden_name_lines_give_no_title_pauses(self):
+        """Bracketed lines with hidden-name runs do not become framed titles (#3879)."""
+        for line in (
+            "（○○と○○）",
+            "[██████ was killed by ██]",
+            "(____ is the capital of ____)",
+            "(●´ω｀●)",
+            "【○○は○○】",
+            "（○小学校の○○）",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{line}\nShe stayed.")])
+        for framed in ("【◆第三章◆】", "[◆ Chapter 3 ◆]", "(■ Chapter 3 ■)", "【●●第一章●●】", "–_– The Gate –_–", "____[The Gate]____"):
+            with self.subTest(framed=framed):
+                pauses = [pause for _, pause in get_takes(f"He left.\n{framed}\nShe stayed.")]
+                self.assertEqual(2, pauses.count(EXPLICIT_SILENCE_MS))
+
+    def test_ornament_and_emoji_dividers_pause_without_speaking(self):
+        """Standalone dashes, ornaments, halfwidth marks, stars/hearts and ⭐/❤ runs divide silently (#3832,#3834,#3877,#3878,#3934)."""
+        for line in (
+            "———", "—————", "--------", "- - -", "–––", "−−−", "－－－",
+            "＊\u3000＊\u3000＊", "※", "⁂", "・・・", "❦", "✦ ✦ ✦", "◎", "▼", "═══════", "~~~~", "～～～～",
+            "――☆――", "♥ ◆ ♥", "☆─☆─☆", "☆・☆ ─", "♪ ☆ ♪",
+            "*:･ﾟ✧*:･ﾟ✧", "*｡ﾟ*", "*｡ﾞ*", "ﾞ", "｡ﾟ+.ﾟ｡",
+            "⭐⭐⭐", "❤️❤️❤️", "❤❤❤", "♥♥♥",
+        ):
+            with self.subTest(line=line):
+                text = f"He left.\n\n{line}\n\nShe stayed."
+                self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)], get_takes(text))
+                self.assertTrue(is_scene_break_ornament(line), line)
+                self.assertEqual([], get_spoken_words(line), line)
+                self.assertEqual("He left. She stayed.".split(), normalize_for_speech(text).split())
+                self.assertEqual([], project.get_speakable_entries([entry(line)]))
+                self.assertEqual(["", ""], [row["instruct"] for row in group_into_chunks([entry(text)])])
+        # Mid-line emoji runs of ⭐ and ❤ also divide.
+        for mid in ("End. ⭐⭐⭐ Start.", "End. ❤❤❤ Start.", "End. ❤️❤️❤️ Start."):
+            with self.subTest(mid=mid):
+                self.assertEqual([("End.", EXPLICIT_SILENCE_MS), ("Start.", None)], get_takes(mid))
+        # Framed titles with ♥/☆/❤️ pause without speaking 'heart'/'star'.
+        for framed in ("*♥* The Storm *♥*", "**❤️ The Storm ❤️**", "☆·The Storm·☆"):
+            with self.subTest(framed=framed):
+                takes = get_takes(f"He left.\n{framed}\nShe stayed.")
+                self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("The Storm", EXPLICIT_SILENCE_MS), ("She stayed.", None)], takes)
+        # Guards: single dash, silent replies, lone ♥/❤/⭐, elongation ~, inline ・, and real halfwidth kana words stay intact.
+        for non_divider in ("—", "--", "——", "…", "“…”", "「……」", "・", "～", "・・", "👍", "♥?!", "…☆"):
+            with self.subTest(non_divider=non_divider):
+                self.assertFalse(is_scene_break_ornament(non_divider), non_divider)
+                self.assertEqual(1, len(get_takes(f"He left.\n{non_divider}\nShe stayed.")))
+        self.assertEqual([("I heart you!", None)], get_takes("I ❤︎ you!"))
+        for line in ("“How kind!” ❤️❤️ she wrote.", "“Wait! ⭐⭐ No!” he said.", "He saw J. ⭐⭐ Smith.", "उसने डॉ. ⭐⭐ को देखा।"):
+            with self.subTest(line=line):
+                self.assertEqual(1, len(get_takes(line)))
+        self.assertEqual("The family left.", normalize_for_speech("The 👩‍❤️‍👩 family left."))
+        self.assertEqual([("good food", None)], get_takes("good⭐⭐⭐food"))  # a rating or a word next to it stays
+        self.assertEqual([("He gave   to it.".split(), None)], [(text.split(), pause) for text, pause in get_takes("He gave ⭐⭐⭐ to it.")])
+        self.assertEqual("I heart you!", normalize_for_speech("I ♥ you!"))
+        self.assertEqual("I heart you!", normalize_for_speech("I ❤ you!"))
+        self.assertEqual("I heart you!", normalize_for_speech("I ❤️ you!"))
+        self.assertEqual([("彼はﾊﾟﾝを食べた。", None)], get_takes("彼はﾊﾟﾝを食べた。"))
+
+    def test_inline_signs_inside_sentences_make_no_scene_break(self):
+        """Abbreviations, redacted names, middle dots, math, spaced italic closers, quotes and script stops (#3833)."""
+        for source, expected in (
+            ("Mr. *** was old.", "Mr. was old."),
+            ("Mr. *** Smith arrived.", "Mr. Smith arrived."),
+            ("M. *** était vieux.", "M. était vieux."),
+            ("Mr. ─── was old.", "Mr. — was old."),
+            ("Agent ███ was here.", "Agent was here."),
+            ("哈利 · 波特笑了。", "哈利 波特笑了。"),
+            ("5 * 3 = 15.", "5 3 = 15."),
+            ("He read _Emma! _ and left.", "He read _Emma! and left."),
+            ("He read _Audacity! _ Then he left.", "He read _Audacity! Then he left."),
+            ("“Wait! ─── No!” he said.", "“Wait! — No!” he said."),
+            ("「待って！ ─── だめだ！」と彼は言った。", "「待って！ — だめだ！」と彼は言った。"),
+            ("“How kind!” * he said.", "“How kind!” he said."),
+            ("He read □⁉ Then he left.", "He read⁉ Then he left."),
+            ("He read □‼ Then he left.", "He read‼ Then he left."),
+            ("He read □؟ Then he left.", "He read؟ Then he left."),
+            ("He read □। Then he left.", "He read। Then he left."),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual([(expected, None)], get_takes(source))
+        # Guards: free signs between finished sentences, standalone bullets, and dashes outside quotes still divide.
+        for source, takes in (
+            ("He left. *** She stayed.", ["He left.", "She stayed."]),
+            ("He left. ─── She stayed.", ["He left.", "She stayed."]),
+            ("He left. █ She stayed.", ["He left.", "She stayed."]),
+            ("He left. ███ She stayed.", ["He left.", "She stayed."]),
+            ("He left. · She stayed.", ["He left.", "She stayed."]),
+            ("“Go!” ────── She stayed.", ["“Go!”", "She stayed."]),
+            ("He left. * She stayed.", ["He left.", "She stayed."]),
+            ("* item one\n* item two", ["item one", "item two"]),
+            # A sign between words, as in a list, pauses as before.
+            ("Milk ● Eggs ● Bread", ["Milk", "Eggs", "Bread"]),
+            ("Home · About", ["Home", "About"]),
+            ("第一章 · 风起", ["第一章", "风起"]),
+            ("The █ sign.", ["The", "sign."]),
+            # These abbreviations also end a sentence.
+            ("He was John Jones Jr. *** The next day it rained.", ["He was John Jones Jr.", "The next day it rained."]),
+            ("Elm St. *** The next day it rained.", ["Elm St.", "The next day it rained."]),
+            ("At 5 P.M. *** The next day it rained.", ["At 5 P.M.", "The next day it rained."]),
+            ("He had seen the Rev. * * * The next day it rained.", ["He had seen the Rev.", "The next day it rained."]),
+            # A paragraph without its closing mark is no open quotation.
+            ("“It was late. ─── The scene changed. “Go,” he said.", ["“It was late.", "The scene changed. “Go,” he said."]),
+            ("वह गया। ─── वह रुकी।", ["वह गया।", "वह रुकी।"]),
+            ("“How kind!” * He left.", ["“How kind!”", "He left."]),
+        ):
+            with self.subTest(guard=source):
+                pauses = [EXPLICIT_SILENCE_MS] * (len(takes) - 1) + [None]
+                self.assertEqual(list(zip(takes, pauses, strict=True)), get_takes(source))
+
+    def test_unambiguous_rare_title_frames_keep_both_pauses(self):
+        """Unambiguous rare frames pause around the title while ambiguous bold/italic quotes stay as on main (#3880)."""
+        for line in (
+            ">*\x3c The Storm >*\x3c",
+            "*'* The Storm *'*",
+            "**※ The Storm ※**",
+            "**[ The Storm ]**",
+            "**⚔️ The Storm ⚔️**",
+            "**⭐ The Storm ⭐**",
+            "**※ 第三章 ※**",
+        ):
+            with self.subTest(line=line):
+                chunks = group_into_chunks([entry(f"He left.\n{line}\nShe stayed.")])
+                pauses = [row.get("pause_after") for row in chunks]
+                self.assertEqual(2, pauses.count(EXPLICIT_SILENCE_MS), chunks)
+                self.assertIsNone(pauses[-1])
+                self.assertFalse(any("Set apart" in (row.get("instruct") or "") for row in chunks), chunks)
+        # Ambiguous cases that text alone cannot separate from italic/bold speech stay as on main (0 pauses).
+        for ambiguous in (
+            "_“The Westminster Gazette,” 25 September._",
+            "**“The Storm”**",
+            "**【第一章】**",
+            "**⚔️ The Storm**",
+            "**[ System: Level up ]**",
+            "**[ He left the house. ]**",
+        ):
+            with self.subTest(ambiguous=ambiguous):
+                self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{ambiguous}\nShe stayed.")])
 
 
 class SavedBreakLayoutTests(unittest.TestCase):
@@ -498,9 +671,16 @@ class SavedBreakLayoutTests(unittest.TestCase):
             self.assertEqual((len(rows), [0, 1, 2]), (cursor, [row["segment_index"] for row in mapping]))
 
     def test_no_word_changes_between_the_rules(self):
+        """The two former rules say the same words. Today only the star or heart of an ornament is silent (#3877)."""
+        def get_words(text, **options):
+            return [word for take, _ in get_takes(text, **options) for word in get_spoken_words(take)]
         for text in [text for text, _ in DASHES + SILENT_MARKS + DIVIDERS]:
-            former = [word for take, _ in get_takes(text, contextual_breaks=False) for word in get_spoken_words(take)]
-            self.assertEqual(former, [word for take, _ in get_takes(text) for word in get_spoken_words(take)], text)
+            former = get_words(text, contextual_breaks=False)
+            self.assertEqual(former, get_words(text, contextual_breaks=SIGNS_OF_3768), text)
+            if any(set(line) & set("☆♥") and is_scene_break_ornament(line) for line in text.split("\n")):
+                self.assertTrue({"star", "heart"} & set(former), text)
+                former = [word for word in former if word not in ("star", "heart")]
+            self.assertEqual(former, get_words(text), text)
 
     def test_the_first_heading_of_a_spoken_entry_is_cut_with_the_same_rule(self):
         script = [entry("Chapter 3: The Gate\n\nIt was─a lamp.\n\n──────\n\n“No──” she said.", spoken=True)]

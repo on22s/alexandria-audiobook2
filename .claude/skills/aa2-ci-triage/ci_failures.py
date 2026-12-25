@@ -23,13 +23,20 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-# Reuse the application's pure-stdlib credential scrubber without importing
-# the application, its configuration, or optional runtime dependencies.
-_spec = importlib.util.spec_from_file_location(
-    "_ci_diagnostics", Path(__file__).resolve().parents[3] / "app/diagnostics.py")
-_diagnostics = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_diagnostics)
-redact = _diagnostics.get_redacted_credentials
+
+def _load_app_module(name):
+    spec = importlib.util.spec_from_file_location(
+        f"_ci_{name}", Path(__file__).resolve().parents[3] / f"app/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Reuse the application's credential scrubber, and its one rule for which checks
+# count. Both are pure stdlib: this imports neither the application nor its
+# configuration or optional runtime dependencies.
+redact = _load_app_module("diagnostics").get_redacted_credentials
+ready = _load_app_module("mark_pr_ready")
 
 TEST_HEADER = re.compile(r"^(FAIL|ERROR): (\w+) \(([\w.]+)\)(?: \((.*)\))?\s*$")
 SUMMARY = re.compile(r"^(Ran \d+ tests? in [\d.]+s|FAILED \(.*\)|OK(?: \(.*\))?)\s*$")
@@ -150,23 +157,27 @@ def get_earlier_failed_attempts(repo, run_id, latest):
 
 
 def get_pr_runs(repo, pr):
-    data = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json",
-                         "headRefOid,headRefName,statusCheckRollup,title"))
+    """The PR's head, and the runs behind its failed checks. `mark_pr_ready.py` decides which checks are open."""
+    data = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "headRefOid,headRefName,title"))
+    data["incomplete_checks"] = []
+    try:
+        checks = ready.get_head_checks(repo, data["headRefOid"])
+    except RuntimeError as error:
+        raise RuntimeError(redact(str(error))) from None
+    try:
+        required_checks = ready.get_required_checks(repo)
+    except RuntimeError as error:
+        # The failed jobs are still worth reading. Without the names, the result is never called clean.
+        required_checks = set()
+        data["incomplete_checks"].append(redact(str(error)))
+    open_checks = ready.get_open_checks(checks, required_checks)
     runs = set()
-    checks = data["statusCheckRollup"]
-    if checks is None:
-        checks = []
-    if not isinstance(checks, list) or not all(isinstance(check, dict) for check in checks):
-        raise RuntimeError("Invalid GitHub check inventory")
-    data["statusCheckRollup"] = checks
-    data["unmapped_failed_checks"] = False
-    for check in checks:
-        if check.get("conclusion") in FAILED_CONCLUSIONS:
-            match = re.search(r"/actions/runs/(\d+)", check.get("detailsUrl") or "")
-            if match:
-                runs.add(int(match.group(1)))
-            else:
-                data["unmapped_failed_checks"] = True
+    for check in open_checks:
+        match = re.search(r"/actions/runs/(\d+)", check.get("details_url") or check.get("html_url") or "")
+        if match and check["conclusion"] in FAILED_CONCLUSIONS:
+            runs.add(int(match.group(1)))
+        else:
+            data["incomplete_checks"].append(redact(check["problem"]))
     return data, sorted(runs)
 
 
@@ -217,13 +228,8 @@ def main(argv=None):
         pr, run_ids = get_pr_runs(repo, args.pr)
         header = f"PR #{args.pr} head {pr['headRefOid'][:10]} ({pr['headRefName']})"
     header = redact(header)
-    pending = False
-    if not args.run:
-        checks = pr["statusCheckRollup"]
-        pending = pr.get("unmapped_failed_checks", False) or not checks or any(
-            check.get("status") not in (None, "COMPLETED")
-            or check.get("state") not in (None, "SUCCESS")
-            or check.get("conclusion") not in ({None, "SUCCESS"} | FAILED_CONCLUSIONS) for check in checks)
+    incomplete_checks = [] if args.run else pr["incomplete_checks"]
+    pending = bool(incomplete_checks)
     results, retried = [], []
     for run_id in run_ids:
         meta, jobs = get_failures_of_run(repo, run_id, args.attempt)
@@ -238,7 +244,7 @@ def main(argv=None):
 
     if args.json:
         print(json.dumps({"repo": repo, "target": header, "baseline_run": baseline_run,
-                          "checks_pending": pending,
+                          "checks_pending": pending, "incomplete_checks": incomplete_checks,
                           "earlier_failed_attempts": retried, "jobs": [
             {**{k: v for k, v in job.items() if k != "failures"}, "failures": [
                 {"test": t, "class": c, **entry,
@@ -259,6 +265,8 @@ def main(argv=None):
     if not results:
         if pending:
             print("CI pending/incomplete: no completed clean result is established.")
+            for problem in incomplete_checks:
+                print(f"   {problem}")
             return 2
         print("No failing jobs" + (" in the latest attempt." if retried else "."))
         return 0

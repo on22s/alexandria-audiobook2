@@ -24,7 +24,7 @@ It reads each failing job's own log, names the repo explicitly (this checkout's
 `upstream` remote makes a bare `gh` call resolve to Finrandojin's repo and 404),
 and prints per job: the failing `module.Class.test` with subtest count and its
 first error line, or, when no unit test failed, the failed step and its
-`##[error]` lines. It is read-only. Exit 0 means no observed failures in completed checks, 1 means failed jobs, and 2 means checks are absent, pending, or incomplete. JSON includes `checks_pending`. A failed main run can establish a known failure but cannot establish that an unobserved test passed. PR mode inspects currently failed check runs; use `--run` to inspect the history of a now-green rerun.
+`##[error]` lines. It is read-only. Exit 0 means no observed failures in completed checks, 1 means failed jobs, and 2 means checks are absent, pending, or incomplete. Only the newest run of each check counts. A skipped job counts as passed, unless `main` requires it. JSON includes `checks_pending`. A failed main run can establish a known failure but cannot establish that an unobserved test passed. PR mode inspects currently failed check runs; use `--run` to inspect the history of a now-green rerun.
 
 ## 2. Classify each failure, with evidence
 
