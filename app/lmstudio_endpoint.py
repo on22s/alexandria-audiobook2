@@ -10,12 +10,47 @@ class _NoNativeRedirects(HTTPRedirectHandler):
         return None
 
 
+def parse_http_probe_url(url):
+    """Return split HTTP(S) probe URL parts, or None for unsafe or invalid URLs."""
+    if not isinstance(url, str) or not url:
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in url):
+        return None
+    try:
+        parsed = urlsplit(url)
+        scheme = parsed.scheme.lower()
+        if scheme not in ('http', 'https'):
+            return None
+        if not parsed.hostname or '\\' in parsed.netloc or '@' in parsed.netloc:
+            return None
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None and port == 0:
+        return None
+    return parsed
+
+
+def get_http_probe_root(base_url):
+    """Return normalized HTTP(S) probe root without trailing /v1, query, or fragment."""
+    parsed = parse_http_probe_url(base_url)
+    if parsed is None:
+        return None
+    path = parsed.path.rstrip('/')
+    if path.endswith('/v1'):
+        path = path[:-3].rstrip('/')
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc, path, '', ''))
+
+
 def open_no_redirect(request, timeout=5):
     """Open a probe request without following redirects.
 
     A redirect must never carry an Authorization header to another origin, so
     native and llama.cpp probes share this opener rather than each deciding.
     """
+    target_url = request.full_url if isinstance(request, Request) else request
+    if parse_http_probe_url(target_url) is None:
+        raise ValueError('probe URL must use http or https with a valid host')
     return build_opener(_NoNativeRedirects()).open(request, timeout=timeout)
 
 
@@ -72,20 +107,16 @@ def get_lmstudio_endpoint_status(base_url, model_name, api_key=None, timeout=5, 
     configured on the profile); only when absent is a bearer built from api_key.
     """
     try:
-        url = urlsplit(base_url)
-        if url.scheme not in ('http', 'https') or not url.hostname:
+        root = get_http_probe_root(base_url)
+        if root is None:
             return None
-        path = url.path.rstrip('/')
-        if path.endswith('/v1'):
-            path = path[:-3]
         headers = {'Accept': 'application/json'}
         if authorization:
             headers['Authorization'] = authorization
         elif api_key:
             headers['Authorization'] = 'Bearer ' + api_key
         for version in (1, 0):
-            endpoint = urlunsplit((url.scheme, url.netloc,
-                                   path + '/api/v%d/models' % version, '', ''))
+            endpoint = '%s/api/v%d/models' % (root, version)
             try:
                 with open_no_redirect(Request(endpoint, headers=headers),
                                       timeout=timeout) as response:

@@ -13,8 +13,13 @@ Setup tab has been wrong on every load since the project moved to llama.cpp.
 import io
 import json
 import os
+from pathlib import Path
+import tempfile
+import threading
 import unittest
 import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 import lmstudio_settings as ls
@@ -261,6 +266,144 @@ class LlamaCppStatusTests(unittest.TestCase):
                             or ls.get_llama_cpp_status('http://other/v1', 'qwen3-14b'))
         for secret in ('first-fixture', 'second-fixture'):
             self.assertNotIn(secret, repr(ls._props_miss))
+
+    def test_file_url_cannot_read_local_props_file(self):
+        from lmstudio_endpoint import open_no_redirect
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "props").write_text(json.dumps(PROPS), encoding="utf-8")
+            file_url = root.as_uri()
+            localhost_file_url = file_url.replace("file:///", "file://localhost/", 1)
+            upper_file_url = "FILE" + file_url[4:]
+            self.assertIsNone(ls.get_llama_cpp_status(file_url, "qwen3-14b"))
+            self.assertIsNone(ls.get_llama_cpp_status(localhost_file_url, "qwen3-14b"))
+            self.assertIsNone(ls.get_llama_cpp_status(upper_file_url, "qwen3-14b"))
+            with patch.object(ls, "open_no_redirect",
+                              side_effect=AssertionError("must not open file:// URL")):
+                self.assertIsNone(ls.get_llama_cpp_status(file_url, "qwen3-14b"))
+                self.assertIsNone(ls.get_llama_cpp_status(localhost_file_url, "qwen3-14b"))
+            with self.assertRaises(ValueError):
+                open_no_redirect(urllib.request.Request(file_url + "/props"), timeout=1)
+            with self.assertRaises(ValueError):
+                open_no_redirect(urllib.request.Request(localhost_file_url + "/props"), timeout=1)
+        self.assertEqual({}, ls._props_miss)
+
+    def test_rejects_non_http_schemes_invalid_hosts_ports_and_control_chars(self):
+        invalid_urls = (
+            "",
+            None,
+            123,
+            "file:///tmp/props",
+            "FILE:///tmp/props",
+            "ftp://127.0.0.1/v1",
+            "FTP://127.0.0.1:21/v1",
+            "data://text/plain,{}",
+            "data:application/json,{}",
+            "http://",
+            "https://",
+            "http:///v1",
+            "http://:8080/v1",
+            "http:127.0.0.1:8080/v1",
+            "http://127.0.0.1:0/v1",
+            "http://127.0.0.1:99999/v1",
+            "http://127.0.0.1:abc/v1",
+            "http://[::1/v1",
+            "http://user:pass@127.0.0.1:8080/v1",
+            "http://127.0.0.1\\@evil.invalid/v1",
+            "http://127.0.0.1:8080\r\n/v1",
+            "http://127.0.0.1:8080/v1\nX-Injected: 1",
+            "http://127.0.0.1:8080\t/v1",
+            "http://127.0.0.1:8080/\x00v1",
+            "http://127.0.0.1:8080/\x7fv1",
+            "http://bad host:8080/v1",
+            " http://127.0.0.1:8080/v1",
+            "http://127.0.0.1:8080/v1 ",
+        )
+        with patch.object(ls, "open_no_redirect") as opener:
+            for bad_url in invalid_urls:
+                with self.subTest(bad_url=bad_url):
+                    self.assertIsNone(ls.get_llama_cpp_status(bad_url, "qwen3-14b"))
+        opener.assert_not_called()
+        self.assertEqual({}, ls._props_miss)
+
+    def test_strips_trailing_v1_only_on_path_and_normalizes_uppercase_scheme(self):
+        cases = (
+            ("http://v1.example.com:8080", "http://v1.example.com:8080/props"),
+            ("http://v1.example.com:8080/v1", "http://v1.example.com:8080/props"),
+            ("http://v1.example.com:8080/v1/", "http://v1.example.com:8080/props"),
+            ("http://127.0.0.1:8080/api/v1", "http://127.0.0.1:8080/api/props"),
+            ("http://127.0.0.1:8080/api/v1/", "http://127.0.0.1:8080/api/props"),
+            ("http://127.0.0.1:8080/myv1", "http://127.0.0.1:8080/myv1/props"),
+            ("http://127.0.0.1:8080/v1/extra", "http://127.0.0.1:8080/v1/extra/props"),
+            ("HTTP://v1.example.com:8080/v1", "http://v1.example.com:8080/props"),
+            ("HTTPS://v1.example.com:8443/v1/?q=1#frag", "https://v1.example.com:8443/props"),
+            ("http://[::1]:8080/v1", "http://[::1]:8080/props"),
+        )
+        for base_url, expected_url in cases:
+            with self.subTest(base_url=base_url):
+                seen = []
+                def opener(request, timeout=None):
+                    seen.append(request.full_url)
+                    return _Ctx(json.dumps(PROPS).encode())
+                with patch.object(ls, "open_no_redirect", opener):
+                    status = ls.get_llama_cpp_status(base_url, "qwen3-14b")
+                self.assertTrue(status["loaded"])
+                self.assertEqual([expected_url], seen)
+
+        calls = []
+        def refusing(request, timeout=None):
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+        with patch.object(ls, "open_no_redirect", refusing):
+            self.assertIsNone(ls.get_llama_cpp_status("HTTP://127.0.0.1:8099/v1", "m"))
+            self.assertIsNone(ls.get_llama_cpp_status("http://127.0.0.1:8099/v1/", "m"))
+        self.assertEqual(["http://127.0.0.1:8099/props"], calls)
+
+    def test_valid_local_http_parity_for_v1_trailing_slash_prefix_and_uppercase_scheme(self):
+        seen_paths = []
+        body = json.dumps(PROPS).encode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen_paths.append(self.path)
+                if self.path in ("/props", "/api/props"):
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        def close():
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.addCleanup(close)
+
+        port = server.server_port
+        cases = (
+            (f"http://127.0.0.1:{port}", "/props"),
+            (f"http://127.0.0.1:{port}/v1", "/props"),
+            (f"http://127.0.0.1:{port}/v1/", "/props"),
+            (f"HTTP://127.0.0.1:{port}/v1", "/props"),
+            (f"http://127.0.0.1:{port}?token=ignored#frag", "/props"),
+            (f"http://127.0.0.1:{port}/v1?token=ignored#frag", "/props"),
+            (f"http://127.0.0.1:{port}/api/v1", "/api/props"),
+        )
+        for base_url, expected_path in cases:
+            with self.subTest(base_url=base_url):
+                seen_paths.clear()
+                status = ls.get_llama_cpp_status(base_url, "qwen3-14b")
+                self.assertIsNotNone(status)
+                self.assertTrue(status["loaded"])
+                self.assertEqual([expected_path], seen_paths)
 
 
 class DispatchTests(unittest.TestCase):
