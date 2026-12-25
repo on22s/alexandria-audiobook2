@@ -1,0 +1,124 @@
+"""Hypothesis property tests for app/epub_readaloud.py security invariants (#4167).
+
+Kept in a separate module so test_epub_readaloud_dos_safety.py stays bare-Python CI safe.
+Synthetic inputs only.
+"""
+import io
+import unittest
+import zipfile
+
+from hypothesis import example, given, strategies as st
+
+import epub_readaloud as er
+from tests import hypothesis_profile as _hypothesis_profile
+from tests.test_epub_readaloud_dos_safety import _make_epub, _shift_utf7_markup
+
+assert _hypothesis_profile.ACTIVE_SETTINGS is not None
+
+_ENTITY_NAME = st.from_regex(r"[a-z][a-z0-9]{0,7}", fullmatch=True).filter(
+    lambda name: name not in {"amp", "lt", "gt", "quot", "apos"}
+)
+_ENTITY_VALUE = st.from_regex(r"[A-Za-z0-9 ]{1,32}", fullmatch=True)
+
+
+class EpubReadaloudSecurityProperties(unittest.TestCase):
+    @given(
+        name=_ENTITY_NAME,
+        value=_ENTITY_VALUE,
+        media_type=st.sampled_from(["application/xhtml+xml", "text/html"]),
+        codec=st.sampled_from(["utf-8", "utf-7", "utf-16"]),
+    )
+    @example(name="x", value="EXPANDED", media_type="application/xhtml+xml", codec="utf-7")
+    @example(name="x", value="EXPANDED", media_type="text/html", codec="utf-8")
+    @example(name="x", value="EXPANDED", media_type="text/html", codec="utf-7")
+    def test_internal_entity_never_expands_in_get_xhtml_segments(
+        self, name, value, media_type, codec
+    ):
+        """For any benign internal entity, media type, and encoding, &name; stays literal."""
+        xml_decl_enc = {"utf-8": "utf-8", "utf-7": "UTF-7", "utf-16": "UTF-16"}[codec]
+        xml_text = (
+            f'<?xml version="1.0" encoding="{xml_decl_enc}"?>'
+            f'<!DOCTYPE html [<!ENTITY {name} "{value}">]>'
+            f'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>&{name};</p></body></html>'
+        )
+        doc = _shift_utf7_markup(xml_text) if codec == "utf-7" else xml_text.encode(codec)
+        chapter_name = "OEBPS/ch1.html" if media_type == "text/html" else "OEBPS/ch1.xhtml"
+        epub = _make_epub(
+            chapter_name=chapter_name,
+            chapter_bytes=doc,
+            chapter_media_type=media_type,
+        )
+        _root, segments, full_text = er.get_xhtml_segments(
+            epub, chapter_name, media_type=media_type
+        )
+        self.assertEqual([f"&{name};"], [s["text"] for s in segments])
+        self.assertEqual(f"&{name};", full_text)
+
+    @given(
+        payload_len=st.integers(min_value=64, max_value=4096),
+        limit=st.integers(min_value=1, max_value=4096),
+    )
+    @example(payload_len=512, limit=64)
+    @example(payload_len=128, limit=128)
+    def test_svg_has_text_respects_max_bytes_boundary(self, payload_len, limit):
+        """_svg_has_text rejects every valid SVG strictly above max_bytes and accepts at/below."""
+        prefix = b'<svg xmlns="http://www.w3.org/2000/svg"><!-- '
+        suffix = b' --></svg>'
+        pad_len = max(0, payload_len - len(prefix) - len(suffix))
+        svg = prefix + (b"a" * pad_len) + suffix
+        if len(svg) > limit:
+            with self.assertRaisesRegex(ValueError, "limit|exceeds"):
+                er._svg_has_text(io.BytesIO(svg), max_bytes=limit)
+        else:
+            self.assertFalse(er._svg_has_text(io.BytesIO(svg), max_bytes=limit))
+
+    @given(
+        depth=st.integers(min_value=1, max_value=5),
+        fanout=st.integers(min_value=2, max_value=6),
+        codec=st.sampled_from(["utf-8", "utf-7"]),
+    )
+    @example(depth=2, fanout=4, codec="utf-8")
+    @example(depth=2, fanout=4, codec="utf-7")
+    def test_nested_entity_chains_are_always_rejected(self, depth, fanout, codec):
+        """Any nested internal entity chain is refused before expansion."""
+        xml_decl_enc = "UTF-7" if codec == "utf-7" else "utf-8"
+        decls = ['<!ENTITY e0 "x">']
+        for level in range(1, depth + 1):
+            decls.append(f'<!ENTITY e{level} "{f"&e{level - 1};" * fanout}">')
+        xml_text = (
+            f'<?xml version="1.0" encoding="{xml_decl_enc}"?>'
+            f'<!DOCTYPE html [{"".join(decls)}]>'
+            f'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>&e{depth};</p></body></html>'
+        )
+        doc = _shift_utf7_markup(xml_text) if codec == "utf-7" else xml_text.encode(codec)
+        epub = _make_epub(chapter_bytes=doc)
+        with self.assertRaisesRegex(ValueError, "entity|entities"):
+            er.get_xhtml_segments(epub, "OEBPS/ch1.xhtml", media_type="application/xhtml+xml")
+
+    @given(
+        size=st.integers(min_value=16, max_value=2048),
+        budget=st.integers(min_value=1, max_value=2048),
+    )
+    @example(size=1024, budget=512)
+    @example(size=256, budget=256)
+    def test_stream_retained_member_enforces_byte_budget(self, size, budget):
+        """_stream_retained_member refuses payloads above max_bytes and preserves exact bytes within."""
+        payload = (b"abcdefghij" * ((size // 10) + 1))[:size]
+        src_buf = io.BytesIO()
+        with zipfile.ZipFile(src_buf, "w", zipfile.ZIP_STORED) as zf:
+            zf.writestr("OEBPS/asset.bin", payload)
+        out_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(src_buf.getvalue())) as src, \
+                zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as dst:
+            if size > budget:
+                with self.assertRaises(ValueError):
+                    er._stream_retained_member(src, dst, "OEBPS/asset.bin", max_bytes=budget)
+            else:
+                er._stream_retained_member(src, dst, "OEBPS/asset.bin", max_bytes=budget)
+        if size <= budget:
+            with zipfile.ZipFile(io.BytesIO(out_buf.getvalue())) as check:
+                self.assertEqual(payload, check.read("OEBPS/asset.bin"))
+
+
+if __name__ == "__main__":
+    unittest.main()

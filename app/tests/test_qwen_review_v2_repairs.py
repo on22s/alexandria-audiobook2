@@ -874,18 +874,19 @@ class ArchiveBoundTests(unittest.TestCase):
                 else:
                     er.validate_epub_readaloud(buffer.getvalue())
 
-    def _source_with_auxiliary(self, count=1, padding=0, large_nav=False):
+    def _source_with_auxiliary(self, count=1, padding=0, large_nav=False,
+                               *, compress_type=zipfile.ZIP_DEFLATED, nav_padding=4 * 1024**2):
         from tests.test_epub_readaloud_sentences import _source_epub
         source = _source_epub('<p id="source">Hello world.</p>')
         buffer = io.BytesIO()
-        with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as dst:
+        with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(buffer, "w", compress_type) as dst:
             for info in src.infolist():
                 data = src.read(info.filename)
                 if info.filename.endswith(".opf"):
                     items = ''.join('<item id="aux-%d" href="aux%d.xhtml" media-type="application/xhtml+xml"/>' % (i, i) for i in range(count))
                     data = data.replace(b'</manifest>', items.encode() + b'</manifest>')
                 if large_nav and info.filename == "OEBPS/nav.xhtml":
-                    data = data.replace(b'</body>', b' ' * (9 * 1024**2) + b'</body>')
+                    data = data.replace(b'</body>', b' ' * nav_padding + b'</body>')
                 dst.writestr(info, data)
             for i in range(count):
                 dst.writestr("OEBPS/aux%d.xhtml" % i,
@@ -902,13 +903,23 @@ class ArchiveBoundTests(unittest.TestCase):
 
     def test_large_unmodified_xhtml_and_navigation_keep_previous_acceptance(self):
         from epub_readaloud import validate_epub_readaloud, _ensure_html5_doctype
-        for padding, large_nav in [(9 * 1024**2, False), (0, True)]:
-            with self.subTest(padding=padding, large_nav=large_nav):
-                source = self._source_with_auxiliary(padding=padding, large_nav=large_nav)
+        # #4167: auxiliary XHTML and nav stay above MAX_PUBLICATION_XML_BYTES
+        # (2 MiB) within the tight 8 MiB XML cap and expansion-ratio bound,
+        # while 9 MiB / high-ratio whitespace bombs are now refused.
+        for padding, large_nav in [(4 * 1024**2, False), (0, True)]:
+            with self.subTest(kind="accepted", padding=padding, large_nav=large_nav):
+                source = self._source_with_auxiliary(
+                    padding=padding, large_nav=large_nav, compress_type=zipfile.ZIP_STORED)
                 output = self._build_auxiliary(source)
                 validate_epub_readaloud(output)
                 with zipfile.ZipFile(io.BytesIO(source)) as original, zipfile.ZipFile(io.BytesIO(output)) as built:
                     self.assertEqual(_ensure_html5_doctype(original.read("OEBPS/aux0.xhtml")), built.read("OEBPS/aux0.xhtml"))
+        for padding, large_nav in [(9 * 1024**2, False), (0, True)]:
+            with self.subTest(kind="refused_over_cap", padding=padding, large_nav=large_nav):
+                source = self._source_with_auxiliary(
+                    padding=padding, large_nav=large_nav, nav_padding=9 * 1024**2)
+                with self.assertRaisesRegex(ValueError, "limit|exceeds|expansion ratio"):
+                    self._build_auxiliary(source)
 
     def test_large_ncx_and_missing_optional_ncx_keep_previous_behavior(self):
         from epub_readaloud import get_ncx_points

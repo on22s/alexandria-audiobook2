@@ -5284,12 +5284,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'a wholly hidden page with a comment after the root': (
                 hidden_root + '<!-- 表紙 -->', set()),
             # Their near twins, which some reader narrates.
-            'an entity whose value is CDATA holding a comment': (
-                '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
-            'an entity whose value is text and a comment': (
-                '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
             'a reference to U+FDD0 beside damaged text': (self._narrated_doc(
                 body='<p>A &#xFDD0; 表紙 b.</p>'), every_html | read_aloud),
             'prefixed title in another namespace in the head': (self._narrated_doc(
@@ -5424,6 +5418,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'title in a body inside the head, before the real body': (
                 head_body.format(x=xhtml, inner='<title>表紙</title>',
                                  after='<body><p>After.</p></body>')),
+            # #4167: text/html read-aloud now applies literal_entities=True to
+            # match extract_epub_text, load_epub, and XHTML read-aloud; refusal
+            # stays conservative to keep get_epub_markup_refusal unchanged.
+            'an entity whose value is CDATA holding a comment': (
+                '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>')),
+            'an entity whose value is text and a comment': (
+                '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>')),
             # #3300: no reader narrates a body title now. The walk still
             # counts one, because it cannot tell it from a graphic's.
             'prefixed span inside a body title': self._narrated_doc(

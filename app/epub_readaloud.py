@@ -37,6 +37,7 @@ chunks may form one segment. In chunk mode, several segments can
 share one highlight only when a single target covers the group.
 """
 from bisect import bisect_right
+import codecs
 from contextvars import ContextVar
 import copy
 import datetime
@@ -47,16 +48,22 @@ import io
 from itertools import pairwise, zip_longest
 import json
 import logging
+import os
 import posixpath
 import re
+import stat
 import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 import unicodedata
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
 
 import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
+    EPUB_MAX_EXPANDED_BYTES,
+    EPUB_MAX_EXPANSION_RATIO,
+    EPUB_MAX_MEMBERS,
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
     ForeignLabelSpacing, get_epub_word_text, get_foreign_tag_name,
@@ -64,12 +71,15 @@ from alexandria_alignment import (
     decode_epub_markup,
     encode_epub_markup_as_utf8,
     HTML_PROJECTION_RE, HTML_SKIPPED_TAGS, HTML_BLOCKS, HTML_CONTAINERS,
+    get_epub_declared_encoding,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
     get_epub_xml_parser_encoding,
     get_toc_navigation,
+    is_epub_declaration_usable,
     is_toc_navigation,
     is_safe_epub_member_name,
+    is_unusable_epub_codec,
     html_hidden_handling_applies,
     is_aria_hidden,
     is_html_foreign_element,
@@ -77,6 +87,7 @@ from alexandria_alignment import (
     is_html_hidden_attrs,
     is_xhtml_break,
     is_xhtml_skipped_tag,
+    read_epub_member_chunk,
     split_xml_tokens,
 )
 from epub_html5 import Html5Reader
@@ -111,9 +122,21 @@ from qwen_align import (get_normalized_stream, get_stream_chars,
 MAX_PUBLICATION_XML_BYTES = 2 * 1024**2
 
 MAX_EPUB_READALOUD_XML_BYTES = 8 * 1024 * 1024
+MAX_EPUB_READALOUD_CSS_BYTES = 2 * 1024 * 1024
+MAX_EPUB_READALOUD_SVG_BYTES = 16 * 1024 * 1024
 MAX_INLINE_STACK_CELLS = 1024 * 1024
 MAX_SENTENCE_CLONE_BYTES = MAX_EPUB_READALOUD_XML_BYTES
 MAX_SENTENCE_SOURCE_CHARS = 200000
+_MAX_XML_ENTITY_DECLARATIONS = 64
+_MAX_XML_ENTITY_TOTAL_VALUE_BYTES = 4096
+_MAX_XML_ENTITY_EXPANSION_BYTES = 64 * 1024
+_MAX_XML_ENTITY_AMPLIFICATION_FACTOR = 4
+_PREDEFINED_XML_ENTITIES = frozenset({'amp', 'lt', 'gt', 'quot', 'apos'})
+_ASCII_PRESERVING_CODECS = frozenset({'utf-8', 'utf-8-sig', 'ascii', 'iso8859-1', 'cp1252'})
+_XML_GENERAL_ENTITY_REF_RE = re.compile(r'&([^#\s&;<>][^\s&;<>]*);')
+_XML_GENERAL_ENTITY_REF_BYTES_RE = re.compile(rb'&([^#\s&;<>][^\s&;<>]*);')
+_HTML_OR_ENTITY_PROJECTION_RE = re.compile(
+    rf'<!ENTITY|{HTML_PROJECTION_RE.pattern}', HTML_PROJECTION_RE.flags)
 XHTML_NS = "http://www.w3.org/1999/xhtml"
 OPS_NS = "http://www.idpf.org/2007/ops"
 SMIL_NS = "http://www.w3.org/ns/SMIL"
@@ -357,6 +380,9 @@ def _get_retained_package(archive):
     """Check all limits and types, then account for every unsafe name."""
     infos = archive.infolist()
     unsafe = _preflight_retained_members(infos, defer_unsafe_names=True)
+    _preflight_readaloud_archive(infos)
+    member_index = _get_archive_member_index(infos)
+    _validate_archive_package_entities(archive, member_index)
     opf_path, package = get_epub_package(
         archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
     if not unsafe:
@@ -370,8 +396,8 @@ def _get_retained_package(archive):
         archive.namelist(), get_declared_manifest_paths(manifest), package_path=opf_path)
     omitted = get_epub_navigation_omissions(
         archive, package, namespace, manifest, resolver,
-        read_member=partial(_read_archive_member_bounded, archive,
-                            max_bytes=_get_retained_xml_limit(), member_index=_get_archive_member_index(infos)))
+        read_member=partial(_read_archive_xml_bounded, archive,
+                            max_bytes=_get_retained_xml_limit(), member_index=member_index))
     omitted_names = frozenset(omitted.values())
     for name in unsafe:
         if name not in omitted_names:
@@ -482,7 +508,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
             author = "".join(creators[0].itertext()).strip() if creators else None
             language = _get_validated_epub_language(metadata)
         def read_member(path):
-            return _read_archive_member_bounded(
+            return _read_archive_xml_bounded(
                 archive, path, _get_retained_xml_limit(), member_index=member_index)
 
         def validate_link(path, href):
@@ -1070,6 +1096,176 @@ def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCL
 _ENTITY_DECLARATION_RE = re.compile('<!ENTITY')
 
 
+class UnsafeXmlEntityError(ValueError):
+    """An XML DTD or entity declaration that risks amplification or external access."""
+
+
+class _DoctypeChecked(Exception):
+    """Sentinel raised to stop the prolog-only entity scan once the DTD ends."""
+
+
+def _has_non_ascii_preserving_declaration(raw):
+    """Return True when ``raw`` declares a usable codec that may shift or remap ASCII."""
+    if get_epub_xml_parser_encoding(raw):
+        return False
+    declared, present, unterminated = get_epub_declared_encoding(raw)
+    if unterminated or not present or declared is None:
+        return False
+    if is_unusable_epub_codec(declared):
+        return False
+    return codecs.lookup(declared).name not in _ASCII_PRESERVING_CODECS
+
+
+def _check_xml_entity_decl(entities, state, name, is_parameter_entity, value,
+                           system_id, public_id, notation_name, resource):
+    """Enforce one DTD entity-declaration policy across XML and streaming SVG parsers."""
+    label = f": {resource}" if resource else ""
+    if is_parameter_entity:
+        raise UnsafeXmlEntityError(f"XML parameter entity declarations are disallowed{label}.")
+    if system_id is not None or public_id is not None or notation_name is not None or value is None:
+        raise UnsafeXmlEntityError(
+            f"External or unparsed XML entity declarations are disallowed{label}.")
+    state["decls"] += 1
+    if state["decls"] > _MAX_XML_ENTITY_DECLARATIONS:
+        raise UnsafeXmlEntityError(f"XML document declares too many entities{label}.")
+    val_bytes = value.encode("utf-8")
+    state["value_bytes"] += len(val_bytes)
+    if state["value_bytes"] > _MAX_XML_ENTITY_TOTAL_VALUE_BYTES:
+        raise UnsafeXmlEntityError(f"XML entity declarations exceed the size limit{label}.")
+    for match in _XML_GENERAL_ENTITY_REF_RE.finditer(value):
+        if match.group(1) not in _PREDEFINED_XML_ENTITIES:
+            raise UnsafeXmlEntityError(f"Nested XML entity references are disallowed{label}.")
+    name_bytes = name.encode("utf-8")
+    net_growth = max(0, len(val_bytes) - (len(name_bytes) + 2))
+    entities.setdefault(name_bytes, net_growth)
+    state["str_entities"].setdefault(name, net_growth)
+
+
+def _tighten_expat_amplification(parser):
+    """Apply tighter native Expat amplification caps when available (Python 3.14+)."""
+    if hasattr(parser, "SetBillionLaughsAttackProtectionActivationThreshold"):
+        parser.SetBillionLaughsAttackProtectionActivationThreshold(
+            _MAX_XML_ENTITY_EXPANSION_BYTES)
+    if hasattr(parser, "SetBillionLaughsAttackProtectionMaximumAmplification"):
+        parser.SetBillionLaughsAttackProtectionMaximumAmplification(
+            float(_MAX_XML_ENTITY_AMPLIFICATION_FACTOR))
+
+
+def _validate_xml_entities(markup, resource=None):
+    """Reject billion-laughs, nested, parameter, external, or quadratic entity bombs."""
+    if '<!ENTITY' not in markup:
+        return
+    data = encode_epub_markup_as_utf8(markup, preserve_declaration_limit=True)
+    parser = expat.ParserCreate(encoding='utf-8')
+    parser.DefaultHandler = lambda _data: None
+    _tighten_expat_amplification(parser)
+    entities = {}
+    state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
+
+    def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
+        _check_xml_entity_decl(
+            entities, state, name, is_parameter_entity, value,
+            system_id, public_id, notation_name, resource)
+
+    def end_doctype():
+        if any(entities.values()):
+            body_bytes = data[parser.CurrentByteIndex:]
+            limit = min(
+                _MAX_XML_ENTITY_EXPANSION_BYTES,
+                max(4096, len(data) * _MAX_XML_ENTITY_AMPLIFICATION_FACTOR),
+            )
+            growth = 0
+            for match in _XML_GENERAL_ENTITY_REF_BYTES_RE.finditer(body_bytes):
+                add = entities.get(match.group(1), 0)
+                if add:
+                    growth += add
+                    if growth > limit:
+                        label = f": {resource}" if resource else ""
+                        raise UnsafeXmlEntityError(
+                            f"XML entity expansion exceeds the safety limit{label}.")
+        raise _DoctypeChecked
+
+    def start_element(_name, _attrs):
+        # XML 1.0 forbids DOCTYPE after the root start tag; stop scanning here.
+        raise _DoctypeChecked
+
+    parser.EntityDeclHandler = entity_decl
+    parser.EndDoctypeDeclHandler = end_doctype
+    parser.StartElementHandler = start_element
+    try:
+        parser.Parse(data, True)
+    except _DoctypeChecked:
+        return
+    except expat.ExpatError:
+        # Malformed XML syntax keeps the caller's normal ParseError path.
+        return
+
+
+def _validate_raw_xml_entities(raw, resource=None, *, package=False):
+    """Decode shifted or raw XML bytes when needed and reject unsafe entity DTDs."""
+    if not raw:
+        return
+    if (b'\0' not in raw and not _has_non_ascii_preserving_declaration(raw)
+            and b'<!ENTITY' not in raw):
+        return
+    if get_epub_markup_refusal(raw, resource, package=package) is not None:
+        return
+    if get_epub_declaration_refusal(raw) is not None:
+        return
+    if not is_epub_declaration_usable(raw):
+        return
+    try:
+        markup = decode_epub_markup(raw, resource=resource, package=True)
+    except ValueError:
+        declared, present, _unterminated = get_epub_declared_encoding(raw)
+        codec = (declared if present and declared is not None
+                 and not is_unusable_epub_codec(declared) else 'utf-8')
+        try:
+            markup = raw.decode(codec, errors='replace')
+        except (LookupError, UnicodeError, ValueError):
+            markup = raw.decode('utf-8', errors='replace')
+    if '<!ENTITY' in markup:
+        _validate_xml_entities(markup, resource)
+
+
+def _parse_safe_epub_xml(raw, resource=None, *, package=False):
+    """Validate XML entities before delegating to :func:`parse_epub_xml`."""
+    _validate_raw_xml_entities(raw, resource, package=package)
+    return parse_epub_xml(raw, resource, package=package)
+
+
+def _parse_safe_epub_xhtml_chapter(raw, resource=None, *, errors='replace', package=False):
+    """Validate XML entities before delegating to :func:`parse_epub_xhtml_chapter`."""
+    _validate_raw_xml_entities(raw, resource, package=package)
+    return parse_epub_xhtml_chapter(raw, resource, errors=errors, package=package)
+
+
+def _validate_archive_package_entities(archive, member_index):
+    """Validate container.xml and its rootfile OPF for unsafe XML entities."""
+    container_info = member_index.get('META-INF/container.xml')
+    if container_info is None:
+        return
+    container_raw = _read_archive_member_bounded(
+        archive, 'META-INF/container.xml', MAX_PUBLICATION_XML_BYTES,
+        member_index=member_index)
+    _validate_raw_xml_entities(container_raw, 'META-INF/container.xml', package=True)
+    try:
+        container = parse_epub_xml(container_raw, 'META-INF/container.xml', package=True)
+    except (ET.ParseError, EpubXmlEncodingError, EpubMarkupRefusal):
+        return
+    container_ns = container.tag.split('}')[0] + '}' if '}' in container.tag else ''
+    for rootfile in container.findall(container_ns + 'rootfiles/' + container_ns + 'rootfile'):
+        full_path = rootfile.get('full-path')
+        if not full_path or not is_safe_epub_member_name(full_path):
+            continue
+        if member_index.get(full_path) is None:
+            continue
+        opf_raw = _read_archive_member_bounded(
+            archive, full_path, MAX_PUBLICATION_XML_BYTES, member_index=member_index)
+        _validate_raw_xml_entities(opf_raw, full_path, package=True)
+        break
+
+
 def _get_projected_markup(markup, **rules):
     try:
         return cut_xml_subtrees(markup, omit_hidden=False, **rules).visible
@@ -1082,6 +1278,7 @@ def get_literal_xhtml_markup(markup):
     """Quote internal references before ElementTree can expand them."""
     if '<!ENTITY' not in markup:
         return markup
+    _validate_xml_entities(markup)
     return _get_projected_markup(markup, literal_entities=True)
 
 
@@ -1097,7 +1294,7 @@ def is_head_body_chapter(root):
 def get_head_body_chapter_decision(content, href=None, *, get_fallback_text):
     """Use the overlay decision or, if mapping fails, the words outside the head."""
     try:
-        root = parse_epub_xml(
+        root = _parse_safe_epub_xml(
             encode_epub_markup_as_utf8(get_literal_xhtml_markup(content), preserve_declaration_limit=True), href)
         return is_head_body_chapter(root)
     except (ET.ParseError, EpubXmlEncodingError, RecursionError):
@@ -1181,16 +1378,25 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         # comment, and give a meaning to h:title, which has none there.
         construct, rules = (
             (_ENTITY_DECLARATION_RE, {'literal_entities': True}) if apply_hidden
-            else (HTML_PROJECTION_RE, {'empty_cdata': True, 'plain_prefixes': True}))
-        if b'\0' in raw or construct.search(raw.decode('latin-1')):
-            markup = decode_epub_markup(raw, resource=path)
-            if construct.search(markup):
-                refusal = get_epub_declaration_refusal(raw)
-                if refusal is not None:
-                    raise refusal
-                raw = encode_epub_markup_as_utf8(
-                    _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
-        root = parse_epub_xhtml_chapter(raw, path)
+            else (_HTML_OR_ENTITY_PROJECTION_RE,
+                  {'empty_cdata': True, 'plain_prefixes': True, 'literal_entities': True}))
+        if (b'\0' in raw or _has_non_ascii_preserving_declaration(raw)
+                or construct.search(raw.decode('latin-1'))):
+            refusal = get_epub_markup_refusal(raw, path)
+            if refusal is not None:
+                raise refusal
+            refusal = get_epub_declaration_refusal(raw)
+            if refusal is not None:
+                raise refusal
+            if is_epub_declaration_usable(raw):
+                _validate_raw_xml_entities(raw, path)
+                markup = decode_epub_markup(raw, resource=path)
+                if '<!ENTITY' in markup:
+                    _validate_xml_entities(markup, path)
+                if construct.search(markup):
+                    raw = encode_epub_markup_as_utf8(
+                        _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
+        root = _parse_safe_epub_xhtml_chapter(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
         # an unhandled ValueError (#2370).
@@ -2529,11 +2735,82 @@ def _normalize_retained_xhtml(raw, path):
 
 
 def _get_retained_xml_limit():
-    # Auxiliary XHTML/nav/NCX had no independent per-member limit on main.
-    # Keep them bounded by the existing archive budget, without imposing
-    # the mapped-spine or package/container limit on untouched resources.
+    """Tight per-member XML cap for auxiliary XHTML, navigation, and NCX reads."""
     from archive_utils import MAX_ARCHIVE_BYTES
-    return MAX_ARCHIVE_BYTES
+    return min(MAX_EPUB_READALOUD_XML_BYTES, MAX_ARCHIVE_BYTES)
+
+
+def _get_retained_css_limit():
+    """Tight per-member stylesheet cap for retained CSS reads."""
+    from archive_utils import MAX_ARCHIVE_BYTES
+    return min(MAX_EPUB_READALOUD_CSS_BYTES, MAX_ARCHIVE_BYTES)
+
+
+def _get_retained_svg_limit():
+    """Tight per-member cap for streaming SVG spine probes."""
+    from archive_utils import MAX_ARCHIVE_BYTES
+    return min(MAX_EPUB_READALOUD_SVG_BYTES, MAX_ARCHIVE_BYTES)
+
+
+def _get_retained_archive_limit():
+    """Tight cumulative expanded-byte cap for retained EPUB archives."""
+    from archive_utils import MAX_ARCHIVE_BYTES
+    return min(EPUB_MAX_EXPANDED_BYTES, MAX_ARCHIVE_BYTES)
+
+
+def _get_retained_member_limit():
+    """Tight member-count cap for retained EPUB archives."""
+    from archive_utils import MAX_ARCHIVE_MEMBERS
+    return min(EPUB_MAX_MEMBERS, MAX_ARCHIVE_MEMBERS)
+
+
+def _validate_zip_member_entry(info, *, allow_directory=False,
+                               max_ratio=EPUB_MAX_EXPANSION_RATIO):
+    """Validate one ZipInfo for mode, encryption, sizes, and declared ratio."""
+    name = getattr(info, 'filename', None)
+    if not isinstance(name, str) or not name:
+        raise ValueError("Invalid EPUB archive member.")
+    file_size = info.file_size
+    compress_size = info.compress_size
+    if (isinstance(file_size, bool) or not isinstance(file_size, int) or file_size < 0
+            or isinstance(compress_size, bool) or not isinstance(compress_size, int)
+            or compress_size < 0):
+        raise ValueError("EPUB archive member has invalid size metadata: %s" % name)
+    if info.flag_bits & 0x1:
+        raise ValueError("EPUB archive member is unsafe or encrypted: %s" % name)
+    unix_mode = (info.external_attr >> 16) & 0o170000
+    is_dir = info.is_dir()
+    if is_dir and not allow_directory:
+        raise ValueError("EPUB archive member is a directory: %s" % name)
+    if unix_mode == stat.S_IFLNK:
+        raise ValueError("Retained EPUB member is a symlink: %s" % name)
+    if unix_mode == stat.S_IFIFO:
+        raise ValueError("Retained EPUB member is a FIFO: %s" % name)
+    allowed_modes = (0, stat.S_IFREG, stat.S_IFDIR) if allow_directory else (0, stat.S_IFREG)
+    if unix_mode not in allowed_modes or (not is_dir and unix_mode == stat.S_IFDIR):
+        raise ValueError("Retained EPUB member is not a regular file or directory: %s" % name)
+    if not is_dir and file_size / max(1, compress_size) > max_ratio:
+        raise ValueError("Retained EPUB member has an excessive expansion ratio: %s" % name)
+
+
+def _preflight_readaloud_archive(infos, *, allow_large_audio=False):
+    """Enforce tight EPUB member count, expanded byte budget, and expansion ratios."""
+    from archive_utils import MAX_ARCHIVE_BYTES
+    if len(infos) > _get_retained_member_limit():
+        raise ValueError("Retained EPUB has too many members.")
+    total_expanded = 0
+    non_audio_expanded = 0
+    for info in infos:
+        _validate_zip_member_entry(info, allow_directory=True)
+        total_expanded += info.file_size
+        if not allow_large_audio or not info.filename.lower().endswith(('.mp3', '.m4a', '.mp4', '.ogg', '.opus')):
+            non_audio_expanded += info.file_size
+    archive_limit = _get_retained_archive_limit()
+    if allow_large_audio:
+        if total_expanded > MAX_ARCHIVE_BYTES or non_audio_expanded > archive_limit:
+            raise ValueError("Retained EPUB expands beyond the archive limit.")
+    elif total_expanded > archive_limit:
+        raise ValueError("Retained EPUB expands beyond the archive limit.")
 
 
 def _get_archive_member_index(infos):
@@ -2547,13 +2824,14 @@ def _get_archive_member_index(infos):
 def _read_archive_member_bounded(archive, name, max_bytes, *, member_index=None):
     """Read one archive member bounded BEFORE materialization.
 
-    Strict EPub name/unique/encrypted checks wrap the shared
-    ``archive_utils.read_zip_member_bounded`` loop so XML and
-    retained-asset reads cannot drift apart. Oversize members are
-    refused without ever holding more than ``max_bytes + 1``
-    decompressed bytes.
+    Strict EPUB name, uniqueness, mode, encryption, byte-limit, and
+    expansion-ratio checks guard a chunked read through
+    :func:`alexandria_alignment.read_epub_member_chunk` so oversize members,
+    symlinks/FIFOs, high-ratio bombs, and corrupt BZIP2 streams fail closed
+    without holding more than ``max_bytes + 1`` decompressed bytes.
     """
-    from archive_utils import read_zip_member_bounded
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0:
+        raise ValueError("EPUB archive member byte limit must be a nonnegative integer.")
     if not isinstance(name, str) or not name:
         raise ValueError("Invalid EPUB archive member.")
     members = member_index if member_index is not None else _get_archive_member_index(archive.infolist())
@@ -2564,11 +2842,34 @@ def _read_archive_member_bounded(archive, name, max_bytes, *, member_index=None)
         raise ValueError("EPUB archive member is ambiguous: %s" % name)
     if not is_safe_epub_member_name(name):
         raise ValueError("Unsafe EPUB archive member: %s" % name)
-    if info.is_dir() or (info.flag_bits & 0x1):
-        raise ValueError("EPUB archive member is unsafe or encrypted: %s" % name)
-    raw = read_zip_member_bounded(archive, name, max_bytes)
+    _validate_zip_member_entry(info, allow_directory=False)
+    if info.file_size > max_bytes:
+        raise ValueError(f"archive member {name!r} exceeds {max_bytes}-byte limit")
+    read_cap = min(max_bytes, info.file_size)
+    chunks = bytearray()
+    with archive.open(info) as source:
+        while True:
+            step = min(64 * 1024, read_cap - len(chunks) + 1)
+            block = read_epub_member_chunk(source, info, step)
+            if not block:
+                break
+            chunks.extend(block)
+            if len(chunks) > max_bytes:
+                raise ValueError(f"archive member {name!r} exceeds {max_bytes}-byte limit")
+            if len(chunks) > info.file_size:
+                raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
+            if len(chunks) / max(1, info.compress_size) > EPUB_MAX_EXPANSION_RATIO:
+                raise ValueError("Retained EPUB member has an excessive expansion ratio: %s" % name)
+    raw = bytes(chunks)
     if len(raw) != info.file_size:
         raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
+    return raw
+
+
+def _read_archive_xml_bounded(archive, name, max_bytes, *, member_index=None, package=False):
+    """Read one bounded XML archive member and reject unsafe entity declarations."""
+    raw = _read_archive_member_bounded(archive, name, max_bytes, member_index=member_index)
+    _validate_raw_xml_entities(raw, name, package=package)
     return raw
 
 
@@ -2582,6 +2883,34 @@ def _get_validated_epub_language(metadata):
     return language
 
 
+def _validate_open_epub_stream(stream):
+    """Reject non-regular file descriptors (FIFOs/devices) and oversized streams."""
+    from readalong_export import MAX_RETAINED_EPUB_BYTES
+    fileno = getattr(stream, "fileno", None)
+    if callable(fileno):
+        try:
+            fd = fileno()
+        except (OSError, ValueError, io.UnsupportedOperation):
+            fd = None
+        if fd is not None:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError("Retained EPUB stream is not a regular file.")
+            if st.st_size > MAX_RETAINED_EPUB_BYTES:
+                raise ValueError("Retained EPUB exceeds the regular-file size bound.")
+            return
+    seek = getattr(stream, "seek", None)
+    tell = getattr(stream, "tell", None)
+    if callable(seek) and callable(tell):
+        pos = tell()
+        try:
+            size = seek(0, os.SEEK_END)
+        finally:
+            seek(pos)
+        if size > MAX_RETAINED_EPUB_BYTES:
+            raise ValueError("Retained EPUB exceeds the size bound.")
+
+
 def get_epub_language_from_path(retained_path):
     """Read dc:language from a retained EPUB path, bounded.
 
@@ -2591,7 +2920,6 @@ def get_epub_language_from_path(retained_path):
     """
     import zipfile as _zf
     import zlib as _zlib
-    import os as _os
     from contextlib import nullcontext
     try:
         import lzma as _lzma
@@ -2601,11 +2929,13 @@ def get_epub_language_from_path(retained_path):
         # An absent stdlib codec is an unsupported-read error, not corruption.
         _malformed = (_zf.BadZipFile, ET.ParseError, RecursionError, KeyError,
                       _zlib.error)
-    if isinstance(retained_path, (str, _os.PathLike)):
+    if isinstance(retained_path, (str, bytes, os.PathLike)):
         # Lazy import keeps the in-memory builder API free of an import cycle.
         from readalong_export import _open_retained_epub
-        source_context = _open_retained_epub(retained_path)
+        path_str = os.fsdecode(retained_path)
+        source_context = _open_retained_epub(path_str)
     else:
+        _validate_open_epub_stream(retained_path)
         source_context = nullcontext(retained_path)
     try:
         with source_context as source, _zf.ZipFile(source) as archive:
@@ -2620,71 +2950,39 @@ def get_epub_language_from_path(retained_path):
                          % str(error)[:256]) from error
 
 
-def _svg_has_text(stream, cancel_check=None, resource=None):
-    """Streaming SVG text probe with a custom no-tree XML target.
+def _svg_has_text(stream, cancel_check=None, resource=None, *,
+                  max_bytes=None, compress_size=None, member=None):
+    """Streaming SVG text probe with a bounded no-tree Expat parser.
 
-    Uses stdlib ``XMLParser`` with a lightweight target (never a
-    DOM/tree): text and tail characters are inspected as events
-    arrive, elements are not retained, and the stream is consumed
-    in 64 KiB chunks under the caller's archive-wide budget. A
-    ``<text>`` element (including nested ``tspan``/CDATA, which
-    surface as text data) with non-whitespace content returns
-    True; CDATA and entity text are delivered as data by the
-    parser. Malformed XML raises ET.ParseError to the caller; a declaration
-    Expat cannot honour raises ``EpubXmlEncodingError`` (the shared refusal),
-    which the SVG spine probe skips like any other malformed SVG.
-    The target retains no tree or text. Expat may still buffer a
-    single large XML token; chunked input is not a constant-memory
-    guarantee for arbitrary attributes or markup. UTF-32 and a decoded
-    U+0000 are refused by the shared markup decision before the stream is
-    fed, so they are named rather than skipped as malformed (#2448). A
-    truncated BOM-less UTF-16 member is refused by the whole-member read,
-    which this probe never performs: its bounded slice may end mid code unit
-    (review 6 NIT-2). An SVG spine item is never narrated, so
-    ``build_epub_readaloud`` skips a member refused here like a malformed
-    one, names it in ``skipped_spine_items`` and keeps the export (review
-    gate 2b MEDIUM-1).
+    Uses ``xml.parsers.expat`` with lightweight callbacks (never a
+    DOM/tree): text characters are inspected as events arrive, elements
+    are not retained, and the stream is consumed in 64 KiB chunks under
+    a tight per-member SVG byte cap (default :func:`_get_retained_svg_limit`)
+    and expansion-ratio guard. Internal DTD entity declarations are
+    validated by the shared :func:`_check_xml_entity_decl` policy and
+    quadratic entity amplification is rejected before Expat expands
+    attributes; ``DefaultHandler`` suppresses entity expansion in text
+    while ``SkippedEntityHandler`` treats any reference inside ``<text>``
+    as present text. Malformed XML raises ``ET.ParseError``; a declaration
+    Expat cannot honour raises ``EpubXmlEncodingError``.
     """
-    class _Target:
-        def __init__(self):
-            self.found = False
-            self.text_depth = 0
+    limit = _get_retained_svg_limit() if max_bytes is None else max_bytes
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("SVG byte limit must be a positive integer.")
 
-        def start(self, tag, attrs):
-            if tag.rsplit("}", 1)[-1] == "text":
-                self.text_depth += 1
+    def _read_chunk(size):
+        if member is not None:
+            return read_epub_member_chunk(stream, member, size)
+        return stream.read(size)
 
-        def end(self, tag):
-            if tag.rsplit("}", 1)[-1] == "text":
-                self.text_depth -= 1
-
-        def data(self, data):
-            if self.text_depth and data and data.strip():
-                self.found = True
-
-        def close(self):
-            return None
-
-        def comment(self, text):
-            pass
-
-        def pi(self, target, text):
-            pass
-
-        def start_ns(self, prefix, uri):
-            pass
-
-        def end_ns(self, uri):
-            pass
-
-    target = _Target()
-    # Classify the declaration from the first stream chunk with the same
-    # shared decision the tree parser uses: Expat would hand punycode/idna/
-    # undefined to Python's codec and raise raw UnicodeError text. Read the
-    # classifier's own bound plus a UTF-8 BOM, so the probe's declaration
-    # extent is exactly the tree parser's and not a few bytes tighter (review
-    # 3 N4). The extra bytes only shift the following chunks.
-    chunk = stream.read(EPUB_XML_DECL_MAX_BYTES + 3)
+    label = f": {resource}" if resource else ""
+    first_limit = min(EPUB_XML_DECL_MAX_BYTES + 3, limit + 1)
+    chunk = _read_chunk(first_limit)
+    total_read = len(chunk)
+    if total_read > limit:
+        raise ValueError(f"SVG document exceeds {limit}-byte limit{label}.")
+    if compress_size is not None and total_read / max(1, compress_size) > EPUB_MAX_EXPANSION_RATIO:
+        raise ValueError(f"SVG document has an excessive expansion ratio{label}.")
     if chunk:
         # ``partial``: this is a bounded slice, so a BOM-less UTF-16 document
         # cut mid code unit is not truncated input (review 6 NIT-2).
@@ -2694,20 +2992,129 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
         refusal = get_epub_declaration_refusal(chunk)
         if refusal is not None:
             raise refusal
-    # Streaming target, no tree retained. Use the tree reader's BOM rule.
-    parser = ET.XMLParser(target=target, encoding=get_epub_xml_parser_encoding(chunk))  # nosec B314
-    # Feed the FULL document before close: an early-found text
-    # element must not turn close() into an incomplete-document
-    # ParseError (which callers treat as malformed/tolerated).
+
+    # Determine stream decoding mode for entity-reference amplification checks.
+    if chunk.startswith(codecs.BOM_UTF16_LE):
+        scan_codec, scan_skip = 'utf-16-le', 2
+    elif chunk.startswith(codecs.BOM_UTF16_BE):
+        scan_codec, scan_skip = 'utf-16-be', 2
+    elif b'\x00' in chunk[:64] and len(chunk) >= 2:
+        scan_codec = 'utf-16-le' if chunk[1] == 0 else 'utf-16-be'
+        scan_skip = 0
+    else:
+        scan_codec, scan_skip = 'latin-1', 0
+
+    found = False
+    text_depth = 0
+    entities = {}
+    entity_state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
+    doctype_ended = False
+    entity_growth = 0
+    entity_tail = ""
+    utf16_carry = b""
+    max_entity_token = 0
+    current_chunk = chunk
+    chunk_start_offset = 0
+
+    def _scan_entity_growth(raw_slice):
+        nonlocal entity_growth, entity_tail, utf16_carry
+        if not raw_slice or not any(entities.values()):
+            return
+        if scan_codec.startswith('utf-16'):
+            buf = utf16_carry + raw_slice
+            usable = len(buf) & ~1
+            utf16_carry = buf[usable:]
+            piece = buf[:usable].decode(scan_codec, errors='replace')
+        else:
+            piece = raw_slice.decode('latin-1')
+        window = entity_tail + piece
+        str_entities = entity_state["str_entities"]
+        for match in _XML_GENERAL_ENTITY_REF_RE.finditer(window):
+            if match.end() <= len(entity_tail):
+                continue
+            add = str_entities.get(match.group(1), 0)
+            if add:
+                entity_growth += add
+                if entity_growth > _MAX_XML_ENTITY_EXPANSION_BYTES:
+                    raise UnsafeXmlEntityError(
+                        f"XML entity expansion exceeds the safety limit{label}.")
+        entity_tail = window[-max_entity_token:] if max_entity_token else ""
+
+    def start_element(tag, _attrs):
+        nonlocal text_depth
+        if tag.rsplit("}", 1)[-1] == "text":
+            text_depth += 1
+
+    def end_element(tag):
+        nonlocal text_depth
+        if tag.rsplit("}", 1)[-1] == "text":
+            text_depth -= 1
+
+    def char_data(data):
+        nonlocal found
+        if text_depth and data and data.strip():
+            found = True
+
+    def skipped_entity(_name, is_parameter_entity):
+        nonlocal found
+        if not is_parameter_entity and text_depth:
+            found = True
+
+    def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
+        nonlocal max_entity_token
+        _check_xml_entity_decl(
+            entities, entity_state, name, is_parameter_entity, value,
+            system_id, public_id, notation_name, resource)
+        max_entity_token = max(max_entity_token, len(name) + 2)
+
+    def end_doctype():
+        nonlocal doctype_ended
+        doctype_ended = True
+        offset = max(0, parser.CurrentByteIndex - chunk_start_offset)
+        if scan_codec.startswith('utf-16') and scan_skip and chunk_start_offset == 0 and offset < scan_skip:
+            offset = scan_skip
+        _scan_entity_growth(current_chunk[offset:])
+
+    parser = expat.ParserCreate(
+        encoding=get_epub_xml_parser_encoding(chunk),
+        namespace_separator="}",
+    )
+    parser.DefaultHandler = lambda _data: None
+    _tighten_expat_amplification(parser)
+    parser.StartElementHandler = start_element
+    parser.EndElementHandler = end_element
+    parser.CharacterDataHandler = char_data
+    parser.EntityDeclHandler = entity_decl
+    parser.EndDoctypeDeclHandler = end_doctype
+    parser.SkippedEntityHandler = skipped_entity
+
+    # Feed the FULL document before final Parse(b"", True): an early-found text
+    # element must not turn close into an incomplete-document ParseError.
     try:
         while True:
             if cancel_check is not None and cancel_check():
                 raise _ExportCancelledError("EPUB read-aloud cancelled.")
             if not chunk:
                 break
-            parser.feed(chunk)
-            chunk = stream.read(64 * 1024)
-        parser.close()
+            current_chunk = chunk
+            if doctype_ended:
+                _scan_entity_growth(chunk)
+            parser.Parse(chunk, False)
+            chunk_start_offset += len(chunk)
+            next_limit = min(64 * 1024, limit - total_read + 1)
+            chunk = _read_chunk(next_limit)
+            total_read += len(chunk)
+            if total_read > limit:
+                raise ValueError(f"SVG document exceeds {limit}-byte limit{label}.")
+            if (compress_size is not None
+                    and total_read / max(1, compress_size) > EPUB_MAX_EXPANSION_RATIO):
+                raise ValueError(f"SVG document has an excessive expansion ratio{label}.")
+        parser.Parse(b"", True)
+    except expat.ExpatError as error:
+        parse_error = ET.ParseError(str(error))
+        parse_error.code = error.code
+        parse_error.position = (error.lineno, error.offset)
+        raise parse_error from error
     except (LookupError, ValueError) as error:
         # An Expat refusal class that remains (an unknown name or a codec it
         # cannot stream) is the same malformed input as at the tree sites, so
@@ -2716,19 +3123,31 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
         if refusal is not None:
             raise refusal from error
         raise
-    return target.found
+    return found
 
 
-def _stream_retained_member(source_archive, out_archive, name, cancel_check=None):
-    """Stream one retained asset with a known-size ZipInfo.
+def _stream_retained_member(source_archive, out_archive, name, cancel_check=None,
+                            *, max_bytes=None, max_ratio=EPUB_MAX_EXPANSION_RATIO):
+    """Stream one retained asset with known-size ZipInfo and ratio/size caps.
 
     Supplying the declared ``file_size`` lets zipfile choose ZIP64
     headers correctly for large members (the supported known-size
     API); unknown-size streaming would fail above ZIP64_LIMIT.
-    Payload is copied in 1 MiB chunks with cancellation polls —
-    never a whole-asset RAM copy.
+    Payload is copied in 1 MiB chunks with cancellation polls, byte-budget
+    checks, and per-chunk expansion-ratio enforcement — never a whole-asset
+    RAM copy.
     """
+    if not isinstance(name, str) or not name or not is_safe_epub_member_name(name):
+        raise ValueError("Unsafe EPUB archive member: %s" % name)
+    budget = _get_retained_archive_limit() if max_bytes is None else max_bytes
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget < 0:
+        raise ValueError("Retained EPUB stream budget must be a nonnegative integer.")
+    if isinstance(max_ratio, bool) or not isinstance(max_ratio, (int, float)) or max_ratio <= 0:
+        raise ValueError("Retained EPUB expansion ratio limit must be positive.")
     info = source_archive.getinfo(name)
+    _validate_zip_member_entry(info, allow_directory=False, max_ratio=max_ratio)
+    if info.file_size > budget:
+        raise ValueError("Retained EPUB expands beyond the archive limit.")
     zinfo = zipfile.ZipInfo(name, date_time=info.date_time)
     zinfo.compress_type = zipfile.ZIP_DEFLATED
     zinfo.file_size = info.file_size
@@ -2737,19 +3156,28 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
     zinfo.internal_attr = info.internal_attr
     zinfo.external_attr = info.external_attr
     zinfo.create_system = info.create_system
+    copy_cap = min(info.file_size, budget)
     with source_archive.open(info) as src, out_archive.open(
             zinfo, 'w', force_zip64=info.file_size > zipfile.ZIP64_LIMIT) as dst:
         copied = 0
         while True:
             if cancel_check is not None and cancel_check():
                 raise _ExportCancelledError("EPUB read-aloud cancelled.")
-            block = src.read(1024 * 1024)
+            step = min(1024 * 1024, copy_cap - copied + 1)
+            block = read_epub_member_chunk(src, info, step)
             if not block:
                 break
             copied += len(block)
+            if copied > info.file_size:
+                raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
+            if copied > budget:
+                raise ValueError("Retained EPUB expands beyond the archive limit.")
+            if copied / max(1, info.compress_size) > max_ratio:
+                raise ValueError("Retained EPUB member has an excessive expansion ratio: %s" % name)
             dst.write(block)
         if copied != info.file_size:
             raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
+    return copied
 
 
 def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_svg=False,
@@ -3523,19 +3951,19 @@ def get_readaloud_navigation_points(archive, manifest, opf_path, spine, *, toc_s
         # A contradicted declaration can lose its spoken titles yet still
         # export as UTF-8. Test the same bytes we would retain before deciding
         # to discard a page or warn that it cannot be published.
-        raw = _read_archive_member_bounded(archive, path, _get_retained_xml_limit())
+        raw = _read_archive_xml_bounded(archive, path, _get_retained_xml_limit())
         try:
             raw = prepare_navigation(raw, path)
             page = _normalize_retained_xhtml(raw, path)
             # Filling a readable page from the NCX serializes it before
             # the doctype is added. Only a malformed page can be replaced.
             if malformed:
-                root = parse_epub_xml(_ensure_html5_doctype(page), path)
+                root = _parse_safe_epub_xml(_ensure_html5_doctype(page), path)
                 toc = get_toc_navigation(root)
                 toc_status = get_readaloud_toc_status([toc], []) if toc is not None else 'no_usable_toc_entries'
             elif ncx_selected:
                 # The NCX fill parses the page before replacing its list.
-                parse_epub_xml(page, path)
+                _parse_safe_epub_xml(page, path)
             elif toc_status == 'links':
                 # Link repairs can serialize away the DTD before validation.
                 retained = set(archive.namelist()) - omitted
@@ -3608,7 +4036,7 @@ def validate_readaloud_link(nav_path, href, names, *, resolver=None):
 
 def _parse_built_xhtml(raw, path):
     try:
-        return parse_epub_xml(raw, path)
+        return _parse_safe_epub_xml(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         raise ValueError("Built EPUB XHTML is malformed.") from error
 
@@ -3626,12 +4054,15 @@ def validate_epub_readaloud(archive_bytes):
     if not isinstance(archive_bytes, bytes) or not archive_bytes:
         raise ValueError("Built EPUB is empty.")
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-        member_index = _get_archive_member_index(archive.infolist())
+        infos = archive.infolist()
+        member_index = _get_archive_member_index(infos)
         names = archive.namelist()
         if not names or names[0] != 'mimetype':
             raise ValueError("Built EPUB mimetype must be first.")
         if len(names) != len(set(names)):
             raise ValueError("Built EPUB has duplicate members.")
+        _preflight_readaloud_archive(infos, allow_large_audio=True)
+        _validate_archive_package_entities(archive, member_index)
         opf_path, package = get_epub_package(
             archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
@@ -3794,7 +4225,7 @@ def validate_epub_readaloud(archive_bytes):
                 archive, smil_path, MAX_EPUB_READALOUD_XML_BYTES, member_index=member_index)
             try:
                 # size-bounded archive member.
-                smil_root = parse_epub_xml(raw, smil_path)
+                smil_root = _parse_safe_epub_xml(raw, smil_path)
             except (ET.ParseError, EpubXmlEncodingError) as error:
                 raise ValueError("Built EPUB SMIL is malformed.") from error
             if not smil_root.get('version'):
@@ -3964,17 +4395,17 @@ def _read_ncx_points(archive, manifest, opf_path, ncx_id, resolver=None, *, prep
     member_index = _get_archive_member_index(archive.infolist())
     if ncx_path not in member_index:
         return []
-    raw = _read_archive_member_bounded(
-        archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
+    raw = _read_archive_xml_bounded(
+        archive, ncx_path, _get_retained_xml_limit(), member_index=member_index, package=True)
     if prepare_navigation is get_epub_navigation_export_bytes:
-        read = partial(_read_archive_member_bounded, archive, max_bytes=_get_retained_xml_limit(),
+        read = partial(_read_archive_xml_bounded, archive, max_bytes=_get_retained_xml_limit(),
                        member_index=member_index)
         prepare_navigation = partial(prepare_navigation, evidence=EpubNavigationEvidence(
             read, resolver, manifest, None))
     raw = prepare_navigation(raw, ncx_path)
     try:
         # The bounded NCX uses the same strict multi-byte retry as a nav.
-        root = parse_epub_xhtml_chapter(
+        root = _parse_safe_epub_xhtml_chapter(
             raw, ncx_path,
             errors='strict', package=True)
     except EpubMarkupRefusal:
@@ -4407,7 +4838,7 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
                                 fallback_chapters=()):
     """Repair paths, keep usable groups and drop links to missing files."""
     try:
-        root = parse_epub_xml(nav_bytes, nav_path)
+        root = _parse_safe_epub_xml(nav_bytes, nav_path)
     except (ET.ParseError, EpubXmlEncodingError):
         return nav_bytes
     nav_dir = _opf_dir(nav_path)
@@ -4612,7 +5043,7 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
         data = output_members[path]
         if re.search(br"<\?(?!xml\s)|<!ENTITY|<!DOCTYPE(?! html>)", data, re.I):
             refuse(f"{path} contains additional XML dependencies")
-        root = parse_epub_xml(data, path)
+        root = _parse_safe_epub_xml(data, path)
         for node in root.iter():
             if node.tag not in allowed_tags or set(node.attrib) - attrs:
                 refuse(f"{path} contains markup whose dependencies cannot be verified")
@@ -4654,7 +5085,7 @@ def _get_further_refusal(refusal, older):
 def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
     """Return the book with its HTML chapters as XHTML, or None if it has none."""
     opf_path, package, namespace, _manifest, spine, _meta = get_spine_documents(archive_bytes)
-    items = {item.get('id'): item for item in package.iter(namespace + 'item')}
+    items = {item.get('id'): item for item in package.findall(namespace + 'manifest/' + namespace + 'item')}
     buffer = io.BytesIO(archive_bytes)
     written, stylesheets = {}, {}
     with zipfile.ZipFile(buffer, 'a') as archive, Html5Reader() as html5_reader:
@@ -4666,11 +5097,11 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
             # use the stylesheet as it is, so link to a copy (#3651).
             try:
                 parsed = split_epub_href(href.strip())
-                if parsed is None:
+                if parsed is None or parsed.scheme or parsed.netloc or not parsed.path:
                     return href
                 path = _resolve_uri_path(parsed.path, chapter_dir, 'stylesheet link')
                 if path not in stylesheets:
-                    css = read(path, _get_retained_xml_limit()).decode('utf-8-sig')
+                    css = read(path, _get_retained_css_limit()).decode('utf-8-sig')
                     copy = get_xhtml_stylesheet(css)
                     stylesheets[path] = path
                     if copy != css:
@@ -4690,8 +5121,12 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
             path = item['path']
             if item['linear'] is False:
                 continue
+            media_type = item['media_type'] or ''
+            if (not is_html_document(media_type)
+                    or get_normalized_media_type(media_type) == XHTML_MEDIA_TYPE):
+                continue
             chapter = html5_reader.get_chapter(
-                read(path, MAX_EPUB_READALOUD_XML_BYTES), item['media_type'], path, on_warning=on_warning,
+                read(path, MAX_EPUB_READALOUD_XML_BYTES), media_type, path, on_warning=on_warning,
                 get_stylesheet=partial(get_stylesheet, posixpath.dirname(path)))
             if chapter is not None:
                 written[path] = chapter.xhtml
@@ -4981,19 +5416,19 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
         manifest_item = manifest.get(spine_item["idref"], {})
         if is_navigation_document(manifest_item.get("properties")):
             continue
-        if mtype == 'image/svg+xml':
+        if get_normalized_media_type(mtype) == 'image/svg+xml':
             # Streaming text probe (no whole-document materialization,
-            # no tree): text-free SVGs of any size under the archive-
-            # wide declared budget are tolerated as before; any
-            # <text> content still refuses. Malformed XML keeps the
-            # original tolerant skip; missing members likewise. An SVG
-            # spine item is never narrated (this probe only asks whether
-            # it has <text>), so a member the shared decode refuses is
-            # skipped like a malformed one and named in the report,
-            # instead of failing the whole export of a book origin/main
-            # exported (review gate 2b MEDIUM-1; the same rule as
-            # navigation, r9). The shared decode still refuses the bytes,
-            # so no U+0000 reaches narration.
+            # no tree): text-free SVGs under the tight SVG byte cap and
+            # archive budget are tolerated; any <text> content, oversize
+            # SVG, excessive expansion ratio, or unsafe DTD entity fails
+            # closed. Malformed XML keeps the original tolerant skip;
+            # missing members likewise. An SVG spine item is never narrated
+            # (this probe only asks whether it has <text>), so a member the
+            # shared decode refuses is skipped like a malformed one and
+            # named in the report, instead of failing the whole export of a
+            # book origin/main exported (review gate 2b MEDIUM-1; the same
+            # rule as navigation, r9). The shared decode still refuses the
+            # bytes, so no U+0000 reaches narration.
             with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _src:
                 try:
                     _info = _src.getinfo(spine_item["path"])
@@ -5001,10 +5436,18 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                     continue
                 if _info.is_dir() or (_info.flag_bits & 0x1):
                     continue
+                _validate_zip_member_entry(_info, allow_directory=False)
+                _svg_limit = _get_retained_svg_limit()
+                if _info.file_size > _svg_limit:
+                    raise ValueError(
+                        f"SVG spine document exceeds {_svg_limit}-byte limit: {spine_item['path']}")
                 try:
                     with _src.open(_info) as _stream:
                         if _svg_has_text(_stream, cancel_check=cancel_check,
-                                         resource=spine_item["path"]):
+                                         resource=spine_item["path"],
+                                         max_bytes=_svg_limit,
+                                         compress_size=_info.compress_size,
+                                         member=_info):
                             raise ValueError(
                                 "SVG spine documents with text are unsupported; failing closed.")
                 except EpubMarkupRefusal as error:
@@ -5121,7 +5564,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     repaired_navigation = {}
 
     def navigation_evidence(archive, member_index):
-        read = partial(_read_archive_member_bounded, archive, max_bytes=_get_retained_xml_limit(),
+        read = partial(_read_archive_xml_bounded, archive, max_bytes=_get_retained_xml_limit(),
                        member_index=member_index)
         resolver = EpubResourceResolver(archive.namelist(), declared_paths, package_path=opf_path)
         return EpubNavigationEvidence(read, resolver, manifest, package.find(namespace + 'spine'))
@@ -5354,8 +5797,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             raise ValueError("Retained EPUB lacks META-INF/container.xml.") from error
     try:
         # size-bounded archive member.
-        container = parse_epub_xml(container_raw, 'META-INF/container.xml',
-                                   package=True)
+        container = _parse_safe_epub_xml(container_raw, 'META-INF/container.xml',
+                                         package=True)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         raise ValueError("Retained EPUB container is malformed.") from error
     container_ns = container.tag.split('}')[0] + '}' if '}' in container.tag else ''
@@ -5388,18 +5831,18 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             if info.is_dir():
                 continue
             if info.filename in xhtml_paths:
-                # Preserve the previous auxiliary-XHTML acceptance. The
-                # mapped-spine limit is separate; these copies remain under
-                # the archive-wide declared/decompressed byte budget.
-                raw = _read_archive_member_bounded(
+                # Preserve auxiliary-XHTML acceptance under the tight
+                # retained XML cap, archive budget, and entity-safety guard.
+                raw = _read_archive_xml_bounded(
                     source, info.filename, _get_retained_xml_limit(), member_index=member_index)
                 if nav_item_info and info.filename == nav_item_info["path"]:
                     raw = prepare_navigation(raw, info.filename)
                 output_members[info.filename] = _normalize_retained_xhtml(raw, info.filename)
             elif info.filename in retained_ncx:
                 # A reader may use the EPUB 2 fallback even beside a valid EPUB 3 nav.
-                raw = _read_archive_member_bounded(
-                    source, info.filename, _get_retained_xml_limit(), member_index=member_index)
+                raw = _read_archive_xml_bounded(
+                    source, info.filename, _get_retained_xml_limit(),
+                    member_index=member_index, package=True)
                 output_members[info.filename] = prepare_navigation(raw, info.filename, retained_only=True)
             else:
                 # Non-XML assets are streamed at write time below, so a
@@ -5415,7 +5858,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             # page, landmarks, heading and list ID.
             path = nav_item_info["path"]
             try:
-                root = parse_epub_xml(output_members[path], path)
+                root = _parse_safe_epub_xml(output_members[path], path)
             except (ET.ParseError, EpubXmlEncodingError) as error:
                 raise ValueError(f"Built EPUB XHTML is malformed: {path}") from error
             toc = get_toc_navigation(root)
@@ -5464,10 +5907,13 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             # guarantee; ZIP container metadata may differ from a
             # buffered writestr in data-descriptor framing only).
             with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
+                remaining_stream_budget = _get_retained_archive_limit()
                 for name in retained_stream:
                     _ensure_not_cancelled(cancel_check)
-                    _stream_retained_member(
-                        source, out, name, cancel_check=cancel_check)
+                    copied = _stream_retained_member(
+                        source, out, name, cancel_check=cancel_check,
+                        max_bytes=remaining_stream_budget)
+                    remaining_stream_budget = max(0, remaining_stream_budget - copied)
     epub_bytes = buffer.getvalue()
     validation = validate_epub_readaloud(epub_bytes)
     # Retained nav counts have always required labels. NCX conversion now
