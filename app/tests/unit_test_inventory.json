@@ -1628,6 +1628,12 @@
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_policy_is_off_by_default_versioned_and_disables_without_parsing_archive"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_same_size_rewrite_with_restored_mtime_refuses_before_archiving"
   ]
+  , "test_b1_1_properties": [
+    "tests.test_b1_1_properties.WaveB11PropertyTests.test_damaged_run_file_never_crashes_recovery_or_blocks_valid_runs"
+    , "tests.test_b1_1_properties.WaveB11PropertyTests.test_property_tests_use_shared_profile"
+    , "tests.test_b1_1_properties.WaveB11PropertyTests.test_validation_sanitizer_always_produces_strict_utf8_json"
+    , "tests.test_b1_1_properties.WaveB11PropertyTests.test_validation_sanitizer_preserves_clean_json_values_exactly"
+  ]
   , "test_b1_3_properties": [
     "tests.test_b1_3_properties.B13PropertyTests.test_any_content_type_casing_accepts_and_normalizes_allowed_mime"
     , "tests.test_b1_3_properties.B13PropertyTests.test_any_content_type_casing_rejects_disallowed_mime"
@@ -15220,6 +15226,17 @@
     "tests.test_naming_serving_concurrency.NamingServingConcurrencyTests.test_checkpoint_publication_with_old_id_after_naming_updates_resolved_directory"
     , "tests.test_naming_serving_concurrency.NamingServingConcurrencyTests.test_named_directory_moves_while_snapshot_remains_unchanged_then_old_id_resolves"
   ]
+  , "test_nan_json_validation": [
+    "tests.test_nan_json_validation.NanJsonValidationTests.test_deep_json_payloads_on_llm_routes_never_return_500"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_error_list_past_the_node_budget_still_holds_only_error_objects"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_handler_recovers_from_synthetic_request_validation_error_with_unserializable_ctx"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_nan_and_infinity_return_strict_422_json_across_all_affected_routes"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_sanitize_handles_unserializable_objects_buffers_sets_keys_decimals_and_huge_ints"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_sanitize_keeps_a_container_that_two_errors_share"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_sanitize_stops_cyclic_containers_immediately"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_upload_file_in_validation_error_is_not_read_and_returns_422"
+    , "tests.test_nan_json_validation.NanJsonValidationTests.test_valid_validation_errors_preserve_exact_fastapi_422_status_and_structure"
+  ]
   , "test_narration_context": [
     "tests.test_narration_context.NarrationIsSentAsContextTest.test_a_mislabelled_narration_line_costs_a_retry_and_still_ends_NARRATOR"
     , "tests.test_narration_context.NarrationIsSentAsContextTest.test_narration_never_reaches_the_roster"
@@ -21656,6 +21673,20 @@
     , "tests.test_run_history_listing_cache.RunHistoryListingCacheTests.test_selected_summary_updates_and_corruption_are_not_hidden_by_cache"
     , "tests.test_run_history_listing_cache.RunHistoryListingCacheTests.test_sort_cache_checks_content_when_all_stat_fields_are_unchanged"
     , "tests.test_run_history_listing_cache.RunHistoryListingCacheTests.test_warm_history_cache_does_not_hash_unselected_payloads"
+  ]
+  , "test_run_history_startup_safety": [
+    "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_api_runs_endpoints_return_strict_json_beside_damaged_records"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_damaged_run_files_never_crash_startup_and_valid_runs_still_interrupt"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_lifespan_survives_unexpected_run_history_exceptions"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_mismatched_id_cannot_modify_or_delete_another_run"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_nested_valid_record_is_kept_and_a_damaged_one_is_reported"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_non_string_and_surrogate_run_ids_never_crash_get_run_or_update"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_per_file_lock_timeout_does_not_abort_other_running_records"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_record_artifact_guards_against_null_or_non_list_artifacts"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_symlink_fifo_and_oversized_run_files_are_refused_without_hanging"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_synthetic_fifo_and_symlink_lstat_modes_are_refused_cross_platform"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_toctou_file_growth_past_limit_is_refused_by_bounded_reader"
+    , "tests.test_run_history_startup_safety.RunHistoryStartupSafetyTests.test_valid_run_history_file_lock_behavior_is_preserved"
   ]
   , "test_run_history_transactions": [
     "tests.test_run_history_transactions.RunHistoryTransactionTests.test_concurrent_artifacts_and_finish_keep_both_hashes_and_terminal_status"
