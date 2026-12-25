@@ -3735,6 +3735,12 @@
   ]
   , "test_casting_research_js": [
     "tests.test_casting_research_js.CastingResearchJsTests.test_app_casting_still_works_without_the_research_module"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_aborts_when_epoch_changes_during_confirm"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_aborts_when_mode_changes_during_confirm"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_aborts_when_selection_changes_during_confirm"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_cancel_writes_nothing_and_shows_no_warning"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_valid_confirmation_preserves_parity_in_active_and_trash_modes"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_delete_confirm_aborts_on_selection_expansion_replacement_or_mode_change"
     , "tests.test_casting_research_js.CastingResearchJsTests.test_research_module_covers_filters_bulk_undo_views_paging_and_playback"
   ]
   , "test_casting_similarity_probe": [
