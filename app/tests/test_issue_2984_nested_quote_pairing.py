@@ -406,9 +406,12 @@ class AmbiguousQuoteTests(unittest.TestCase):
         # Flush guard (#3017, pass_quality.py:2590): doubtful_close blocks only its own unseparated run.
         self.assertEqual("Big Wojna",
                          pq.analyze_outer_quote_regions("Big Wojna “Home.” Ma said.")["regions"][0].get("source_label"))
-        self.assertEqual(
-            "Big Wojna",
-            pq.analyze_outer_quote_regions("„Then “First\n\nBig Wojna “Home.” Ma said.")["regions"][2].get("source_label"))
+        for sep in ("\n\n", "\u2029"):
+            with self.subTest(sep=sep):
+                self.assertEqual(
+                    "Big Wojna",
+                    pq.analyze_outer_quote_regions(
+                        f"„Then “First{sep}Big Wojna “Home.” Ma said.")["regions"][2].get("source_label"))
         later = pq.analyze_outer_quote_regions('„Then “Big Wojna "Home." Ada “Next.” Jo said.')["regions"]
         self.assertNotIn("source_label", later[2])
         self.assertEqual("Ada", later[3].get("source_label"))
