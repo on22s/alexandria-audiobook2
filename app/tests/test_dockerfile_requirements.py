@@ -139,6 +139,34 @@ def get_dockerfile_cmd_argv(dockerfile, root, ignore_text=""):
     return argv
 
 
+def get_dockerfile_env(dockerfile, root, ignore_text=""):
+    """Return KEY=VALUE pairs declared by ENV instructions in the Dockerfile."""
+    env = {}
+    for instruction, rest, _, _ in get_dockerfile_steps(dockerfile, root, ignore_text):
+        if instruction == "ENV":
+            tokens = shlex.split(rest)
+            if tokens and "=" not in tokens[0]:
+                _, _, value = rest.strip().partition(" ")
+                env[tokens[0]] = value.strip()
+            else:
+                for token in tokens:
+                    key, sep, value = token.partition("=")
+                    if sep:
+                        env[key] = value
+    return env
+
+
+def get_final_shell_command(script):
+    """Return the tokens of the final shell statement, ignoring comments."""
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    tokens = list(lexer)
+    operators = {";", "&&", "||", "&", "|"}
+    last_op = max((idx for idx, token in enumerate(tokens) if token in operators), default=-1)
+    return tokens[last_op + 1:]
+
+
 class DockerfileRequirementTests(unittest.TestCase):
     def setUp(self):
         self.dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -245,6 +273,7 @@ class DockerfileRequirementTests(unittest.TestCase):
         python_shim.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n", encoding="utf-8")
         python_shim.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "ARGV0")}
+        env.update(get_dockerfile_env(self.dockerfile, ROOT, self.ignore))
         env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
         return env
 
@@ -260,7 +289,7 @@ class DockerfileRequirementTests(unittest.TestCase):
         self.assertEqual(["sh", "-c"], cmd[:2])
         self.assertEqual(3, len(cmd))
         self.assertIn("tools/prepare_librosa_cache.py", cmd[2])
-        self.assertIn("exec python app/app.py", cmd[2])
+        self.assertEqual(["exec", "python", "app/app.py"], get_final_shell_command(cmd[2]))
 
     def test_container_startup_warms_reuses_and_tolerates_readonly_librosa_cache(self):
         """Real Dockerfile CMD warms a cold cache, reuses a warm cache, and still starts on a read-only cache."""
@@ -385,6 +414,49 @@ class DockerfileRequirementTests(unittest.TestCase):
                     elif app_pid is not None and app_pid != proc.pid:
                         with contextlib.suppress(ProcessLookupError):
                             os.kill(app_pid, signal.SIGKILL)
+
+            # SIGTERM and SIGINT during prepare_librosa_cache.py stop preparation promptly and skip app startup.
+            for sig, expected_rc in ((signal.SIGTERM, 143), (signal.SIGINT, 130)):
+                with self.subTest(signal=sig.name):
+                    prep_pid_file = root / f"prep_{sig.name}.pid"
+                    prep_term_log = root / f"prep_term_{sig.name}.log"
+                    app_marker = root / f"app_after_{sig.name}.log"
+                    slow_prepare = (
+                        "import os, signal, time; from pathlib import Path\n"
+                        "def on_term(signum, _frame):\n"
+                        f"    Path({str(prep_term_log)!r}).write_text(f'sigterm:{{signum}}', encoding='utf-8')\n"
+                        "    raise SystemExit(143)\n"
+                        "signal.signal(signal.SIGTERM, on_term)\n"
+                        f"Path({str(prep_pid_file)!r}).write_text(str(os.getpid()), encoding='utf-8')\n"
+                        "time.sleep(20.0)\n"
+                    )
+                    term_env = self._stage_container_startup(
+                        stage,
+                        prepare_script=slow_prepare,
+                        app_script=f"from pathlib import Path\nPath({str(app_marker)!r}).write_text('started', encoding='utf-8')\n",
+                    )
+                    with subprocess.Popen(cmd, cwd=stage, env=term_env, stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                          start_new_session=True) as proc:
+                        try:
+                            deadline = time.monotonic() + 10.0
+                            while not prep_pid_file.exists() and proc.poll() is None and time.monotonic() < deadline:
+                                time.sleep(0.02)
+                            if not prep_pid_file.exists():
+                                self.fail(f"prepare script did not start (rc={proc.poll()})")
+                            started = time.monotonic()
+                            proc.send_signal(sig)
+                            stdout, stderr = proc.communicate(timeout=10)
+                            elapsed = time.monotonic() - started
+                            self.assertLess(elapsed, 5.0, f"{sig.name} during prepare waited {elapsed:.1f}s")
+                            self.assertEqual(expected_rc, proc.returncode, stdout + stderr)
+                            self.assertEqual(f"sigterm:{int(signal.SIGTERM)}", prep_term_log.read_text(encoding="utf-8"))
+                            self.assertFalse(app_marker.exists(), f"app/app.py must not start after {sig.name} during prepare")
+                        finally:
+                            if proc.poll() is None:
+                                with contextlib.suppress(ProcessLookupError):
+                                    os.killpg(proc.pid, signal.SIGKILL)
+                                proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

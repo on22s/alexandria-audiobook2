@@ -53,6 +53,7 @@ EXPOSE 4200
 
 # Prepare librosa's numba cache in one process before the app starts (#3715).
 # Run at container startup rather than during `docker build`, because numba's
-# .nbc cache files are CPU-specific. Ignore any failure and `exec` the app so
-# Python stays PID 1 and receives SIGTERM / `docker stop` directly.
-CMD ["sh", "-c", "python tools/prepare_librosa_cache.py || true; exec python app/app.py"]
+# .nbc cache files are CPU-specific. Forward SIGTERM/SIGINT during preparation
+# (sending SIGTERM on SIGINT too, since POSIX `&` ignores SIGINT), ignore
+# preparation failures, and `exec` the app so Python stays PID 1.
+CMD ["sh", "-c", "p=; trap '[ -n \"$p\" ] && kill -TERM \"$p\" 2>/dev/null; [ -n \"$p\" ] && wait \"$p\" 2>/dev/null; exit 143' TERM; trap '[ -n \"$p\" ] && kill -TERM \"$p\" 2>/dev/null; [ -n \"$p\" ] && wait \"$p\" 2>/dev/null; exit 130' INT; python tools/prepare_librosa_cache.py & p=$!; wait \"$p\" || true; trap - TERM INT; exec python app/app.py"]
