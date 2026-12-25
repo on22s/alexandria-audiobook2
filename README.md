@@ -79,7 +79,7 @@ numbers, the failures and the recipes are all in this repository.
 
   [Recommended LLM models](#recommended-llm-models) lists what each model size gets you.
 - **A GPU for speech generation**: 8 GB of VRAM minimum, 16 GB recommended.
-  - Each TTS model takes about 3.4 GB; the rest of the memory decides the batch size.
+  - Each Qwen3-TTS model takes about 4.2–4.3 GB of VRAM in `bfloat16` right after loading (measured on an NVIDIA L4: 4.18 GB PyTorch allocated, 4.31 GB PyTorch reserved, 4,277 MiB in `nvidia-smi`; `#1133` measured 4.17–4.20 GB of weights). The rest of the memory decides the batch size.
   - The LLM needs its own memory. A 16 GB card can hold a 9–13 GB language model
     *or* render audio. The app's GPU lock stops the two from colliding, unless you
     tell it the LLM runs somewhere else.
@@ -248,11 +248,12 @@ the first run, then follow [Adapters](#adapters).
 to *low* and let the server cap the budget. Do not add `<think>` to the banned tokens.
 Click **Test Connection** in Setup to confirm the connection and see what the model answers.
 
-### 2. The first speech generation downloads about 3.5 GB
+### 2. The first speech generation downloads about 4.5 GB
 
-The Qwen3-TTS weights (about 3.4 GB per variant: CustomVoice, and Base for
-clone/design/LoRA voices) download the first time you render. Watch the Editor's log. A
-download stuck at 0% is a network problem, not a frozen app.
+The Qwen3-TTS weights (about 4.5 GB on disk, or about 4.2–4.3 GB of VRAM loaded in
+`bfloat16` per variant: CustomVoice, Base for clone and LoRA voices, and VoiceDesign)
+download the first time you render. Watch the Editor's log. A download stuck at 0% is a
+network problem, not a frozen app.
 
 ### 3. The first batch is slower
 
@@ -261,7 +262,8 @@ The model has to load, and if **Compile Codec** is on, `torch.compile` takes ano
 
 ### 4. GPU memory decides what can run at the same time
 
-Speech needs about 3.4 GB plus room for batches, and an LLM on the same card needs its
+Speech needs about 4.2–4.3 GB of VRAM after loading (`bfloat16`) plus room for batches,
+and an LLM on the same card needs its
 own space. The GPU lock therefore refuses to start audio while script generation is using
 the card, *unless* the active LLM profile is marked as not on this GPU (a hosted API or
 a second machine). Then annotation and rendering can run together.
@@ -995,9 +997,14 @@ rising at 16:
 | Parallel Workers | 1 | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|
 | × real time | 1.20 | 1.56 | 2.24 | 2.78 | 3.93 |
-| peak VRAM (torch) | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
+| peak allocated (`torch`, 48-line sample) | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
 
-The **Auto-Configure** button sets these from your card's memory.
+Those peaks are `torch.cuda.max_memory_allocated()` on that 48-line sample (4 lines on an
+NVIDIA L4 reached 5.08 GB). Long lines pad shorter lines in the same batch, so
+**Auto-Configure** plans from `app/tts_vram_benchmark.py` on mixed-length 40–500 character
+chunks on the RX 9070 XT (codec not compiled), where the model takes about 4.2–4.3 GB loaded
+in `bfloat16` and 4-, 8-, and 16-line batches peak at about **7.3, 9.6, and 11.8 GB**
+allocated. PyTorch reserved memory and driver totals (`nvidia-smi` or `rocm-smi`) are higher.
 
 **ROCm notes:**
 

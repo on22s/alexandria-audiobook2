@@ -76,8 +76,13 @@ Desactivar la división por ratio de longitud sigue respetando los topes de memo
 ## Ajuste
 
 **Haz clic primero en Configuración automática.** Lee la memoria de tu GPU y fija los ajustes de lote a partir de
-mediciones en una RX 9070 XT (el modelo por sí solo ocupa unos 4.2 GB; los lotes de 4, 8 y 16 líneas
-llegan a unos 7.3, 9.6 y 11.8 GB).
+`app/tts_vram_benchmark.py` en una RX 9070 XT (16 GB, ROCm, fragmentos de longitud mixta de 40-500 caracteres,
+códec sin compilar, medido con `torch.cuda.max_memory_allocated()`). Cargado en `bfloat16`, el modelo ocupa
+unos 4.2-4.3 GB (4.18 GB asignados por PyTorch y 4.31 GB reservados; 4,277 MiB en `nvidia-smi` en una NVIDIA L4),
+y los lotes de 4, 8 y 16 líneas alcanzan picos de unos **7.3, 9.6 y 11.8 GB** asignados. Las muestras más cortas
+usan menos (la prueba de rendimiento CustomVoice de 48 líneas en `README_ES.md` midió 5.9, 5.7 y 6.8 GB asignados
+con 4, 8 y 16 trabajadores, y 4 líneas en una NVIDIA L4 llegaron a 5.08 GB), mientras que la memoria reservada
+por PyTorch y el total del controlador (`nvidia-smi` o `rocm-smi`) son más altos.
 
 | ajuste | qué hace |
 |---|---|

@@ -79,7 +79,7 @@ números, los fallos y las recetas están todos en este repositorio.
 
   [Modelos de LLM recomendados](#modelos-de-llm-recomendados) lista lo que aporta cada tamaño de modelo.
 - **Una GPU para la generación de voz**: 8 GB de VRAM como mínimo, 16 GB recomendados.
-  - Cada modelo TTS ocupa unos 3.4 GB; el resto de la memoria decide el tamaño de lote.
+  - Cada modelo Qwen3-TTS ocupa unos 4.2-4.3 GB de VRAM en `bfloat16` al cargarse (medido en una NVIDIA L4: 4.18 GB asignados por PyTorch, 4.31 GB reservados por PyTorch y 4,277 MiB en `nvidia-smi`; `#1133` midió 4.17-4.20 GB de pesos). El resto de la memoria decide el tamaño de lote.
   - El LLM necesita su propia memoria. Una tarjeta de 16 GB puede alojar un modelo de lenguaje de 9-13 GB
     *o* renderizar audio. El bloqueo de GPU de la app impide que los dos choquen, salvo que
     le digas que el LLM se ejecuta en otro sitio.
@@ -209,11 +209,12 @@ la primera ejecución y luego sigue [Adaptadores](#adaptadores).
 en *low* y deja que el servidor limite el presupuesto. No añadas `<think>` a los tokens prohibidos.
 Haz clic en **Probar conexión** en Configuración para confirmar la conexión y ver qué responde el modelo.
 
-### 2. La primera generación de voz descarga unos 3.5 GB
+### 2. La primera generación de voz descarga unos 4.5 GB
 
-Los pesos de Qwen3-TTS (unos 3.4 GB por variante: CustomVoice, y Base para
-voces de clonación/diseño/LoRA) se descargan la primera vez que renderizas. Vigila el log del Editor. Una
-descarga atascada en 0% es un problema de red, no una app congelada.
+Los pesos de Qwen3-TTS (unos 4.5 GB en disco, o unos 4.2-4.3 GB de VRAM cargados en
+`bfloat16` por variante: CustomVoice, Base para voces de clonación y LoRA, y VoiceDesign)
+se descargan la primera vez que renderizas. Vigila el log del Editor. Una descarga atascada
+en 0% es un problema de red, no una app congelada.
 
 ### 3. El primer lote es más lento
 
@@ -222,7 +223,8 @@ El modelo tiene que cargarse y, si **Compilar el códec** está activado, `torch
 
 ### 4. La memoria de GPU decide qué puede ejecutarse a la vez
 
-La voz necesita unos 3.4 GB más espacio para los lotes, y un LLM en la misma tarjeta necesita su
+La voz necesita unos 4.2-4.3 GB de VRAM tras cargarse (`bfloat16`) más espacio para los
+lotes, y un LLM en la misma tarjeta necesita su
 propio espacio. Por eso el bloqueo de GPU se niega a iniciar audio mientras la generación de guion está usando
 la tarjeta, *salvo* que el perfil LLM activo esté marcado como no presente en esta GPU (una API alojada o
 una segunda máquina). Entonces la anotación y el renderizado pueden ejecutarse juntos.
@@ -928,9 +930,15 @@ subiendo con 16:
 | Trabajadores en paralelo | 1 | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|
 | × tiempo real | 1.20 | 1.56 | 2.24 | 2.78 | 3.93 |
-| VRAM máxima (torch) | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
+| Máximo asignado (`torch`, muestra de 48 líneas) | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
 
-El botón **Configuración automática** los fija a partir de la memoria de tu tarjeta.
+Esos picos son `torch.cuda.max_memory_allocated()` en esa muestra de 48 líneas (4 líneas en
+una NVIDIA L4 llegaron a 5.08 GB). Las líneas largas rellenan a las cortas del mismo lote,
+así que **Configuración automática** calcula a partir de `app/tts_vram_benchmark.py` con
+fragmentos de longitud mixta de 40-500 caracteres en la RX 9070 XT (códec sin compilar),
+donde el modelo ocupa unos 4.2-4.3 GB en `bfloat16` y los lotes de 4, 8 y 16 líneas alcanzan
+picos de unos **7.3, 9.6 y 11.8 GB** asignados. La memoria reservada por PyTorch y el total
+del controlador (`nvidia-smi` o `rocm-smi`) son más altos.
 
 **Notas sobre ROCm:**
 

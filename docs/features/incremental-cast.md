@@ -17,16 +17,25 @@ blank lines containing Unicode whitespace. Unicode line separators (U+2028) foll
 the same rule; a single Unicode paragraph separator (U+2029) is also a paragraph
 boundary. Publisher-colophon removal uses the same paragraph boundaries and retains the story
 as an exact source substring, including its separators. Single wrapped line breaks stay inside their paragraph. Separators count toward
-the strict character cap, and all whitespace is preserved. If any paragraph plus
-its separator exceeds the cap, discovery refuses before sending any model requests,
-including for a whitespace-only block. Increase **Cast source characters per request**
-to fit it. For paragraph-per-line text that otherwise becomes one oversized unit,
-supply a source with blank-line paragraph breaks. Raising the cap cannot override
-model context limits. Editing the source changes its byte identity: existing casts remain
-bound to the old source, and a build pinned to the old hash refuses. Select the edited
-source again before building a new cast. The builder never splits
-the paragraph or silently exceeds the cap. Smaller windows can still lose identity
-context, so review the resulting cast. Accuracy improvements have not been established.
+the strict character cap, and all whitespace is preserved.
+
+If a paragraph plus its separator is longer than the cap, the builder closes any
+current window and splits that paragraph into contiguous chunks within the cap
+instead of refusing the build. For each chunk, it chooses the cut point in this
+order without splitting a CRLF pair: the last line break (`\r\n`, `\r`, `\n`,
+U+2028, or U+2029), the last sentence-ending punctuation (`.`, `!`, or `?`, with
+any closing quote or bracket) followed by whitespace, the last run of whitespace,
+or a hard cut at the cap (one character earlier when the cap is above 1 and would
+split `\r\n`). Oversized whitespace-only blocks split the same way, and each
+whitespace-only chunk is skipped with no model request. You can raise **Cast
+source characters per request** to avoid splitting a long paragraph, or add
+blank-line breaks to paragraph-per-line text, though raising the cap cannot
+override model context limits. Editing the source changes its byte identity:
+existing casts remain bound to the old source, and a build pinned to the old hash
+refuses. Select the edited source again before building a new cast. The builder
+never silently exceeds the character cap. Smaller windows can still lose identity
+context, so review the resulting cast. Accuracy improvements have not been
+established.
 
 Upgrading can change prepared-source identity even when the uploaded bytes are unchanged.
 For example, removing closing publisher matter now retains the last story paragraph's
