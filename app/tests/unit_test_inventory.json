@@ -9939,6 +9939,24 @@
     , "tests.test_generate_personas.RosterAmbiguityTest.test_an_ordinary_roster_is_not"
     , "tests.test_generate_personas.RosterAmbiguityTest.test_empty_and_none_are_safe"
   ]
+  , "test_generate_script_json_safety": [
+    "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_clean_json_string_handles_deep_arrays_and_objects"
+    , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_extract_valid_json_objects_and_salvage_handle_deep_objects"
+    , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_get_json_array_parse_result_missing_comma_branch_refuses_deep_payload"
+    , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_get_json_array_parse_result_strict_branch_refuses_without_inner_salvage"
+    , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_get_json_array_parse_result_trailing_comma_branch_refuses_deep_payload"
+    , "tests.test_generate_script_json_safety.LLMJsonSafetyPropertyTests.test_hypothesis_profile_active"
+    , "tests.test_generate_script_json_safety.LLMJsonSafetyPropertyTests.test_nested_payloads_never_leak_recursion_error"
+    , "tests.test_generate_script_json_safety.LLMJsonSafetyPropertyTests.test_valid_llm_json_arrays_round_trip_identically"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_build_chunk_context_maps_recursion_error_to_value_error"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_build_retry_feedback_message_falls_back_on_deep_findings"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_call_llm_for_entries_request_log_survives_deep_response_schema"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_call_llm_for_entries_retries_and_recovers_from_deep_json_reply"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_call_llm_for_object_retries_on_deep_extract_and_parse_recursion"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_get_generation_fingerprint_maps_recursion_error_to_value_error"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_get_transform_metadata_rejects_deep_structures_with_value_error"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_publish_completed_generation_maps_recursion_error_to_value_error"
+  ]
   , "test_generate_script_timeout": [
     "tests.test_generate_script_timeout.LlmClientTimeoutTest.test_every_caller_shares_one_definition_of_how_long_is_too_long"
     , "tests.test_generate_script_timeout.LlmClientTimeoutTest.test_no_openai_client_is_built_without_a_timeout"
