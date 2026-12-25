@@ -11,6 +11,7 @@ from export_file_io import open_export_reader, replace_export_output
 import tempfile
 import unittest
 import zipfile
+import zlib
 
 from hypothesis import example, given, strategies as st
 import numpy as np
@@ -336,6 +337,10 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
             ("deep_wrapped_1500", deep_wrapped.encode("utf-8")),
             ("nan", b'{"version": 7, "sources": [], "extra": NaN}'),
             ("infinity", b'{"version": 7, "sources": [], "extra": Infinity}'),
+            ("overflow_1e309", b'{"version": 7, "sources": [], "extra": 1e309}'),
+            ("overflow_neg_1e309", b'{"version": 7, "sources": [], "extra": -1e309}'),
+            ("top_1e309", b"1e309"),
+            ("depth_65", b'{"version": 7, "sources": [], "extra": ' + b'{"a":' * 65 + b"1" + b"}" * 65 + b"}"),
             ("bool_version", b'{"version": true, "sources": []}'),
             ("float_version", b'{"version": 7.0, "sources": []}'),
             ("str_sources", b'{"version": 7, "sources": "bad"}'),
@@ -364,6 +369,25 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                     b"\xef\xbb\xbf" + json.dumps({"version": voice_dataset_merge.MERGE_VERSION, "sources": []}).encode("utf-8"),
                 )
             self.assertTrue(is_reusable_merge(bom_zip, []))
+
+            depth_64_zip = root / "depth_64_valid.zip"
+            depth_64_extra = '{"v":' * 63 + "1" + "}" * 63
+            with zipfile.ZipFile(depth_64_zip, "w") as archive:
+                archive.writestr(
+                    "merge_manifest.json",
+                    f'{{"version": {voice_dataset_merge.MERGE_VERSION}, "sources": [], "extra": {depth_64_extra}}}',
+                )
+            self.assertTrue(is_reusable_merge(depth_64_zip, []))
+
+            for label, exc in (
+                ("eof", EOFError("truncated")),
+                ("encrypted", RuntimeError("File is encrypted")),
+                ("zlib", zlib.error("bad deflate")),
+                ("badzip", zipfile.BadZipFile("Bad CRC-32")),
+            ):
+                with self.subTest(read_error=label), \
+                     patch.object(zipfile.ZipExtFile, "read", side_effect=exc):
+                    self.assertFalse(is_reusable_merge(bom_zip, []))
 
             if os.name != "nt":
                 dest_link = root / "symlink_dest.zip"
@@ -424,6 +448,48 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
             ("invalid_utf8_jsonl", {"metadata.jsonl": b"\xff\xfe\n", "train/a.wav": self.wav_a}),
             ("nan_jsonl", {"metadata.jsonl": '{"audio_filepath": "train/a.wav", "text": "hi", "duration": NaN}\n', "train/a.wav": self.wav_a}),
             ("inf_jsonl", {"metadata.jsonl": '{"audio_filepath": "train/a.wav", "text": "hi", "duration": Infinity}\n', "train/a.wav": self.wav_a}),
+            ("top_1e309_jsonl", {"metadata.jsonl": "1e309\n", "train/a.wav": self.wav_a}),
+            ("dup_1e309_jsonl", {
+                "metadata.jsonl": (
+                    json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n"
+                    + '{"audio_filepath": "train/b.wav", "text": "hi", "duration": 1e309}\n'
+                ),
+                "train/a.wav": self.wav_a,
+                "train/b.wav": self.wav_a,
+            }),
+            ("dup_neg_1e309_jsonl", {
+                "metadata.jsonl": (
+                    json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n"
+                    + '{"audio_filepath": "train/b.wav", "text": "hi", "duration": -1e309}\n'
+                ),
+                "train/a.wav": self.wav_a,
+                "train/b.wav": self.wav_a,
+            }),
+            ("train_meta_1e309", {
+                "metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n",
+                "train/metadata.jsonl": '{"audio_filepath": "train/a.wav", "text": "hi", "duration": 1e309}\n',
+                "train/a.wav": self.wav_a,
+                "ref.wav": self.wav_a,
+            }),
+            ("train_meta_bad_audio_with_ref", {
+                "metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n",
+                "train/metadata.jsonl": json.dumps({"audio_filepath": ["x"], "text": "hi"}) + "\n",
+                "train/a.wav": self.wav_a,
+                "ref.wav": self.wav_a,
+            }),
+            ("train_meta_missing_audio_with_ref", {
+                "metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n",
+                "train/metadata.jsonl": json.dumps({"text": "hi"}) + "\n",
+                "train/a.wav": self.wav_a,
+                "ref.wav": self.wav_a,
+            }),
+            ("train_meta_traversal_audio_with_ref", {
+                "metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n",
+                "train/metadata.jsonl": json.dumps({"audio": "../escape.wav", "text": "hi"}) + "\n",
+                "train/a.wav": self.wav_a,
+                "ref.wav": self.wav_a,
+            }),
+            ("depth_65_jsonl", {"metadata.jsonl": '{"a":' * 65 + "1" + "}" * 65 + "\n", "train/a.wav": self.wav_a}),
             ("deep_arr_jsonl", {"metadata.jsonl": deep_arr + "\n", "train/a.wav": self.wav_a}),
             ("deep_obj_jsonl", {"metadata.jsonl": deep_obj + "\n", "train/a.wav": self.wav_a}),
             ("deep_wrapped_jsonl", {"metadata.jsonl": deep_wrapped + "\n", "train/a.wav": self.wav_a}),
@@ -479,6 +545,59 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                     self.assertEqual(b"prior destination", destination.read_bytes())
                     self.assertEqual([], list(root.glob("*.tmp")))
                     self.assertEqual([], list(root.glob(".*.tmp")))
+
+            not_a_zip = root / "not_a_zip.zip"
+            not_a_zip.write_bytes(b"plain bytes not a zip archive")
+            dest_not_zip = root / "out_not_a_zip.zip"
+            dest_not_zip.write_bytes(b"prior destination")
+            with self.assertRaises(ValueError) as caught:
+                merge_voice_datasets([not_a_zip], dest_not_zip)
+            self.assertIs(type(caught.exception), ValueError)
+            self.assertEqual(b"prior destination", dest_not_zip.read_bytes())
+            self.assertEqual([], list(root.glob(".*.tmp")))
+
+            for label, exc in (
+                ("eof", EOFError("truncated")),
+                ("encrypted", RuntimeError("File is encrypted")),
+                ("zlib", zlib.error("bad deflate")),
+                ("badzip", zipfile.BadZipFile("Bad CRC-32")),
+            ):
+                with self.subTest(merge_read_error=label):
+                    source = self._write_valid_source(root / f"err_{label}.zip")
+                    destination = root / f"out_err_{label}.zip"
+                    destination.write_bytes(b"prior destination")
+                    with patch.object(zipfile.ZipExtFile, "read", side_effect=exc):
+                        with self.assertRaises(ValueError) as caught:
+                            merge_voice_datasets([source], destination)
+                    self.assertIs(type(caught.exception), ValueError)
+                    self.assertEqual(b"prior destination", destination.read_bytes())
+                    self.assertEqual([], list(root.glob(".*.tmp")))
+
+            with patch.object(voice_dataset_merge, "_get_reference_pair", side_effect=EOFError("ref truncated")):
+                destination = root / "out_ref_eof.zip"
+                destination.write_bytes(b"prior destination")
+                with self.assertRaisesRegex(ValueError, "source archive changed"):
+                    merge_voice_datasets([self._write_valid_source(root / "ref_eof.zip")], destination)
+                self.assertEqual(b"prior destination", destination.read_bytes())
+                self.assertEqual([], list(root.glob(".*.tmp")))
+
+            # Defense-in-depth: allow_nan=False rejects non-finite floats even if injected past _load_metadata.
+            nan_source = self._write_valid_source(root / "nan_inject.zip")
+            with patch.object(
+                voice_dataset_merge, "_load_metadata",
+                return_value=[{"audio_filepath": "train/a.wav", "text": "hi", "duration": float("nan")}],
+            ):
+                with self.assertRaises(ValueError):
+                    merge_voice_datasets([nan_source], root / "out_nan_inject.zip")
+            self.assertEqual([], list(root.glob(".*.tmp")))
+
+            legacy_audio_source = root / "legacy_audio.zip"
+            with zipfile.ZipFile(legacy_audio_source, "w") as archive:
+                archive.writestr("train/a.wav", self.wav_a)
+                archive.writestr("ref.wav", self.wav_a)
+                archive.writestr("metadata.jsonl", json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n")
+                archive.writestr("train/metadata.jsonl", json.dumps({"audio": "train/a.wav", "text": "hi"}) + "\n")
+            self.assertEqual("merged", merge_voice_datasets([legacy_audio_source], root / "legacy_audio_out.zip")["status"])
 
     def test_merge_accepts_utf8_bom_metadata_and_ref_text(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -558,6 +677,25 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                         merge_voice_datasets([source], dest)
                     self.assertFalse(dest.exists())
 
+            for mode_label, mode_bits in (("fifo", stat.S_IFIFO | 0o644), ("dir_mode", stat.S_IFDIR | 0o755)):
+                with self.subTest(special_mode=mode_label):
+                    special_source = root / f"{mode_label}_member.zip"
+                    with zipfile.ZipFile(special_source, "w") as archive:
+                        archive.writestr("metadata.jsonl", json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n")
+                        info = zipfile.ZipInfo("train/a.wav")
+                        info.external_attr = mode_bits << 16
+                        archive.writestr(info, self.wav_a)
+                    with self.assertRaisesRegex(ValueError, "not a regular file"):
+                        merge_voice_datasets([special_source], root / f"dest_{mode_label}.zip")
+
+            if os.name != "nt":
+                dest_link = root / "direct_symlink_dest.zip"
+                dest_link.symlink_to(root / "fifo_member.zip")
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    voice_dataset_merge._merge_voice_datasets_locked([root / "fifo_member.zip"], dest_link)
+                with self.assertRaises(OSError):
+                    voice_dataset_merge._fsync_file(dest_link)
+
     def test_merge_bounds_metadata_ref_text_and_audio_reads(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -590,6 +728,45 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
             with patch.object(voice_dataset_merge, "MAX_AUDIO_MEMBER_BYTES", 64):
                 with self.assertRaisesRegex(ValueError, "64-byte limit"):
                     merge_voice_datasets([audio_bomb], root / "out_audio_bomb.zip")
+
+            # Declared oversize separate ref_audio rejected while primary clip fits.
+            clip_limit = len(self.wav_a)
+            ref_audio_bomb = root / "ref_audio_bomb.zip"
+            with zipfile.ZipFile(ref_audio_bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr(
+                    "metadata.jsonl",
+                    json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": "reference.wav"}) + "\n",
+                )
+                archive.writestr("train/a.wav", self.wav_a)
+                archive.writestr("reference.wav", self.wav_a + b"\x00" * 64)
+            with patch.object(voice_dataset_merge, "MAX_AUDIO_MEMBER_BYTES", clip_limit):
+                with self.assertRaisesRegex(ValueError, f"{clip_limit}-byte limit"):
+                    merge_voice_datasets([ref_audio_bomb], root / "out_ref_audio_bomb.zip")
+
+            # Declared oversize ref.wav rejected in _get_reference_pair while primary clip fits.
+            ref_wav_bomb = root / "ref_wav_bomb.zip"
+            with zipfile.ZipFile(ref_wav_bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("metadata.jsonl", json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n")
+                archive.writestr("train/a.wav", self.wav_a)
+                archive.writestr("ref.wav", self.wav_a + b"\x00" * 64)
+            with patch.object(voice_dataset_merge, "MAX_AUDIO_MEMBER_BYTES", clip_limit):
+                with self.assertRaisesRegex(ValueError, f"{clip_limit}-byte limit"):
+                    merge_voice_datasets([ref_wav_bomb], root / "out_ref_wav_bomb.zip")
+
+            # Declared oversize effective reference in train/metadata.jsonl rejected while clip and ref.wav fit.
+            effective_bomb = root / "effective_bomb.zip"
+            with zipfile.ZipFile(effective_bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("metadata.jsonl", json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n")
+                archive.writestr(
+                    "train/metadata.jsonl",
+                    json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": "big_eff.wav"}) + "\n",
+                )
+                archive.writestr("train/a.wav", self.wav_a)
+                archive.writestr("ref.wav", self.wav_a)
+                archive.writestr("big_eff.wav", self.wav_a + b"\x00" * 64)
+            with patch.object(voice_dataset_merge, "MAX_AUDIO_MEMBER_BYTES", clip_limit):
+                with self.assertRaisesRegex(ValueError, f"{clip_limit}-byte limit"):
+                    merge_voice_datasets([effective_bomb], root / "out_effective_bomb.zip")
 
             self.assertEqual([], list(root.glob(".*.tmp")))
 
@@ -696,6 +873,89 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     merge_voice_datasets([source], dest_replace_fail)
             self.assertEqual(b"keep me", dest_replace_fail.read_bytes())
+            self.assertEqual([], list(root.glob(".*.tmp")))
+
+            # _fsync_file must reject non-regular fstat modes without calling fsync and close its fd.
+            regular_probe = root / "fsync_probe.bin"
+            regular_probe.write_bytes(b"probe")
+            real_open = os.open
+            real_close = os.close
+            opened_fds = []
+            closed_fds = []
+
+            def track_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                opened_fds.append((fd, flags))
+                return fd
+
+            def track_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+
+            fsync_guard = Mock(side_effect=AssertionError("fsync must not run for non-regular fd"))
+            with patch.object(os, "open", side_effect=track_open), \
+                 patch.object(os, "close", side_effect=track_close), \
+                 patch.object(os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFIFO | 0o600)), \
+                 patch.object(os, "fsync", fsync_guard):
+                with self.assertRaisesRegex(ValueError, "not a regular file"):
+                    voice_dataset_merge._fsync_file(regular_probe)
+            fsync_guard.assert_not_called()
+            self.assertEqual([fd for fd, _ in opened_fds], closed_fds)
+
+            # _fsync_file and _sync_directory_best_effort must close descriptors and pass O_DIRECTORY.
+            opened_fds.clear()
+            closed_fds.clear()
+            with patch.object(os, "open", side_effect=track_open), \
+                 patch.object(os, "close", side_effect=track_close):
+                voice_dataset_merge._fsync_file(regular_probe)
+            self.assertEqual(1, len(opened_fds))
+            self.assertEqual([fd for fd, _ in opened_fds], closed_fds)
+
+            if os.name != "nt":
+                opened_fds.clear()
+                closed_fds.clear()
+                with patch.object(os, "open", side_effect=track_open), \
+                     patch.object(os, "close", side_effect=track_close):
+                    voice_dataset_merge._sync_directory_best_effort(root)
+                self.assertEqual(1, len(opened_fds))
+                if hasattr(os, "O_DIRECTORY"):
+                    self.assertTrue(opened_fds[0][1] & os.O_DIRECTORY)
+                self.assertEqual([fd for fd, _ in opened_fds], closed_fds)
+
+            # Failure inside ExitStack.close() must still remove the staged temp file.
+            orig_exit_stack = voice_dataset_merge.contextlib.ExitStack
+
+            class FailingExitStack(orig_exit_stack):
+                def close(self):
+                    super().close()
+                    raise RuntimeError("simulated close failure")
+
+            with patch.object(voice_dataset_merge.contextlib, "ExitStack", FailingExitStack):
+                with self.assertRaises(RuntimeError):
+                    merge_voice_datasets([source], root / "close_fail.zip")
+            self.assertEqual([], list(root.glob(".*.tmp")))
+
+            # KeyboardInterrupt while closing NamedTemporaryFile must still remove the temp file.
+            real_ntf = tempfile.NamedTemporaryFile
+
+            class InterruptingTempWrapper:
+                def __init__(self, inner):
+                    self._inner = inner
+                    self.name = inner.name
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc_info):
+                    self._inner.__exit__(*exc_info)
+                    raise KeyboardInterrupt("simulated interrupt")
+
+            def interrupt_on_close(*args, **kwargs):
+                return InterruptingTempWrapper(real_ntf(*args, **kwargs))
+
+            with patch.object(tempfile, "NamedTemporaryFile", side_effect=interrupt_on_close):
+                with self.assertRaises(KeyboardInterrupt):
+                    merge_voice_datasets([source], root / "ki_close_fail.zip")
             self.assertEqual([], list(root.glob(".*.tmp")))
 
 

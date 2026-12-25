@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -31,6 +32,13 @@ def _reject_nonfinite_json(token: str):
     raise ValueError(f"non-finite JSON constant: {token}")
 
 
+def _parse_finite_float(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON number: {raw}")
+    return value
+
+
 def _ensure_json_depth(value, max_depth: int = MAX_JSON_DEPTH) -> None:
     stack = [(value, 0)]
     while stack:
@@ -51,7 +59,11 @@ def _ensure_json_depth(value, max_depth: int = MAX_JSON_DEPTH) -> None:
 
 def _loads_json_strict(text: str):
     try:
-        value = json.loads(text, parse_constant=_reject_nonfinite_json)
+        value = json.loads(
+            text,
+            parse_constant=_reject_nonfinite_json,
+            parse_float=_parse_finite_float,
+        )
     except (json.JSONDecodeError, RecursionError, ValueError) as error:
         raise ValueError(str(error)) from error
     _ensure_json_depth(value)
@@ -61,7 +73,7 @@ def _loads_json_strict(text: str):
 def _validate_zip_member_name(name, label: str = "archive member") -> str:
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"{label} must be a non-empty string")
-    if "\x00" in name or "\\" in name or name.startswith("/") or name.endswith("/"):
+    if "\x00" in name or "\\" in name:
         raise ValueError(f"{label} must be a safe relative archive path: {name!r}")
     if len(name) >= 2 and name[1] == ":":
         raise ValueError(f"{label} must be a safe relative archive path: {name!r}")
@@ -74,8 +86,6 @@ def _read_zip_member(archive: zipfile.ZipFile, name: str, max_bytes: int,
                      *, label: str = "archive member") -> bytes:
     _validate_zip_member_name(name, label=label)
     member = archive.getinfo(name)
-    if member.is_dir():
-        raise ValueError(f"{label} {name!r} is a directory")
     file_type = stat.S_IFMT(member.external_attr >> 16)
     if file_type not in (0, stat.S_IFREG):
         raise ValueError(f"{label} {name!r} is not a regular file")
@@ -247,10 +257,23 @@ def _get_reference_pair(source, relative):
     """Pair the selected audio with evidence from its owning archive only."""
     entries = _load_metadata(source)
     entry_paths = [_get_validated_audio_filepath(entry, index) for index, entry in enumerate(entries)]
+    for index, entry in enumerate(entries):
+        _get_validated_ref_audio(entry, index)
     names = set(source.namelist())
     if "train/metadata.jsonl" in names:
         training = _load_metadata(source, "train/metadata.jsonl")
         for index, entry in enumerate(training):
+            audio_filepath = entry.get("audio_filepath")
+            if audio_filepath not in (None, ""):
+                _validate_zip_member_name(
+                    audio_filepath, label=f"train metadata entry {index} audio_filepath",
+                )
+            elif entry.get("audio") not in (None, ""):
+                _validate_zip_member_name(
+                    entry["audio"], label=f"train metadata entry {index} audio",
+                )
+            else:
+                raise ValueError(f"train metadata entry {index} has no audio_filepath")
             _get_validated_ref_audio(entry, index)
     else:
         training = [entry for entry, path in zip(entries, entry_paths, strict=True)
@@ -264,8 +287,6 @@ def _get_reference_pair(source, relative):
     reference_hash = get_pcm_hash(reference)
     effective = (get_training_reference_relative_path(training, "ref.wav" in names)
                  if training else ("ref.wav" if "ref.wav" in names else None))
-    if effective is not None:
-        _validate_zip_member_name(effective, label="training reference audio")
     is_effective = effective == relative
     if not is_effective and effective is not None:
         try:
@@ -320,13 +341,7 @@ def _merge_voice_datasets_locked(paths: list[Path], destination: Path) -> dict:
         return {"status": "reused", "destination": str(destination)}
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    # A fixed short prefix keeps temp names well under 255 bytes for any
-    # valid destination filename while remaining unique across concurrent runs.
-    temporary_handle = tempfile.NamedTemporaryFile(
-        prefix=TEMP_PREFIX, suffix=".tmp", dir=destination.parent,
-        delete=False)
-    temporary = Path(temporary_handle.name)
-    temporary_handle.close()
+    temporary = None
     seen_pcm = {}
     seen_transcripts = {}
     merged_metadata = []
@@ -337,10 +352,18 @@ def _merge_voice_datasets_locked(paths: list[Path], destination: Path) -> dict:
     first_training_reference = None
     reference_sources = contextlib.ExitStack()
     try:
+        # A fixed short prefix keeps temp names well under 255 bytes for any
+        # valid destination filename while remaining unique across concurrent runs.
+        with tempfile.NamedTemporaryFile(
+            prefix=TEMP_PREFIX, suffix=".tmp", dir=destination.parent,
+            delete=False,
+        ) as temporary_handle:
+            temporary = Path(temporary_handle.name)
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as output:
             for source_index, source_path in enumerate(sorted(paths, key=lambda item: str(item))):
-                source = zipfile.ZipFile(source_path)
+                source = None
                 try:
+                    source = zipfile.ZipFile(source_path)
                     if get_source_fingerprint(source.fp) != sources[source_index]["fingerprint"]:
                         raise ValueError("source archive changed before copying samples")
                     if root_reference is None and "ref.wav" in source.namelist():
@@ -398,11 +421,15 @@ def _merge_voice_datasets_locked(paths: list[Path], destination: Path) -> dict:
                         provenance.append({"output_audio": output_path,
                                            "source_zip": str(source_path),
                                            "source_audio": original_path})
+                except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as error:
+                    raise ValueError("source archive changed or contains malformed members") from error
                 finally:
                     # Only these two possible owners stay open through selection.
                     # Their original ZIP member index and FD survive a path replacement.
-                    if not any(reference is not None and reference[0] is source
-                               for reference in (root_reference, first_training_reference)):
+                    if source is not None and not any(
+                        reference is not None and reference[0] is source
+                        for reference in (root_reference, first_training_reference)
+                    ):
                         source.close()
             if not merged_metadata:
                 raise ValueError("source archives contain no unique audio entries")
@@ -420,7 +447,7 @@ def _merge_voice_datasets_locked(paths: list[Path], destination: Path) -> dict:
             if selected_reference is not None:
                 try:
                     reference, reference_text = _get_reference_pair(*selected_reference)
-                except zipfile.BadZipFile as error:
+                except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as error:
                     raise ValueError("source archive changed or contains malformed reference members") from error
                 if root_reference is not None:
                     output.writestr("ref.wav", reference)
@@ -438,7 +465,10 @@ def _merge_voice_datasets_locked(paths: list[Path], destination: Path) -> dict:
         os.replace(temporary, destination)
         _sync_directory_best_effort(destination.parent)
     finally:
-        reference_sources.close()
-        temporary.unlink(missing_ok=True)
+        try:
+            reference_sources.close()
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
     return {"status": "merged", "destination": str(destination),
             "unique_clip_count": len(merged_metadata), "duplicate_clip_count": duplicate_count}
