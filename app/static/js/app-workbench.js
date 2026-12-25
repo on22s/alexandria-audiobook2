@@ -2371,6 +2371,7 @@
                         fraction: progress && Number.isFinite(progress.fraction) ? progress.fraction : null,
                         label: getTaskLabel(taskName),
                         task: getTaskLabel(taskName),
+                        state: state.paused ? 'paused' : null,
                     });
 
                     // Update batch queue status badges

@@ -10656,7 +10656,7 @@
         //
         // `task` is the translated task name; passing it builds the spoken
         // value here so no caller re-derives it.
-        function renderTexturedProgress(el, { fraction = null, label = '', valueText = null, task = '' } = {}) {
+        function renderTexturedProgress(el, { fraction = null, label = '', valueText = null, task = '', state = null } = {}) {
             if (!el) { return; }
             const indeterminate = fraction === null || fraction === undefined
                 || !Number.isFinite(Number(fraction));
@@ -10681,10 +10681,18 @@
                 if (indeterminate) { el.classList.add?.('tp-indeterminate'); }
                 else { el.classList.remove?.('tp-indeterminate'); }
             }
+            const resolvedState = state || (indeterminate ? 'indeterminate' : percentage >= 100 ? 'done' : 'running');
+            const quartile = indeterminate ? '0' : percentage >= 75 ? '3' : percentage >= 50 ? '2' : percentage >= 25 ? '1' : '0';
+            if (el.dataset) {
+                el.dataset.tpState = resolvedState;
+                el.dataset.tpQ = quartile;
+            }
             fill.style.width = indeterminate ? '' : `${percentage}%`;
             if (labelEl) {
                 if (label || !namedByLabel) { labelEl.textContent = label; }
-            } else { fill.innerText = label; }
+            } else if (fill === el || !fill.querySelector?.('.tp-layer')) {
+                fill.innerText = label;
+            }
             if (valueEl) { valueEl.textContent = indeterminate ? '' : `${percentage}%`; }
             el.ariaValueMin = '0';
             el.ariaValueMax = '100';
@@ -10780,6 +10788,7 @@
                 fraction: total > 0 ? completed / total : 0,
                 label: t('core.editor.render-progress-label', 'Rendered {completed} of {total} lines', {completed, total}),
                 valueText: t('core.editor.render-progress-value', 'Rendered {completed} of {total} lines ({percentage}%)', {completed, total, percentage}),
+                state: total > 0 && completed === total ? 'done' : 'running',
             });
             if (chunks.length === 0) {
                 tbody.innerHTML = `<tr><td colspan="6" class="text-center">${escapeHtml(t('core.editor.no-chunks', 'No chunks found. Please generate script first.'))}</td></tr>`;
@@ -13070,6 +13079,7 @@
                 fraction: indeterminate ? null : eta.fraction,
                 label: getTaskLabel(taskName),
                 task: getTaskLabel(taskName),
+                state: status.paused ? 'paused' : null,
             });
         }
 

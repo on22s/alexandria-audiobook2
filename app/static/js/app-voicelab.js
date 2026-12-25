@@ -545,6 +545,7 @@
                         fraction: progressEta && Number.isFinite(progressEta.fraction) ? progressEta.fraction : null,
                         label: getTaskLabel('voicelab'),
                         task: getTaskLabel('voicelab'),
+                        state: s.paused ? 'paused' : null,
                     });
                     if (s.tasks && s.tasks.length) {
                         progEl.style.display = 'flex';
