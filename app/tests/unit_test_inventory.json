@@ -18185,7 +18185,12 @@
     , "tests.test_readaloud_extraction_followups.ChapterSplitAcrossFilesTests.test_qwen_times_each_file_from_its_own_words"
     , "tests.test_readaloud_extraction_followups.InsertedTocTitleTests.test_heading_in_the_text_still_gets_its_clip"
     , "tests.test_readaloud_extraction_followups.InsertedTocTitleTests.test_title_is_spoken_but_not_highlighted"
+    , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_nfc_nfd_kana_equivalence"
+    , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_non_kana_readings_keep_base_and_rp_dropped"
+    , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_tests_use_the_shared_profile"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_extraction_reads_the_kana_once"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_kana_readings_replace_base_and_return_nfc"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_ruby_end_to_end_extraction_and_read_aloud"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_read_aloud_builds_in_both_modes"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_spoken_form_rule"
   ]

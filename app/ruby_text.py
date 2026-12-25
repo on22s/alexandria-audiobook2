@@ -20,7 +20,7 @@ RUBY_FALLBACK_TAG = "rp"
 
 
 def _is_kana_reading(text):
-    letters = [ch for ch in text if not ch.isspace()]
+    letters = [ch for ch in unicodedata.normalize("NFC", text) if not ch.isspace()]
     return bool(letters) and all(
         unicodedata.name(ch, "").startswith(("HIRAGANA", "KATAKANA")) for ch in letters)
 
@@ -33,7 +33,7 @@ def get_ruby_spoken_text(pairs):
     spoken = []
     for base, reading in pairs:
         if reading is not None and _is_kana_reading(reading):
-            spoken.append(reading.strip())
+            spoken.append(unicodedata.normalize("NFC", reading).strip())
         else:
             spoken.append(base)
     return "".join(spoken)
