@@ -236,11 +236,44 @@ class AdapterNamingTransactionPropertyTests(unittest.TestCase):
                         str(target), max_bytes=limit, label="sample"
                     )
 
+    @given(
+        codepoint=st.integers(min_value=0xD800, max_value=0xDFFF),
+        astral_cp=st.integers(min_value=0x10000, max_value=0x10FFFF),
+        depth=st.integers(min_value=1, max_value=10),
+        in_key=st.booleans(),
+        use_dict_flags=st.lists(st.booleans(), min_size=1, max_size=5),
+    )
+    @example(codepoint=0xD800, astral_cp=0x1F600, depth=1, in_key=False, use_dict_flags=[True])
+    @example(codepoint=0xDC00, astral_cp=0x1F600, depth=2, in_key=True, use_dict_flags=[True, False])
+    def test_lone_surrogates_are_rejected_at_any_depth_while_pairs_survive(
+        self, codepoint, astral_cp, depth, in_key, use_dict_flags
+    ):
+        token = "__SURR_TOKEN__"
+        escape = f"\\u{codepoint:04x}"
+        leaf = {token: 1} if in_key else token
+        nested_bad = _nest_value(leaf, depth, use_dict_flags)
+        raw_bad = json.dumps(nested_bad).replace(f'"{token}"', f'"{escape}"').encode("utf-8")
+        with self.assertRaises(ValueError):
+            naming_tx._load_strict_json_bytes(
+                raw_bad, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+            )
+        # Valid astral character encoded as a UTF-16 surrogate pair decodes cleanly.
+        high = 0xD800 + ((astral_cp - 0x10000) >> 10)
+        low = 0xDC00 + ((astral_cp - 0x10000) & 0x3FF)
+        pair_escape = f"\\u{high:04x}\\u{low:04x}"
+        raw_pair = json.dumps(_nest_value(token, depth, use_dict_flags)).replace(
+            f'"{token}"', f'"{pair_escape}"'
+        ).encode("utf-8")
+        decoded = naming_tx._load_strict_json_bytes(
+            raw_pair, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+        )
+        self.assertEqual(_nest_value(chr(astral_cp), depth, use_dict_flags), decoded)
+
     def test_all_properties_use_shared_hypothesis_profile(self):
         configured = hypothesis_profile.given_test_settings(
             __import__(__name__, fromlist=["*"])
         )
-        self.assertEqual(6, len(configured), sorted(configured))
+        self.assertEqual(7, len(configured), sorted(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 

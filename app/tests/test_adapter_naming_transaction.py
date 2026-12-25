@@ -1027,7 +1027,7 @@ class NamingTransactionSafetyTests(unittest.TestCase):
                 "brackets_in_str": "[" * 400 + "{" * 400,
                 "escaped_quotes": '\\"' * 50,
                 "even_slashes_before_quote": "\\\\",
-                "odd_slashes_quote": '\\"[[[[[[[[[[',
+                "odd_slashes_quote": '\\"' + ("[" * 70),
             }).encode("utf-8")
             decoded = naming_tx._load_strict_json_bytes(
                 tricky, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
@@ -1123,6 +1123,66 @@ class NamingTransactionSafetyTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "invalid naming transaction journal"):
                         recover_adapter_naming_locked(str(models), str(manifest))
 
+            # Escaped lone surrogates in values or dict keys fail before mutating bundles/history,
+            # while valid surrogate pairs still decode cleanly.
+            self.assertEqual(
+                {"emoji": "\U0001f600"},
+                naming_tx._load_strict_json_bytes(
+                    b'{"emoji": "\\ud83d\\ude00"}',
+                    max_depth=naming_tx.MAX_NAMING_JSON_DEPTH,
+                    label="journal",
+                ),
+            )
+            for bad_surr in (b'{"v": "\\ud800"}', b'{"\\ud800": 1}', b'{"v": "\\udc00"}'):
+                with self.subTest(bad_surrogate=bad_surr), self.assertRaises(ValueError):
+                    naming_tx._load_strict_json_bytes(
+                        bad_surr, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+                    )
+            for phase in ("collect", "publish", "committed"):
+                sub_s = root / f"surr_{phase}"
+                sub_s.mkdir()
+                models_s, manifest_s = self._setup_models(sub_s, with_backup=True)
+                ws_s, jp_s, j_s = self._write_pending_recovery(
+                    models_s, manifest_s, phase=phase, with_history=True
+                )
+                if phase == "publish":
+                    shutil.move(str(models_s / "a1"), str(models_s / "a2"))
+                j_s["extra"] = "SURR_TOKEN"
+                jp_s.write_text(
+                    json.dumps(j_s).replace('"SURR_TOKEN"', '"\\ud800"'),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    recover_adapter_naming_locked(str(models_s), str(manifest_s))
+                self.assertTrue(jp_s.is_file())
+                self.assertTrue((models_s / "manifest.json.bak.naming-abc").is_file())
+                self.assertFalse((ws_s / "adapters" / "0").exists())
+                if phase == "publish":
+                    self.assertTrue((models_s / "a2").is_dir())
+                else:
+                    self.assertTrue((models_s / "a1").is_dir())
+
+            # Disk manifest with escaped lone surrogate and in-memory lone surrogate both fail before mkdtemp.
+            sub_dm = root / "surr_disk_manifest"
+            sub_dm.mkdir()
+            models_dm, manifest_dm = self._setup_models(sub_dm)
+            manifest_dm.write_text('[{"id": "a1", "note": "\\ud800"}, {"id": "other"}]', encoding="utf-8")
+            with patch.object(naming_tx.tempfile, "mkdtemp", side_effect=AssertionError("must not create workspace")):
+                with self.assertRaises(ValueError):
+                    apply_adapter_naming_locked(
+                        str(models_dm), str(manifest_dm),
+                        [{"id": "a2"}, {"id": "other"}], [("a1", "a2")],
+                    )
+                manifest_dm.write_text('[{"id": "a1"}, {"id": "other"}]', encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    _apply_adapter_changes_locked(
+                        str(models_dm), str(manifest_dm),
+                        [{"id": "a2", "note": "\ud800"}, {"id": "other"}],
+                        [{"old": "a1", "new": "a2"}],
+                    )
+            self.assertTrue((models_dm / "a1").is_dir())
+            self.assertEqual([], list(models_dm.glob(".naming-*")))
+
     def test_nonfinite_floats_are_rejected_across_all_naming_writes_without_mutation(self):
         for bad_float in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(bad_float=repr(bad_float)), tempfile.TemporaryDirectory() as tmp:
@@ -1150,8 +1210,12 @@ class NamingTransactionSafetyTests(unittest.TestCase):
                         alias_registry={"version": 1, "aliases": {"a1": "a2"}, "note": bad_float},
                     )
 
-                # Direct _apply_adapter_changes_locked with non-finite field inside changes/pairs.
-                with self.assertRaises(ValueError):
+                # Direct _apply_adapter_changes_locked with non-finite field inside changes/pairs
+                # must fail before creating any .naming-* workspace.
+                with patch.object(
+                    naming_tx.tempfile, "mkdtemp",
+                    side_effect=AssertionError("must reject bad pairs before mkdtemp"),
+                ), self.assertRaises(ValueError):
                     _apply_adapter_changes_locked(
                         str(models), str(manifest),
                         [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],

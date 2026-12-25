@@ -34,6 +34,7 @@ _READ_CHUNK_BYTES = 64 * 1024
 _NAME_SURROGATE_TAG_BIT = 0x20000000
 _JSON_OUTSIDE_TOKEN_RE = re.compile(r'["{}\[\]]')
 _JSON_STRING_TOKEN_RE = re.compile(r'["\\]')
+_LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 _DEFAULT_GET_VOICE_MANIFEST = get_voice_manifest
 
 
@@ -219,6 +220,23 @@ def _check_json_object_depth(value, max_depth, label):
             stack.extend((item, next_depth) for item in current)
 
 
+def _reject_lone_surrogates(value, label):
+    """Reject decoded JSON strings and keys containing lone UTF-16 surrogates iteratively."""
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if _LONE_SURROGATE_RE.search(current):
+                raise ValueError(f"invalid {label}")
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                if isinstance(key, str) and _LONE_SURROGATE_RE.search(key):
+                    raise ValueError(f"invalid {label}")
+                stack.append(item)
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+
+
 def _load_strict_json_bytes(raw_bytes, *, max_depth, label):
     """Decode UTF-8 JSON with pre-parse depth, RecursionError, and finite-float guards."""
     try:
@@ -227,13 +245,15 @@ def _load_strict_json_bytes(raw_bytes, *, max_depth, label):
         raise ValueError(f"invalid {label}") from error
     _check_json_text_depth(text, max_depth, label)
     try:
-        return json.loads(
+        parsed = json.loads(
             text,
             parse_constant=_reject_nonfinite_json_constant,
             parse_float=_parse_finite_json_float,
         )
     except (ValueError, RecursionError) as error:
         raise ValueError(f"invalid {label}") from error
+    _reject_lone_surrogates(parsed, label)
+    return parsed
 
 
 def _encode_strict_json_bytes(value, *, max_depth, max_bytes, label):
