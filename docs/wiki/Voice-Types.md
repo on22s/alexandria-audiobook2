@@ -28,7 +28,7 @@ The app uses three Qwen3-TTS models:
 
 | model | ID | used for |
 |---|---|---|
-| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B` | 9 built-in voices that follow delivery instructions |
+| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B-CustomVoice` | 9 built-in voices that follow delivery instructions |
 | **Base** | `Qwen3-TTS-12Hz-1.7B-Base` | cloning a voice from reference audio, and LoRA voices |
 | **VoiceDesign** | `Qwen3-TTS-12Hz-1.7B-VoiceDesign` | creating a voice from a text description |
 

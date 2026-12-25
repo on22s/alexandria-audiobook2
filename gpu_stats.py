@@ -48,7 +48,8 @@ def nvidia_smi_utilization(timeout=5):
         result = subprocess.run(
             ["nvidia-smi", "--query-gpu=utilization.gpu",
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=timeout)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout)
     except FileNotFoundError:
         logger.debug("nvidia-smi not found")
         return None
@@ -166,7 +167,8 @@ def run_rocm_smi_json(args, rocm_smi_path="rocm-smi", timeout=5):
     try:
         result = subprocess.run(
             [rocm_smi_path] + list(args) + ["--json"],
-            capture_output=True, text=True, timeout=timeout
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout
         )
     except FileNotFoundError:
         logger.debug(f"{rocm_smi_path} not found")

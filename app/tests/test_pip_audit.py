@@ -75,6 +75,18 @@ class PipAuditTests(unittest.TestCase):
         self.assertEqual("always()", upload["if"])
         self.assertIn("pip-audit.json", upload["with"]["path"].splitlines())
 
+    def test_audit_job_declares_20_minute_timeout(self):
+        import yaml
+
+        text = (ROOT / ".github/workflows/pip-audit.yml").read_text(encoding="utf-8")
+        jobs = yaml.safe_load(text)["jobs"]
+        self.assertEqual({"audit"}, set(jobs))
+        for job_name, job in jobs.items():
+            with self.subTest(job=job_name):
+                timeout_minutes = job.get("timeout-minutes")
+                self.assertIs(int, type(timeout_minutes))
+                self.assertEqual(20, timeout_minutes)
+
 
 class AuditReviewTests(unittest.TestCase):
     review = "demo==1.2.3\tPYSEC-2025-1\t2025-01-01\tNo call to the decoder.\n"

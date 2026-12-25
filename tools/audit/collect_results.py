@@ -21,11 +21,64 @@ from tools.audit.audit_legacy_attribution import (
     GoldPathRefused, read_gold_fixture)
 E = os.path.join(REPO, "ab_test_runtime", "experiments")
 AUDIT = os.path.join(REPO, "ab_test_runtime", "audit")
+MAX_JSON_DEPTH = 100
+_REPEAT_MARKDOWN_FIELDS = (
+    "book", "model", "env_tag", "backend", "ctx", "arm", "n",
+    "accuracy_pct", "evidence_status", "validation", "dirty", "elapsed_s",
+)
+
+
+def _reject_nonfinite_json_constant(constant):
+    raise ValueError(f"Non-finite JSON constant is not allowed: {constant}")
+
+
+def _parse_finite_json_float(raw):
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON float is not allowed: {raw}")
+    return value
+
+
+def _ensure_json_depth(value, limit=MAX_JSON_DEPTH):
+    """Reject container nesting deeper than ``limit`` without Python recursion."""
+    frames = [iter((value,))]
+    while frames:
+        try:
+            item = next(frames[-1])
+        except StopIteration:
+            frames.pop()
+            continue
+        if isinstance(item, dict):
+            children = iter(item.values())
+        elif isinstance(item, list):
+            children = iter(item)
+        else:
+            continue
+        if len(frames) > limit:
+            raise ValueError(f"JSON nesting exceeds maximum depth ({limit})")
+        frames.append(children)
+
+
+def _load_json_handle(handle, *, limit=MAX_JSON_DEPTH, reject_nonfinite=True):
+    """Load JSON from an open stream with depth and optional non-finite guards."""
+    parse_constant = _reject_nonfinite_json_constant if reject_nonfinite else None
+    parse_float = _parse_finite_json_float if reject_nonfinite else None
+    try:
+        value = json.load(
+            handle, parse_constant=parse_constant, parse_float=parse_float)
+    except RecursionError as exc:
+        raise ValueError(f"JSON nesting exceeds maximum depth ({limit})") from exc
+    _ensure_json_depth(value, limit=limit)
+    return value
+
+
 def _load_audit(name):
     path = os.path.join(AUDIT, name)
     try:
         with open(path, encoding="utf-8") as handle:
-            doc = json.load(handle)
+            doc = _load_json_handle(handle, reject_nonfinite=True)
+        if not isinstance(doc, dict):
+            raise ValueError(f"expected JSON object, got {type(doc).__name__}")
     except (OSError, ValueError) as exc:
         raise SystemExit(f"evidence audit is unreadable: {path}: {exc}") from exc
     return doc
@@ -33,12 +86,66 @@ def _load_audit(name):
 
 def get_audit_maps(document):
     """Read classification and seed maps from the same audit snapshot."""
+    if not isinstance(document, dict):
+        raise ValueError(
+            f"evidence audit must be a JSON object, got {type(document).__name__}")
+    artifacts = document.get("artifacts", [])
+    if not isinstance(artifacts, list):
+        raise ValueError(
+            f"evidence audit 'artifacts' must be a list, got {type(artifacts).__name__}")
     statuses, seeds = {}, {}
-    for row in document.get("artifacts", []):
-        statuses[row["artifact"]] = row["classification"]
+    for index, row in enumerate(artifacts):
+        if not isinstance(row, dict):
+            raise ValueError(
+                f"evidence audit row {index} must be a JSON object, got {type(row).__name__}")
+        artifact = row.get("artifact")
+        classification = row.get("classification")
+        if not isinstance(artifact, str) or not artifact:
+            raise ValueError(f"evidence audit row {index} is missing a valid artifact name")
+        if not isinstance(classification, str) or not classification:
+            raise ValueError(
+                f"evidence audit row {index} is missing a valid classification")
+        statuses[artifact] = classification
         if row.get("seed") not in (None, ""):
-            seeds[row["artifact"]] = row["seed"]
+            seeds[artifact] = row["seed"]
     return statuses, seeds
+
+
+def _load_audit_maps(name):
+    doc = _load_audit(name)
+    try:
+        return get_audit_maps(doc)
+    except ValueError as exc:
+        path = os.path.join(AUDIT, name)
+        raise SystemExit(f"evidence audit is unreadable: {path}: {exc}") from exc
+
+
+def _get_repeat_score_rows(document):
+    """Extract valid repeat-score row dicts from a repeat_scores snapshot."""
+    if not isinstance(document, dict):
+        return []
+    raw_rows = document.get("rows")
+    if not isinstance(raw_rows, list):
+        return []
+    valid = []
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            continue
+        artifact = row.get("artifact")
+        if not isinstance(artifact, str) or not artifact:
+            continue
+        experiment = row.get("experiment")
+        if experiment is not None and not isinstance(experiment, str):
+            continue
+        if experiment:
+            if (any(field not in row for field in _REPEAT_MARKDOWN_FIELDS)
+                    or not isinstance(row.get("book"), str)
+                    or not isinstance(row.get("arm"), str)):
+                continue
+        elif not row.get("note"):
+            continue
+        valid.append(row)
+    return valid
 
 
 def get_evidence_status(name, legacy_status, structural_status):
@@ -124,19 +231,61 @@ def normalize_results_markdown(text):
     return re.sub(r"Generated .*? from ", "Generated TIME from ", text, count=1)
 
 
+def _fsync_directory(directory):
+    """Best-effort POSIX parent-directory sync after an atomic replace."""
+    if os.name == "nt":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        dir_fd = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
+    finally:
+        try:
+            os.close(dir_fd)
+        except OSError:
+            pass
+
+
 def write_index_atomic(path, text):
     """Keep the previous complete index visible until the new one is closed."""
-    temporary = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", newline="", dir=os.path.dirname(path), delete=False)
+    target = os.fspath(path)
+    directory = os.path.dirname(target) or "."
+    fd, temp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".tmp", dir=directory)
+    replaced = False
     try:
-        with temporary:
-            temporary.write(text)
-        if os.path.exists(path):
-            os.chmod(temporary.name, os.stat(path).st_mode & 0o777)
-        os.replace(temporary.name, path)
+        try:
+            handle = os.fdopen(fd, "w", encoding="utf-8", newline="")
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        with handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            mode = os.stat(target).st_mode & 0o777
+        except FileNotFoundError:
+            mode = None
+        if mode is not None:
+            os.chmod(temp_path, mode)
+        os.replace(temp_path, target)
+        replaced = True
     finally:
-        if os.path.exists(temporary.name):
-            os.unlink(temporary.name)
+        if not replaced:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+    _fsync_directory(directory)
 
 
 def main(argv=None):
@@ -148,10 +297,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
 
-    structural_status, structural_seed = get_audit_maps(
-        _load_audit("artifact_structural_audit.json"))
-    legacy_status, _legacy_seed = get_audit_maps(
-        _load_audit("legacy_attribution_audit.json"))
+    structural_status, structural_seed = _load_audit_maps(
+        "artifact_structural_audit.json")
+    legacy_status, _legacy_seed = _load_audit_maps(
+        "legacy_attribution_audit.json")
 
     # HOW CONFIDENTLY EACH ARTIFACT'S ORIGIN IS KNOWN, in the table where its
     # numbers are read rather than in an audit nobody opens. Established today:
@@ -189,7 +338,7 @@ def main(argv=None):
             continue
         try:
             with open(path, encoding="utf-8") as handle:
-                d = json.load(handle)
+                d = _load_json_handle(handle, reject_nonfinite=False)
         except (ValueError, OSError) as exc:
             rows.append({"artifact": name, "evidence_status": get_evidence_status(name, legacy_status, structural_status),
                          "note": f"UNREADABLE: {exc}"})
@@ -352,7 +501,7 @@ def main(argv=None):
             raise SystemExit("No pipeline-repeat checkpoints available; saved scores preserved.")
         try:
             with open(_repeat_scores, encoding="utf-8") as handle:
-                _prior = json.load(handle)
+                _prior = _load_json_handle(handle, reject_nonfinite=True)
         except FileNotFoundError:
             _prior = {"rows": []}
         except (OSError, ValueError) as exc:
@@ -369,7 +518,8 @@ def main(argv=None):
         _gold_rel = "app/fixtures/attribution_gold_seriesb03_provisional.json"
         try:
             _gold = read_gold_fixture(os.path.join(REPO, _gold_rel), _gold_rel)[1]
-        except (OSError, ValueError, GoldPathRefused) as exc:
+            _ensure_json_depth(_gold)
+        except (OSError, ValueError, RecursionError, GoldPathRefused) as exc:
             raise SystemExit(
                 f"Repeat gold fixture {_gold_rel} is unreadable; saved scores "
                 f"preserved: {exc}") from exc
@@ -377,7 +527,8 @@ def main(argv=None):
         for f in _checkpoint_paths:
             try:
                 d = load_generation_delta_checkpoint(f)
-            except (ValueError, OSError) as exc:
+                _ensure_json_depth(d)
+            except (ValueError, OSError, RecursionError) as exc:
                 raise SystemExit(f"Repeat checkpoint {f} is unreadable; saved scores preserved: {exc}") from exc
             score = get_pipeline_repeat_scores(d, _gold)
             n, ok = score["n"], score["correct"]
@@ -396,18 +547,21 @@ def main(argv=None):
                 "finished": time.strftime("%m-%d %H:%M",
                                           time.gmtime(os.path.getmtime(f)))})
 
-        with open(_repeat_scores, "w", encoding="utf-8") as handle:
-            json.dump({"source": "run*.threepass_checkpoint.json (gitignored)",
-                       "rows": _scored}, handle, indent=1)
+        _repeat_payload = json.dumps(
+            {"source": "run*.threepass_checkpoint.json (gitignored)",
+             "rows": _scored},
+            indent=1, allow_nan=False)
+        write_index_atomic(_repeat_scores, _repeat_payload)
         print(f"rescored {len(_scored)} pipeline repeats -> {_repeat_scores}")
 
     # Read only the committed scores, so the index is identical with or without
     # the ignored checkpoints present.
     try:
         with open(_repeat_scores, encoding="utf-8") as handle:
-            rows.extend(json.load(handle).get("rows") or [])
+            _repeat_doc = _load_json_handle(handle, reject_nonfinite=True)
     except (OSError, ValueError):
-        pass
+        _repeat_doc = None
+    rows.extend(_get_repeat_score_rows(_repeat_doc))
 
     out_csv = os.path.join(REPO, "results_index.csv")
     # `note` is last but it is NOT optional: three code paths write it and it was

@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'app/**'
-      - 'alexandria_alignment/**'
+      - 'alexandria_alignment.py'
       - 'epub_html5*.py'
       - '.github/workflows/qwen-readalong.yml'
       - 'tools/ci/install_ffmpeg_windows.ps1'

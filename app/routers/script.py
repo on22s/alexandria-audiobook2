@@ -589,8 +589,10 @@ class _HTMLTextExtractor(HtmlFlowParser):
     # one enormous paragraph.
     PARAGRAPH_TAGS = BLOCK_TAGS - {'br', 'td', 'th'}
 
-    def __init__(self, anchor_ids=None, *, html_rcdata=False, joined_tags=frozenset()):
+    def __init__(self, anchor_ids=None, *, html_rcdata=False, joined_tags=frozenset(), older_ruby=False):
         super().__init__(html_rcdata=html_rcdata)
+        # Read-along also reads a chapter by the ruby rule from before #4019.
+        self._older_ruby = older_ruby
         # Read-along names the tags whose words an older version joined (#3702),
         # to read a chapter as that version did.
         self._joined_tags = joined_tags
@@ -659,7 +661,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         if self._ruby is not None:
             self._ruby.start_tag(tag)
         elif tag == RUBY_TAG and not self._skip_stack:
-            self._ruby = RubyCollector()
+            self._ruby = RubyCollector(older_rule=self._older_ruby)
         if tag in self.HEADING_TAGS:
             self._heading_depth += 1
         page = self._is_page_marker(attrs)
@@ -1330,14 +1332,15 @@ def _get_new_xml_stats():
 
 
 def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids, *,
-                                        joined_tags=frozenset()):
+                                        joined_tags=frozenset(), older_ruby=False):
     """Extract a spine resource and retain the positions used for TOC insertions."""
     # text/html RCDATA (<title>, <textarea>) keeps literal markup as
     # text; XHTML stays on the strict XML path with element semantics.
     def extract(content):
         extractor = _HTMLTextExtractor(
             anchor_ids,
-            html_rcdata=media_type != 'application/xhtml+xml', joined_tags=joined_tags)
+            html_rcdata=media_type != 'application/xhtml+xml', joined_tags=joined_tags,
+            older_ruby=older_ruby)
         extractor.feed(content)
         # The text accessor validates skipped-element balance.
         # close() is deliberately not called here: it would flush
