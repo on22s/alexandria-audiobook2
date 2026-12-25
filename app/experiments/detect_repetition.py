@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """How often does the TTS get stuck repeating itself?
 
-WHY. Goal 3.2 records a looping failure observed ONCE: asked "you think people
-would stay in iro...", the model produced "tanji tanji tanji tanji tanji" - 81%
+WHY. Goal 3.2 records a looping failure observed ONCE: asked for a sentence of
+21 words, the model produced "tanji tanji tanji tanji tanji" - 81%
 word error from a stuck syllable. One clip of 1,417 was enough to know the
 failure is real and not enough to size it, and the goal says a repetition check
 over the clips already on disk would size it and has not been run. This is it.

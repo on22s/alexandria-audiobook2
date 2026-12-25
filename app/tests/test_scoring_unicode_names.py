@@ -63,7 +63,7 @@ class EnglishRegressionTests(unittest.TestCase):
 
     def test_the_honorific_cases_stay_distinct(self):
         # Named in the function's own docstring as what it exists for.
-        self.assertNotEqual(normalize("MR. TALL"), normalize("MS. SHORT HAIR"))
+        self.assertNotEqual(normalize("MR. TERN"), normalize("MS. SHORT HAIR"))
 
     def test_underscore_is_removed(self):
         # \w keeps it; a roster label should not differ by one.

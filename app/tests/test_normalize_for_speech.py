@@ -27,7 +27,7 @@ class TestStructuralMarks(unittest.TestCase):
 
     def test_the_measured_defect(self):
         text = ("Contents. • Cover. • Insert. • Title Page. • Copyright. "
-                "• Prologue The Waste Heat of the Beginning.")
+                "• Prologue The Blue Compass.")
         out = normalize_for_speech(text)
         self.assertNotIn("•", out)
         self.assertIn("Contents.", out)
@@ -73,14 +73,14 @@ class TestSpokenSymbols(unittest.TestCase):
     """Some symbols are words the writer expects read aloud."""
 
     def test_copyright_sign_is_spoken(self):
-        self.assertIn("copyright", normalize_for_speech("© 2016 Tappei").lower())
+        self.assertIn("copyright", normalize_for_speech("© 2016 Holloway").lower())
 
     def test_ampersand_is_spoken(self):
         self.assertIn("and", normalize_for_speech("Tom & Jerry"))
 
     def test_already_spelled_word_is_not_doubled(self):
         # "Copyright © 2016" must not read "copyright copyright 2016".
-        out = normalize_for_speech("Copyright © 2016 Tappei")
+        out = normalize_for_speech("Copyright © 2016 Holloway")
         self.assertEqual(out.lower().count("copyright"), 1)
 
     def test_copyright_symbol_does_not_erase_authored_repetition(self):
@@ -330,12 +330,12 @@ class TestSpeechEvidence(unittest.TestCase):
 
     def test_classifier_covers_locked_empirical_identifier_and_url_probes(self):
         identifiers = (
-            "Identifiers LCCN 2016031562 ISBN 9780316315302 (v. 1 pbk.).",
-            "978-0-316-39839-8 (ebook).", "E3-20180216-JV-PC.",
-            "Classification LCC PZ7.1.N34 Re 2016 DDC Fic—dc23.",
+            "Identifiers LCCN 2099000001 ISBN 9780000000001 (v. 1 pbk.).",
+            "978-0-000-00000-1 (ebook).", "E3-20990101-ZZ-PC.",
+            "Classification LCC PZ7.1.Z99 Te 2099 DDC Fic—dc23.",
         )
         urls = ("www.yenpress.com/booklink", "yenpress.com",
-                "facebook.com/yenpress", "https//lccn.loc.gov/2016031562")
+                "facebook.com/yenpress", "https//lccn.loc.gov/2099000001")
         for text in identifiers:
             self.assertIn("identifier", get_speech_risks(text), text)
         for text in urls:

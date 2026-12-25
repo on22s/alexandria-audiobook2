@@ -2,9 +2,9 @@
 
 The overlap of two F0 distributions measures shared RANGE; the distance between
 their medians measures separation of CENTRES. Reporting only the first inverts
-the reading of the real data: NARRATOR and NATSUKI SUBARU overlap 0.49, which
+the reading of the real data: NARRATOR and VENTARI VUNARO overlap 0.49, which
 looks like half the same voice, and sit 5.64 semitones apart, which nobody
-would miss - while LITTLE GIRL and SATELLA overlap less, 0.39, and sit 0.90
+would miss - while LITTLE GIRL and LODVERA overlap less, 0.39, and sit 0.90
 semitones apart, which is the pair actually worth listening to.
 
 A run that printed overlap alone would have pointed at the wrong pair, and it
@@ -51,11 +51,11 @@ class SemitoneTest(unittest.TestCase):
 
     def test_the_two_real_pairs_that_motivated_this_file(self):
         """Overlap ranks these one way; pitch centres rank them the other."""
-        narrator_vs_subaru = semitones(130.9, 181.4)
-        girl_vs_satella = semitones(212.6, 224.0)
-        self.assertAlmostEqual(5.64, narrator_vs_subaru, 1)
-        self.assertAlmostEqual(0.90, girl_vs_satella, 1)
-        self.assertGreater(narrator_vs_subaru, girl_vs_satella)
+        narrator_vs_vunaro = semitones(130.9, 181.4)
+        girl_vs_lodvera = semitones(212.6, 224.0)
+        self.assertAlmostEqual(5.64, narrator_vs_vunaro, 1)
+        self.assertAlmostEqual(0.90, girl_vs_lodvera, 1)
+        self.assertGreater(narrator_vs_vunaro, girl_vs_lodvera)
 
     def test_a_missing_or_impossible_pitch_is_none(self):
         for a, b in ((None, 100), (100, None), (0, 100), (-1, 100)):
@@ -85,10 +85,10 @@ class ManifestTest(unittest.TestCase):
         with open(chunks, "w", encoding="utf-8") as handle:
             json.dump([{"uid": "aaa", "speaker": "NARRATOR"},
                        {"uid": "bbb", "speaker": "NARRATOR"},
-                       {"uid": "ccc", "speaker": "SATELLA"}], handle)
+                       {"uid": "ccc", "speaker": "LODVERA"}], handle)
         by_speaker, unmatched = load_manifest(chunks, audio)
         self.assertEqual(2, len(by_speaker["NARRATOR"]))
-        self.assertEqual(1, len(by_speaker["SATELLA"]))
+        self.assertEqual(1, len(by_speaker["LODVERA"]))
         self.assertEqual(1, unmatched,
                          "a wav with no chunk must be counted, not dropped silently")
 
@@ -109,7 +109,7 @@ class MeanOverlapFeaturesTest(unittest.TestCase):
 
     statistic_discriminability puts `seconds` at an F-ratio of 2.24 between
     these characters, against 43.63 for f0 median and 22.43 for energy. With
-    it averaged in, NARRATOR vs Subaru - twelve semitones apart - read 0.355
+    it averaged in, NARRATOR vs Vunaro - twelve semitones apart - read 0.355
     and ranked mid-table; without it, 0.201 and last. Averaging a near-noise
     feature into the summary changed which pair looked most alike.
     """
@@ -134,12 +134,23 @@ class MeanOverlapFeaturesTest(unittest.TestCase):
         nothing and a source-level test would fail for the wrong reason. It
         did, once.
         """
-        import pathlib
-        repo = pathlib.Path(__file__).parent.parent.parent
-        path = repo / "ab_test_runtime/experiments/character_distinctiveness.json"
-        if not path.exists():
-            self.skipTest("no artifact in this checkout")
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        from pathlib import Path
+        from unittest.mock import patch
+        from experiments import character_distinctiveness as mod
+
+        clips = ({"S1": ["a", "b"], "S2": ["c", "d"]}, 0)
+        features = [{"f0_median": 120, "rms": 0.2, "seconds": seconds}
+                    for seconds in (1, 1, 5, 5)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "result.json")
+            with patch("sys.argv", ["measure", "--audio-dir", tmp, "--out", str(path),
+                                    "--min-clips", "2"]), \
+                    patch.object(mod, "load_manifest", return_value=clips), \
+                    patch.object(mod, "features", side_effect=features):
+                mod.main()
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(0.0, doc["pairs"][0]["seconds_overlap"])
+        self.assertEqual(1.0, doc["pairs"][0]["mean_overlap"])
         self.assertEqual(["f0_overlap", "rms_overlap"],
                          doc.get("mean_overlap_features"))
         self.assertIn("seconds_overlap", doc["pairs"][0],

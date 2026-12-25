@@ -114,6 +114,8 @@ def main():
         REPO, "character_aliases.json"))
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
+    from experiments.private_data_guard import ensure_private_output_path
+    ensure_private_output_path(args.out)
 
     groups = load_aliases(args.aliases)
     sources = {}
