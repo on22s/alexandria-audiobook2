@@ -26,6 +26,36 @@ _FORBIDDEN_KEYS = {"audio_path", "api_key", "password", "token", "voice", "voice
 _STATUSES = {"aligned-estimated", "chunk-estimated", "missing", "ambiguous"}
 
 
+def _is_sha256_hex(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _reject_json_constant(token):
+    raise ValueError(f"Sidecar contains non-finite JSON constant: {token}")
+
+
+def _parse_finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Sidecar contains non-finite JSON number.")
+    return value
+
+
+def _reject_bool_number(value, name):
+    if isinstance(value, bool):
+        raise ValueError(f"Sidecar word mapping {name} must not be boolean.")
+
+
+def _as_finite_float(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        result = float(value)
+    except OverflowError:
+        return None
+    return result if math.isfinite(result) else None
+
+
 def get_audio_file_sha256(path, limit=2 * 1024**3, *, cancel_check=None, allow_empty=False):
     """Bounded SHA-256 of the exported file; never loads it whole if huge."""
     if type(limit) is not int or limit < 1:
@@ -60,14 +90,42 @@ def map_word_spans_to_frames(cached, chunk_shape, layout, chunk_start_frame, chu
     result is downgraded to ambiguous instead of proportional stretching.
     Returns (words, status). Rules: saturation/overlap -> ambiguous.
     """
+    _reject_bool_number(chunk_start_frame, "chunk_start_frame")
+    _reject_bool_number(chunk_end_frame, "chunk_end_frame")
+    _reject_bool_number(trim_head_seconds, "trim_head_seconds")
+    _reject_bool_number(trim_tail_seconds, "trim_tail_seconds")
+    if not isinstance(cached, dict):
+        return None, "missing"
     spans = cached.get("spans") or []
     duration = cached.get("duration")
-    if not spans or not isinstance(duration, (int, float)) or not duration or duration <= 0:
+    _reject_bool_number(duration, "duration")
+    if not spans:
+        return None, "missing"
+    if not isinstance(spans, (list, tuple)):
+        return None, "ambiguous"
+    for span in spans:
+        if isinstance(span, dict):
+            _reject_bool_number(span.get("start"), "span start")
+            _reject_bool_number(span.get("end"), "span end")
+            _reject_bool_number(span.get("from"), "span from")
+            _reject_bool_number(span.get("to"), "span to")
+    duration_s = _as_finite_float(duration)
+    if duration_s is None or duration_s <= 0:
         # No usable words: chunk-level only.
         return None, "missing"
     # Saturation check (mirrors word_timing: repeated endpoints are a failure).
-    seen = [(s.get("start"), s.get("end")) for s in spans]
+    seen = []
+    for span in spans:
+        if not isinstance(span, dict):
+            return None, "ambiguous"
+        start_s = _as_finite_float(span.get("start"))
+        end_s = _as_finite_float(span.get("end"))
+        if start_s is None or end_s is None:
+            return None, "ambiguous"
+        seen.append((start_s, end_s))
     if len(seen) > 1 and len(set(seen)) != len(seen):
+        return None, "ambiguous"
+    if type(chunk_start_frame) is not int or type(chunk_end_frame) is not int:
         return None, "ambiguous"
     chunk_frames = chunk_end_frame - chunk_start_frame
     if chunk_frames <= 0:
@@ -75,36 +133,35 @@ def map_word_spans_to_frames(cached, chunk_shape, layout, chunk_start_frame, chu
     # True trim coordinates are required: proportional stretching of the take
     # duration into the trimmed clip shifts words into removed silence.
     # Without them the transform is unproven.
-    if trim_head_seconds is None:
+    head = _as_finite_float(trim_head_seconds)
+    if head is None or head < 0 or head > duration_s:
         return None, "ambiguous"
-    if (not isinstance(trim_head_seconds, (int, float)) or not math.isfinite(trim_head_seconds)
-            or trim_head_seconds < 0 or trim_head_seconds > duration):
-        return None, "ambiguous"
-    if trim_tail_seconds is not None and (
-            not isinstance(trim_tail_seconds, (int, float)) or not math.isfinite(trim_tail_seconds)
-            or trim_tail_seconds < 0 or trim_head_seconds + trim_tail_seconds > duration):
-        return None, "ambiguous"
-    head = float(trim_head_seconds)
-    tail = float(trim_tail_seconds or 0.0)
-    trimmed_seconds = duration - head - tail
+    if trim_tail_seconds is None:
+        tail = 0.0
+    else:
+        tail = _as_finite_float(trim_tail_seconds)
+        if tail is None or tail < 0 or head + tail > duration_s:
+            return None, "ambiguous"
+    trimmed_seconds = duration_s - head - tail
     if trimmed_seconds <= 0:
         return None, "ambiguous"
     # chunk_shape is ((channels, rate, width), frames) in take layout.
     take_rate = None
     if isinstance(chunk_shape, tuple) and len(chunk_shape) == 2:
         take_rate = chunk_shape[0][1]
-    if not isinstance(take_rate, int) or take_rate <= 0:
+    if type(take_rate) is not int or take_rate <= 0:
         take_rate = layout[1]
     words = []
-    for span in spans:
-        start_s, end_s = span.get("start"), span.get("end")
-        if (not isinstance(start_s, (int, float)) or not isinstance(end_s, (int, float))
-                or not math.isfinite(start_s) or not math.isfinite(end_s)
-                or start_s < 0 or end_s <= start_s or end_s > duration + 0.05):
+    for span, (start_s, end_s) in zip(spans, seen, strict=True):
+        if start_s < 0 or end_s <= start_s or end_s > duration_s + 0.05:
+            return None, "ambiguous"
+        w_from = span.get("from", 0)
+        w_to = span.get("to", 0)
+        if type(w_from) is not int or type(w_to) is not int:
             return None, "ambiguous"
         # Subtract leading trim, then locate within the trimmed span.
-        t_start = float(start_s) - head
-        t_end = float(end_s) - head
+        t_start = start_s - head
+        t_end = end_s - head
         if t_end <= 0:
             return None, "ambiguous"
         t_start = max(0.0, t_start)
@@ -117,12 +174,15 @@ def map_word_spans_to_frames(cached, chunk_shape, layout, chunk_start_frame, chu
         # at the trim edge instead of stretching the whole take.
         frac_start = t_start / trimmed_seconds
         frac_end = t_end / trimmed_seconds
-        start_frame = chunk_start_frame + int(chunk_frames * frac_start)
-        end_frame = chunk_start_frame + int(chunk_frames * frac_end)
+        try:
+            start_frame = chunk_start_frame + int(chunk_frames * frac_start)
+            end_frame = chunk_start_frame + int(chunk_frames * frac_end)
+        except OverflowError:
+            return None, "ambiguous"
         start_frame = max(chunk_start_frame, min(end_frame, start_frame))
         end_frame = max(start_frame + 1, min(chunk_end_frame, end_frame))
-        words.append({"from": int(span.get("from", 0)), "to": int(span.get("to", 0)),
-                      "start_frame": int(start_frame), "end_frame": int(end_frame)})
+        words.append({"from": w_from, "to": w_to,
+                      "start_frame": start_frame, "end_frame": end_frame})
         if len(words) > MAX_WORDS_PER_ENTRY:
             return None, "ambiguous"
     if not words:
@@ -150,13 +210,13 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
         raise ValueError("Sidecar has no entries or too many.")
     if source_receipt is not None and (
             not isinstance(source_receipt, dict)
-            or not re.fullmatch("[0-9a-f]{64}", str(source_receipt.get("book_token", "")))
-            or not re.fullmatch("[0-9a-f]{64}", str(source_receipt.get("rows_digest", "")))
-            or not re.fullmatch("[0-9a-f]{64}", str(source_receipt.get("source_sha256", "")))
+            or not _is_sha256_hex(source_receipt.get("book_token"))
+            or not _is_sha256_hex(source_receipt.get("rows_digest"))
+            or not _is_sha256_hex(source_receipt.get("source_sha256"))
             or ("settings_digest" in source_receipt
-                and not re.fullmatch("[0-9a-f]{64}", str(source_receipt.get("settings_digest", ""))))):
+                and not _is_sha256_hex(source_receipt.get("settings_digest")))):
         raise ValueError("Sidecar source receipt is invalid.")
-    if not isinstance(binding, dict) or not re.fullmatch("[0-9a-f]{64}", binding.get("audio_sha256", "")):
+    if not isinstance(binding, dict) or not _is_sha256_hex(binding.get("audio_sha256")):
         raise ValueError("Sidecar audio binding is invalid.")
     total_frames = binding.get("frames")
     if not isinstance(total_frames, int) or total_frames <= 0:
@@ -164,16 +224,21 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
     for key in ("sample_rate", "channels", "sample_width"):
         if not isinstance(binding.get(key), int) or binding[key] <= 0:
             raise ValueError("Sidecar binding layout is invalid.")
+    audio_bytes = binding.get("audio_bytes")
+    if audio_bytes is not None and (type(audio_bytes) is not int or audio_bytes < 0):
+        raise ValueError("Sidecar binding byte count is invalid.")
     prev_end = 0
     clean_entries = []
     for row in entries:
         ensure_audio_export_active(cancel_check)
+        if not isinstance(row, dict):
+            raise ValueError("Sidecar entry is malformed.")
         start, end = row.get("start_frame"), row.get("end_frame")
         if (not isinstance(start, int) or not isinstance(end, int)
                 or start < 0 or end <= start or end > total_frames or start < prev_end):
             raise ValueError("Sidecar entry frames are invalid or overlapping.")
         status = row.get("status")
-        if status not in _STATUSES:
+        if not isinstance(status, str) or status not in _STATUSES:
             raise ValueError("Sidecar entry status is invalid.")
         text = row.get("text") if includes_text else None
         if includes_text:
@@ -189,6 +254,8 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
             if not isinstance(words, list) or not words:
                 raise ValueError("Aligned sidecar entry is missing its words.")
             for word in words:
+                if not isinstance(word, dict):
+                    raise ValueError("Sidecar word is malformed.")
                 wf = (word.get("start_frame"), word.get("end_frame"))
                 if (not isinstance(wf[0], int) or not isinstance(wf[1], int)
                         or wf[0] < start or wf[1] > end or wf[1] <= wf[0]):
@@ -205,8 +272,11 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
         section = row.get("section")
         if not isinstance(section, str) or not section or len(section) > 64:
             raise ValueError("Sidecar section is invalid.")
+        entry_index = row.get("index", len(clean_entries))
+        if type(entry_index) is not int or entry_index < 0:
+            raise ValueError("Sidecar entry index is invalid.")
         prev_end = end
-        clean_entries.append({"index": int(row.get("index", len(clean_entries))),
+        clean_entries.append({"index": entry_index,
                               "section": section, "speaker": speaker, "text": text,
                               "start_frame": start, "end_frame": end,
                               "pause_frames_after": pause, "status": status,
@@ -223,19 +293,25 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
                   "start_frame": section["start_frame"],
                   "end_frame": section["end_frame"], "section": sid}
                  for i, section in enumerate(sections)]
+    try:
+        duration_ms = round(1000 * total_frames / binding["sample_rate"], 3)
+    except OverflowError as error:
+        raise ValueError("Sidecar binding frame count is invalid.") from error
+    if not math.isfinite(duration_ms):
+        raise ValueError("Sidecar binding frame count is invalid.")
     doc = {"schema": SIDECAR_SCHEMA, "version": SIDECAR_VERSION,
            "binding": {"audio_sha256": binding["audio_sha256"],
-                       "audio_format": "mp3", "audio_bytes": binding.get("audio_bytes"),
+                       "audio_format": "mp3", "audio_bytes": audio_bytes,
                        "sample_rate": binding["sample_rate"],
                        "channels": binding["channels"],
                        "sample_width": binding["sample_width"],
                        "frames": total_frames,
-                       "duration_ms": round(1000 * total_frames / binding["sample_rate"], 3)},
+                       "duration_ms": duration_ms},
            "includes_text": includes_text,
            "sections": sections, "entries": clean_entries, "bookmarks": bookmarks}
     if source_receipt is not None:
         doc["source"] = dict(source_receipt)
-    raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
     if len(raw) > MAX_SIDECAR_BYTES:
         raise ValueError("Sidecar exceeds its size limit.")
     get_validated_sidecar(raw, expected_audio_sha256=binding["audio_sha256"])
@@ -267,15 +343,19 @@ def get_validated_sidecar(raw, *, expected_audio_sha256=None):
     if len(raw) > MAX_SIDECAR_BYTES:
         raise ValueError("Sidecar exceeds its size limit.")
     try:
-        doc = json.loads(raw.decode("utf-8"))
+        doc = json.loads(
+            raw.decode("utf-8"),
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_float,
+        )
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Sidecar is malformed.") from error
     if not isinstance(doc, dict) or doc.get("schema") != SIDECAR_SCHEMA:
         raise ValueError("Unsupported sidecar schema.")
-    if doc.get("version") != SIDECAR_VERSION:
+    if type(doc.get("version")) is not int or doc["version"] != SIDECAR_VERSION:
         raise ValueError("Unsupported sidecar version.")
     binding = doc.get("binding")
-    if not isinstance(binding, dict) or not re.fullmatch("[0-9a-f]{64}", binding.get("audio_sha256", "")):
+    if not isinstance(binding, dict) or not _is_sha256_hex(binding.get("audio_sha256")):
         raise ValueError("Sidecar binding is missing or invalid.")
     if expected_audio_sha256 is not None:
         if not isinstance(expected_audio_sha256, str) or binding["audio_sha256"] != expected_audio_sha256:
@@ -299,6 +379,14 @@ def get_validated_sidecar(raw, *, expected_audio_sha256=None):
     for key in ("sample_rate", "channels", "sample_width"):
         if type(binding.get(key)) is not int or binding[key] <= 0:
             raise ValueError("Sidecar binding layout is invalid.")
+    audio_bytes = binding.get("audio_bytes")
+    if audio_bytes is not None and (type(audio_bytes) is not int or audio_bytes < 0):
+        raise ValueError("Sidecar binding byte count is invalid.")
+    duration_ms = binding.get("duration_ms")
+    if duration_ms is not None:
+        duration_val = _as_finite_float(duration_ms)
+        if duration_val is None or duration_val < 0:
+            raise ValueError("Sidecar binding duration is invalid.")
     if not isinstance(doc.get("includes_text"), bool):
         raise ValueError("Sidecar text choice is missing or malformed.")
     section_ids = set()
@@ -326,20 +414,23 @@ def get_validated_sidecar(raw, *, expected_audio_sha256=None):
             raise ValueError("Sidecar bookmark frames are corrupted.")
         if not isinstance(bookmark.get("id"), str) or not bookmark["id"]:
             raise ValueError("Sidecar bookmark is missing its id.")
-        if bookmark.get("section") is not None and bookmark["section"] not in section_ids:
+        if bookmark.get("section") is not None and (
+                not isinstance(bookmark["section"], str) or bookmark["section"] not in section_ids):
             raise ValueError("Sidecar bookmark references an unknown section.")
     prev_end = 0
     text = None
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("Sidecar entry is malformed.")
+        if "index" in entry and (type(entry["index"]) is not int or entry["index"] < 0):
+            raise ValueError("Sidecar entry index is invalid.")
         start, end = entry.get("start_frame"), entry.get("end_frame")
         if (type(start) is not int or type(end) is not int
                 or start < 0 or end <= start or end > total or start < prev_end):
             raise ValueError("Sidecar entry frames are corrupted.")
-        if entry.get("status") not in _STATUSES:
+        if not isinstance(entry.get("status"), str) or entry["status"] not in _STATUSES:
             raise ValueError("Sidecar entry status is invalid.")
-        if entry.get("section") not in section_ids:
+        if not isinstance(entry.get("section"), str) or entry["section"] not in section_ids:
             raise ValueError("Sidecar entry references an unknown section.")
         pause = entry.get("pause_frames_after")
         if type(pause) is not int or pause < 0:
@@ -387,12 +478,11 @@ def get_validated_sidecar(raw, *, expected_audio_sha256=None):
         if not isinstance(source, dict):
             raise ValueError("Sidecar source receipt is malformed.")
         for key in ("book_token", "rows_digest", "source_sha256"):
-            if not re.fullmatch("[0-9a-f]{64}", str(source.get(key, ""))):
+            if not _is_sha256_hex(source.get(key)):
                 raise ValueError("Sidecar source receipt is invalid.")
         # R2 app receipts carry settings_digest; legacy 3-key receipts stay
         # parseable here so the app download can refuse them as unbound.
-        if "settings_digest" in source and not re.fullmatch(
-                "[0-9a-f]{64}", str(source.get("settings_digest", ""))):
+        if "settings_digest" in source and not _is_sha256_hex(source.get("settings_digest")):
             raise ValueError("Sidecar source receipt is invalid.")
     return doc
 

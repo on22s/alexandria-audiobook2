@@ -28,7 +28,7 @@
 
 | モデル | ID | 用途 |
 |---|---|---|
-| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B` | 演技指示に従う 9 種類の内蔵音声 |
+| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B-CustomVoice` | 演技指示に従う 9 種類の内蔵音声 |
 | **Base** | `Qwen3-TTS-12Hz-1.7B-Base` | 参照音声からのクローン音声と LoRA 音声 |
 | **VoiceDesign** | `Qwen3-TTS-12Hz-1.7B-VoiceDesign` | テキストの説明から声を作成 |
 

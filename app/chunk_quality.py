@@ -263,6 +263,8 @@ def _missing_source_spans(source_tokens, output_tokens):
     normalization (casefolded, punctuation-stripped tokens), not the original
     source formatting.
     """
+    if source_tokens == output_tokens:
+        return []
     matcher = SequenceMatcher(None, source_tokens, output_tokens, autojunk=False)
     spans = []
     for tag, source_start, source_end, _output_start, _output_end in matcher.get_opcodes():

@@ -292,6 +292,97 @@ class LoraTrainingBenchmarkTests(unittest.TestCase):
         self.assertEqual(0.5, metrics["samples_per_second"])
         self.assertEqual(0, metrics["oom_skips"])
 
+    def test_execute_fixture_passes_utf8_replace_encoding_to_subprocess(self):
+        captured = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = self._fixture(tmp)
+            output_root = Path(tmp, "output")
+
+            def fake_run(command, **kwargs):
+                captured.update(kwargs)
+                output_dir = Path(command[command.index("--output_dir") + 1])
+                output_dir.mkdir(parents=True)
+                adapter = Path(output_dir, "adapter_model.safetensors")
+                adapter.write_bytes(b"adapter")
+                Path(output_dir, "training_meta.json").write_text(json.dumps({
+                    "training_time_seconds": 2.0, "num_samples": 1, "epochs": 1,
+                    "final_loss": 4.8, "best_loss": 4.8, "oom_skips": 0,
+                    "checkpoint_sha256": hashlib.sha256(b"adapter").hexdigest()}), encoding="utf-8")
+                return type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+            with patch("lora_training_benchmark.subprocess.run", side_effect=fake_run):
+                execute_fixture(fixture, "python", "train.py", str(output_root))
+
+        self.assertTrue(captured.get("text"))
+        self.assertEqual("utf-8", captured.get("encoding"))
+        self.assertEqual("replace", captured.get("errors"))
+
+    def test_execute_fixture_decodes_utf8_and_invalid_bytes_under_non_utf8_locale(self):
+        import os
+        import subprocess
+        import sys
+
+        sentence = "He said \u201cgood morning\u201d \u2192 \u7530\u4e2d\u3055\u3093, \u00c1lvaro."
+        app_dir = Path(__file__).resolve().parents[1]
+        root_dir = app_dir.parent
+        env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+        env.pop("PYTHONIOENCODING", None)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = self._fixture(tmp)
+            trainer = Path(tmp, "fake_trainer.py")
+            trainer.write_text(
+                "import hashlib, json, os, pathlib, sys\n"
+                f"sentence = {sentence!r}\n"
+                "payload = sentence.encode('utf-8') + b' \\xff\\n'\n"
+                "sys.stdout.buffer.write(payload)\n"
+                "sys.stderr.buffer.write(payload)\n"
+                "if os.environ.get('FAIL_TRAIN') == '1':\n"
+                "    sys.exit(1)\n"
+                "output_dir = pathlib.Path(sys.argv[sys.argv.index('--output_dir') + 1])\n"
+                "output_dir.mkdir(parents=True, exist_ok=True)\n"
+                "adapter = output_dir / 'adapter_model.safetensors'\n"
+                "adapter.write_bytes(b'adapter')\n"
+                "(output_dir / 'training_meta.json').write_text(json.dumps({\n"
+                "    'training_time_seconds': 2.0, 'num_samples': 1, 'epochs': 1,\n"
+                "    'final_loss': 4.8, 'best_loss': 4.8, 'oom_skips': 0,\n"
+                "    'checkpoint_sha256': hashlib.sha256(b'adapter').hexdigest()}), encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            child_script = (
+                "import json, os, sys\n"
+                "sys.path[:0] = sys.argv[1:3]\n"
+                "from lora_training_benchmark import execute_fixture\n"
+                "fixture = json.loads(sys.argv[3])\n"
+                "trainer, out_root = sys.argv[4], sys.argv[5]\n"
+                "ok = execute_fixture(fixture, sys.executable, trainer, out_root)\n"
+                "os.environ['FAIL_TRAIN'] = '1'\n"
+                "err = None\n"
+                "try:\n"
+                "    execute_fixture(fixture, sys.executable, trainer, out_root)\n"
+                "except RuntimeError as exc:\n"
+                "    err = str(exc)\n"
+                "print(json.dumps({'ok': ok, 'err': err}, ensure_ascii=True))\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", child_script, str(app_dir), str(root_dir),
+                 json.dumps(fixture), str(trainer), str(Path(tmp, "out"))],
+                cwd=app_dir,
+                env=env,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+            )
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        payload = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(1, payload["ok"]["num_samples"])
+        self.assertEqual(0.5, payload["ok"]["samples_per_second"])
+        self.assertIsNotNone(payload["err"])
+        self.assertIn(sentence, payload["err"])
+        self.assertIn("\ufffd", payload["err"])
+
 
 
 

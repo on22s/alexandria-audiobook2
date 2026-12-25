@@ -70,6 +70,8 @@ class AudiobookshelfJsTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode,
                          msg=f'node failed: {result.stderr}\n{result.stdout}')
+        self.assertEqual('ok', result.stdout.strip(),
+                         msg=f'node exited without completing test: {result.stderr}\n{result.stdout}')
 
     def test_reset_and_preview_gate(self):
         self._run(r'''
@@ -1622,6 +1624,855 @@ assert.strictEqual(posted[2].folder_id,null,'its folder is not sent either');
 await h.ctx.loadAbsLibraries();
 assert.strictEqual(h.el('abs-library').value,'lib_9','Load after saving another server starts at its first library, as on main');
 assert.strictEqual(h.el('abs-folder').value,'fol_9','and its first folder, as on main');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_send_double_click_disables_button_and_blocks_duplicate_post(self):
+        self._run(_HARNESS + r'''
+const h=makeContext();
+const base='http://abs.test:13378';
+h.el('abs-server-url').value=base;
+h.el('abs-library').appendChild({value:'lib_1'});
+h.el('abs-folder').appendChild({value:'fol_1'});
+h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+h.el('abs-title').value='Test Book';
+let resolveSend=null;
+let sendCount=0;
+let pollStarts=0;
+let clearedIds=[];
+let nextTimerId=1;
+h.ctx.setInterval=(fn,ms)=>{pollStarts+=1;return nextTimerId++;};
+h.ctx.clearInterval=id=>{clearedIds.push(id);};
+h.ctx.API.get=async url=>{
+  if(url.startsWith('/api/abs/deliveries')){return {deliveries:[]};}
+  if(url.startsWith('/api/abs/progress')){return {progress:{sent:10,total:100}};}
+  throw new Error('unexpected GET '+url);
+};
+h.ctx.API.post=(url,body)=>{
+  h.calls.push(['POST',url,body]);
+  if(url==='/api/abs/preview'){
+    return Promise.resolve({preview_id:'p1',book_token:'a'.repeat(64),export_file:'cloned_audiobook.mp3',
+      base_url:base,library_id:'lib_1',folder_id:'fol_1',title:'Test Book',author:'',series:'',
+      sha256:'abc',output_bytes:100,input_revision:'r'});
+  }
+  if(url==='/api/abs/send'){
+    sendCount+=1;
+    if(sendCount===1){return new Promise(resolve=>{resolveSend=resolve;});}
+    return Promise.resolve({status:'sent',output_bytes:100,sha256:'dup',export_file:'cloned_audiobook.mp3',title:'Test Book'});
+  }
+  if(url==='/api/abs/cancel'){return Promise.resolve({preview_id:body.preview_id,cancelling:true});}
+  throw new Error('unexpected POST '+url);
+};
+(async()=>{
+await h.ctx.previewAbsSend();
+h.el('abs-right-to-share').checked=true;
+h.ctx.updateAbsSendEnabled();
+assert.strictEqual(h.el('abs-send-btn').disabled,false,'send button enabled once confirmed');
+const first=h.ctx.sendAbsExport();
+assert.strictEqual(h.el('abs-send-btn').disabled,true,'send button disables immediately before await');
+assert.strictEqual(sendCount,1,'first click dispatches one send');
+assert.strictEqual(pollStarts,1,'first click starts one progress poll');
+const second=h.ctx.sendAbsExport();
+await second;
+assert.strictEqual(sendCount,1,'second click while in-flight must not dispatch a duplicate send');
+assert.strictEqual(pollStarts,1,'second click must not start a second progress poll');
+assert.strictEqual(h.el('abs-send-btn').disabled,true,'send button remains disabled while in-flight');
+assert.strictEqual(h.el('abs-cancel-btn').style.display,'','cancel button remains visible');
+await h.ctx.cancelAbsSend();
+const cancelCall=h.calls.find(c=>c[1]==='/api/abs/cancel');
+assert.strictEqual(cancelCall[2].preview_id,'p1','original preview id stays active for cancel');
+resolveSend({status:'sent',output_bytes:100,sha256:'abc',export_file:'cloned_audiobook.mp3',title:'Test Book'});
+await first;
+assert.deepStrictEqual(clearedIds,[1],'progress poll stops once the active upload finishes');
+assert.strictEqual(h.el('abs-cancel-btn').style.display,'none','cancel button hides after completion');
+assert.strictEqual(h.el('abs-send-btn').disabled,true,'send stays disabled until a fresh preview is created');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_stale_superseded_send_does_not_clobber_new_epoch_upload(self):
+        self._run(_HARNESS + r'''
+async function runCase(settleMode){
+  const h=makeContext();
+  const base='http://abs.test:13378';
+  h.el('abs-server-url').value=base;
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book One';
+  let previewSeq=0;
+  const sendHandlers=[];
+  let deliveryGets=0;
+  let actionErrors=0;
+  const clearedIds=[];
+  let nextTimerId=1;
+  h.ctx.showActionError=()=>{actionErrors+=1;};
+  h.ctx.setInterval=(fn,ms)=>nextTimerId++;
+  h.ctx.clearInterval=id=>{clearedIds.push(id);};
+  h.ctx.API.get=async url=>{
+    if(url.startsWith('/api/abs/deliveries')){deliveryGets+=1;return {deliveries:[]};}
+    throw new Error('unexpected GET '+url);
+  };
+  h.ctx.API.post=(url,body)=>{
+    h.calls.push(['POST',url,body]);
+    if(url==='/api/abs/preview'){
+      previewSeq+=1;
+      return Promise.resolve({preview_id:'p'+previewSeq,book_token:h.ctx.chunkSnapshotBookToken,
+        export_file:'cloned_audiobook.mp3',base_url:base,library_id:'lib_1',folder_id:'fol_1',
+        title:body.title,author:'',series:'',sha256:'sha'+previewSeq,output_bytes:100,input_revision:'r'+previewSeq});
+    }
+    if(url==='/api/abs/send'){
+      return new Promise((resolve,reject)=>{sendHandlers.push({resolve,reject,preview_id:body.preview_id});});
+    }
+    if(url==='/api/abs/cancel'){return Promise.resolve({preview_id:body.preview_id,cancelling:true});}
+    throw new Error('unexpected POST '+url);
+  };
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const firstSend=h.ctx.sendAbsExport();
+  assert.strictEqual(sendHandlers.length,1);
+  // Simulate a new book/epoch where a newer upload is active while the older promise is still in flight.
+  h.ctx.chunkSnapshotBookToken='b'.repeat(64);
+  h.ctx.resetAbsPreview();
+  vm.runInContext('absSending = false;',h.ctx);
+  h.el('abs-title').value='Book Two';
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const secondSend=h.ctx.sendAbsExport();
+  assert.strictEqual(sendHandlers.length,2);
+  assert.deepStrictEqual(clearedIds,[1],'starting upload 2 replaced upload 1 timer');
+  h.el('abs-progress').textContent='Uploading 40 / 100 bytes (40%).';
+  const statusBeforeStale=h.el('abs-status').textContent;
+  if(settleMode==='resolve'){
+    sendHandlers[0].resolve({status:'sent',output_bytes:100,sha256:'sha1',export_file:'cloned_audiobook.mp3',title:'Book One'});
+  } else {
+    sendHandlers[0].reject(new Error('stale network failure'));
+  }
+  await firstSend;
+  assert.strictEqual(vm.runInContext('absSending',h.ctx),true,'stale send ('+settleMode+') must not clear absSending for the new epoch upload');
+  assert.strictEqual(vm.runInContext('absSendingPreviewId',h.ctx),'p2','stale send must not clear absSendingPreviewId of the active upload');
+  assert.strictEqual(h.el('abs-cancel-btn').style.display,'','stale send must not hide #abs-cancel-btn for the active upload');
+  assert.strictEqual(h.el('abs-progress').textContent,'Uploading 40 / 100 bytes (40%).','stale send must not clear active progress');
+  assert.deepStrictEqual(clearedIds,[1],'stale send must not stop the active upload progress poll');
+  assert.strictEqual(h.el('abs-status').textContent,statusBeforeStale,'stale send must not overwrite status');
+  assert.strictEqual(h.el('abs-send-btn').disabled,true,'send button remains disabled while upload 2 is active');
+  assert.strictEqual(deliveryGets,0,'stale send must not refresh deliveries');
+  assert.strictEqual(actionErrors,0,'stale send error must not surface a toast');
+  sendHandlers[1].resolve({status:'sent',output_bytes:100,sha256:'sha2',export_file:'cloned_audiobook.mp3',title:'Book Two'});
+  await secondSend;
+  assert.strictEqual(vm.runInContext('absSending',h.ctx),false,'active upload clears absSending when it finishes');
+  assert.strictEqual(h.el('abs-cancel-btn').style.display,'none','active upload hides cancel when it finishes');
+  assert.deepStrictEqual(clearedIds,[1,2],'active upload stops its own progress poll');
+  assert.match(h.el('abs-status').textContent,/Delivered/,'active upload outcome is shown');
+}
+(async()=>{
+await runCase('resolve');
+await runCase('reject');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_stale_send_after_book_switch_releases_sending_without_clobbering_new_preview(self):
+        self._run(_HARNESS + r'''
+async function runCase(settleMode){
+  const h=makeContext();
+  const base='http://abs.test:13378';
+  h.el('abs-server-url').value=base;
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book One';
+  let previewSeq=0;
+  const sendHandlers=[];
+  let deliveryGets=0;
+  let actionErrors=0;
+  const clearedIds=[];
+  let nextTimerId=1;
+  h.ctx.showActionError=()=>{actionErrors+=1;};
+  h.ctx.setInterval=(fn,ms)=>nextTimerId++;
+  h.ctx.clearInterval=id=>{clearedIds.push(id);};
+  h.ctx.API.get=async url=>{
+    if(url.startsWith('/api/abs/deliveries')){deliveryGets+=1;return {deliveries:[]};}
+    throw new Error('unexpected GET '+url);
+  };
+  h.ctx.API.post=(url,body)=>{
+    h.calls.push(['POST',url,body]);
+    if(url==='/api/abs/preview'){
+      previewSeq+=1;
+      return Promise.resolve({preview_id:'p'+previewSeq,book_token:h.ctx.chunkSnapshotBookToken,
+        export_file:'cloned_audiobook.mp3',base_url:base,library_id:'lib_1',folder_id:'fol_1',
+        title:body.title,author:'',series:'',sha256:'sha'+previewSeq,output_bytes:100,input_revision:'r'+previewSeq});
+    }
+    if(url==='/api/abs/send'){
+      return new Promise((resolve,reject)=>{sendHandlers.push({resolve,reject,preview_id:body.preview_id});});
+    }
+    throw new Error('unexpected POST '+url);
+  };
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const firstSend=h.ctx.sendAbsExport();
+  // User switches books and prepares a fresh preview while upload 1 is still finishing.
+  h.ctx.chunkSnapshotBookToken='b'.repeat(64);
+  h.ctx.resetAbsPreview();
+  h.el('abs-title').value='Book Two';
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  assert.strictEqual(h.el('abs-send-btn').disabled,true,'new book cannot start a second upload while upload 1 is in flight');
+  assert.match(h.el('abs-status').textContent,/Preview ready/);
+  if(settleMode==='resolve'){
+    sendHandlers[0].resolve({status:'sent',output_bytes:100,sha256:'sha1',export_file:'cloned_audiobook.mp3',title:'Book One'});
+  } else {
+    sendHandlers[0].reject(new Error('upload 1 failed'));
+  }
+  await firstSend;
+  assert.strictEqual(vm.runInContext('absSending',h.ctx),false,'sole upload releases absSending when it finishes after book switch');
+  assert.strictEqual(vm.runInContext('absSendingPreviewId',h.ctx),null,'sole upload clears absSendingPreviewId');
+  assert.strictEqual(h.el('abs-cancel-btn').style.display,'none','cancel button hides once upload 1 finishes');
+  assert.deepStrictEqual(clearedIds,[1],'upload 1 progress poll stops when upload 1 finishes');
+  assert.match(h.el('abs-status').textContent,/Preview ready/,'book 2 preview status is preserved');
+  assert.strictEqual(deliveryGets,0,'stale upload 1 does not refresh deliveries');
+  assert.strictEqual(actionErrors,0,'stale upload 1 error does not toast on book 2');
+  assert.strictEqual(h.el('abs-send-btn').disabled,false,'confirmed book 2 preview becomes sendable once upload 1 finishes');
+  const secondSend=h.ctx.sendAbsExport();
+  assert.strictEqual(sendHandlers.length,2,'book 2 preview was preserved and can now be sent');
+  assert.strictEqual(sendHandlers[1].preview_id,'p2');
+  sendHandlers[1].resolve({status:'sent',output_bytes:100,sha256:'sha2',export_file:'cloned_audiobook.mp3',title:'Book Two'});
+  await secondSend;
+}
+(async()=>{
+await runCase('resolve');
+await runCase('reject');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_edit_during_save_keeps_the_stored_selection_and_a_newer_save_wins(self):
+        self._run(_HARNESS + r'''
+const base='http://abs.test:13378';
+function makePanel(){
+  const h=makeContext();
+  h.settle=[];
+  h.ctx.API.get=async url=>url==='/api/abs/config'
+    ?{base_url:base,has_key:true,library_id:'lib_1',folder_id:'fol_1'}
+    :{base_url:base,libraries:[
+      {id:'lib_1',name:'Main',folders:[{id:'fol_1'}]},
+      {id:'lib_2',name:'Kids',folders:[{id:'fol_2'}]},
+      {id:'lib_3',name:'Pods',folders:[{id:'fol_3'}]}]};
+  h.ctx.API.post=(url,body)=>new Promise(resolve=>{
+    h.settle.push(()=>resolve({base_url:body.base_url,has_key:true,key_store:null,library_id:body.library_id,folder_id:body.folder_id}));});
+  return h;
+}
+(async()=>{
+{
+  const h=makePanel();
+  await h.ctx.loadAbsSavedConfig();
+  await h.ctx.loadAbsLibraries();
+  h.change('abs-library','lib_2');
+  h.el('abs-api-key').value='typed-key';
+  const pending=h.ctx.saveAbsConfig();
+  h.change('abs-title','Next book');
+  h.el('abs-status').textContent='after-edit';
+  h.settle[0]();
+  await pending;
+  assert.strictEqual(h.el('abs-status').textContent,'after-edit','a reply after an edit must not overwrite the status');
+  assert.strictEqual(h.el('abs-api-key').value,'typed-key','a reply after an edit must not clear the key field');
+  await h.ctx.loadAbsLibraries();
+  assert.strictEqual(h.el('abs-library').value,'lib_2','Load preselects the library that the app stored, not the one before it');
+  assert.strictEqual(h.el('abs-folder').value,'fol_2');
+}
+{
+  const h=makePanel();
+  await h.ctx.loadAbsSavedConfig();
+  await h.ctx.loadAbsLibraries();
+  h.change('abs-library','lib_2');
+  const older=h.ctx.saveAbsConfig();
+  h.change('abs-library','lib_3');
+  const newer=h.ctx.saveAbsConfig();
+  h.settle[1]();
+  await newer;
+  assert.match(h.el('abs-status').textContent,/Server saved/);
+  h.settle[0]();
+  await older;
+  await h.ctx.loadAbsLibraries();
+  assert.strictEqual(h.el('abs-library').value,'lib_3','a late reply to an older save must not replace the newer save');
+  assert.strictEqual(h.el('abs-folder').value,'fol_3');
+}
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_edit_during_verify_discard_or_cancel_keeps_the_outcome(self):
+        self._run(_HARNESS + r'''
+const base='http://abs.test:13378';
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const preview={preview_id:'p1',output_bytes:100,base_url:base,library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''};
+function makePanel(){
+  const h=makeContext();
+  h.errors=[];h.status='unknown';h.settle=null;
+  h.ctx.showActionError=title=>{h.errors.push(title);};
+  h.ctx.showConfirm=async()=>true;
+  h.el('abs-server-url').value=base;
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  h.ctx.API.get=async()=>({deliveries:[{id:'d1',export_file:'cloned_audiobook.mp3',title:'Book',status:h.status,output_bytes:100,sha256:'s'}]});
+  h.ctx.API.post=url=>{
+    if(url==='/api/abs/preview'){return Promise.resolve(preview);}
+    if(url==='/api/abs/send'){return new Promise(()=>{});}
+    return new Promise((resolve,reject)=>{h.settle={resolve,reject};});
+  };
+  h.row=()=>h.el('abs-deliveries').children[0].children[0].textContent;
+  return h;
+}
+const edits={
+  'edits the title':h=>h.change('abs-title','Next book'),
+  'previews again':h=>h.ctx.previewAbsSend(),
+};
+(async()=>{
+for (const [name,edit] of Object.entries(edits)) {
+  for (const [action,done,shown,failure] of [
+    ['reconcileAbsDelivery','sent',/Delivered/,'Reconciliation failed'],
+    ['discardAbsDelivery','failed',/failed/,'Could not abandon the send'],
+  ]) {
+    const ok=makePanel();
+    await ok.ctx.loadAbsDeliveries();
+    const pending=ok.ctx[action]('d1');
+    await tick();
+    await edit(ok);
+    ok.status=done;
+    ok.settle.resolve({status:done,output_bytes:100,sha256:'s'});
+    await pending;await tick();
+    assert.match(ok.row(),shown,action+': the row shows the outcome when the user '+name);
+    const bad=makePanel();
+    const failing=bad.ctx[action]('d1');
+    await tick();
+    await edit(bad);
+    bad.settle.reject(new Error('refused'));
+    await failing;
+    assert.deepStrictEqual(bad.errors,[failure],action+': the failure is reported when the user '+name);
+  }
+}
+const h=makePanel();
+await h.ctx.previewAbsSend();
+h.el('abs-right-to-share').checked=true;
+h.ctx.updateAbsSendEnabled();
+h.ctx.sendAbsExport();
+const failing=h.ctx.cancelAbsSend();
+h.change('abs-title','Next book');
+h.settle.reject(new Error('refused'));
+await failing;
+assert.deepStrictEqual(h.errors,['Could not cancel the send'],'a failed cancel is reported while its upload still runs');
+const accepted=h.ctx.cancelAbsSend();
+h.change('abs-title','Another book');
+h.settle.resolve({cancelling:true});
+await accepted;
+assert.match(h.el('abs-status').textContent,/Cancel requested/,'an accepted cancel is reported while its upload still runs');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_load_deliveries_reports_missing_or_non_array_deliveries(self):
+        self._run(_HARNESS + r'''
+async function checkRefused(payload,label){
+  const h=makeContext();
+  const errors=[];
+  h.ctx.showActionError=(title,err)=>{errors.push([title,err.message]);};
+  h.ctx.API.get=async()=>payload;
+  h.el('abs-deliveries').appendChild({textContent:'old-row'});
+  await h.ctx.loadAbsDeliveries();
+  assert.deepStrictEqual(errors,[['Could not load delivery status','Invalid Audiobookshelf response.']],label);
+  assert.strictEqual(h.el('abs-deliveries').children.length,1,'known rows stay for '+label);
+  assert.doesNotMatch(h.el('abs-status').textContent,/No deliveries recorded/,'an unreadable reply is not an empty list for '+label);
+}
+(async()=>{
+await checkRefused({},'empty object');
+await checkRefused(null,'null');
+await checkRefused(undefined,'undefined');
+await checkRefused([],'array');
+await checkRefused({deliveries:null},'deliveries: null');
+await checkRefused({deliveries:'bad'},'deliveries: string');
+await checkRefused({deliveries:42},'deliveries: number');
+await checkRefused({deliveries:{}},'deliveries: object');
+const h=makeContext();
+const errors=[];
+h.ctx.showActionError=(title,err)=>{errors.push([title,String(err)]);};
+h.ctx.API.get=async()=>({deliveries:[
+  null,
+  'bad',
+  [],
+  {id:'d1',export_file:'cloned_audiobook.mp3',title:'Book',status:'sent',output_bytes:100,sha256:'s'},
+]});
+await h.ctx.loadAbsDeliveries();
+assert.deepStrictEqual(errors,[],'mixed array with null entry does not throw');
+assert.strictEqual(h.el('abs-deliveries').children.length,1,'valid entry still rendered');
+assert.match(h.el('abs-status').textContent,/1 records/,'summary count matches rendered entries');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_sibling_json_handlers_guard_malformed_payloads_and_stale_epochs(self):
+        self._run(_HARNESS + r'''
+async function checkMalformedLibraries(payload,label){
+  const h=makeContext();
+  const errors=[];
+  h.ctx.showActionError=(title,err)=>{errors.push([title,String(err)]);};
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.ctx.API.get=async()=>payload;
+  await h.ctx.loadAbsLibraries();
+  const refused=!payload||!Array.isArray(payload.libraries);
+  assert.deepStrictEqual(errors,refused?[['Could not load libraries','TypeError: Invalid Audiobookshelf response.']]:[],label);
+  assert.strictEqual(Array.isArray(vm.runInContext('absLibraries',h.ctx)),true,'absLibraries remains an Array for '+label);
+  h.ctx.fillAbsFolders();
+  assert.strictEqual(h.el('abs-folder').children.length,0,'fillAbsFolders does not crash for '+label);
+}
+(async()=>{
+await checkMalformedLibraries(null,'null');
+await checkMalformedLibraries({},'empty object');
+await checkMalformedLibraries({libraries:null},'libraries: null');
+await checkMalformedLibraries({libraries:'bad'},'libraries: string');
+await checkMalformedLibraries({libraries:42},'libraries: number');
+await checkMalformedLibraries({libraries:{}},'libraries: object');
+await checkMalformedLibraries({libraries:[null,{id:'lib_1',name:'Main',folders:'bad'}]},'folders: string');
+await checkMalformedLibraries({libraries:[{id:'lib_1',name:'Main',folders:42}]},'folders: number');
+await checkMalformedLibraries({libraries:[{id:'lib_1',name:'Main',folders:{}}]},'folders: object');
+await checkMalformedLibraries({libraries:[{id:'lib_1',name:'Main',folders:[null,'bad']}]},'folders: only invalid entries');
+
+// Verify valid folder inside mixed folders list still renders cleanly and non-object/array libraries are filtered.
+{
+  const h=makeContext();
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.ctx.API.get=async()=>({base_url:'http://abs.test:13378',libraries:[
+    null,
+    'bad',
+    [],
+    {id:'lib_1',name:'Main',folders:[null,'bad',[],{id:'fol_1',fullPath:'/books'}]}]});
+  await h.ctx.loadAbsLibraries();
+  assert.strictEqual(h.el('abs-library').children.length,1);
+  assert.strictEqual(h.el('abs-folder').children.length,1);
+  assert.strictEqual(h.el('abs-folder').value,'fol_1');
+  // An unreadable reply after a valid load is reported and keeps the valid listing.
+  for (const bad of [null,'bad',[]]) {
+    const errors=[];
+    h.ctx.showActionError=(title)=>{errors.push(title);};
+    h.ctx.API.get=async()=>bad;
+    await h.ctx.loadAbsLibraries();
+    assert.deepStrictEqual(errors,['Could not load libraries'],String(bad));
+    assert.strictEqual(h.el('abs-library').value,'lib_1','the valid listing stays for '+String(bad));
+  }
+}
+
+// Verify null/primitive/array replies to save/preview/send/reconcile route cleanly to error handling.
+for (const bad of [null, 'bad', []]) {
+  const h=makeContext();
+  const errors=[];
+  h.ctx.showActionError=(title)=>{errors.push(title);};
+  h.ctx.API.get=async()=>({deliveries:[]});
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-title').value='Book';
+  h.ctx.API.post=async()=>bad;
+  await h.ctx.saveAbsConfig();
+  assert.strictEqual(vm.runInContext('absSavedSelection',h.ctx),null,'bad save reply must not write absSavedSelection');
+  await h.ctx.previewAbsSend();
+  assert.strictEqual(vm.runInContext('absPreview',h.ctx),null,'bad preview reply must not write absPreview');
+  await h.ctx.reconcileAbsDelivery('d1');
+  assert.deepStrictEqual(
+    errors,
+    ['Could not save the Audiobookshelf server', 'Preview refused', 'Reconciliation failed'],
+    'save, preview, and reconcile each surface their own action error for '+String(bad));
+}
+
+// Verify null/primitive/array reply to sendAbsExport surfaces error rather than writing undefined bytes.
+for (const bad of [null, 'bad', []]) {
+  const h=makeContext();
+  const errors=[];
+  h.ctx.showActionError=(title,err)=>{errors.push([title,String(err)]);};
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  h.ctx.API.post=async(url)=>{
+    if(url==='/api/abs/preview'){return {preview_id:'p1',output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''};}
+    if(url==='/api/abs/send'){return bad;}
+    throw new Error('unexpected POST '+url);
+  };
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  await h.ctx.sendAbsExport();
+  assert.strictEqual(errors.length,1,'bad send reply triggers error handling for '+String(bad));
+  assert.strictEqual(errors[0][0],'Send refused');
+  assert.match(errors[0][1],/Invalid Audiobookshelf response\./);
+  assert.match(h.el('abs-status').textContent,/Send refused/);
+}
+
+// Verify setup throw inside sendAbsExport still releases absSending and missing #abs-cancel-btn does not deadlock.
+{
+  const h=makeContext();
+  const errors=[];
+  h.ctx.showActionError=(title)=>{errors.push(title);};
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  h.ctx.API.post=async(url)=>({preview_id:'p1',output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''});
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  h.ctx.startAbsProgressPoll=()=>{throw new Error('poll setup failure');};
+  await h.ctx.sendAbsExport();
+  assert.strictEqual(vm.runInContext('absSending',h.ctx),false,'sync throw in send setup releases absSending');
+  assert.strictEqual(vm.runInContext('absSendingPreviewId',h.ctx),null,'sync throw in send setup clears absSendingPreviewId');
+  assert.deepStrictEqual(errors,['Send refused']);
+}
+{
+  const h=makeContext();
+  const errors=[];
+  h.ctx.showActionError=(title)=>{errors.push(title);};
+  const origGet=h.ctx.document.getElementById;
+  h.ctx.document.getElementById=(id)=>id==='abs-cancel-btn'?null:origGet(id);
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  h.ctx.API.get=async()=>({deliveries:[]});
+  h.ctx.API.post=async(url)=>{
+    if(url==='/api/abs/preview'){return {preview_id:'p1',output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''};}
+    return {status:'sent',output_bytes:100,sha256:'s'};
+  };
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  await h.ctx.sendAbsExport();
+  assert.strictEqual(vm.runInContext('absSending',h.ctx),false,'missing cancel button does not deadlock absSending');
+  assert.deepStrictEqual(errors,[],'missing cancel button does not fail send');
+}
+
+// Verify stale cancel/reconcile/discard (resolve and reject) after a book switch do not overwrite status, toast, or post stale discard.
+{
+  const h=makeContext();
+  let resolveCancel=null,resolveReconcile=null,resolveConfirm=null,resolveDiscardPost=null;
+  let rejectCancel=null,rejectReconcile=null,rejectDiscardPost=null;
+  let discardPosts=0,deliveryGets=0,actionErrors=0;
+  h.ctx.showActionError=()=>{actionErrors+=1;};
+  h.ctx.showConfirm=()=>new Promise(resolve=>{resolveConfirm=resolve;});
+  h.ctx.API.get=async()=>{deliveryGets+=1;return {deliveries:[]};};
+  let cancelCount=0,reconcileCount=0;
+  h.ctx.API.post=(url)=>{
+    if(url==='/api/abs/cancel'){
+      cancelCount+=1;
+      return new Promise((resolve,reject)=>{if(cancelCount===1){resolveCancel=resolve;}else{rejectCancel=reject;}});
+    }
+    if(url==='/api/abs/reconcile'){
+      reconcileCount+=1;
+      return new Promise((resolve,reject)=>{if(reconcileCount===1){resolveReconcile=resolve;}else{rejectReconcile=reject;}});
+    }
+    if(url==='/api/abs/discard'){
+      discardPosts+=1;
+      if(discardPosts===1){return new Promise(resolve=>{resolveDiscardPost=resolve;});}
+      if(discardPosts===2){return new Promise((resolve,reject)=>{rejectDiscardPost=reject;});}
+      return Promise.resolve({});
+    }
+    throw new Error('unexpected POST '+url);
+  };
+  vm.runInContext('absSendingPreviewId = "p1";',h.ctx);
+  // Start discard #1 and #2 before confirm resolves so their POSTs are in flight when epoch changes.
+  const pDiscardPostOk=h.ctx.discardAbsDelivery('d1');
+  resolveConfirm(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  const pDiscardPostErr=h.ctx.discardAbsDelivery('d2');
+  resolveConfirm(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.strictEqual(discardPosts,2);
+  const pCancelOk=h.ctx.cancelAbsSend();
+  const pCancelErr=h.ctx.cancelAbsSend();
+  const pReconcileOk=h.ctx.reconcileAbsDelivery('d1');
+  const pReconcileErr=h.ctx.reconcileAbsDelivery('d2');
+  const pDiscardPreConfirm=h.ctx.discardAbsDelivery('d3');
+  h.ctx.chunkSnapshotBookToken='b'.repeat(64);
+  h.ctx.resetAbsPreview();
+  h.el('abs-status').textContent='new-book-status';
+  resolveCancel({});
+  rejectCancel(new Error('stale cancel err'));
+  resolveReconcile({status:'sent'});
+  rejectReconcile(new Error('stale reconcile err'));
+  resolveDiscardPost({});
+  rejectDiscardPost(new Error('stale discard err'));
+  resolveConfirm(true);
+  await Promise.all([pCancelOk,pCancelErr,pReconcileOk,pReconcileErr,pDiscardPostOk,pDiscardPostErr,pDiscardPreConfirm]);
+  assert.strictEqual(h.el('abs-status').textContent,'new-book-status','stale cancel/reconcile/discard must not overwrite status');
+  assert.strictEqual(discardPosts,2,'stale discard confirmation after a book switch must not POST');
+  assert.strictEqual(deliveryGets,0,'stale reconcile/discard must not refresh deliveries');
+  assert.strictEqual(actionErrors,0,'stale cancel/reconcile/discard rejections must not show error toasts');
+}
+
+// Verify late cancelAbsSend settling after sendAbsExport completes on the same epoch does not overwrite outcome or toast.
+{
+  const h=makeContext();
+  let resSend,resCancel,rejCancel,cancelN=0,errors=0;
+  h.ctx.showActionError=()=>{errors+=1;};
+  h.ctx.API.get=()=>new Promise(()=>{});
+  h.ctx.API.post=(url)=>{
+    if(url==='/api/abs/preview'){return Promise.resolve({preview_id:'p1',output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''});}
+    if(url==='/api/abs/send'){return new Promise(r=>{resSend=r;});}
+    if(url==='/api/abs/cancel'){cancelN+=1;return new Promise((res,rej)=>{if(cancelN===1){resCancel=res;}else{rejCancel=rej;}});}
+    throw new Error('unexpected POST '+url);
+  };
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const pSend=h.ctx.sendAbsExport();
+  const pCancelOk=h.ctx.cancelAbsSend();
+  const pCancelErr=h.ctx.cancelAbsSend();
+  resSend({status:'sent',output_bytes:100,sha256:'s'});
+  await pSend;
+  assert.match(h.el('abs-status').textContent,/Delivered/);
+  resCancel({cancelling:true});
+  rejCancel(new Error('too late'));
+  await Promise.all([pCancelOk,pCancelErr]);
+  assert.match(h.el('abs-status').textContent,/Delivered/,'late cancel resolve does not overwrite completed send status');
+  assert.strictEqual(errors,0,'late cancel reject does not toast after send completes');
+}
+
+// Verify late cancelAbsSend for an older upload settling during a newer active upload does not overwrite or toast.
+{
+  const h=makeContext();
+  let seq=0,sendSettles=[],cancelSettles=[],errors=0;
+  h.ctx.showActionError=()=>{errors+=1;};
+  h.ctx.API.get=async()=>({deliveries:[]});
+  h.ctx.API.post=(url)=>{
+    if(url==='/api/abs/preview'){seq+=1;return Promise.resolve({preview_id:'p'+seq,output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''});}
+    if(url==='/api/abs/send'){return new Promise(r=>{sendSettles.push(r);});}
+    if(url==='/api/abs/cancel'){return new Promise((res,rej)=>{cancelSettles.push({res,rej});});}
+    throw new Error('unexpected POST '+url);
+  };
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const pSend1=h.ctx.sendAbsExport();
+  const pCancel1Ok=h.ctx.cancelAbsSend();
+  const pCancel1Err=h.ctx.cancelAbsSend();
+  sendSettles[0]({status:'sent',output_bytes:100,sha256:'s'});
+  await pSend1;
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const pSend2=h.ctx.sendAbsExport();
+  const sending2Status=h.el('abs-status').textContent;
+  cancelSettles[0].res({cancelling:true});
+  cancelSettles[1].rej(new Error('stale p1 cancel failed'));
+  await Promise.all([pCancel1Ok,pCancel1Err]);
+  assert.strictEqual(h.el('abs-status').textContent,sending2Status,'stale cancel from upload 1 must not overwrite active upload 2 status');
+  assert.strictEqual(errors,0,'stale cancel error from upload 1 must not toast during active upload 2');
+  sendSettles[1]({status:'sent',output_bytes:100,sha256:'s'});
+  await pSend2;
+}
+
+// Verify cancelAbsSend still reports errors on the same epoch when send is still active or when cancelling from preview state.
+{
+  const h=makeContext();
+  const errors=[];
+  h.ctx.showActionError=(title)=>{errors.push(title);};
+  let resSend=null;
+  h.ctx.API.get=async()=>({deliveries:[]});
+  h.ctx.API.post=(url)=>{
+    if(url==='/api/abs/preview'){return Promise.resolve({preview_id:'p1',output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''});}
+    if(url==='/api/abs/send'){return new Promise(r=>{resSend=r;});}
+    if(url==='/api/abs/cancel'){return Promise.reject(new Error('cancel failed'));}
+    throw new Error('unexpected POST '+url);
+  };
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  await h.ctx.previewAbsSend();
+  await h.ctx.cancelAbsSend();
+  assert.deepStrictEqual(errors,['Could not cancel the send'],'cancel error toasts when not sending');
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const pSend=h.ctx.sendAbsExport();
+  await h.ctx.cancelAbsSend();
+  assert.strictEqual(errors.length,2,'cancel error toasts while send is still active');
+  resSend({status:'sent',output_bytes:100,sha256:'s'});
+  await pSend;
+}
+
+// Verify loadAbsDeliveries ignores response and errors when book token changes even without resetAbsPreview.
+{
+  const h=makeContext();
+  let resolveDeliveries=null,rejectDeliveries=null,errors=0;
+  h.ctx.showActionError=()=>{errors+=1;};
+  let n=0;
+  h.ctx.API.get=()=>{n+=1;return new Promise((res,rej)=>{if(n===1){resolveDeliveries=res;}else{rejectDeliveries=rej;}});};
+  const pendingOk=h.ctx.loadAbsDeliveries();
+  const pendingErr=h.ctx.loadAbsDeliveries();
+  h.ctx.chunkSnapshotBookToken='b'.repeat(64);
+  h.el('abs-status').textContent='book-b-status';
+  resolveDeliveries({deliveries:[{id:'d1',export_file:'cloned_audiobook.mp3',title:'Book A',status:'sent',output_bytes:100,sha256:'s'}]});
+  rejectDeliveries(new Error('book A error'));
+  await Promise.all([pendingOk,pendingErr]);
+  assert.strictEqual(h.el('abs-status').textContent,'book-b-status','deliveries response for previous book token ignored');
+  assert.strictEqual(h.el('abs-deliveries').children.length,0,'previous book deliveries not rendered');
+  assert.strictEqual(errors,0,'stale deliveries error for previous book token ignored');
+}
+
+// Verify previewAbsSend rejects silently when book token changes without resetAbsPreview.
+{
+  const h=makeContext();
+  let rejectPreview=null,errors=0;
+  h.ctx.showActionError=()=>{errors+=1;};
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-title').value='Book';
+  h.ctx.API.post=()=>new Promise((_,rej)=>{rejectPreview=rej;});
+  const pending=h.ctx.previewAbsSend();
+  h.ctx.chunkSnapshotBookToken='b'.repeat(64);
+  h.el('abs-status').textContent='book-b-status';
+  rejectPreview(new Error('book A preview error'));
+  await pending;
+  assert.strictEqual(h.el('abs-status').textContent,'book-b-status','stale preview rejection ignored after book change');
+  assert.strictEqual(errors,0,'stale preview rejection does not toast after book change');
+}
+
+// Verify null and non-object progress replies do not crash or render undefined bytes.
+{
+  const h=makeContext();
+  let pollFn=null;
+  let progressReply=null;
+  h.ctx.setInterval=(fn)=>{pollFn=fn;return 1;};
+  h.ctx.API.get=async()=>progressReply;
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  let resolveSend=null;
+  h.ctx.API.post=(url)=>{
+    if(url==='/api/abs/preview'){return Promise.resolve({preview_id:'p1',output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''});}
+    return new Promise(resolve=>{resolveSend=resolve;});
+  };
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const pSend=h.ctx.sendAbsExport();
+  progressReply=null;
+  await pollFn();
+  assert.strictEqual(h.el('abs-progress').textContent,'','null progress reply leaves progress blank');
+  progressReply={progress:'bad'};
+  await pollFn();
+  assert.strictEqual(h.el('abs-progress').textContent,'','primitive progress reply must not render undefined bytes');
+  progressReply={progress:[]};
+  await pollFn();
+  assert.strictEqual(h.el('abs-progress').textContent,'','array progress reply must not render undefined bytes');
+  progressReply={progress:{}};
+  await pollFn();
+  assert.strictEqual(h.el('abs-progress').textContent,'','empty progress reply must not render undefined bytes');
+  progressReply={progress:{sent:'oops',total:100}};
+  await pollFn();
+  assert.strictEqual(h.el('abs-progress').textContent,'','non-finite sent must not render NaN progress');
+  progressReply={progress:{sent:50,total:Infinity}};
+  await pollFn();
+  assert.strictEqual(h.el('abs-progress').textContent,'Uploading 50 bytes.','non-finite total falls back to bytes-only progress');
+  progressReply={progress:{sent:50,total:'100'}};
+  await pollFn();
+  assert.strictEqual(h.el('abs-progress').textContent,'Uploading 50 bytes.','non-numeric total falls back to bytes-only progress');
+  resolveSend({status:'sent',output_bytes:100,sha256:'s',export_file:'cloned_audiobook.mp3',title:'Book'});
+  await pSend;
+}
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_valid_abs_workflow_parity(self):
+        self._run(_HARNESS + r'''
+const h=makeContext();
+const base='http://abs.test:13378';
+const deliveries=[
+  {id:'d1',export_file:'cloned_audiobook.mp3',title:'Test Book',status:'sent',output_bytes:100,sha256:'sha1'},
+  {id:'d2',export_file:'audiobook.m4b',title:'Test Book',status:'unknown',verification_pending:true,
+   upload_accepted_at:10,verification_note:'Pending verification.',output_bytes:200,sha256:'sha2'},
+];
+let sendOutcome={status:'sent',output_bytes:100,sha256:'sha1',export_file:'cloned_audiobook.mp3',title:'Test Book'};
+let pollFn=null;
+let cleared=0;
+h.ctx.setInterval=(fn)=>{pollFn=fn;return 1;};
+h.ctx.clearInterval=()=>{cleared+=1;};
+h.ctx.API.get=async url=>{
+  h.calls.push(['GET',url]);
+  if(url.startsWith('/api/abs/libraries')){
+    return {base_url:base,libraries:[{id:'lib_1',name:'Main',folders:[{id:'fol_1',fullPath:'/books'}]}]};
+  }
+  if(url.startsWith('/api/abs/progress')){return {progress:{sent:25,total:100}};}
+  if(url.startsWith('/api/abs/deliveries')){return {deliveries};}
+  throw new Error('unexpected GET '+url);
+};
+h.ctx.API.post=async(url,body)=>{
+  h.calls.push(['POST',url,body]);
+  if(url==='/api/abs/config'){
+    return {base_url:base,has_key:true,key_store:'OS credential store',library_id:body.library_id,folder_id:body.folder_id};
+  }
+  if(url==='/api/abs/preview'){
+    return {preview_id:'p1',book_token:'a'.repeat(64),export_file:body.export_file,base_url:base,
+      library_id:body.library_id,folder_id:body.folder_id,title:body.title,author:body.author,series:body.series,
+      sha256:'sha1',output_bytes:100,input_revision:'r1'};
+  }
+  if(url==='/api/abs/send'){return sendOutcome;}
+  if(url==='/api/abs/cancel'){return {preview_id:body.preview_id,cancelling:true};}
+  throw new Error('unexpected POST '+url);
+};
+(async()=>{
+h.el('abs-server-url').value=base;
+h.el('abs-api-key').value='secret';
+await h.ctx.loadAbsLibraries();
+assert.strictEqual(h.el('abs-library').value,'lib_1');
+assert.strictEqual(h.el('abs-folder').value,'fol_1');
+await h.ctx.saveAbsConfig();
+assert.strictEqual(h.el('abs-api-key').value,'');
+assert.match(h.el('abs-status').textContent,/Server saved/);
+h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+h.el('abs-title').value='Test Book';
+for (const [outcome, pattern] of [
+  [{status:'sent',output_bytes:100,sha256:'sha1'}, /Delivered/],
+  [{status:'failed',output_bytes:100,sha256:'sha1'}, /Send refused before delivery/],
+  [{status:'unknown',output_bytes:100,sha256:'sha1'}, /Outcome unknown/],
+  [{status:'unknown',verification_pending:true,output_bytes:100,sha256:'sha1'}, /Upload accepted; verify delivery/],
+]) {
+  sendOutcome=outcome;
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  await h.ctx.sendAbsExport();
+  assert.match(h.el('abs-status').textContent,pattern);
+}
+await h.ctx.previewAbsSend();
+await h.ctx.cancelAbsSend();
+assert.match(h.el('abs-status').textContent,/Cancel requested/);
+await h.ctx.loadAbsDeliveries();
+assert.strictEqual(h.el('abs-deliveries').children.length,2);
+assert.match(h.el('abs-status').textContent,/2 records/);
+assert.strictEqual(cleared,4);
 console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1);});
 ''')

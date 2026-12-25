@@ -15,6 +15,7 @@ CHECKPOINT_SWAP_JOURNAL = ".checkpoint_swap.json"
 NAMING_PUBLICATION_JOURNAL = ".naming_transaction.json"
 CLI_PUBLICATION_JOURNAL = ".promotion_transaction.json"
 CHECKPOINT_GENERATION_PREFIX = ".checkpoint_generation-"
+MAX_CHECKPOINT_GENERATION_JOURNAL_BYTES = 64 * 1024
 
 
 
@@ -25,6 +26,40 @@ def get_adapter_checkpoint_generation_journal(adapter_dir):
     return adapter.parent / (CHECKPOINT_GENERATION_PREFIX + key + '.json')
 
 
+def _read_checkpoint_generation_journal_text(path, max_bytes=None):
+    if max_bytes is None:
+        max_bytes = MAX_CHECKPOINT_GENERATION_JOURNAL_BYTES
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('unsafe journal')
+    if info.st_size > max_bytes:
+        raise ValueError('journal exceeds byte limit')
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    fd = os.open(path, flags)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError('unsafe journal')
+        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            raise ValueError('journal changed during open')
+        if opened.st_size > max_bytes:
+            raise ValueError('journal exceeds byte limit')
+        chunks = []
+        total = 0
+        while True:
+            block = os.read(fd, min(8192, max_bytes + 1 - total))
+            if not block:
+                break
+            total += len(block)
+            if total > max_bytes:
+                raise ValueError('journal exceeds byte limit')
+            chunks.append(block)
+    finally:
+        os.close(fd)
+    return b"".join(chunks).decode("utf-8")
+
+
 def get_adapter_checkpoint_generation_recovery_command(models_dir, ignore_journal=None):
     """Every marker fences the family, including malformed or symlinked evidence."""
     root = Path(models_dir).resolve()
@@ -32,16 +67,15 @@ def get_adapter_checkpoint_generation_recovery_command(models_dir, ignore_journa
         if ignore_journal is not None and journal == Path(ignore_journal):
             continue
         try:
-            if journal.is_symlink():
-                raise ValueError('unsafe journal')
-            data = json.loads(journal.read_text())
+            data = json.loads(_read_checkpoint_generation_journal_text(journal))
             name = data.get('adapter') if isinstance(data, dict) else None
             if (not isinstance(name, str) or name in ('', '.', '..')
+                    or '\x00' in name
                     or Path(name).name != name or '/' in name or '\\' in name
                     or get_adapter_checkpoint_generation_journal(root / name) != journal):
                 raise ValueError('invalid adapter identity')
-        except (OSError, ValueError):
-            return 'inspect retained checkpoint generation journal ' + shlex.quote(str(journal))
+        except (OSError, ValueError, RecursionError):
+            return 'inspect retained checkpoint generation journal ' + shlex.quote(journal.name)
         # Run from the repository root, like the sibling recovery commands. Always
         # quote the folder so log redaction keeps the flag and cuts only the path.
         target = shlex.quote(str(root / name))
