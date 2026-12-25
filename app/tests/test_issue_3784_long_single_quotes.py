@@ -187,8 +187,9 @@ class LongSingleQuotesTests(Step1TestCase):
         for piece in ("‘ab ", "‘The boys’ boats\n\n", "‘" + WALK, "'tis ‘so ", "‘a “b” c\n\n", "‘a “…” b\n\n", "‘…’ ‘x ",
                       "‘heaps’ of ", "‘The boys’ boats, ‘so.’\n\n"):
             for style in ("", "''" if piece.startswith("'") else "‘’"):
-                short, long = (count_calls(lambda text=(TAG + piece * (size // len(piece)))[:size]: next(
-                    pq.iter_chunk_quote_analyses([text], style=style))) for size in (5_000, 10_000))
+                samples = [(TAG + piece * (size // len(piece)))[:size] for size in (5_000, 10_000)]
+                short, long = (count_calls(lambda text=sample, style=style: next(
+                    pq.iter_chunk_quote_analyses([text], style=style))) for sample in samples)
                 with self.subTest(piece=piece[:12], style=style):
                     self.assertLess(long, 2.6 * short)
 
