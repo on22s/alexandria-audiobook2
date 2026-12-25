@@ -233,14 +233,13 @@ def _is_non_regular_or_link(info):
     )
 
 
-def _read_bounded_json_bytes(path, *, max_bytes=None):
-    """Read one bounded regular JSON file without following symlinks or blocking on FIFOs."""
-    limit = MAX_JSON_BYTES if max_bytes is None else max_bytes
+def _open_regular_file(path, *, max_bytes=None):
+    """Open one regular file without following symlinks or blocking on FIFOs."""
     info = os.lstat(path)
     if _is_non_regular_or_link(info):
         raise ValueError("JSON file must be a regular file")
-    if info.st_size > limit:
-        raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
+    if max_bytes is not None and info.st_size > max_bytes:
+        raise ValueError(f"JSON file exceeds size limit ({max_bytes} bytes)")
     before = _json_file_version(info)
     flags = (
         os.O_RDONLY
@@ -262,33 +261,66 @@ def _read_bounded_json_bytes(path, *, max_bytes=None):
     try:
         stream = os.fdopen(descriptor, "rb")
         descriptor = None
-        with stream:
-            opened = os.fstat(stream.fileno())
-            if _is_non_regular_or_link(opened):
-                raise ValueError("JSON file must be a regular file")
-            if opened.st_size > limit:
-                raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
-            if _json_file_version(opened) != before:
-                raise ValueError("JSON file changed while opening")
-            chunks = []
-            total = 0
-            remaining = limit + 1
-            while remaining > 0:
-                chunk = stream.read(min(65536, remaining))
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > limit:
-                    raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
-                chunks.append(chunk)
-                remaining -= len(chunk)
-            after = os.fstat(stream.fileno())
-            if total != opened.st_size or _json_file_version(after) != before:
-                raise ValueError("JSON file changed while reading")
-            return b"".join(chunks)
     finally:
         if descriptor is not None:
             os.close(descriptor)
+    try:
+        opened = os.fstat(stream.fileno())
+        if _is_non_regular_or_link(opened):
+            raise ValueError("JSON file must be a regular file")
+        if max_bytes is not None and opened.st_size > max_bytes:
+            raise ValueError(f"JSON file exceeds size limit ({max_bytes} bytes)")
+        if _json_file_version(opened) != before:
+            raise ValueError("JSON file changed while opening")
+        return stream, before, opened
+    except BaseException:
+        stream.close()
+        raise
+
+
+def _read_bounded_json_bytes(path, *, max_bytes=None):
+    """Read one bounded regular JSON file without following symlinks or blocking on FIFOs."""
+    limit = MAX_JSON_BYTES if max_bytes is None else max_bytes
+    stream, before, opened = _open_regular_file(path, max_bytes=limit)
+    with stream:
+        chunks = []
+        total = 0
+        remaining = limit + 1
+        while remaining > 0:
+            chunk = stream.read(min(65536, remaining))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        after = os.fstat(stream.fileno())
+        if total != opened.st_size or _json_file_version(after) != before:
+            raise ValueError("JSON file changed while reading")
+        return b"".join(chunks)
+
+
+def _copy_regular_file(source_path, target_path, *, max_bytes=None):
+    """Copy one regular file without following symlinks or blocking on FIFOs."""
+    stream, before, opened = _open_regular_file(source_path, max_bytes=max_bytes)
+    with stream:
+        total = 0
+        with open(target_path, "wb") as output:
+            while True:
+                read_size = 65536 if max_bytes is None else min(65536, max_bytes - total + 1)
+                chunk = stream.read(read_size)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if max_bytes is not None and total > max_bytes:
+                    raise ValueError(f"JSON file exceeds size limit ({max_bytes} bytes)")
+                output.write(chunk)
+        after = os.fstat(stream.fileno())
+        if total != opened.st_size or _json_file_version(after) != before:
+            raise ValueError("JSON file changed while reading")
+    os.utime(target_path, ns=(opened.st_atime_ns, opened.st_mtime_ns))
+    os.chmod(target_path, stat.S_IMODE(opened.st_mode))
 
 
 def _read_bounded_json_text(path, *, max_bytes=None):
@@ -348,7 +380,7 @@ def _validate_gate_file_json(path):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _get_adapter_id_map_locked(*, manifest_validated=False):
+def _validate_adapter_identity_files_locked(*, manifest_validated=False):
     aliases_path = os.path.join(MODELS, ADAPTER_ID_ALIASES_FILE)
     if os.path.lexists(aliases_path):
         _load_json_file(aliases_path)
@@ -356,6 +388,10 @@ def _get_adapter_id_map_locked(*, manifest_validated=False):
         manifest_path = os.path.join(MODELS, "manifest.json")
         if os.path.lexists(manifest_path):
             _load_json_file(manifest_path)
+
+
+def _get_adapter_id_map_locked(*, manifest_validated=False):
+    _validate_adapter_identity_files_locked(manifest_validated=manifest_validated)
     try:
         return get_adapter_id_map_locked(MODELS)
     except RecursionError as exc:
@@ -367,6 +403,7 @@ def _load_manifest_entries_locked(path):
     if (not isinstance(raw_entries, list)
             or any(not isinstance(row, dict) for row in raw_entries)):
         raise ValueError("manifest must be a JSON list of objects")
+    _validate_adapter_identity_files_locked(manifest_validated=True)
     try:
         return get_resolved_adapter_manifest_rows_locked(MODELS, raw_entries)
     except RecursionError as exc:
@@ -790,8 +827,19 @@ def _apply_publication(names, stamp, operation, publish_metadata, sources=None,
                     owned = os.path.join(workspace, "source-" + name)
                     os.mkdir(owned)
                     for filename in PROMOTE_FILES:
-                        if os.path.exists(os.path.join(source, filename)):
-                            shutil.copy2(os.path.join(source, filename), os.path.join(owned, filename))
+                        source_file = os.path.join(source, filename)
+                        if os.path.lexists(source_file):
+                            max_bytes = MAX_JSON_BYTES if filename.endswith(".json") else None
+                            try:
+                                _copy_regular_file(
+                                    source_file,
+                                    os.path.join(owned, filename),
+                                    max_bytes=max_bytes,
+                                )
+                            except ValueError as error:
+                                raise AdapterValidationError(
+                                    f"Unable to stage adapter bundle: {error}"
+                                ) from error
                     identity = os.path.join(source, "identity_check")
                     if os.path.isdir(identity):
                         shutil.copytree(identity, os.path.join(owned, "identity_check"))
@@ -820,11 +868,8 @@ def _apply_publication(names, stamp, operation, publish_metadata, sources=None,
                 raise AdapterValidationError(f"Unable to stage adapter bundle: {error}") from error
             raise
         manifest = os.path.join(MODELS, "manifest.json")
-        manifest_present = os.path.exists(manifest)
-        original = b""
-        if manifest_present:
-            with open(manifest, "rb") as handle:
-                original = handle.read()
+        manifest_present = os.path.lexists(manifest)
+        original = _read_bounded_json_bytes(manifest) if manifest_present else b""
         _save_bytes(os.path.join(workspace, "manifest.before"), original)
         if operation == "promotion":
             os.makedirs(BACKUPS, exist_ok=True)
@@ -904,7 +949,7 @@ def promote(names, stamp, dry_run):
                 gate_path = get_gate_result_path(name)
                 expected_digest = _validate_gate_file_json(gate_path)
                 gate, digest = get_campaign_gate_evidence_snapshot(gate_path)
-                if expected_digest is not None and digest != expected_digest:
+                if expected_digest is None or digest != expected_digest:
                     raise ValueError("gate evidence changed during validation")
                 _ensure_json_container_depth(gate)
                 gate_records[name] = {"path": os.path.realpath(gate_path), "sha256": digest}
@@ -913,7 +958,7 @@ def promote(names, stamp, dry_run):
                     shipped_path = os.path.join(GATES, f"{UNSEEN_PREFIX}{name}__shipped.json")
                     expected_shipped_digest = _validate_gate_file_json(shipped_path)
                     shipped_gate, shipped_digest = get_campaign_gate_evidence_snapshot(shipped_path)
-                    if expected_shipped_digest is not None and shipped_digest != expected_shipped_digest:
+                    if expected_shipped_digest is None or shipped_digest != expected_shipped_digest:
                         raise ValueError("shipped gate evidence changed during validation")
                     _ensure_json_container_depth(shipped_gate)
                     shipped_gates[name] = {"path": os.path.realpath(shipped_path), "sha256": shipped_digest,

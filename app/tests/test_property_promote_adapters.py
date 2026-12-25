@@ -20,7 +20,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile
 
@@ -129,6 +129,7 @@ class PromoteAdaptersPropertyTests(unittest.TestCase):
             promote_adapters._check_json_nesting_depth(raw, max_depth=limit)
             promote_adapters._ensure_json_container_depth(value, max_depth=limit)
 
+    @example(receipt=[], meta=123)
     @given(receipt=_JSON_VALUES, meta=_JSON_VALUES)
     def test_revert_manifest_never_crashes_on_arbitrary_receipt_or_training_meta(self, receipt, meta):
         with tempfile.TemporaryDirectory() as tmp:
@@ -152,6 +153,7 @@ class PromoteAdaptersPropertyTests(unittest.TestCase):
             if "gate_ecapa" in row:
                 self.assertTrue(promote_adapters.is_finite_score(row["gate_ecapa"]))
 
+    @example(bad_meta=123)
     @given(bad_meta=_NON_DICT_JSON)
     def test_update_manifest_always_raises_value_error_on_non_dict_training_meta(self, bad_meta):
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,6 +192,32 @@ class PromoteAdaptersPropertyTests(unittest.TestCase):
             if "num_samples" in meta:
                 self.assertEqual(meta["num_samples"], updated["sample_count"])
 
+    @example(
+        fidelity={"results": [{"adapter": "voice", "ecapa": 0.4}]},
+        manifest_doc=[],
+        journal_doc={
+            "version": True,
+            "operation": "promotion",
+            "status": "committed",
+            "stamp": "stamp",
+            "workspace": ".promotion-a",
+            "names": [],
+        },
+        depth=65,
+    )
+    @example(
+        fidelity={"results": [{"adapter": "voice", "ecapa": 0.4}]},
+        manifest_doc=[],
+        journal_doc={
+            "version": 1,
+            "operation": "promotion",
+            "status": "committed",
+            "stamp": "stamp",
+            "workspace": ".promotion-a",
+            "names": [[]],
+        },
+        depth=1200,
+    )
     @given(
         fidelity=_JSON_VALUES,
         manifest_doc=_JSON_VALUES,
@@ -250,13 +278,20 @@ class PromoteAdaptersPropertyTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         promote_adapters._recover_publication_locked()
-                deep_payload = "[" * depth + "]" * depth
+                deep_nest = "[" * depth + "]" * depth
+                deep_journal = (
+                    '{"version": 1, "operation": "promotion", "status": "committed", '
+                    '"stamp": "stamp", "workspace": ".promotion-a", "backup_root": '
+                    + json.dumps(os.path.realpath(str(backups)))
+                    + ', "names": [], "deep": ' + deep_nest + "}"
+                )
                 (models / promote_adapters.CLI_PUBLICATION_JOURNAL).write_text(
-                    deep_payload, encoding="utf-8")
+                    deep_journal, encoding="utf-8")
                 with self.assertRaises(ValueError):
                     promote_adapters._recover_publication_locked()
+                deep_fidelity = '{"results": [{"adapter": "voice", "ecapa": 0.4}], "deep": ' + deep_nest + "}"
                 (gates / "library_voice_fidelity_n10.json").write_text(
-                    deep_payload, encoding="utf-8")
+                    deep_fidelity, encoding="utf-8")
                 self.assertIsNone(promote_adapters.shipped_scores())
 
 

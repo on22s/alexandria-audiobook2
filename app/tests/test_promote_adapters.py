@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import tempfile
@@ -1723,6 +1724,265 @@ class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
             promote_adapters._check_json_nesting_depth('{"a": "\\\\"' + ', "b": ' + "[" * 63 + "]" * 63 + "}")
             with self.assertRaises(ValueError):
                 promote_adapters._check_json_nesting_depth('{"a": "\\\\"' + ', "b": ' + "[" * 64 + "]" * 64 + "}")
+            with self.assertRaises(ValueError):
+                promote_adapters._check_json_nesting_depth("}" * 100 + "[" * 65 + "]" * 65)
+
+            # Verify O_BINARY flag (Windows), fstat non-regular swap, read truncation, and sibling duplicate keys.
+            seen_win_flags = []
+            def capture_win_open(path, flags, *args, **kwargs):
+                seen_win_flags.append(flags)
+                return real_os_open(path, flags & ~0x8000, *args, **kwargs)
+            with patch.object(promote_adapters.os, "O_BINARY", 0x8000, create=True), \
+                 patch.object(promote_adapters.os, "open", side_effect=capture_win_open):
+                promote_adapters._load_json_file(str(sample))
+            self.assertTrue(seen_win_flags[0] & 0x8000)
+
+            with patch.object(promote_adapters.os, "fstat", return_value=SimpleNamespace(
+                st_mode=_stat.S_IFIFO | 0o600, st_dev=st_real.st_dev, st_ino=st_real.st_ino,
+                st_size=st_real.st_size, st_mtime_ns=st_real.st_mtime_ns)):
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    promote_adapters._load_json_file(str(sample))
+
+            # fstat size > max_bytes after lstat <= max_bytes must report size limit, not open race.
+            with patch.object(promote_adapters, "MAX_JSON_BYTES", st_real.st_size), \
+                 patch.object(promote_adapters.os, "fstat", return_value=SimpleNamespace(
+                     st_mode=st_real.st_mode, st_dev=st_real.st_dev, st_ino=st_real.st_ino,
+                     st_size=st_real.st_size + 100, st_mtime_ns=st_real.st_mtime_ns)):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    promote_adapters._load_json_file(str(sample))
+
+            class _StreamOverride:
+                def __init__(self, real_stream, payload):
+                    self._real = real_stream
+                    self._payload = payload
+                    self._done = False
+                def fileno(self):
+                    return self._real.fileno()
+                def read(self, _n=-1):
+                    if self._done:
+                        return b""
+                    self._done = True
+                    return self._payload
+                def close(self):
+                    self._real.close()
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    self.close()
+            real_fdopen = os.fdopen
+            with patch.object(promote_adapters.os, "fdopen",
+                              side_effect=lambda fd, mode="rb": _StreamOverride(real_fdopen(fd, mode), b"{")):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    promote_adapters._load_json_file(str(sample))
+            with patch.object(promote_adapters, "MAX_JSON_BYTES", st_real.st_size), \
+                 patch.object(promote_adapters.os, "fdopen",
+                              side_effect=lambda fd, mode="rb": _StreamOverride(
+                                  real_fdopen(fd, mode), b" " * (st_real.st_size + 4))):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    promote_adapters._load_json_file(str(sample))
+
+            # Direct _copy_regular_file checks: size limit during streaming, read race, mtime, and mode preservation.
+            copy_dst = root / "copied_sample.json"
+            if os.name == "posix":
+                os.chmod(sample, 0o600)
+            promote_adapters._copy_regular_file(str(sample), str(copy_dst), max_bytes=st_real.st_size)
+            self.assertEqual(sample.read_bytes(), copy_dst.read_bytes())
+            self.assertEqual(os.stat(sample).st_mtime_ns, os.stat(copy_dst).st_mtime_ns)
+            self.assertEqual(_stat.S_IMODE(os.stat(sample).st_mode), _stat.S_IMODE(os.stat(copy_dst).st_mode))
+            if os.name == "posix":
+                self.assertEqual(0o600, _stat.S_IMODE(os.stat(copy_dst).st_mode))
+            with patch.object(promote_adapters.os, "fdopen",
+                              side_effect=lambda fd, mode="rb": _StreamOverride(real_fdopen(fd, mode), b"{")):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    promote_adapters._copy_regular_file(str(sample), str(copy_dst))
+            with patch.object(promote_adapters.os, "fdopen",
+                              side_effect=lambda fd, mode="rb": _StreamOverride(
+                                  real_fdopen(fd, mode), b" " * (st_real.st_size + 4))):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    promote_adapters._copy_regular_file(str(sample), str(copy_dst), max_bytes=st_real.st_size)
+
+            (gates / "regate_provenance_campaign.json").write_text(json.dumps({
+                "schema_version": 1, "campaign_id": "c", "status": "complete",
+                "members": {"voice": {"adapter": "a", "dataset": "d"}, "sibling": {"adapter": "b", "dataset": "d"}},
+            }), encoding="utf-8")
+            (gates / "gate_promote__sibling.json").write_text(
+                '{"passed": false, "passed": true}', encoding="utf-8")
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
+            self.assertIn("duplicate JSON object key", err.getvalue())
+            (gates / "gate_promote__sibling.json").unlink()
+            (gates / "regate_provenance_campaign.json").unlink()
+
+            # Finding 1: rollback with adapter_id_aliases.json rejects oversized/FIFO/symlink manifest before swap.
+            rb_root = root / "rb_guard"
+            rb_models = rb_root / "models"
+            rb_backups = rb_root / "backups"
+            (rb_models / "voice").mkdir(parents=True)
+            (rb_backups / "st" / "voice").mkdir(parents=True)
+            write_test_adapter(rb_models / "voice", value=1)
+            write_test_adapter(rb_backups / "st" / "voice", value=2)
+            (rb_models / "adapter_id_aliases.json").write_text(
+                json.dumps({"version": 1, "aliases": {}}), encoding="utf-8")
+            live_before = (rb_models / "voice" / "adapter_model.safetensors").read_bytes()
+            (rb_models / "manifest.json").write_text('[{"id": "voice"}]' + " " * 64, encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(rb_models)), \
+                 patch.object(promote_adapters, "BACKUPS", str(rb_backups)), \
+                 patch.object(promote_adapters, "MAX_JSON_BYTES", 32):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    promote_adapters.rollback("st")
+            self.assertEqual(live_before, (rb_models / "voice" / "adapter_model.safetensors").read_bytes())
+            self.assertFalse((rb_models / promote_adapters.CLI_PUBLICATION_JOURNAL).exists())
+            (rb_models / "manifest.json").unlink()
+            if hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"):
+                os.mkfifo(rb_models / "manifest.json")
+                with patch.object(promote_adapters, "MODELS", str(rb_models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(rb_backups)):
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        promote_adapters.rollback("st")
+                (rb_models / "manifest.json").unlink()
+            if hasattr(os, "symlink"):
+                outside_m = rb_root / "outside_manifest.json"
+                outside_m.write_text('[{"id": "voice"}]', encoding="utf-8")
+                for target_m in (outside_m, rb_root / "missing_manifest.json"):
+                    try:
+                        (rb_models / "manifest.json").symlink_to(target_m)
+                    except OSError:
+                        break
+                    with patch.object(promote_adapters, "MODELS", str(rb_models)), \
+                         patch.object(promote_adapters, "BACKUPS", str(rb_backups)):
+                        with self.assertRaisesRegex(ValueError, "regular file"):
+                            promote_adapters.rollback("st")
+                    self.assertTrue(os.path.islink(rb_models / "manifest.json"))
+                    (rb_models / "manifest.json").unlink()
+
+            # Finding 2: promote() rejects FIFO/symlink/broken-symlink/oversized JSON in source,
+            # while allowing non-JSON binary assets larger than MAX_JSON_BYTES.
+            pm_root = root / "pm_guard"
+            pm_models, pm_source, pm_gates, pm_backups = (
+                pm_root / n for n in ("models", "source", "gates", "backups")
+            )
+            (pm_models / "voice").mkdir(parents=True)
+            pm_source.mkdir()
+            pm_gates.mkdir()
+            write_test_adapter(pm_models / "voice", value=1)
+            write_test_adapter(pm_source, value=2)
+            (pm_models / "manifest.json").write_text(json.dumps([{"id": "voice", "gate_ecapa": 0.4}]), encoding="utf-8")
+            (pm_gates / "library_voice_fidelity_n10.json").write_text(
+                json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}), encoding="utf-8")
+            (pm_gates / "gate_promote__voice.json").write_text(
+                json.dumps({"passed": True, "median_ecapa": 0.9, "generation_failures": 0, "adapter": str(pm_source)}),
+                encoding="utf-8")
+            pm_manifest_before = (pm_models / "manifest.json").read_bytes()
+            if hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"):
+                (pm_source / "training_meta.json").unlink(missing_ok=True)
+                os.mkfifo(pm_source / "training_meta.json")
+                with patch.object(promote_adapters, "MODELS", str(pm_models)), \
+                     patch.object(promote_adapters, "GATES", str(pm_gates)), \
+                     patch.object(promote_adapters, "BACKUPS", str(pm_backups)), \
+                     patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                     patch.object(promote_adapters, "get_adapter_source", return_value=str(pm_source)), \
+                     contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(1, promote_adapters.promote(["voice"], "fifo-meta", False))
+                self.assertIn("regular file", out.getvalue())
+                self.assertEqual(pm_manifest_before, (pm_models / "manifest.json").read_bytes())
+                self.assertFalse(pm_backups.exists())
+            if hasattr(os, "symlink"):
+                outside_meta = pm_root / "outside_meta.json"
+                outside_meta.write_text('{"num_samples": 777}', encoding="utf-8")
+                for target_meta, st_name in ((outside_meta, "link-meta"), (pm_root / "missing_meta.json", "broken-meta")):
+                    (pm_source / "training_meta.json").unlink(missing_ok=True)
+                    try:
+                        (pm_source / "training_meta.json").symlink_to(target_meta)
+                    except OSError:
+                        break
+                    with patch.object(promote_adapters, "MODELS", str(pm_models)), \
+                         patch.object(promote_adapters, "GATES", str(pm_gates)), \
+                         patch.object(promote_adapters, "BACKUPS", str(pm_backups)), \
+                         patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                         patch.object(promote_adapters, "get_adapter_source", return_value=str(pm_source)), \
+                         contextlib.redirect_stdout(io.StringIO()) as out:
+                        self.assertEqual(1, promote_adapters.promote(["voice"], st_name, False))
+                    self.assertIn("regular file", out.getvalue())
+                    self.assertEqual(pm_manifest_before, (pm_models / "manifest.json").read_bytes())
+                    self.assertFalse(pm_backups.exists())
+
+            (pm_source / "training_meta.json").unlink(missing_ok=True)
+            (pm_source / "training_meta.json").write_text('{"num_samples": 5}' + " " * 1800, encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(pm_models)), \
+                 patch.object(promote_adapters, "GATES", str(pm_gates)), \
+                 patch.object(promote_adapters, "BACKUPS", str(pm_backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                 patch.object(promote_adapters, "MAX_JSON_BYTES", 1536), \
+                 patch.object(promote_adapters, "get_adapter_source", return_value=str(pm_source)), \
+                 contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(1, promote_adapters.promote(["voice"], "big-meta", False))
+            self.assertIn("exceeds size limit", out.getvalue())
+            self.assertEqual(pm_manifest_before, (pm_models / "manifest.json").read_bytes())
+            self.assertFalse(pm_backups.exists())
+
+            (pm_source / "training_meta.json").write_text('{"num_samples": 5}', encoding="utf-8")
+            (pm_source / "ref_sample.wav").write_bytes(b"RIFF" + b"\x00" * 2048)
+            with patch.object(promote_adapters, "MODELS", str(pm_models)), \
+                 patch.object(promote_adapters, "GATES", str(pm_gates)), \
+                 patch.object(promote_adapters, "BACKUPS", str(pm_backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                 patch.object(promote_adapters, "MAX_JSON_BYTES", 1536), \
+                 patch.object(promote_adapters, "get_adapter_source", return_value=str(pm_source)), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, promote_adapters.promote(["voice"], "big-wav", False))
+            self.assertEqual(2052, (pm_models / "voice" / "ref_sample.wav").stat().st_size)
+
+            # Low 5: gate appearing between _validate_gate_file_json (None) and snapshot must be refused.
+            (pm_gates / "gate_promote__voice.json").unlink()
+            passing_gate = {"passed": True, "median_ecapa": 0.95, "generation_failures": 0, "adapter": str(pm_source)}
+            with patch.object(promote_adapters, "MODELS", str(pm_models)), \
+                 patch.object(promote_adapters, "GATES", str(pm_gates)), \
+                 patch.object(promote_adapters, "BACKUPS", str(pm_backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                 patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
+                              return_value=(passing_gate, "0" * 64)), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(1, promote_adapters.promote(["voice"], "race-gate", True))
+            self.assertIn("gate evidence changed during validation", err.getvalue())
+
+            unseen_clean = pm_gates / f"{promote_adapters.UNSEEN_PREFIX}voice__clean.json"
+            unseen_clean.write_text(json.dumps(passing_gate), encoding="utf-8")
+            unseen_clean_sha = hashlib.sha256(unseen_clean.read_bytes()).hexdigest()
+            shipped_gate_obj = {"median_ecapa": 0.4, "generation_failures": 0}
+            def fake_unseen_snapshot(gate_path):
+                if gate_path.endswith("__clean.json"):
+                    return passing_gate, unseen_clean_sha
+                return shipped_gate_obj, "1" * 64
+            with patch.object(promote_adapters, "MODELS", str(pm_models)), \
+                 patch.object(promote_adapters, "GATES", str(pm_gates)), \
+                 patch.object(promote_adapters, "BACKUPS", str(pm_backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", promote_adapters.UNSEEN_PREFIX), \
+                 patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
+                              side_effect=fake_unseen_snapshot), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(1, promote_adapters.promote(["voice"], "race-shipped", True))
+            self.assertIn("shipped gate evidence changed during validation", err.getvalue())
+
+            # Finding 3: update_manifest() and revert_manifest() pre-validate adapter_id_aliases.json consistently.
+            al_models = root / "al_models"
+            al_models.mkdir()
+            (al_models / "manifest.json").write_text(
+                json.dumps([{"id": "voice", "gate_ecapa": 0.5, "retrained_at": "st"}]), encoding="utf-8")
+            for bad_aliases in (
+                '{"version": 1, "aliases": {}, "junk": ' + "[" * 1200 + "]" * 1200 + "}",
+                '{"version": 1, "aliases": {}, "extra": NaN}',
+                '{"version": 1, "version": 1, "aliases": {}}',
+            ):
+                (al_models / "adapter_id_aliases.json").write_text(bad_aliases, encoding="utf-8")
+                with patch.object(promote_adapters, "MODELS", str(al_models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)):
+                    with self.assertRaises(ValueError):
+                        promote_adapters.update_manifest({"voice": 0.8}, "s2", source_paths={})
+                    with self.assertRaises(ValueError):
+                        promote_adapters.revert_manifest({"voice"}, "st")
 
 
 if __name__ == "__main__":
