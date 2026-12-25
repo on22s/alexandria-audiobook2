@@ -428,13 +428,19 @@ class PreparerBatchRouteTests(RouteCase):
             # Exercise Windows no-O_NOFOLLOW identity checks (st_ino == 0, cross-device,
             # mixed zero/non-zero, swap-and-swap-back fstat mismatch, and non-regular after_info).
             payload = manifest.read_bytes()
-            mk_stat = lambda dev, ino, mode=stat.S_IFREG | 0o600: SimpleNamespace(
-                st_mode=mode, st_size=len(payload), st_dev=dev, st_ino=ino, st_file_attributes=0
-            )
-            saved_nofollow = getattr(preparer.os, "O_NOFOLLOW", None)
-            if saved_nofollow is not None:
-                delattr(preparer.os, "O_NOFOLLOW")
-            try:
+
+            def mk_stat(dev, ino, mode=stat.S_IFREG | 0o600):
+                return SimpleNamespace(
+                    st_mode=mode, st_size=len(payload), st_dev=dev, st_ino=ino, st_file_attributes=0
+                )
+
+            class _OsWithoutNoFollow:
+                def __getattr__(self, attr):
+                    if attr == "O_NOFOLLOW":
+                        raise AttributeError(attr)
+                    return getattr(os, attr)
+
+            with patch.object(preparer, "os", _OsWithoutNoFollow()):
                 for lseq, fstat_obj, expected in (
                     ([mk_stat(1, 42), mk_stat(1, 42)], mk_stat(1, 42), payload),
                     ([mk_stat(1, 0), mk_stat(1, 0)], mk_stat(1, 0), payload),
@@ -446,13 +452,15 @@ class PreparerBatchRouteTests(RouteCase):
                     ([mk_stat(1, 42), mk_stat(1, 42)], mk_stat(1, 99), None),
                     ([mk_stat(1, 0), mk_stat(1, 0, mode=stat.S_IFIFO | 0o600)], mk_stat(1, 0), None),
                 ):
-                    with patch.object(preparer.os, "lstat", side_effect=lseq), \
-                            patch.object(preparer.os, "fstat", return_value=fstat_obj), \
-                            patch.object(preparer.os, "open", side_effect=lambda p, _f: real_open(p, os.O_RDONLY)):
+                    with patch.object(preparer.os, "lstat", side_effect=lseq, create=True), \
+                            patch.object(preparer.os, "fstat", return_value=fstat_obj, create=True), \
+                            patch.object(
+                                preparer.os,
+                                "open",
+                                side_effect=lambda p, _f: real_open(p, os.O_RDONLY),
+                                create=True,
+                            ):
                         self.assertEqual(expected, preparer._read_regular_file_bounded(str(manifest)))
-            finally:
-                if saved_nofollow is not None:
-                    setattr(preparer.os, "O_NOFOLLOW", saved_nofollow)
 
         # FIFO manifest fails closed without blocking (real FIFO on POSIX + fstat TOCTOU mock on all platforms).
         with self.subTest(kind="manifest_fifo"):
