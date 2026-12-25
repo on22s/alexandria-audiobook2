@@ -309,6 +309,9 @@ class StartLlmModelProfileTests(unittest.TestCase):
             'WARNING:  no errors during startup',
             'Booting...',
             'Nothing to serve, done.',
+            'python -m llama_cpp.server --model=posError-7b.gguf',
+            'llama_model_loader: loaded meta data from eoserror-fix.gguf',
+            'python -m llama_cpp.server --model=my_OSError_test.gguf',
         )
         for line in non_terminal_lines:
             with self.subTest(line=line):

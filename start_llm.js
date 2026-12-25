@@ -47,7 +47,7 @@ module.exports = {
         }, {
           // Stop visibly instead of leaving the launcher waiting for a URL
           // after a Python/import/model/bind/startup failure.
-          event: "/(ModuleNotFoundError|ImportError|OSError|Address already in use|error while attempting to bind|Application startup failed|Failed to load model|Traceback \\(most recent call last\\):|Error:)/i",
+          event: "/(ModuleNotFoundError|ImportError|\\bOSError\\b|Address already in use|error while attempting to bind|Application startup failed|Failed to load model|Traceback \\(most recent call last\\):|Error:)/i",
           break: true
         }]
       },
