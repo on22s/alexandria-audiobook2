@@ -1573,6 +1573,12 @@
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_policy_is_off_by_default_versioned_and_disables_without_parsing_archive"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_same_size_rewrite_with_restored_mtime_refuses_before_archiving"
   ]
+  , "test_b1_6_properties": [
+    "tests.test_b1_6_properties.B16PropertyTests.test_property_get_played_seed_always_yields_valid_seed"
+    , "tests.test_b1_6_properties.B16PropertyTests.test_property_get_selected_speakers_new_only_survives_non_dict_card"
+    , "tests.test_b1_6_properties.B16PropertyTests.test_property_save_generated_voice_config_survives_non_dict_versions"
+    , "tests.test_b1_6_properties.B16PropertyTests.test_property_voice_seed_rule_matches_across_router_and_candidates"
+  ]
   , "test_background_speakers": [
     "tests.test_background_speakers.AbScoringTest.test_cast_alias_credits_full_name_strict_does_not"
     , "tests.test_background_speakers.AbScoringTest.test_incomplete_pass_two_is_refused"
@@ -10302,6 +10308,17 @@
     , "tests.test_generate_personas.SimilarLabelResolutionTest.test_opposite_cases_and_non_conflicting_variants_still_resolve"
     , "tests.test_generate_personas.SimilarLabelResolutionTest.test_similar_labels_with_conflicting_headwords_or_shared_stopwords_do_not_merge"
     , "tests.test_generate_personas.SimilarLabelResolutionTest.test_stopword_only_and_empty_labels_never_match_via_jaccard"
+  ]
+  , "test_generate_personas_corrupt_cards": [
+    "tests.test_generate_personas_corrupt_cards.DamagedVoiceCardNewOnlyTests.test_get_pending_state_targets_handles_damaged_version_entry"
+    , "tests.test_generate_personas_corrupt_cards.DamagedVoiceCardNewOnlyTests.test_get_selected_speakers_new_only_handles_damaged_cards_without_crashing"
+    , "tests.test_generate_personas_corrupt_cards.DamagedVoiceCardNewOnlyTests.test_main_new_only_regular_and_advanced_voice_bob_and_report_damaged_pip"
+    , "tests.test_generate_personas_corrupt_cards.DamagedVoiceCardNewOnlyTests.test_refuse_split_persona_run_does_not_swallow_damaged_card_attribute_error"
+    , "tests.test_generate_personas_corrupt_cards.DamagedVoiceCardNewOnlyTests.test_run_advanced_persona_generation_skips_and_reports_damaged_state_card"
+    , "tests.test_generate_personas_corrupt_cards.SaveGeneratedVoiceConfigCorruptVersionsTests.test_save_handles_non_dict_initial_versions_repaired_concurrently_on_disk"
+    , "tests.test_generate_personas_corrupt_cards.SaveGeneratedVoiceConfigCorruptVersionsTests.test_save_handles_non_dict_versions_when_unchanged_on_disk"
+    , "tests.test_generate_personas_corrupt_cards.SaveGeneratedVoiceConfigCorruptVersionsTests.test_save_preserves_concurrent_non_dict_versions_without_crashing"
+    , "tests.test_generate_personas_corrupt_cards.SaveGeneratedVoiceConfigCorruptVersionsTests.test_state_publisher_handles_non_dict_versions_in_base"
   ]
   , "test_generate_script_timeout": [
     "tests.test_generate_script_timeout.LlmClientTimeoutTest.test_every_caller_shares_one_definition_of_how_long_is_too_long"
@@ -28373,6 +28390,13 @@
     , "tests.test_voice_seed_repair_ui.VoiceSeedRepairTests.test_seed_transform_returns_detached_flat_and_nested_configs"
     , "tests.test_voice_seed_repair_ui.VoiceSeedRepairTests.test_stale_voice_or_book_refuses_without_backup_or_write"
     , "tests.test_voice_seed_repair_ui.VoiceSeedRepairUiTests.test_native_preview_one_click_and_changed_displayed_snapshot_refusal"
+    , "tests.test_voice_seed_repair_ui.VoiceSeedValidationAndUseNormalizationTests.test_changing_valid_int_seed_to_equal_bool_or_float_is_refused"
+    , "tests.test_voice_seed_repair_ui.VoiceSeedValidationAndUseNormalizationTests.test_get_played_seed_always_returns_valid_seed"
+    , "tests.test_voice_seed_repair_ui.VoiceSeedValidationAndUseNormalizationTests.test_is_valid_voice_seed_enforces_bool_ascii_and_lower_bound"
+    , "tests.test_voice_seed_repair_ui.VoiceSeedValidationAndUseNormalizationTests.test_use_does_not_rewrite_seedless_candidates_when_stored_seed_plays_same"
+    , "tests.test_voice_seed_repair_ui.VoiceSeedValidationAndUseNormalizationTests.test_use_normalizes_stored_non_int_seeds_and_restores_original_voice"
+    , "tests.test_voice_seed_repair_ui.VoiceSeedValidationAndUseNormalizationTests.test_use_preserves_seedless_candidate_inheritance_and_add_still_refuses_bad_seeds"
+    , "tests.test_voice_seed_repair_ui.VoiceSeedValidationAndUseNormalizationTests.test_use_seedless_candidate_repairs_broken_active_card_seed"
   ]
   , "test_voice_state_id_collisions": [
     "tests.test_voice_state_id_collisions.VoiceStateIdCollisionTests.test_long_ids_and_existing_versions_remain_distinct_after_actual_route_writes"
