@@ -14,6 +14,7 @@ complete numbered source units. Requests go through generate_script.call_llm_for
 (Rule 15: one call path - logging, budgets, attempt telemetry, transports).
 """
 import json
+import math
 import re
 from dataclasses import replace
 
@@ -112,6 +113,13 @@ def _reject_json_constant(token):
     raise ValueError(f"non-standard JSON constant: {token}")
 
 
+def _parse_finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON float: {token}")
+    return value
+
+
 def _load_unique_object(pairs):
     obj = {}
     for key, value in pairs:
@@ -160,6 +168,7 @@ def parse_compact(content, count, *, params=None):
     try:
         rows = json.loads(
             payload,
+            parse_float=_parse_finite_float,
             parse_constant=_reject_json_constant,
             object_pairs_hook=_load_unique_object,
         )

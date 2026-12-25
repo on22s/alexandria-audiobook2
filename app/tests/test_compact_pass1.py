@@ -101,6 +101,7 @@ class ParseCompactTest(unittest.TestCase):
         self.assertEqual((["SPOKEN"], []), cp.parse_compact(escaped_quote_stays_in_str, 1))
         self.assertEqual(([None], ["bad_json"]), cp.parse_compact(escaped_backslash_closes_str, 1))
         self.assertTrue(cp._exceeds_json_depth("}" * 10 + "[" * (cp._MAX_JSON_DEPTH + 1)))
+        self.assertEqual(([None], ["bad_json"]), cp.parse_compact('note "oops ' + "[" * 65 + "]" * 65, 1))
 
     def test_catches_recursion_error_from_json_loads(self):
         with patch.object(cp.json, "loads", side_effect=RecursionError("deep")):
@@ -136,9 +137,14 @@ class ParseCompactTest(unittest.TestCase):
             '[{"n": 1, "type": "SPOKEN", "score": NaN}]',
             '[{"n": 1, "type": "SPOKEN", "score": Infinity}]',
             '[{"n": 1, "type": "SPOKEN", "score": -Infinity}]',
+            '[{"n": 1e309, "type": "SPOKEN"}]',
+            '[{"n": -1e309, "type": "SPOKEN"}]',
+            '[{"n": 1, "type": "SPOKEN", "score": 1e309}]',
+            '[{"n": 1, "type": "SPOKEN", "score": -1e309}]',
         ):
             with self.subTest(payload=payload):
                 self.assertEqual(([None], ["bad_json"]), cp.parse_compact(payload, 1))
+        self.assertEqual((["SPOKEN"], []), cp.parse_compact('[{"n": 1, "type": "SPOKEN", "score": 1e308}]', 1))
 
     def test_rejects_duplicate_json_keys(self):
         for payload in (
@@ -170,7 +176,7 @@ class ParseCompactTest(unittest.TestCase):
             ([None], ["bad_label_or_n", "missing_units"]),
             cp.parse_compact('[{"n": 1, "type": "\\u017fpoken"}]', 1),
         )
-        for bad_content in (None, 123, [{"n": 1, "type": "SPOKEN"}]):
+        for bad_content in (None, 123, b'[{"n": 1, "type": "SPOKEN"}]', [{"n": 1, "type": "SPOKEN"}]):
             with self.subTest(bad_content=bad_content):
                 self.assertEqual(([None], ["no_json_array"]), cp.parse_compact(bad_content, 1))
         self.assertEqual(([None], ["bad_json"]), cp.parse_compact('[{"n": ' + "9" * 5000 + ', "type": "SPOKEN"}]', 1))
@@ -183,6 +189,8 @@ class ParseCompactTest(unittest.TestCase):
         payload = '[{"n": 1, "type": "system"}]'
         self.assertEqual(([None], ["bad_label_or_n", "missing_units"]), cp.parse_compact(payload, 1))
         self.assertEqual((["SYSTEM"], []), cp.parse_compact(payload, 1, params={"model_system": True}))
+        with self.assertRaises(ValueError):
+            cp.parse_compact("[]", 0, params={"model_system": "true"})
 
 
 class EntriesFromLabelsTest(unittest.TestCase):
