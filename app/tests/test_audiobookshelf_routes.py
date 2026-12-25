@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from export_quality import get_export_file_version
@@ -212,6 +212,316 @@ class AbsRouteTests(unittest.TestCase):
                                          'api_key': 'route-secret'})
             self.assertEqual(400, response.status_code)
             self.assertNotIn('route-secret', response.text)
+
+    def test_save_config_failure_does_not_leave_orphan_api_key(self):
+        client, patch_dir, patch_keyring = self._client()
+        with patch_dir, patch_keyring, client:
+            for field, message in (
+                ('library_id', 'Invalid library_id.'),
+                ('folder_id', 'Invalid folder_id.'),
+            ):
+                with self.subTest(field=field):
+                    with patch.object(delivery, 'save_server_config',
+                                      side_effect=delivery.DeliveryError(message, 400)):
+                        response = client.post('/api/abs/config', json={
+                            'base_url': self.base,
+                            'api_key': 'orphan-secret',
+                            'library_id': 'bad_lib',
+                            'folder_id': 'bad_fol',
+                        })
+                    self.assertEqual(400, response.status_code, response.text)
+                    self.assertIn(message, response.text)
+                    self.assertNotIn('orphan-secret', response.text)
+                    self.assertEqual({}, self.fake.store)
+                    self.assertIsNone(self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
+                    self.assertFalse(Path(self.data_dir, delivery.CONFIG_NAME).exists())
+
+    def test_save_config_failure_preserves_prior_api_key_and_server_config(self):
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        self.fake.set_password(delivery.CREDENTIAL_SERVICE, self.base, 'prior-secret')
+        config_file = Path(self.data_dir, delivery.CONFIG_NAME)
+        before_bytes = config_file.read_bytes()
+        other_base = 'http://127.0.0.1:65534'
+        client, patch_dir, patch_keyring = self._client()
+        with patch_dir, patch_keyring, client:
+            for target_base in (self.base, other_base):
+                with self.subTest(target_base=target_base):
+                    with patch.object(delivery, 'save_server_config',
+                                      side_effect=delivery.DeliveryError('Invalid library_id.', 400)):
+                        response = client.post('/api/abs/config', json={
+                            'base_url': target_base,
+                            'api_key': 'new-secret',
+                            'library_id': 'bad_lib',
+                            'folder_id': 'bad_fol',
+                        })
+                    self.assertEqual(400, response.status_code, response.text)
+                    self.assertNotIn('new-secret', response.text)
+                    self.assertNotIn('prior-secret', response.text)
+                    self.assertEqual('prior-secret',
+                                     self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
+                    self.assertIsNone(self.fake.get_password(delivery.CREDENTIAL_SERVICE, other_base))
+                    self.assertEqual(before_bytes, config_file.read_bytes())
+
+    def test_save_config_write_oserror_does_not_store_api_key(self):
+        self.fake.set_password(delivery.CREDENTIAL_SERVICE, self.base, 'prior-secret')
+        other_base = 'http://127.0.0.1:65534'
+        client = TestClient(self.app, raise_server_exceptions=False)
+        with patch.object(editor, 'DATA_DIR', self.data_dir), \
+                patch.object(delivery, '_get_keyring', return_value=self.fake), client:
+            for target_base in (self.base, other_base):
+                with self.subTest(target_base=target_base):
+                    with patch.object(delivery, 'save_server_config',
+                                      side_effect=OSError('disk full')):
+                        response = client.post('/api/abs/config', json={
+                            'base_url': target_base,
+                            'api_key': 'orphan-secret',
+                            'library_id': 'lib_2',
+                            'folder_id': 'fol_2',
+                        })
+                    self.assertEqual(500, response.status_code)
+                    self.assertEqual('prior-secret',
+                                     self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
+                    self.assertIsNone(self.fake.get_password(delivery.CREDENTIAL_SERVICE, other_base))
+
+    def test_save_config_key_failure_restores_prior_server_config(self):
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        self.fake.set_password(delivery.CREDENTIAL_SERVICE, self.base, 'prior-secret')
+        config_file = Path(self.data_dir, delivery.CONFIG_NAME)
+        before_bytes = config_file.read_bytes()
+        new_base = 'http://127.0.0.1:65534'
+
+        cases = [
+            ('insecure', InsecureKeyring(), None, 503),
+            ('unwritable', UnwritableKeyring(), None, 503),
+            ('delivery-400', self.fake, delivery.DeliveryError('Key rejected.', 400), 400),
+            ('unexpected-error', self.fake, RuntimeError('unexpected failure'), 500),
+        ]
+        for name, keyring_obj, key_error, expected_status in cases:
+            with self.subTest(case=name):
+                client = TestClient(self.app, raise_server_exceptions=False)
+                with patch.object(editor, 'DATA_DIR', self.data_dir), \
+                        patch.object(delivery, '_get_keyring', return_value=keyring_obj), client:
+                    if key_error is None:
+                        response = client.post('/api/abs/config', json={
+                            'base_url': new_base,
+                            'api_key': 'new-secret',
+                            'library_id': 'lib_2',
+                            'folder_id': 'fol_2',
+                        })
+                    else:
+                        with patch.object(delivery, 'save_api_key', side_effect=key_error):
+                            response = client.post('/api/abs/config', json={
+                                'base_url': new_base,
+                                'api_key': 'new-secret',
+                                'library_id': 'lib_2',
+                                'folder_id': 'fol_2',
+                            })
+                    self.assertEqual(expected_status, response.status_code, response.text)
+                    self.assertNotIn('new-secret', response.text)
+                    self.assertNotIn('prior-secret', response.text)
+                    self.assertNotIn('locked:', response.text)
+                self.assertEqual(before_bytes, config_file.read_bytes())
+                self.assertEqual({'base_url': self.base, 'library_id': 'lib_1', 'folder_id': 'fol_1'},
+                                 delivery.get_server_config(self.data_dir))
+                self.assertEqual('prior-secret',
+                                 self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
+                self.assertIsNone(self.fake.get_password(delivery.CREDENTIAL_SERVICE, new_base))
+                stray_temps = [p.name for p in Path(self.data_dir).iterdir()
+                               if p.name.startswith('.publication-')]
+                self.assertEqual([], stray_temps)
+
+        # An existing empty prior config file is restored as empty, not deleted.
+        config_file.write_bytes(b'')
+        client, patch_dir, _ = self._client()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base,
+                'api_key': 'new-secret',
+                'library_id': 'lib_2',
+                'folder_id': 'fol_2',
+            })
+            self.assertEqual(503, response.status_code, response.text)
+        self.assertTrue(config_file.exists())
+        self.assertEqual(b'', config_file.read_bytes())
+
+        # Rolling back a previously absent config file ignores FileNotFoundError cleanly.
+        config_file.unlink()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(delivery, 'save_server_config', return_value={'base_url': new_base}), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base,
+                'api_key': 'new-secret',
+            })
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertNotIn('Previous server settings could not be restored', response.text)
+        self.assertFalse(config_file.exists())
+
+    def test_save_config_key_failure_reports_failed_config_rollback_without_leaking(self):
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        new_base = 'http://127.0.0.1:65534'
+        import adapter_publication
+        client, patch_dir, _ = self._client()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(adapter_publication, 'save_adapter_publication_bytes',
+                             side_effect=OSError('simulated-rollback-io-detail')), \
+                self.assertLogs(editor.logger, level='WARNING') as rollback_logs, client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base,
+                'api_key': 'route-secret',
+                'library_id': 'lib_2',
+                'folder_id': 'fol_2',
+            })
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertIn('Previous server settings could not be restored', response.text)
+            self.assertNotIn('route-secret', response.text)
+            self.assertNotIn('locked:', response.text)
+            self.assertNotIn('simulated-rollback-io-detail', response.text)
+        joined_logs = '\n'.join(rollback_logs.output)
+        self.assertIn('Could not restore Audiobookshelf server config', joined_logs)
+        self.assertNotIn('route-secret', joined_logs)
+
+        # Non-DeliveryError from save_api_key still propagates even when rollback fails.
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+                patch.object(delivery, 'save_api_key', side_effect=RuntimeError('unexpected-key-crash')), \
+                patch.object(adapter_publication, 'save_adapter_publication_bytes',
+                             side_effect=OSError('simulated-rollback-io-detail')), \
+                self.assertLogs(editor.logger, level='WARNING'):
+            req = editor.AbsConfigRequest(
+                base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
+            with self.assertRaisesRegex(RuntimeError, 'unexpected-key-crash'):
+                editor._save_abs_config_sync(req)
+
+    def test_save_config_valid_variants_keep_existing_behavior(self):
+        client, patch_dir, patch_keyring = self._client()
+        with patch_dir, patch_keyring, client:
+            # Save with trailing slash and padded key: canonical URL stored in config and keyring.
+            with patch.object(delivery, 'save_api_key', wraps=delivery.save_api_key) as save_key_spy:
+                saved = client.post('/api/abs/config', json={
+                    'base_url': self.base + '/',
+                    'api_key': '  route-secret  ',
+                    'library_id': 'lib_1',
+                    'folder_id': 'fol_1',
+                })
+            save_key_spy.assert_called_once_with(self.base, '  route-secret  ')
+            self.assertEqual(200, saved.status_code, saved.text)
+            body = saved.json()
+            self.assertEqual(self.base, body['base_url'])
+            self.assertTrue(body['has_key'])
+            self.assertEqual('OS credential store', body['key_store'])
+            self.assertEqual('lib_1', body['library_id'])
+            self.assertEqual('fol_1', body['folder_id'])
+            self.assertEqual('route-secret',
+                             self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
+
+            # Updating without an api_key (None, empty, or whitespace) keeps the stored key.
+            for omitted_key in (None, '', '   '):
+                with self.subTest(omitted_key=repr(omitted_key)):
+                    updated = client.post('/api/abs/config', json={
+                        'base_url': self.base,
+                        'api_key': omitted_key,
+                        'library_id': 'lib_2',
+                        'folder_id': None,
+                    })
+                    self.assertEqual(200, updated.status_code, updated.text)
+                    ubody = updated.json()
+                    self.assertEqual(self.base, ubody['base_url'])
+                    self.assertTrue(ubody['has_key'])
+                    self.assertIsNone(ubody['key_store'])
+                    self.assertEqual('lib_2', ubody['library_id'])
+                    self.assertIsNone(ubody['folder_id'])
+                    self.assertEqual('route-secret',
+                                     self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
+
+            # Invalid URLs with a key fail with 400 and leave prior config and key intact.
+            before_bytes = Path(self.data_dir, delivery.CONFIG_NAME).read_bytes()
+            for bad_url in ('', '   ', 'http://example.com:13378'):
+                with self.subTest(bad_url=repr(bad_url)):
+                    rejected = client.post('/api/abs/config', json={
+                        'base_url': bad_url,
+                        'api_key': 'new-secret',
+                        'library_id': 'lib_3',
+                        'folder_id': 'fol_3',
+                    })
+                    self.assertEqual(400, rejected.status_code, rejected.text)
+                    self.assertNotIn('new-secret', rejected.text)
+                    self.assertEqual('route-secret',
+                                     self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
+                    self.assertEqual(before_bytes, Path(self.data_dir, delivery.CONFIG_NAME).read_bytes())
+
+        # Write-only keyring: save_api_key succeeds, read-back fails with 503 -> 200 with key_store.
+        write_only = UnreadableKeyring()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=write_only), client:
+            saved_wo = client.post('/api/abs/config', json={
+                'base_url': self.base,
+                'api_key': 'write-only-secret',
+                'library_id': 'lib_1',
+                'folder_id': 'fol_1',
+            })
+            self.assertEqual(200, saved_wo.status_code, saved_wo.text)
+            wo_body = saved_wo.json()
+            self.assertEqual('OS credential store', wo_body['key_store'])
+            self.assertIsNone(wo_body['has_key'])
+            self.assertEqual('credential-store-unavailable', wo_body['key_status'])
+            self.assertEqual('write-only-secret',
+                             write_only.store[(delivery.CREDENTIAL_SERVICE, self.base)])
+
+    def test_save_config_concurrent_failed_key_rollback_does_not_clobber_other_save(self):
+        delivery.save_server_config(self.data_dir, self.base, 'lib_0', 'fol_0')
+        in_key_save = threading.Event()
+        release_key_save = threading.Event()
+        thread_b_started = threading.Event()
+        thread_b_entered_config = threading.Event()
+        real_save_server_config = delivery.save_server_config
+        results = {}
+
+        def gated_save_server_config(data_dir, base_url, library_id=None, folder_id=None):
+            if library_id == 'lib_winner':
+                thread_b_entered_config.set()
+            return real_save_server_config(data_dir, base_url, library_id, folder_id)
+
+        def blocking_failed_save_api_key(server_url, token):
+            in_key_save.set()
+            release_key_save.wait(5)
+            raise delivery.DeliveryError('Keyring locked.', 503)
+
+        def run_a():
+            try:
+                editor._save_abs_config_sync(editor.AbsConfigRequest(
+                    base_url=self.base, api_key='bad-secret',
+                    library_id='lib_fail', folder_id='fol_fail'))
+            except HTTPException as exc:
+                results['a_status'] = exc.status_code
+
+        def run_b():
+            thread_b_started.set()
+            results['b_response'] = editor._save_abs_config_sync(editor.AbsConfigRequest(
+                base_url=self.base, api_key=None,
+                library_id='lib_winner', folder_id='fol_winner'))
+
+        with patch.object(editor, 'DATA_DIR', self.data_dir), \
+                patch.object(delivery, '_get_keyring', return_value=self.fake), \
+                patch.object(delivery, 'save_server_config', side_effect=gated_save_server_config), \
+                patch.object(delivery, 'save_api_key', side_effect=blocking_failed_save_api_key):
+            thread_a = threading.Thread(target=run_a)
+            thread_b = threading.Thread(target=run_b)
+            thread_a.start()
+            try:
+                self.assertTrue(in_key_save.wait(5), 'Thread A never reached save_api_key')
+                thread_b.start()
+                self.assertTrue(thread_b_started.wait(5), 'Thread B never started')
+                self.assertFalse(
+                    thread_b_entered_config.wait(0.15),
+                    'Concurrent save entered save_server_config before rollback finished')
+            finally:
+                release_key_save.set()
+                thread_a.join(timeout=5)
+                if thread_b.is_alive():
+                    thread_b.join(timeout=5)
+        self.assertEqual(503, results.get('a_status'))
+        self.assertEqual('lib_winner', results.get('b_response', {}).get('library_id'))
+        saved = delivery.get_server_config(self.data_dir)
+        self.assertEqual('lib_winner', saved.get('library_id'))
+        self.assertEqual('fol_winner', saved.get('folder_id'))
 
     def test_libraries_listing_uses_stored_key(self):
         client, patch_dir, patch_keyring = self._client()

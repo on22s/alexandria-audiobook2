@@ -1735,6 +1735,28 @@ def _abs_config_response(config, key_present, key_status=None):
     return response
 
 
+_abs_config_save_lock = threading.Lock()
+
+
+def _get_abs_config_bytes(config_path):
+    try:
+        with open(config_path, 'rb') as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return None
+
+
+def _restore_abs_config_bytes(config_path, previous_bytes):
+    if previous_bytes is None:
+        try:
+            os.unlink(config_path)
+        except FileNotFoundError:
+            pass
+        return
+    from adapter_publication import save_adapter_publication_bytes
+    save_adapter_publication_bytes(config_path, previous_bytes)
+
+
 @router.post('/api/abs/config')
 async def save_abs_config(request: AbsConfigRequest):
     return await asyncio.to_thread(_save_abs_config_sync, request)
@@ -1745,12 +1767,31 @@ def _save_abs_config_sync(request):
     stored = None
     if request.api_key is not None and not isinstance(request.api_key, str):
         raise HTTPException(status_code=400, detail='API key must be a string.')
+    raw_key = request.api_key if isinstance(request.api_key, str) and request.api_key.strip() else None
+    config_path = os.path.join(DATA_DIR, delivery.CONFIG_NAME)
     try:
-        raw_key = request.api_key if isinstance(request.api_key, str) else None
-        if raw_key is not None and raw_key.strip():
-            stored = delivery.save_api_key(request.base_url, raw_key)
-        config = delivery.save_server_config(DATA_DIR, request.base_url,
-                                             request.library_id, request.folder_id)
+        with _abs_config_save_lock:
+            previous_bytes = _get_abs_config_bytes(config_path) if raw_key is not None else None
+            config = delivery.save_server_config(DATA_DIR, request.base_url,
+                                                 request.library_id, request.folder_id)
+            if raw_key is not None:
+                try:
+                    stored = delivery.save_api_key(config['base_url'], raw_key)
+                except BaseException as error:
+                    try:
+                        _restore_abs_config_bytes(config_path, previous_bytes)
+                    except OSError as rollback_error:
+                        logger.warning(
+                            'Could not restore Audiobookshelf server config after key save failed: %s',
+                            get_exception_evidence(rollback_error),
+                        )
+                        if isinstance(error, delivery.DeliveryError):
+                            raise delivery.DeliveryError(
+                                f'{error} Previous server settings could not be restored; '
+                                'save the server settings again.',
+                                error.status,
+                            ) from error
+                    raise
         key_present, key_status = _read_abs_key_presence(config['base_url'])
     except delivery.DeliveryError as error:
         raise HTTPException(status_code=error.status, detail=str(error)) from error
