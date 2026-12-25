@@ -346,7 +346,9 @@ class _HttpResponse:
         self._deadline = deadline
         self._should_cancel = should_cancel
         self.status_code = raw.status
-        self.headers = dict(raw.getheaders())
+        raw_headers = list(raw.getheaders())
+        self._header_pairs = tuple(raw_headers)
+        self.headers = dict(raw_headers)
         self.url = url
 
     def iter_content(self, chunk_size):
@@ -548,6 +550,42 @@ def _transport_get(transport, url, headers, timeout, deadline, should_cancel):
     return transport.get(url, headers, timeout)
 
 
+def _get_header_values(response, name):
+    """Return all string values for HTTP header ``name`` (ASCII case-insensitive)."""
+    target = name.lower()
+    if isinstance(response, _HttpResponse):
+        return [
+            value for key, value in response._header_pairs
+            if isinstance(key, str) and key.isascii() and key.lower() == target
+            and isinstance(value, str)
+        ]
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return []
+    items = getattr(headers, "items", None)
+    if callable(items):
+        return [
+            value for key, value in items()
+            if isinstance(key, str) and key.isascii() and key.lower() == target
+            and isinstance(value, str)
+        ]
+    get = getattr(headers, "get", None)
+    if callable(get):
+        for candidate in (name, target, name.upper()):
+            value = get(candidate)
+            if isinstance(value, str):
+                return [value]
+    return []
+
+
+def _get_header(response, name):
+    """Return the first non-empty HTTP header value for ``name`` (case-insensitive)."""
+    for value in _get_header_values(response, name):
+        if value.strip():
+            return value
+    return None
+
+
 def _request(url, *, root_origin, policy, auth, transport, limit, deadline=None,
              should_cancel=None):
     """Single logical GET with manual redirects. Returns (response, final_url).
@@ -581,8 +619,7 @@ def _request(url, *, root_origin, policy, auth, transport, limit, deadline=None,
             raise OpdsError(f"request failed for {safe_url(current)}: {type(exc).__name__}") from exc
         status = getattr(response, "status_code", 0) or 0
         if status in _REDIRECT_STATUSES:
-            location = (getattr(response, "headers", {}) or {}).get("Location") or \
-                       (getattr(response, "headers", {}) or {}).get("location")
+            location = _get_header(response, "Location")
             _close_quietly(response)
             if not location:
                 raise BrokenLinkError(f"redirect without Location for {safe_url(current)}")
@@ -859,9 +896,17 @@ def capture_epub(target, staging_dir, *, root_url=None, policy=None, auth=None,
         # invalid type leaks nothing and touches no other file. If the
         # allocation itself fails the finally below still closes the
         # response and no partial file is left behind.
-        mime = ((getattr(response, "headers", {}) or {}).get("Content-Type") or EPUB_MIME).split(";")[0].strip().lower()
-        if mime not in (EPUB_MIME, "application/octet-stream", "application/zip"):
-            raise ProtectedOrUnsupportedError(f"unsupported download type: {mime}")
+        raw_content_types = [
+            value for value in _get_header_values(response, "Content-Type") if value
+        ]
+        if not raw_content_types:
+            mime = EPUB_MIME
+        else:
+            mimes = [value.split(";", 1)[0].strip().lower() for value in raw_content_types]
+            for candidate in mimes:
+                if candidate not in (EPUB_MIME, "application/octet-stream", "application/zip"):
+                    raise ProtectedOrUnsupportedError(f"unsupported download type: {candidate}")
+            mime = mimes[0]
         fd, tmp_name = tempfile.mkstemp(prefix="opds-", suffix=".epub", dir=str(staging))
         tmp_path = Path(tmp_name)
         try:

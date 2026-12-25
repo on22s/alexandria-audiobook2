@@ -49,6 +49,7 @@ the cancel handle stays keyed to the original preview id.
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import threading
 import time
@@ -83,7 +84,7 @@ _cancel_events = {}
 _active_deliveries = set()
 _upload_progress = {}
 _PROCESS_STARTED_AT = time.time()
-_recovered = False
+_recovered_dirs = set()
 
 
 class DeliveryError(ValueError):
@@ -325,6 +326,26 @@ def get_server_config(data_dir):
 
 # --- Ledger ------------------------------------------------------------------
 
+_LEDGER_TIMESTAMP_KEYS = (
+    'created_at', 'upload_accepted_at', 'reconciled_at',
+    'reconciled_verified_at', 'discarded_at',
+)
+
+
+def _is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _normalize_data_dir(data_dir):
+    """Canonical key for one data_dir so path aliases share one recovery slot."""
+    return os.path.normcase(os.path.realpath(os.fspath(data_dir)))
+
+
 def _validate_ledger_entry(entry):
     """Shape-check one entry; corrupted entries are dropped without losing
     safety-critical unknown/sent evidence that is well-formed."""
@@ -341,8 +362,17 @@ def _validate_ledger_entry(entry):
     if len(entry['library_id']) > 200 or len(entry['folder_id']) > 200:
         return None
     output_bytes = entry.get('output_bytes')
-    if not isinstance(output_bytes, int) or output_bytes < 0 or output_bytes > 2 ** 31:
+    if (isinstance(output_bytes, bool) or not isinstance(output_bytes, int)
+            or output_bytes < 0 or output_bytes > 2 ** 31):
         return None
+    for key in _LEDGER_TIMESTAMP_KEYS:
+        if key in entry and not _is_finite_number(entry[key]):
+            return None
+    if 'reconciled_bytes' in entry:
+        reconciled_bytes = entry['reconciled_bytes']
+        if (isinstance(reconciled_bytes, bool) or not isinstance(reconciled_bytes, int)
+                or reconciled_bytes < 0 or reconciled_bytes > 2 ** 31):
+            return None
     return entry
 
 
@@ -391,45 +421,53 @@ def save_ledger(data_dir, ledger):
 
 def _has_byte_proof(entry):
     """True only for a sent entry whose recorded proof matches the ledger."""
+    reconciled_bytes = entry.get('reconciled_bytes')
+    output_bytes = entry.get('output_bytes')
+    verified_at = entry.get('reconciled_verified_at')
     return bool(entry.get('reconciled_sha256') == entry.get('sha256')
-                and entry.get('reconciled_bytes') == entry.get('output_bytes')
+                and not isinstance(reconciled_bytes, bool)
+                and not isinstance(output_bytes, bool)
+                and reconciled_bytes == output_bytes
                 and entry.get('reconciled_item_id')
                 and entry.get('reconciled_file_id')
-                and entry.get('reconciled_verified_at'))
+                and _is_finite_number(verified_at)
+                and verified_at > 0)
 
 
 def demote_interrupted_deliveries(data_dir):
     """Recover interrupted sends and legacy success records without byte proof.
 
-    Runs under lock+file lock once per process (first ledger access).
-    Never demotes a live owned delivery or a byte-verified success.
+    Runs under lock+file lock once per canonical data_dir per process (first
+    ledger access). Never demotes a live owned delivery or a byte-verified
+    success.
     """
-    global _recovered
     from utils import file_lock
+    dir_key = _normalize_data_dir(data_dir)
     with _ledger_lock:
-        if _recovered:
+        if dir_key in _recovered_dirs:
             return []
-    with _ledger_lock, file_lock(_ledger_path(data_dir), timeout=30):
-        ledger = _read_ledger_raw(data_dir)
-        changed = False
-        for entry in ledger:
-            if entry.get('status') == 'sent' and not _has_byte_proof(entry):
-                entry['status'] = 'unknown'
-                entry['verification_pending'] = True
-                entry['verification_note'] = (
-                    'An earlier upload was marked sent without file-byte proof. '
-                    'Verify delivery before treating it as delivered. Resend stays blocked.')
-                changed = True
-            if (entry.get('status') == 'in_flight'
-                    and entry.get('id') not in _active_deliveries
-                    and entry.get('created_at', 0) < _PROCESS_STARTED_AT):
-                entry['status'] = 'unknown'
-                entry['error'] = 'Interrupted by restart; outcome unknown. Reconcile before retrying.'
-                changed = True
-        if changed:
-            _write_ledger(data_dir, _trim_ledger(ledger))
-        _recovered = True
-        return ledger
+        with file_lock(_ledger_path(data_dir), timeout=30):
+            ledger = _read_ledger_raw(data_dir)
+            changed = False
+            for entry in ledger:
+                if entry.get('status') == 'sent' and not _has_byte_proof(entry):
+                    entry['status'] = 'unknown'
+                    entry['verification_pending'] = True
+                    entry['verification_note'] = (
+                        'An earlier upload was marked sent without file-byte proof. '
+                        'Verify delivery before treating it as delivered. Resend stays blocked.')
+                    changed = True
+                created_at = entry.get('created_at', 0)
+                if (entry.get('status') == 'in_flight'
+                        and entry.get('id') not in _active_deliveries
+                        and (not _is_finite_number(created_at) or created_at < _PROCESS_STARTED_AT)):
+                    entry['status'] = 'unknown'
+                    entry['error'] = 'Interrupted by restart; outcome unknown. Reconcile before retrying.'
+                    changed = True
+            if changed:
+                _write_ledger(data_dir, _trim_ledger(ledger))
+            _recovered_dirs.add(dir_key)
+            return ledger
 
 
 def get_ledger(data_dir):
@@ -439,7 +477,10 @@ def get_ledger(data_dir):
     records without file-byte proof. Concurrent polling preserves live sends
     and verified deliveries.
     """
-    if not _recovered:
+    dir_key = _normalize_data_dir(data_dir)
+    with _ledger_lock:
+        recovered = dir_key in _recovered_dirs
+    if not recovered:
         demote_interrupted_deliveries(data_dir)
     return _read_ledger_raw(data_dir)
 
@@ -1146,6 +1187,7 @@ def reconcile_delivery(data_dir, delivery_id, base_url, token, *, timeout=30):
     expected_bytes = entry.get('output_bytes')
     if (not isinstance(expected_sha, str) or len(expected_sha) != 64
             or any(ch not in '0123456789abcdefABCDEF' for ch in expected_sha)
+            or isinstance(expected_bytes, bool)
             or not isinstance(expected_bytes, int) or expected_bytes <= 0
             or not entry.get('title') or not entry.get('library_id') or not entry.get('folder_id')):
         return _record_unknown(

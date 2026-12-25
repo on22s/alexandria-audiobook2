@@ -56,6 +56,21 @@
     , "tests.test_1724_voice_navigation_js.VoiceNavigationTests.test_ordinary_voices_navigation_still_autosaves_defaults"
     , "tests.test_1724_voice_navigation_js.VoiceNavigationTests.test_tab_load_rejections_visible_except_benign_supersession"
   ]
+  , "test_abs_delivery_ledger_safety": [
+    "tests.test_abs_delivery_ledger_safety.AbsLedgerValidationSafetyTests.test_demote_interrupted_deliveries_guards_unvalidated_malformed_created_at"
+    , "tests.test_abs_delivery_ledger_safety.AbsLedgerValidationSafetyTests.test_has_byte_proof_rejects_boolean_and_non_finite_fields"
+    , "tests.test_abs_delivery_ledger_safety.AbsLedgerValidationSafetyTests.test_nan_and_infinity_created_at_in_raw_json_file_are_dropped"
+    , "tests.test_abs_delivery_ledger_safety.AbsLedgerValidationSafetyTests.test_null_and_malformed_created_at_rejected_without_crashing_get_ledger"
+    , "tests.test_abs_delivery_ledger_safety.AbsLedgerValidationSafetyTests.test_reconcile_delivery_refuses_boolean_output_bytes_without_network"
+    , "tests.test_abs_delivery_ledger_safety.AbsLedgerValidationSafetyTests.test_sibling_timestamp_and_boolean_byte_invariants"
+    , "tests.test_abs_delivery_ledger_safety.AbsLedgerValidationSafetyTests.test_valid_entries_with_omitted_or_numeric_created_at_preserved"
+    , "tests.test_abs_delivery_ledger_safety.AbsPerDirRecoveryTrackingTests.test_concurrent_recovery_across_multiple_dirs_and_same_dir_is_thread_safe"
+    , "tests.test_abs_delivery_ledger_safety.AbsPerDirRecoveryTrackingTests.test_discard_on_second_dir_recovers_stale_in_flight_after_first_dir"
+    , "tests.test_abs_delivery_ledger_safety.AbsPerDirRecoveryTrackingTests.test_failed_recovery_does_not_mark_dir_as_recovered"
+    , "tests.test_abs_delivery_ledger_safety.AbsPerDirRecoveryTrackingTests.test_multiple_data_dirs_each_recover_stale_in_flight_and_legacy_sent"
+    , "tests.test_abs_delivery_ledger_safety.AbsPerDirRecoveryTrackingTests.test_path_aliases_and_symlink_share_one_canonical_recovery_slot"
+    , "tests.test_abs_delivery_ledger_safety.AbsPerDirRecoveryTrackingTests.test_relocated_symlink_target_triggers_recovery_for_new_target"
+  ]
   , "test_action_error_guidance_js": [
     "tests.test_action_error_guidance_js.ActionErrorGuidanceJsTests.test_designer_preview_failure_keeps_inputs_and_escapes_diagnostics"
     , "tests.test_action_error_guidance_js.ActionErrorGuidanceJsTests.test_export_refusal_releases_admission_without_polling_or_false_success"
@@ -1572,6 +1587,14 @@
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_original_authored_receipt_survives_repeated_edits_without_copying_payload"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_policy_is_off_by_default_versioned_and_disables_without_parsing_archive"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_same_size_rewrite_with_restored_mtime_refuses_before_archiving"
+  ]
+  , "test_b1_3_properties": [
+    "tests.test_b1_3_properties.B13PropertyTests.test_any_content_type_casing_accepts_and_normalizes_allowed_mime"
+    , "tests.test_b1_3_properties.B13PropertyTests.test_any_content_type_casing_rejects_disallowed_mime"
+    , "tests.test_b1_3_properties.B13PropertyTests.test_any_location_casing_follows_same_origin_redirect"
+    , "tests.test_b1_3_properties.B13PropertyTests.test_distinct_data_dirs_all_recover_independently"
+    , "tests.test_b1_3_properties.B13PropertyTests.test_malformed_created_at_is_rejected_and_never_crashes_get_ledger"
+    , "tests.test_b1_3_properties.B13PropertyTests.test_property_module_uses_shared_hypothesis_profile"
   ]
   , "test_background_speakers": [
     "tests.test_background_speakers.AbScoringTest.test_cast_alias_credits_full_name_strict_does_not"
@@ -3389,6 +3412,14 @@
     , "tests.test_calibre_opds.UrlPropertyTests.test_properties_use_shared_profile"
     , "tests.test_calibre_opds.UrlPropertyTests.test_property_url_helpers_never_leak_value_error_and_preserve_ipv6"
     , "tests.test_calibre_opds.UrlPropertyTests.test_property_valid_hosts_and_ports_round_trip"
+  ]
+  , "test_calibre_opds_mime_case": [
+    "tests.test_calibre_opds_mime_case.CalibreOpdsMimeCaseTests.test_allowed_mime_variants_preserve_normalized_mime_type"
+    , "tests.test_calibre_opds_mime_case.CalibreOpdsMimeCaseTests.test_lowercase_and_mixed_case_disallowed_content_type_rejected"
+    , "tests.test_calibre_opds_mime_case.CalibreOpdsMimeCaseTests.test_non_ascii_lookalike_header_key_does_not_match_ascii_name"
+    , "tests.test_calibre_opds_mime_case.CalibreOpdsMimeCaseTests.test_real_wire_lowercase_and_duplicate_content_type_rejected"
+    , "tests.test_calibre_opds_mime_case.CalibreOpdsMimeCaseTests.test_redirect_blank_location_raises_broken_link"
+    , "tests.test_calibre_opds_mime_case.CalibreOpdsMimeCaseTests.test_redirect_location_lookup_is_case_insensitive"
   ]
   , "test_calibre_routes": [
     "tests.test_calibre_routes.ConfigRouteTests.test_config_roundtrip_and_anonymous"
