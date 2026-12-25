@@ -18,7 +18,7 @@ import lora_evidence as evidence
 from routers import lora
 from tests import test_lora_candidate_promotion as promotion_fixture
 from tests import test_lora_evaluation as evaluation_fixture
-from tests.test_support import SyntheticEvaluationEngine, write_test_serving_adapter
+from tests.test_support import SyntheticEvaluationEngine, get_speechbrain_fetching_modules, write_test_serving_adapter
 
 
 class ObservedServingEvidenceTests(unittest.TestCase):
@@ -88,7 +88,7 @@ class ObservedServingEvidenceTests(unittest.TestCase):
     def run_cli(self, root, engine_type, expected_return, *, overwrite=True):
         evaluation = evaluation_fixture.evaluation
         classifier = SimpleNamespace(from_hparams=Mock(return_value=SimpleNamespace(eval=Mock())))
-        modules = {"torch": ModuleType("torch"), "speechbrain": ModuleType("speechbrain"),
+        modules = {**get_speechbrain_fetching_modules(), "torch": ModuleType("torch"), "speechbrain": ModuleType("speechbrain"),
                    "speechbrain.inference": ModuleType("speechbrain.inference"),
                    "speechbrain.inference.speaker": SimpleNamespace(EncoderClassifier=classifier)}
         argv = ["evaluate_lora.py", "--manifest", str(root / "manifest.json"),
@@ -530,7 +530,7 @@ class ObservedServingEvidenceTests(unittest.TestCase):
             speaker = ModuleType("speechbrain.inference.speaker")
             speaker.EncoderClassifier = SimpleNamespace(from_hparams=Mock(
                 return_value=SimpleNamespace(eval=Mock())))
-            modules = {"torch": ModuleType("torch"), "speechbrain": package,
+            modules = {**get_speechbrain_fetching_modules(), "torch": ModuleType("torch"), "speechbrain": package,
                        "speechbrain.inference": inference, "speechbrain.inference.speaker": speaker}
             argv = ["evaluate_lora.py", "--manifest", str(manifest), "--models-dir", str(root),
                     "--config", str(config), "--device", "cpu"]

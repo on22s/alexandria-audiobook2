@@ -12,6 +12,8 @@ def get_ecapa_encoder(cache_dir):
     """Load ECAPA or fail loudly; never substitute a different metric."""
     try:
         from speechbrain.inference.speaker import EncoderClassifier
+        from speechbrain.utils.fetching import FetchConfig
+        from model_revisions import get_model_revision
     except Exception as exc:                            # noqa: BLE001
         raise MetricUnavailable(
             "ECAPA scoring requires speechbrain; use the configured sibling "
@@ -19,7 +21,8 @@ def get_ecapa_encoder(cache_dir):
     try:
         return EncoderClassifier.from_hparams(
             source="speechbrain/spkrec-ecapa-voxceleb",
-            savedir=os.path.abspath(cache_dir))
+            savedir=os.path.abspath(cache_dir),
+            fetch_config=FetchConfig(revision=get_model_revision("speechbrain/spkrec-ecapa-voxceleb")))
     except Exception as exc:                            # noqa: BLE001
         raise MetricUnavailable(f"ECAPA model could not load: {exc}") from exc
 

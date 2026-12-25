@@ -1,6 +1,12 @@
 """Numeric admission rules shared by preparer HTTP requests and CLI arguments."""
 import math
 
+# The page (index.html, app-workbench.js) and its route (routers/preparer.py) name the same value.
+# test_preparer_min_snr_default.py fails when one of them differs.
+DEFAULT_MIN_SNR = 25
+# The command line used this value before #3965. Unfinished work that began with it goes on with it.
+OLD_DEFAULT_MIN_SNR = 15
+
 
 def validate_preparer_numeric_booleans(settings):
     for name in ('chunk_size', 'min_chunk_duration', 'min_confidence',

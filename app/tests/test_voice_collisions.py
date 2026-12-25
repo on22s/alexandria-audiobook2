@@ -826,10 +826,10 @@ class AudioStartTests(RouteCase):
             'voice: X. On the Voices tab, keep one spelling and set its "Alias of" to None. On the others, set "Alias of" '
             "to that spelling and clear their saved voice changes. Or choose the same voice for every spelling, set "
             '"Alias of" to None, and clear all their saved voice changes. Then try again.', english(VOICES_DIFFER, people="X"))
-        # A saved version can hold its own empty `alias_of`, which the renderer puts over the alias.
+        # A saved version can still hold an explicit empty-string `alias_of` that ends the alias (#3701 ignores None).
         def aged(entry, alias):
             return {**changed_at(entry, 2, "Serena"), "alias_of": alias,
-                    "versions": {"older": {**custom("Serena"), "alias_of": None}}}
+                    "versions": {"older": {**custom("Serena"), "alias_of": ""}}}
         people = {"PEPE": RYAN, "ANNA": ERIC}
         for label, voices, speakers in (
                 # Any voice for the one new spelling is enough, so it gets the short message.

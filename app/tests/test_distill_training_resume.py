@@ -15,7 +15,7 @@ except ImportError:
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from experiments.distill_train import get_resume_checkpoint
+from experiments.distill_train import get_resume_checkpoint, get_warmup_kwargs
 
 
 if TRAINING_STACK_AVAILABLE:
@@ -62,7 +62,7 @@ def _training_args(output_dir):
         gradient_accumulation_steps=1,
         learning_rate=1e-3,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.03,
+        **get_warmup_kwargs(TrainingArguments, 0.03),
         save_strategy="steps",
         save_steps=3,
         save_total_limit=2,
