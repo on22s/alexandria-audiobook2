@@ -1,4 +1,4 @@
-"""The animated pictures of static/css/pixel-art.css (#3997), checked in installed Chromium.
+"""The animated pictures of static/css/pixel-art.css (#3997, #3998, #4000), checked in installed Chromium.
 
 The rendered cases use the real index.html, Bootstrap and the page styles without scripts. Each case
 changes the page the way the app does (a Cancel button appears, a message arrives) and reads which
@@ -24,11 +24,25 @@ ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / 'app/static'
 CSS = (STATIC / 'css/pixel-art.css').read_text(encoding='utf-8')
 INDEX = (STATIC / 'index.html').read_text(encoding='utf-8')
+CORE_JS = (STATIC / 'js/app-core.js').read_text(encoding='utf-8')
 RULES = re.sub(r'/\*.*?\*/', '', CSS, flags=re.S)
-SHEET = re.compile(r'--sheet: url\("/static/(vendor/pixel-grove-0e55412/([a-z_]+)\.png)"\); --frames: (\d+);')
+SHEET = re.compile(r'--(?:scene-)?sheet: url\("/static/(vendor/pixel-grove-0e55412/([a-z_]+)\.png)"\);\s+--(?:scene-)?frames: (\d+);')
 FOLDER = STATIC / 'vendor/pixel-grove-0e55412'
-LIMIT = 150_000
-THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark']
+LIMIT = 200_000
+THEMES = ['light', 'night', 'super-night', 'leek', 'bread', 'cyberpunk', 'pc98', 'pc98-dark']
+
+# Recommended Set 1: theme -> (mascot key, mascot frames, mascot loops, mascot animation, scene key, scene frames).
+THEME_ART = {
+    'light':       ('archivist', 60, '1',      'pa-m-light',  'engawa_veranda',       48),
+    'night':       ('owl',       64, '0.9375', 'pa-m-night',  'sleeper_train_night',  48),
+    'super-night': ('astronaut', 48, '1',      'pa-m-snight', 'campfire_night_vista', 48),
+    'leek':        ('scallion',  56, '1',      'pa-m-leek',   'fjord_emerald_bay',    24),
+    'bread':       ('bread',     44, '1',      'pa-m-bread',  'rainy_cafe_window',    48),
+    'cyberpunk':   ('neonsign',  48, '1',      'pa-m-cyber',  'cyber_city_skyline',   48),
+    'pc98':        ('save',      60, '1',      'pa-m-pc98',   'train_window_coast',   48),
+    'pc98-dark':   ('terminal',  48, '1',      'pa-m-pc98d',  'datarain',             48),
+}
+SCENE_KEYS = {row[4] for row in THEME_ART.values()}
 
 SHOW = "$('{}').style.display = '';"
 SCRIPT = "$('#script-progress').hidden = false;"
@@ -58,17 +72,26 @@ CASES = [
     ('upload', 'a refusal without a colour', "$('#upload-status').textContent = 'x';", 'hidden'),
     ('upload', 'saved progress could not be checked', "$('#script-ingest-feedback').dataset.state = 'unavailable';", 'hidden'),
     ('script', 'nothing runs', '', None),
-    ('script', 'the script is made', SCRIPT + SHOW.format('#btn-cancel-script'), ('typewriter', 'infinite')),
+    ('script', 'the script is made', SCRIPT + SHOW.format('#btn-cancel-script'), ('engawa_veranda', 'infinite')),
+    ('script', 'batch script is made', SCRIPT + SHOW.format('#btn-cancel-batch-script'), ('engawa_veranda', 'infinite')),
     ('script', 'the review runs', SCRIPT + SHOW.format('#btn-cancel-review'), ('deep_thinking', 'infinite')),
     ('script', 'nicknames are searched', SCRIPT + SHOW.format('#btn-cancel-nick'), ('detective', 'infinite')),
     ('script', 'the cast list is made', SCRIPT + SHOW.format('#btn-cancel-cast-list'), ('detective', 'infinite')),
     *[('script', f'{button} shows Resume', SCRIPT + SHOW.format('#btn-cancel-review') + PAUSED.format(button), ('sleepstatus', 'infinite'))
       for button in ('#btn-pause-script', '#btn-pause-nick', '#btn-pause-review')],
+    ('script', 'script paused while cancel is visible', SCRIPT + SHOW.format('#btn-cancel-script') + PAUSED.format('#btn-pause-script'),
+     ('sleepstatus', 'infinite')),
     ('script', 'a hidden button still says Resume', SCRIPT + PAUSED.format('#btn-pause-nick')
      + "$('#btn-pause-nick').style.display = 'none';", ('typewriter', 'infinite')),
     ('script', 'an older message is red', SCRIPT + MESSAGE.format('#upload-status', 'text-danger'), ('typewriter', 'infinite')),
     ('script', 'waits for a pasted reply', SCRIPT + "$('#manual-llm-panel').hidden = false; $('#manual-llm-submit').disabled = false;",
      ('typewriter', '0')),
+    ('script', 'waits for a pasted reply while script runs', SCRIPT + SHOW.format('#btn-cancel-script')
+     + "$('#manual-llm-panel').hidden = false; $('#manual-llm-submit').disabled = false;",
+     ('typewriter', '0')),
+    ('script', 'waits for a pasted reply while review runs', SCRIPT + SHOW.format('#btn-cancel-review')
+     + "$('#manual-llm-panel').hidden = false; $('#manual-llm-submit').disabled = false;",
+     ('deep_thinking', '0')),
     ('script', 'an old draft keeps the reply panel open', SCRIPT + "$('#manual-llm-panel').hidden = false; $('#manual-llm-submit').disabled = true;",
      ('typewriter', 'infinite')),
     ('voices', 'the list has voices', "$('#voices-list').innerHTML = '<div class=\"card\">x</div>';", ('masquerade', '0')),
@@ -89,21 +112,26 @@ CASES = [
     ('casting', 'voices are shown', "$('#casting-results').innerHTML = '<div class=\"row\"><p>x</p></div>';", None),
     ('casting', 'the library could not be loaded', "$('#casting-load-status').textContent = 'x';", None),
     ('preparer', 'never started', '', None),
-    ('preparer', 'runs', PREPARER + SHOW.format('#btn-prep-cancel'), ('cuttrack', 'infinite')),
+    ('preparer', 'runs', PREPARER + SHOW.format('#btn-prep-cancel'), ('engawa_veranda', 'infinite')),
     ('preparer', 'cancelled', PREPARER + MESSAGE.format('#prep-status-msg', 'text-warning'), ('cuttrack', '0')),
     ('preparer', 'failed', PREPARER + MESSAGE.format('#prep-status-msg', 'text-danger'), 'hidden'),
     ('preparer', 'finished', PREPARER + MESSAGE.format('#prep-status-msg', 'text-success'), ('questcomplete', '3', 'pixel-art-done')),
+    ('preparer', 'finished with cancel still visible', PREPARER + SHOW.format('#btn-prep-cancel') + MESSAGE.format('#prep-status-msg', 'text-success'),
+     ('questcomplete', '3', 'pixel-art-done')),
     ('voicelab', 'nothing runs', '', None),
-    ('voicelab', 'runs', VOICELAB, ('gramophone', 'infinite')),
-    ('voicelab', 'runs, an older stage has a warning badge', VOICELAB
+    ('voicelab', 'runs without cancel button', VOICELAB, ('gramophone', 'infinite')),
+    ('voicelab', 'runs with cancel button', VOICELAB + SHOW.format('#btn-vl-cancel'), ('engawa_veranda', 'infinite')),
+    ('voicelab', 'runs, an older stage has a warning badge', VOICELAB + SHOW.format('#btn-vl-cancel')
      + "$('#vl-health-body').innerHTML = '<div><span class=\"badge bg-warning\">x</span></div><div><i class=\"fas fa-spinner\"></i>x</div>';",
-     ('gramophone', 'infinite')),
-    ('voicelab', 'paused', VOICELAB
+     ('engawa_veranda', 'infinite')),
+    ('voicelab', 'paused', VOICELAB + SHOW.format('#btn-vl-cancel')
      + "$('#vl-health-body').innerHTML = '<div><i class=\"fas fa-spinner\"></i>x <span class=\"badge bg-warning\">x</span></div>';",
+     ('sleepstatus', 'infinite')),
+    ('voicelab', 'paused via resume button', VOICELAB + SHOW.format('#btn-vl-cancel') + PAUSED.format('#btn-vl-pause'),
      ('sleepstatus', 'infinite')),
     ('training', 'nothing runs', '', None),
     ('training', 'runs', TRAINING + SHOW.format('#btn-lora-cancel') + "$('#lora-progress-bar .tp-fill').className = 'tp-fill bg-info';",
-     ('steamtrain', 'infinite')),
+     ('engawa_veranda', 'infinite')),
     ('training', 'stopped', TRAINING + "$('#lora-progress-bar .tp-fill').className = 'tp-fill bg-warning';", ('steamtrain', '0')),
     ('training', 'failed', TRAINING + "$('#lora-progress-bar .tp-fill').className = 'tp-fill bg-danger';", 'hidden'),
     ('training', 'finished', TRAINING + "$('#lora-progress-bar .tp-fill').className = 'tp-fill bg-success';",
@@ -115,7 +143,7 @@ CASES = [
     *[('dataset', f'{status} has a warning', DATASET + MESSAGE.format(status, 'alert'), 'hidden')
       for status in ('#dsb-project-load-status', '#dsb-project-list-status')],
     ('editor', 'nothing runs', '', ('microphone', '0')),
-    ('editor', 'audio is made', SHOW.format('#btn-cancel-render'), ('microphone', 'infinite')),
+    ('editor', 'audio is made', SHOW.format('#btn-cancel-render'), ('engawa_veranda', 'infinite')),
     ('editor', 'audio is made, the page was reloaded', MERGE, ('microphone', 'infinite')),
     ('editor', 'the lines could not be loaded', "$('#chunk-load-status').innerHTML = '<div class=\"alert alert-warning\">x</div>';", 'hidden'),
     ('editor', 'a line was not saved', "$('#editor-integrity-badge').className = 'badge bg-danger';", 'hidden'),
@@ -146,6 +174,17 @@ CASES = [
 CHECKS = r'''
 const cases = __CASES__, themes = __THEMES__, whole = document.body.innerHTML;
 const $ = selector => { const found = document.querySelectorAll(selector); if (found.length !== 1) { throw new Error(`${selector}: ${found.length} elements`); } return found[0]; };
+const setTheme = theme => {
+    if (theme === 'light') { document.documentElement.removeAttribute('data-theme'); }
+    else { document.documentElement.setAttribute('data-theme', theme); }
+};
+const openTab = (tabId, change = '') => {
+    document.body.innerHTML = whole;
+    const tab = $(`#${tabId}`);
+    for (const other of document.querySelectorAll('.tab-content')) { other.style.display = other === tab ? '' : 'none'; }
+    if (change) { new Function('$', change)($); }
+    return tab;
+};
 const openPage = (place, change) => {
     document.body.innerHTML = whole;
     const tab = $(`[data-pixel-art="${place}"]`).closest('.tab-content');
@@ -156,22 +195,81 @@ const openPage = (place, change) => {
 const read = slot => {
     if (!slot.getClientRects().length) { return null; }
     const strip = getComputedStyle(slot, '::before'), box = slot.getBoundingClientRect(), style = getComputedStyle(slot);
+    const parentBox = slot.parentElement.getBoundingClientRect();
     return {picture: (strip.backgroundImage.match(/([a-z_]+)\.png/) || [])[1], loops: strip.animationIterationCount, movement: strip.animationName,
-            visible: style.visibility === 'visible', width: box.width, height: box.height, strip: parseFloat(strip.height), events: style.pointerEvents,
-            cut: style.overflow, sharp: strip.imageRendering, inside: box.bottom <= slot.parentElement.getBoundingClientRect().bottom + .5};
+            duration: parseFloat(strip.animationDuration), playState: strip.animationPlayState,
+            visible: style.visibility === 'visible', width: slot.clientWidth, height: slot.clientHeight,
+            boxWidth: box.width, boxHeight: box.height, left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+            position: style.position, strip: parseFloat(strip.height), events: style.pointerEvents,
+            cut: style.overflow, sharp: strip.imageRendering,
+            inside: box.bottom <= parentBox.bottom + .5,
+            mainRight: parentBox.right, mainTop: parentBox.top, mainBottom: parentBox.bottom,
+            scrollWidth: document.documentElement.scrollWidth};
 };
+const isMoving = info => Boolean(info && info.visible && info.loops !== '0' && info.movement !== 'none');
 const boxes = root => [...root.querySelectorAll('*:not(.pixel-art)')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); });
-const result = {width: innerWidth, cases: [], themes: {}, frames: [], plain: [], form: []};
+const result = {width: innerWidth, cases: [], themes: {}, themesScene: {}, themeReset: null, mascotCases: {}, hiddenPause: null, frames: [], plain: [], form: []};
 try {
+    setTheme('light');
     for (const [place, , change] of cases) {
-        const tab = openPage(place, change), slot = $(`[data-pixel-art="${place}"]`);
-        result.cases.push({...read(slot), shown: [...document.querySelectorAll('.pixel-art')].filter(e => read(e)?.visible).length, off: read(slot) === null});
+        openPage(place, change);
+        const slot = $(`[data-pixel-art="${place}"]`);
+        const allSlots = [...document.querySelectorAll('.pixel-art')];
+        const visibleTabs = allSlots.filter(e => e.dataset.pixelArt !== 'mascot' && read(e)?.visible).length;
+        const movers = allSlots.filter(e => isMoving(read(e))).length;
+        result.cases.push({...read(slot), shown: visibleTabs, movers, off: read(slot) === null, mascot: read($('[data-pixel-art="mascot"]'))});
     }
     for (const theme of themes) {
-        openPage('editor', ''); document.documentElement.dataset.theme = theme;
-        result.themes[theme] = read($('[data-pixel-art="editor"]'));
+        openTab('setup-tab'); setTheme(theme);
+        result.themes[theme] = {
+            mascot: read($('[data-pixel-art="mascot"]')),
+            editor: (() => { openPage('editor', ''); setTheme(theme); return read($('[data-pixel-art="editor"]')); })(),
+        };
+        openPage('training', "$('#lora-progress-section').style.display = 'block'; $('#btn-lora-cancel').style.display = ''; $('#lora-progress-bar .tp-fill').className = 'tp-fill bg-info';");
+        setTheme(theme);
+        result.themesScene[theme] = {
+            scene: read($('[data-pixel-art="training"]')),
+            mascot: read($('[data-pixel-art="mascot"]')),
+            movers: [...document.querySelectorAll('.pixel-art')].filter(e => isMoving(read(e))).length,
+        };
     }
-    delete document.documentElement.dataset.theme;
+    /* Cycling from pc98-dark back to light (removing data-theme) must restore archivist and engawa_veranda. */
+    openTab('setup-tab'); setTheme('pc98-dark'); setTheme('light');
+    const resetMascot = read($('[data-pixel-art="mascot"]'));
+    openPage('training', "$('#lora-progress-section').style.display = 'block'; $('#btn-lora-cancel').style.display = '';");
+    setTheme('light');
+    result.themeReset = {mascot: resetMascot, scene: read($('[data-pixel-art="training"]'))};
+
+    /* Mascot specific interactions: Setup idle, Voices with/without drafts, Designer, Errors, Stale, Toast. */
+    openTab('setup-tab'); setTheme('light');
+    result.mascotCases.setupIdle = read($('[data-pixel-art="mascot"]'));
+    openTab('voices-tab', "$('#voices-list').innerHTML = '<div class=\"card\">x</div>';");
+    result.mascotCases.voicesNormal = read($('[data-pixel-art="mascot"]'));
+    openTab('voices-tab', "$('#voice-save-drafts').innerHTML = '<div class=\"alert\">x</div>';");
+    result.mascotCases.voicesDrafts = read($('[data-pixel-art="mascot"]'));
+    openTab('designer-tab');
+    result.mascotCases.designerIdle = read($('[data-pixel-art="mascot"]'));
+    openTab('setup-tab', "$('#setup-tab').insertAdjacentHTML('afterbegin', '<div class=\"alert alert-danger\">x</div>');");
+    result.mascotCases.setupError = read($('[data-pixel-art="mascot"]'));
+    openTab('setup-tab', "$('#stale-build-banner').style.display = 'block';");
+    result.mascotCases.staleBanner = read($('[data-pixel-art="mascot"]'));
+    openTab('setup-tab', "$('#toast-container').innerHTML = '<div class=\"toast show bg-danger\">x</div>';");
+    result.mascotCases.dangerToast = read($('[data-pixel-art="mascot"]'));
+
+    /* html.pa-hidden pauses both pixel-art and indeterminate textured progress bars. */
+    openPage('script', "$('#script-progress').hidden = false; $('#btn-cancel-script').style.display = ''; $('#script-progress-bar').classList.add('tp-indeterminate');");
+    setTheme('light');
+    const paBefore = read($('[data-pixel-art="script"]')).playState;
+    const barBefore = getComputedStyle($('#script-progress-bar'), '::before').animationPlayState;
+    document.documentElement.classList.add('pa-hidden');
+    const paPaused = read($('[data-pixel-art="script"]')).playState;
+    const barPaused = getComputedStyle($('#script-progress-bar'), '::before').animationPlayState;
+    document.documentElement.classList.remove('pa-hidden');
+    const paAfter = read($('[data-pixel-art="script"]')).playState;
+    const barAfter = getComputedStyle($('#script-progress-bar'), '::before').animationPlayState;
+    result.hiddenPause = {paBefore, paPaused, paAfter, barBefore, barPaused, barAfter};
+
+    setTheme('light');
     openPage('designer', '');
     result.form = [$('#design-status').parentElement, $('#design-description').closest('.row')].map(e => e.getBoundingClientRect().width);
     for (const [place, change] of [['home', "$('#workspace-empty').hidden = false;"], ['result', "$('#audio-player-container').style.display = 'block';"]]) {
@@ -191,12 +289,16 @@ try {
         const after = boxes(tab);
         result.plain.push([place, before.length, before.filter((box, i) => box !== after[i]).length]);
     }
+    const setupTab = openTab('setup-tab'), beforeSetup = boxes(setupTab);
+    $('[data-pixel-art="mascot"]').remove();
+    const afterSetup = boxes(setupTab);
+    result.plain.push(['mascot', beforeSetup.length, beforeSetup.filter((box, i) => box !== afterSetup[i]).length]);
 } catch (error) { result.error = String(error.stack || error); }
 parent.postMessage(result, '*');
 '''
 
 
-def render_page(reduced_motion=False, widths=(1280, 390)):
+def render_page(reduced_motion=False, widths=(1280, 1120, 1119, 390)):
     page = re.sub(r'<script\b[^>]*>.*?</script>|<link\b[^>]*>', '', INDEX, flags=re.S | re.I)
     bootstrap = (STATIC / 'vendor/bootstrap-5.3.0/bootstrap.min.css').read_text(encoding='utf-8')
     others = ''.join((STATIC / f'css/{name}.css').read_text(encoding='utf-8') for name in ('phone-layout', 'advanced-intros', 'pc98-theme'))
@@ -233,8 +335,9 @@ class RenderedPictureTests(unittest.TestCase):
         cls.still = render_page(reduced_motion=True, widths=(1280,))[1280]
 
     def test_each_state_of_the_page_has_its_picture(self):
-        self.assertEqual({1280, 390}, set(self.pages))
-        for width, page in self.pages.items():
+        self.assertEqual({1280, 1120, 1119, 390}, set(self.pages))
+        for width in (1280, 390):
+            page = self.pages[width]
             self.assertEqual(len(CASES), len(page['cases']))
             for (place, state, _, expected), got in zip(CASES, page['cases'], strict=True):
                 with self.subTest(width=width, place=place, state=state):
@@ -246,39 +349,100 @@ class RenderedPictureTests(unittest.TestCase):
                         picture, loops, movement = (*expected, 'pixel-art')[:3]
                         self.assertEqual((picture, loops, movement), (got['picture'], got['loops'], got['movement']))
 
-    def test_one_picture_at_a_time(self):
-        for page in self.pages.values():
+    def test_at_most_one_tab_picture_and_at_most_one_mover_at_a_time(self):
+        for width in (1280, 390):
+            page = self.pages[width]
             for case, got in zip(CASES, page['cases'], strict=True):
-                with self.subTest(place=case[0], state=case[1]):
+                with self.subTest(width=width, place=case[0], state=case[1]):
                     self.assertLessEqual(got['shown'], 1)
+                    self.assertLessEqual(got['movers'], 1, got)
 
-    def test_a_place_keeps_its_size_when_its_picture_changes(self):
-        for width, page in self.pages.items():
-            sizes = {}
-            for case, got in zip(CASES, page['cases'], strict=True):
-                if not got['off']:
-                    sizes.setdefault(case[0], set()).add((got['width'], got['height']))
+    def test_each_place_keeps_sharp_integer_pixel_size(self):
+        for width in (1280, 390):
+            page = self.pages[width]
+            seen_places = set()
+            for (place, state, _, expected), got in zip(CASES, page['cases'], strict=True):
+                if got['off']:
+                    continue
+                seen_places.add(place)
+                with self.subTest(width=width, place=place, state=state):
                     self.assertEqual('none', got['events'])
-            large = {'casting', 'result'} | ({'home', 'training'} if width > 390 else set())
-            self.assertEqual({place: {(128, 128) if place in large else (64, 64)} for place in sizes}, sizes)
-            self.assertEqual({case[0] for case in CASES}, set(sizes))
+                    is_scene = isinstance(expected, tuple) and expected[0] in SCENE_KEYS
+                    large_desktop = place in {'home', 'training'} or (place in {'script', 'preparer', 'voicelab'} and is_scene)
+                    want = 128 if (place in {'casting', 'result'} or (width >= 768 and large_desktop)) else 64
+                    self.assertEqual((want, want), (got['width'], got['height']))
+            self.assertEqual({case[0] for case in CASES}, seen_places)
 
-    def test_all_eight_themes_show_the_pictures(self):
-        for page in self.pages.values():
-            for theme in THEMES:
-                with self.subTest(theme=theme):
+    def test_all_eight_themes_show_their_mascot_and_long_job_scene(self):
+        for width in (1280, 390):
+            page = self.pages[width]
+            for theme, (mascot, m_frames, m_loops, m_play, scene, s_frames) in THEME_ART.items():
+                with self.subTest(width=width, theme=theme):
                     got = page['themes'][theme]
-                    self.assertEqual(('microphone', True, 64), (got['picture'], got['visible'], got['width']))
+                    ed = got['editor']
+                    self.assertEqual(('microphone', True, 64), (ed['picture'], ed['visible'], ed['width']))
+                    m = got['mascot']
+                    self.assertEqual((mascot, True, m_loops, m_play, 64, 64, 'none', 'hidden', 'pixelated'),
+                                     (m['picture'], m['visible'], m['loops'], m['movement'],
+                                      m['width'], m['height'], m['events'], m['cut'], m['sharp']))
+                    self.assertEqual(m_frames, round(m['strip'] / m['height']))
+                    self.assertAlmostEqual(m_frames / 12.0, m['duration'], places=3)
+                    self.assertLessEqual(m['duration'] * float(m['loops']), 5.0 + 1e-6)
+                    sc = page['themesScene'][theme]
+                    want_scene_size = 128 if width >= 768 else 64
+                    self.assertEqual((scene, True, 'infinite', want_scene_size, want_scene_size),
+                                     (sc['scene']['picture'], sc['scene']['visible'], sc['scene']['loops'],
+                                      sc['scene']['width'], sc['scene']['height']))
+                    self.assertEqual(s_frames, round(sc['scene']['strip'] / sc['scene']['height']))
+                    self.assertEqual('0', sc['mascot']['loops'])
+                    self.assertLessEqual(sc['movers'], 1)
+            self.assertEqual(('archivist', 'pa-m-light', True),
+                             (page['themeReset']['mascot']['picture'], page['themeReset']['mascot']['movement'],
+                              page['themeReset']['mascot']['visible']))
+            self.assertEqual(('engawa_veranda', True),
+                             (page['themeReset']['scene']['picture'], page['themeReset']['scene']['visible']))
+
+    def test_mascot_bounds_overflow_and_rules(self):
+        for width in (1280, 1120):
+            m = self.pages[width]['mascotCases']['setupIdle']
+            with self.subTest(desktop_width=width):
+                self.assertEqual('absolute', m['position'])
+                self.assertGreaterEqual(m['left'], m['mainRight'] + 7.5)
+                self.assertLessEqual(m['right'], width)
+                self.assertLessEqual(m['scrollWidth'], width)
+                self.assertAlmostEqual(m['mainTop'], m['top'], delta=1.5)
+        for width in (1119, 390):
+            m = self.pages[width]['mascotCases']['setupIdle']
+            with self.subTest(narrow_width=width):
+                self.assertEqual('static', m['position'])
+                self.assertTrue(m['inside'], m)
+                self.assertLessEqual(m['right'], width)
+                self.assertLessEqual(m['scrollWidth'], width)
+        mc = self.pages[1280]['mascotCases']
+        self.assertEqual((True, '1'), (mc['setupIdle']['visible'], mc['setupIdle']['loops']))
+        self.assertEqual((True, '0'), (mc['voicesNormal']['visible'], mc['voicesNormal']['loops']))
+        self.assertEqual((True, '1'), (mc['voicesDrafts']['visible'], mc['voicesDrafts']['loops']))
+        self.assertEqual((True, '0'), (mc['designerIdle']['visible'], mc['designerIdle']['loops']))
+        for key in ('setupError', 'staleBanner', 'dangerToast'):
+            with self.subTest(error_case=key):
+                self.assertFalse(mc[key]['visible'], mc[key])
+
+    def test_hidden_tab_class_pauses_pixel_art_and_indeterminate_bars(self):
+        hp = self.pages[1280]['hiddenPause']
+        self.assertEqual(('running', 'paused', 'running'), (hp['paBefore'], hp['paPaused'], hp['paAfter']))
+        self.assertEqual(('running', 'paused', 'running'), (hp['barBefore'], hp['barPaused'], hp['barAfter']))
 
     def test_the_strip_moves_by_whole_frames_and_starts_again(self):
-        for page in self.pages.values():
+        for width in (1280, 390):
+            page = self.pages[width]
             self.assertEqual(['home'] * 4 + ['result'] * 4, [row[0] for row in page['frames']])
             for place, count, frame, moved in page['frames']:
-                with self.subTest(place=place, frame=frame):
+                with self.subTest(width=width, place=place, frame=frame):
                     self.assertAlmostEqual(frame % count, moved, places=3)
 
     def test_a_picture_shows_one_sharp_frame_and_pushes_nothing_aside(self):
-        for width, page in self.pages.items():
+        for width in (1280, 390):
+            page = self.pages[width]
             for case, got in zip(CASES, page['cases'], strict=True):
                 if not got['off']:
                     with self.subTest(width=width, place=case[0], state=case[1]):
@@ -292,14 +456,52 @@ class RenderedPictureTests(unittest.TestCase):
             with self.subTest(place=case[0], state=case[1]):
                 self.assertEqual((moving['off'], moving.get('visible'), moving.get('picture')), (got['off'], got.get('visible'), got.get('picture')))
                 self.assertIn(got.get('movement'), (None, 'none'))
+        m_still = self.still['mascotCases']['setupIdle']
+        self.assertTrue(m_still['visible'])
+        self.assertEqual('none', m_still['movement'])
 
     def test_without_the_stylesheet_the_page_is_as_before(self):
-        for page in self.pages.values():
-            self.assertEqual({case[0] for case in CASES}, {place for place, _, _ in page['plain']})
+        for width in (1280, 390):
+            page = self.pages[width]
+            self.assertEqual({case[0] for case in CASES} | {'mascot'}, {place for place, _, _ in page['plain']})
             for place, elements, moved in page['plain']:
-                with self.subTest(place=place):
+                with self.subTest(width=width, place=place):
                     self.assertGreater(elements, 20)
                     self.assertEqual(0, moved)
+
+
+class VisibilityHookJsTests(unittest.TestCase):
+    def test_app_core_visibilitychange_toggles_pa_hidden(self):
+        start = CORE_JS.index('function syncPageHiddenAnimationClass()')
+        snippet = CORE_JS[start:]
+        script = r"""
+const assert = require('assert'), vm = require('vm');
+const classes = new Set();
+const listeners = {};
+const ctx = {
+  document: {
+    hidden: false,
+    documentElement: {
+      classList: {
+        toggle(name, force) { if (force) { classes.add(name); } else { classes.delete(name); } },
+      },
+    },
+    addEventListener(type, fn) { listeners[type] = fn; },
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(process.argv[1], ctx);
+assert.strictEqual(typeof listeners.visibilitychange, 'function');
+assert.strictEqual(classes.has('pa-hidden'), false);
+ctx.document.hidden = true;
+listeners.visibilitychange();
+assert.strictEqual(classes.has('pa-hidden'), true);
+ctx.document.hidden = false;
+listeners.visibilitychange();
+assert.strictEqual(classes.has('pa-hidden'), false);
+"""
+        proc = subprocess.run(['node', '-e', script, snippet], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, proc.returncode, proc.stderr or proc.stdout)
 
 
 class PictureFileTests(unittest.TestCase):
@@ -338,10 +540,11 @@ class PictureFileTests(unittest.TestCase):
 class SlotTests(unittest.TestCase):
     def test_slots_are_empty_decoration(self):
         slots = re.findall(r'<[^>]*pixel-art[^>]*>[^<]*<[^>]*>', INDEX.replace('/static/css/pixel-art.css', ''))
+        expected_places = {case[0] for case in CASES} | {'mascot'}
         self.assertEqual([f'<span class="pixel-art" data-pixel-art="{place}" aria-hidden="true"></span>'
                           for place in re.findall(r'data-pixel-art="(\w+)"', INDEX)], slots)
-        self.assertCountEqual({case[0] for case in CASES}, re.findall(r'data-pixel-art="(\w+)"', INDEX))
-        self.assertEqual({case[0] for case in CASES}, set(re.findall(r'\[data-pixel-art="(\w+)"\]', RULES)))
+        self.assertCountEqual(expected_places, re.findall(r'data-pixel-art="(\w+)"', INDEX))
+        self.assertEqual(expected_places, set(re.findall(r'\[data-pixel-art="(\w+)"\]', RULES)))
 
     def test_the_page_still_has_every_part_that_the_rules_look_at(self):
         for name in set(re.findall(r'#([a-z][\w-]*)', re.sub(r'\{[^}]*\}', '', RULES))):
@@ -357,7 +560,7 @@ class SlotTests(unittest.TestCase):
                        "active.paused ? ` <span class=\"badge bg-warning", "markBuild(channel, busy ? 'running' : 'stopped')", "markBuild(channel, 'done')",
                        "node.dataset.state = scriptIngestFeedback", "status.dataset.state = 'failed'", "statusEl.className = 'small text-danger'",
                        "banner.style.display = 'block'", "type === 'error' ? 'bg-danger'", "badge.className = 'badge bg-danger'",
-                       '<i class="fas fa-times text-danger me-1"></i>'):
+                       '<i class="fas fa-times text-danger me-1"></i>', "root.classList.toggle('pa-hidden', Boolean(document.hidden))"):
             with self.subTest(signal=signal):
                 self.assertIn(signal, code)
 

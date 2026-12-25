@@ -13072,3 +13072,15 @@
                 task: getTaskLabel(taskName),
             });
         }
+
+        // Pause decorative pixel-art and indeterminate bar animations while the tab is hidden (#3998, #4000).
+        function syncPageHiddenAnimationClass() {
+            const root = typeof document !== 'undefined' ? document.documentElement : null;
+            if (root && root.classList) {
+                root.classList.toggle('pa-hidden', Boolean(document.hidden));
+            }
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            syncPageHiddenAnimationClass();
+            document.addEventListener('visibilitychange', syncPageHiddenAnimationClass);
+        }
