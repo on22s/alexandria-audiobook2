@@ -75,7 +75,7 @@ _SMART_QUOTES = str.maketrans({
 # but EPUBs typically abbreviate them. Without expansion the chunk's spelled
 # form fuzzy-matches the source's abbreviation at only ~0.5, which is below
 # the 0.55 threshold the trim uses — so the trailing/leading word gets
-# dropped (e.g. chunk "MISTER SYAMA'S" vs source "Mr. Sayama's").
+# dropped (e.g. chunk "MISTER TLVAN'S" vs source "Mr. Talvan's").
 # We expand whole tokens only so we don't break unrelated words containing
 # the abbreviation as a substring (e.g. "mrsmith" stays "mrsmith"; "jr."
 # becomes "junior"). `st.` is intentionally NOT here — too many "Street"s.
@@ -122,7 +122,7 @@ def normalize(text: str) -> str:
     # nothing to align against.
     text = text.replace('&', ' and ')
     # Honorific abbreviations: Mr./Mrs./Ms./Dr./Jr./Sr. → spelled forms so
-    # the chunk's "MISTER SYAMA'S" can align with source "Mr. Sayama's".
+    # the chunk's "MISTER TLVAN'S" can align with source "Mr. Talvan's".
     text = _expand_honorifics(text)
     text = text.lower()
     text = re.sub(r"[^\w\s']", ' ', text)   # keep apostrophes for contractions
@@ -5614,9 +5614,9 @@ def _token_looks_numeric(w: str) -> bool:
 
 
 # ── 1↔N fuzzy + lookahead anchor (handles ASR-mashed compound names) ─────────
-# Pattern: chunk has a single mashup word ("Sagerasoske") that the audiobook
-# narrator collapsed from a multi-word source phrase ("the boy in the
-# high-collared uniform—Sagara Sousuke"). The 1↔1 / 1↔2 / 2↔1 alignment can't
+# Pattern: chunk has a single mashup word ("Marentolvas") that the audiobook
+# narrator collapsed from a multi-word source phrase ("the woman in the
+# long grey raincoat—Maren Tolvas"). The 1↔1 / 1↔2 / 2↔1 alignment can't
 # bridge this gap because the source has too many words for one chunk token.
 # Two fallbacks, tried in order:
 #   1. 1↔N fuzzy: concatenate N=3..5 source words and fuzzy-match against

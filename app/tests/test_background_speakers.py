@@ -175,7 +175,7 @@ class BackgroundSpeakingArmGateTest(unittest.TestCase):
     synthetic admitting gate: control rejects GHOST, the arm admits it.
     """
 
-    SOURCE = "Roxy smiled at Rudi. Rudi laughed. Roxy spoke. " * 40
+    SOURCE = "Vela smiled at Zavi. Zavi laughed. Vela spoke. " * 40
 
     def setUp(self):
         self._verdicts = (pass_quality.get_name_attestation_verdict,

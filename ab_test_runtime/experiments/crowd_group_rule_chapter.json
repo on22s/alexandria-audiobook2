@@ -7,9 +7,9 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
@@ -26,9 +26,9 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
@@ -45,9 +45,9 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
@@ -64,9 +64,9 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
@@ -83,9 +83,9 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
@@ -93,7 +93,7 @@
           "correct": 4,
           "answers": {
             "UNKNOWN": 3,
-            "THE STUDENTS": 4
+            "G01": 4
           }
         }
       },
@@ -103,16 +103,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -122,9 +122,9 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
@@ -141,16 +141,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -160,16 +160,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -179,16 +179,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       }
@@ -200,16 +200,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -219,16 +219,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -238,16 +238,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -257,16 +257,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -276,16 +276,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -295,16 +295,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -314,16 +314,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -333,16 +333,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -352,16 +352,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       },
@@ -371,16 +371,16 @@
           "n": 10,
           "correct": 10,
           "answers": {
-            "PROFESSOR FERNANDO": 7,
-            "TRISTAN HUMPHREY": 2,
-            "ISAAC": 1
+            "S01": 7,
+            "S02": 2,
+            "S03": 1
           }
         },
         "crowd": {
           "n": 7,
           "correct": 7,
           "answers": {
-            "THE STUDENTS": 7
+            "G01": 7
           }
         }
       }

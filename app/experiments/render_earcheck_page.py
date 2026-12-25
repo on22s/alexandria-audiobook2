@@ -8,8 +8,13 @@ a machine spelling one. Showing anything else would bias that.
 import argparse
 import json
 import os
+import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, require_private_json,
+)
 RUNTIME = os.path.join(REPO, "ab_test_runtime")
 
 PAGE = """<title>Separator Ear Check</title>
@@ -269,15 +274,19 @@ def main():
         RUNTIME, "experiments", "earcheck_separator_package.json"))
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
+    ensure_private_output_path(args.out)
 
-    with open(args.package, encoding="utf-8") as handle:
-        package = json.load(handle)
+    package = require_private_json(
+        args.package, require_list_key="terms",
+        label="separator earcheck package",
+    )
     payload = {"seed": package["seed"],
                "terms": [{"term": t["term"], "takes": t["takes"]}
                          for t in package["terms"]]}
     # </script> inside JSON would close the block early; nothing else needs
     # escaping because json.dumps already escapes quotes and backslashes.
     blob = json.dumps(payload).replace("</", "<\\/")
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         handle.write(PAGE.replace("__PACKAGE__", blob))
     print("wrote %s (%.1f MB)" % (args.out, os.path.getsize(args.out) / 1048576))

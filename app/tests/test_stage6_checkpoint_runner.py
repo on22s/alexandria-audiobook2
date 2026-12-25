@@ -56,7 +56,7 @@ class Stage6ShapeTests(unittest.TestCase):
             casting = document("casting_ab_audio.py", {
                 "script": rel(runner.CHUNKS), "voice_config": rel(runner.VOICE_CONFIG),
                 "config": rel(runner.CONFIG), "casting": rel(runner.SCENE),
-                "characters": ["FELT", "REINHARD"], "size": 14,
+                "characters": list(runner.CASTING_CHARACTERS), "size": 14,
                 "out_dir": rel(runner.CASTING_DIR), "seed": 1234},
                 (runner.CHUNKS, runner.VOICE_CONFIG, runner.CONFIG, runner.SCENE, runner.ALIASES, runner.LORA_MANIFEST),
                 published=True, lines=14, arms={name: {"lines": list(range(14)), "path": audio} for name in ("current", "scene_aware")})

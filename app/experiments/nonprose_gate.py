@@ -37,6 +37,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 APP = os.path.join(REPO, "app")
 sys.path.insert(0, APP)
 
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path,
+)
 from experiments.prose_vs_nonprose import nonprose_score, is_machine_output
 
 
@@ -52,9 +55,10 @@ def main():
                     help="survey every saved book instead of the live one")
     ap.add_argument("--thresholds", nargs="+", type=float,
                     default=[0.35, 0.45, 0.55])
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "nonprose_gate.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/nonprose_gate.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     books = {}
     if args.library:
@@ -116,12 +120,14 @@ def main():
     if len(sample) > 14:
         print(f"    ... and {len(sample) - 14} more")
 
-    json.dump({"thresholds": results,
-               "sampled_flags": [t for _, t in sample[:60]],
-               "caveat": "coverage, not accuracy - there is no hand-labelled "
-                         "non-prose set, so the flags are for reading rather "
-                         "than scoring"},
-              open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"thresholds": results,
+                   "sampled_flags": [t for _, t in sample[:60]],
+                   "caveat": "coverage, not accuracy - there is no hand-labelled "
+                             "non-prose set, so the flags are for reading rather "
+                             "than scoring"},
+                  handle, indent=1)
     print("\nwrote", args.out)
 
 

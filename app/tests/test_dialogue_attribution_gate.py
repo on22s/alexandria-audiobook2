@@ -72,7 +72,7 @@ class GateTest(unittest.TestCase):
         """The gate and the classifier must agree about what counts as speech,
         or a book passes the gate and is then scored by the other rule."""
         entries = [{"text": "no quotes here at all", "spoken": True,
-                    "speaker": "RUDI"},
+                    "speaker": "ZAVI"},
                    {"text": '"quoted but narration"', "spoken": False,
                     "speaker": "NARRATOR"}]
         got = self.m.classify(entries)

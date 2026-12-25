@@ -32,15 +32,15 @@ class GoldSetTest(unittest.TestCase):
 class ScoringTest(unittest.TestCase):
 
     GOLD = {"entries": [
-        {"id": "a", "entry_index": 0, "line": "Are you okay, Rudi?",
-         "expected_speaker": "SYLPHY"},
-        {"id": "b", "entry_index": 1, "line": "Sorry.",
-         "expected_speaker": "RUDI"},
+        {"id": "a", "entry_index": 0, "line": "Is the rail loose, Zavi?",
+         "expected_speaker": "MELVY"},
+        {"id": "b", "entry_index": 1, "line": "It seems firm.",
+         "expected_speaker": "ZAVI"},
     ]}
 
     def test_correct_and_incorrect_are_counted(self):
-        named = [{"speaker": "SYLPHY", "text": "Are you okay, Rudi?"},
-                 {"speaker": "ROXY", "text": "Sorry."}]
+        named = [{"speaker": "MELVY", "text": "Is the rail loose, Zavi?"},
+                 {"speaker": "VELA", "text": "It seems firm."}]
         stats = summarize(score_run(named, self.GOLD))
         self.assertEqual(stats["aligned"], 2)
         self.assertEqual(stats["correct"], 1)
@@ -48,8 +48,8 @@ class ScoringTest(unittest.TestCase):
 
     def test_misaligned_run_is_reported_not_scored_wrong(self):
         # A run that segmented differently must not look like a wrong answer.
-        named = [{"speaker": "SYLPHY", "text": "Something else entirely"},
-                 {"speaker": "RUDI", "text": "Sorry."}]
+        named = [{"speaker": "MELVY", "text": "Something else entirely"},
+                 {"speaker": "ZAVI", "text": "It seems firm."}]
         stats = summarize(score_run(named, self.GOLD))
         self.assertEqual(stats["aligned"], 1)
         self.assertEqual(stats["correct"], 1)
@@ -60,26 +60,26 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(stats["accuracy"], 0.0)
 
     def test_confusion_is_recorded(self):
-        named = [{"speaker": "ROXY", "text": "Are you okay, Rudi?"},
-                 {"speaker": "ROXY", "text": "Sorry."}]
+        named = [{"speaker": "VELA", "text": "Is the rail loose, Zavi?"},
+                 {"speaker": "VELA", "text": "It seems firm."}]
         stats = summarize(score_run(named, self.GOLD))
-        self.assertEqual(stats["confusion"][("SYLPHY", "ROXY")], 1)
-        self.assertEqual(stats["missed"]["RUDI"], 1)
+        self.assertEqual(stats["confusion"][("MELVY", "VELA")], 1)
+        self.assertEqual(stats["missed"]["ZAVI"], 1)
 
     def test_case_and_whitespace_do_not_matter(self):
-        named = [{"speaker": " sylphy ", "text": "Are you okay, Rudi?"},
-                 {"speaker": "RUDI", "text": "Sorry."}]
+        named = [{"speaker": " melvy ", "text": "Is the rail loose, Zavi?"},
+                 {"speaker": "ZAVI", "text": "It seems firm."}]
         stats = summarize(score_run(named, self.GOLD))
         self.assertEqual(stats["correct"], 2)
 
     def test_empty_speaker_is_wrong_not_correct(self):
-        named = [{"speaker": "", "text": "Are you okay, Rudi?"},
-                 {"speaker": None, "text": "Sorry."}]
+        named = [{"speaker": "", "text": "Is the rail loose, Zavi?"},
+                 {"speaker": None, "text": "It seems firm."}]
         stats = summarize(score_run(named, self.GOLD))
         self.assertEqual(stats["correct"], 0)
 
     def test_normalize(self):
-        self.assertEqual(normalize_speaker("  roxy  "), "ROXY")
+        self.assertEqual(normalize_speaker("  vela  "), "VELA")
         self.assertEqual(normalize_speaker(None), "")
 
 
@@ -88,9 +88,9 @@ class ScoringTest(unittest.TestCase):
 class MalformedGoldRowTests(unittest.TestCase):
     """A bad gold row must stop the scorer, not bend the accuracy number."""
 
-    NAMED = [{"speaker": "ROXY", "text": "A line."}]
+    NAMED = [{"speaker": "VELA", "text": "A line."}]
     VALID = {"id": "x", "entry_index": 0, "line": "A line.",
-             "expected_speaker": "ROXY"}
+             "expected_speaker": "VELA"}
 
     def score(self, item):
         return score_run(self.NAMED, {"entries": [item]})
