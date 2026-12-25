@@ -454,6 +454,8 @@ class JsEscapeUnitTests(unittest.TestCase):
 
         with self.assertRaisesRegex(EXTRACT.HarvestError, r"multi\.js:3: invalid unicode escape"):
             EXTRACT._read_argument("'a\\\rb\\\r\\u12'", 0, source="multi.js")
+        with self.assertRaisesRegex(EXTRACT.HarvestError, r"multi\.js:3: invalid unicode escape"):
+            EXTRACT._read_argument("'a\\\r\nb\\\r\n\\u12'", 0, source="multi.js")
         reader = EXTRACT.JsObjectReader("{\n  key: 'a\\\nb\\\n\\u12'\n}", 0)
         with self.assertRaisesRegex(EXTRACT.HarvestError, r"app-help\.js:4: invalid unicode escape"):
             reader.read_object()
