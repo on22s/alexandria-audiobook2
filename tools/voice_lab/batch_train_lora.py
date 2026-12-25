@@ -23,6 +23,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -132,7 +133,7 @@ def is_completed_adapter(path: str) -> bool:
     try:
         validate_adapter_artifacts(path, require_training_meta=True)
         return True
-    except AdapterValidationError:
+    except (AdapterValidationError, RecursionError):
         return False
 
 
@@ -220,6 +221,84 @@ def print_unused_choice(zip_path: str, trained: DatasetLanguageResolution, args)
               f"Delete it first to train it as {wanted.training_language}.", flush=True)
 
 
+def _apply_nested_dataset_flattening(staging: str, parent: str) -> None:
+    """Flatten a sole top-level dataset directory without overwriting or colliding."""
+    if os.path.lexists(os.path.join(staging, "metadata.jsonl")):
+        return
+    top_entries = os.listdir(staging)
+    significant = [
+        entry for entry in top_entries
+        if not (
+            (entry == "__MACOSX"
+             and not is_link_or_junction(os.path.join(staging, entry))
+             and os.path.isdir(os.path.join(staging, entry)))
+            or (entry == ".DS_Store"
+                and not is_link_or_junction(os.path.join(staging, entry))
+                and os.path.isfile(os.path.join(staging, entry)))
+        )
+    ]
+    nested_dirs = [
+        entry for entry in significant
+        if os.path.isdir(os.path.join(staging, entry))
+        and os.path.lexists(os.path.join(staging, entry, "metadata.jsonl"))
+    ]
+    if not nested_dirs:
+        return
+    if any(is_link_or_junction(os.path.join(staging, entry)) for entry in nested_dirs):
+        raise ValueError("Nested dataset directory must not be a symlink or junction")
+    if len(significant) > 1:
+        if all(entry in ("train", "val") for entry in nested_dirs):
+            return
+        for entry in nested_dirs:
+            if entry in ("train", "val"):
+                continue
+            nested = os.path.join(staging, entry)
+            other_entries = {name.casefold() for name in top_entries if name != entry}
+            conflicts = sorted(item for item in os.listdir(nested) if item.casefold() in other_entries)
+            if conflicts:
+                raise ValueError(
+                    "Nested dataset conflicts with root archive entries: " + ", ".join(conflicts)
+                )
+        raise ValueError("Nested dataset directory must be the sole top-level archive entry")
+    wrapper = nested_dirs[0]
+    nested = os.path.join(staging, wrapper)
+    nested_meta = os.path.join(nested, "metadata.jsonl")
+    if is_link_or_junction(nested_meta) or not os.path.isfile(nested_meta):
+        raise ValueError("Nested dataset metadata must be a regular file")
+    items = os.listdir(nested)
+    nested_store = os.path.join(nested, ".DS_Store")
+    replace_root_ds_store = (
+        ".DS_Store" in top_entries
+        and not is_link_or_junction(nested_store)
+        and os.path.isfile(nested_store)
+    )
+    other_entries = {
+        name.casefold()
+        for name in top_entries
+        if name != wrapper and not (replace_root_ds_store and name == ".DS_Store")
+    }
+    conflicts = sorted(item for item in items if item.casefold() in other_entries)
+    if conflicts:
+        raise ValueError(
+            "Nested dataset conflicts with root archive entries: " + ", ".join(conflicts)
+        )
+    if replace_root_ds_store:
+        # Finder writes this file in every folder it opened; the wrapper's copy replaces the root one.
+        os.unlink(os.path.join(staging, ".DS_Store"))
+    moved_wrapper = tempfile.mkdtemp(prefix=".batch-dataset-flatten-", dir=parent)
+    os.rmdir(moved_wrapper)
+    try:
+        os.replace(nested, moved_wrapper)
+        for item in items:
+            os.replace(os.path.join(moved_wrapper, item), os.path.join(staging, item))
+        os.rmdir(moved_wrapper)
+    finally:
+        if is_link_or_junction(moved_wrapper):
+            os.unlink(moved_wrapper)
+        elif os.path.isdir(moved_wrapper):
+            shutil.rmtree(moved_wrapper, ignore_errors=True)
+
+
 def extract_zip(zip_path: str, dest_dir: str, expected=None):
     """Prepare a clean archive tree, then replace the previous extracted dataset."""
     destination = os.path.abspath(dest_dir)
@@ -241,14 +320,7 @@ def extract_zip(zip_path: str, dest_dir: str, expected=None):
                 validate_zip_members(zf, staging)
                 zf.extractall(staging)
             # Preserve the existing single-directory archive layout support.
-            if not os.path.exists(os.path.join(staging, "metadata.jsonl")):
-                for entry in os.listdir(staging):
-                    nested = os.path.join(staging, entry)
-                    if os.path.isdir(nested) and os.path.exists(os.path.join(nested, "metadata.jsonl")):
-                        for item in os.listdir(nested):
-                            shutil.move(os.path.join(nested, item), os.path.join(staging, item))
-                        os.rmdir(nested)
-                        break
+            _apply_nested_dataset_flattening(staging, parent)
             if is_link_or_junction(destination):
                 raise ValueError("dataset extraction destination changed to a symlink or junction")
             if os.path.exists(destination):
@@ -308,8 +380,11 @@ def get_batch_output_preflight(args, zip_paths):
         absolute = os.path.abspath(path)
         ancestor = absolute
         while not os.path.exists(ancestor):
-            ancestor = os.path.dirname(ancestor)
-        if not os.path.isdir(ancestor) or not os.access(ancestor, os.W_OK | os.X_OK):
+            parent = os.path.dirname(ancestor)
+            if parent == ancestor:
+                break
+            ancestor = parent
+        if not os.path.exists(ancestor) or not os.path.isdir(ancestor) or not os.access(ancestor, os.W_OK | os.X_OK):
             errors.append({'archive': label, 'error': f'Output path is not writable: {absolute}'})
             continue
         try:
@@ -331,6 +406,38 @@ def parse_epoch_losses(lines: list[str]) -> dict[int, float]:
             if m:
                 losses[int(m.group(1))] = float(m.group(2))
     return losses
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant in training metadata: {value}")
+
+
+def _parse_finite_json_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite float in training metadata")
+    return parsed
+
+
+def _is_finite_number(value: object) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _load_training_metadata(path: str) -> dict:
+    with open(path, encoding="utf-8") as handle:
+        metadata = json.load(
+            handle,
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_json_float,
+        )
+    if not isinstance(metadata, dict):
+        raise ValueError("training metadata must be a JSON object")
+    return metadata
 
 
 # ── Core training loop ───────────────────────────────────────────────────────
@@ -381,6 +488,8 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
 
     # Verify metadata
     meta_path = os.path.join(dataset_dir, "metadata.jsonl")
+    if not os.path.exists(meta_path):  # a split dataset may carry only the per-split files
+        meta_path = os.path.join(dataset_dir, "train", "metadata.jsonl")
     if not os.path.exists(meta_path):
         fail("no metadata.jsonl after extraction")
         return None
@@ -498,15 +607,16 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         return None
 
     try:
-        with open(meta_file, encoding="utf-8") as f:
-            training_meta = json.load(f)
+        training_meta = _load_training_metadata(meta_file)
         sample_count = get_training_sample_count(training_meta)
         epoch_losses = parse_epoch_losses(log_lines)
         final_loss = training_meta.get("final_loss")
+        if final_loss is not None and not _is_finite_number(final_loss):
+            raise ValueError("training metadata has invalid final_loss")
         best_loss = training_meta.get("best_loss", final_loss)
-        if not isinstance(best_loss, (int, float)):
-            raise ValueError("training metadata has no numeric best_loss or final_loss")
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
+        if not _is_finite_number(best_loss):
+            raise ValueError("training metadata has no finite numeric best_loss or final_loss")
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, RecursionError) as e:
         fail(f"invalid training metadata: {get_safe_error(e)}")
         return None
 
