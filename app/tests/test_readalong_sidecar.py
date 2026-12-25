@@ -2,9 +2,12 @@
 import copy
 import hashlib
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
 
 from readalong_sidecar import (
     build_readalong_sidecar,
@@ -12,6 +15,7 @@ from readalong_sidecar import (
     map_word_spans_to_frames,
     MAX_SIDECAR_BYTES,
 )
+
 
 
 def _binding():
@@ -182,6 +186,208 @@ class ReadalongExportTimelineTests(unittest.TestCase):
             self.assertEqual(get_silence_frame_count(10, 24000),
                              data["entries"][0]["pause_frames_after"])
             self.assertTrue(data["entries"][1]["start_frame"] >= data["entries"][0]["end_frame"])
+
+
+def _valid_doc():
+    doc, _raw = build_readalong_sidecar(
+        entries=_entries(), binding=_binding(), includes_text=False
+    )
+    return doc
+
+
+class ReadalongSidecarValidationTests(unittest.TestCase):
+    def test_non_string_binding_and_source_digests_raise_value_error(self):
+        sha = _binding()["audio_sha256"]
+        for bad in (12345, None, True, [sha], {"sha": sha},
+                    sha + "\n", "\n" + sha, sha.upper(), sha[:63]):
+            doc = _valid_doc()
+            doc["binding"]["audio_sha256"] = bad
+            with self.assertRaises(ValueError):
+                get_validated_sidecar(json.dumps(doc).encode("utf-8"))
+            binding = {**_binding(), "audio_sha256": bad}
+            with self.assertRaises(ValueError):
+                build_readalong_sidecar(entries=_entries(), binding=binding, includes_text=False)
+
+        int64 = int("1" * 64)
+        for key in ("book_token", "rows_digest", "source_sha256", "settings_digest"):
+            for bad_receipt in (int64, sha + "\n", "\n" + sha, sha.upper()):
+                receipt = {
+                    "book_token": sha,
+                    "rows_digest": sha,
+                    "source_sha256": sha,
+                    "settings_digest": sha,
+                }
+                receipt[key] = bad_receipt
+                doc = _valid_doc()
+                doc["source"] = receipt
+                with self.assertRaises(ValueError):
+                    get_validated_sidecar(json.dumps(doc).encode("utf-8"))
+                with self.assertRaises(ValueError):
+                    build_readalong_sidecar(
+                        entries=_entries(), binding=_binding(), includes_text=False,
+                        source_receipt=receipt,
+                    )
+
+    def test_editor_download_maps_non_string_sha_to_http_409(self):
+        from fastapi import HTTPException
+        from readalong_export import get_sidecar_output_path
+        import routers.editor as editor
+
+        doc = _valid_doc()
+        doc["binding"]["audio_sha256"] = 12345
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(get_sidecar_output_path(tmp)).write_bytes(json.dumps(doc).encode("utf-8"))
+            with patch.object(editor, "DATA_DIR", tmp):
+                with self.assertRaises(HTTPException) as caught:
+                    editor._validated_sidecar_doc()
+        self.assertEqual(409, caught.exception.status_code)
+
+    def test_non_finite_json_numbers_rejected_and_strings_preserved(self):
+        for field, bad_val in (
+            ("duration_ms", float("nan")),
+            ("audio_bytes", float("inf")),
+            ("duration_ms", float("-inf")),
+        ):
+            doc = _valid_doc()
+            doc["binding"][field] = bad_val
+            with self.assertRaises(ValueError):
+                get_validated_sidecar(json.dumps(doc, allow_nan=True).encode("utf-8"))
+
+        doc = _valid_doc()
+        doc["extra"] = float("nan")
+        with self.assertRaises(ValueError):
+            get_validated_sidecar(json.dumps(doc, allow_nan=True).encode("utf-8"))
+
+        base_json = json.dumps(_valid_doc())
+        for literal in ("1e400", "-1e400"):
+            raw = base_json.replace('"duration_ms": 2000.0', f'"duration_ms": {literal}').encode("utf-8")
+            self.assertIn(literal.encode("ascii"), raw)
+            with self.assertRaises(ValueError):
+                get_validated_sidecar(raw)
+
+        bad_binding = {**_binding(), "audio_bytes": float("nan")}
+        with self.assertRaises(ValueError):
+            build_readalong_sidecar(entries=_entries(), binding=bad_binding, includes_text=False)
+
+        # Opposite control: quoted strings containing NaN/Infinity remain valid.
+        entries = _entries()
+        entries[0] = {**entries[0], "speaker": "Infinity", "text": "NaN and -Infinity"}
+        doc_ok, raw_ok = build_readalong_sidecar(
+            entries=entries, binding=_binding(), includes_text=True
+        )
+        parsed = get_validated_sidecar(raw_ok, expected_audio_sha256=_binding()["audio_sha256"])
+        self.assertEqual("Infinity", parsed["entries"][0]["speaker"])
+        self.assertEqual(doc_ok, parsed)
+
+    def test_unhashable_fields_and_bool_version_raise_value_error(self):
+        for mutator in (
+            lambda d: d.__setitem__("version", True),
+            lambda d: d["binding"].__setitem__("audio_bytes", True),
+            lambda d: d["binding"].__setitem__("audio_bytes", -1),
+            lambda d: d["binding"].__setitem__("duration_ms", False),
+            lambda d: d["binding"].__setitem__("duration_ms", 10**500),
+            lambda d: d["entries"][0].__setitem__("index", True),
+            lambda d: d["entries"][0].__setitem__("index", -1),
+            lambda d: d["entries"][0].__setitem__("status", []),
+            lambda d: d["entries"][0].__setitem__("section", {}),
+            lambda d: d["bookmarks"][0].__setitem__("section", []),
+        ):
+            doc = _valid_doc()
+            mutator(doc)
+            with self.assertRaises(ValueError):
+                get_validated_sidecar(json.dumps(doc).encode("utf-8"))
+
+        bad_entries = _entries()
+        bad_entries[0] = {**bad_entries[0], "status": []}
+        with self.assertRaises(ValueError):
+            build_readalong_sidecar(entries=bad_entries, binding=_binding(), includes_text=False)
+        for bad_b in ({**_binding(), "audio_bytes": True},
+                      {**_binding(), "frames": 10**400}):
+            entries = _entries()
+            if bad_b["frames"] > 48000:
+                entries = [{**entries[0], "end_frame": bad_b["frames"]}]
+            with self.assertRaises(ValueError):
+                build_readalong_sidecar(entries=entries, binding=bad_b, includes_text=False)
+        for bad_e in (["bad"], [{**_entries()[0], "index": True}],
+                      [{**_entries()[0], "index": None}],
+                      [{**_entries()[0], "status": "aligned-estimated", "words": ["bad"]}]):
+            with self.assertRaises(ValueError):
+                build_readalong_sidecar(entries=bad_e, binding=_binding(), includes_text=False)
+
+    def test_map_word_spans_rejects_booleans_and_preserves_zero_one_ints(self):
+        layout = (1, 24000, 2)
+        shape = ((1, 24000, 2), 48000)
+        good_span = {"from": 0, "to": 5, "start": 0.25, "end": 1.0}
+        bool_calls = [
+            ({"duration": True, "spans": [good_span]}, 0, 48000, 0.0, 0.0),
+            ({"duration": False, "spans": [good_span]}, 0, 48000, 0.0, 0.0),
+            ({"duration": 2.0, "spans": [{"from": 0, "to": 5, "start": False, "end": 1.0}]}, 0, 48000, 0.0, 0.0),
+            ({"duration": 2.0, "spans": [{"from": 0, "to": 5, "start": 0.0, "end": True}]}, 0, 48000, 0.0, 0.0),
+            ({"duration": 2.0, "spans": [{"from": False, "to": 5, "start": 0.25, "end": 1.0}]}, 0, 48000, 0.0, 0.0),
+            ({"duration": 2.0, "spans": [{"from": 0, "to": True, "start": 0.25, "end": 1.0}]}, 0, 48000, 0.0, 0.0),
+            ({"duration": 2.0, "spans": [good_span]}, 0, 48000, False, 0.0),
+            ({"duration": 2.0, "spans": [good_span]}, 0, 48000, True, 0.0),
+            ({"duration": 2.0, "spans": [good_span]}, 0, 48000, 0.0, False),
+            ({"duration": 2.0, "spans": [good_span]}, 0, 48000, 0.0, True),
+            ({"duration": 2.0, "spans": [good_span]}, False, 48000, 0.0, 0.0),
+            ({"duration": 2.0, "spans": [good_span]}, 0, True, 0.0, 0.0),
+            # Duplicate boolean spans must still raise ValueError, not return ambiguous.
+            ({"duration": 2.0, "spans": [
+                {"from": 0, "to": 1, "start": False, "end": True},
+                {"from": 2, "to": 3, "start": False, "end": True},
+            ]}, 0, 48000, 0.0, 0.0),
+        ]
+        for cached, start_f, end_f, trim_h, trim_t in bool_calls:
+            with self.assertRaises(ValueError):
+                map_word_spans_to_frames(
+                    cached, shape, layout, start_f, end_f,
+                    trim_head_seconds=trim_h, trim_tail_seconds=trim_t,
+                )
+
+        # Non-finite duration downgrades to missing instead of crashing or returning frames.
+        for bad_dur in (float("nan"), float("inf"), float("-inf"), 10**400):
+            words, status = map_word_spans_to_frames(
+                {"duration": bad_dur, "spans": [good_span]}, shape, layout, 0, 48000,
+                trim_head_seconds=0.0, trim_tail_seconds=0.0,
+            )
+            self.assertIsNone(words)
+            self.assertEqual("missing", status)
+
+        words, status = map_word_spans_to_frames(None, shape, layout, 0, 48000, trim_head_seconds=0.0)
+        self.assertIsNone(words)
+        self.assertEqual("missing", status)
+
+        # Malformed, unhashable, and overflowing inputs downgrade to ambiguous instead of crashing.
+        for bad_cached, s_f, e_f, th in (
+            ({"duration": 2.0, "spans": 123}, 0, 48000, 0.0),
+            ({"duration": 2.0, "spans": ["bad"]}, 0, 48000, 0.0),
+            ({"duration": 2.0, "spans": [
+                {"from": 0, "to": 1, "start": [], "end": 1.0},
+                {"from": 1, "to": 2, "start": 1.0, "end": 1.5},
+            ]}, 0, 48000, 0.0),
+            ({"duration": 2.0, "spans": [{"from": None, "to": 1, "start": 0.1, "end": 1.0}]}, 0, 48000, 0.0),
+            ({"duration": 2.0, "spans": [{"from": 0, "to": float("inf"), "start": 0.1, "end": 1.0}]}, 0, 48000, 0.0),
+            ({"duration": 2.0, "spans": [{"from": "abc", "to": 1, "start": 0.1, "end": 1.0}]}, 0, 48000, 0.0),
+            ({"duration": 2.0, "spans": [{"from": 0, "to": 1, "start": 10**400, "end": 1.0}]}, 0, 48000, 0.0),
+            ({"duration": 2.0, "spans": [good_span]}, 0, float("inf"), 0.0),
+            ({"duration": 2.0, "spans": [good_span]}, 0, 10**400, 0.0),
+            ({"duration": 2.0, "spans": [good_span]}, 0, 48000, 10**400),
+        ):
+            words, status = map_word_spans_to_frames(
+                bad_cached, shape, layout, s_f, e_f, trim_head_seconds=th, trim_tail_seconds=0.0,
+            )
+            self.assertIsNone(words)
+            self.assertEqual("ambiguous", status)
+
+        # Opposite control: integer 0/1 values remain valid.
+        words, status = map_word_spans_to_frames(
+            {"duration": 2, "spans": [{"from": 0, "to": 1, "start": 0, "end": 1}]},
+            shape, layout, 0, 48000, trim_head_seconds=0, trim_tail_seconds=0,
+        )
+        self.assertEqual("aligned-estimated", status)
+        self.assertEqual(1, len(words))
+        self.assertEqual(0, words[0]["start_frame"])
+        self.assertEqual(24000, words[0]["end_frame"])
 
 
 if __name__ == "__main__":

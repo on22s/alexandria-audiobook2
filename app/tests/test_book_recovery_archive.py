@@ -12,6 +12,10 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import warnings
+
+from tests import hypothesis_profile  # noqa: F401  (shared deterministic CI profile)
+from hypothesis import example, given, strategies as st
 
 import core
 import book_recovery_archive as archive
@@ -1277,3 +1281,140 @@ with ensure_scope_admission(root):
             with self.assertRaises(ValueError):
                 archive.verify_recovery_archive(root,recovery_id,expected_manifest_sha256=inspection['manifest_sha256'],quota_bytes=100000)
             self.assertEqual('[{"text":"A"}]',(root/'annotated_script.json').read_text())
+
+
+_WINDOWS_RESERVED_STEMS = (
+    'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$',
+    *(f'COM{i}' for i in range(1, 10)), 'COM\u00b9', 'COM\u00b2', 'COM\u00b3',
+    *(f'LPT{i}' for i in range(1, 10)), 'LPT\u00b9', 'LPT\u00b2', 'LPT\u00b3',
+)
+_WINDOWS_RESERVED_SET = frozenset(_WINDOWS_RESERVED_STEMS)
+
+
+class PortableRecoveryNameTests(unittest.TestCase):
+    """Cross-platform portable path checks (no POSIX staging skip on Windows)."""
+
+    def test_reserved_windows_names_rejected_without_deprecation_warning(self):
+        cases = [
+            *_WINDOWS_RESERVED_STEMS,
+            *(stem.lower() for stem in _WINDOWS_RESERVED_STEMS),
+            'Con', 'pRn', 'AuX', 'nUl', 'CoM1', 'lPt9',
+            'CoM\u00b2', 'LpT\u00b3', 'ConIn$', 'cOnOuT$',
+            'con.txt', 'CON.tar.gz', 'nul.json', 'aux.wav', 'prn.bin',
+            'com1.log', 'com9.json', 'lpt1.wav', 'lpt9.dat',
+            'com\u00b9.wav', 'com\u00b2.txt', 'com\u00b3.json',
+            'lpt\u00b9.txt', 'lpt\u00b2.wav', 'lpt\u00b3.bin',
+            'conin$.txt', 'conout$.json',
+            'con .txt', 'nul   .json', 'com1 .wav', 'lpt\u00b3 .txt',
+            'audio/con.txt', 'con/line.wav', 'audio/lpt1/chapter.wav', 'a/b/COM\u00b9.wav',
+        ]
+        for name in cases:
+            with self.subTest(name=name):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter('always', DeprecationWarning)
+                    with self.assertRaisesRegex(ValueError, 'not portable'):
+                        archive._relative_name(name)
+                dep = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+                self.assertEqual([], dep, f'Unexpected DeprecationWarning for {name!r}')
+
+    def test_safe_non_reserved_names_accepted_without_deprecation_warning(self):
+        cases = (
+            'console.txt', 'nulled.json', 'chapter1.txt', 'state.json', 'audio/line.wav',
+            'COM0', 'COM0.txt', 'LPT0', 'LPT0.txt',
+            'COM10', 'COM10.wav', 'LPT10', 'LPT10.json',
+            'CONIN', 'CONOUT', 'CONIN.txt', 'CONOUT.txt',
+            'aux_1.wav', 'prn2.txt', 'mycon.txt', 'xcon.txt', 'conx.txt', 'null.json',
+            'COM\u2074.txt', 'LPT\u2070.txt', '.CON', 'dir/.nul', 'audio/console.wav',
+        )
+        for name in cases:
+            with self.subTest(name=name):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter('always', DeprecationWarning)
+                    self.assertEqual(name, archive._relative_name(name))
+                dep = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+                self.assertEqual([], dep, f'Unexpected DeprecationWarning for {name!r}')
+
+    def test_uses_ntpath_isreserved_when_available_and_falls_back_when_absent(self):
+        calls = []
+
+        def fake_isreserved(part):
+            calls.append(part)
+            return part.partition('.')[0].rstrip(' ').upper() in _WINDOWS_RESERVED_SET
+
+        with patch.object(archive, 'ntpath', SimpleNamespace(isreserved=fake_isreserved)):
+            self.assertEqual('audio/chapter1.txt', archive._relative_name('audio/chapter1.txt'))
+            self.assertEqual(['audio', 'chapter1.txt'], calls)
+            calls.clear()
+            with self.assertRaisesRegex(ValueError, 'not portable'):
+                archive._relative_name('audio/con.txt')
+            self.assertEqual(['audio', 'con.txt'], calls)
+
+        with patch.object(archive, 'ntpath', SimpleNamespace()):
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', DeprecationWarning)
+                self.assertEqual('console.txt', archive._relative_name('console.txt'))
+                with self.assertRaisesRegex(ValueError, 'not portable'):
+                    archive._relative_name('con.txt')
+                with self.assertRaisesRegex(ValueError, 'not portable'):
+                    archive._relative_name('COM\u00b9')
+
+        if hasattr(archive.ntpath, 'isreserved'):
+            with patch.object(
+                archive.PureWindowsPath,
+                'is_reserved',
+                side_effect=AssertionError('PureWindowsPath.is_reserved must not run when ntpath.isreserved exists'),
+            ):
+                self.assertEqual('chapter1.txt', archive._relative_name('chapter1.txt'))
+                with self.assertRaisesRegex(ValueError, 'not portable'):
+                    archive._relative_name('CON')
+
+    @given(
+        stem=st.sampled_from(_WINDOWS_RESERVED_STEMS),
+        case_bits=st.lists(st.booleans(), min_size=7, max_size=7),
+        spaces=st.text(alphabet=' ', max_size=2),
+        ext=st.sampled_from(('', '.txt', '.json', '.tar.gz')),
+        prefix=st.sampled_from(('', 'audio/', 'dir/sub/')),
+        as_dir=st.booleans(),
+    )
+    @example(stem='CON', case_bits=[True] * 7, spaces='', ext='', prefix='', as_dir=False)
+    @example(stem='CON', case_bits=[False] * 7, spaces='', ext='.txt', prefix='', as_dir=False)
+    @example(stem='NUL', case_bits=[False] * 7, spaces=' ', ext='.json', prefix='audio/', as_dir=False)
+    @example(stem='COM\u00b9', case_bits=[True] * 7, spaces='', ext='.wav', prefix='', as_dir=False)
+    @example(stem='LPT1', case_bits=[False] * 7, spaces='', ext='', prefix='audio/', as_dir=True)
+    def test_property_reserved_windows_names_rejected_without_warning(
+        self, stem, case_bits, spaces, ext, prefix, as_dir,
+    ):
+        cased = ''.join(
+            ch.lower() if case_bits[index] else ch.upper()
+            for index, ch in enumerate(stem)
+        )
+        # Trailing space without an extension is rejected by endswith(' ') first;
+        # only attach spaces before a non-empty extension to exercise reserved-name check.
+        part = f'{cased}{spaces}{ext}' if ext else cased
+        name = f'{prefix}{part}/chapter.wav' if as_dir else f'{prefix}{part}'
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always', DeprecationWarning)
+            with self.assertRaisesRegex(ValueError, 'not portable'):
+                archive._relative_name(name)
+        dep = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        self.assertEqual([], dep)
+
+    @given(
+        stem=st.text(
+            alphabet='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-',
+            min_size=1,
+            max_size=16,
+        ).filter(lambda s: s.upper() not in _WINDOWS_RESERVED_SET and s.casefold() != archive.ARCHIVE_DIR.casefold()),
+        ext=st.sampled_from(('', '.txt', '.json', '.wav')),
+        prefix=st.sampled_from(('', 'audio/', 'chapters/sub/')),
+    )
+    @example(stem='console', ext='.txt', prefix='')
+    @example(stem='nulled', ext='.json', prefix='')
+    @example(stem='chapter1', ext='.txt', prefix='audio/')
+    def test_property_safe_non_reserved_names_accepted_without_warning(self, stem, ext, prefix):
+        name = f'{prefix}{stem}{ext}'
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always', DeprecationWarning)
+            self.assertEqual(name, archive._relative_name(name))
+        dep = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        self.assertEqual([], dep)
