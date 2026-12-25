@@ -3501,24 +3501,17 @@ _NAVIGATION_LABEL_TAGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
 _MAX_NAVIGATION_LABEL_NESTING = 8
 
 
-def _check_navigation_label_nesting(root):
-    """Raise ``ValueError`` when labels nest deeper than a reader may repeat them."""
-    stack = [(root, 0)]
-    while stack:
-        node, depth = stack.pop()
-        if node.tag.rsplit('}', 1)[-1] in _NAVIGATION_LABEL_TAGS:
-            depth += 1
-            if depth > _MAX_NAVIGATION_LABEL_NESTING:
-                raise ValueError('EPUB navigation nests its labels too deeply')
-        stack.extend((child, depth) for child in node)
+def _get_visible_navigation_root(text, *, omit_xhtml_head=False):
+    """Check label nesting during the cut, before building the tree for either reading."""
+    visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=omit_xhtml_head,
+                               limit_navigation_labels=True).visible
+    # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
+    return ET.fromstring(visible)  # nosec B314
 
 
 def _get_navigation_headings_and_labels(text):
     """Return visible headings and label/target pairs in document order."""
-    visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=True).visible
-    # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
-    root = ET.fromstring(visible)  # nosec B314
-    _check_navigation_label_nesting(root)
+    root = _get_visible_navigation_root(text, omit_xhtml_head=True)
     nav = get_toc_navigation(root)
     if nav is not None:
         headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
@@ -3552,13 +3545,9 @@ def _is_short_cp1251_cyrillic_tie(utf8, declared):
     """Preserve short cp1251 Cyrillic ties (С…, Её) without hiding Latin UTF-8 (À la porte)."""
     if re.search(r'[^\x00-\x7f]{2}', utf8):
         return False
-    def parse_visible(text):
-        # The caller bounds the navigation member before parsing its visible XML.
-        return ET.fromstring(cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS).visible)  # nosec B314
-
     try:
-        u_root = parse_visible(utf8)
-        d_root = parse_visible(declared)
+        u_root = _get_visible_navigation_root(utf8)
+        d_root = _get_visible_navigation_root(declared)
     except (ValueError, ET.ParseError, expat.ExpatError):
         return False
     tags = frozenset({'a', 'text', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'title', 'navInfo'})
@@ -4100,7 +4089,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False, plain_prefixes=False,
                      literal_entities=False, project_foreign=False,
                      doctype_hazard=None, on_element=None, omit_xhtml_head=False,
-                     keep_subtree_at=None, relocate_element=None):
+                     keep_subtree_at=None, relocate_element=None, limit_navigation_labels=False):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
 
     This is the one XML walk behind both callers (Rule 15): script
@@ -4117,6 +4106,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
       the retained XML too. Predefined XML references keep their meaning.
     * ``omit_hidden`` - omit subtrees whose element matches
       :func:`is_hidden_xml_element`.
+    * ``limit_navigation_labels`` - refuse excessive label nesting in the
+      visible navigation document. Ordinary chapter markup has no such limit.
     * ``omit_processing_instructions`` - extraction drops non-spoken PIs.
     * ``empty_cdata`` - read CDATA as text/html does (#3299). It is text in a
       graphic or formula, and raw text in :data:`_HTML_CDATA_KEPT`'s other
@@ -4208,6 +4199,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     saw_visible_element = False
     current_ns = {}
     ns_undo_stack = [None]
+    navigation_label_depths = []
     renamed_ends = {}
     labels = ForeignLabelSpacing()
     ruby = None
@@ -4414,6 +4406,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
+            if limit_navigation_labels and exact_local in _NAVIGATION_LABEL_TAGS:
+                if len(navigation_label_depths) >= _MAX_NAVIGATION_LABEL_NESTING:
+                    raise ValueError('EPUB navigation nests its labels too deeply')
+                navigation_label_depths.append(len(ns_undo_stack))
             if (skip_set or project_foreign) and xhtml_root and body_depth:
                 if ruby is not None:
                     ruby.start_tag(exact_local)
@@ -4504,6 +4500,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if exact_local == 'body':
             body_depth -= 1
             body_lead = None
+        if navigation_label_depths and navigation_label_depths[-1] == len(ns_undo_stack):
+            navigation_label_depths.pop()
         if len(ns_undo_stack) > 1:
             undo = ns_undo_stack.pop()
             if undo is not None:

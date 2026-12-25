@@ -7,6 +7,7 @@ import sys
 import time
 import tracemalloc
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import alexandria_alignment as alignment
@@ -333,6 +334,19 @@ class NavigationRecursionDosTests(unittest.TestCase):
                 raw = nav(tag, 5000).encode()
                 self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(
                     raw, 'nav.xhtml'))
+
+    def test_label_limit_stops_both_readings_before_building_a_tree(self):
+        nav = _make_deep_nav_xhtml(1, inner_text='été noël')
+        nested = '<h2>' * 9 + 'Title' + '</h2>' * 9
+        deep = nav.replace('<ol>', nested + '<ol>')
+        with patch.object(ET, 'fromstring', side_effect=AssertionError('built an oversized tree')):
+            with self.assertRaisesRegex(ValueError, 'too deeply'):
+                alignment._get_navigation_headings_and_labels(deep)
+            self.assertFalse(alignment._is_short_cp1251_cyrillic_tie(
+                deep, deep.encode().decode('cp1251')))
+        hidden = nav.replace('<ol>', f'<div hidden="">{nested}</div><ol>')
+        self.assertEqual(alignment._get_navigation_headings_and_labels(nav),
+                         alignment._get_navigation_headings_and_labels(hidden))
 
     def test_iterative_navigation_helpers_match_visibility_and_tail_rules(self):
         xml = (

@@ -389,6 +389,7 @@
     , "tests.test_alignment_dos_safety.NamespaceStackDosTests.test_namespace_shadowing_rebinding_and_unbinding_parity"
     , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_deep_windows_1251_navigation_xml_does_not_raise_recursion_error"
     , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_iterative_navigation_helpers_match_visibility_and_tail_rules"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_label_limit_stops_both_readings_before_building_a_tree"
     , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_nested_labels_are_refused_before_they_are_read_again"
   ]
   , "test_alignment_regressions": [
