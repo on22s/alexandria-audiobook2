@@ -6,6 +6,9 @@ behaviour is asserted with exact per-server auth logs). Credential-store
 behaviour uses synthetic injected keyring fakes (no platform vault is
 required or touched). No live catalog, no private data.
 """
+import json
+import os
+import stat
 import tempfile
 import threading
 import time
@@ -16,6 +19,7 @@ from unittest import mock
 import calibre_catalog as cat
 import calibre_opds as opds
 from tests.test_calibre_opds import ATOM, feed_xml, start_server, stop_server
+from tests.test_support import create_test_symlink_or_skip
 
 USER, PW = "synthetic-user", "synthetic-pass"
 AUTH = opds.OpdsAuth(USER, PW).header_value()
@@ -595,6 +599,903 @@ class RecoveryTests(CatalogMixin):
                                  ('/opds', opds.OpdsAuth('new_user', 'new_pass').header_value()))
                 self.server.seen_paths.clear()
                 self.server.seen_auth.clear()
+
+    def _enter_recovery_via_set_failure(self, td, vault, *, initial_root=None,
+                                        initial_user="", initial_pass=None,
+                                        fail_root=None, fail_user="alice",
+                                        fail_pass="new-pw", write_before_fail=False):
+        svc = cat.CalibreCatalogService(
+            td, limit=opds.Limits(timeout_seconds=5), keyring_factory=lambda: vault)
+        if initial_root:
+            svc.save_config(initial_root, initial_user, initial_pass)
+        target_root = fail_root or f"{self.origin}/opds"
+        orig_set = vault.set_password
+
+        def failing_set(service, account, value):
+            if write_before_fail:
+                orig_set(service, account, value)
+            raise RuntimeError("vault locked")
+
+        vault.set_password = failing_set
+        try:
+            with self.assertRaises(cat.CatalogError) as ctx:
+                svc.save_config(target_root, fail_user, fail_pass)
+            self.assertEqual(ctx.exception.status, 503)
+        finally:
+            vault.set_password = orig_set
+        self.assertTrue(svc.get_config().get("recovery_required"))
+        return svc
+
+    def test_recovery_refuses_password_none_across_all_root_and_user_combinations(self):
+        root_a = f"{self.origin}/opds"
+        root_b = f"{self.origin}/other"
+        triggers = ("empty_initial_set_fail", "configured_set_fail", "failed_rollback")
+        attempts = (
+            ("", "", None),
+            (None, None, None),
+            (root_a, "", None),
+            (root_a, USER, None),
+            (root_b, "", None),
+            (root_b, "bob", None),
+        )
+        class TrackingVault(FakeKeyring):
+            armed = False
+
+            def __init__(self):
+                super().__init__()
+                self.calls = []
+
+            def get_password(self, service, account):
+                self.calls.append(("get", account))
+                return super().get_password(service, account)
+
+            def set_password(self, service, account, value):
+                self.calls.append(("set", account))
+                if self.armed and value == "old_pass":
+                    raise RuntimeError("vault locked")
+                super().set_password(service, account, value)
+
+            def delete_password(self, service, account):
+                self.calls.append(("delete", account))
+                if self.armed:
+                    raise RuntimeError("vault locked")
+                super().delete_password(service, account)
+
+        for trigger in triggers:
+            with self.subTest(trigger=trigger), tempfile.TemporaryDirectory() as td:
+                vault = TrackingVault()
+                if trigger == "empty_initial_set_fail":
+                    svc = self._enter_recovery_via_set_failure(
+                        td, vault, fail_root=root_a, write_before_fail=True)
+                elif trigger == "configured_set_fail":
+                    svc = self._enter_recovery_via_set_failure(
+                        td, vault, initial_root=root_a, initial_user=USER,
+                        initial_pass=PW, fail_root=root_a, write_before_fail=True)
+                else:
+                    svc = cat.CalibreCatalogService(
+                        td, limit=opds.Limits(timeout_seconds=5),
+                        keyring_factory=lambda v=vault: v)
+                    svc.save_config(root_a, USER, "old_pass")
+                    vault.armed = True
+                    with mock.patch("utils.atomic_json_write", side_effect=OSError("disk full")):
+                        with self.assertRaisesRegex(cat.CatalogError, "recover"):
+                            svc.save_config(root_a, "new_user", "new_pass")
+                    vault.armed = False
+
+                before_cfg = svc.get_config()
+                self.assertTrue(before_cfg.get("recovery_required"))
+                pending_path = Path(td) / (cat.CONFIG_NAME + ".credential-pending")
+                self.assertTrue(pending_path.exists())
+
+                for req_root, req_user, req_pw in attempts:
+                    with self.subTest(req_root=req_root, req_user=req_user):
+                        vault.calls.clear()
+                        with self.assertRaisesRegex(cat.CatalogError, "recover") as ctx:
+                            svc.save_config(req_root, req_user, req_pw)
+                        self.assertEqual(ctx.exception.status, 503)
+                        self.assertEqual(vault.calls, [])
+                        self.assertEqual(svc.get_config(), before_cfg)
+                        self.assertTrue(pending_path.exists())
+
+                reopened = cat.CalibreCatalogService(
+                    td, limit=opds.Limits(timeout_seconds=5),
+                    keyring_factory=lambda v=vault: v)
+                self.assertTrue(reopened.get_config().get("recovery_required"))
+                with self.assertRaises(cat.CatalogError) as browse_ctx:
+                    reopened.browse_root_page()
+                self.assertEqual(browse_ctx.exception.status, 503)
+                self.assertEqual(self.server.seen_paths, [])
+
+    def test_recovery_explicit_clear_deletes_pending_and_prior_vault_entries(self):
+        root_a = f"{self.origin}/opds"
+        root_b = f"{self.origin}/other"
+        self.server.route("/opds", feed_xml("F", []))
+
+        # 1. Empty initial config, failed write left dirty entry for root_a;
+        # after restart, explicit clear ("", "", "") deletes root_a and never "".
+        with tempfile.TemporaryDirectory() as td:
+            deleted = []
+
+            class RecordingVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    deleted.append(account)
+                    super().delete_password(service, account)
+
+            vault = RecordingVault()
+            self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, write_before_fail=True)
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)), "new-pw")
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            result = reopened.save_config("", "", "")
+            self.assertEqual(result, {"root_url": "", "username": "",
+                                      "configured": False, "revision": 1})
+            self.assertFalse(reopened.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            self.assertEqual(deleted, [root_a])
+            self.assertNotIn("", deleted)
+
+        # 2. Failed switch root_a -> root_b (rollback failed): explicit clear
+        # deletes BOTH root_a and root_b.
+        with tempfile.TemporaryDirectory() as td:
+            class FailDeleteVault(FakeKeyring):
+                armed = False
+
+                def delete_password(self, service, account):
+                    if self.armed:
+                        raise RuntimeError("vault locked")
+                    super().delete_password(service, account)
+
+            vault = FailDeleteVault()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            svc.save_config(root_a, USER, PW)
+            vault.armed = True
+            with mock.patch("utils.atomic_json_write", side_effect=OSError("disk full")):
+                with self.assertRaises(cat.CatalogError):
+                    svc.save_config(root_b, "bob", "bob-pw")
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)), PW)
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)), "bob-pw")
+            # Locked delete during clear recovery keeps recovery active!
+            with self.assertRaises(cat.CatalogError) as locked_ctx:
+                svc.save_config("", "", "")
+            self.assertEqual(locked_ctx.exception.status, 503)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+            # Unlock and recover via restart + explicit clear.
+            vault.armed = False
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            reopened.save_config("", "", "")
+            self.assertFalse(reopened.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)))
+
+        # 3. Anonymous recovery save_config(root_a, "", "") deletes vault entry
+        # and allows anonymous browsing; save_config(root_a, USER, "") deletes
+        # vault entry and fails loud (400) on browse.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, initial_root=root_a, initial_user=USER,
+                initial_pass=PW, fail_root=root_a, write_before_fail=True)
+            svc.save_config(root_a, "", "")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            svc.browse_root_page()
+            self.assertEqual(self.server.seen_auth[-1], ("/opds", None))
+
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, initial_root=root_a, initial_user=USER,
+                initial_pass=PW, fail_root=root_a, write_before_fail=True)
+            svc.save_config(root_a, USER, "")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            with self.assertRaises(cat.CatalogError) as miss_ctx:
+                svc.browse_root_page()
+            self.assertEqual(miss_ctx.exception.status, 400)
+
+        # 4. Switching root while explicitly clearing: save_config(root_b, "", "").
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            vault.store[(cat.CREDENTIAL_SERVICE, root_b)] = "stale-b"
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, initial_root=root_a, initial_user=USER,
+                initial_pass=PW, fail_root=root_a, write_before_fail=True)
+            svc.save_config(root_b, "", "")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)))
+
+        # 5. PasswordDeleteError when absent succeeds, PasswordDeleteError when
+        # still present fails (503), and non-PasswordDeleteError when absent fails (503).
+        class PasswordDeleteError(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as td:
+            class AbsentDeleteVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    if (service, account) not in self.store:
+                        raise PasswordDeleteError("not found")
+                    super().delete_password(service, account)
+
+            vault = AbsentDeleteVault()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, write_before_fail=False)
+            svc.save_config("", "", "")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+
+        with tempfile.TemporaryDirectory() as td:
+            class RefusingDeleteErrorVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    raise PasswordDeleteError("backend refused delete")
+
+            vault = RefusingDeleteErrorVault()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, write_before_fail=True)
+            with self.assertRaises(cat.CatalogError) as ctx:
+                svc.save_config("", "", "")
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+
+        with tempfile.TemporaryDirectory() as td:
+            class LockedAbsentDeleteVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    raise RuntimeError("vault locked")
+
+            vault = LockedAbsentDeleteVault()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, write_before_fail=False)
+            with self.assertRaises(cat.CatalogError) as ctx:
+                svc.save_config("", "", "")
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+
+        # 6. Legacy plain-text .credential-pending still blocks password=None,
+        # refuses missing keyring on password="", and clears on valid keyring.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            svc.save_config(root_a, USER, PW)
+            pending_path = Path(td) / (cat.CONFIG_NAME + ".credential-pending")
+            pending_path.write_bytes(
+                b"Credential update pending; save configuration to recover.\n")
+            reopened_no_vault = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            self.assertTrue(reopened_no_vault.get_config().get("recovery_required"))
+            with self.assertRaises(cat.CatalogError) as ctx:
+                reopened_no_vault.save_config("", "", None)
+            self.assertEqual(ctx.exception.status, 503)
+            with self.assertRaises(cat.CatalogError) as ctx2:
+                reopened_no_vault.save_config("", "", "")
+            self.assertEqual(ctx2.exception.status, 503)
+            self.assertTrue(pending_path.exists())
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            reopened.save_config("", "", "")
+            self.assertFalse(reopened.get_config().get("recovery_required", False))
+            self.assertFalse(pending_path.exists())
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+
+        # 7. Malformed IPv6 URL in .credential-pending is ignored; valid
+        # trailing-slash URL is normalized and cleared even if marker is
+        # removed after __init__, and external markers are re-read on save.
+        with tempfile.TemporaryDirectory() as td:
+            deleted_accounts = []
+
+            class RecordingClearVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    deleted_accounts.append(account)
+                    super().delete_password(service, account)
+
+            vault = RecordingClearVault()
+            vault.store[(cat.CREDENTIAL_SERVICE, root_b)] = "stale-b"
+            pending_path = Path(td) / (cat.CONFIG_NAME + ".credential-pending")
+            pending_path.write_text(
+                json.dumps({"accounts": ["http://[bad", f"{root_b}/", "ftp://bad"]}),
+                encoding="utf-8",
+            )
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            pending_path.unlink()
+            reopened.save_config("", "", "")
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)))
+            self.assertEqual(deleted_accounts, [root_b])
+
+            # Live service re-reads an externally created recovery marker.
+            vault.store[(cat.CREDENTIAL_SERVICE, root_a)] = "stale-a"
+            pending_path.write_text(
+                json.dumps({"accounts": [root_a]}), encoding="utf-8")
+            reopened.save_config("", "", "")
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+
+        # 8. Rollback uses _delete_keyring_password: non-PasswordDeleteError
+        # keeps recovery active even when get_password returns None, while
+        # PasswordDeleteError for an already-absent account allows clean rollback.
+        with tempfile.TemporaryDirectory() as td:
+            class LockedDeleteGetNoneVault(FakeKeyring):
+                armed = False
+
+                def get_password(self, service, account):
+                    if self.armed:
+                        return None
+                    return super().get_password(service, account)
+
+                def delete_password(self, service, account):
+                    if self.armed:
+                        raise RuntimeError("delete failed")
+                    super().delete_password(service, account)
+
+            vault = LockedDeleteGetNoneVault()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            vault.armed = True
+            with mock.patch("utils.atomic_json_write", side_effect=OSError("disk full")):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+
+        with tempfile.TemporaryDirectory() as td:
+            class AbsentRollbackDeleteVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    self.store.pop((service, account), None)
+                    raise PasswordDeleteError("already absent")
+
+            vault = AbsentRollbackDeleteVault()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            with mock.patch("utils.atomic_json_write", side_effect=OSError("disk full")):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+
+    def test_recovery_explicit_password_reconciles_and_cleans_stale_accounts(self):
+        root_a = f"{self.origin}/opds"
+        root_b = f"{self.origin}/other"
+        self.server.route("/opds", feed_xml("A", []))
+        self.server.route("/other", feed_xml("B", []))
+
+        # 1. Switch to different root_b with new password during recovery deletes
+        # stale root_a entry from vault.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, initial_root=root_a, initial_user=USER,
+                initial_pass=PW, fail_root=root_a, write_before_fail=True)
+            # Empty root with non-empty password still raises 400 and stays recovering.
+            with self.assertRaises(cat.CatalogError) as bad_ctx:
+                svc.save_config("", "", "some-pw")
+            self.assertEqual(bad_ctx.exception.status, 400)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+
+            # Persistence failure during recovery rolls back AND stays recovering.
+            with mock.patch("utils.atomic_json_write", side_effect=OSError("disk full")):
+                with self.assertRaises(cat.CatalogError) as disk_ctx:
+                    svc.save_config(root_b, "bob", "bob-pw")
+            self.assertEqual(disk_ctx.exception.status, 503)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)))
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)), "new-pw")
+
+            # Now succeed switching to root_b: root_b set, stale root_a removed.
+            svc.save_config(root_b, "bob", "bob-pw")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)), "bob-pw")
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            svc.browse_root_page()
+            self.assertEqual(
+                self.server.seen_auth[-1],
+                ("/other", opds.OpdsAuth("bob", "bob-pw").header_value()),
+            )
+
+        # 2. If deleting stale root_a fails after setting root_b, recovery stays
+        # active with BOTH root_a and root_b recorded so later clear removes both.
+        with tempfile.TemporaryDirectory() as td:
+            class SelectiveFailDeleteVault(FakeKeyring):
+                fail_delete = False
+
+                def delete_password(self, service, account):
+                    if self.fail_delete and account == root_a:
+                        raise RuntimeError("delete failed")
+                    super().delete_password(service, account)
+
+            vault = SelectiveFailDeleteVault()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, initial_root=root_a, initial_user=USER,
+                initial_pass=PW, fail_root=root_a, write_before_fail=True)
+            vault.fail_delete = True
+            with self.assertRaises(cat.CatalogError) as ctx:
+                svc.save_config(root_b, "bob", "bob-pw")
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)), "new-pw")
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)), "bob-pw")
+
+            vault.fail_delete = False
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            reopened.save_config("", "", "")
+            self.assertFalse(reopened.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)))
+
+        # 3. Vault write failure invalidates active preview tokens.
+        with tempfile.TemporaryDirectory() as td:
+            self.server.route(
+                "/opds",
+                feed_xml("F", [("1", "One", "A", "S", "1", "1.epub", "application/epub+zip")]),
+            )
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            svc.save_config(root_a, USER, PW)
+            page = svc.browse_root_page()
+            preview_tok = page["entries"][0]["preview_token"]
+            orig_set = vault.set_password
+
+            def boom(service, account, value):
+                raise RuntimeError("vault locked")
+
+            vault.set_password = boom
+            try:
+                with self.assertRaises(cat.CatalogError):
+                    svc.save_config(root_a, USER, "pw2")
+            finally:
+                vault.set_password = orig_set
+            with self.assertRaises(cat.CatalogError):
+                svc.get_metadata_preview(preview_tok)
+            self.assertEqual(svc._sessions, {})
+            self.assertEqual(svc._nav_tokens, {})
+            self.assertEqual(svc._reviews, {})
+
+        # 4. Empty initial config -> failed write on root_a -> recover with new
+        # password on root_b deletes pending root_a even when old_root is "".
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, write_before_fail=True)
+            svc.save_config(root_b, "bob", "bob-pw")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)), "bob-pw")
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+
+        # 5. Legacy plain-text .credential-pending (no pending accounts list) with
+        # old_root=root_a -> recover with new password on root_b deletes old_root.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            svc.save_config(root_a, USER, PW)
+            pending_path = Path(td) / (cat.CONFIG_NAME + ".credential-pending")
+            pending_path.write_bytes(
+                b"Credential update pending; save configuration to recover.\n")
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            reopened.save_config(root_b, "bob", "bob-pw")
+            self.assertFalse(reopened.get_config().get("recovery_required", False))
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)), "bob-pw")
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+
+        # 6. Two consecutive failed writes targeting distinct roots merge both
+        # accounts in .credential-pending; explicit clear deletes both.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, fail_pass="pw-a", write_before_fail=True)
+            orig_set = vault.set_password
+
+            def failing_second(service, account, value):
+                orig_set(service, account, value)
+                raise RuntimeError("vault locked again")
+
+            vault.set_password = failing_second
+            try:
+                with self.assertRaises(cat.CatalogError):
+                    svc.save_config(root_b, "bob", "pw-b")
+            finally:
+                vault.set_password = orig_set
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            reopened.save_config("", "", "")
+            self.assertFalse(reopened.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)))
+
+        # 7. Normal non-recovering root switch preserves prior root password;
+        # finishing recovery clears _pending_accounts so a later unrelated
+        # recovery (after an anonymous save) does not delete an earlier root;
+        # live unrecovered service still deletes pending accounts if marker is
+        # removed externally.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            svc.save_config(root_a, USER, PW)
+            svc.save_config(root_b, "bob", "bob-pw")
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)), PW)
+
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, write_before_fail=True)
+            svc.save_config(root_a, USER, PW)
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            # Anonymous save does not call _begin_credential_change; an external
+            # recovery marker for root_b must not touch previously cleared root_a.
+            svc.save_config(root_b, "", None)
+            pending_path = Path(td) / (cat.CONFIG_NAME + ".credential-pending")
+            pending_path.write_bytes(
+                b"Credential update pending; save configuration to recover.\n")
+            svc.save_config(root_b, "bob", "bob-pw2")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)), "bob-pw2")
+            self.assertEqual(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)), PW)
+
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = self._enter_recovery_via_set_failure(
+                td, vault, fail_root=root_a, write_before_fail=True)
+            (Path(td) / (cat.CONFIG_NAME + ".credential-pending")).unlink()
+            svc.save_config("", "", "")
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+
+    def test_non_recovering_anonymous_and_clear_saves_preserve_contract(self):
+        root_a = f"{self.origin}/opds"
+        # Non-recovering save_config("", "", None) and anonymous save work with no vault.
+        with tempfile.TemporaryDirectory() as td:
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            res1 = svc.save_config(root_a, "", None)
+            self.assertEqual(res1, {"root_url": root_a, "username": "",
+                                    "configured": True, "revision": 1})
+            res2 = svc.save_config("", "", None)
+            self.assertEqual(res2, {"root_url": "", "username": "",
+                                    "configured": False, "revision": 2})
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+
+        # Non-recovering save_config("", "", "") deletes prior root_a password (not "").
+        with tempfile.TemporaryDirectory() as td:
+            deleted = []
+
+            class RecordingVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    deleted.append(account)
+                    super().delete_password(service, account)
+
+            vault = RecordingVault()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            svc.save_config(root_a, USER, PW)
+            svc.save_config("", "", "")
+            self.assertEqual(deleted, [root_a])
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+
+        # Failed _begin_credential_change on clean service leaves recovery_required False.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            with mock.patch("tempfile.mkstemp", side_effect=OSError("read-only fs")):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+            self.assertEqual(vault.store, {})
+
+    def test_config_and_recovery_file_safety(self):
+        root_a = f"{self.origin}/opds"
+
+        # 1. Symlink config: _load_config refuses, save_config refuses before vault.
+        with tempfile.TemporaryDirectory() as td:
+            outside = Path(td) / "outside.json"
+            outside_text = json.dumps({"root_url": root_a, "username": USER, "revision": 5})
+            outside.write_text(outside_text, encoding="utf-8")
+            data_dir = Path(td) / "data"
+            data_dir.mkdir()
+            create_test_symlink_or_skip(data_dir / cat.CONFIG_NAME, outside)
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                str(data_dir), limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            self.assertEqual(svc.get_config(), {"root_url": "", "username": "",
+                                                "configured": False, "revision": 0})
+            with self.assertRaises(cat.CatalogError) as ctx:
+                svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertEqual(vault.store, {})
+            self.assertEqual(outside.read_text(encoding="utf-8"), outside_text)
+
+        # 2. Depth-1500 JSON, oversized config, directory config, and UTF-8 BOM config.
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / cat.CONFIG_NAME
+            cfg_path.write_text("[" * 1500 + "0" + "]" * 1500, encoding="utf-8")
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            self.assertFalse(svc.get_config()["configured"])
+
+            valid_json = json.dumps({"root_url": root_a, "username": USER, "revision": 2})
+            exact_cap = valid_json + " " * (64 * 1024 - len(valid_json))
+            cfg_path.write_text(exact_cap, encoding="utf-8")
+            svc_exact = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            self.assertEqual(svc_exact.get_config(),
+                             {"root_url": root_a, "username": USER,
+                              "configured": True, "revision": 2})
+
+            cfg_path.write_text(exact_cap + " ", encoding="utf-8")
+            svc_big = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            self.assertFalse(svc_big.get_config()["configured"])
+
+            bom_payload = ("\ufeff" + json.dumps(
+                {"root_url": root_a, "username": USER, "revision": 2})).encode("utf-8")
+            cfg_path.write_bytes(bom_payload)
+            svc_bom = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            self.assertEqual(svc_bom.get_config(),
+                             {"root_url": root_a, "username": USER,
+                              "configured": True, "revision": 2})
+
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / cat.CONFIG_NAME).mkdir()
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            self.assertFalse(svc.get_config()["configured"])
+            with self.assertRaises(cat.CatalogError) as ctx:
+                svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertEqual(vault.store, {})
+
+        # 3. Symlink (broken & live) and directory at .credential-pending refuse
+        # before touching the vault.
+        for kind in ("broken_symlink", "live_symlink", "directory"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                data_dir = Path(td) / "data"
+                data_dir.mkdir()
+                pending_path = data_dir / (cat.CONFIG_NAME + ".credential-pending")
+                if kind == "broken_symlink":
+                    create_test_symlink_or_skip(pending_path, Path(td) / "missing.txt")
+                elif kind == "live_symlink":
+                    target = Path(td) / "target.txt"
+                    target.write_text("keep", encoding="utf-8")
+                    create_test_symlink_or_skip(pending_path, target)
+                else:
+                    pending_path.mkdir()
+                vault = FakeKeyring()
+                svc = cat.CalibreCatalogService(
+                    str(data_dir), limit=opds.Limits(timeout_seconds=5),
+                    keyring_factory=lambda v=vault: v)
+                self.assertTrue(svc.get_config().get("recovery_required"))
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+                self.assertEqual(ctx.exception.status, 503)
+                self.assertEqual(vault.store, {})
+                if kind == "live_symlink":
+                    self.assertEqual((Path(td) / "target.txt").read_text(encoding="utf-8"), "keep")
+
+        # 4. Depth-1500 & oversized .credential-pending never crash init/recovery.
+        with tempfile.TemporaryDirectory() as td:
+            pending_path = Path(td) / (cat.CONFIG_NAME + ".credential-pending")
+            for raw_pending in ("[" * 1500 + "0" + "]" * 1500, "x" * (70 * 1024)):
+                pending_path.write_text(raw_pending, encoding="utf-8")
+                vault = FakeKeyring()
+                svc = cat.CalibreCatalogService(
+                    td, limit=opds.Limits(timeout_seconds=5),
+                    keyring_factory=lambda v=vault: v)
+                self.assertTrue(svc.get_config().get("recovery_required"))
+                with self.assertRaises(cat.CatalogError):
+                    svc.save_config("", "", None)
+                svc.save_config(root_a, USER, PW)
+                self.assertFalse(svc.get_config().get("recovery_required", False))
+
+        # 5. FIFO at config or .credential-pending never blocks (POSIX).
+        if hasattr(os, "mkfifo"):
+            with tempfile.TemporaryDirectory() as td:
+                os.mkfifo(Path(td) / cat.CONFIG_NAME)
+                vault = FakeKeyring()
+                svc = cat.CalibreCatalogService(
+                    td, limit=opds.Limits(timeout_seconds=5),
+                    keyring_factory=lambda: vault)
+                self.assertFalse(svc.get_config()["configured"])
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+                self.assertEqual(ctx.exception.status, 503)
+                self.assertEqual(vault.store, {})
+
+            with tempfile.TemporaryDirectory() as td:
+                os.mkfifo(Path(td) / (cat.CONFIG_NAME + ".credential-pending"))
+                vault = FakeKeyring()
+                svc = cat.CalibreCatalogService(
+                    td, limit=opds.Limits(timeout_seconds=5),
+                    keyring_factory=lambda: vault)
+                self.assertTrue(svc.get_config().get("recovery_required"))
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+                self.assertEqual(ctx.exception.status, 503)
+                self.assertEqual(vault.store, {})
+
+        # 6. _begin_credential_change cleans up temp files on replace failure
+        # and closes fd if os.fdopen fails; _read_small_regular_file suppresses
+        # os.close OSError; _validate_regular_target fails closed on OSError.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            with mock.patch("os.replace", side_effect=OSError("replace fail")):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertEqual(list(Path(td).iterdir()), [])
+
+            closed_fds = []
+            real_close = os.close
+            real_mkstemp = cat.tempfile.mkstemp
+            opened_fds = []
+
+            def spy_mkstemp(**kwargs):
+                fd, path = real_mkstemp(**kwargs)
+                opened_fds.append(fd)
+                return fd, path
+
+            def spy_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+
+            with mock.patch("tempfile.mkstemp", side_effect=spy_mkstemp), \
+                 mock.patch("os.fdopen", side_effect=OSError("fdopen fail")), \
+                 mock.patch("os.close", side_effect=spy_close):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertEqual(len(opened_fds), 1)
+            self.assertIn(opened_fds[0], closed_fds)
+            self.assertEqual(list(Path(td).iterdir()), [])
+
+            cfg_path = Path(td) / cat.CONFIG_NAME
+            cfg_path.write_text("{}", encoding="utf-8")
+
+            def fail_close(fd):
+                real_close(fd)
+                raise OSError("close EIO")
+
+            with mock.patch("os.close", side_effect=fail_close):
+                self.assertEqual(cat._read_small_regular_file(str(cfg_path), 64 * 1024), b"{}")
+
+            real_lstat = os.lstat
+
+            def deny_config_lstat(path, *args, **kwargs):
+                if os.fspath(path) == str(cfg_path):
+                    raise PermissionError("denied")
+                return real_lstat(path, *args, **kwargs)
+
+            with mock.patch("os.lstat", side_effect=deny_config_lstat):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, "", None)
+                self.assertEqual(ctx.exception.status, 503)
+                with self.assertRaises(cat.CatalogError) as ctx2:
+                    svc.save_config(root_a, USER, PW)
+                self.assertEqual(ctx2.exception.status, 503)
+            self.assertEqual(vault.store, {})
+
+        # 7. Low-level durability, TOCTOU descriptor checks, anonymous makedirs,
+        # and get_config lock coverage.
+        with tempfile.TemporaryDirectory() as td:
+            # _fsync_dir invokes os.fsync and suppresses OSError.
+            with mock.patch("os.fsync", wraps=os.fsync) as fsync_spy:
+                cat._fsync_dir(td)
+            self.assertEqual(fsync_spy.call_count, 1)
+            with mock.patch("os.open", side_effect=OSError("no dir open")):
+                cat._fsync_dir(td)
+
+            # _read_small_regular_file sets O_NOFOLLOW/O_NONBLOCK, closes fd,
+            # and re-checks S_ISREG, st_size on fstat, and stream byte cap.
+            sample = Path(td) / "sample.json"
+            sample.write_bytes(b"12345")
+            seen_open = []
+            seen_close = []
+            real_open = os.open
+            real_close = os.close
+
+            def spy_open(path, flags, *args):
+                fd = real_open(path, flags, *args)
+                seen_open.append((fd, flags))
+                return fd
+
+            def spy_close_read(fd):
+                seen_close.append(fd)
+                return real_close(fd)
+
+            with mock.patch("os.open", side_effect=spy_open), \
+                 mock.patch("os.close", side_effect=spy_close_read):
+                self.assertEqual(cat._read_small_regular_file(str(sample), 64), b"12345")
+            self.assertEqual(len(seen_open), 1)
+            opened_fd, used_flags = seen_open[0]
+            self.assertIn(opened_fd, seen_close)
+            expected_nofollow = getattr(os, "O_NOFOLLOW", 0)
+            expected_nonblock = getattr(os, "O_NONBLOCK", 0)
+            self.assertEqual(used_flags & expected_nofollow, expected_nofollow)
+            self.assertEqual(used_flags & expected_nonblock, expected_nonblock)
+
+            real_st = os.stat(sample)
+            fifo_st = os.stat_result((stat.S_IFIFO | 0o600,) + real_st[1:])
+            with mock.patch("os.fstat", return_value=fifo_st):
+                self.assertIsNone(cat._read_small_regular_file(str(sample), 64))
+
+            big_st = os.stat_result(real_st[:6] + (65,) + real_st[7:])
+            with mock.patch("os.fstat", return_value=big_st):
+                self.assertIsNone(cat._read_small_regular_file(str(sample), 64))
+
+            read_chunks = iter([b"123456", b"78901", b""])
+            with mock.patch("os.read", side_effect=lambda fd, n: next(read_chunks)):
+                self.assertIsNone(cat._read_small_regular_file(str(sample), 10))
+
+            # _begin_credential_change fsyncs file and dir; _finish_credential_change
+            # fsyncs dir.
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            with mock.patch("os.fsync", wraps=os.fsync) as file_fsync, \
+                 mock.patch.object(cat, "_fsync_dir", wraps=cat._fsync_dir) as dir_fsync:
+                svc._begin_credential_change([root_a])
+            self.assertGreaterEqual(file_fsync.call_count, 2)
+            dir_fsync.assert_called_once_with(td)
+            with mock.patch("os.fsync", wraps=os.fsync) as file_only_fsync, \
+                 mock.patch.object(cat, "_fsync_dir") as noop_dir_fsync:
+                svc._begin_credential_change([root_a])
+            self.assertEqual(file_only_fsync.call_count, 1)
+            noop_dir_fsync.assert_called_once_with(td)
+            with mock.patch.object(cat, "_fsync_dir", wraps=cat._fsync_dir) as finish_dir_fsync:
+                svc._finish_credential_change()
+            finish_dir_fsync.assert_called_once_with(td)
+
+            # get_config checks os.path.lexists while holding self._lock.
+            lock_states = []
+            real_lexists = os.path.lexists
+
+            def spy_lexists(path):
+                lock_states.append(svc._lock.locked())
+                return real_lexists(path)
+
+            with mock.patch("os.path.lexists", side_effect=spy_lexists):
+                svc.get_config()
+            self.assertEqual(lock_states, [True])
+
+            # Anonymous save creates a missing nested data_dir before writing config.
+            nested = Path(td) / "missing" / "nested"
+            svc_nested = cat.CalibreCatalogService(
+                str(nested), limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            svc_nested.save_config(root_a, "", None)
+            self.assertTrue((nested / cat.CONFIG_NAME).is_file())
 
 
 class NavigationTests(CatalogMixin):

@@ -359,25 +359,67 @@ class PromptPreset(BaseModel):
     builtin: bool = False
 
 
+_MAX_CONFIG_JSON_DEPTH = 250
+
+
 def _reject_json_constant(name):
     """json.loads accepts NaN/Infinity by default; a config body must not."""
     raise ValueError(f"Provider request body cannot contain {name}")
 
 
-def _reject_nonfinite(value):
-    """Reject float infinities anywhere in a provider body, with no coercion.
+def _reject_config_json_constant(name):
+    """json.load accepts NaN/Infinity by default; config.json must not."""
+    raise ValueError(f"Configuration JSON cannot contain {name}")
+
+
+def _parse_finite_float(text):
+    """Reject overflowing JSON float literals such as 1e310 during config load."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("Configuration JSON cannot contain non-finite numbers")
+    return value
+
+
+def _json_nesting_exceeds(value, limit=_MAX_CONFIG_JSON_DEPTH):
+    """Return whether container nesting exceeds ``limit`` without recursing."""
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            children = current.values()
+        elif isinstance(current, (list, tuple)):
+            children = current
+        else:
+            continue
+        next_depth = depth + 1
+        if next_depth > limit:
+            return True
+        stack.extend((item, next_depth) for item in children
+                     if isinstance(item, (dict, list, tuple)))
+    return False
+
+
+def _reject_nonfinite(value, *, max_depth=_MAX_CONFIG_JSON_DEPTH):
+    """Reject non-finite floats or excessive nesting in a provider body.
 
     A finite JSON integer keeps its full size; only values that cannot be
-    written back as readable JSON are refused.
+    written back as readable JSON or exceed the nesting bound are refused.
     """
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError("Provider request body must contain only finite JSON numbers")
-    if isinstance(value, dict):
-        for item in value.values():
-            _reject_nonfinite(item)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            _reject_nonfinite(item)
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, float) and not math.isfinite(current):
+            raise ValueError("Provider request body must contain only finite JSON numbers")
+        if isinstance(current, dict):
+            children = current.values()
+        elif isinstance(current, (list, tuple)):
+            children = current
+        else:
+            continue
+        next_depth = depth + 1
+        if next_depth > max_depth:
+            raise ValueError("Provider request body nesting exceeds limit")
+        stack.extend((item, next_depth) for item in children)
 
 
 class AppConfig(BaseModel):
@@ -421,12 +463,15 @@ class AppConfig(BaseModel):
                     raise ValueError("Raw provider request body is required when declared authoritative")
                 try:
                     parsed = json.loads(raw, parse_constant=_reject_json_constant)
-                except (TypeError, ValueError) as error:
+                except (TypeError, ValueError, RecursionError) as error:
                     raise ValueError("Raw provider request body is not valid JSON") from error
                 if not isinstance(parsed, dict):
                     raise ValueError("Raw provider request body must be a JSON object")
                 updated["provider_extra_body"] = parsed
-            _reject_nonfinite(updated.get("provider_extra_body"))
+            _reject_nonfinite(
+                updated.get("provider_extra_body"),
+                max_depth=_MAX_CONFIG_JSON_DEPTH - 2,
+            )
             data = {**data, section: updated}
         return data
 
@@ -501,14 +546,20 @@ def load_app_config_result(path: str) -> AppConfigLoadResult:
     if not os.path.exists(path):
         return AppConfigLoadResult({}, ())
     try:
-        with open(path, "r", encoding="utf-8") as config_file:
-            loaded = json.load(config_file)
+        with open(path, "r", encoding="utf-8-sig") as config_file:
+            loaded = json.load(
+                config_file,
+                parse_constant=_reject_config_json_constant,
+                parse_float=_parse_finite_float,
+            )
+        if _json_nesting_exceeds(loaded):
+            raise ValueError(f"Configuration JSON nesting exceeds {_MAX_CONFIG_JSON_DEPTH} levels")
     except OSError as exc:
         logger.warning("Could not read %s, using defaults: %s", os.path.basename(path), exc.strerror)
         return AppConfigLoadResult(
             {}, (ConfigWarning("$", "Configuration file could not be read"),), read_error=exc
         )
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         logger.warning("Damaged JSON in %s, using defaults: %s", os.path.basename(path), exc)
         return AppConfigLoadResult(
             {}, (ConfigWarning("$", "Configuration file could not be read"),), True
