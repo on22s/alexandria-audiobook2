@@ -109,7 +109,8 @@ class TtsAssetBoundaryTests(unittest.TestCase):
                     patch.object(runner.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as cleanup:
                 self.assertEqual([], runner._run_tts_worker(payload, 'remote',
                     {'remote_root': '/remote checkout', 'remote_python': '/remote python'}, tmp, '/output', 'fixture-host'))
-            args = shlex.split(commands[-1][2]); self.assertEqual(created, args[args.index('--asset-root') + 1])
+            self.assertEqual(['ssh', '--', 'fixture-host'], commands[-1][:3])
+            args = shlex.split(commands[-1][3]); self.assertEqual(created, args[args.index('--asset-root') + 1])
             self.assertIn('--payload-stdin', args)
             decoded = json.loads(inputs[-1])
             self.assertNotIn('_asset_root', decoded)
