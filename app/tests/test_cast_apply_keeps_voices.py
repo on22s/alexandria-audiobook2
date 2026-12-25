@@ -761,6 +761,51 @@ class AliasTests(ApplyCase):
         self.assertEqual([ended, busy], body["warnings"])
 
 
+class OtherSpellingTests(ApplyCase):
+    """The script calls a character by another spelling than the saved card."""
+    FULL = {**TENOR, "seed": 77, "ready": True, "age_group": "senior", "style_timeline": [{"from_index": 0, "character_style": "Hushed"}],
+            "versions": {"young": RYAN}, "version_timeline": [{"from_index": 1, "version_id": "young"}],
+            "candidates": [saved("one", TENOR), saved("two", RYAN)], "active_candidate": "one"}
+
+    def get_new_cards(self, name, saved_name, card):
+        """-> [(the notes, the new card)] for the open book and for a saved one, and the old card stays as it is"""
+        result = []
+        for label, warnings, voices in self.apply_everywhere({saved_name: card}, [name] * 2, {name: "member"}):
+            new = voices[name]
+            result.append((label, warnings, {**new, "candidates": without_date(new.get("candidates", []))}))
+            if saved_name != name:
+                self.assertEqual(card, voices[saved_name])
+        return result
+
+    def test_the_new_card_keeps_the_same_details_as_under_the_name_of_the_script(self):
+        self.write_library(member=BASS)
+        chapters = {**self.FULL, "narrator_strategy": "chapter", "versions": {STATE: clone("old.wav", persona_state={"n": 1})}}
+        for name, saved_name, card in (("ZO\u00cb", "Zoe", self.FULL), ("Zoe\u0308", "Zo\u00eb", self.FULL), ("Narrator", "NARRATOR", self.FULL),
+                                       ("Narrator", "narrator", chapters)):
+            with self.subTest(name=name, saved_name=saved_name, versions=list(card["versions"])):
+                expected = self.get_new_cards(name, name, card)
+                self.assertEqual(expected, self.get_new_cards(name, saved_name, card))
+                for _, _, new in expected:
+                    self.assertEqual({field: card[field] for field in ("seed", "ready", "age_group", "style_timeline")},
+                                     {field: new.get(field) for field in ("seed", "ready", "age_group", "style_timeline")})
+                    self.assertLessEqual(card["versions"].keys(), new["versions"].keys())
+
+    def test_a_link_stays_on_the_card_that_has_it(self):
+        self.write_library(member=BASS)
+        for link in ("alias_of", "alias"):
+            for label, warnings, new in self.get_new_cards("BEN", "Ben", {**ERIC, "seed": 5, link: "ANNA"}):
+                with self.subTest(label, link=link):
+                    self.assertEqual(([], {**BASS, "seed": 5, "candidates": []}), (warnings, new))
+
+    def test_somebody_with_a_near_name_gives_nothing(self):
+        """The renderer reads such names as one if one has no card. They are two people for everything else."""
+        self.write_library(member=BASS)
+        for name, saved_name in (("ANN ABELL", "ANNA BELL"), ("Mr Pell", "MR. PELL")):
+            for label, _, new in self.get_new_cards(name, saved_name, self.FULL):
+                with self.subTest(label, name=name):
+                    self.assertEqual({**BASS, "candidates": []}, new)
+
+
 class NarratorTests(ApplyCase):
     LINES = ({}, {"narrator_gender": "female"}, {"focus_gender": "male"}, {"narrator_age_group": "child"},
              {"focus_age_group": "adult"}, {"narrator_version": "old"}, {"chapter_narrator_version": STATE})
