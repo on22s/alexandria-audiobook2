@@ -187,9 +187,9 @@ def _is_reparse_point(info):
 
 
 def _is_same_file_identity(first, second):
-    """Compare stat identities without rejecting Windows zero-inode files."""
-    if first.st_ino == 0 or second.st_ino == 0:
-        return True
+    """Compare stat identities without rejecting equal Windows zero-inode files."""
+    if first.st_ino == 0 and second.st_ino == 0:
+        return first.st_dev == second.st_dev
     return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
 
 
@@ -285,12 +285,20 @@ def _open_slice_output_file(path):
         raise ValueError("%s is unavailable" % label) from error
     if existing is not None:
         _check_regular_lstat(existing, label)
-    flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+        if existing.st_nlink > 1:
+            raise ValueError("%s cannot be a hard link" % label)
+    flags = (os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
              | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     descriptor = _open_nofollow_fd(raw_path, flags, label=label)
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
             raise ValueError("%s must be a regular file" % label)
+        if opened.st_nlink > 1:
+            raise ValueError("%s cannot be a hard link" % label)
+        if existing is not None and not _is_same_file_identity(existing, opened):
+            raise ValueError("%s changed during open" % label)
+        os.ftruncate(descriptor, 0)
         stream = os.fdopen(descriptor, "wb")
         descriptor = None
         return stream
@@ -337,8 +345,10 @@ def _validate_result_path(path):
         raise _ResultWriteError(str(error)) from error
     if raw_path.endswith(("/", os.sep)) or (os.altsep and raw_path.endswith(os.altsep)):
         raise _ResultWriteError("result path must be a regular file")
+    raw_parts = raw_path.replace("\\", "/").split("/")
     raw = Path(raw_path)
-    if ".." in raw.parts or raw.name in ("", ".", ".."):
+    if ".." in raw.parts or ".." in raw_parts \
+            or raw.name in ("", ".", "..") or raw_parts[-1] in ("", "."):
         raise _ResultWriteError("result path is invalid")
     if not is_plain_path(raw_path):
         raise _ResultWriteError("result path must not traverse symbolic links")
@@ -401,6 +411,10 @@ def _atomic_write_result_bytes(path, payload):
                 current_parent = os.lstat(canonical_parent)
             except OSError as error:
                 raise _ResultWriteError("result parent directory is unavailable") from error
+            try:
+                _check_dir_lstat(current_parent, "result parent directory")
+            except ValueError as error:
+                raise _ResultWriteError(str(error)) from error
             if not _is_same_file_identity(current_parent, os.fstat(parent_fd)):
                 raise _ResultWriteError("result parent directory changed during write")
         os.replace(tmp_path, str(canonical_target))
@@ -820,9 +834,11 @@ def _align_row(model, row, language, decode, work_dir):
         if est_start is None or est_end is None:
             raise ValueError("planned window duration is invalid")
         planned_seconds = est_end - est_start
-        if not math.isfinite(planned_seconds) or planned_seconds <= 0:
+        scaled_frames = planned_seconds * rate
+        if not math.isfinite(planned_seconds) or planned_seconds <= 0 \
+                or not math.isfinite(scaled_frames):
             raise ValueError("planned window duration is invalid")
-        end_frame = min(total_frames, cursor_frame + int(round(planned_seconds * rate)))
+        end_frame = min(total_frames, cursor_frame + int(round(scaled_frames)))
         if end_frame <= cursor_frame:
             raise ValueError("planned window has no frames")
         calls = 0

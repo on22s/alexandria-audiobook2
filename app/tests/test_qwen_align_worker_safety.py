@@ -121,6 +121,8 @@ class ResultAtomicWriteSafetyTests(unittest.TestCase):
             str(self.root / "bad\x00.json"),
             str(self.root / "bad\ud800.json"),
             str(self.root / ".." / "escape.json"),
+            str(self.root / "nonexistent") + os.sep + ".",
+            str(self.root / "nonexistent") + "/.",
             str(sub),
             str(self.root / "trailing") + os.sep,
         ):
@@ -219,6 +221,48 @@ class ResultAtomicWriteSafetyTests(unittest.TestCase):
         self.assertEqual("KEEP", victim.read_text(encoding="utf-8"))
         self.assertEqual([], list(self.root.glob(".qwen-result-*")))
 
+        # Parent directory swap between mkstemp and os.replace must also refuse.
+        swap_parent = self.root / "swap_parent"
+        swap_parent.mkdir()
+        moved_parent = self.root / "moved_parent"
+        outside_parent = self.root / "outside_parent"
+        outside_parent.mkdir()
+        raced_parent_target = swap_parent / "result.json"
+        parent_raced = []
+
+        def swap_parent_after_file_fsync(fd):
+            real_fsync(fd)
+            if not parent_raced and stat.S_ISREG(os.fstat(fd).st_mode):
+                parent_raced.append(True)
+                swap_parent.rename(moved_parent)
+                create_test_symlink_or_skip(swap_parent, outside_parent, target_is_directory=True)
+
+        with patch.object(worker.os, "fsync", side_effect=swap_parent_after_file_fsync):
+            with self.assertRaises(ValueError):
+                worker._write_result(raced_parent_target, {"ok": True})
+        self.assertEqual([], list(outside_parent.iterdir()))
+
+        # Replacing parent directory with a different real directory must also refuse.
+        real_swap_parent = self.root / "real_swap_parent"
+        real_swap_parent.mkdir()
+        real_moved = self.root / "real_moved_parent"
+        real_replacement = self.root / "real_replacement_parent"
+        real_replacement.mkdir()
+        real_parent_target = real_swap_parent / "result.json"
+        real_raced = []
+
+        def swap_parent_to_dir(fd):
+            real_fsync(fd)
+            if not real_raced and stat.S_ISREG(os.fstat(fd).st_mode):
+                real_raced.append(True)
+                real_swap_parent.rename(real_moved)
+                real_replacement.rename(real_swap_parent)
+
+        with patch.object(worker.os, "fsync", side_effect=swap_parent_to_dir):
+            with self.assertRaisesRegex(ValueError, "changed during write"):
+                worker._write_result(real_parent_target, {"ok": True})
+        self.assertEqual([], list(real_swap_parent.iterdir()))
+
     def test_write_result_refuses_non_finite_and_surrogates_without_touching_file(self):
         dest = self.root / "result.json"
         dest.write_text('{"ok": true}', encoding="utf-8")
@@ -288,6 +332,7 @@ class JobJsonDepthOverflowSurrogateTests(unittest.TestCase):
                 worker._check_json_nesting_depth(valid_text, 4)
 
         for invalid_text in (
+            '"unterminated',
             '{"a": "unterminated',
             '}{',
             '[]]',
@@ -318,6 +363,7 @@ class JobJsonDepthOverflowSurrogateTests(unittest.TestCase):
 
     def test_main_refuses_non_finite_duplicate_keys_and_oversized_int_strings(self):
         for label, raw in (
+            ("non_dict_list", "[]"),
             ("nan", '{"device": "cpu", "x": NaN}'),
             ("inf", '{"device": "cpu", "x": Infinity}'),
             ("neg_inf", '{"device": "cpu", "x": -Infinity}'),
@@ -376,6 +422,9 @@ class JobJsonDepthOverflowSurrogateTests(unittest.TestCase):
                 self.assertEqual("job rows are malformed.", doc["error"])
 
         # Direct helper calls must raise ValueError, never OverflowError.
+        self.assertIsNone(worker._to_finite_float(float("inf")))
+        self.assertIsNone(worker._to_finite_float(float("-inf")))
+        self.assertIsNone(worker._to_finite_float(float("nan")))
         with self.assertRaises(ValueError):
             worker._check_slice_tokens([{"text": "a", "start_time": 0.0, "end_time": 10**400}], 1.0)
         with self.assertRaises(ValueError):
@@ -386,8 +435,18 @@ class JobJsonDepthOverflowSurrogateTests(unittest.TestCase):
                 None,
                 self.root,
             )
+        with self.assertRaises(ValueError):
+            worker._align_row(
+                object(),
+                {"id": "r0", "wav_path": str(self.wav), "text": "hi", "duration_sec": 1e308},
+                "English",
+                None,
+                self.root,
+            )
 
     def test_surrogates_never_raise_unicode_encode_error(self):
+        self.assertTrue(worker._has_surrogate("\ud800"))
+        self.assertTrue(worker._has_surrogate("\udfff"))
         with self.assertRaises(ValueError) as ctx:
             worker._get_result_row_bytes("r\ud800", [], [], False)
         self.assertIs(type(ctx.exception), ValueError)
@@ -637,11 +696,28 @@ class RegularFileIdentityAndRowValidationTests(unittest.TestCase):
                 self.assertEqual(b'{"ok": true}', stream.read())
             self.assertEqual(len(b'{"ok": true}'), size)
 
-        # Non-zero st_ino mismatch must be refused as a TOCTOU swap.
-        with patch.object(worker.os, "lstat", side_effect=lambda p, *a, **kw: _stat_clone(real_lstat(p, *a, **kw), st_dev=1, st_ino=101)), \
-                patch.object(worker.os, "fstat", side_effect=lambda fd: _stat_clone(real_fstat(fd), st_dev=1, st_ino=202)):
-            with self.assertRaisesRegex(ValueError, "changed during open"):
-                worker._open_regular_file(job, max_bytes=1024, label="job file")
+        # Non-zero st_ino mismatch, st_dev mismatch, and mixed zero/non-zero must be refused.
+        for label, d1, i1, d2, i2 in (
+            ("ino_swap", 1, 101, 1, 202),
+            ("dev_swap_same_ino", 1, 101, 2, 101),
+            ("dev_swap_zero_ino", 1, 0, 2, 0),
+            ("real_to_zero_ino", 1, 101, 1, 0),
+        ):
+            with self.subTest(label=label):
+                with patch.object(worker.os, "lstat", side_effect=lambda p, *a, _d=d1, _i=i1, **kw: _stat_clone(real_lstat(p, *a, **kw), st_dev=_d, st_ino=_i)), \
+                        patch.object(worker.os, "fstat", side_effect=lambda fd, _d=d2, _i=i2: _stat_clone(real_fstat(fd), st_dev=_d, st_ino=_i)):
+                    with self.assertRaisesRegex(ValueError, "changed during open"):
+                        worker._open_regular_file(job, max_bytes=1024, label="job file")
+
+        # Symlinked parent directory refused even when final component is regular.
+        outside = self.root / "outside_regular"
+        outside.mkdir()
+        inner_job = outside / "job.json"
+        inner_job.write_text("{}", encoding="utf-8")
+        link_parent = self.root / "link_parent_job"
+        create_test_symlink_or_skip(link_parent, outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symbolic links"):
+            worker._open_regular_file(link_parent / "job.json", max_bytes=1024, label="job file")
 
     def test_bounded_sizes_for_job_and_wav(self):
         job = self.root / "sized_job.json"
@@ -653,6 +729,19 @@ class RegularFileIdentityAndRowValidationTests(unittest.TestCase):
             rc = worker.main(["qwen_align_worker.py", str(job), str(out)])
         self.assertEqual(1, rc)
         self.assertEqual("invalid job: oversized.", json.loads(out.read_text(encoding="utf-8"))["error"])
+
+        # Growth after lstat (fstat check) and growth after fstat (read check).
+        real_lstat = worker.os.lstat
+        real_fstat = worker.os.fstat
+        with patch.object(worker, "MAX_JOB_BYTES", len(payload) - 1), \
+                patch.object(worker.os, "lstat", side_effect=lambda p, *a, **kw: _stat_clone(real_lstat(p, *a, **kw), st_size=10)):
+            with self.assertRaises(worker._OversizedFileError):
+                worker._open_regular_file(job, max_bytes=worker.MAX_JOB_BYTES, label="job file")
+        with patch.object(worker, "MAX_JOB_BYTES", len(payload) - 1), \
+                patch.object(worker.os, "lstat", side_effect=lambda p, *a, **kw: _stat_clone(real_lstat(p, *a, **kw), st_size=10)), \
+                patch.object(worker.os, "fstat", side_effect=lambda fd: _stat_clone(real_fstat(fd), st_size=10)):
+            with self.assertRaises(worker._OversizedFileError):
+                worker._read_job_document(job)
 
         # Exact WAV bound succeeds; 1 byte over fails.
         wav_size = self.wav.stat().st_size
@@ -709,6 +798,53 @@ class RegularFileIdentityAndRowValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             worker._write_slice_wav(self.wav, sym_dst, 0, 100)
         self.assertEqual(b"KEEP", victim.read_bytes())
+
+        # Hard-link destination and symlinked parent refused without overwriting victim.
+        if hasattr(os, "link"):
+            hl_dst = self.root / "hl_dst.wav"
+            os.link(victim, hl_dst)
+            with self.assertRaisesRegex(ValueError, "hard link"):
+                worker._write_slice_wav(self.wav, hl_dst, 0, 100)
+            self.assertEqual(b"KEEP", victim.read_bytes())
+
+            # Raced hard link planted after lstat must also be refused before truncation.
+            raced_hl = self.root / "raced_hl.wav"
+            real_open = worker.os.open
+
+            def plant_hardlink_on_open(path, flags, *args, **kwargs):
+                if Path(path) == raced_hl:
+                    os.link(victim, raced_hl)
+                return real_open(path, flags, *args, **kwargs)
+
+            with patch.object(worker.os, "open", side_effect=plant_hardlink_on_open):
+                with self.assertRaisesRegex(ValueError, "hard link"):
+                    worker._write_slice_wav(self.wav, raced_hl, 0, 100)
+            self.assertEqual(b"KEEP", victim.read_bytes())
+
+        outside_dir = self.root / "outside_slice"
+        outside_dir.mkdir()
+        linked_dir = self.root / "linked_slice_dir"
+        create_test_symlink_or_skip(linked_dir, outside_dir, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symbolic links"):
+            worker._write_slice_wav(self.wav, linked_dir / "slice.wav", 0, 100)
+
+        # Portable reparse-point destination refused even without O_NOFOLLOW.
+        plain_dst = self.root / "reparse_dst.wav"
+        plain_dst.write_bytes(b"KEEP")
+        real_lstat = worker.os.lstat
+        reparse_flag = 0x0400
+
+        def fake_reparse_dst(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if Path(path).name == plain_dst.name:
+                return _stat_clone(info, st_file_attributes=reparse_flag)
+            return info
+
+        with patch.object(worker.stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_flag, create=True), \
+                patch.object(worker.os, "lstat", side_effect=fake_reparse_dst):
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                worker._write_slice_wav(self.wav, plain_dst, 0, 100)
+        self.assertEqual(b"KEEP", plain_dst.read_bytes())
 
 
 class SliceDirValidationAndParityTests(unittest.TestCase):
@@ -864,6 +1000,16 @@ class SliceDirValidationAndParityTests(unittest.TestCase):
         self.assertIn("could not create alignment scratch", doc["error"])
         self.assertEqual([], dirs)
         self.assertEqual([], list(outside.iterdir()))
+
+        # Direct create=True identity mismatch between lstat and O_DIRECTORY open must refuse.
+        real_slice = self.job_dir / "id_swap_slices"
+        real_slice.mkdir()
+        real_lstat = worker.os.lstat
+        real_fstat = worker.os.fstat
+        with patch.object(worker.os, "lstat", side_effect=lambda p, *a, **kw: _stat_clone(real_lstat(p, *a, **kw), st_dev=1, st_ino=11)), \
+                patch.object(worker.os, "fstat", side_effect=lambda fd: _stat_clone(real_fstat(fd), st_dev=1, st_ino=22)):
+            with self.assertRaisesRegex(ValueError, "changed during validation"):
+                worker._resolve_slice_dir(real_slice, self.job_dir / "job.json", create=True)
 
 
 _OMIT = object()
