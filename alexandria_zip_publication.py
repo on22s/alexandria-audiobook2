@@ -1,6 +1,7 @@
 """Recoverable publication and native reader admission for Preparer ZIP families."""
 from contextlib import contextmanager, ExitStack
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,11 @@ class ZipFamilyBusyError(ZipPublicationError):
 
 JOURNAL_SUFFIX = '.volumes.pending.json'
 MANIFEST_SUFFIX = '.volumes.json'
+logger = logging.getLogger(__name__)
+
+
+def _is_stage_workspace_name(output, name):
+    return re.fullmatch(re.escape('.' + output.name + '.volumes-stage-') + r'[a-zA-Z0-9_]+', name) is not None
 
 
 def _get_output(path):
@@ -273,7 +279,7 @@ def _get_journal(output):
                 or document['phase'] not in ('prepared', 'cleanup', 'rolled_back')
                 or not isinstance(originals, dict) or not isinstance(replacements, dict)
                 or not isinstance(workspace, str)
-                or not re.fullmatch(re.escape('.' + output.name + '.volumes-stage-') + r'[a-zA-Z0-9_]+', workspace)
+                or not _is_stage_workspace_name(output, workspace)
                 or manifest_name not in originals or manifest_name not in replacements):
             raise ValueError('Invalid journal structure')
         _get_names(output, [name for name in originals if name != manifest_name])
@@ -387,14 +393,82 @@ def _recover_publication(output, document):
     _retire_publication(output, document)
 
 
+def _is_empty_orphan_stage_dir(entry):
+    """Return True only for a real stage folder whose previous/ is empty and whose tree has no links or extra entries."""
+    try:
+        if is_link_or_junction(entry) or not stat.S_ISDIR(entry.lstat().st_mode):
+            return False
+        children = {child.name: child for child in entry.iterdir()}
+    except OSError:
+        return False
+    if 'previous' not in children or not set(children).issubset({'previous', 'next'}):
+        return False
+    previous = children['previous']
+    try:
+        if is_link_or_junction(previous) or not stat.S_ISDIR(previous.lstat().st_mode):
+            return False
+        if any(previous.iterdir()):
+            return False
+        staged = children.get('next')
+        if staged is not None:
+            if is_link_or_junction(staged) or not stat.S_ISDIR(staged.lstat().st_mode):
+                return False
+            for item in staged.iterdir():
+                if is_link_or_junction(item) or not stat.S_ISREG(item.lstat().st_mode):
+                    return False
+    except OSError:
+        return False
+    return True
+
+
+def _log_stage_cleanup_error(error):
+    reason = ' '.join((error.strerror or type(error).__name__).split()) or type(error).__name__
+    logger.warning('Could not remove leftover ZIP staging folder (%s); leaving it in place.', reason)
+
+
+def _remove_empty_stage_dirs(output):
+    """Delete unjournaled stage folders of output that hold no moved originals. Caller holds output's lock."""
+    journal = Path(str(output) + JOURNAL_SUFFIX)
+    try:
+        if not _is_gone(journal) or any(is_link_or_junction(part) for part in output.parents):
+            return
+        entries = sorted(output.parent.iterdir(), key=lambda path: path.name)
+    except OSError as error:
+        _log_stage_cleanup_error(error)
+        return
+    removed = False
+    for entry in entries:
+        if not _is_stage_workspace_name(output, entry.name) or not _is_empty_orphan_stage_dir(entry):
+            continue
+        try:
+            shutil.rmtree(entry)
+            removed = True
+        except FileNotFoundError as error:
+            try:
+                if _is_gone(entry):
+                    continue
+            except OSError:
+                pass
+            _log_stage_cleanup_error(error)
+        except OSError as error:
+            _log_stage_cleanup_error(error)
+    if removed:
+        try:
+            sync_run_directory(output.parent)
+        except OSError as error:
+            _log_stage_cleanup_error(error)
+
+
 def ensure_recovered_zip_family(output_path):
     """Recover only a validated, stopped publisher's exact owned ZIP evidence."""
     output = _get_output(output_path)
+    journal = Path(str(output) + JOURNAL_SUFFIX)
     with _ensure_locks(output) as acquire:
-        if os.path.lexists(Path(str(output) + JOURNAL_SUFFIX)):
+        if not _is_gone(journal):
             document = _get_journal(output)
             acquire([name for name in document['originals'] if name.endswith(output.suffix)])
             _recover_publication(output, document)
+        _remove_empty_stage_dirs(output)
 
 
 def ensure_recovered_zip_folder(folder):
@@ -465,7 +539,7 @@ def apply_zip_volume_set(output_path, new_names):
     _get_names(output, new_names)
     journal = Path(str(output) + JOURNAL_SUFFIX)
     with _ensure_locks(output) as acquire:
-        if os.path.lexists(journal):
+        if not _is_gone(journal):
             document = _get_journal(output)
             acquire([name for name in document['originals'] if name.endswith(output.suffix)])
             _recover_publication(output, document)
@@ -490,6 +564,7 @@ def apply_zip_volume_set(output_path, new_names):
                     raise ZipPublicationError(f'Unmanaged replacement ZIP volume: {name}')
         originals = {name: _get_existing_hash(output.parent / name)
                      for name in dict.fromkeys(old_names + new_names + [manifest_name])}
+        _remove_empty_stage_dirs(output)
         workspace = Path(tempfile.mkdtemp(prefix='.' + output.name + '.volumes-stage-', dir=output.parent))
         stage = workspace / 'next'
         stage.mkdir()
