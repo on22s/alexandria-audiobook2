@@ -17317,8 +17317,10 @@
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_tag_proof_and_gate_with_separate_accent_siblings"
   ]
   , "test_property_speaker_traits": [
-    "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_early_time_skip_inside_initial_window_settles_at_transition"
+    "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_arbitrary_values_never_crash_normalizers_distance_or_reveal"
+    , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_early_time_skip_inside_initial_window_settles_at_transition"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_gender_reveal_hint_contract"
+    , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_malformed_entries_never_crash_summary_timeline_or_established_traits"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_ages_never_block_gender_settling"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_genders_and_unknown_ages_never_block_age_settling"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_property_tests_use_the_shared_profile"
@@ -23173,7 +23175,12 @@
     , "tests.test_speaker_similarity.TestSpeakerSimilarity.test_missing_speechbrain_fails_instead_of_falling_back"
   ]
   , "test_speaker_traits": [
-    "tests.test_speaker_traits.PassTwoTest.test_a_spoken_line_answered_narrator_records_nothing"
+    "tests.test_speaker_traits.MalformedTraitsRegressionTest.test_missing_speaker_age_group_normalizes_to_unknown"
+    , "tests.test_speaker_traits.MalformedTraitsRegressionTest.test_missing_speaker_gender_age_only_entries_are_ignored_safely"
+    , "tests.test_speaker_traits.MalformedTraitsRegressionTest.test_non_string_values_and_non_dict_entries_normalize_without_crashing"
+    , "tests.test_speaker_traits.MalformedTraitsRegressionTest.test_unknown_age_group_string_normalizes_instead_of_crashing"
+    , "tests.test_speaker_traits.MalformedTraitsRegressionTest.test_valid_trait_roundtrip_parity_preserved"
+    , "tests.test_speaker_traits.PassTwoTest.test_a_spoken_line_answered_narrator_records_nothing"
     , "tests.test_speaker_traits.PassTwoTest.test_off_records_nothing"
     , "tests.test_speaker_traits.PassTwoTest.test_on_records_the_fields_on_spoken_lines_only"
     , "tests.test_speaker_traits.PromptTest.test_a_prompt_without_the_answer_shape_is_left_alone"

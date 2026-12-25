@@ -250,6 +250,189 @@ class SummaryTest(unittest.TestCase):
             {"gender": "male", "age_group": "unknown"}, {"gender": "genderless", "age_group": "unknown"}))
 
 
+class MalformedTraitsRegressionTest(unittest.TestCase):
+    """#4108: missing, unknown, non-string, and non-dict trait inputs normalize instead of crashing."""
+
+    def test_missing_speaker_age_group_normalizes_to_unknown(self):
+        summary = st.get_speaker_trait_summary([{"speaker": "ALICE", "speaker_gender": "female"}])
+        self.assertEqual(
+            {
+                "gender": "female",
+                "age_group": "unknown",
+                "ageless": False,
+                "lines": 1,
+                "current": {"gender": "female", "age_group": "unknown"},
+                "states": [],
+            },
+            summary,
+        )
+        script = (
+            [{"speaker": "ALICE", "text": f"Early {i}.", "speaker_gender": "female"} for i in range(st.PERSIST_LINES)]
+            + [{"speaker": "ALICE", "text": f"Late {i}.", "speaker_gender": "male"} for i in range(st.PERSIST_LINES)]
+        )
+        timeline = st.get_state_timeline(script)
+        self.assertEqual(
+            [
+                {"from_entry": 0, "gender": "female", "age_group": "unknown"},
+                {"from_entry": st.PERSIST_LINES, "gender": "male", "age_group": "unknown"},
+            ],
+            timeline["ALICE"],
+        )
+        targets = st.get_persona_state_targets(script)
+        self.assertEqual(2, len(targets["ALICE"]))
+        self.assertEqual({"ALICE": "male"}, st.get_established_traits(script))
+        self.assertTrue(st._is_refuted_by_own_lines(("male", "adult"), [{"speaker_gender": "female"}]))
+
+    def test_unknown_age_group_string_normalizes_instead_of_crashing(self):
+        self.assertEqual(0, st.get_age_distance("ancient", "adult"))
+        self.assertEqual(0, st.get_age_distance("adult", "ancient"))
+        self.assertEqual(4, st.get_age_distance("Young-Child", "ADULT"))
+        self.assertEqual("unknown", st.get_library_age_group("ancient"))
+        self.assertEqual("child", st.get_library_age_group("Young-Child"))
+
+        # Unknown "ancient" after settled "child" behaves like "unknown" (no ValueError, no bogus split).
+        ancient_tail = (
+            [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "child"}] * st.PERSIST_LINES
+            + [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "ancient"}] * st.PERSIST_LINES
+        )
+        self.assertEqual({}, st.get_state_timeline(ancient_tail))
+        summary = st.get_speaker_trait_summary(ancient_tail)
+        self.assertEqual({"gender": "female", "age_group": "child"}, summary["current"])
+
+        # Unknown "ancient" followed by sustained "adult" settles cleanly.
+        ancient_head = (
+            [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "ancient"}] * st.PERSIST_LINES
+            + [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "adult"}] * st.PERSIST_LINES
+        )
+        self.assertEqual(
+            [
+                {"from_entry": 0, "gender": "female", "age_group": "unknown"},
+                {"from_entry": st.PERSIST_LINES, "gender": "female", "age_group": "adult"},
+            ],
+            st.get_state_timeline(ancient_head)["ALICE"],
+        )
+
+        # Gender change while age_group is "ancient" settles gender without crashing.
+        gender_flip = (
+            [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "child"}] * st.PERSIST_LINES
+            + [{"speaker": "ALICE", "speaker_gender": "male", "speaker_age_group": "ancient"}] * st.PERSIST_LINES
+        )
+        self.assertEqual(
+            [
+                {"from_entry": 0, "gender": "female", "age_group": "child"},
+                {"from_entry": st.PERSIST_LINES, "gender": "male", "age_group": "child"},
+            ],
+            st.get_state_timeline(gender_flip)["ALICE"],
+        )
+
+        # Short intermediate mix with unknown/missing age hits _is_refuted_by_own_lines without crashing.
+        mixed = (
+            [{"speaker": "ALICE", "speaker_gender": "male", "speaker_age_group": "adult"}] * 30
+            + [
+                {"speaker": "ALICE", "speaker_gender": "male", "speaker_age_group": "ancient"}
+                if number in (5, 14)
+                else {"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "child"}
+                for number in range(40)
+            ]
+        )
+        self.assertEqual(
+            [(0, "male", "adult"), (30, "female", "child")],
+            [(row["from_entry"], row["gender"], row["age_group"]) for row in st.get_state_timeline(mixed)["ALICE"]],
+        )
+
+    def test_missing_speaker_gender_age_only_entries_are_ignored_safely(self):
+        age_only = [{"speaker": "ALICE", "speaker_age_group": "adult"}]
+        self.assertIsNone(st.get_speaker_trait_summary(age_only))
+        age_only_shift = (
+            [{"speaker": "ALICE", "speaker_age_group": "child"}] * st.PERSIST_LINES
+            + [{"speaker": "ALICE", "speaker_age_group": "adult"}] * st.PERSIST_LINES
+        )
+        self.assertEqual({}, st.get_state_timeline(age_only_shift))
+        self.assertEqual({}, st.get_established_traits(age_only_shift))
+        self.assertTrue(st._is_refuted_by_own_lines(("male", "adult"), [{"speaker_age_group": "child"}]))
+
+    def test_non_string_values_and_non_dict_entries_normalize_without_crashing(self):
+        bad_values = (None, 123, [], {}, True, ["female"], {"age": "adult"})
+        for bad in bad_values:
+            with self.subTest(bad=bad):
+                self.assertEqual("unknown", st.get_normalized_gender(bad))
+                self.assertEqual("unknown", st.get_normalized_age_group(bad))
+                self.assertEqual(0, st.get_age_distance(bad, "adult"))
+                self.assertEqual(0, st.get_age_distance("adult", bad))
+                self.assertEqual("unknown", st.get_library_age_group(bad))
+                summary = st.get_speaker_trait_summary([
+                    {"speaker": "ALICE", "speaker_gender": bad, "speaker_age_group": bad}
+                ])
+                self.assertEqual("unknown", summary["gender"])
+                self.assertEqual("unknown", summary["age_group"])
+                self.assertEqual({"gender": "unknown", "age_group": "unknown"}, summary["current"])
+                self.assertEqual({}, st.get_state_timeline([
+                    {"speaker": "ALICE", "speaker_gender": bad, "speaker_age_group": bad}
+                ] * 12))
+
+        non_dicts = [None, 123, "speaker_gender", ["speaker_gender"]]
+        self.assertIsNone(st.get_speaker_trait_summary(non_dicts))
+        self.assertEqual({}, st.get_state_timeline(non_dicts))
+        self.assertEqual({}, st.get_established_traits(non_dicts))
+        self.assertEqual(
+            {"speaker_gender": "unknown", "speaker_age_group": "unknown", "speaker_ageless": False},
+            st.get_traits_from_answer(None),
+        )
+        self.assertFalse(st.is_possible_gender_reveal(None, {"gender": "female"}))
+        self.assertFalse(st.is_possible_gender_reveal({"gender": ["male"]}, {"gender": "female"}))
+        self.assertTrue(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "ancient"},
+            {"gender": "female", "age_group": "adult"},
+        ))
+
+        mixed = [*non_dicts, {"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": None}]
+        summary = st.get_speaker_trait_summary(mixed)
+        self.assertEqual("female", summary["gender"])
+        self.assertEqual("unknown", summary["age_group"])
+        self.assertEqual(1, summary["lines"])
+        self.assertEqual({"ALICE": "female"}, st.get_established_traits(mixed))
+        # Hand-edited string genders (e.g. "f{x}") survive while blank or non-string genders become "unknown".
+        custom = st.get_speaker_trait_summary([
+            {"speaker": "ALICE", "speaker_gender": "f{x}", "speaker_age_group": "ancient"},
+        ])
+        self.assertEqual("f{x}", custom["gender"])
+        self.assertEqual("unknown", custom["age_group"])
+        blank = st.get_speaker_trait_summary([
+            {"speaker": "ALICE", "speaker_gender": "   ", "speaker_age_group": "adult"},
+        ])
+        self.assertEqual("unknown", blank["gender"])
+        self.assertEqual("adult", blank["age_group"])
+
+    def test_valid_trait_roundtrip_parity_preserved(self):
+        script = (
+            [{"speaker": "NARRATOR", "text": "Opening."}]
+            + [_line("male", "child") | {"speaker": "LEO", "text": f"Child {i}."} for i in range(12)]
+            + [_line("male", "adult", ageless=True) | {"speaker": "LEO", "text": f"Adult {i}."} for i in range(12)]
+        )
+        leo_lines = [entry for entry in script if entry["speaker"] == "LEO"]
+        summary = st.get_speaker_trait_summary(leo_lines)
+        self.assertEqual("male", summary["gender"])
+        self.assertEqual("child", summary["age_group"])
+        self.assertTrue(summary["ageless"])
+        self.assertEqual(24, summary["lines"])
+        self.assertEqual({"gender": "male", "age_group": "adult"}, summary["current"])
+        self.assertEqual(
+            [{"gender": "male", "age_group": "child"}, {"gender": "male", "age_group": "adult"}],
+            summary["states"],
+        )
+        self.assertEqual(
+            [
+                {"from_entry": 1, "gender": "male", "age_group": "child"},
+                {"from_entry": 13, "gender": "male", "age_group": "adult"},
+            ],
+            st.get_state_timeline(script)["LEO"],
+        )
+        self.assertEqual({"LEO": "male, adult, ageless"}, st.get_established_traits(script))
+        self.assertEqual("child", st.get_library_age_group("toddler"))
+        self.assertEqual("adult", st.get_library_age_group("adult"))
+        self.assertEqual(3, st.get_age_distance("child", "adult"))
+
+
 class PromptTest(unittest.TestCase):
     def test_off_sends_the_builtin(self):
         for generation in ({}, {"three_pass_speaker_traits": False}):
