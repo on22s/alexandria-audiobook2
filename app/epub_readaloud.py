@@ -66,6 +66,7 @@ from alexandria_alignment import (
     EPUB_MAX_EXPANSION_RATIO,
     EPUB_MAX_MEMBERS,
     EPUB_XML_DECL_MAX_BYTES,
+    _decode_epub_markup_text,
     EpubCorruptStreamError,
     EpubMarkupRefusal,
     ForeignLabelSpacing, get_epub_word_text, get_foreign_tag_name,
@@ -145,6 +146,8 @@ _UTF16_32_CODECS = frozenset({
 _EXPAT_AMPLIFICATION_ERROR = getattr(expat.errors, 'codes', {}).get(
     'limit on input amplification factor (from DTD and entities) breached', 43)
 _XML_ATTLIST_FREE_NAME_BYTES = 16
+# One name letter for each byte above 7F: Cyrillic, then phonetic letters.
+_XML_BYTE_VIEW = ''.join(map(chr, (*range(0x80), *range(0x410, 0x450), *range(0x250, 0x290))))
 _XML_GENERAL_ENTITY_REF_RE = re.compile(r'&([^#\s&;<>][^\s&;<>]*);')
 _XML_GENERAL_ENTITY_REF_BYTES_RE = re.compile(rb'&([^#\s&;<>][^\s&;<>]*);')
 _XML_DTD_TOKEN_BYTES_RE = re.compile(rb'<!--|<\?|<!ATTLIST\b|["\'>\]]')
@@ -1222,8 +1225,8 @@ def _get_attribute_limit(source_bytes):
     return max(16 * 1024, source_bytes // 5)
 
 
-def _validate_xml_entities(markup, resource=None):
-    """Reject billion-laughs, nested, parameter, external, or quadratic entity bombs."""
+def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
+    """Reject billion-laughs, nested, external, or quadratic entity bombs."""
     if '<!ENTITY' not in markup and '<!ATTLIST' not in markup:
         return
     data = encode_epub_markup_as_utf8(markup, preserve_declaration_limit=True)
@@ -1244,6 +1247,10 @@ def _validate_xml_entities(markup, resource=None):
             attlist_entity_refs.update(_get_attlist_entity_refs(data, parser.CurrentByteIndex + 1))
 
     def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
+        if _byte_view:
+            # A letter of the byte view takes two bytes here and stands for one of the source.
+            letters = value or ""
+            state["value_bytes"] -= len(letters.encode("utf-8")) - len(letters)
         _check_xml_entity_decl(
             entities, state, name, is_parameter_entity, value,
             system_id, public_id, notation_name, resource)
@@ -1331,9 +1338,12 @@ def _validate_xml_entities(markup, resource=None):
 def _validate_raw_xml_entities(raw, resource=None):
     """Reject unsafe entity DTDs in every text that a reader can take from ``raw``.
 
-    The shared readers know two: the declared codec, and UTF-8 where the bytes
-    contradict that codec. A name that is malformed in one can be valid in the
-    other, so a check of one text says nothing about the other.
+    The shared readers follow the declared codec, UTF-8 or Latin-1, and Expat has
+    name letters for Latin-1 and UTF-16 that its UTF-8 tables refuse. A name that
+    is malformed only for this check would hide the whole DTD from it. So check a
+    view in which each non-ASCII byte is a different name letter: of the source,
+    and of the decoded text for UTF-16 and codecs that shift ASCII. A name that
+    any of those readers accepts is well formed in a view.
     """
     if not raw:
         return
@@ -1341,9 +1351,10 @@ def _validate_raw_xml_entities(raw, resource=None):
             and b'<!ENTITY' not in raw and b'<!ATTLIST' not in raw):
         return
     # Check a member that the parser would refuse as well: navigation repair can
-    # rewrite its declaration and parse it.
+    # rewrite its declaration and parse it. Take the plain decode: the checked
+    # one parses a member with a damaged byte, before any limit here applies.
     try:
-        markup = decode_epub_markup(raw, resource=resource, package=True)
+        markup = _decode_epub_markup_text(raw, resource=resource)[0]
     except ValueError:
         if raw.startswith(codecs.BOM_UTF16_LE):
             codec = 'utf-16-le'
@@ -1361,11 +1372,13 @@ def _validate_raw_xml_entities(raw, resource=None):
             markup = raw.decode(codec, errors='replace')
         except (LookupError, UnicodeError, ValueError):
             markup = raw.decode('utf-8', errors='replace')
-    readings = [markup]
-    if not raw.isascii():
-        readings.append(raw.decode('utf-8-sig', errors='replace'))
-    for text in dict.fromkeys(readings):
-        _validate_xml_entities(text, resource)
+    decoded = markup.removeprefix('\ufeff').encode('utf-8', 'surrogatepass')
+    for data in dict.fromkeys((decoded, raw)):
+        _validate_xml_entities(
+            codecs.charmap_decode(data, 'strict', _XML_BYTE_VIEW)[0],
+            resource,
+            _byte_view=True,
+        )
 
 
 def _parse_safe_epub_xml(raw, resource=None, *, package=False):
@@ -1525,13 +1538,14 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                   {'empty_cdata': True, 'plain_prefixes': True, 'literal_entities': True}))
         if (b'\0' in raw or _has_non_ascii_preserving_declaration(raw)
                 or construct.search(raw.decode('latin-1'))):
+            # First, because the refusal below can parse the member.
+            _validate_raw_xml_entities(raw, path)
             refusal = get_epub_markup_refusal(raw, path)
             if refusal is not None:
                 raise refusal
             refusal = get_epub_declaration_refusal(raw)
             if refusal is not None:
                 raise refusal
-            _validate_raw_xml_entities(raw, path)
             if is_epub_declaration_usable(raw) or _will_multibyte_fallback_decode(raw):
                 try:
                     markup = decode_epub_markup(raw, resource=path)
@@ -3171,6 +3185,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             total_read, compress_size, EPUB_MAX_EXPANSION_RATIO):
         raise ValueError(f"SVG document has an excessive expansion ratio{label}.")
     if chunk:
+        # Validate DTD entities before the markup refusal below can parse a damaged prefix.
+        _validate_raw_xml_entities(chunk, resource)
         # ``partial``: this is a bounded slice, so a BOM-less UTF-16 document
         # cut mid code unit is not truncated input (review 6 NIT-2).
         refusal = get_epub_markup_refusal(chunk, resource, partial=True)
@@ -3330,6 +3346,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         namespace_separator="}",
     )
     _tighten_expat_amplification(parser)
+    # Expat 2.6 delays a long token. The entity handler could then run megabytes
+    # after its declaration, and the references in between would go uncounted.
+    if hasattr(parser, "SetReparseDeferralEnabled"):
+        parser.SetReparseDeferralEnabled(False)
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
     parser.CharacterDataHandler = char_data
@@ -3349,7 +3369,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             _scan_entity_growth(scan_slice)
             parser.Parse(chunk, False)
             chunk_start_offset += len(chunk)
-            next_limit = min(64 * 1024, limit - total_read + 1)
+            # Growing reads keep the time linear when one token spans many of them.
+            next_limit = min(max(64 * 1024, min(total_read // 2, 1024 * 1024)),
+                             limit - total_read + 1)
             chunk = _read_chunk(next_limit)
             total_read += len(chunk)
             if total_read > limit:
@@ -5377,8 +5399,10 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
             if (not is_html_document(media_type)
                     or get_normalized_media_type(media_type) == XHTML_MEDIA_TYPE):
                 continue
+            raw = _read_archive_xml_bounded(
+                archive, path, _get_retained_xml_limit(), member_index=member_index)
             chapter = html5_reader.get_chapter(
-                read(path, _get_retained_xml_limit()), media_type, path, on_warning=on_warning,
+                raw, media_type, path, on_warning=on_warning,
                 get_stylesheet=partial(get_stylesheet, posixpath.dirname(path)))
             if chapter is not None:
                 written[path] = chapter.xhtml

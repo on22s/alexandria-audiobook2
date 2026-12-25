@@ -6,6 +6,8 @@ Synthetic inputs only.
 from fractions import Fraction
 import io
 import unittest
+from unittest.mock import patch
+import xml.parsers.expat as expat
 import zipfile
 
 from hypothesis import example, given, strategies as st
@@ -79,6 +81,67 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
         for parse in (er._parse_safe_epub_xml, er._parse_safe_epub_xhtml_chapter):
             with self.assertRaises((ValueError, SyntaxError)):  # ET.ParseError is a SyntaxError.
                 parse(raw, "OEBPS/ch1.xhtml")
+
+    @given(
+        name=st.binary(min_size=1, max_size=3).filter(
+            lambda value: all(byte >= 0x80 or chr(byte).isalpha() for byte in value)),
+        declared=st.sampled_from([
+            "utf-8", "iso-8859-1", "windows-1252", "windows-1251", "iso-8859-5", "iso-8859-7",
+            "koi8-r", "cp437", "shift_jis", "gb18030", "x-unknown", "utf-16",
+        ]),
+    )
+    @example(name=b"\xb5", declared="utf-16")
+    @example(name=b"\xf0", declared="iso-8859-5")
+    @example(name=b"\xaa", declared="iso-8859-1")
+    @example(name=b"\xc3\xa9", declared="windows-1252")
+    def test_a_bomb_that_any_shared_parser_view_expands_is_refused(self, name, declared):
+        """The shared readers follow the declaration, UTF-8 or Latin-1."""
+        raw = (
+            b"<?xml version='1.0' encoding='" + declared.encode("ascii") + b"'?><!DOCTYPE " + name
+            + b" [<!ATTLIST b c CDATA '" + b"A" * 20000 + b"'>]><html>" + b"<b/>" * 40 + b"</html>"
+        )
+        if declared == "utf-16":
+            raw = raw.decode("iso-8859-1").encode("utf-16")
+
+        def get_attribute_chars(encoding):
+            total = 0
+
+            def start(_tag, attrs):
+                nonlocal total
+                total += sum(map(len, attrs.values()))
+
+            parser = expat.ParserCreate(encoding)
+            parser.StartElementHandler = start
+            try:
+                parser.Parse(raw, True)
+            except (expat.ExpatError, LookupError, ValueError):
+                pass
+            return total
+
+        if any(get_attribute_chars(view) > 100_000 for view in (None, "utf-8", "iso-8859-1")):
+            with self.assertRaises(er.UnsafeXmlEntityError):
+                er._validate_raw_xml_entities(raw, "nav.xhtml")
+
+    @given(
+        comment=st.integers(min_value=0, max_value=6000),
+        padding=st.integers(min_value=0, max_value=6000),
+        first_read=st.integers(min_value=1, max_value=3000),
+        read_size=st.integers(min_value=1, max_value=3000),
+    )
+    @example(comment=4000, padding=5000, first_read=1000, read_size=1000)
+    def test_svg_references_are_counted_for_any_split_into_reads(
+        self, comment, padding, first_read, read_size
+    ):
+        """An SVG whose references pass 64 KiB is refused, however the bytes arrive."""
+        class _ShortReads(io.BytesIO):
+            def read(self, size=-1):
+                return super().read(min(size, read_size if self.tell() else first_read))
+
+        svg = '<!DOCTYPE svg [<!--%s--><!ENTITY x "%s">]><svg><g d="%s"/><!--%s--></svg>' % (
+            "c" * comment, "A" * 4000, "&x;" * 17, " " * padding)
+        with patch.object(er, "_tighten_expat_amplification"), \
+                self.assertRaises(er.UnsafeXmlEntityError):
+            er._svg_has_text(_ShortReads(svg.encode("ascii")))
 
     @given(
         payload_len=st.integers(min_value=64, max_value=4096),

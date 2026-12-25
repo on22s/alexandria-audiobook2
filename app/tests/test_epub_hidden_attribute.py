@@ -4852,6 +4852,12 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         for label in ('processing instruction', 'style comment',
                                       'processing instruction, then an attribute')}
         kind = r"is not valid ascii: it contains bytes ascii cannot decode"
+        # Read-aloud checks the entities first, because the decision above parses
+        # the page (#4167).
+        nested = r"^Nested XML entity references are disallowed: OEBPS/ch1\.xhtml\.$"
+        nested_rows = {'entity referenced through another entity',
+                       'entity whose value references a damaged entity second'}
+        self.assertLessEqual(nested_rows, rows.keys())
         for label, doc in rows.items():
             payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
             if label in legacy_reads and _is_legacy_tokenizer():
@@ -4877,7 +4883,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         _load_bytes(raw)
                 with self.subTest(case=label, media_type=media_type,
                                   site='readaloud_spine'):
-                    with self.assertRaisesRegex(ValueError, kind):
+                    with self.assertRaisesRegex(
+                            ValueError, nested if label in nested_rows else kind):
                         get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         # Navigation labels and the OPF title become narrated text too.
         package = {

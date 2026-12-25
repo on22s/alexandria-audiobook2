@@ -701,6 +701,142 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
                 with self.subTest(boundary=boundary, split=split), self.assertRaises(er.UnsafeXmlEntityError):
                     er._svg_has_text(io.BytesIO(svg))
 
+    def test_svg_references_are_counted_when_expat_would_delay_the_declaration(self):
+        # Expat 2.6 waits for more input after a long comment, so without the fix the
+        # entity handler runs after the read that holds the references.
+        for comment in (140 * 1024, 200 * 1024, 700 * 1024):
+            svg = '<!DOCTYPE svg [<!--%s--><!ENTITY x "%s">]><svg><g d="%s"/><!--%s--></svg>' % (
+                "c" * comment, "A" * 4000, "&x;" * 40, " " * comment)
+            # Expat's own limit, where Python can set it, must not be what refuses this.
+            with self.subTest(comment=comment), patch.object(er, "_tighten_expat_amplification"), \
+                    self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(svg.encode("ascii")))
+
+    def test_long_svg_token_is_read_in_linear_time(self):
+        class _Reads(io.BytesIO):
+            count = 0
+
+            def read(self, size=-1):
+                self.count += 1
+                return super().read(size)
+
+        stream = _Reads(b"<svg><!--%s--></svg>" % (b"c" * (15 * 1024 * 1024)))
+        self.assertFalse(er._svg_has_text(stream))
+        self.assertLess(stream.count, 40)
+
+    def test_navigation_bomb_in_the_latin1_view_is_refused(self):
+        # Byte F0 is a letter in Latin-1, a numero sign in ISO-8859-5 and broken UTF-8.
+        # The valid UTF-8 title sends the page to the reader that forces Latin-1.
+        dtds = {
+            "attribute name": (b"<!ATTLIST b c CDATA '%s'>" % (b"A" * 20000), b"<b/>" * 400),
+            "entity": (b"<!ENTITY x '%s'>" % (b"A" * 4000), b"<b c='%s'/>" % (b"&x;" * 2000)),
+        }
+        for case, (dtd, fill) in dtds.items():
+            nav = (
+                b"<?xml version='1.0' encoding='iso-8859-5'?><!DOCTYPE \xf0 [" + dtd + b"]>"
+                b"<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'>"
+                b"<head><title>T \xc3\xa9</title></head><body>" + fill +
+                b"<nav epub:type='toc'><ol><li><a href='ch1.xhtml'>One</a></li></ol></nav></body></html>"
+            )
+            with self.subTest(case=case), self.assertRaises(er.UnsafeXmlEntityError):
+                er.build_epub_readaloud(
+                    retained_epub_bytes=_make_epub(nav_bytes=nav), audio_bytes=b"ID3" + b"\0" * 200,
+                    audio_filename="a.mp3", script_entries=_script_entries())
+
+    def test_names_that_only_expats_latin1_table_accepts_do_not_hide_a_bomb(self):
+        # Expat reads AA, B5 and BA as name letters in ISO-8859-1 and UTF-16, but not in UTF-8.
+        for name in (b"\xaa", b"\xb5", b"\xba"):
+            raw = (
+                b"<?xml version='1.0' encoding='iso-8859-1'?><!DOCTYPE " + name
+                + b" [<!ATTLIST b c CDATA '" + b"A" * 20000 + b"'>]>"
+                b"<html xmlns='http://www.w3.org/1999/xhtml'><head><title>T</title></head>"
+                b"<body><p>Hello</p>" + b"<b/>" * 40 + b"</body></html>"
+            )
+            wide = raw.decode("iso-8859-1").replace("iso-8859-1", "utf-16").encode("utf-16")
+            for page in (raw, wide):
+                with self.subTest(name=name, wide=page is wide), self.assertRaises(er.UnsafeXmlEntityError):
+                    er.get_xhtml_segments(_make_epub(chapter_bytes=page), "OEBPS/ch1.xhtml")
+
+    def test_damaged_byte_does_not_parse_a_bomb_before_the_check(self):
+        # The tolerant decode parses a member that has an undecodable byte, here
+        # in a comment, to learn whether a reader narrates it. 90 references stay
+        # below the 100x at which Expat stops by itself.
+        page = (
+            '<?xml version="1.0" encoding="%s"?><!-- @ --><!DOCTYPE html [<!ENTITY a "' + 'A' * 400_000
+            + '">]><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+            '<head><title>T</title></head><body><p title="' + '&a;' * 90 + '">Hello world.</p>'
+            '<nav epub:type="toc"><ol><li><a href="ch1.xhtml">One</a></li></ol></nav></body></html>'
+        )
+        damaged = (page % 'utf-8').encode().replace(b'@', b'\xe9', 1)
+        members = {
+            "navigation": {"nav_bytes": damaged},
+            "chapter": {"chapter_bytes": damaged},
+            "HTML chapter": {"chapter_bytes": damaged, "chapter_name": "OEBPS/ch1.html",
+                             "chapter_media_type": "text/html"},
+            "UTF-16 chapter": {"chapter_bytes": b'\xff\xfe' + (page % 'utf-16').encode('utf-16-le').replace(
+                b'@\0', b'\0\xd8', 1)},
+        }
+        for case, member in members.items():
+            epub = _make_epub(**member)
+            with self.subTest(case=case):
+                tracemalloc.start()
+                try:
+                    with self.assertRaises(er.UnsafeXmlEntityError):
+                        er.build_epub_readaloud(
+                            retained_epub_bytes=epub, audio_bytes=b"ID3" + b"\0" * 200,
+                            audio_filename="a.mp3", script_entries=_script_entries())
+                    self.assertLess(tracemalloc.get_traced_memory()[1], 20 * 1024 * 1024)
+                finally:
+                    tracemalloc.stop()
+
+        # Damaged byte inside an SVG first chunk must also refuse before get_epub_markup_refusal parses it.
+        damaged_svg = (
+            '<?xml version="1.0" encoding="utf-8"?><!-- @ -->'
+            '<!DOCTYPE svg [<!ENTITY a "' + "A" * 60_000 + '">]>'
+            '<svg xmlns="http://www.w3.org/2000/svg"><g d="' + "&a;" * 90 + '"/></svg>'
+        ).encode("utf-8").replace(b"@", b"\xe9", 1)
+        tracemalloc.start()
+        try:
+            with self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(damaged_svg), resource="OEBPS/dmg.svg")
+            self.assertLess(tracemalloc.get_traced_memory()[1], 4 * 1024 * 1024)
+        finally:
+            tracemalloc.stop()
+
+    def test_source_bytes_and_decoded_text_are_both_checked(self):
+        bomb = "[<!ATTLIST b c CDATA '%s'>]><html>%s</html>" % ("A" * 20000, "<b/>" * 40)
+        cases = {
+            # The last byte of the UTF-8 name and the bracket are one Shift JIS character.
+            "UTF-8 declared as Shift JIS": (
+                "<?xml version='1.0' encoding='shift_jis'?><!DOCTYPE ッ" + bomb).encode(),
+            # The decoder removes one of the two marks, and the next encoder the other.
+            "two byte order marks": b"\xef\xbb\xbf" * 2 + b"<!DOCTYPE html " + bomb.encode(),
+        }
+        for case, raw in cases.items():
+            with self.subTest(case=case), self.assertRaises(er.UnsafeXmlEntityError):
+                er._validate_raw_xml_entities(raw, "OEBPS/ch1.xhtml")
+
+    def test_entity_value_limit_counts_source_bytes(self):
+        for encoding, bytes_per_letter in (("windows-1252", 1), ("utf-8", 2), ("utf-16", 2)):
+            page = "<?xml version='1.0' encoding='%s'?><!DOCTYPE html [<!ENTITY x '%s'>]><html/>"
+            letters = 4096 // bytes_per_letter
+            with self.subTest(encoding=encoding):
+                # The decoded text counts too, and there a letter has two bytes.
+                raw = (page % (encoding, "é" * min(letters, 2048))).encode(encoding)
+                er._validate_raw_xml_entities(raw, "OEBPS/ch1.xhtml")
+                raw = (page % (encoding, "é" * (letters + 1))).encode(encoding)
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er._validate_raw_xml_entities(raw, "OEBPS/ch1.xhtml")
+
+    def test_byte_view_letters_are_distinct_names_in_expat(self):
+        letters = er._XML_BYTE_VIEW[0x80:]
+        self.assertEqual((len(er._XML_BYTE_VIEW), len(set(letters))), (256, 128))
+        names = []
+        parser = er.expat.ParserCreate("utf-8")
+        parser.StartElementHandler = lambda name, _attrs: names.append(name)
+        parser.Parse("<r>%s</r>" % "".join(f"<{letter}/>" for letter in letters), True)
+        self.assertEqual(names, ["r", *letters])
+
     def test_internal_parameter_entities_are_accepted_and_never_expanded(self):
         # The form that MathML 2.0, appendix A, documents for prefixed MathML.
         mathml = '<!ENTITY % MATHML.prefixed "INCLUDE"><!ENTITY % MATHML.prefix "mml">'
