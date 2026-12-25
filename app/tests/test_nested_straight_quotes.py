@@ -4,6 +4,7 @@ import unittest
 
 from dialogue_spans import apply_dialogue_map, spoken_spans
 from pass_quality import iter_chunk_quote_analyses, validate_segment_quality
+from tests.test_support import assert_linear_time, get_cpu_seconds
 
 PAD = '"Good day," he said.\n\n"And to you," she said.\n\n' * 4
 
@@ -162,7 +163,6 @@ class NestedStraightQuoteTests(unittest.TestCase):
         # Measure growth over a deterministic sample of the 753 1-3 sign
         # straight-quote patterns (4x input size: linear ~4x, quadratic ~16x).
         import itertools
-        import time
 
         alphabet = ('"', "\u2014", "-", ".", ",", "\u2026", "(", "a", " ", "'",
                     "[", "1", "_", "\n", "/", "\u300d")
@@ -177,55 +177,34 @@ class NestedStraightQuoteTests(unittest.TestCase):
             ['\u2014"', '"/', '"[', '\n\n"', '\u2014"-', '\u2014"/'] + all_753[::10]
         ))
 
+        def repeat(unit, size):
+            return (unit * (size // len(unit) + 1))[:size]
+
         def measure(size):
-            total = 0.0
-            worst = 0.0
-            worst_pat = ""
-            for unit in sample:
-                text = (unit * (size // len(unit) + 1))[:size]
-                began = time.process_time()
-                spoken_spans(text, "paired_quotes")
-                elapsed = time.process_time() - began
-                total += elapsed
-                if elapsed > worst:
-                    worst = elapsed
-                    worst_pat = unit
-            return total, worst, worst_pat
+            return [get_cpu_seconds(lambda unit=unit: spoken_spans(repeat(unit, size), "paired_quotes"))
+                    for unit in sample]
 
         # Other work on the machine can only make a run look slower, so one good
         # run of three proves the growth.
         for _ in range(3):
-            small_total, _small_worst, _ = measure(1000)
-            large_total, large_worst, worst_pat = measure(4000)
-            if large_total < 8.0 * max(small_total, 0.04) and large_worst < 0.25:
+            small, large = measure(1000), measure(4000)
+            small_total, large_total = sum(small), sum(large)
+            excess, worst_pat = max((after - 8.0 * before - 0.05, unit)
+                                    for before, after, unit in zip(small, large, sample, strict=True))
+            if large_total < 8.0 * max(small_total, 0.04) and excess < 0:
                 break
         self.assertLess(
             large_total,
             8.0 * max(small_total, 0.04),
             f"super-linear growth across {len(sample)}/753 patterns: "
-            f"1k={small_total:.3f}s 4k={large_total:.3f}s worst={worst_pat!r} ({large_worst:.3f}s)",
+            f"1k={small_total:.3f}s 4k={large_total:.3f}s worst={worst_pat!r}",
         )
-        self.assertLess(
-            large_worst,
-            0.25,
-            f"slow pattern {worst_pat!r} took {large_worst:.3f}s at 4000 chars",
-        )
+        self.assertLess(excess, 0, f"super-linear growth of {worst_pat!r} alone")
         # Also verify linear growth on the all-reopen / mostly-neutral patterns at 2k vs 8k.
         for unit in ('\n\n"', '\n"\n', '\u2014"', '"好\n', '好"好，', '"好。"\n\n好。\n\n'):
-            for _ in range(3):
-                began = time.process_time()
-                spoken_spans((unit * (2000 // len(unit) + 1))[:2000], "paired_quotes")
-                t2 = time.process_time() - began
-                began = time.process_time()
-                spoken_spans((unit * (8000 // len(unit) + 1))[:8000], "paired_quotes")
-                t8 = time.process_time() - began
-                if t8 < 8.0 * max(t2, 0.015):
-                    break
-            self.assertLess(
-                t8,
-                8.0 * max(t2, 0.015),
-                f"super-linear growth on {unit!r}: 2k={t2:.3f}s 8k={t8:.3f}s",
-            )
+            with self.subTest(unit):
+                assert_linear_time(self, lambda text: spoken_spans(text, "paired_quotes"),
+                                   lambda size, unit=unit: repeat(unit, size), 2000)
 
     def test_unspaced_cjk_note_marks_comma_dashes_and_inner_space_stay_intact(self):
         cases = (

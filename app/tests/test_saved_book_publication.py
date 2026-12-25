@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 import book_state_transaction as books
 import core
 from routers import scripts_library as routes
-from tests.test_support import book_publication_mutations, intercept_book_publications
+from tests.test_support import HANG_SECONDS, book_publication_mutations, intercept_book_publications
 
 
 class SavedBookPublicationTests(unittest.TestCase):
@@ -230,7 +230,7 @@ class SavedBookPublicationTests(unittest.TestCase):
             def hold_book():
                 with books.ensure_book_state(root):
                     ready.set()
-                    release.wait(5)
+                    release.wait(HANG_SECONDS)
             def delete():
                 try:
                     operations = (lambda: routes._delete_script_sync('book'),
@@ -250,7 +250,7 @@ class SavedBookPublicationTests(unittest.TestCase):
                 self.assertTrue(ready.wait(3))
                 worker = threading.Thread(target=delete)
                 worker.start()
-                self.assertTrue(finished.wait(3), 'delete waited for the held book lock')
+                self.assertTrue(finished.wait(HANG_SECONDS), 'delete waited for the held book lock')
                 self.assertEqual([409, 409, 409, 409], outcomes)
                 self.assertTrue((root / 'scripts' / 'book.json').exists())
                 self.assertFalse(core._gpu_lock.locked())
@@ -482,7 +482,7 @@ with book_publication_mutations(books,after=die):
 '''
         with self.fixture() as (root,api),TestClient(api) as client:
             before=self.artifacts(root)
-            result=subprocess.run([sys.executable,'-c',worker,str(root)],capture_output=True,text=True,timeout=30)
+            result=subprocess.run([sys.executable,'-c',worker,str(root)],capture_output=True,text=True,timeout=HANG_SECONDS)
             self.assertEqual(77,result.returncode,result.stdout+result.stderr)
             self.assertTrue((root/'scripts'/books.JOURNAL).exists())
             interrupted={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*')

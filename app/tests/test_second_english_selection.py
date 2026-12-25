@@ -1,5 +1,5 @@
 """Native Bash selection admission and GPU/CPU dispatch order with CPU fixtures."""
-from tests.test_support import get_isolated_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 import json
 import os
 from pathlib import Path
@@ -64,7 +64,7 @@ if '--out' in args:
             subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True, capture_output=True, env=get_isolated_git_environment())
             subprocess.run(['git', '-C', str(self.root), 'commit', '-qm', 'selection'], capture_output=True, env=get_isolated_git_environment())
         result = subprocess.run(['bash', str(self.root / 'run_chains/second_english_eval_20260820.sh')],
-                                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=15)
+                                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=HANG_SECONDS)
         calls = self.root / 'calls'
         return result, [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 
