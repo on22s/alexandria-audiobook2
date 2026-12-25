@@ -505,7 +505,7 @@ def _cancel(run_id):
                           allow_nonatomic_fallback=False)
         with core._gpu_lock:
             if core.process_state[TASK].get('review_run_id') == run_id:
-                core.process_state[TASK]['cancel'] = True
+                core.set_running_task_flag(core.process_state[TASK], 'cancel')
         return {'status': 'cancelling'}
     return {'status': 'interrupted' if record['status'] == 'running' else record['status']}
 

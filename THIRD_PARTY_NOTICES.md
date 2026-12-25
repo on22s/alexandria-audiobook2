@@ -719,6 +719,14 @@ The page loads these files from `app/static/vendor/`. `app/static/vendor/provena
 
 ---
 
+## Pixel art on the page
+
+The animated pictures (#3997) are the work of goemon-labs, from [Pixel Grove](https://github.com/goemon-labs/pixel-grove), CC0 1.0. We made the sprite sheets from that art.
+
+- Source: 19 sprites in the 16-bit style from https://github.com/goemon-labs/pixel-grove, commit `0e554122ea54a2168cdf63745cb6fd98db2e1a40`. `app/static/vendor/provenance.json` names the source file of each sheet.
+- Licence: CC0 1.0 Universal. Vendored unchanged at `app/static/vendor/pixel-grove-0e55412/LICENSE`.
+- Changes: `tools/pixel_art/make_sheets.py` drew each sprite frame by frame and wrote the frames of one loop into a PNG file. The page does not contain the upstream JavaScript.
+
 ## Fonts for the PC-98 themes
 
 The PC-98 Light and PC-98 Dark themes (#3490) bundle two 16-dot bitmap-based fonts locally under `app/static/vendor/`, recorded in `app/static/vendor/provenance.json`.

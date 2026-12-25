@@ -122,12 +122,13 @@ assert.match(document.getElementById('workspace-collection-feedback').textConten
 for(const id of ['script-ingest-feedback','script-ingest-metadata','script-ingest-source-state','script-ingest-cast-state','script-ingest-script-state']){add(id);}
 run(source('app-ui-followups.js'));
 let error=Object.assign(Error('No input file selected for the active book.'),{status:400,messageKey:'error.upload.no_input_active'});
-context.API={get:async()=>{throw error;}};
-await context.refreshScriptIngestFacts();assert.match(document.getElementById('script-ingest-feedback').textContent,/No book selected/);
+context.API={get:async()=>{throw error;}};const mark={};Object.defineProperty(document.getElementById('script-ingest-feedback'),'dataset',{value:mark});
+await context.refreshScriptIngestFacts();assert.match(document.getElementById('script-ingest-feedback').textContent,/No book selected/);assert.strictEqual(mark.state,'empty');
 assert(!document.getElementById('script-ingest-feedback').textContent.includes('could not be verified'));
 run('scriptIngestFacts={source:{source_name:"Earlier book"}};');await context.refreshScriptIngestFacts();
 assert.match(document.getElementById('script-ingest-feedback').textContent,/could not be verified/);
 error=Error('Offline');await context.refreshScriptIngestFacts();assert.match(document.getElementById('script-ingest-feedback').textContent,/could not be verified/);
+assert.strictEqual(mark.state,'unavailable');context.resetScriptIngestFacts();assert.strictEqual(mark.state,'');
 ''')
 
     def test_empty_cast_does_not_claim_rows_were_kept(self):

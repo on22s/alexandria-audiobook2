@@ -149,7 +149,7 @@ class ExactNameTripwireTests(unittest.TestCase):
                                  (gp, "get_book_snapshot", get_watched_snapshot)):
             real = getattr(home, name)
             for module in [gp, rv] if home is gp else list(sys.modules.values()):
-                if getattr(module, name, None) is real:
+                if (getattr(module, "__dict__", None) or {}).get(name) is real:
                     watched = patch.object(module, name, wrap(real))
                     watched.start()
                     self.addCleanup(watched.stop)

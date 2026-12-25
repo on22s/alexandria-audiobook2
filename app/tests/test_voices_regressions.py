@@ -78,17 +78,21 @@ class VoicesTests(unittest.TestCase):
             config_path = os.path.join(tmp, "voice_config.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             tasks = voices_module.BackgroundTasks()
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", config_path), \
-                 patch.object(voices_module, "check_global_gpu_lock"), \
-                 patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
-                 patch.object(voices_module, "run_process"):
-                result = asyncio.run(voices_module.recover_persona(tasks, voices_module.PersonaRecoveryRequest(
-                    speaker="Hero", resume=True,
-                    persona_json='{"description":"steady", "ref_text":"I am ready."}')))
-            self.assertEqual("resuming", result["status"])
-            self.assertEqual(1, len(tasks.tasks))
-            self.assertIn("--recovered-speaker", tasks.tasks[0].args[2].args[0])
+            try:
+                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
+                     patch.object(voices_module, "VOICE_CONFIG_PATH", config_path), \
+                     patch.object(voices_module, "check_global_gpu_lock"), \
+                     patch.object(core_module, "DATA_DIR", tmp), \
+                     patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
+                     patch.object(voices_module, "run_process"):
+                    result = asyncio.run(voices_module.recover_persona(tasks, voices_module.PersonaRecoveryRequest(
+                        speaker="Hero", resume=True,
+                        persona_json='{"description":"steady", "ref_text":"I am ready."}')))
+                self.assertEqual("resuming", result["status"])
+                self.assertEqual(1, len(tasks.tasks))
+                self.assertIn("--recovered-speaker", tasks.tasks[0].args[2].args[0])
+            finally:
+                core_module.release_pending_task_claims()
 
     def test_dynamic_narrator_strategy_resolves_focus_voice(self):
         narrator = {"type": "custom", "voice": "Ryan", "narrator_strategy": "focus"}
@@ -298,19 +302,23 @@ class VoicesTests(unittest.TestCase):
             script_path = os.path.join(tmp, "script.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             tasks = voices_module.BackgroundTasks()
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
-                 patch.object(voices_module, "check_global_gpu_lock"), \
-                 patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
-                 patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
-                 patch.object(voices_module, "run_process"):
-                result = asyncio.run(voices_module.generate_personas(
-                    tasks, voices_module.GeneratePersonasRequest(speaker="Hero", age_group="teen")))
-            self.assertEqual("started", result["status"])
-            self.assertIn("--speaker", tasks.tasks[0].args[2].args[0])
-            self.assertIn("Hero", tasks.tasks[0].args[2].args[0])
-            self.assertIn("--age-group", tasks.tasks[0].args[2].args[0])
-            self.assertIn("teen", tasks.tasks[0].args[2].args[0])
+            try:
+                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
+                     patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
+                     patch.object(voices_module, "check_global_gpu_lock"), \
+                     patch.object(core_module, "DATA_DIR", tmp), \
+                     patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
+                     patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
+                     patch.object(voices_module, "run_process"):
+                    result = asyncio.run(voices_module.generate_personas(
+                        tasks, voices_module.GeneratePersonasRequest(speaker="Hero", age_group="teen")))
+                self.assertEqual("started", result["status"])
+                self.assertIn("--speaker", tasks.tasks[0].args[2].args[0])
+                self.assertIn("Hero", tasks.tasks[0].args[2].args[0])
+                self.assertIn("--age-group", tasks.tasks[0].args[2].args[0])
+                self.assertIn("teen", tasks.tasks[0].args[2].args[0])
+            finally:
+                core_module.release_pending_task_claims()
 
     def test_has_a_voice_means_a_persona_or_an_assigned_voice_not_a_bare_entry(self):
         """The Voices tab writes a default custom entry for every character on
@@ -353,6 +361,7 @@ class VoicesTests(unittest.TestCase):
                 with patch.object(voices_module, "SCRIPT_PATH", script_path), \
                      patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
                      patch.object(voices_module, "check_global_gpu_lock"), \
+                     patch.object(core_module, "DATA_DIR", tmp), \
                      patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
                      patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
                      patch.object(voices_module, "run_process"):

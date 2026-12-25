@@ -19,12 +19,15 @@ import warnings
 from pathlib import Path
 from unittest.mock import patch
 
+from hypothesis import example, given, settings as hypothesis_settings, strategies as st
+
 import dialogue_spans
 from dialogue_spans import (apply_dialogue_map, apply_source_narration, apply_source_speakers,
                             detect_convention, get_other_speech_spans, mark_entries,
                             speaker_labels, spoken_spans, uses_speaker_labels,
                             validate_spoken_spans)
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
+from tests import hypothesis_profile
 from tests.test_support import HANG_SECONDS, assert_linear_time
 
 
@@ -9862,3 +9865,249 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             "Nobody spoke. Nobody moved.\n<I never saw him,> he whispered.",
             '<How odd.> Tom sat.\n"<Bring it.> Ann rose.\nNobody spoke.\n<"Who?" asked Tom. The boat is ready.>',
         )
+
+
+class CjkKoreanStraightCloserTests(unittest.TestCase):
+    """#3052: clean CJK/Korean straight closers after sentence punctuation."""
+
+    def test_cjk_and_korean_glued_straight_closers_certify_in_auto(self):
+        from three_pass_generate import quote_regions_decision
+
+        nfd_ko = unicodedata.normalize("NFD", '"지금 출발해야 해."라고 민수가 말했다.')
+        for src, close_pos, expected_spoken in (
+            ('王明说:"快走吧。"林芳应了一声:"好。"', 9, ["快走吧。", "好。"]),
+            ('"지금 출발해야 해."라고 민수가 말했다.', 11, ["지금 출발해야 해."]),
+            ('王明说："快走吧！"林芳应了一声："好！"', 9, ["快走吧！", "好！"]),
+            ('王明问："你去吗？"林芳答："去。"', 9, ["你去吗？", "去。"]),
+            ('王明说:"快走吧!"林芳说:"好?"', 9, ["快走吧!", "好?"]),
+            ('王明说:"快走吧。"㐀点了点头。', 9, ["快走吧。"]),
+            ('王明说:"快走吧。"𠀀点了点头。', 9, ["快走吧。"]),
+            ('王明说:"快走吧。"𰀀点了点头。', 9, ["快走吧。"]),
+            ('王明说:"快走吧。"豈点了点头。', 9, ["快走吧。"]),
+            ('"すぐ行こう！"と花子が言った。', 7, ["すぐ行こう！"]),
+            ('太郎は言った:"すぐ行こう。"花子が答えた:"うん。"', 14, ["すぐ行こう。", "うん。"]),
+            ('"行こう？"ケントがうなずいた。', 5, ["行こう？"]),
+            ('"行こう。"ㇰと言った。', 5, ["行こう。"]),
+            ('"行こう。"ｶﾅが答えた。', 5, ["行こう。"]),
+            ('"조심해!"라고 철수가 외쳤다.', 5, ["조심해!"]),
+            ('"어디 가?"라고 영희가 물었다.', 6, ["어디 가?"]),
+            ('"지금 출발해야 해..."라고 민수가 말했다.', 13, ["지금 출발해야 해..."]),
+            (nfd_ko, nfd_ko.index('"', 1), [unicodedata.normalize("NFD", "지금 출발해야 해.")]),
+            ('"진짜?"ㅋ 민수가 웃었다.', 4, ["진짜?"]),
+            ('他走了。"快走吧。"林芳说。', 9, ["快走吧。"]),
+        ):
+            with self.subTest(src=src):
+                self.assertEqual('"', src[close_pos])
+                self.assertTrue(dialogue_spans.is_glued_cjk_closer(src, close_pos))
+                self.assertFalse(dialogue_spans._is_closer_shaped(src, close_pos))
+                qa = analyze_outer_quote_regions(src, auto_quote_roles=True, earlier_reading=False)
+                self.assertFalse(qa.get("auto_quote_unverified"))
+                mode, reason = quote_regions_decision("auto", src, qa, with_reason=True)[1:]
+                self.assertEqual("quote_presegmented", mode, reason)
+                self.assertEqual(expected_spoken, [r["text"] for r in qa["regions"] if r["type"] == "SPOKEN"])
+                self.assertEqual(expected_spoken, [src[a:b] for a, b in spoken_spans(src, "paired_quotes")])
+                earlier_qa = analyze_outer_quote_regions(src, auto_quote_roles=True, earlier_reading=True)
+                self.assertEqual((None, "auto_quote_unverified"),
+                                 quote_regions_decision("auto", src, earlier_qa, with_reason=True)[1:])
+
+        # Full-width straight quote also counts.
+        self.assertTrue(dialogue_spans.is_glued_cjk_closer('王明说：＂快走吧。＂林芳说。', 9))
+
+        # Only marks of the current paragraph count, and marks after numbers are excluded.
+        for src, pos, closes in (
+            ('"你好。\n\n"快走吧。"林芳说。', 11, True),
+            ('"快走吧。"林芳说。\n\n"你好。', 5, True),
+            ('他说。"\n\n他走了。"快走吧。"林芳说:"好。', 15, False),
+            ('木板宽6"左右。"快走吧。"林芳说。', 13, True),
+            ('王明说:"快走吧。"', 9, False),
+        ):
+            with self.subTest(paragraph=src):
+                self.assertEqual('"', src[pos])
+                self.assertIs(closes, dialogue_spans.is_glued_cjk_closer(src, pos))
+        self.assertFalse(dialogue_spans.is_glued_cjk_closer('"', 1))
+
+        # Opposite cases stay False: non-CJK scripts, digits, Hangul fillers, deferred Hangul
+        # extensions (Halfwidth Hangul, Jamo Extended-A), terms without sentence punctuation,
+        # commas, colons, U+2026 ellipsis, spaces, inch marks, contractions, non-straight marks,
+        # glued openers, unpaired paragraphs, and position 0.
+        for src, pos in (
+            ('"Wait."said Jim.', 6),
+            ('"Stop!"shouted Jim.', 6),
+            ('"Why?"asked Jim.', 5),
+            ('"Attends."dit-il.', 9),
+            ('"Warte."sagte er.', 7),
+            ('"Стой."сказал он.', 6),
+            ('"Στάσου."είπε.', 8),
+            ('"חכה."אמר.', 5),
+            ('"انتظر."قال.', 7),
+            ('"रुको."कहा।', 6),
+            ('"รอ."เขาพูด', 4),
+            ('"Wait."2 said Jim.', 6),
+            ('王明说:"快走吧。"2林芳说。', 9),
+            ('王明说:"快走吧。"２林芳说。', 9),
+            ('王明说:"快走吧。"Tom说。', 9),
+            ('王明说:"快走吧。"Ａ林芳说。', 9),
+            ('"你好。"\u3164他说', 4),
+            ('"你好。"\u115f他说', 4),
+            ('"你好。"\u1160他说', 4),
+            ('"你好。"\uffa0他说', 4),
+            ('"你好。"\uffa1他说', 4),
+            ('"你好。"\ua960他说', 4),
+            ('"猫"が好きだ。', 2),
+            ('他写下了"风"字。', 6),
+            ('"사과"라고 적혀 있었다.', 3),
+            ('"快走吧，"林芳说。', 5),
+            ('他走了。"快走吧。"林芳说。', 4),
+            ('"快走吧…"林芳说。', 5),
+            ('"快走吧。 "林芳说。', 6),
+            ('木板宽6"左右。', 4),
+            ("I don't know.", 5),
+            ('»你好。»林芳说。', 4),
+            ('王明说:"快走吧。"林芳应了一声:"好。', 9),
+            ('王明说:快走吧。"林芳说。', 8),
+            ('지금 출발해야 해."라고 민수가 말했다.', 10),
+            ('"林', 0),
+            ('"你好。', 0),
+            ('"...你好。"', 0),
+        ):
+            with self.subTest(negative=src, pos=pos):
+                self.assertIn(src[pos], ('"', "'", "»"))
+                self.assertFalse(dialogue_spans.is_glued_cjk_closer(src, pos))
+
+        # Glued openers after sentence punctuation must not break carried inner terms,
+        # verse reopen, or 3-mark curly-title spans.
+        from pass_quality import _get_carried_paragraph_reading
+        for term_src in ('"사과" ."안녕?"', '"猫"。"犬"と言った。', '"사과" 그가 말했다."안녕?"'):
+            with self.subTest(carried=term_src):
+                ana = {"unverified_carried_ranges": [(0, 0)], "initial_outer_opener": '"'}
+                self.assertTrue(_get_carried_paragraph_reading(term_src, ana).get("regions"))
+        for verse_src, expected in (
+            ('"first\n"second\n"third\nhe said."안녕?"', ['second\n"third\nhe said."안녕?']),
+            ('"first\n"second\n"third\nhe said."안녕?" "x', ['second\n"third\nhe said."안녕?']),
+            ('"first\n"second\n"third".', ['first\n"second\n"third']),
+        ):
+            with self.subTest(verse=verse_src):
+                self.assertEqual(expected, [verse_src[a:b] for a, b in spoken_spans(verse_src, "paired_quotes")])
+        for title_src, kept_spoken in (
+            ('他说:"“书名”他说。"好"她。', ["书名", "好"]),
+            ('그가 말했다:"“제목”그가 말했다."좋아"그녀.', ["제목", "좋아"]),
+        ):
+            with self.subTest(curly_title=title_src):
+                qa = analyze_outer_quote_regions(title_src, auto_quote_roles=True, earlier_reading=False)
+                self.assertTrue(qa.get("auto_quote_unverified"))
+                self.assertEqual(kept_spoken, [r["text"] for r in qa["regions"] if r["type"] == "SPOKEN"])
+
+        for damaged in (
+            '"Wait."said Jim.',
+            '"你好。"\u3164他说',
+            '"你好。"\u115f他说',
+            '"你好。"\u1160他说',
+            '"你好。"\uffa0他说',
+            '"猫"が好きだ。',
+            '"사과"라고 적혀 있었다.',
+            '王明说:"快走吧。"2林芳说。',
+            '王明说:"快走吧。"林芳应了一声:"好。',
+            '王明说:快走吧。"林芳说。',
+            '지금 출발해야 해."라고 민수가 말했다.',
+        ):
+            with self.subTest(damaged=damaged):
+                qa = analyze_outer_quote_regions(damaged, auto_quote_roles=True, earlier_reading=False)
+                self.assertEqual((None, "auto_quote_unverified"),
+                                 quote_regions_decision("auto", damaged, qa, with_reason=True)[1:])
+
+        # Clean spaced inch mark, plural apostrophe, and English straight quote stay unchanged.
+        self.assertTrue(dialogue_spans._is_closer_shaped('The board is 6" wide.', 14))
+        self.assertTrue(dialogue_spans._is_closer_shaped("The dogs' bowls were empty.", 8))
+        self.assertEqual([], spoken_spans('The board is 6" wide.', "paired_quotes"))
+        en_qa = analyze_outer_quote_regions('"Wait," said Jim.', auto_quote_roles=True, earlier_reading=False)
+        self.assertEqual("quote_presegmented", quote_regions_decision("auto", '"Wait," said Jim.', en_qa)[1])
+
+    @given(
+        lead=st.sampled_from(["", "王明说:", "王明说：", "太郎は言った:", "민수가 말했다. "]),
+        body=st.sampled_from(["快走吧", "すぐ行こう", "지금 출발해야 해", "好"]),
+        stop=st.sampled_from([".", "!", "?", "。", "！", "？"]),
+        cjk_follow=st.sampled_from(["林", "と", "ケ", "라", "㐀", "𠀀", "𰀀", "豈", "ｶ", "\u1105", "ㅋ"]),
+        non_cjk_follow=st.sampled_from(["s", "T", "d", "с", "ε", "א", "ق", "क", "เ", "2", "２", "Ａ",
+                                        "\u3164", "\u115f", "\u1160", "\uffa0", "\uffa1", "\ua960"]),
+        non_stop=st.sampled_from(["", ",", "，", ":", "：", "—", "…", " "]),
+    )
+    @example(lead="王明说:", body="快走吧", stop="。", cjk_follow="林", non_cjk_follow="s", non_stop="，")
+    @example(lead="", body="지금 출발해야 해", stop=".", cjk_follow="라", non_cjk_follow="s", non_stop="")
+    def test_cjk_korean_glued_closer_property(self, lead, body, stop, cjk_follow, non_cjk_follow, non_stop):
+        from three_pass_generate import quote_regions_decision
+
+        self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, hypothesis_settings.default)
+        clean = f'{lead}"{body}{stop}"{cjk_follow}点了点头。'
+        close_pos = len(lead) + 1 + len(body) + len(stop)
+        self.assertTrue(dialogue_spans.is_glued_cjk_closer(clean, close_pos))
+        qa = analyze_outer_quote_regions(clean, auto_quote_roles=True, earlier_reading=False)
+        self.assertFalse(qa.get("auto_quote_unverified"))
+        self.assertEqual("quote_presegmented", quote_regions_decision("auto", clean, qa)[1])
+        earlier = analyze_outer_quote_regions(clean, auto_quote_roles=True, earlier_reading=True)
+        self.assertEqual((None, "auto_quote_unverified"),
+                         quote_regions_decision("auto", clean, earlier, with_reason=True)[1:])
+
+        bad_follow = f'{lead}"{body}{stop}"{non_cjk_follow}点了点头。'
+        self.assertFalse(dialogue_spans.is_glued_cjk_closer(bad_follow, close_pos))
+        qa_bad = analyze_outer_quote_regions(bad_follow, auto_quote_roles=True, earlier_reading=False)
+        self.assertEqual((None, "auto_quote_unverified"),
+                         quote_regions_decision("auto", bad_follow, qa_bad, with_reason=True)[1:])
+
+        bad_stop = f'{lead}"{body}{non_stop}"{cjk_follow}点了点头。'
+        bad_stop_pos = len(lead) + 1 + len(body) + len(non_stop)
+        self.assertFalse(dialogue_spans.is_glued_cjk_closer(bad_stop, bad_stop_pos))
+        qa_no_stop = analyze_outer_quote_regions(bad_stop, auto_quote_roles=True, earlier_reading=False)
+        self.assertIsNone(quote_regions_decision("auto", bad_stop, qa_no_stop)[1])
+
+    def test_saved_books_keep_the_earlier_reading_and_worker_certifies_later_reading(self):
+        """Half-finished books keep their earlier reading and cuts; fresh Step 1 certifies (#3052)."""
+        import pass_quality
+        from pass_quality import iter_chunk_quote_analyses
+        from tests.test_issue_3250_3098_step1_recovery import (
+            _exact_regions, _refusal_fields, _Step1CancelHarness, script,
+        )
+        from three_pass_generate import quote_regions_decision
+
+        def drop_comma(chunk):
+            rows = _exact_regions(chunk)
+            rows[0]["text"] = rows[0]["text"].replace("，", "", 1)
+            return rows
+
+        def get_digests(harness):
+            script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+            command = harness.scheduled[-1][4]
+            return script.run_spec_receipt.load_receipt_file(
+                command[command.index("--run-spec-receipt") + 1])["spec"]["chunk_digests"]
+
+        paragraph = ("王明站在旧木门前，看着灯笼在晚风里摇晃，海面上的雾气慢慢漫过石头台阶。"
+                     '"你把钥匙放在哪里了？"林芳轻声问道，一边把旧地图折好放进口袋。'
+                     '"在地窖门旁边。"王明回答她，然后提起灯笼沿着港口旁边的小路往前走。')
+        text = "\n\n".join([paragraph] * 12)
+        before = patch.object(pass_quality, "_is_glued_cjk_closer", return_value=False)
+        saved = _Step1CancelHarness(text, chunk_size=500)
+        self.addCleanup(saved.close)
+        with before:
+            _, checkpoint, _ = saved.run_and_cancel(drop_comma, cancel_after_chunks=1)
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertEqual([], _refusal_fields(saved, checkpoint))
+
+        small = _Step1CancelHarness(text * 3, chunk_size=6000)
+        self.addCleanup(small.close)
+        small.config["llm"].update(context_length=3000, max_output_tokens=1500)
+        script.atomic_json_write(small.config, small.root / "config.json")
+        with before:
+            earlier = get_digests(small)
+        self.assertEqual(earlier, get_digests(small))
+
+        # Fresh Step 1 worker later-reading path certifies zh/ko/ja glued straight quotes.
+        for chunk in (
+            '王明说:"快走吧。"林芳应了一声:"好。"',
+            '"지금 출발해야 해."라고 민수가 말했다.',
+            '"すぐ行こう！"と花子が言った。',
+        ):
+            with self.subTest(worker_chunk=chunk):
+                now, = iter_chunk_quote_analyses([chunk], auto_quote_roles=True, earlier_reading=False)
+                prev, = iter_chunk_quote_analyses([chunk], auto_quote_roles=True, earlier_reading=True)
+                self.assertEqual("quote_presegmented", quote_regions_decision("auto", chunk, now)[1])
+                self.assertEqual((None, "auto_quote_unverified"),
+                                 quote_regions_decision("auto", chunk, prev, with_reason=True)[1:])

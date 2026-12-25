@@ -303,9 +303,11 @@ and the stack in `guard.jsonl`:
   allowed: it creates nothing, and app startup calls `os.makedirs(..., exist_ok=True)` on
   folders of the read-only worktree, but only when the call has no `dir_fd`.
   `sqlite3.connect` follows the same rule. This rule only names the route; the sandbox is
-  what stops the write. The `open` event carries no `dir_fd`, the other events' paths are
-  read against the current folder whatever `dir_fd` they carry, and `mkfifo` raises no
-  event.
+  what stops the write. The `open` event carries no `dir_fd`, `mkfifo` raises no event, and
+  non-delete events' paths are read against the current folder whatever `dir_fd` they
+  carry. A `dir_fd` delete (`os.remove`, `os.rmdir` or `shutil.rmtree`) is allowed only
+  inside a folder that the same HTTP request freshly created under `work/srv` (and not
+  renamed in from outside it); every other `dir_fd` delete is refused.
 - **signal:** `os.kill`, `os.killpg` or `signal.pthread_kill` with any signal but 0.
 - **ctypes:** loading a library or looking up a symbol through `ctypes` after startup.
 - **thread:** a thread start through `Thread.start`, `_thread.start_new_thread`, its alias

@@ -1699,6 +1699,36 @@ def is_speech_opener_shaped(text, position):
     return is_opener_shaped(text, position) or _is_glued_opener_shaped(text, position)
 
 
+_CLOSER_SENTENCE_END = frozenset(".!?。！？")
+# Hiragana, Katakana (full/ext/halfwidth), CJK Ideographs (BMP/Ext A/Compat/Ext B-I),
+# and Hangul Syllables, Jamo (NFD), and Compatibility Jamo (excludes invisible
+# Hangul fillers U+115F, U+1160, U+3164, and U+FFA0).
+_CJK_OR_HANGUL_FOLLOW = re.compile(
+    r"[\u1100-\u115e\u1161-\u11ff\u3040-\u30ff\u3130-\u3163\u3165-\u318f"
+    r"\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff"
+    r"\uff65-\uff9f\U00020000-\U0003ffff]"
+)
+
+
+def is_glued_cjk_closer(text, position):
+    """Does the straight mark at `position` close a sentence, with CJK or Hangul glued behind it (#3052)?
+
+    `。"林` looks the same when the mark opens a speech after a sentence, so its
+    place decides: the marks of its paragraph are paired, and this one is the
+    second of a pair.
+    """
+    if position <= 0 or position >= len(text):
+        return False
+    mark = text[position]
+    if (mark not in ('"', "＂") or text[position - 1] not in _CLOSER_SENTENCE_END
+            or not _CJK_OR_HANGUL_FOLLOW.match(text, position + 1)):
+        return False
+    plain = _mark_index(text, mark)[1]
+    first = bisect_left(plain, _paragraph_start(text, position))
+    end = bisect_left(plain, _paragraph_end(text, position))
+    return (end - first) % 2 == 0 and (bisect_left(plain, position, first, end) - first) % 2 == 1
+
+
 def _is_closer_shaped(text, position):
     """Does `position` sit after text and before a word boundary?
 

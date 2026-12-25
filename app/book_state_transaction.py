@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 from editor_poll_snapshot import get_snapshot_digest
 import os
 import re
@@ -37,8 +38,13 @@ _BOOK_METADATA_NAMES = {
     name.casefold() for name in (JOURNAL, JOURNAL + '.lock', *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL)
 }
 MAX_BOOK_JOURNAL_BYTES = 32 * 1024**2
+MAX_BOOK_SNAPSHOT_STATE_BYTES = 4 * 1024**2
+MAX_BOOK_SNAPSHOT_VOICE_BYTES = 64 * 1024**2
+MAX_BOOK_SNAPSHOT_SCRIPT_BYTES = 512 * 1024**2
 MAX_LEGACY_CLEANUP_ENTRIES = 65536
 _held_books = ContextVar('held_book_state_scopes', default=())
+# True while a request only reads: a damaged export record stops changes, not readers.
+_book_reader = ContextVar('book_reader', default=False)
 logger = logging.getLogger(__name__)
 
 
@@ -48,6 +54,9 @@ class BookTransactionError(ValueError):
     that classify every validation refusal as ValueError keep working; routes
     catch it first to report it as a server-side condition."""
 
+    KEY = None
+    STATUS_CODE = 500
+    values = {}
     DETAIL = ('Alexandria cannot finish or undo the last change of the active book from its record '
               '(.active_book_transaction.json), so the book cannot be changed. Nothing was deleted. '
               'Workspace says what to do.')
@@ -60,6 +69,41 @@ class SavedBookTransactionError(BookTransactionError):
               '(scripts/.active_book_transaction.json), so the saved books cannot be opened or changed. '
               'Nothing was deleted. Copy the whole Alexandria folder to a safe place, delete nothing, and ask for help '
               'at https://github.com/on22s/alexandria-audiobook2/issues/new/choose .')
+
+
+EXPORT_RECORD_KEY = 'error.book.export_record'
+EXPORT_RECORD_DETAIL = (
+    'Alexandria was stopped while it made an export, and it cannot finish or undo that export from its record '
+    '({files}). So the book and its exports cannot be changed. You can still read and listen. Nothing was '
+    'deleted. Workspace says what to do.')
+EXPORT_WAITING_KEY = 'error.book.export_waiting'
+EXPORT_WAITING_DETAIL = (
+    'Alexandria was stopped while it made an export, and it could not finish or undo that export just now '
+    '({files}). So this book stays open, and it was not changed. Try again. If this message comes back, '
+    'Workspace says what to do.')
+
+
+class ExportTransactionError(BookTransactionError):
+    """The record of a stopped export is damaged, so nobody knows which export files are finished (#3958).
+
+    Its text is the one for the user. `evidence` is for the log, `files` are the
+    names of the records, `reason` is what Workspace explains: 'damaged' |
+    'newer' (a newer version wrote it) | 'folder' (it can't be read) |
+    'waiting' (it can be read, but the last try to settle it failed)."""
+
+    KEY, TEXT = EXPORT_RECORD_KEY, EXPORT_RECORD_DETAIL
+
+    def __init__(self, evidence, files, reason='damaged'):
+        self.evidence, self.files, self.reason = evidence, tuple(files), reason
+        self.values = {'files': ', '.join(self.files)}
+        self.DETAIL = self.TEXT.format(**self.values)
+        super().__init__(self.DETAIL)
+
+
+class ExportUnsettledError(ExportTransactionError):
+    """The record can be read, but the app could not finish or undo the export. A later try may, or Workspace helps."""
+
+    KEY, TEXT, STATUS_CODE = EXPORT_WAITING_KEY, EXPORT_WAITING_DETAIL, 409
 
 
 class ActiveBookFirstError(BookTransactionError):
@@ -160,7 +204,7 @@ def get_book_fault_response(error):
     if isinstance(error, TimeoutError):
         return BookFaultResponse(409, BOOK_STATE_BUSY_DETAIL, BOOK_STATE_BUSY_KEY)
     if isinstance(error, BookTransactionError):
-        return BookFaultResponse(500, error.DETAIL)
+        return BookFaultResponse(error.STATUS_CODE, error.DETAIL, error.KEY, error.values)
     if isinstance(error, BookJournalMigrationRequired):
         return BookFaultResponse(409, BOOK_JOURNAL_MIGRATION_DETAIL)
     if isinstance(error, BookJournalPublicationUncertain):
@@ -1376,7 +1420,7 @@ def is_book_state_admitted(data_dir):
                for scope in _held_books.get())
 
 
-def _has_book_transaction(root):
+def has_book_transaction(root):
     return any(_has_book_entry(root, name) for name in (JOURNAL, *_BOOK_INTENTS))
 
 
@@ -1400,7 +1444,7 @@ def reuse_book_state(data_dir, timeout=10, *, recover=True):
     """
     root, _identity = _direct_book_root(data_dir)
     if is_book_state_admitted(root):
-        if _has_book_transaction(root):
+        if has_book_transaction(root):
             raise ValueError('Book transaction must finish before reusing its state.')
         yield root
     else:
@@ -2753,9 +2797,14 @@ def _read_book_placeholder(evidence, *, path=None, dir_fd=None, name=None):
         return None
     if stat.S_ISLNK(info.st_mode) or stat.S_IMODE(info.st_mode) != _PLACEHOLDER_MODE[kind]:
         return None
-    if expected is not None and [info.st_dev, info.st_ino] != list(expected):
-        return None
+    if expected is not None:
+        if (not isinstance(expected, (list, tuple)) or len(expected) != 2
+                or not all(type(item) is int and item >= 0 for item in expected)
+                or [info.st_dev, info.st_ino] != list(expected)):
+            return None
     if evidence.get('generation') is not None:
+        if not _valid_book_file_generation(evidence['generation']):
+            return None
         try:
             generation = get_book_file_generation(
                 str(path) if path is not None else name, dir_fd=None if path is not None else dir_fd)
@@ -4284,7 +4333,7 @@ def recover_book_state_locked(data_dir, *, cancel_check=None,
         if root != expected_root or root_identity != tuple(expected_root_identity):
             raise ValueError('Book root changed during admission; alias scope no longer matches')
     journal = root / JOURNAL
-    if not _has_book_transaction(root):
+    if not has_book_transaction(root):
         _complete_interrupted_quarantines(root, root_identity)
         return False
     if _resolve_book_commit_intent(root, root_identity, cancel_check):
@@ -5114,7 +5163,7 @@ def _complete_interrupted_quarantine(root, directory, root_identity):
                 & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 or [moved_info.st_dev, moved_info.st_ino] != identity):
             return
-    if _has_book_transaction(root):
+    if has_book_transaction(root):
         return
     if not _is_admitted_root_unchanged(root, root_identity):
         return
@@ -5297,7 +5346,7 @@ def quarantine_book_state_locked(root, root_identity):
     transaction is pending; ValueError when the journal or workspace cannot be
     quarantined safely (inspect reports why)."""
     root = Path(root)
-    if not _has_book_transaction(root):
+    if not has_book_transaction(root):
         return False
     if any(_is_book_workspace_present(root / name) for name in _BOOK_INTENTS):
         raise BookJournalPublicationUncertain(
@@ -5321,7 +5370,7 @@ def migrate_legacy_book_state_locked(root, root_identity):
     is deleted. -> False when no journal is pending; ValueError naming the
     mismatched rows otherwise."""
     root = Path(root)
-    if not _has_book_transaction(root):
+    if not has_book_transaction(root):
         return False
     if not _quarantine_book_transaction(
             root, root_identity,
@@ -5388,7 +5437,7 @@ def get_book_journal_diagnostic(root):
     root = Path(root)
     journal = root / JOURNAL
     try:
-        if not _has_book_transaction(root):
+        if not has_book_transaction(root):
             return 'absent', None
         if not _is_book_workspace_present(journal):
             _get_completed_dispatch_proof(root)
@@ -5447,6 +5496,47 @@ def book_operator_locked(data_dir, timeout=10):
 
 
 @contextlib.contextmanager
+def allow_damaged_export_records():
+    """Let a request that only reads into the book while the record of an export is damaged (#3958)."""
+    token = _book_reader.set(True)
+    try:
+        yield
+    finally:
+        _book_reader.reset(token)
+
+
+def has_export_record(root):
+    return any(_has_book_entry(root, name) for name in (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL))
+
+
+def _ensure_export_records_settled(root, *, recover):
+    """Finish or undo a stopped export. A damaged record raises, except for a reader -> False if a record remains."""
+    if not has_export_record(root):
+        return True
+    from project_scope_exports import get_export_record_fault
+    fault = get_export_record_fault(root, recover=recover)
+    if fault is not None and not _book_reader.get():
+        raise fault
+    return not has_export_record(root)
+
+
+def _ensure_no_export_waits(root, names):
+    """Refuse to change the receipt list or an export while the record of a stopped export waits (#3958).
+
+    The record knows both by hash and file version. One file error can keep it
+    from being settled. A new list would then make a good record useless, so
+    the next start could neither finish nor undo the export."""
+    if not has_export_record(root):
+        return
+    from project_scope_exports import EXPORTS, PUBLICATIONS_FILE, get_waiting_export_fault, read_valid_set_journal
+    if any(name.split('/')[0] in (PUBLICATIONS_FILE, *EXPORTS) for name in names):
+        # Of a settled set only the work folder is left to remove. That needs neither the list nor the exports.
+        if (_has_book_entry(root, PUBLICATION_JOURNAL)
+                or (read_valid_set_journal(root) or {}).get('phase') != 'settled'):
+            raise get_waiting_export_fault(root)
+
+
+@contextlib.contextmanager
 def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                       guard=None, pending_detail=None):
     """Serialize book operations and recover pending switches before use.
@@ -5473,13 +5563,8 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                     # from a pinned descriptor); only the outer class changes.
                     raise BookTransactionError(str(refusal)) from refusal.__cause__
                 raise
-            export_journals = (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL)
-            if any(_has_book_entry(root, name) for name in export_journals):
-                from project_scope_exports import recover_publication_journal, recover_set_journal
-                recover_publication_journal(root)
-                recover_set_journal(root)
-            if (_has_book_entry(root, EXPORT_RETIREMENT_DIRECTORY)
-                    and not any(_has_book_entry(root, name) for name in export_journals)):
+            exports_settled = _ensure_export_records_settled(root, recover=True)
+            if exports_settled and _has_book_entry(root, EXPORT_RETIREMENT_DIRECTORY):
                 # Registered stages have their own owner locks. This also
                 # recovers a builder killed before it wrote export intent.
                 from export_staging import reclaim_registered_export_staging
@@ -5490,7 +5575,8 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                 else:
                     for error in staging['errors']:
                         logger.warning('Export staging recovery: %s', error)
-            if _has_book_entry(root, 'retired_take_history'):
+            # A reader beside a damaged export record starts no other cleanup.
+            if exports_settled and _has_book_entry(root, 'retired_take_history'):
                 from audio_take_history import AudioTakeHistory
                 try:
                     history = AudioTakeHistory(str(root))
@@ -5519,11 +5605,13 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                             load_active_rows=_load_active_rows if active_token is not None else None)
                 except (OSError, ValueError, RecursionError) as error:
                     logger.warning('Retired take history recovery: %s', error)
-        elif _has_book_transaction(root):
+        elif has_book_transaction(root):
             if get_book_journal_status(root) == 'legacy':
                 raise BookJournalMigrationRequired(
                     'Legacy active-book transaction requires explicit recovery inspection')
             raise ValueError(pending_detail or "Book recovery is required before previewing saved state")
+        else:
+            _ensure_export_records_settled(root, recover=False)
         # Recovery may have taken time; refuse admission if the named root was
         # replaced while the operation lock was held.
         admitted_root, admitted_identity = _direct_book_root(root)
@@ -5786,7 +5874,7 @@ def ensure_saved_book_state(data_dir, scripts_dir, timeout=10, *, recover=True, 
         root = Path(data_dir)
         child = Path(scripts_dir)
         if (os.path.normcase(os.path.realpath(child.parent)) == os.path.normcase(os.path.realpath(root))
-                and _has_book_transaction(root)):
+                and has_book_transaction(root)):
             raise ActiveBookFirstError('Active-book recovery is required before accessing saved books.')
         yield
 
@@ -5814,7 +5902,7 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
     if dispatch_claim is not None and on_commit is None:
         raise ValueError('A worker handoff requires a publication callback')
     root, root_identity = _book_operation_root(data_dir)
-    if _has_book_transaction(root):
+    if has_book_transaction(root):
         raise ValueError('Recover the pending book transaction first')
     operations = list(replacements.items()) + [(name, None) for name in removals]
     streams = [value for _, value in operations if isinstance(value, BookStateStream)]
@@ -5833,6 +5921,7 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
     if (not operations or len(set(targets)) != len(targets) or root / JOURNAL in targets
             or not streams and any(a != b and a.is_relative_to(b) for a in targets for b in targets)):
         raise ValueError('Duplicate or invalid book artifacts')
+    _ensure_no_export_waits(root, names)
     if streams:
         if not is_book_state_admitted(root):
             raise ValueError('Book admission is required for streaming replacements')
@@ -6480,17 +6569,121 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
 
 
 
+def _reject_snapshot_json_constant(_token):
+    raise ValueError("Book snapshot JSON contains a non-finite number")
+
+
+def _parse_finite_snapshot_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Book snapshot JSON contains a non-finite number")
+    return value
+
+
+def _loads_snapshot_json(raw, *, label):
+    """Parse one snapshot JSON document with finite-number and depth bounds."""
+    from voice_config_store import is_voice_config_depth_exceeded
+    def _unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{label} JSON contains duplicate keys")
+            result[key] = value
+        return result
+    try:
+        parsed = json.loads(
+            raw,
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_snapshot_json_constant,
+            parse_float=_parse_finite_snapshot_float,
+        )
+    except RecursionError as error:
+        raise ValueError(f"{label} JSON is too deeply nested") from error
+    if is_voice_config_depth_exceeded(parsed):
+        raise ValueError(f"{label} JSON is too deeply nested")
+    return parsed
+
+
+def _read_book_snapshot_bytes(path, *, limit, required=False, label="Book snapshot file"):
+    """Read one bounded regular snapshot file without following symlinks."""
+    info = _get_book_path_info(path, follow_symlinks=False)
+    if info is None:
+        if required:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+        return None
+    reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+    if (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode)
+            or (reparse and getattr(info, 'st_file_attributes', 0) & reparse)):
+        raise ValueError(f"{label} must be a regular file")
+    if info.st_size > limit:
+        raise ValueError(f"{label} exceeds its size limit")
+    before = _book_info_version(info)
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+             | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.EISDIR,
+                           getattr(errno, 'EMLINK', -1), getattr(errno, 'ENXIO', -1)):
+            raise ValueError(f"{label} must be a regular file") from error
+        if error.errno == errno.ENOENT and not required:
+            return None
+        raise
+    try:
+        stream = os.fdopen(descriptor, 'rb')
+        descriptor = None
+        with stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                raise ValueError(f"{label} must be a regular file")
+            if opened.st_size > limit:
+                raise ValueError(f"{label} exceeds its size limit")
+            if _book_info_version(opened) != before:
+                raise ValueError(f"{label} changed while opening")
+            chunks = []
+            remaining = limit + 1
+            while remaining > 0:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            raw = b''.join(chunks)
+            if len(raw) > limit:
+                raise ValueError(f"{label} exceeds its size limit")
+            after = os.fstat(stream.fileno())
+            if len(raw) != opened.st_size or _book_info_version(after) != before:
+                raise ValueError(f"{label} changed while reading")
+            return raw
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _validate_book_identity_fields(state):
+    """Validate consumed book-identity fields on read without coercing types."""
+    active_book_id = state.get("active_book_id")
+    if active_book_id is not None and not isinstance(active_book_id, str):
+        raise ValueError("Book state active_book_id must be a string")
+    book_generation = state.get("book_generation")
+    if type(book_generation) is bool or (
+            isinstance(book_generation, float) and not math.isfinite(book_generation)):
+        raise ValueError("Book state book_generation must be valid")
+    return active_book_id, book_generation
+
+
 def get_book_operation_identity(data_dir, *, state=None):
     """Read the selected book generation independently of edits within the book."""
     root, _identity = _direct_book_root(data_dir)
     if state is None:
         from project_scope_files import capture_scope_file
         proof, raw = capture_scope_file(root, 'state.json',
-            limit=4 * 1024**2, include_bytes=True)
-        state = json.loads(raw) if proof['exists'] else {}
+            limit=MAX_BOOK_SNAPSHOT_STATE_BYTES, include_bytes=True)
+        state = _loads_snapshot_json(raw, label="Book state") if proof['exists'] else {}
     if not isinstance(state, dict):
         raise ValueError("Invalid book identity")
-    return [str(root), state.get("active_book_id"), state.get("book_generation")]
+    active_book_id, book_generation = _validate_book_identity_fields(state)
+    return [str(root), active_book_id, book_generation]
 
 
 def get_book_operation_token(data_dir, *, state=None):
@@ -6508,33 +6701,35 @@ def get_book_snapshot(data_dir, allow_missing_script=False, include_voices=True,
     ``None`` would mean a genuinely missing Script.
     """
     root = Path(data_dir)
-    state_path = root / "state.json"
-    # Deep already-stored JSON must be a clear corrupt-data refusal,
-    # never an unhandled RecursionError 500: convert only this
-    # data-read parse boundary to ValueError.
-    try:
-        state = json.loads(state_path.read_bytes()) if _get_book_path_info(state_path, follow_symlinks=True) else {}
-    except RecursionError as error:
-        raise ValueError("Book state JSON is too deeply nested") from error
-    script_path = root / "annotated_script.json"
-    script_bytes = script_path.read_bytes() if (include_script and (not allow_missing_script or _get_book_path_info(script_path, follow_symlinks=True))) else None
-    voice_path = root / "voice_config.json"
-    try:
-        voices = json.loads(voice_path.read_bytes()) if include_voices and _get_book_path_info(voice_path, follow_symlinks=True) else {}
-    except RecursionError as error:
-        raise ValueError("Voice configuration JSON is too deeply nested") from error
+    state_raw = _read_book_snapshot_bytes(
+        root / "state.json",
+        limit=MAX_BOOK_SNAPSHOT_STATE_BYTES,
+        required=False,
+        label="Book state",
+    )
+    state = _loads_snapshot_json(state_raw, label="Book state") if state_raw is not None else {}
+    script_bytes = (
+        _read_book_snapshot_bytes(
+            root / "annotated_script.json",
+            limit=MAX_BOOK_SNAPSHOT_SCRIPT_BYTES,
+            required=not allow_missing_script,
+            label="Active script",
+        )
+        if include_script else None
+    )
+    voice_raw = (
+        _read_book_snapshot_bytes(
+            root / "voice_config.json",
+            limit=MAX_BOOK_SNAPSHOT_VOICE_BYTES,
+            required=False,
+            label="Voice configuration",
+        )
+        if include_voices else None
+    )
+    voices = _loads_snapshot_json(voice_raw, label="Voice configuration") if voice_raw is not None else {}
     if not isinstance(state, dict) or not isinstance(voices, dict):
         raise ValueError("Book state and voices must be objects")
-    # Structured read boundary (portable #11078): some runtimes parse
-    # deep voice JSON successfully where others raise RecursionError in
-    # json.loads above, leaving the response encoder to fail outside the
-    # route's ValueError mapping. Enforce the ONE shared 100-depth bound
-    # (iterative, no serialization) on every read, independent of the
-    # decoder runtime. No coercion/drop; programmer failures stay visible
-    # (this check itself only raises the corrupt-data ValueError).
-    from voice_config_store import is_voice_config_depth_exceeded
-    if is_voice_config_depth_exceeded(voices):
-        raise ValueError("Voice configuration JSON is too deeply nested")
+    _active_book_id, _ = _validate_book_identity_fields(state)
     identity = {key:state.get(key) for key in ("active_book_id", "input_file_path", "book_generation")}
     # Narrow consumed-path validation only: the Path fallback below
     # consumes input_file_path solely when no active_book_id is present.
@@ -6542,9 +6737,9 @@ def get_book_snapshot(data_dir, allow_missing_script=False, include_voices=True,
     # (clear ValueError), never an unmapped TypeError; str/None/missing
     # fallbacks and all other state metadata are preserved untouched.
     _input_file_path = state.get("input_file_path")
-    if not state.get("active_book_id") and _input_file_path is not None and not isinstance(_input_file_path, str):
+    if not _active_book_id and _input_file_path is not None and not isinstance(_input_file_path, str):
         raise ValueError("Book state input_file_path must be a string")
-    book_id = state.get("active_book_id") or Path(_input_file_path or "").stem or "active_book"
+    book_id = _active_book_id or Path(_input_file_path or "").stem or "active_book"
     return {"identity":identity, "book_id":book_id, "script_bytes":script_bytes,
             "script_sha256":hashlib.sha256(script_bytes).hexdigest() if script_bytes is not None else None, "voices":voices}
 
@@ -6965,13 +7160,10 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
                 if receipt_bytes is not None:
                     replacements[PUBLICATIONS_FILE] = receipt_bytes
                 removals = ([] if keep_companions else list(companions)) + list(chunk_removals)
-                staged_retired = None
-                if not same_bytes and retired_rows:
-                    from audio_take_history import AudioTakeHistory
-                    staged_retired = AudioTakeHistory(data_dir).stage_retired_takes(
-                        retired_rows, previous_token,
-                        book_label=previous_book_label, reason='source_change')
-                try:
+                from audio_take_history import preserve_retired_takes
+                with preserve_retired_takes(
+                        data_dir, None if same_bytes else retired_rows, previous_token,
+                        book_label=previous_book_label, reason='source_change'):
                     if before_publication is not None:
                         before_publication()
                     if replacements or removals:
@@ -6979,16 +7171,6 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
                             {'state.json': state_bytes, **replacements}, removals)
                     else:
                         save_adapter_publication_bytes(str(state_path), state_bytes)
-                except BaseException:
-                    if staged_retired is not None:
-                        staged_retired.abort()
-                    raise
-                if staged_retired is not None:
-                    try:
-                        staged_retired.commit()
-                    except (OSError, ValueError):
-                        logging.getLogger(__name__).warning(
-                            'Unable to commit staged retired takes after book input selection.')
                 return get_book_operation_token(data_dir)
             if journal_exists or snapshot_exists:
                 # A standalone snapshot belongs to the source being replaced

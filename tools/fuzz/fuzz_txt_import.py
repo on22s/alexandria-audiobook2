@@ -19,6 +19,7 @@ from _common import (
     TXT_INSTRUMENT_MODULES,
     configure_sys_path,
     default_fuzz_argv,
+    disarm_alarm_on_crash,
     require_linux,
     set_headless_env,
 )
@@ -99,7 +100,7 @@ def test_one_input(data: bytes) -> None:
 
 def main() -> None:
     argv = default_fuzz_argv(sys.argv, corpus_name="txt_import")
-    atheris.Setup(argv, test_one_input)
+    atheris.Setup(argv, disarm_alarm_on_crash(test_one_input))
     atheris.Fuzz()
 
 
