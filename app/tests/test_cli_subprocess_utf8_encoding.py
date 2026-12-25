@@ -222,7 +222,21 @@ class LegacyLocaleSubprocessTests(unittest.TestCase):
             )
             with patch.dict(os.environ, {"PYTHONPATH": tmp, "PYTHONDONTWRITEBYTECODE": "1"}):
                 real_result = env_doctor.probe_interpreter(sys.executable, ["fixture_utf8_pkg"])
+            surr = Path(tmp) / "fixture_surrogate_pkg"
+            surr.mkdir()
+            (surr / "__init__.py").write_text(
+                "print(chr(0xdcff))\n__version__ = '3.0'\n",
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {
+                "PYTHONPATH": tmp,
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONUTF8": "0",
+                "PYTHONIOENCODING": "utf-8:replace",
+            }):
+                surr_result = env_doctor.probe_interpreter(sys.executable, ["fixture_surrogate_pkg"])
         self.assertEqual({"fixture_utf8_pkg": "2.0"}, real_result)
+        self.assertEqual({"fixture_surrogate_pkg": "3.0"}, surr_result)
 
     def test_gpu_stats_non_take_identity_helpers_decode_utf8_and_invalid_bytes(self):
         nv_stdout = b"42\n" + SAMPLE_UTF8.encode("utf-8") + INVALID_UTF8 + b"\n"
@@ -408,14 +422,43 @@ class SubprocessEncodingContractTests(unittest.TestCase):
             captured_env.update(kwargs.get("env") or {})
             return subprocess.CompletedProcess([], 0, '{"pkg": "1.0"}\n', "")
 
-        with patch.object(env_doctor.subprocess, "run", side_effect=spy_run):
-            self.assertEqual({"pkg": "1.0"}, env_doctor.probe_interpreter(sys.executable, ["pkg"]))
+        with patch.dict(os.environ, {"PYTHONUTF8": "0", "PYTHONIOENCODING": "ascii"}):
+            with patch.object(env_doctor.subprocess, "run", side_effect=spy_run):
+                self.assertEqual({"pkg": "1.0"}, env_doctor.probe_interpreter(sys.executable, ["pkg"]))
+            self.assertEqual("0", os.environ.get("PYTHONUTF8"))
+            self.assertEqual("ascii", os.environ.get("PYTHONIOENCODING"))
         self.assertEqual("1", captured_env.get("PYTHONUTF8"))
-        self.assertEqual("utf-8", captured_env.get("PYTHONIOENCODING"))
+        self.assertEqual("utf-8:surrogateescape", captured_env.get("PYTHONIOENCODING"))
 
-        checks_src = (ROOT / "tools/diagnostics/windows_import_checks.py").read_text(encoding="utf-8")
-        self.assertIn("os.environ['PYTHONUTF8'] = '1'", checks_src)
-        self.assertIn("os.environ['PYTHONIOENCODING'] = 'utf-8'", checks_src)
+        checks_tree = ast.parse(
+            (ROOT / "tools/diagnostics/windows_import_checks.py").read_text(encoding="utf-8"),
+            filename="tools/diagnostics/windows_import_checks.py",
+        )
+        main_fn = next(
+            node for node in checks_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "main"
+        )
+        env_lines = {}
+        first_call_line = None
+        for node in ast.walk(main_fn):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+                if (isinstance(target, ast.Subscript)
+                        and ast.unparse(target.value) == "os.environ"
+                        and _constant_str(target.slice) in ("PYTHONUTF8", "PYTHONIOENCODING")):
+                    env_lines[_constant_str(target.slice)] = (node.lineno, _constant_str(node.value))
+            elif isinstance(node, ast.Call):
+                callee = ast.unparse(node.func)
+                if callee in SUBPROCESS_TEXT_FUNCS or callee == "run_phase_with_lock":
+                    if first_call_line is None or node.lineno < first_call_line:
+                        first_call_line = node.lineno
+        self.assertIsNotNone(first_call_line)
+        self.assertIn("PYTHONUTF8", env_lines)
+        self.assertIn("PYTHONIOENCODING", env_lines)
+        self.assertEqual("1", env_lines["PYTHONUTF8"][1])
+        self.assertEqual("utf-8:surrogateescape", env_lines["PYTHONIOENCODING"][1])
+        self.assertLess(env_lines["PYTHONUTF8"][0], first_call_line)
+        self.assertLess(env_lines["PYTHONIOENCODING"][0], first_call_line)
 
 
 UNICODE_TEXT = st.text(

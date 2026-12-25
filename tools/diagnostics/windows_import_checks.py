@@ -19,7 +19,7 @@ def main():
             os.environ['ALEXANDRIA_DATA_DIR'] = temporary
             os.environ['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'app'), str(ROOT)])
             os.environ['PYTHONUTF8'] = '1'
-            os.environ['PYTHONIOENCODING'] = 'utf-8'
+            os.environ['PYTHONIOENCODING'] = 'utf-8:surrogateescape'
             # Model-dependent project construction is outside this startup check.
             # Application modules, file locks and subprocesses are not mocked.
             project = types.ModuleType('project')

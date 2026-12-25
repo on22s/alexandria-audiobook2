@@ -113,7 +113,7 @@ def probe_interpreter(python_path: str, packages: List[str], timeout: int = 30) 
     at all (missing/not executable/timed out/bad output)."""
     if not python_path or not os.path.exists(python_path):
         return None
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8:surrogateescape"}
     try:
         result = subprocess.run(
             [python_path, "-c", PROBE_SCRIPT, *packages],
