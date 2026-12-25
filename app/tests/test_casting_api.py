@@ -2,9 +2,15 @@
 from contextlib import ExitStack
 from pathlib import Path
 import json
+import re
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
 
 
 class CastingApiTests(unittest.TestCase):
@@ -322,6 +328,250 @@ class CastingApiTests(unittest.TestCase):
                                               params={'voice_id': 'persona/dh_1/nobody', 'speaker': 'ADAM'}).status_code)
         self.assertEqual(400, self.client.get('/api/casting/clone_config',
                                               params={'voice_id': '../x', 'speaker': 'ADAM'}).status_code)
+
+    def _add_designer_and_unicode_persona(self):
+        (self.dir / 'abc_1-2.3.wav').write_bytes(b'RIFF')
+        (self.dir / 'manifest.json').write_text(json.dumps([{
+            'id': 'abc_1-2.3', 'name': 'Designer One', 'description': 'Warm narrator.',
+            'sample_text': 'Synthetic sample.', 'filename': 'abc_1-2.3.wav',
+        }]), encoding='utf-8')
+        uni = self.dir / 'persona' / '日本語' / '花子'
+        uni.mkdir(parents=True)
+        (uni / 'preview.wav').write_bytes(b'RIFF')
+        (uni / 'meta.json').write_text(json.dumps({
+            'book_id': '日本語', 'speaker': '花子', 'description': 'Clear voice.',
+            'ref_text': 'Synthetic line.', 'preview': 'designed_voices/persona/日本語/花子/preview.wav',
+        }), encoding='utf-8')
+
+    def test_clone_config_rejects_trailing_and_embedded_newlines_directly(self):
+        from fastapi import HTTPException
+        from routers import casting
+
+        bad_ids = (
+            'designer/abc\n',
+            'designer/abc\r',
+            'designer/abc\r\n',
+            '\ndesigner/abc',
+            'persona/a/b\n',
+            'persona/a/b\r',
+            'persona/a/b\r\n',
+            '\npersona/a/b',
+            'persona/a\nb/c',
+            'persona/a\rb/c',
+            'persona/a/b\nc',
+            'persona/a/b\rc',
+        )
+        with patch.object(casting, 'get_catalog_voice', side_effect=AssertionError('lookup must not run')):
+            for bad_id in bad_ids:
+                with self.subTest(voice_id=bad_id):
+                    self.assertIsNone(re.match(casting.VOICE_ID_PATTERN, bad_id))
+                    with self.assertRaises(HTTPException) as ctx:
+                        casting.get_casting_clone_config(bad_id, 'ALICE')
+                    self.assertEqual(400, ctx.exception.status_code)
+                    self.assertEqual('Invalid voice id', ctx.exception.detail)
+            with self.assertRaises(HTTPException) as ctx:
+                casting.get_casting_clone_config(None, 'ALICE')
+            self.assertEqual(400, ctx.exception.status_code)
+            self.assertEqual('Invalid voice id', ctx.exception.detail)
+
+    def test_clone_config_route_rejects_percent_encoded_newlines_with_400(self):
+        encoded_cases = (
+            'designer/abc%0a',
+            'designer/abc%0d',
+            'designer/abc%0d%0a',
+            '%0adesigner/abc',
+            'persona/a/b%0a',
+            'persona/a/b%0d',
+            'persona/a/b%0d%0a',
+            '%0apersona/a/b',
+            'persona/a%0ab/c',
+            'persona/a%0db/c',
+            'persona/a/b%0ac',
+            'persona/a/b%0dc',
+        )
+        for encoded in encoded_cases:
+            with self.subTest(encoded=encoded):
+                response = self.client.get(f'/api/casting/clone_config?voice_id={encoded}&speaker=ALICE')
+                self.assertEqual(400, response.status_code, response.text)
+                self.assertEqual('Invalid voice id', response.json()['detail'])
+
+    def test_clone_config_accepts_valid_shapes_and_rejects_bad_shapes(self):
+        from routers import casting
+        self._add_designer_and_unicode_persona()
+
+        for voice_id, expected_audio in (
+            ('designer/abc_1-2.3', 'designed_voices/abc_1-2.3.wav'),
+            ('persona/dh_1/abel_1', 'designed_voices/persona/dh_1/abel_1/preview.wav'),
+            ('persona/日本語/花子', 'designed_voices/persona/日本語/花子/preview.wav'),
+        ):
+            with self.subTest(valid_present=voice_id):
+                direct = casting.get_casting_clone_config(voice_id, 'ALICE')
+                self.assertEqual(voice_id, direct['voice_id'])
+                self.assertEqual(expected_audio, direct['config']['ref_audio'])
+                response = self.client.get('/api/casting/clone_config',
+                                           params={'voice_id': voice_id, 'speaker': 'ALICE'})
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(expected_audio, response.json()['config']['ref_audio'])
+
+        for voice_id in ('designer/other_1-2.3', 'persona/book/char', 'persona/café/rené'):
+            with self.subTest(valid_missing=voice_id):
+                response = self.client.get('/api/casting/clone_config',
+                                           params={'voice_id': voice_id, 'speaker': 'ALICE'})
+                self.assertEqual(404, response.status_code, response.text)
+
+        for bad_id in (
+            'persona//b',
+            'persona/a/',
+            'persona/a/b/c',
+            'persona/a\\b/c',
+            'persona/a/b\\c',
+            'designer/',
+            'designer/a/b',
+            'designer/a\\b',
+            'designer/café',
+            '../x',
+            'other/a/b',
+        ):
+            with self.subTest(invalid=bad_id):
+                response = self.client.get('/api/casting/clone_config',
+                                           params={'voice_id': bad_id, 'speaker': 'ALICE'})
+                self.assertEqual(400, response.status_code, response.text)
+                self.assertEqual('Invalid voice id', response.json()['detail'])
+
+    def test_casting_mark_and_lifecycle_routes_reject_newlines_with_422(self):
+        self._add_designer_and_unicode_persona()
+        for bad_id in (
+            'designer/abc\n',
+            'persona/a/b\n',
+            'persona/a/b\r',
+            'persona/a/b\r\n',
+            'persona/a\nb/c',
+            'persona/a\rb/c',
+            'persona/a/b\nc',
+        ):
+            with self.subTest(bad_id=bad_id):
+                self.assertEqual(422, self.client.post('/api/casting/marks', json={
+                    'voice_id': bad_id, 'status': 'shortlist'}).status_code)
+                self.assertEqual(422, self.client.post('/api/casting/marks/batch', json={
+                    'action': 'Set status',
+                    'changes': [{'voice_id': bad_id, 'patch': {'status': 'shortlist'}, 'expected': {}}],
+                }).status_code)
+                self.assertEqual(422, self.client.post('/api/casting/lifecycle/batch', json={
+                    'changes': [{'voice_id': bad_id, 'to': 'trashed', 'expected_lifecycle': 'active'}],
+                }).status_code)
+        self.assertFalse(self.marks.exists())
+        for valid_id in ('designer/abc_1-2.3', 'persona/日本語/花子'):
+            with self.subTest(valid_id=valid_id):
+                ok = self.client.post('/api/casting/marks', json={'voice_id': valid_id, 'status': 'shortlist'})
+                self.assertEqual(200, ok.status_code, ok.text)
+
+
+_DESIGNER_SEGMENT = st.text(
+    alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-',
+    min_size=1,
+    max_size=40,
+)
+_PERSONA_SEGMENT = st.text(
+    alphabet=st.characters(blacklist_categories=('Cs',), blacklist_characters='/\\\r\n'),
+    min_size=1,
+    max_size=40,
+)
+_LINEBREAK = st.sampled_from(['\n', '\r', '\r\n'])
+
+
+class CastingVoiceIdPropertyTests(unittest.TestCase):
+    def test_uses_shared_hypothesis_profile(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertGreater(len(configured), 0)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @given(
+        voice_id=st.one_of(
+            st.builds(lambda seg, lb: f'designer/{seg}{lb}', _DESIGNER_SEGMENT, _LINEBREAK),
+            st.builds(lambda lb, seg: f'{lb}designer/{seg}', _LINEBREAK, _DESIGNER_SEGMENT),
+            st.builds(lambda a, b, lb: f'persona/{a}/{b}{lb}', _PERSONA_SEGMENT, _PERSONA_SEGMENT, _LINEBREAK),
+            st.builds(lambda lb, a, b: f'{lb}persona/{a}/{b}', _LINEBREAK, _PERSONA_SEGMENT, _PERSONA_SEGMENT),
+            st.builds(
+                lambda a1, lb, a2, b: f'persona/{a1}{lb}{a2}/{b}',
+                _PERSONA_SEGMENT, _LINEBREAK, _PERSONA_SEGMENT, _PERSONA_SEGMENT,
+            ),
+            st.builds(
+                lambda a, b1, lb, b2: f'persona/{a}/{b1}{lb}{b2}',
+                _PERSONA_SEGMENT, _PERSONA_SEGMENT, _LINEBREAK, _PERSONA_SEGMENT,
+            ),
+        )
+    )
+    @example('designer/abc\n')
+    @example('persona/a/b\n')
+    @example('persona/a/b\r\n')
+    @example('persona/a\nb/c')
+    @example('persona/a\rb/c')
+    def test_voice_ids_with_linebreaks_are_always_rejected(self, voice_id):
+        from fastapi import HTTPException
+        from pydantic import ValidationError
+        from routers import casting
+
+        self.assertIsNone(re.match(casting.VOICE_ID_PATTERN, voice_id))
+        with patch.object(casting, 'get_catalog_voice', side_effect=AssertionError('lookup must not run')):
+            with self.assertRaises(HTTPException) as ctx:
+                casting.get_casting_clone_config(voice_id, 'ALICE')
+        self.assertEqual(400, ctx.exception.status_code)
+        self.assertEqual('Invalid voice id', ctx.exception.detail)
+        with self.assertRaises(ValidationError):
+            casting.CastingMarkRequest(voice_id=voice_id)
+
+    @given(
+        voice_id=st.one_of(
+            _DESIGNER_SEGMENT.map(lambda seg: f'designer/{seg}'),
+            st.builds(lambda book, char: f'persona/{book}/{char}', _PERSONA_SEGMENT, _PERSONA_SEGMENT),
+        )
+    )
+    @example('designer/abc_1-2.3')
+    @example('persona/book/char')
+    @example('persona/日本語/花子')
+    def test_valid_voice_ids_pass_validation_and_reach_catalog_lookup(self, voice_id):
+        from fastapi import HTTPException
+        from routers import casting
+
+        self.assertIsNotNone(re.match(casting.VOICE_ID_PATTERN, voice_id))
+        with patch.object(casting, 'get_catalog_voice', return_value=None):
+            with self.assertRaises(HTTPException) as ctx:
+                casting.get_casting_clone_config(voice_id, 'ALICE')
+        self.assertEqual(404, ctx.exception.status_code)
+        self.assertEqual(voice_id, casting.CastingMarkRequest(voice_id=voice_id).voice_id)
+
+    @given(voice_id=st.text(min_size=1, max_size=400))
+    @example('designer/abc\n')
+    @example('persona/a/b\n')
+    @example('persona/a\nb/c')
+    @example('persona//b')
+    @example('persona/a/b/c')
+    @example('persona/a\\b/c')
+    @example('designer/abc_1-2.3')
+    @example('persona/日本語/花子')
+    def test_clone_config_pattern_and_pydantic_agree_on_arbitrary_strings(self, voice_id):
+        from fastapi import HTTPException
+        from pydantic import ValidationError
+        from routers import casting
+
+        pattern_ok = re.match(casting.VOICE_ID_PATTERN, voice_id) is not None
+        with patch.object(casting, 'get_catalog_voice', return_value=None):
+            with self.assertRaises(HTTPException) as ctx:
+                casting.get_casting_clone_config(voice_id, 'ALICE')
+        clone_ok = ctx.exception.status_code == 404
+        if not clone_ok:
+            self.assertEqual(400, ctx.exception.status_code)
+            self.assertEqual('Invalid voice id', ctx.exception.detail)
+        try:
+            casting.CastingMarkRequest(voice_id=voice_id)
+            model_ok = True
+        except ValidationError:
+            model_ok = False
+        self.assertEqual(pattern_ok, clone_ok)
+        self.assertEqual(clone_ok, model_ok)
+        if '\n' in voice_id or '\r' in voice_id:
+            self.assertFalse(clone_ok)
 
 
 if __name__ == '__main__':
