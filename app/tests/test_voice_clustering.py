@@ -274,6 +274,15 @@ class ClusterOverrideSafetyTests(unittest.TestCase):
                     path.write_text(json.dumps(doc), encoding="utf-8")
                     with self.assertRaises(ValueError):
                         load_cluster_overrides(path, "Narrator")
+            for raw_dup in (
+                '{"version": 2, "version": 1, "narrators": {}}',
+                '{"version": 1, "version": 2, "narrators": {}}',
+                '{"version": 1, "narrators": {"Narrator": {"merge": [["a", "b"]]}, "Narrator": {"merge": []}}}',
+            ):
+                with self.subTest(raw_dup=raw_dup):
+                    path.write_text(raw_dup, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "duplicate key"):
+                        load_cluster_overrides(path, "Narrator")
 
     def test_missing_symlink_nonregular_and_oversized_paths_are_handled_safely(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -325,38 +334,168 @@ class ClusterOverrideSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "symlink"):
                     load_cluster_overrides(valid, "Narrator")
 
+            with patch.object(voice_clustering.os, "open",
+                              side_effect=FileNotFoundError("vanished")):
+                self.assertEqual({"merge": [], "split": []},
+                                 load_cluster_overrides(valid, "Narrator"))
+
+            emlink = getattr(errno, "EMLINK", -1)
+            with patch.object(voice_clustering.os, "open",
+                              side_effect=OSError(emlink, "Too many links")):
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    load_cluster_overrides(valid, "Narrator")
+
+            real_open = os.open
+            seen_flags = []
+
+            def record_open(target, flags):
+                seen_flags.append(flags)
+                return real_open(target, flags)
+
+            with patch.object(voice_clustering.os, "open", side_effect=record_open):
+                load_cluster_overrides(valid, "Narrator")
+            self.assertEqual(1, len(seen_flags))
+            for flag_name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"):
+                if hasattr(os, flag_name):
+                    self.assertTrue(seen_flags[0] & getattr(os, flag_name), flag_name)
+
+            binary_flags = []
+            fake_binary = 1 << 25
+            with (
+                patch.object(voice_clustering.os, "O_BINARY", fake_binary, create=True),
+                patch.object(voice_clustering.os, "open",
+                             side_effect=lambda _t, flags: (binary_flags.append(flags), 97)[1]),
+                patch.object(voice_clustering.os, "fstat",
+                             return_value=SimpleNamespace(st_mode=stat.S_IFIFO | 0o600, st_size=0)),
+                patch.object(voice_clustering.os, "close"),
+            ):
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    load_cluster_overrides(valid, "Narrator")
+            self.assertEqual(1, len(binary_flags))
+            self.assertTrue(binary_flags[0] & fake_binary)
+
+            # Verify fallback when O_NOFOLLOW/O_NONBLOCK are absent (Windows).
+            saved_attrs = {}
+            for flag_name in ("O_NOFOLLOW", "O_NONBLOCK"):
+                if hasattr(voice_clustering.os, flag_name):
+                    saved_attrs[flag_name] = getattr(voice_clustering.os, flag_name)
+                    delattr(voice_clustering.os, flag_name)
+            try:
+                self.assertEqual({"merge": [["a", "b"]], "split": [["b", "c"]]},
+                                 load_cluster_overrides(valid, "Narrator"))
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    load_cluster_overrides(subdir, "Narrator")
+                if hasattr(os, "mkfifo"):
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        load_cluster_overrides(pipe, "Narrator")
+            finally:
+                for flag_name, value in saved_attrs.items():
+                    setattr(voice_clustering.os, flag_name, value)
+
+            # Verify lstat->open non-regular race rejects and closes descriptor.
+            closed_fds = []
+            with (
+                patch.object(voice_clustering.os, "lstat",
+                             return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o600)),
+                patch.object(voice_clustering.os, "open", return_value=99),
+                patch.object(voice_clustering.os, "fstat",
+                             return_value=SimpleNamespace(st_mode=stat.S_IFIFO | 0o600, st_size=0)),
+                patch.object(voice_clustering.os, "close", side_effect=closed_fds.append),
+            ):
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    load_cluster_overrides(valid, "Narrator")
+            self.assertEqual([99], closed_fds)
+
+            valid_bytes = valid.read_bytes()
+            with patch.object(voice_clustering, "MAX_CLUSTER_OVERRIDES_BYTES", len(valid_bytes)):
+                self.assertEqual({"merge": [["a", "b"]], "split": [["b", "c"]]},
+                                 load_cluster_overrides(valid, "Narrator"))
+
             with patch.object(voice_clustering, "MAX_CLUSTER_OVERRIDES_BYTES", 32):
-                with patch.object(voice_clustering.os, "fdopen",
-                                  side_effect=AssertionError("must reject oversized st_size before reading")):
-                    with self.assertRaisesRegex(ValueError, "exceeds"):
-                        load_cluster_overrides(valid, "Narrator")
-                real_fstat = os.fstat
-                with patch.object(
-                    voice_clustering.os,
-                    "fstat",
-                    side_effect=lambda fd: SimpleNamespace(st_mode=real_fstat(fd).st_mode, st_size=0),
+                closed_oversized = []
+                with (
+                    patch.object(voice_clustering.os, "open", return_value=98),
+                    patch.object(voice_clustering.os, "fstat",
+                                 return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_size=33)),
+                    patch.object(voice_clustering.os, "close", side_effect=closed_oversized.append),
+                    patch.object(voice_clustering.os, "fdopen",
+                                 side_effect=AssertionError("must reject oversized st_size before reading")),
                 ):
                     with self.assertRaisesRegex(ValueError, "exceeds"):
                         load_cluster_overrides(valid, "Narrator")
+                self.assertEqual([98], closed_oversized)
+
+                read_sizes = []
+                real_fdopen = os.fdopen
+
+                class SpyStream:
+                    def __init__(self, inner):
+                        self._inner = inner
+
+                    def __enter__(self):
+                        self._inner.__enter__()
+                        return self
+
+                    def __exit__(self, *args):
+                        return self._inner.__exit__(*args)
+
+                    def read(self, size=-1):
+                        read_sizes.append(size)
+                        return self._inner.read(size)
+
+                def spy_fdopen(fd, mode):
+                    return SpyStream(real_fdopen(fd, mode))
+
+                real_fstat = os.fstat
+                with (
+                    patch.object(
+                        voice_clustering.os,
+                        "fstat",
+                        side_effect=lambda fd: SimpleNamespace(st_mode=real_fstat(fd).st_mode, st_size=0),
+                    ),
+                    patch.object(voice_clustering.os, "fdopen", side_effect=spy_fdopen),
+                ):
+                    with self.assertRaisesRegex(ValueError, "exceeds"):
+                        load_cluster_overrides(valid, "Narrator")
+                self.assertEqual([33], read_sizes)
 
     def test_cluster_voices_rejects_malformed_overrides_labels_and_thresholds(self):
         matrix = np.eye(2)
-        for bad_overrides in ([], ["x"], "bad", 123, {"merge": None}, {"split": "ab"}, {"merge": 1}):
+        for bad_overrides in ([], ["x"], "bad", 123):
             before = copy.deepcopy(bad_overrides)
             with self.subTest(overrides=bad_overrides):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "object"):
                     cluster_voices(["a", "b"], matrix, 0.45, bad_overrides)
             self.assertEqual(before, bad_overrides)
-        for bad_threshold in (True, False, np.bool_(True), float("nan"), float("inf"), -float("inf"), "0.5"):
+        for bad_overrides in ({"merge": None}, {"split": None}, {"merge": "ab"}, {"split": "ab"}, {"merge": 1}):
+            before = copy.deepcopy(bad_overrides)
+            with self.subTest(overrides=bad_overrides):
+                with self.assertRaisesRegex(ValueError, "merge/split lists"):
+                    cluster_voices(["a", "b"], matrix, 0.45, bad_overrides)
+            self.assertEqual(before, bad_overrides)
+        for bad_threshold in (
+            True,
+            False,
+            np.bool_(True),
+            float("nan"),
+            float("inf"),
+            -float("inf"),
+            10**400,
+            -(10**400),
+            np.longdouble("1e400"),
+            "0.5",
+        ):
             with self.subTest(threshold=bad_threshold):
                 with self.assertRaisesRegex(ValueError, "threshold"):
                     cluster_voices(["a", "b"], matrix, bad_threshold)
-        for bad_labels in (["a", 1], [None, "b"], [["a"], "b"]):
+        for bad_labels in ("ab", [b"a", b"b"], ["a", 1], [None, "b"], [["a"], "b"]):
             with self.subTest(labels=bad_labels):
                 with self.assertRaisesRegex(ValueError, "strings"):
                     cluster_voices(bad_labels, matrix, 0.45)
         self.assertEqual(([], []), cluster_voices([], np.empty((0, 0)), 0.45))
         self.assertEqual(([[0], [1]], []), cluster_voices(["a", "b"], matrix, np.float64(0.45), {}))
+        merged, decisions = cluster_voices(["a", "b"], np.array([[1.0, 0.2], [0.2, 1.0]]), np.int64(0))
+        self.assertEqual(([[0, 1]], "threshold_merge"), (merged, decisions[0]["type"]))
 
 
 class ClusterOverridePropertyTests(unittest.TestCase):

@@ -70,6 +70,15 @@ def _parse_finite_json_float(value: str) -> float:
     return number
 
 
+def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict:
+    result: dict = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"cluster overrides JSON contains duplicate key: {key}")
+        result[key] = value
+    return result
+
+
 def _validate_override_entries(merge, split):
     for group in merge:
         if not isinstance(group, list) or len(group) < 2:
@@ -94,6 +103,7 @@ def load_cluster_overrides(path: Path | str, narrator: str) -> dict:
     try:
         data = json.loads(
             text,
+            object_pairs_hook=_reject_duplicate_json_keys,
             parse_constant=_reject_nonfinite_json_constant,
             parse_float=_parse_finite_json_float,
         )
@@ -134,7 +144,7 @@ def get_valid_override_labels(group, label_to_index, kind):
 def cluster_voices(labels: list[str], similarities, threshold: float,
                    overrides: dict | None = None) -> tuple[list[list[int]], list[dict]]:
     """Return order-independent complete-link clusters and decision evidence."""
-    if not all(isinstance(label, str) for label in labels):
+    if isinstance(labels, (str, bytes)) or not all(isinstance(label, str) for label in labels):
         raise ValueError("cluster labels must be strings")
     if len(set(labels)) != len(labels):
         raise ValueError("cluster labels must be unique")
@@ -146,8 +156,13 @@ def cluster_voices(labels: list[str], similarities, threshold: float,
     if not np.array_equal(matrix, matrix.T):
         raise ValueError("similarity matrix must be symmetric")
     if (isinstance(threshold, bool)
-            or not isinstance(threshold, (int, float, np.floating, np.integer))
-            or not math.isfinite(float(threshold))):
+            or not isinstance(threshold, (int, float, np.floating, np.integer))):
+        raise ValueError("clustering threshold must be a finite number")
+    try:
+        threshold_is_finite = math.isfinite(float(threshold))
+    except OverflowError as error:
+        raise ValueError("clustering threshold must be a finite number") from error
+    if not threshold_is_finite:
         raise ValueError("clustering threshold must be a finite number")
     label_to_index = {label: index for index, label in enumerate(labels)}
     if overrides is None:
