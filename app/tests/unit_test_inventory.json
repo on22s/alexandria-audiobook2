@@ -24128,6 +24128,15 @@
     "tests.test_speaker_identity_lookup_work.SpeakerIdentityLookupWorkTests.test_large_existing_roster_uses_linear_normalization_work"
     , "tests.test_speaker_identity_lookup_work.SpeakerIdentityLookupWorkTests.test_roster_identity_collisions_keep_first_match_and_both_fuzzy_candidates"
   ]
+  , "test_speaker_repair_properties": [
+    "tests.test_speaker_repair_properties.SpeakerRepairPropertyTests.test_build_speaker_review_tolerates_arbitrary_row_shapes"
+    , "tests.test_speaker_repair_properties.SpeakerRepairPropertyTests.test_module_uses_shared_hypothesis_profile"
+    , "tests.test_speaker_repair_properties.SpeakerRepairPropertyTests.test_non_int_entry_number_always_raises_value_error_without_mutation"
+    , "tests.test_speaker_repair_properties.SpeakerRepairPropertyTests.test_non_list_entries_always_raises_value_error"
+    , "tests.test_speaker_repair_properties.SpeakerRepairPropertyTests.test_non_str_expected_speaker_always_raises_value_error"
+    , "tests.test_speaker_repair_properties.SpeakerRepairPropertyTests.test_non_str_new_speaker_always_raises_value_error"
+    , "tests.test_speaker_repair_properties.SpeakerRepairPropertyTests.test_valid_selections_preserve_immutability_and_exact_change_records"
+  ]
   , "test_speaker_repair_publication": [
     "tests.test_speaker_repair_publication.SpeakerRepairPublicationTests.test_active_saved_speaker_repair_requires_switching_books"
     , "tests.test_speaker_repair_publication.SpeakerRepairPublicationTests.test_active_speaker_repair_preserves_active_binding_when_saved_binding_missing"
@@ -24145,6 +24154,23 @@
     , "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_fresh_preview_changes_only_selected_speaker_and_preserves_exact_backup"
     , "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_missing_token_refuses_before_backup_or_write"
     , "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_text_changes_same_speaker_insertions_and_other_rows_refuse_old_preview"
+  ]
+  , "test_speaker_review_and_repair_safety": [
+    "tests.test_speaker_review_and_repair_safety.SpeakerRepairInputValidationTests.test_apply_rejects_bool_float_and_non_int_entry_numbers_without_mutation"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerRepairInputValidationTests.test_apply_rejects_deeply_nested_entries_cleanly"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerRepairInputValidationTests.test_apply_rejects_malformed_containers_missing_keys_and_non_str_speakers"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerRepairInputValidationTests.test_build_speaker_review_and_context_handle_malformed_inputs"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_directory_and_simulated_and_real_fifo_rejected_without_blocking"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_open_race_errnos_and_fd_cleanup"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_open_uses_nofollow_nonblock_and_binary_flags"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_pre_post_fstat_identity_and_windows_zero_inode_compatibility"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_regular_file_and_missing_semantics_and_size_bounds"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_symlinks_and_broken_symlinks_are_rejected"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_windows_reparse_point_and_name_surrogate_rejected_even_if_isreg"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_checkpoint_symlink_fifo_and_delta_shard_guards"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_deep_json_rejected_cleanly_across_all_review_readers"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_options_names_no_host_path_when_the_source_book_cannot_be_read"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_runs_dir_and_cancel_marker_symlinks_and_non_string_state_fields"
   ]
   , "test_speaker_review_api": [
     "tests.test_speaker_review_api.SpeakerReviewApiTests.test_attempt_ceiling_and_resume_cache"
