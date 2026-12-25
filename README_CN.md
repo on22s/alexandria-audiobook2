@@ -487,6 +487,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 - [Darkkingwill](https://github.com/Darkkingwill/alexandria-audiobook) 的分支——#534 中重做的可取消合并与 Result 页修复。
 - [cjdell](https://github.com/cjdell/alexandria-audiobook) 的分支——#573 移植的 AMD APU fp32 修复。
 - [XinchaoGou](https://github.com/XinchaoGou/alexandria-audiobook) 的分支——#574 移植的 OpenAI 推理模型请求格式与 `env:NAME` 密钥引用，以及外部 TTS 服务器池的思路（#532）。
+- [Pixel Grove](https://github.com/goemon-labs/pixel-grove)（作者 goemon-labs）：页面上的像素画（CC0 1.0）。精灵图由我们用这些作品制作。
 - Qwen3-TTS、Qwen3 和 Muse-Glimmer 提供模型；Project Dialogism Novel Corpus（Vishnubhotla、Hammond、Hirst）、RiQuA（Papay & Padó）和 DraCor 提供每个归属数字所依赖的标注文本——PDNC 的标注未声明许可证，已向作者请求授权；Kokoro、LJSpeech、Hi-Fi TTS 和 AISHELL-3 提供声音上限所用的真人朗读。
 
 ## 许可证
