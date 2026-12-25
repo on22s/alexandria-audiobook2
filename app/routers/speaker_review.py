@@ -72,7 +72,7 @@ def _checkpoint_path():
 def _lstat_if_exists(path):
     try:
         return os.lstat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
 
 
@@ -88,16 +88,16 @@ def _is_symlink_or_reparse(info):
 def _is_plain_regular_file(path):
     try:
         info = os.lstat(path)
-    except OSError:
+    except (OSError, ValueError):
         return False
     return not _is_symlink_or_reparse(info) and stat.S_ISREG(info.st_mode)
 
 
-def _same_file_identity(before, after):
-    if before.st_ino != 0 or after.st_ino != 0:
-        if before.st_ino == 0 and before.st_dev == 0:
-            pass
-        elif (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+def _same_file_identity(before, after, *, allow_unknown_before=True):
+    if allow_unknown_before and before.st_dev == 0 and before.st_ino == 0:
+        pass
+    elif before.st_ino != 0 or after.st_ino != 0:
+        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
             return False
     elif before.st_dev != after.st_dev:
         return False
@@ -264,7 +264,7 @@ def _read_bytes(path, missing=False):
             if len(raw) > MAX_INPUT_BYTES:
                 raise ValueError('Review input exceeds the bounded 128 MiB size')
             after = os.fstat(stream.fileno())
-            if len(raw) != opened.st_size or not _same_file_identity(opened, after):
+            if len(raw) != opened.st_size or not _same_file_identity(opened, after, allow_unknown_before=False):
                 raise ValueError('Review input changed while reading')
             return raw
     finally:
@@ -334,7 +334,10 @@ def _source_data(source, state, script_raw, checkpoint):
     input_path = state.get('input_file_path')
     if not isinstance(input_path, str) or not input_path:
         raise ValueError('Checkpoint source is unavailable; regenerate or use the active script')
-    input_info = _lstat_if_exists(input_path)
+    try:
+        input_info = _lstat_if_exists(input_path)
+    except (OSError, ValueError):
+        input_info = None
     if input_info is None:
         raise ValueError('Checkpoint source is unavailable; regenerate or use the active script')
     if _is_symlink_or_reparse(input_info):
@@ -439,8 +442,10 @@ def _read_run(run_id):
         raise HTTPException(status_code=404, detail='Speaker-review run not found')
     record = _loads_json(raw)
     selection = record.get('selection') if isinstance(record, dict) else None
+    provenance = record.get('provenance') if isinstance(record, dict) else None
     alias_review = record.get('alias_identity_review') if isinstance(record, dict) else None
-    if (not isinstance(record, dict) or record.get('schema') != SCHEMA
+    if (not isinstance(record, dict)
+            or type(record.get('schema')) is not int or record.get('schema') != SCHEMA
             or record.get('run_id') != run_id or record.get('snapshot') != run_id
             or not isinstance(record.get('status'), str)
             or not isinstance(record.get('book_id'), str)
@@ -454,15 +459,18 @@ def _read_run(run_id):
             or not isinstance(selection.get('reference_name'), str)
             or type(selection.get('max_pairs')) is not int
             or type(selection.get('allow_partial')) is not bool
+            or not isinstance(provenance, dict)
+            or not isinstance(provenance.get('settings'), dict)
             or not isinstance(record.get('candidates'), list)
             or any(not isinstance(item, dict)
                    or not isinstance(item.get('id'), str)
+                   or type(item.get('entry_index')) is not int or item['entry_index'] < 0
                    or not isinstance(item.get('prediction_label'), str)
                    or not isinstance(item.get('reference_label'), str)
                    or not isinstance(item.get('labels'), list)
                    or any(not isinstance(label, str) for label in item['labels'])
                    for item in record['candidates'])
-            or (alias_review is not None and (
+            or ('alias_identity_review' in record and (
                 not isinstance(alias_review, list)
                 or any(not isinstance(row, dict)
                        or not isinstance(row.get('variants'), list)
@@ -564,7 +572,7 @@ def _options():
             try:
                 frozen, prediction = _source_data(source, state, script_raw, checkpoint)
             except (ValueError, OSError) as exc:
-                item['reason'] = str(exc)
+                item['reason'] = _public_error_detail(exc)
             else:
                 item.update(available=True, entries=len(prediction), total=len(frozen),
                             complete=len(prediction) == len(frozen))
@@ -789,13 +797,19 @@ def _apply(run_id, request):
                         'run_id': run_id, 'applied': record['applied']}
 
 
+def _public_error_detail(exc):
+    # Input validation errors are our own bounded messages; I/O paths stay private.
+    if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
+        return str(exc)
+    return 'Review input is unavailable or invalid'
+
+
 async def _dispatch(function, *args):
     try:
         return await asyncio.to_thread(function, *args)
     except (TimeoutError, ValueError, OSError, RecursionError) as exc:
         raise_book_fault(exc)
-        # Input validation errors are our own bounded messages; I/O paths stay private.
-        detail = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else 'Review input is unavailable or invalid'
+        detail = _public_error_detail(exc)
         raise HTTPException(status_code=409, detail=detail) from exc
 
 

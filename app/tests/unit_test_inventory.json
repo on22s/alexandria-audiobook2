@@ -23842,6 +23842,7 @@
     , "tests.test_speaker_review_and_repair_safety.SpeakerReviewReadBytesSafetyTests.test_windows_reparse_point_and_name_surrogate_rejected_even_if_isreg"
     , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_checkpoint_symlink_fifo_and_delta_shard_guards"
     , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_deep_json_rejected_cleanly_across_all_review_readers"
+    , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_options_names_no_host_path_when_the_source_book_cannot_be_read"
     , "tests.test_speaker_review_and_repair_safety.SpeakerReviewRouterSiblingSafetyTests.test_runs_dir_and_cancel_marker_symlinks_and_non_string_state_fields"
   ]
   , "test_speaker_review_api": [
