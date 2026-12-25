@@ -56,7 +56,8 @@ class EditorWorkerIoTests(unittest.TestCase):
                      ('main zip', 'GET', '/api/export_zip', None, editor, 'build_zip_download'),
                      ('chapter zip', 'GET', '/api/chapter_exports/zip', None, editor, 'build_zip_download'),
                      ('idle cancel', 'POST', '/api/cancel_audio', {}, pm, 'load_chunks')]
-            with patch.object(editor, 'project_manager', pm), patch.object(editor, 'SCRIPT_PATH', str(script)), \
+            with patch.object(core, 'DATA_DIR', str(root)), \
+                 patch.object(editor, 'project_manager', pm), patch.object(editor, 'SCRIPT_PATH', str(script)), \
                  patch.object(editor, 'DATA_DIR', str(root)), patch.object(editor, 'CONFIG_PATH', str(root / 'config.json')), \
                  patch.object(editor, 'schedule_claimed_background_task'), patch.object(editor, 'REPORTS_DIR', str(reports)), \
                  patch.object(editor, 'SCRIPTS_DIR', str(scripts)), patch.object(editor, 'AUDIOBOOK_PATH', str(book)), \

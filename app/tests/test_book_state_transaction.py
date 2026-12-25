@@ -1990,7 +1990,9 @@ class SavedBookTransactionHttpTests(unittest.TestCase):
                 checkpoint=Path(str(active)+'.review_checkpoint.json');checkpoint.write_bytes(b'{"old":true}')
                 originals={p:p.read_bytes() for p in (active,voice,state,export,chunks,chunk_journal,generation,generation_shard,chapters/'part.mp3',proposal,checkpoint)}
                 app=FastAPI();app.include_router(lib.router)
+                import core
                 with ExitStack() as stack:
+                    stack.enter_context(patch.object(core,'DATA_DIR',tmp))
                     for name,value in (("SCRIPT_PATH",str(active)),("VOICE_CONFIG_PATH",str(voice)),("DATA_DIR",tmp),("SCRIPTS_DIR",str(saved)),("CHUNKS_PATH",str(chunks)),("AUDIOBOOK_PATH",str(export)),("M4B_PATH",str(root/'audiobook.m4b')),("process_state",{})):
                         stack.enter_context(patch.object(lib,name,value))
                     stack.enter_context(patch.object(lib,'_get_saved_book_id',return_value='new-book'))
@@ -2040,7 +2042,9 @@ class SavedBookProposalRetentionTests(unittest.TestCase):
         proposal = proposals / ('a' * 32 + '.json')
         proposal.write_bytes(b'{"kind":"translation_proposal"}')
         app = FastAPI(); app.include_router(lib.router)
+        import core
         with ExitStack() as stack:
+            stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
             for name, value in (("SCRIPT_PATH", str(active)), ("VOICE_CONFIG_PATH", str(voice)),
                                 ("DATA_DIR", tmp), ("SCRIPTS_DIR", str(saved)),
                                 ("CHUNKS_PATH", str(root / 'chunks.json')),
@@ -2116,7 +2120,9 @@ class SavedBookProposalRetentionTests(unittest.TestCase):
                 proposal = proposals / ('a' * 32 + '.json')
                 proposal.write_bytes(b'{"kind":"translation_proposal"}')
                 app = FastAPI(); app.include_router(lib.router)
+                import core
                 with ExitStack() as stack:
+                    stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
                     for name, value in (("SCRIPT_PATH", str(active)), ("VOICE_CONFIG_PATH", str(voice)),
                                         ("DATA_DIR", tmp), ("SCRIPTS_DIR", str(saved)),
                                         ("CHUNKS_PATH", str(root / 'chunks.json')),
@@ -2266,7 +2272,9 @@ class BookReaderAdmissionTests(unittest.TestCase):
             def guarded_read():
                 reader_entered.set()
                 return read()
+            import core
             with ExitStack() as stack:
+                stack.enter_context(patch.object(core,'DATA_DIR',tmp))
                 for module,values in ((lib,{'SCRIPT_PATH':str(active),'VOICE_CONFIG_PATH':str(voice),'DATA_DIR':tmp,'SCRIPTS_DIR':str(saved),'CHUNKS_PATH':str(root/'chunks.json'),'AUDIOBOOK_PATH':str(root/'audiobook.mp3'),'M4B_PATH':str(root/'audiobook.m4b'),'process_state':{}}),(voices,{'SCRIPT_PATH':str(active),'VOICE_CONFIG_PATH':str(voice)})):
                     for name,value in values.items():stack.enter_context(patch.object(module,name,value))
                 stack.enter_context(patch.object(lib,'_get_saved_book_id',return_value='new'))
