@@ -54,7 +54,7 @@ cd ~/pinokio/api/alexandria-audiobook2.git
 
 ### Paso 4: espera
 
-Calcula aproximadamente 1 hora de trabajo por cada hora de audio. Si tienes 3 audiolibros de 5 horas cada uno, calcula unas 15 horas en total. Consulta [Estimaciones de tiempo](#estimaciones-de-tiempo).
+Calcula entre 3 y 11 horas de trabajo por cada hora de audio, según el modelo y la tarjeta gráfica. Si tienes 3 audiolibros de 5 horas cada uno, calcula entre 2 y 7 días en total. Consulta [Estimaciones de tiempo](#estimaciones-de-tiempo).
 
 ### Paso 5: comprueba los resultados
 
@@ -149,6 +149,7 @@ Pon la ruta de la carpeta entre comillas si contiene espacios.
 - `--fallback-model PATH` - Modelo GGUF de respaldo opcional si `--model` no carga (por ejemplo, `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Duración objetivo por fragmento en segundos (por defecto: 10.0)
 - `--lang CODE` - Código de idioma para la transcripción (por defecto: en)
+- `--min-snr DB` - La relación señal-ruido mínima de un fragmento, en dB (por defecto: 25, como en la página web). Los fragmentos con más ruido se descartan. Antes, el lote siempre usaba 15. Para usar el valor antiguo, pasa `--min-snr 15`. Si no usas esta opción, el trabajo sin terminar que empezó con 15 continúa con 15
 - `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>_<id>.zip` (por defecto: saltar) y borra el trabajo sin terminar de estos archivos
 - `--skip-disk-check` - Omite las comprobaciones de espacio en disco del lote sin verificar la capacidad
 
@@ -227,6 +228,10 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 # Force reprocess everything (no skip, no resume)
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf --force
 ```
+
+### Cuando el lote detiene un archivo por su cuenta
+
+Un archivo puede tardar todo lo que necesite, incluso varios días. El lote lo detiene si el preparer no muestra nada durante 3 horas, porque entonces está bloqueado. El lote conserva el trabajo terminado y empieza el siguiente archivo. Para continuar con el archivo detenido, vuelve a ejecutar el mismo comando, sin `--force`.
 
 ## Salida en tiempo real
 
@@ -421,13 +426,16 @@ Progress: 10/4713 chunks | Elapsed: 7m 40s | Remaining: ~60h 12m
 
 ## Estimaciones de tiempo
 
-Basadas en ~5.5 horas por audiolibro de 19,500 segundos:
-- Transcripción: ~15-20 minutos (acelerada por GPU)
-- Anotación: ~4-5 horas (acelerada por GPU, ~46s por fragmento)
+La anotación de los fragmentos ocupa casi todo el tiempo. Una hora de audio da unos 850 fragmentos. Dos velocidades medidas:
 
-Total = ~4.5-5.5 horas por audiolibro
+| Modelo y tarjeta gráfica | Un fragmento | Una hora de audio | Un libro de 5.4 horas |
+|---|---|---|---|
+| Qwen2.5-14B Q6_K, RX 7900 XTX | 12 a 13 segundos | unas 3 horas | unas 16 horas |
+| Gemma, RX 9070 XT | 46 segundos | unas 11 horas | unas 60 horas |
 
-Para 3 audiolibros: ~13-16 horas en total
+La transcripción de un libro de esta duración tarda entre 6 y 20 minutos.
+
+Después de 10 fragmentos, el log muestra la velocidad de tu computadora y el tiempo restante.
 
 ## Solución de problemas
 
