@@ -19,6 +19,15 @@ from types import SimpleNamespace
 
 SUBPROCESS_TERMINATE_GRACE_SECONDS = 10.0
 logger = logging.getLogger("AlexandriaUI")
+_DEAD_PROC_STATES = frozenset((b"Z", b"X", b"x"))
+_ORPHAN_WAKE_SIGNALS = frozenset(
+    sig for sig in (
+        getattr(signal, "SIGTERM", None),
+        getattr(signal, "SIGINT", None),
+        getattr(signal, "SIGHUP", None),
+        getattr(signal, "SIGKILL", None),
+    ) if sig is not None
+)
 
 
 @contextmanager
@@ -112,8 +121,17 @@ def send_subprocess_signal(proc_or_pid, sig, termination_grace=SUBPROCESS_TERMIN
         return
     control = getattr(proc_or_pid, "_alexandria_control", None)
     if control is not None:
-        control.sendall(f"{int(sig)}\n".encode())
-        return
+        if _is_orphaned_worker_group_running(proc_or_pid):
+            if _signal_orphaned_worker_group(proc_or_pid, sig):
+                return
+            raise ProcessLookupError(errno.ESRCH, "Orphaned worker process group already exited")
+        try:
+            control.sendall(f"{int(sig)}\n".encode())
+            return
+        except (BrokenPipeError, ConnectionResetError):
+            if _signal_orphaned_worker_group(proc_or_pid, sig):
+                return
+            raise
     pid = proc_or_pid.pid if hasattr(proc_or_pid, "pid") else proc_or_pid
     if sys.platform == "win32" and sig == signal.SIGTERM:
         terminate_windows_process_tree(proc_or_pid, timeout=termination_grace)
@@ -142,7 +160,14 @@ def is_subprocess_tree_running(process):
         except WindowsJobClosedError:
             return False
     if getattr(process, '_alexandria_control', None) is not None or os.name != 'posix':
-        return process.poll() is None
+        returncode = process.poll()
+        if returncode is None:
+            return True
+        if (isinstance(returncode, int) and not isinstance(returncode, bool)
+                and returncode < 0
+                and _is_orphaned_worker_group_running(process, returncode=returncode)):
+            return True
+        return False
     try:
         os.killpg(process.pid, 0)
         return True
@@ -165,6 +190,7 @@ def stop_owned_subprocess(process, interrupt=False, timeout=5, *, force_after_gr
     graceful_signal = signal.SIGINT if interrupt and sys.platform != 'win32' else signal.SIGTERM
     deadline = time.monotonic() + timeout
     owner_reaped = False
+    graceful_channel_closed = False
     try:
         if is_subprocess_tree_running(process):
             try:
@@ -180,9 +206,16 @@ def stop_owned_subprocess(process, interrupt=False, timeout=5, *, force_after_gr
                         raise
                     log_subprocess_stop_fallback(
                         error, 'Graceful subprocess stop unavailable; retaining forced cleanup')
+                else:
+                    graceful_channel_closed = True
         if force_after_grace:
             deadline = time.monotonic() + timeout
         while is_subprocess_tree_running(process) and time.monotonic() < deadline:
+            if graceful_channel_closed and _is_orphaned_worker_group_running(process):
+                graceful_channel_closed = False
+                _signal_orphaned_worker_group(process, graceful_signal)
+                if not _is_orphaned_worker_group_running(process):
+                    break
             time.sleep(.05)
     finally:
         if force_after_grace or is_subprocess_tree_running(process):
@@ -202,11 +235,16 @@ def stop_owned_subprocess(process, interrupt=False, timeout=5, *, force_after_gr
                 # descendant cleanup; a live owner must still fail loudly.
                 process.wait(timeout=timeout)
                 owner_reaped = True
+                if _is_orphaned_worker_group_running(process):
+                    _signal_orphaned_worker_group(process, signal.SIGKILL)
     if not owner_reaped:
         if force_after_grace:
             process.wait()
         else:
             process.wait(timeout=timeout)
+    if _is_orphaned_worker_group_running(process):
+        wait_timeout = max(timeout, SUBPROCESS_TERMINATE_GRACE_SECONDS) if force_after_grace else timeout
+        _wait_for_orphaned_worker_group_exit(process, timeout=wait_timeout)
 
 
 class OwnedSubprocessCancelled(ValueError):
@@ -247,7 +285,7 @@ def release_owned_subprocess(process, error=None):
         return
     try:
         with _keep_cancellation_primary(error):
-            if process.poll() is None:
+            if process.poll() is None or _is_orphaned_worker_group_running(process):
                 stop_owned_subprocess(process, timeout=1)
     finally:
         control = getattr(process, '_alexandria_control', None)
@@ -287,6 +325,8 @@ def run_owned_capture(command, *, timeout, cancel_check=None, **kwargs):
             with _keep_cancellation_primary(error):
                 stop_owned_subprocess(process, timeout=1)
             raise
+        if _is_orphaned_worker_group_running(process):
+            stop_owned_subprocess(process, timeout=1)
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     finally:
         control = getattr(process, '_alexandria_control', None)
@@ -402,6 +442,11 @@ def start_owned_subprocess(command, *, gpu_lease_fd=None, task_lease_fd=None,
         if "error" in admission:
             raise get_worker_launch_error(admission)
         process._alexandria_control = control
+        worker_pid = admission.get("started")
+        worker_identity = admission.get("started_identity")
+        if (type(worker_pid) is int and worker_pid > 0
+                and isinstance(worker_identity, str) and worker_identity):
+            process._alexandria_worker_group = (worker_pid, worker_identity)
         return process
     except BaseException:
         control.close()
@@ -421,10 +466,32 @@ def start_owned_subprocess(command, *, gpu_lease_fd=None, task_lease_fd=None,
         child_control.close()
 
 
+def _parse_proc_stat_fields(raw):
+    """Return the post-comm fields from raw /proc/{pid}/stat bytes."""
+    parts = raw.rsplit(b")", 1)
+    if len(parts) != 2:
+        raise ValueError("Malformed /proc stat record: missing closing parenthesis")
+    fields = parts[1].split()
+    if len(fields) <= 19:
+        raise ValueError("Malformed /proc stat record: insufficient fields")
+    return fields
+
+
+def _read_proc_stat_fields(pid):
+    """Read /proc/{pid}/stat as bytes so non-UTF-8 comm names never fail."""
+    return _parse_proc_stat_fields(Path(f"/proc/{pid}/stat").read_bytes())
+
+
+def _get_process_stat(pid):
+    """Read state, parenthood, process group, and birth time from one stat read."""
+    fields = _read_proc_stat_fields(pid)
+    return fields[0], int(fields[1]), int(fields[2]), fields[19].decode("ascii")
+
+
 def get_process_record(pid):
     """Read kernel parenthood and birth time from one process observation."""
-    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    return int(fields[1]), fields[19]
+    _state, ppid, _pgrp, identity = _get_process_stat(pid)
+    return ppid, identity
 
 
 def get_process_identity(pid):
@@ -445,15 +512,14 @@ def ensure_procfs_descendant_support():
     if ids != [str(pid).encode()]:
         raise OSError(errno.ENOTSUP, "Subprocess ownership requires procfs in the current PID namespace")
     try:
-        Path(f"/proc/{pid}/task/{pid}/children").read_text()
+        Path(f"/proc/{pid}/task/{pid}/children").read_text(encoding="utf-8", errors="replace")
     except OSError as error:
         raise OSError(error.errno, "Subprocess ownership requires readable Linux procfs task/children support") from error
 
 
-def get_owned_descendants():
-    """Walk this reaper's descendants, rejecting stale parent/child identities."""
-    root = os.getpid()
-    pending = [(root, get_process_identity(root))]
+def _get_descendants_of(root, root_identity):
+    """Walk verified descendants of `(root, root_identity)`, rejecting stale PIDs."""
+    pending = [(root, root_identity)]
     found = {}
     while pending:
         parent, parent_identity = pending.pop()
@@ -465,12 +531,14 @@ def get_owned_descendants():
             continue
         for thread in threads:
             try:
-                children = (thread / "children").read_text().split()
+                children = (thread / "children").read_text(encoding="utf-8", errors="replace").split()
                 if get_process_identity(parent) != parent_identity:
                     break
             except (FileNotFoundError, ProcessLookupError):
                 continue
             for raw in children:
+                if not (raw.isascii() and raw.isdigit()):
+                    continue
                 pid = int(raw)
                 if pid in found:
                     continue
@@ -483,6 +551,185 @@ def get_owned_descendants():
                 found[pid] = identity
                 pending.append((pid, identity))
     return found
+
+
+def get_owned_descendants():
+    """Walk this reaper's descendants, rejecting stale parent/child identities."""
+    root = os.getpid()
+    return _get_descendants_of(root, get_process_identity(root))
+
+
+def _get_tracked_worker_group(process):
+    """Return validated `(worker_pid, birth_time)` for a Linux owned process."""
+    group = getattr(process, "_alexandria_worker_group", None)
+    if (isinstance(group, tuple) and len(group) == 2
+            and type(group[0]) is int and group[0] > 0
+            and isinstance(group[1], str) and group[1]):
+        return group
+    return None
+
+
+def _get_live_pgrp_members(pgrp):
+    """Return `{pid: birth_time}` for live processes currently in `pgrp`."""
+    found = {}
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        name = entry.name
+        if not (name.isascii() and name.isdigit()):
+            continue
+        pid = int(name)
+        try:
+            state, _ppid, proc_pgrp, identity = _get_process_stat(pid)
+        except (OSError, ValueError):
+            continue
+        if proc_pgrp == pgrp and state not in _DEAD_PROC_STATES:
+            found[pid] = identity
+    return found
+
+
+def _refresh_orphaned_worker_members(process):
+    """Discover and prune verified live members of a Linux orphaned worker tree."""
+    group = _get_tracked_worker_group(process)
+    if group is None:
+        return False, None, {}
+    worker_pid, worker_identity = group
+    existing = getattr(process, "_alexandria_orphaned_members", None)
+    members = dict(existing) if isinstance(existing, dict) else {}
+    leader_live = False
+    leader_pgrp = None
+    try:
+        state, _ppid, pgrp, current_identity = _get_process_stat(worker_pid)
+    except (FileNotFoundError, ProcessLookupError):
+        state = None
+        pgrp = None
+        current_identity = None
+    if current_identity == worker_identity and state not in _DEAD_PROC_STATES:
+        leader_live = True
+        leader_pgrp = pgrp
+        members[worker_pid] = worker_identity
+        for pid, identity in _get_descendants_of(worker_pid, worker_identity).items():
+            members[pid] = identity
+        if leader_pgrp == worker_pid:
+            for pid, identity in _get_live_pgrp_members(worker_pid).items():
+                members[pid] = identity
+    verified = {}
+    pending = list(members.items())
+    seen = set()
+    while pending:
+        pid, identity = pending.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        try:
+            state, _ppid, _pgrp, current_identity = _get_process_stat(pid)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if current_identity != identity or state in _DEAD_PROC_STATES:
+            continue
+        verified[pid] = identity
+        for child_pid, child_identity in _get_descendants_of(pid, identity).items():
+            if child_pid not in seen:
+                pending.append((child_pid, child_identity))
+    process._alexandria_orphaned_members = verified
+    return leader_live, leader_pgrp, verified
+
+
+def _is_orphaned_worker_group_running(process, *, returncode=None):
+    """Whether a Linux worker survived abnormal death of its owner process."""
+    if sys.platform != "linux":
+        return False
+    if _get_tracked_worker_group(process) is None:
+        return False
+    if returncode is None:
+        returncode = process.poll()
+    if not (isinstance(returncode, int) and not isinstance(returncode, bool) and returncode < 0):
+        return False
+    _leader_live, _leader_pgrp, members = _refresh_orphaned_worker_members(process)
+    return bool(members)
+
+
+def _send_verified_pid_signal(pid, identity, sig):
+    """Signal one process by verified birth time through a pidfd."""
+    pidfds = ensure_pidfd_support()
+    descriptor = None
+    try:
+        descriptor = pidfds.pidfd_open(pid, 0)
+        state, _ppid, _pgrp, current_identity = _get_process_stat(pid)
+        if current_identity != identity or state in _DEAD_PROC_STATES:
+            return False
+        if sig in _ORPHAN_WAKE_SIGNALS:
+            try:
+                pidfds.pidfd_send_signal(descriptor, signal.SIGCONT, None, 0)
+            except ProcessLookupError:
+                return False
+        pidfds.pidfd_send_signal(descriptor, sig, None, 0)
+        return True
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _signal_orphaned_worker_group(process, sig):
+    """Signal a verified surviving Linux worker group after abnormal owner death."""
+    if sys.platform != "linux":
+        return False
+    group = _get_tracked_worker_group(process)
+    if group is None:
+        return False
+    returncode = process.poll()
+    if not (isinstance(returncode, int) and not isinstance(returncode, bool) and returncode < 0):
+        return False
+    worker_pid, worker_identity = group
+    leader_live, leader_pgrp, members = _refresh_orphaned_worker_members(process)
+    if not members:
+        return False
+    signaled = False
+    signaled_pgrp = None
+    if leader_live and leader_pgrp == worker_pid:
+        try:
+            state, _ppid, pgrp, current_identity = _get_process_stat(worker_pid)
+        except (FileNotFoundError, ProcessLookupError):
+            state = None
+            pgrp = None
+            current_identity = None
+        if current_identity == worker_identity and pgrp == worker_pid and state not in _DEAD_PROC_STATES:
+            if sig in _ORPHAN_WAKE_SIGNALS:
+                try:
+                    os.killpg(worker_pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            try:
+                os.killpg(worker_pid, sig)
+                signaled = True
+                signaled_pgrp = worker_pid
+            except ProcessLookupError:
+                pass
+    for pid, identity in list(members.items()):
+        if signaled_pgrp is not None:
+            try:
+                _state, _ppid, pgrp, current_identity = _get_process_stat(pid)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if current_identity != identity or pgrp == signaled_pgrp:
+                continue
+        if _send_verified_pid_signal(pid, identity, sig):
+            signaled = True
+    return signaled
+
+
+def _wait_for_orphaned_worker_group_exit(process, timeout):
+    """Wait until a signaled orphaned worker tree exits, or fail loudly."""
+    deadline = time.monotonic() + timeout
+    while _is_orphaned_worker_group_running(process):
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(getattr(process, "args", process), timeout)
+        _signal_orphaned_worker_group(process, signal.SIGKILL)
+        time.sleep(.01)
 
 
 @functools.cache
@@ -606,7 +853,11 @@ def run_owned_command(control, command, *, disconnect_signal=None, stop_timeout=
     delivered = set()
     connected = True
     try:
-        control.sendall(json.dumps({"started": process.pid}).encode() + b"\n")
+        worker_identity = get_process_identity(process.pid)
+        control.sendall(json.dumps({
+            "started": process.pid,
+            "started_identity": worker_identity,
+        }).encode() + b"\n")
         while True:
             while True:
                 try:
