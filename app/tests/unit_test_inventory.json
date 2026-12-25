@@ -577,6 +577,12 @@
     , "tests.test_app_gpu_lease_inheritance.AppGpuLeaseInheritanceTest.test_explicit_descriptor_requires_a_held_matching_ancestor_lease"
     , "tests.test_app_gpu_lease_inheritance.RetainedAppLeaseDeathTest.test_killed_app_keeps_lease_while_owner_is_paused_and_workers_are_live"
   ]
+  , "test_apperror_409_preservation": [
+    "tests.test_apperror_409_preservation.AppError409PreservationTests.test_dispatch_sound_candidate_preserves_apperror_on_busy_conflicts"
+    , "tests.test_apperror_409_preservation.AppError409PreservationTests.test_lora_delete_dataset_preserves_apperror_when_same_task_or_other_gpu_task_runs"
+    , "tests.test_apperror_409_preservation.AppError409PreservationTests.test_lora_delete_dataset_preserves_data_headers_and_handles_plain_httpexception"
+    , "tests.test_apperror_409_preservation.AppError409PreservationTests.test_sound_design_http_routes_return_localized_409_when_audio_is_busy"
+  ]
   , "test_architecture_patterns": [
     "tests.test_architecture_patterns.ArchitecturePatternDocumentationTests.test_pattern_map_names_existing_implementation_files"
   ]
@@ -1572,6 +1578,13 @@
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_original_authored_receipt_survives_repeated_edits_without_copying_payload"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_policy_is_off_by_default_versioned_and_disables_without_parsing_archive"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_same_size_rewrite_with_restored_mtime_refuses_before_archiving"
+  ]
+  , "test_b1_5_properties": [
+    "tests.test_b1_5_properties.AppErrorPreservationPropertyTests.test_sound_candidate_busy_rewrite_preserves_every_apperror_field"
+    , "tests.test_b1_5_properties.DatasetJunctionPropertyTests.test_linked_dataset_delete_never_deletes_target_directory"
+    , "tests.test_b1_5_properties.LlmUrlPropertyTests.test_any_userinfo_query_fragment_or_control_char_is_rejected"
+    , "tests.test_b1_5_properties.VoiceManifestPropertyTests.test_corrupt_manifests_never_leak_parent_path"
+    , "tests.test_b1_5_properties.VoiceManifestPropertyTests.test_delete_routes_never_keyerror_on_rows_missing_id"
   ]
   , "test_background_speakers": [
     "tests.test_background_speakers.AbScoringTest.test_cast_alias_credits_full_name_strict_does_not"
@@ -12822,6 +12835,8 @@
   , "test_junction_guards": [
     "tests.test_junction_guards.BookFolderTests.test_a_generation_checkpoint_refuses_a_linked_shard_folder"
     , "tests.test_junction_guards.BookFolderTests.test_loading_another_book_removes_only_the_junction_of_the_proposals"
+    , "tests.test_junction_guards.DatasetDeleteJunctionTests.test_dataset_builder_delete_keeps_target_behind_junction"
+    , "tests.test_junction_guards.DatasetDeleteJunctionTests.test_lora_delete_dataset_keeps_target_behind_junction_and_symlink"
     , "tests.test_junction_guards.LinkCheckTests.test_a_onedrive_folder_is_still_a_real_folder"
     , "tests.test_junction_guards.LinkCheckTests.test_the_check_sees_a_junction_and_a_symlink_and_nothing_else"
     , "tests.test_junction_guards.NativeRunnerTests.test_ci_runs_the_junction_checks_on_windows_and_other_systems_are_refused"
@@ -13626,6 +13641,11 @@
     , "tests.test_llm_test_error_sanitization.LlmTestErrorSanitizationTests.test_models_exception_never_leaks_provider_text"
     , "tests.test_llm_test_error_sanitization.LlmTestErrorSanitizationTests.test_success_and_model_picker_are_unaffected"
     , "tests.test_llm_test_error_sanitization.LlmTestErrorSanitizationTests.test_validation_exception_never_leaks_provider_text"
+  ]
+  , "test_llm_url_validation": [
+    "tests.test_llm_url_validation.LlmUrlValidationTests.test_http_routes_reject_malformed_local_and_thunder_urls_before_dialing"
+    , "tests.test_llm_url_validation.LlmUrlValidationTests.test_rejected_urls_fail_normalize_and_validator"
+    , "tests.test_llm_url_validation.LlmUrlValidationTests.test_valid_local_thunder_and_hosted_urls_remain_accepted"
   ]
   , "test_lmstudio_cache_lifetime": [
     "tests.test_lmstudio_cache_lifetime.StatusCacheLifetimeTests.test_active_and_waiting_same_key_lock_survives_expiration_and_other_key_churn"
@@ -28230,6 +28250,15 @@
     "tests.test_voice_load_requests_js.VoiceLoadRequestsJsTests.test_all_five_reads_overlap_after_flush_and_cards_wait_for_every_dependency"
     , "tests.test_voice_load_requests_js.VoiceLoadRequestsJsTests.test_optional_failures_preserve_cached_options_and_successful_metadata_renders"
     , "tests.test_voice_load_requests_js.VoiceLoadRequestsJsTests.test_save_failure_and_concurrent_edit_never_replace_voice_cards"
+  ]
+  , "test_voice_manifest_route_safety": [
+    "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_cleanup_accept_and_design_edit_handle_corrupt_and_missing_id_manifests"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_clone_delete_translates_lock_timeout_and_enospc"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_clone_upload_on_corrupt_manifest_returns_409_and_leaves_no_orphan_wav"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_corrupt_manifests_return_409_without_path_leak_on_save_and_delete"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_delete_routes_handle_missing_id_rows_without_keyerror_500"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_finish_interrupted_voice_deletions_survives_corrupt_manifest_and_recovers_sibling"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_load_manifest_for_update_is_path_free_on_corruption_and_oserror"
   ]
   , "test_voice_manifest_shape": [
     "tests.test_voice_manifest_shape.VoiceManifestShapeTests.test_batch_cli_bad_initial_manifest_fails_before_training_with_diagnostic"

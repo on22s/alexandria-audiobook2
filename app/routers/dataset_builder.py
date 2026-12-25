@@ -32,6 +32,7 @@ from core import (
 from dataset_metadata import get_sample_log_summary
 from dataset_publication import apply_dataset_publication
 from file_access import get_task_failure_text
+from link_check import is_link_or_junction
 from review_startup import get_exception_evidence, get_safe_error, get_safe_file_name
 from utils import atomic_json_write
 from task_ownership import (ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
@@ -1228,12 +1229,16 @@ def _get_builder_delete_target(name: str):
         _require_safe_filename("", "Invalid dataset name")
     base_real = os.path.realpath(DATASET_BUILDER_DIR)
     raw_dir = os.path.normpath(os.path.join(base_real, name))
-    if raw_dir == base_real or os.path.islink(raw_dir):
+    if raw_dir == base_real or os.path.islink(raw_dir) or is_link_or_junction(raw_dir):
         _require_safe_filename("", "Invalid dataset name")
     work_dir = _safe_subpath(DATASET_BUILDER_DIR, name)
     relative = os.path.relpath(work_dir, base_real)
     parts = relative.split(os.sep)
-    if len(parts) != 1 or parts[0].lstrip().startswith("."):
+    if (
+        len(parts) != 1
+        or parts[0].lstrip().startswith(".")
+        or os.path.normcase(parts[0]) != os.path.normcase(name)
+    ):
         _require_safe_filename("", "Invalid dataset name")
     return work_dir, parts[0]
 
@@ -1242,7 +1247,7 @@ def _dataset_builder_delete_sync(name: str):
     """Discard a dataset builder working project."""
     work_dir, project_name = _get_builder_delete_target(name)
     with ensure_builder_project_mutation(project_name, "Stop dataset generation before deleting its project"):
-        if os.path.islink(work_dir):
+        if os.path.islink(work_dir) or is_link_or_junction(work_dir):
             _require_safe_filename("", "Invalid dataset name")
         if not os.path.isdir(work_dir):
             raise HTTPException(status_code=404, detail="Dataset builder project not found")

@@ -1,0 +1,165 @@
+"""Regression tests for local and thundercompute.net LLM URL validation (#4033)."""
+
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import core
+import lmstudio_settings as settings
+from routers import system
+
+
+class LlmUrlValidationTests(unittest.TestCase):
+    REJECTED_LOCAL_AND_THUNDER_URLS = (
+        # Userinfo on local and Thunder endpoints
+        ("thunder_userinfo_http", "http://evil@sub.thundercompute.net:8000"),
+        ("thunder_userinfo_https", "https://evil@sub.thundercompute.net:8000/v1"),
+        ("thunder_user_pass", "https://user:pass@sub.thundercompute.net/v1"),
+        ("thunder_empty_userinfo", "https://@sub.thundercompute.net/v1"),
+        ("local_userinfo", "http://evil@127.0.0.1:8080/v1"),
+        ("local_user_pass", "http://user:pass@localhost:11434/v1"),
+        ("local_empty_userinfo", "http://@127.0.0.1:8080/v1"),
+        ("ipv6_userinfo", "http://user@[::1]:8080/v1"),
+        # Query strings (including empty '?')
+        ("local_query", "http://127.0.0.1:8080/v1?x=1"),
+        ("local_empty_query", "http://127.0.0.1:8080/v1?"),
+        ("local_root_query", "http://127.0.0.1:8080?x=1"),
+        ("thunder_query", "https://sub.thundercompute.net:8000/v1?x=1"),
+        ("thunder_empty_query", "https://sub.thundercompute.net:8000/v1?"),
+        # Fragments (including empty '#')
+        ("local_fragment", "http://127.0.0.1:8080/v1#frag"),
+        ("local_empty_fragment", "http://127.0.0.1:8080/v1#"),
+        ("local_root_fragment", "http://127.0.0.1:8080#frag"),
+        ("thunder_fragment", "https://sub.thundercompute.net:8000/v1#frag"),
+        ("thunder_empty_fragment", "https://sub.thundercompute.net:8000/v1#"),
+        # Path params and backslashes
+        ("local_params", "http://127.0.0.1:8080/v1;a=b"),
+        ("thunder_params", "https://sub.thundercompute.net:8000/v1;a=b"),
+        ("local_backslash_authority", "http://evil.com\\@127.0.0.1:8080/v1"),
+        ("local_backslash_path", "http://127.0.0.1:8080\\v1"),
+        ("thunder_backslash", "https://sub.thundercompute.net\\v1"),
+        # Control characters anywhere in URL (before '/', after '/', in query, leading/trailing)
+        ("local_tab_after_query", "http://127.0.0.1:8080/v1?a=b\t"),
+        ("local_tab_in_path", "http://127.0.0.1:8080/v1/\tfoo"),
+        ("local_trailing_tab", "http://127.0.0.1:8080/v1\t"),
+        ("local_leading_tab", "\thttp://127.0.0.1:8080/v1"),
+        ("local_crlf_in_path", "http://127.0.0.1:8080/v1\r\nX-Injected: 1"),
+        ("local_trailing_newline", "http://127.0.0.1:8080/v1\n"),
+        ("local_leading_cr", "\rhttp://127.0.0.1:8080/v1"),
+        ("local_nul_in_path", "http://127.0.0.1:8080/v1\x00"),
+        ("local_del_in_path", "http://127.0.0.1:8080/v1\x7f"),
+        ("local_c1_nel_in_path", "http://127.0.0.1:8080/v1\x85"),
+        ("local_space_in_path", "http://127.0.0.1:8080/v1/my path"),
+        ("local_unicode_ws", "\u2028http://127.0.0.1:8080/v1"),
+        ("thunder_tab_in_path", "https://sub.thundercompute.net:8000/v1\t"),
+        ("thunder_crlf_in_path", "https://sub.thundercompute.net:8000/v1\r\n"),
+        ("thunder_nul_in_path", "https://sub.thundercompute.net:8000/v1\x00"),
+        ("thunder_space_in_path", "https://sub.thundercompute.net:8000/v1/bad path"),
+        # Malformed thundercompute labels
+        ("thunder_leading_dot", "https://.thundercompute.net/v1"),
+        ("thunder_double_dot", "https://a..b.thundercompute.net/v1"),
+        # Schemes and ports
+        ("local_port_zero", "http://127.0.0.1:0/v1"),
+        ("thunder_port_zero", "https://sub.thundercompute.net:0/v1"),
+        ("file_scheme", "file:///etc/passwd"),
+        ("ftp_scheme", "ftp://127.0.0.1:21/v1"),
+        ("whitespace_only", "   "),
+    )
+
+    VALID_LOCAL_AND_THUNDER_URLS = (
+        ("localhost_default", "http://localhost:11434/v1"),
+        ("loopback_ipv4", "http://127.0.0.1:1234/v1"),
+        ("loopback_ipv4_trailing_slash", "http://127.0.0.2:1234/v1/"),
+        ("loopback_ipv4_no_path", "http://127.0.0.1:8080"),
+        ("loopback_ipv4_https", "https://127.0.0.1:8443/v1"),
+        ("loopback_ipv6", "http://[::1]:1234/v1"),
+        ("loopback_ipv4_mapped_ipv6", "http://[::ffff:127.0.0.1]:1234/v1"),
+        ("padded_spaces_local", "  http://127.0.0.1:1234/v1  "),
+        ("padded_spaces_ipv6", "  http://[::1]:1234/v1 "),
+        ("thunder_subdomain", "https://abc-8000.thundercompute.net/v1"),
+        ("thunder_subdomain_port", "https://instance.thundercompute.net:1234/v1"),
+        ("thunder_subdomain_port_no_path", "https://instance.thundercompute.net:1234"),
+        ("thunder_nested_subdomain", "https://a.b.thundercompute.net:8000/v1"),
+        ("thunder_apex", "https://thundercompute.net/v1"),
+        ("thunder_trailing_dot", "https://abc-8000.thundercompute.net./v1"),
+        ("thunder_padded_spaces", "  https://abc-8000.thundercompute.net/v1  "),
+        ("openai_hosted", "https://api.openai.com/v1"),
+        ("deepseek_hosted", "https://api.deepseek.com/v1"),
+        ("openrouter_hosted", "https://openrouter.ai/api/v1"),
+    )
+
+    def test_rejected_urls_fail_normalize_and_validator(self):
+        for label, url in self.REJECTED_LOCAL_AND_THUNDER_URLS:
+            with self.subTest(case=label, url=url):
+                if label not in ("thunder_leading_dot", "thunder_double_dot"):
+                    self.assertIsNone(settings.normalize_llm_endpoint(url))
+                    self.assertFalse(settings.is_usable_llm_endpoint(url))
+                with self.assertRaises(core.LLMConfigError):
+                    core._validate_local_llm_base_url(url)
+
+    def test_valid_local_thunder_and_hosted_urls_remain_accepted(self):
+        for label, url in self.VALID_LOCAL_AND_THUNDER_URLS:
+            with self.subTest(case=label, url=url):
+                self.assertEqual(url.strip(" "), settings.normalize_llm_endpoint(url))
+                self.assertTrue(settings.is_usable_llm_endpoint(url))
+                core._validate_local_llm_base_url(url)
+        # Empty base_url remains permitted by _validate_local_llm_base_url (legacy unset profile).
+        core._validate_local_llm_base_url("")
+        self.assertIsNone(settings.normalize_llm_endpoint(""))
+
+    def test_http_routes_reject_malformed_local_and_thunder_urls_before_dialing(self):
+        app = FastAPI()
+        app.include_router(system.router)
+        bad_urls = (
+            "http://evil@sub.thundercompute.net:8000",
+            "http://127.0.0.1:8080/v1?x=1",
+            "http://127.0.0.1:8080/v1#frag",
+            "http://127.0.0.1:8080/v1?a=b\t",
+            "https://sub.thundercompute.net:8000/v1\r\nX: 1",
+        )
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("llm_provider.make_llm_client") as make_client, \
+                patch.object(system, "CONFIG_PATH", str(Path(tmp, "config.json"))), \
+                patch.object(system, "claim_gpu_task", return_value="owner"), \
+                patch.object(system, "release_gpu_task_claim"), \
+                TestClient(app) as client:
+            for url in bad_urls:
+                with self.subTest(url=url):
+                    models_resp = client.post("/api/llm/models", json={"base_url": url, "api_key": "fixture"})
+                    self.assertEqual(400, models_resp.status_code, models_resp.text)
+
+                    test_resp = client.post("/api/llm/test", json={"base_url": url, "api_key": "fixture", "model_name": "m"})
+                    self.assertEqual(200, test_resp.status_code, test_resp.text)
+                    self.assertFalse(test_resp.json()["ok"])
+                    self.assertEqual("validate", test_resp.json()["step"])
+
+                    payload = {
+                        "llm_mode": "local",
+                        "llm": {"base_url": url, "api_key": "local", "model_name": "m"},
+                        "llm_local": {"base_url": url, "api_key": "local", "model_name": "m"},
+                        "tts": {"mode": "local"},
+                    }
+                    save_resp = client.post("/api/config", json=payload)
+                    self.assertEqual(400, save_resp.status_code, save_resp.text)
+            make_client.assert_not_called()
+
+        # Verify valid Thunder endpoint still reaches make_llm_client on /api/llm/models.
+        fake_client = SimpleNamespace(
+            models=SimpleNamespace(list=lambda: SimpleNamespace(data=[SimpleNamespace(id="m1")]))
+        )
+        with patch("llm_provider.make_llm_client", return_value=fake_client), TestClient(app) as client:
+            ok = client.post(
+                "/api/llm/models",
+                json={"base_url": "https://abc-8000.thundercompute.net:1234", "api_key": "fixture"},
+            )
+            self.assertEqual(200, ok.status_code, ok.text)
+            self.assertEqual({"models": ["m1"]}, ok.json())
+
+
+if __name__ == "__main__":
+    unittest.main()

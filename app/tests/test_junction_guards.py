@@ -26,7 +26,7 @@ import link_check
 import generation_checkpoint_shards as shards
 import promote_adapters
 import tight_selection
-from routers import lora, scripts_library
+from routers import dataset_builder, lora, scripts_library
 from tests.junction_support import JunctionMaker, ReparseInfo, get_files
 from tests.test_adapter_checkpoint_transaction import _write as write_voice_version
 from tests.test_support import write_test_adapter
@@ -617,6 +617,141 @@ class NativeRunnerTests(unittest.TestCase):
                                 env={**os.environ, 'PYTHONPATH': '.'}, capture_output=True, text=True, timeout=120)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('alexandria_run_manifest 6', result.stdout.strip().splitlines()[-1])
+
+
+class DatasetDeleteJunctionTests(JunctionCase):
+    """Deleting a linked LoRA dataset or builder project never deletes its target (#3899)."""
+
+    def test_lora_delete_dataset_keeps_target_behind_junction_and_symlink(self):
+        import asyncio
+        from fastapi import HTTPException
+
+        datasets = self.make_folder('lora_datasets', {})
+        target = self.make_folder('lora_datasets/dataset_a', {
+            'metadata.jsonl': b'{"text":"synthetic line","audio":"clip.wav"}\n',
+            'clip.wav': b'RIFFwavdata',
+        })
+        outside = self.make_folder('outside_dataset', {'keep.txt': b'outside'})
+        before_target = get_files(target)
+        before_outside = get_files(outside)
+
+        in_tree_junction = self.make_junction(datasets / 'dataset_b', target)
+        outside_junction = self.make_junction(datasets / 'dataset_out', outside)
+        cases = [('in_tree_junction', 'dataset_b', in_tree_junction),
+                 ('outside_junction', 'dataset_out', outside_junction)]
+        symlink_path = datasets / 'dataset_sym'
+        try:
+            symlink_path.symlink_to(target, target_is_directory=True)
+        except OSError:
+            self.assertEqual('win32', sys.platform)
+        else:
+            cases.append(('in_tree_symlink', 'dataset_sym', symlink_path))
+
+        with patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)), \
+                patch.object(lora, 'claim_gpu_task', return_value='owner') as claim, \
+                patch.object(lora, 'release_gpu_task_claim'), \
+                patch.object(lora.shutil, 'rmtree') as rmtree:
+            for label, name, link_path in cases:
+                with self.subTest(case=label):
+                    with self.assertRaises(HTTPException) as raised:
+                        asyncio.run(lora.lora_delete_dataset(name))
+                    self.assertEqual(400, raised.exception.status_code)
+                    self.assertTrue(os.path.lexists(link_path))
+            rmtree.assert_not_called()
+            claim.assert_not_called()
+
+        self.assertEqual(before_target, get_files(target))
+        self.assertEqual(before_outside, get_files(outside))
+
+        # In-lock TOCTOU swap from real directory to junction before shutil.rmtree.
+        real_check = lora.is_link_or_junction
+        target_real = os.path.normpath(str(target))
+        calls = {'count': 0}
+
+        def swap_to_junction(path):
+            if os.path.normpath(str(path)) == target_real:
+                calls['count'] += 1
+                return calls['count'] >= 2
+            return real_check(path)
+
+        with patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)), \
+                patch.object(lora, 'claim_gpu_task', return_value='owner'), \
+                patch.object(lora, 'release_gpu_task_claim') as release, \
+                patch.object(lora, 'is_link_or_junction', side_effect=swap_to_junction), \
+                patch.object(lora.shutil, 'rmtree') as rmtree:
+            with self.assertRaises(HTTPException) as raised:
+                asyncio.run(lora.lora_delete_dataset('dataset_a'))
+            self.assertEqual(400, raised.exception.status_code)
+            rmtree.assert_not_called()
+            release.assert_called_once_with('lora_training', 'owner')
+        self.assertEqual(before_target, get_files(target))
+
+        # Deleting a genuine real directory still succeeds.
+        disposable = self.make_folder('lora_datasets/real_ds', {'metadata.jsonl': b'{}\n'})
+        with patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)), \
+                patch.object(lora, 'claim_gpu_task', return_value='owner'), \
+                patch.object(lora, 'release_gpu_task_claim'):
+            result = asyncio.run(lora.lora_delete_dataset('real_ds'))
+        self.assertEqual({'status': 'deleted', 'dataset_id': 'real_ds'}, result)
+        self.assertFalse(disposable.exists())
+
+    def test_dataset_builder_delete_keeps_target_behind_junction(self):
+        from fastapi import HTTPException
+
+        builder_root = self.make_folder('builder', {})
+        target = self.make_folder('builder/project_a', {
+            'state.json': b'{"description":"warm","global_seed":"","samples":[]}',
+            'sample_000.wav': b'RIFFbuilder',
+        })
+        outside = self.make_folder('outside_builder', {'keep.txt': b'outside'})
+        before_target = get_files(target)
+        before_outside = get_files(outside)
+
+        in_tree_junction = self.make_junction(builder_root / 'project_b', target)
+        outside_junction = self.make_junction(builder_root / 'project_out', outside)
+
+        with patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder_root)), \
+                patch.object(dataset_builder.shutil, 'rmtree') as rmtree:
+            for label, name, link_path in (
+                ('in_tree_junction', 'project_b', in_tree_junction),
+                ('outside_junction', 'project_out', outside_junction),
+            ):
+                with self.subTest(case=label):
+                    with self.assertRaises(HTTPException) as raised:
+                        dataset_builder._dataset_builder_delete_sync(name)
+                    self.assertEqual(400, raised.exception.status_code)
+                    self.assertTrue(os.path.lexists(link_path))
+            rmtree.assert_not_called()
+
+        self.assertEqual(before_target, get_files(target))
+        self.assertEqual(before_outside, get_files(outside))
+
+        # In-lock TOCTOU swap from real directory to junction before shutil.rmtree.
+        real_check = link_check.is_link_or_junction
+        target_real = os.path.normpath(str(target))
+        calls = {'count': 0}
+
+        def swap_to_junction(path):
+            if os.path.normpath(str(path)) == target_real:
+                calls['count'] += 1
+                return calls['count'] >= 2
+            return real_check(path)
+
+        with patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder_root)), \
+                patch.object(dataset_builder, 'is_link_or_junction', side_effect=swap_to_junction, create=True), \
+                patch.object(dataset_builder.shutil, 'rmtree') as rmtree:
+            with self.assertRaises(HTTPException) as raised:
+                dataset_builder._dataset_builder_delete_sync('project_a')
+            self.assertEqual(400, raised.exception.status_code)
+            rmtree.assert_not_called()
+        self.assertEqual(before_target, get_files(target))
+
+        # Deleting a genuine real builder project still succeeds.
+        disposable = self.make_folder('builder/real_proj', {'state.json': b'{"samples":[]}'})
+        with patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder_root)):
+            result = dataset_builder._dataset_builder_delete_sync('real_proj')
+        self.assertEqual({'status': 'deleted', 'name': 'real_proj'}, result)
+        self.assertFalse(disposable.exists())
 
 
 if __name__ == '__main__':
