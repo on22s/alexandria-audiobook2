@@ -16351,6 +16351,23 @@
     , "tests.test_preparer_zip_records.ZipRecordTests.test_each_damage_of_each_record_is_named_and_the_advice_works"
     , "tests.test_preparer_zip_records.ZipRecordTests.test_the_folder_check_of_a_batch_returns_every_damaged_record"
   ]
+  , "test_preparer_zip_volume_names": [
+    "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_batch_get_output_name_matches_preparer_bound_for_long_stems"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_colliding_multivolume_group_keeps_consistent_hash_and_vol_suffix_placement"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_create_zip_dataset_end_to_end_for_cjk_base_emoji_accented_and_boundary_lengths"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_create_zip_dataset_end_to_end_on_disk_for_80_char_ascii_tokens"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_create_zip_dataset_end_to_end_on_disk_for_80_char_cjk_and_multibyte_tokens"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_distinct_long_names_with_shared_prefix_produce_distinct_names"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_main_bounds_overlong_output_before_preflight_and_phase_launch"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_overlong_extension_raises_run_state_error"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_sanitized_collision_near_budget_boundary_stays_within_limit"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_short_ascii_and_unicode_names_remain_byte_for_byte_identical"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_truncate_utf8_bytes_preserves_multibyte_codepoint_boundaries"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNameLimitTests.test_truncation_strips_trailing_separators_and_honors_ext_floor"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNamePropertyTests.test_property_distinct_long_names_with_shared_prefix_stay_distinct"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNamePropertyTests.test_property_tests_use_the_shared_hypothesis_profile"
+    , "tests.test_preparer_zip_volume_names.ZipVolumeNamePropertyTests.test_property_volume_and_sidecar_names_never_exceed_255_utf8_bytes"
+  ]
   , "test_preset_editor_modal_js": [
     "tests.test_preset_editor_modal_js.PresetEditorModalJsTests.test_validation_cancel_duplicate_open_and_cleanup"
   ]
