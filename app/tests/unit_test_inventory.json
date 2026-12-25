@@ -23387,6 +23387,7 @@
     , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_prerequisite_failure_returns_before_server_and_config_write"
     , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_real_uvicorn_bind_announcement_and_bind_conflict_match_js_handlers"
     , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_selected_models_replace_stale_local_profile_and_mirror"
+    , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_server_that_dies_without_a_known_error_line_leaves_the_config_alone"
     , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_startup_error_lines_trigger_break_even_after_early_url"
   ]
   , "test_start_server_identity": [

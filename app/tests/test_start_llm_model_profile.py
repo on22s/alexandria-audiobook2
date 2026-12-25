@@ -260,7 +260,7 @@ class StartLlmModelProfileTests(unittest.TestCase):
         self.assertEqual('none', self.evaluate_lines('INFO:     Uvicorn running on unix socket /tmp/llm.sock')['outcome'])
 
         for line, expected_url in (
-            ('INFO:     Uvicorn running on http://127.0.0.1:8000', 'http://127.0.0.1:8000'),
+            ('INFO:     Uvicorn running on http://127.0.0.1:8000\n', 'http://127.0.0.1:8000'),
             ('INFO:     Uvicorn running on http://127.0.0.1:51842\r', 'http://127.0.0.1:51842'),
             ('INFO:     Uvicorn running on http://localhost:51842 (Press CTRL+C to quit)', 'http://localhost:51842'),
             ('INFO:     Uvicorn running on http://[::1]:51842 (Press CTRL+C to quit)', 'http://[::1]:51842'),
@@ -312,6 +312,9 @@ class StartLlmModelProfileTests(unittest.TestCase):
             'python -m llama_cpp.server --model=posError-7b.gguf',
             'llama_model_loader: loaded meta data from eoserror-fix.gguf',
             'python -m llama_cpp.server --model=my_OSError_test.gguf',
+            'loading OSErrors-7b.gguf',
+            # The terminal can deliver the line in two parts; the port is not complete yet.
+            'INFO:     Uvicorn running on http://127.0.0.1:518',
         )
         for line in non_terminal_lines:
             with self.subTest(line=line):
@@ -320,6 +323,39 @@ class StartLlmModelProfileTests(unittest.TestCase):
         ready = self.evaluate_lines(HEALTHY_LLAMA_STARTUP[-1])
         self.assertEqual('done', ready['outcome'])
         self.assertEqual('http://127.0.0.1:51842', ready['url'])
+
+    def steps_after_shell(self, event):
+        """Run the steps after shell.run as Pinokio does; a skipped step passes null on."""
+        script = """
+const steps = require(process.argv[1]).run;
+let input = {id: 1, event: JSON.parse(process.argv[2]) ?? undefined};
+const exists = () => true, args = {model: 'model.gguf'}, local = {}, ran = [];
+const render = value => typeof value !== 'string' ? value
+  : value.replace(/{{(.+?)}}/g, (_, code) => eval(code));
+Object.assign(local, steps.find(s => s.method === 'local.set').params);
+for (const step of steps.slice(steps.findIndex(s => s.method === 'shell.run') + 1)) {
+  if (step.when && !eval(step.when.slice(2, -2))) { input = null; continue; }
+  ran.push(step.method);
+  if (step.method === 'script.return') break;
+  if (step.method === 'local.set') {
+    input = Object.fromEntries(Object.entries(step.params).map(([k, v]) => [k, render(v)]));
+    Object.assign(local, input);
+  }
+}
+process.stdout.write(JSON.stringify({ran, llm_url: local.llm_url}));
+"""
+        result = subprocess.run(['node', '-e', script, self.start_llm_path(), json.dumps(event)],
+            capture_output=True, text=True, check=True)
+        return json.loads(result.stdout)
+
+    def test_server_that_dies_without_a_known_error_line_leaves_the_config_alone(self):
+        crash = ('llama_model_loader: loaded meta data', 'Segmentation fault (core dumped)', 'Killed',
+                 'Illegal instruction (core dumped)')
+        self.assertEqual('none', self.evaluate_lines(*crash)['outcome'])
+        self.assertEqual({'ran': ['script.return'], 'llm_url': ''}, self.steps_after_shell(None))
+
+        ready = self.steps_after_shell(['Uvicorn running on http://127.0.0.1:51842 ', 'http://127.0.0.1:51842'])
+        self.assertEqual({'ran': ['local.set', 'json.set'], 'llm_url': 'http://127.0.0.1:51842/v1'}, ready)
 
     def test_real_uvicorn_bind_announcement_and_bind_conflict_match_js_handlers(self):
         ready_script = (
@@ -468,4 +504,3 @@ class StartLlmHandlerPropertyTests(unittest.TestCase):
         self.assertEqual('break', result['outcome'])
         self.assertIsNone(result['url'])
         self.assertIsNone(result['llm_url'])
-
