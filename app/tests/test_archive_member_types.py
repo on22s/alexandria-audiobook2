@@ -226,26 +226,29 @@ class ArchivePathAndSizeValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             dest = Path(root) / 'dest'
             outside = Path(root) / 'outside'
+            dest_sibling = Path(root) / 'dest_sibling'
             dest.mkdir()
             outside.mkdir()
-            real_outside = os.path.realpath(str(outside))
+            dest_sibling.mkdir()
             real_realpath = os.path.realpath
 
-            for escaping_candidate in ('sub/escape.wav', 'sub\\escape.wav'):
-                with self.subTest(escaping_candidate=escaping_candidate):
-                    def fake_realpath(path, target_candidate=escaping_candidate):
-                        if path == os.path.join(str(dest), target_candidate):
-                            return os.path.join(real_outside, 'escape.wav')
-                        return real_realpath(path)
+            for escape_dir in (outside, dest_sibling):
+                real_escape = os.path.realpath(str(escape_dir))
+                for escaping_candidate in ('sub/escape.wav', 'sub\\escape.wav'):
+                    with self.subTest(escape_dir=escape_dir.name, escaping_candidate=escaping_candidate):
+                        def fake_realpath(path, target_candidate=escaping_candidate, target_dir=real_escape):
+                            if path == os.path.join(str(dest), target_candidate):
+                                return os.path.join(target_dir, 'escape.wav')
+                            return real_realpath(path)
 
-                    archive = SimpleNamespace(
-                        infolist=lambda: [
-                            SimpleNamespace(filename='sub\\escape.wav', file_size=4, external_attr=0)
-                        ]
-                    )
-                    with patch.object(archive_utils.os.path, 'realpath', side_effect=fake_realpath):
-                        with self.assertRaisesRegex(ValueError, 'unsafe path'):
-                            archive_utils.validate_zip_members(archive, str(dest))
+                        archive = SimpleNamespace(
+                            infolist=lambda: [
+                                SimpleNamespace(filename='sub\\escape.wav', file_size=4, external_attr=0)
+                            ]
+                        )
+                        with patch.object(archive_utils.os.path, 'realpath', side_effect=fake_realpath):
+                            with self.assertRaisesRegex(ValueError, 'unsafe path'):
+                                archive_utils.validate_zip_members(archive, str(dest))
 
     def test_validator_accepts_member_when_destination_realpath_ends_with_separator(self):
         root_sep = os.sep
