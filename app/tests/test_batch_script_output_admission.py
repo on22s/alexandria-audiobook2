@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import core
 from routers import script, scripts_library
 from utils import file_lock
 
@@ -22,6 +23,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
             for name,value in (('DATA_DIR',str(data)),('SCRIPTS_DIR',tmp),('SCRIPT_PATH',str(source)),
                                ('VOICE_CONFIG_PATH',str(data/'absent-voices.json'))):
                 stack.enter_context(patch.object(scripts_library,name,value))
+            stack.enter_context(patch.object(core,'DATA_DIR',str(data)))
             stack.enter_context(patch.object(scripts_library,'get_active_book_id',return_value='book-id'))
             stack.enter_context(patch.object(scripts_library,'_saved_book_meta_path',side_effect=lambda name:str(root/f'{name}.meta.json')))
             stack.enter_context(patch.object(script,'get_active_reasoning_effort',return_value=None))
@@ -192,3 +194,13 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
                 self.assertTrue((api_logs/'batch_script-latest.log').is_file())
                 self.assertEqual(1,len(list((root/'run_history').glob('*.json'))))
             finally:core.release_pending_task_claims()
+
+    def test_batch_dispatch_ignores_real_task_lock_on_checkout_data_dir(self):
+        from task_ownership import acquire_task_lease
+        with tempfile.TemporaryDirectory() as shared_tmp:
+            with patch.object(core, 'DATA_DIR', shared_tmp), \
+                    patch.object(script, 'DATA_DIR', shared_tmp), \
+                    patch.object(scripts_library, 'DATA_DIR', shared_tmp):
+                with acquire_task_lease(core.DATA_DIR, 'batch_script', ['batch_script']):
+                    self.test_collision_skip_at_planning_marks_row_skipped_not_failed()
+                    self.test_actual_batch_dispatch_rechecks_save_after_jobs_are_planned()

@@ -22,7 +22,8 @@ class EditorIndexSelectionTests(unittest.TestCase):
             pm.load_chunks()  # Complete the existing legacy UID migration before measuring writes.
             before = Path(pm.chunks_path).read_bytes()
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'project_manager', pm), \
+            with patch('core.DATA_DIR', root), \
+                 patch.object(editor, 'project_manager', pm), \
                  patch.object(editor, 'check_global_gpu_lock'), \
                  patch.object(editor, 'load_app_config', return_value={}), \
                  patch.object(editor, 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
@@ -44,7 +45,8 @@ class EditorIndexSelectionTests(unittest.TestCase):
                 self.assertEqual('audio', name)
                 tasks.add_task(callback)
             state = copy.deepcopy(editor.process_state)
-            with patch.object(editor, 'project_manager', pm), \
+            with patch('core.DATA_DIR', root), \
+                 patch.object(editor, 'project_manager', pm), \
                  patch.object(editor, 'process_state', state), \
                  patch.object(editor, 'check_global_gpu_lock'), \
                  patch.object(editor, 'load_app_config', return_value={}), \
@@ -92,7 +94,8 @@ class EditorIndexSelectionTests(unittest.TestCase):
                 if verify is not None:
                     verify()
                 tasks.add_task(callback)
-            with patch.object(editor, 'project_manager', pm), \
+            with patch('core.DATA_DIR', root), \
+                 patch.object(editor, 'project_manager', pm), \
                  patch.object(editor, 'DATA_DIR', root), \
                  patch.object(editor, 'SCRIPT_PATH', pm.script_path), \
                  patch.object(editor, 'process_state', state), \

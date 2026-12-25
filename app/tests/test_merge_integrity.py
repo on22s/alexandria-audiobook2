@@ -41,6 +41,7 @@ class MergeIntegrityAdmission(unittest.TestCase):
         self.tasks = {'audio': {'cancel': False, 'running': False, 'logs': []}}
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
+        stack.enter_context(patch('core.DATA_DIR', self.temp.name))
         for name, value in {'DATA_DIR': self.temp.name, 'SCRIPT_PATH': str(self.script),
                             'project_manager': self.project, 'process_state': self.tasks}.items():
             stack.enter_context(patch.object(editor, name, value))
