@@ -4818,6 +4818,7 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
         return (isinstance(value, int) and not isinstance(value, bool)
                 and value >= 0 and (maximum is None or value <= maximum))
 
+    require(isinstance(data, dict), "checkpoint")
     require(isinstance(data.get("stage"), str) and data["stage"] in {
         "segment", "segment_failed", "segment_incomplete", "attribute",
         "attribute_failed", "attribute_incomplete", "attribute_unavailable", "instruct",
@@ -4832,7 +4833,6 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
         require(isinstance(entry, dict) and isinstance(entry.get("type"), str)
                 and entry["type"] in {"SPOKEN", "NARRATOR"}
                 and isinstance(entry.get("text"), str), f"segmented[{index}]")
-    require(data["chunks_done"] > 0 or not segmented, "segmented with zero chunks_done")
     require(isinstance(named, list) and len(named) <= len(segmented), "named length")
     for index, entry in enumerate(named):
         require(entry is None or (isinstance(entry, dict)
@@ -4843,9 +4843,42 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
         require(entry is None or (isinstance(entry, dict) and isinstance(named[index], dict)
                 and isinstance(entry.get("speaker"), str) and isinstance(entry.get("instruct"), str)
                 and entry.get("text") == named[index]["text"]), f"annotated[{index}]")
+    failures = data.get("diagnostic_failures", [])
+    require(isinstance(failures, list), "diagnostic_failures")
+    failed_chunks = []
+    failed_chunk_set = set()
+    for index, failure in enumerate(failures):
+        require(isinstance(failure, dict) and isinstance(failure.get("pass"), str),
+                f"diagnostic_failures[{index}]")
+        if failure["pass"] == "segment":
+            chunk = failure.get("chunk")
+            require(is_cursor(chunk, data["chunks_done"]) and chunk > 0,
+                    f"diagnostic_failures[{index}].chunk")
+            require(chunk not in failed_chunk_set,
+                    f"diagnostic_failures[{index}].chunk")
+            failed_chunks.append(chunk)
+            failed_chunk_set.add(chunk)
+        elif failure["pass"] == "attribute" and "entry" in failure:
+            require(is_cursor(failure["entry"]) and failure["entry"] < len(segmented),
+                    f"diagnostic_failures[{index}].entry")
+        elif failure["pass"] == "instruct" and "entry" in failure:
+            require(is_cursor(failure["entry"]) and failure["entry"] < len(annotated),
+                    f"diagnostic_failures[{index}].entry")
+    require(data["stage"] != "segment_incomplete" or bool(failed_chunks),
+            "segment_incomplete without segment diagnostic_failures")
+    succeeded_chunks = data["chunks_done"] - len(failed_chunk_set)
+    require(succeeded_chunks > 0 or not segmented, "segmented with zero succeeded chunks")
+    require(len(segmented) >= succeeded_chunks, "segmented fewer rows than succeeded chunks")
     resolutions = data.get("resolutions", [])
-    require(isinstance(resolutions, list) and len(resolutions) <= data["chunks_done"] + 1
+    max_resolutions = data["chunks_done"] + (1 if data["stage"] == "segment_failed" else 0)
+    require(isinstance(resolutions, list) and len(resolutions) <= max_resolutions
             and all(isinstance(value, str) for value in resolutions), "resolutions")
+    if failed_chunks:
+        require(all((label == "fail") == ((index + 1) in failed_chunk_set)
+                    for index, label in enumerate(resolutions[:data["chunks_done"]])),
+                "resolutions failed chunks")
+    if len(resolutions) > data["chunks_done"]:
+        require(resolutions[-1] == "fail", "resolutions failed tail")
     segment_chunk_counts = data.get("segment_chunk_counts")
     if segment_chunk_counts is not None:
         require(isinstance(segment_chunk_counts, list)
@@ -4853,6 +4886,10 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
                 and all(is_cursor(value) for value in segment_chunk_counts)
                 and sum(segment_chunk_counts) == len(segmented),
                 "segment_chunk_counts")
+        if failed_chunks:
+            require(all((count == 0) == ((index + 1) in failed_chunk_set)
+                        for index, count in enumerate(segment_chunk_counts)),
+                    "segment_chunk_counts failed chunks")
     saved_allowance = data.get("reasoning_allowance")
     if saved_allowance is not None:
         require(is_cursor(saved_allowance), "reasoning_allowance")
@@ -4861,14 +4898,6 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
         isinstance(value, (int, float)) and not isinstance(value, bool)
         and (isinstance(value, int) or math.isfinite(value))
         and value >= 0 for value in elapsed.values()), "elapsed_s")
-    failures = data.get("diagnostic_failures", [])
-    require(isinstance(failures, list), "diagnostic_failures")
-    for index, failure in enumerate(failures):
-        require(isinstance(failure, dict) and isinstance(failure.get("pass"), str),
-                f"diagnostic_failures[{index}]")
-        if failure["pass"] == "segment":
-            require(is_cursor(failure.get("chunk"), data["chunks_done"])
-                    and failure["chunk"] > 0, f"diagnostic_failures[{index}].chunk")
     for field in ("failed", "model_binding"):
         require(data.get(field) is None or isinstance(data[field], dict), field)
     resume = data.get("diagnostic_segment_resume")
@@ -4877,9 +4906,19 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
         require(is_cursor(resume.get("chunks_done"), data["chunks_done"])
                 and is_cursor(resume.get("segmented_entries"), len(segmented)),
                 "diagnostic_segment_resume cursors")
-        failed_chunks = [failure["chunk"] for failure in failures if failure["pass"] == "segment"]
         require(failed_chunks and min(failed_chunks) == resume["chunks_done"] + 1,
                 "diagnostic_segment_resume first failed chunk")
+        resume_chunks = resume["chunks_done"]
+        resume_entries = resume["segmented_entries"]
+        if segment_chunk_counts is not None:
+            require(resume_entries == sum(segment_chunk_counts[:resume_chunks]),
+                    "diagnostic_segment_resume segmented_entries")
+        else:
+            succeeded_after = data["chunks_done"] - resume_chunks - len(failed_chunk_set)
+            require((resume_chunks > 0 or resume_entries == 0)
+                    and (succeeded_after > 0 or resume_entries == len(segmented))
+                    and resume_chunks <= resume_entries <= len(segmented) - succeeded_after,
+                    "diagnostic_segment_resume segmented_entries")
 
 
 def _refuse_fenced_active_checkpoint(path):
@@ -5314,6 +5353,14 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     context_windows=context_windows)
             except ValueError as error:
                 raise RuntimeError(str(error)) from error
+        if state is not None and not any(
+                failure.get("pass") == "segment" for failure in state.get("diagnostic_failures", [])):
+            counts = state.get("segment_chunk_counts")
+            if ((isinstance(counts, list) and any(count == 0 for count in counts))
+                    or "fail" in state.get("resolutions", [])[:state["chunks_done"]]):
+                raise RuntimeError(
+                    "Invalid three-pass checkpoint: saved chunk counts or resolutions record a failed "
+                    "segment chunk without diagnostic_failures; saved progress was preserved.")
     if on_run_start is not None:
         # The checkpoint and cut plan this run actually uses (#2729). Failures
         # an earlier attempt left in the checkpoint are retried, below.

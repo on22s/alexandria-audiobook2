@@ -25077,6 +25077,14 @@
     , "tests.test_three_pass_checkpoint_recovery.CheckpointShapeTests.test_valid_legacy_and_pending_entry_shapes_still_load"
     , "tests.test_three_pass_checkpoint_recovery.DiagnosticCheckpointReplayTests.test_failed_middle_chunk_is_retried_and_tail_is_reassembled_without_duplicates"
     , "tests.test_three_pass_checkpoint_recovery.DiagnosticCheckpointReplayTests.test_native_process_death_after_second_delta_resumes_without_replaying_prefix"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_attribute_and_instruct_diagnostic_failure_entry_bounds"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_issue_3916_end_to_end_wrong_resume_point_refuses_without_doubling_or_dropping"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_issue_3916_repro_accepts_only_matching_resume_entry_count"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_legacy_checkpoint_without_segment_chunk_counts_enforces_prefix_and_suffix_bounds"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_multi_row_chunks_exact_prefix_sum_refuses_off_by_one_resume_entries"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_run_three_pass_refuses_cleared_diagnostic_failures_with_zero_count_or_fail_resolution"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_segment_chunk_counts_resolutions_duplicates_and_stage_consistency"
+    , "tests.test_three_pass_checkpoint_recovery.DiagnosticSegmentResumeValidationTests.test_zero_prefix_and_all_chunks_failed_invariants"
     , "tests.test_three_pass_checkpoint_recovery.UncheckedAttributionResumeTests.test_rejected_rows_and_dependent_instructions_are_redone_on_resume"
   ]
   , "test_three_pass_cli_settings": [
@@ -25308,6 +25316,12 @@
     , "tests.test_three_pass_resume_progress.ThreePassResumeProgressTests.test_nonverbal_run_finishes_progress_without_any_provider_call"
     , "tests.test_three_pass_resume_progress.ThreePassResumeProgressTests.test_real_attribution_resume_counts_completed_window_before_remaining_requests"
     , "tests.test_three_pass_resume_progress.ThreePassResumeProgressTests.test_real_instruction_resume_excludes_narrator_attribution_and_counts_finished_window"
+  ]
+  , "test_three_pass_resume_properties": [
+    "tests.test_three_pass_resume_properties.ThreePassResumePropertyTests.test_end_to_end_collect_all_failures_resume_parity_and_tamper_refusal"
+    , "tests.test_three_pass_resume_properties.ThreePassResumePropertyTests.test_resolutions_mismatch_and_duplicate_failed_chunk_refused"
+    , "tests.test_three_pass_resume_properties.ThreePassResumePropertyTests.test_segment_chunk_counts_zero_mismatch_refused_even_when_sums_match"
+    , "tests.test_three_pass_resume_properties.ThreePassResumePropertyTests.test_valid_diagnostic_checkpoint_accepted_and_invalid_resume_entries_refused"
   ]
   , "test_three_pass_shared_preprocessing": [
     "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_apostrophe_repair_and_non_latin_text_keep_existing_policy"
