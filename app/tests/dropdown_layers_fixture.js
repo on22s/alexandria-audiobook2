@@ -80,7 +80,8 @@
         const instance = bootstrap.Dropdown.getOrCreateInstance(toggle);
         let shownByEvent = false;
         if (menu && menu.classList.contains('show')) {
-            shownByEvent = true;
+            // A menu left open from an earlier step must not pass as a fresh open event.
+            shownByEvent = false;
         } else {
             shownByEvent = await waitDropdownEvent(toggle, 'shown.bs.dropdown', () => {
                 instance.show();
@@ -94,14 +95,16 @@
     };
     const closeDropdown = async (toggle, menu) => {
         const instance = bootstrap.Dropdown.getOrCreateInstance(toggle);
+        let hiddenByEvent = false;
         if (menu && menu.classList.contains('show')) {
-            await waitDropdownEvent(toggle, 'hidden.bs.dropdown', () => {
+            hiddenByEvent = await waitDropdownEvent(toggle, 'hidden.bs.dropdown', () => {
                 instance.hide();
             });
         } else {
             instance.hide();
         }
         forceReflow();
+        return hiddenByEvent;
     };
     try {
         const runCase = async function(width, theme) {
@@ -135,7 +138,7 @@
                 Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
             const hit = overlap ? document.elementFromPoint(x, y) : null;
             const navAbove = !overlap || menu.contains(hit);
-            await closeDropdown(toggle, menu);
+            const navHiddenEvent = await closeDropdown(toggle, menu);
 
             const batch = document.getElementById('btn-editor-batch');
             const batchMenu = document.querySelector('[aria-labelledby="btn-editor-batch"]');
@@ -143,13 +146,15 @@
             const c = batchMenu.querySelector('.dropdown-item').getBoundingClientRect();
             const batchAbove = batchMenu.classList.contains('show') && c.width > 0 && c.height > 0 &&
                 batchMenu.contains(document.elementFromPoint(c.left + 8, c.top + c.height / 2));
-            await closeDropdown(batch, batchMenu);
+            const batchHiddenEvent = await closeDropdown(batch, batchMenu);
 
             const drawer = document.getElementById('editor-tool-drawer');
             const scrim = document.getElementById('editor-drawer-scrim');
             drawer.hidden = false;
             scrim.hidden = false;
-            await openDropdown(toggle, menu);
+            const drawerShownEvent = await openDropdown(toggle, menu);
+            const drawerMenuRect = menu.getBoundingClientRect();
+            const drawerMenuOpen = menu.classList.contains('show') && drawerMenuRect.width > 0 && drawerMenuRect.height > 0;
             const drawerAbove = drawer.contains(document.elementFromPoint(width - 20, 40));
             // On narrow layouts the drawer may cover the entire available width.
             // Hide its paint briefly to check the scrim's own hit-test priority.
@@ -157,7 +162,7 @@
             forceReflow();
             const scrimHit = document.elementFromPoint(5, 5);
             const scrimAbove = scrim === scrimHit;
-            await closeDropdown(toggle, menu);
+            const drawerHiddenEvent = await closeDropdown(toggle, menu);
             drawer.hidden = true;
             scrim.hidden = true;
             forceReflow();
@@ -186,7 +191,7 @@
             const stickyBatchAbove = stickyScrollY >= 400 && Math.abs(stickyToolbarTop) <= 1 &&
                 batchMenu.classList.contains('show') && d.width > 0 && d.height > 0 &&
                 batchMenu.contains(document.elementFromPoint(d.left + 8, d.top + d.height / 2));
-            await closeDropdown(batch, batchMenu);
+            const stickyBatchHiddenEvent = await closeDropdown(batch, batchMenu);
             editorCard.style.minHeight = '';
             if (document.activeElement && typeof document.activeElement.blur === 'function') {
                 document.activeElement.blur();
@@ -195,7 +200,9 @@
             return {
                 width, theme, overlap, navMenuOpen, navAbove, batchAbove, drawerAbove,
                 scrimAbove, modalAbove, backdropAbove, stickyBatchAbove,
-                navShownEvent, batchShownEvent, stickyBatchShownEvent,
+                navShownEvent, navHiddenEvent, batchShownEvent, batchHiddenEvent,
+                drawerShownEvent, drawerMenuOpen, drawerHiddenEvent,
+                stickyBatchShownEvent, stickyBatchHiddenEvent,
                 navScrollY, stickyScrollY, stickyToolbarTop,
                 hit: hit?.className,
             };

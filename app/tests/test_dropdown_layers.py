@@ -121,7 +121,7 @@ class DropdownLayerTests(unittest.TestCase):
         self.assert_cases("batchAbove", "stickyBatchAbove")
 
     def test_editor_drawer_and_scrim_block_navigation(self):
-        self.assert_cases("drawerAbove", "scrimAbove")
+        self.assert_cases("drawerMenuOpen", "drawerAbove", "scrimAbove")
 
     def test_modal_blocks_navigation(self):
         self.assert_cases("modalAbove", "backdropAbove")
@@ -132,7 +132,12 @@ class DropdownLayerTests(unittest.TestCase):
             themes = tuple(case["theme"] for case in self.cases if case["width"] == width)
             with self.subTest(width=width):
                 self.assertEqual(themes, EXPECTED_THEMES)
-        self.assert_cases("navShownEvent", "batchShownEvent", "stickyBatchShownEvent")
+        self.assert_cases(
+            "navShownEvent", "navHiddenEvent",
+            "batchShownEvent", "batchHiddenEvent",
+            "drawerShownEvent", "drawerMenuOpen", "drawerHiddenEvent",
+            "stickyBatchShownEvent", "stickyBatchHiddenEvent",
+        )
         for case in self.cases:
             with self.subTest(width=case["width"], theme=case["theme"]):
                 self.assertEqual(case["navScrollY"], 0, case)
