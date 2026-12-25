@@ -514,7 +514,7 @@ class SpeakerReviewRouterSiblingSafetyTests(unittest.TestCase):
         writer = delta_ckpt.GenerationCheckpointDeltas(ckpt_path, reset=True)
         writer.save_checkpoint(plain)
         updated = copy.deepcopy(plain)
-        updated["chunks_done"] = plain.get("chunks_done", 0) + 1
+        updated["model"] = f"{plain.get('model') or 'model'}-delta"
         writer.save_checkpoint(updated)
         captured = sr_router._capture(sel_delta)
         self.assertEqual("reconciled", captured["public"]["phase"])
