@@ -19,13 +19,15 @@ ensure_windows_file_identity()  # The recovery receipt keeps a folder's identity
 WHISPER_BASE_REPO_ID = "openai/whisper-base"
 _MODEL_REVISIONS_PATH = Path(__file__).resolve().parent / "app" / "model_revisions.json"
 _UNSUPPORTED_DIR_SYNC_ERRNOS = frozenset(
-    code for name in ('EINVAL', 'EBADF', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP')
+    code for name in ('EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP')
     if (code := getattr(errno, name, None)) is not None
 )
 _UNSUPPORTED_HARDLINK_ERRNOS = frozenset(
     code for name in ('EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV')
     if (code := getattr(errno, name, None)) is not None
 )
+_LINUX_RENAME_NOREPLACE = 1
+_DARWIN_RENAME_EXCL = 4
 
 
 def get_whisper_base_revision():
@@ -76,12 +78,45 @@ def _sync_directory(path):
         os.close(dir_fd)
 
 
+def _rename_noreplace(source, destination):
+    """Atomically move source to destination without overwriting or leaving an empty placeholder."""
+    import ctypes
+
+    source_bytes = os.fsencode(source)
+    destination_bytes = os.fsencode(destination)
+    if b'\0' in source_bytes or b'\0' in destination_bytes:
+        raise ValueError('Invalid recovery receipt path')
+    if sys.platform.startswith('linux'):
+        library = ctypes.CDLL(None, use_errno=True)
+        operation = getattr(library, 'renameat2', None)
+        arguments = (-100, source_bytes, -100, destination_bytes, _LINUX_RENAME_NOREPLACE)
+        argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    elif sys.platform == 'darwin':
+        library = ctypes.CDLL(None, use_errno=True)
+        operation = getattr(library, 'renamex_np', None)
+        arguments = (source_bytes, destination_bytes, _DARWIN_RENAME_EXCL)
+        argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    else:
+        raise OSError(errno.ENOTSUP, 'Exclusive atomic rename is unavailable')
+    if operation is None:
+        raise OSError(errno.ENOTSUP, 'Exclusive atomic rename is unavailable')
+    operation.argtypes = argtypes
+    operation.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    if operation(*arguments) != 0:
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), destination)
+        raise OSError(err, os.strerror(err), destination)
+
+
 def write_recovery_receipt(receipt_path, identity):
     """Durably publish a new recovery receipt without overwriting an existing one."""
     destination = os.fspath(receipt_path)
     parent = os.path.dirname(destination) or '.'
     fd, temp_path = tempfile.mkstemp(prefix='.whisper-base-replacement-', suffix='.tmp', dir=parent)
     created_receipt = False
+    dir_sync_started = False
     try:
         try:
             stream = os.fdopen(fd, 'w', encoding='utf-8')
@@ -96,8 +131,8 @@ def write_recovery_receipt(receipt_path, identity):
         if os.name == 'nt':
             # On Windows, os.rename fails with FileExistsError if destination exists.
             os.rename(temp_path, destination)
-            temp_path = None
             created_receipt = True
+            temp_path = None
         else:
             try:
                 os.link(temp_path, destination)
@@ -107,20 +142,20 @@ def write_recovery_receipt(receipt_path, identity):
             except (NotImplementedError, OSError) as exc:
                 if isinstance(exc, OSError) and exc.errno not in _UNSUPPORTED_HARDLINK_ERRNOS:
                     raise
-                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0)
-                reserved_fd = os.open(destination, flags, 0o600)
+                _rename_noreplace(temp_path, destination)
                 created_receipt = True
-                os.close(reserved_fd)
-                os.replace(temp_path, destination)
                 temp_path = None
             else:
                 os.unlink(temp_path)
                 temp_path = None
+        dir_sync_started = True
         _sync_directory(parent)
     except BaseException:
         if created_receipt:
             with contextlib.suppress(OSError):
                 os.unlink(destination)
+                if not dir_sync_started:
+                    _sync_directory(parent)
         raise
     finally:
         if temp_path is not None:
