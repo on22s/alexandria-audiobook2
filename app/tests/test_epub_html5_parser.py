@@ -389,6 +389,30 @@ class OldScriptAndDamagedPageTests(unittest.TestCase):
                           "{http://www.w3.org/XML/1998/namespace}lang": "fr", "class": "c"},
                          {name: value for name, value in paragraph.attrib.items() if name != "id"})
 
+    def test_valid_prefixed_unicode_and_malformed_html5_attributes_convert_cleanly(self):
+        body = (
+            '<p id="p1" class="lead" data-foo="bar" xml:lang="en" epub:type="bridgehead" '
+            'xlink:href="#ref" caf\u00e9="yes" xmlns="http://example.invalid/ns" '
+            'xmlns:foo="http://example.invalid/foo" a"="1" a<b="2" ="3" a\x01b="4">One.</p>'
+        )
+        raw = make_epub(body, media_type=HTML, toc_links=[("ch1.xhtml", "Ch1")])
+        self.assertEqual("Ch1 One.", _norm(_import(raw)))
+        self.assertEqual("One.", _norm(_load_bytes(raw)))
+        self.assertEqual("One.", _norm(_read_along(raw)))
+        paragraph = _get_exported_page(raw, ["One."]).find(f".//{{{reader.XHTML_NS}}}p")
+        self.assertEqual(
+            {
+                "id": "p1",
+                "class": "lead",
+                "data-foo": "bar",
+                "{http://www.w3.org/XML/1998/namespace}lang": "en",
+                "{http://www.idpf.org/2007/ops}type": "bridgehead",
+                "{http://www.w3.org/1999/xlink}href": "#ref",
+                "caf\u00e9": "yes",
+            },
+            paragraph.attrib,
+        )
+
     def test_a_deeply_nested_page_still_exports(self):
         for depth in (450, 900):
             deep = "<div>" * depth + "Deep." + "</div>" * depth
@@ -847,6 +871,251 @@ class Html5ThreeReaderPropertyTests(unittest.TestCase):
             return  # HTML5 moves or joins its words. The older code reads it, and can refuse the export.
         self.assertEqual(spoken, reader.get_spoken_words(_read_along(raw)), doc)
         _build(raw, chunks)
+
+
+class _FakeHtmlNode:
+    """Minimal tree node matching the selectolax interface consumed by ``get_xhtml``."""
+
+    def __init__(self, tag, attributes=None, children=(), text_content=""):
+        self.tag = tag
+        self.attributes = dict(attributes or {})
+        self.text_content = text_content
+        self.parent = None
+        self.child = None
+        self.next = None
+        prev = None
+        for child in children:
+            child.parent = self
+            if prev is None:
+                self.child = child
+            else:
+                prev.next = child
+            prev = child
+
+    def template_fragments(self):
+        return (self,)
+
+
+_XML_NAME_NAMESPACES = {
+    "xml": "http://www.w3.org/XML/1998/namespace",
+    "epub": "http://www.idpf.org/2007/ops",
+    "xlink": "http://www.w3.org/1999/xlink",
+}
+_XML_NAME_CANDIDATES = st.one_of(
+    st.text(max_size=32),
+    st.builds(
+        lambda left, mid, right: f"{left}{mid}{right}",
+        st.sampled_from(["", "a", "id", "hidden", "xml", "epub", "xlink", "xmlns", "ns1", " ", "\t"]),
+        st.sampled_from([
+            '="1" ', '="" xmlns:foo="bar" ', " ", "\t", "\n", "\r", "\x00",
+            "\x01", "\ud800", "=", '"', "'", "<", ">", "/", ":",
+        ]),
+        st.sampled_from(["", "b", "x", "lang", "type", "href", "foo", "a:b", "1bad", " ", "\n"]),
+    ),
+)
+
+
+def _make_html_root(*body_children):
+    return _FakeHtmlNode("html", children=[_FakeHtmlNode("body", children=body_children)])
+
+
+class XmlNameValidationTests(unittest.TestCase):
+    """#4127: ``_is_xml_name`` accepts only a single valid XML attribute or tag name."""
+
+    def test_rejects_multi_attribute_injection_and_invalid_xml_names(self):
+        invalid_names = (
+            'a="1" b',
+            'hidden="1" x',
+            'a="" xmlns:foo="bar" b',
+            'xmlns:foo="bar" b',
+            'xmlns="http://example.invalid" b',
+            "a='1' b",
+            " a",
+            "a ",
+            "\ta",
+            "a\n",
+            "a\r",
+            "a b",
+            "a\tb",
+            "a\nb",
+            "a\u00a0b",
+            "a\u2028b",
+            "a=b",
+            'a"b',
+            "a'b",
+            "a<b",
+            "a>b",
+            "a/b",
+            '="1"',
+            '"a',
+            "a\x00b",
+            "\x00",
+            "a\x01b",
+            "a\x1fb",
+            "a\x7fb",
+            "a\x85b",
+            "a\ud800b",
+            "\udfff",
+            "a\ufffeb",
+            "a\uffffb",
+            "",
+            " ",
+            "1abc",
+            "-abc",
+            ".abc",
+            ":a",
+            "a:",
+            "a:b:c",
+            "xml:a:b",
+            "xml:",
+            "ns1:type",
+            "xmlns",
+            "xmlns:foo",
+            "xmlns:epub",
+            "xmlns:xlink",
+            "xmlns:xml",
+            "XML:lang",
+        )
+        for name in invalid_names:
+            with self.subTest(name=name):
+                self.assertFalse(epub_html5_helper._is_xml_name(name))
+
+    def test_accepts_valid_html5_epub_xhtml_and_unicode_xml_names(self):
+        valid_names = (
+            "id",
+            "class",
+            "data-foo",
+            "data_bar",
+            "a.b",
+            "_id",
+            "viewBox",
+            "definitionURL",
+            "xml:lang",
+            "xml:id",
+            "xml:space",
+            "epub:type",
+            "xlink:href",
+            "caf\u00e9",
+            "\u65e5\u672c\u8a9e",
+            "\u03b1\u03b2\u03b3",
+            "a\u00b7b",
+            "a\u0301",
+        )
+        for name in valid_names:
+            with self.subTest(name=name):
+                self.assertTrue(epub_html5_helper._is_xml_name(name))
+
+    def test_get_xhtml_drops_injected_attributes_and_sanitizes_injected_tags(self):
+        paragraph = _FakeHtmlNode(
+            "p",
+            attributes={
+                "id": "p1",
+                "class": "lead",
+                "data-foo": "bar",
+                "xml:lang": "fr",
+                "epub:type": "bridgehead",
+                "xlink:href": "#ref",
+                "caf\u00e9": "ok",
+                'a="1" b': "bad1",
+                'hidden="1" x': "bad2",
+                'a="" xmlns:foo="bar" b': "bad3",
+                " a": "bad4",
+                "a ": "bad5",
+                "xmlns": "http://example.invalid/ns",
+                "xmlns:foo": "http://example.invalid/foo",
+                "a\x00b": "bad6",
+                "a\ud800b": "bad7",
+            },
+            children=[_FakeHtmlNode("-text", text_content="Visible text.")],
+        )
+        injected_tags = [
+            _FakeHtmlNode(bad_tag, children=[_FakeHtmlNode("-text", text_content=f"Word{idx}.")])
+            for idx, bad_tag in enumerate(('p a="1" b', " p", "p ", "xmlns", "p\ud800"))
+        ]
+        xhtml, shown = epub_html5_helper.get_xhtml(_make_html_root(paragraph, *injected_tags), set())
+        root = ET.fromstring(xhtml)
+        parsed_p = root.find(f".//{{{XHTML_NS}}}p")
+        self.assertIsNotNone(parsed_p)
+        self.assertEqual(
+            {
+                "id": "p1",
+                "class": "lead",
+                "data-foo": "bar",
+                "{http://www.w3.org/XML/1998/namespace}lang": "fr",
+                "{http://www.idpf.org/2007/ops}type": "bridgehead",
+                "{http://www.w3.org/1999/xlink}href": "#ref",
+                "caf\u00e9": "ok",
+            },
+            parsed_p.attrib,
+        )
+        spans = root.findall(f".//{{{XHTML_NS}}}span")
+        self.assertEqual([f"Word{idx}." for idx in range(len(injected_tags))], [el.text for el in spans])
+        for word in ("Visible text.", *(f"Word{idx}." for idx in range(len(injected_tags)))):
+            self.assertIn(word, shown)
+
+    @example('a="1" b')
+    @example('hidden="1" x')
+    @example('a="" xmlns:foo="bar" b')
+    @example('xmlns:foo="bar" b')
+    @example('xmlns="http://example.invalid" b')
+    @example(" a")
+    @example("a ")
+    @example("a\tb")
+    @example("a\nb")
+    @example("a\x00b")
+    @example("a\ud800b")
+    @example("xmlns")
+    @example("xmlns:foo")
+    @example("ns1:type")
+    @example("xml:lang")
+    @example("epub:type")
+    @example("xlink:href")
+    @example("data-foo")
+    @example("caf\u00e9")
+    @given(_XML_NAME_CANDIDATES)
+    def test_is_xml_name_implies_single_attribute_xml_roundtrip(self, name):
+        accepted = epub_html5_helper._is_xml_name(name)
+        self.assertIsInstance(accepted, bool)
+
+        p_node = _FakeHtmlNode("p", attributes={name: "v"})
+        xhtml, _ = epub_html5_helper.get_xhtml(_make_html_root(p_node), set())
+        parsed_p = ET.fromstring(xhtml).find(f".//{{{XHTML_NS}}}p")
+        self.assertIsNotNone(parsed_p)
+
+        if accepted:
+            self.assertTrue(name)
+            self.assertFalse(any(
+                ch.isspace() or ch in "=\"'<>/\ufffe\uffff"
+                or ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF
+                for ch in name
+            ))
+            if ":" in name:
+                prefix, local = name.split(":", 1)
+                self.assertIn(prefix, _XML_NAME_NAMESPACES)
+                self.assertTrue(local)
+                self.assertNotIn(":", local)
+                expected_key = f"{{{_XML_NAME_NAMESPACES[prefix]}}}{local}"
+            else:
+                self.assertNotEqual("xmlns", name)
+                expected_key = name
+            elem = ET.fromstring(f'<a{epub_html5_helper._XML_PREFIXES} {name}="v"/>')
+            self.assertEqual("a", elem.tag)
+            self.assertEqual({expected_key: "v"}, elem.attrib)
+            self.assertEqual({expected_key: "v"}, parsed_p.attrib)
+
+            if ":" not in name:
+                tag_xhtml, _ = epub_html5_helper.get_xhtml(_make_html_root(_FakeHtmlNode(name)), set())
+                body = ET.fromstring(tag_xhtml).find(f".//{{{XHTML_NS}}}body")
+                self.assertEqual(1, len(body))
+                expected_ns = SVG_NS if name == "svg" else MATH_NS if name == "math" else XHTML_NS
+                self.assertEqual(f"{{{expected_ns}}}{name}", body[0].tag)
+        else:
+            self.assertEqual({}, parsed_p.attrib)
+            if name and not name.startswith("-"):
+                tag_xhtml, _ = epub_html5_helper.get_xhtml(_make_html_root(_FakeHtmlNode(name)), set())
+                body = ET.fromstring(tag_xhtml).find(f".//{{{XHTML_NS}}}body")
+                self.assertEqual(1, len(body))
+                self.assertEqual(f"{{{XHTML_NS}}}span", body[0].tag)
 
 
 if __name__ == "__main__":

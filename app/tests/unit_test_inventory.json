@@ -7824,6 +7824,7 @@
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_an_old_script_exports_if_it_stops_fitting_in_a_later_chapter"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_epub_and_language_attributes_keep_their_namespaces"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_the_report_names_the_book_that_the_user_gave"
+    , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_valid_prefixed_unicode_and_malformed_html5_attributes_convert_cleanly"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_words_that_html5_moves_or_joins_are_read_as_before"
     , "tests.test_epub_html5_parser.OlderReaderTests.test_a_chapter_with_damaged_bytes_is_refused_as_before"
     , "tests.test_epub_html5_parser.OlderReaderTests.test_a_fault_in_the_first_build_is_logged_and_the_book_still_exports"
@@ -7847,6 +7848,10 @@
     , "tests.test_epub_html5_parser.UnclosedAndJoinedTests.test_legacy_3702_saved_script_fallback_exports_old_joined_reading"
     , "tests.test_epub_html5_parser.UnclosedAndJoinedTests.test_unclosed_template_keeps_words_and_exports_readaloud"
     , "tests.test_epub_html5_parser.UnclosedXmpTests.test_issue_3953_unclosed_xmp_preserves_literal_text_with_and_without_selectolax"
+    , "tests.test_epub_html5_parser.XmlNameValidationTests.test_accepts_valid_html5_epub_xhtml_and_unicode_xml_names"
+    , "tests.test_epub_html5_parser.XmlNameValidationTests.test_get_xhtml_drops_injected_attributes_and_sanitizes_injected_tags"
+    , "tests.test_epub_html5_parser.XmlNameValidationTests.test_is_xml_name_implies_single_attribute_xml_roundtrip"
+    , "tests.test_epub_html5_parser.XmlNameValidationTests.test_rejects_multi_attribute_injection_and_invalid_xml_names"
   ]
   , "test_epub_import_words": [
     "tests.test_epub_import_words.AlignmentXhtmlQuirksTests.test_adjacent_inline_tags_do_not_split_words_in_alignment"
