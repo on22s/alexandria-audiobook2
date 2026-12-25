@@ -438,21 +438,121 @@ def honorifics_are_distinguishing(allowed):
     return bool(collided)
 
 
+_JACCARD_STOPWORDS = frozenset("a an the of in on at by for with to from".split())
+
+_CONFLICTING_HEADWORD_PAIRS = (
+    # Gendered nouns, kinship terms, titles, and pronouns
+    (
+        frozenset(
+            "man men male boy boys lad lads gentleman gentlemen father fathers dad daddy papa "
+            "son sons brother brothers husband husbands uncle uncles nephew nephews "
+            "grandfather grandpa grandson king kings prince princes duke dukes lord lords "
+            "baron emperor sir mr mister master landlord widower bridegroom monk monks priest priests he him his "
+            "hombre padre niño chico señor hermano hijo abuelo".split()
+        ),
+        frozenset(
+            "woman women female girl girls lass lasses lady ladies mother mothers mom mommy "
+            "mum mummy mama daughter daughters sister sisters wife wives aunt aunts niece nieces "
+            "grandmother grandma granddaughter queen queens princess princesses duchess duchesses "
+            "baroness empress madam maam mrs ms miss mistress landlady widow bride nun nuns priestess priestesses she her hers "
+            "mujer madre niña chica señora señorita hermana hija abuela".split()
+        ),
+    ),
+    # Unmarried vs married honorifics when honorifics are kept
+    (frozenset({"miss"}), frozenset({"mrs"})),
+    # Age oppositions
+    (
+        frozenset("old older oldest eldest elder elderly senior aged".split()),
+        frozenset("young younger youngest junior youth child children kid boy boys girl girls lad lass infant baby".split()),
+    ),
+    # Singular vs plural on core headwords (prevents 1-person / group merges on longer labels)
+    *(
+        (frozenset({s}), frozenset({p}))
+        for s, p in (
+            ("man", "men"), ("woman", "women"), ("boy", "boys"), ("girl", "girls"),
+            ("father", "fathers"), ("mother", "mothers"), ("brother", "brothers"),
+            ("sister", "sisters"), ("son", "sons"), ("daughter", "daughters"),
+            ("guard", "guards"),
+        )
+    ),
+)
+
+_KINSHIP_ROLES = {
+    **dict.fromkeys("father fathers dad daddy papa mother mothers mom mommy mum mummy mama parent".split(), "parent"),
+    **dict.fromkeys("son sons daughter daughters child children".split(), "child"),
+    **dict.fromkeys("brother brothers sister sisters sibling".split(), "sibling"),
+    **dict.fromkeys("uncle uncles aunt aunts".split(), "aunt_uncle"),
+    **dict.fromkeys("nephew nephews niece nieces".split(), "niece_nephew"),
+    **dict.fromkeys("grandfather grandpa grandmother grandma".split(), "grandparent"),
+    **dict.fromkeys("grandson granddaughter".split(), "grandchild"),
+    **dict.fromkeys("husband husbands wife wives spouse".split(), "spouse"),
+    **dict.fromkeys("cousin cousins".split(), "cousin"),
+}
+
+_ORDINAL_RANKS = {
+    word: str(rank)
+    for rank, words in enumerate((
+        "first 1st one", "second 2nd two", "third 3rd three", "fourth 4th four", "fifth 5th five",
+        "sixth 6th six", "seventh 7th seven", "eighth 8th eight", "ninth 9th nine", "tenth 10th ten",
+    ), start=1)
+    for word in words.split()
+}
+_SEQUENTIAL_OTHER_TERMS = frozenset("last final other another".split())
+_POSSESSIVE_SUFFIX_RE = re.compile(r"['\u2019]s\b", re.IGNORECASE)
+
+
+def _get_jaccard_tokens(name: str, strip_honorifics: bool = True) -> frozenset[str]:
+    words = normalize_speaker_name(name, strip_honorifics=strip_honorifics).split()
+    # "A" is an article only at the start or after another glue word. In "STUDENT A IN THE HALL" it names the student.
+    return frozenset(word for at, word in enumerate(words) if word not in _JACCARD_STOPWORDS
+                     or word == "a" and at and words[at - 1] not in _JACCARD_STOPWORDS)
+
+
+def _get_ordinal_rank(token: str) -> str | None:
+    if token.isdigit():
+        return "".join(str(unicodedata.digit(ch)) for ch in token).lstrip("0") or "0"
+    return _ORDINAL_RANKS.get(token)
+
+
+def _is_conflicting_token_pair(tokens_a: frozenset[str], tokens_b: frozenset[str]) -> bool:
+    only_a = tokens_a - tokens_b
+    only_b = tokens_b - tokens_a
+    if not only_a or not only_b:
+        return False
+    for left, right in _CONFLICTING_HEADWORD_PAIRS:
+        if (only_a & left and only_b & right) or (only_a & right and only_b & left):
+            return True
+    if any(len(tok) == 1 and tok.isalpha() for tok in only_a) and any(len(tok) == 1 and tok.isalpha() for tok in only_b):
+        return True  # "GUARD A" and "GUARD B", or two different initials
+    roles_a = {role for tok in only_a if (role := _KINSHIP_ROLES.get(tok)) is not None}
+    roles_b = {role for tok in only_b if (role := _KINSHIP_ROLES.get(tok)) is not None}
+    if roles_a and roles_b and roles_a.isdisjoint(roles_b):
+        return True
+    ranks_a = {rank for tok in only_a if (rank := _get_ordinal_rank(tok)) is not None}
+    ranks_b = {rank for tok in only_b if (rank := _get_ordinal_rank(tok)) is not None}
+    if (ranks_a and (only_b & _SEQUENTIAL_OTHER_TERMS)) or (ranks_b and (only_a & _SEQUENTIAL_OTHER_TERMS)):
+        return True
+    return bool(ranks_a and ranks_b and ranks_a.isdisjoint(ranks_b))
+
+
 def _token_jaccard(a: str, b: str, strip_honorifics=True) -> float:
-    """Jaccard similarity on normalized name tokens.
+    """Jaccard similarity on normalized content tokens.
 
     Takes the same honorific decision as its caller. With it stripped,
     'Miss Darcy' and 'MR DARCY' both reduce to {darcy} and score 1.0 - which
     is how a third character resolved onto the first Darcy in the roster even
-    after step 1 was fixed.
+    after step 1 was fixed. Strips articles/prepositions so glue words do not
+    inflate scores, guards empty content sets against 1.0/zero-division, and
+    rejects conflicting gender/kinship/age/ordinal headwords (#3675).
     """
-    norm_a = normalize_speaker_name(a, strip_honorifics=strip_honorifics)
-    norm_b = normalize_speaker_name(b, strip_honorifics=strip_honorifics)
-    if not norm_a or not norm_b:
-        return 0.0
-    tokens_a = set(norm_a.split())
-    tokens_b = set(norm_b.split())
+    tokens_a = _get_jaccard_tokens(a, strip_honorifics=strip_honorifics)
+    tokens_b = _get_jaccard_tokens(b, strip_honorifics=strip_honorifics)
     if not tokens_a or not tokens_b:
+        return 0.0
+    # Without "'s", or "BOY'S" reads as "BOYS" and conflicts with the same "BOY".
+    conflict_a = _get_jaccard_tokens(_POSSESSIVE_SUFFIX_RE.sub("", a), strip_honorifics=strip_honorifics)
+    conflict_b = _get_jaccard_tokens(_POSSESSIVE_SUFFIX_RE.sub("", b), strip_honorifics=strip_honorifics)
+    if _is_conflicting_token_pair(conflict_a, conflict_b):
         return 0.0
     intersection = tokens_a.intersection(tokens_b)
     union = tokens_a.union(tokens_b)
@@ -518,17 +618,32 @@ def _resolve_to_canonical(raw_name: str, allowed: list, threshold=0.4) -> str | 
         return unique_identity(matches)
 
     # Step 3: Token Jaccard similarity with higher threshold
+    tokens_raw = _get_jaccard_tokens(raw_name, strip_honorifics=not keep)
+    if not tokens_raw:
+        return None
+    words_raw = set(norm_raw.split())
     matches = []
     best_score = 0.0
     for name in allowed:
         score = _token_jaccard(raw_name, name, strip_honorifics=not keep)
+        if score <= 0.0:
+            continue
+        # The label with its glue words must pass too. Without them alone, "A SERVANT" would become "THE SERVANT",
+        # and "THE OLD KING AT THE GATE" would become "AN OLD KING WITH A HAT".
+        words_cand = set(norm(name).split())
+        if len(words_raw & words_cand) / len(words_raw | words_cand) < threshold:
+            continue
+        if score < 1.0:
+            tokens_cand = _get_jaccard_tokens(name, strip_honorifics=not keep)
+            if len(tokens_raw & tokens_cand) < 2 and words_raw != words_cand:  # equal words: "SMITH, A." is "A. SMITH"
+                continue
         if score > best_score:
             best_score = score
             matches = [name]
         elif score == best_score:
             matches.append(name)
 
-    if best_score >= threshold:
+    if best_score >= threshold and matches:
         return unique_identity(matches)
 
     return None
