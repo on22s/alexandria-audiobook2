@@ -705,6 +705,49 @@ class BenchmarkEnvironmentIdentitySafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed during identity scan"):
                     identity._get_local_worktree_identity(str(repo))
 
+            # Fallback path must refuse a parent directory swapped for a link after the walk.
+            if can_symlink():
+                outside = base / "outside_parent"
+                outside.mkdir()
+                (outside / "x.py").write_bytes(b"OUTSIDE_SECRET")
+                parent = repo / "app" / "parent"
+                real_hash_open_fd = identity._stream_hash_open_fd
+                for swap_back in (False, True):
+                    parent.mkdir()
+                    (parent / "x.py").write_bytes(b"inside")
+
+                    def swap_parent(path, *, dir_fd=None):
+                        info = real_stat_no_follow(path, dir_fd=dir_fd)
+                        if str(path).endswith("parent") and not (base / "aside").exists():
+                            parent.rename(base / "aside")
+                            parent.symlink_to(outside)
+                        return info
+
+                    def restore_parent(*args, swap_back=swap_back):
+                        result = real_hash_open_fd(*args)
+                        if swap_back:
+                            parent.unlink()
+                            (base / "aside").rename(parent)
+                            (base / "aside").mkdir()
+                        return result
+
+                    with self.subTest(swap_back=swap_back), \
+                         patch.object(identity, "_SUPPORTS_DIR_FD", False), \
+                         patch.object(identity.subprocess, "run", side_effect=_mock_untracked_run(["app/parent/x.py"])), \
+                         patch.object(identity, "_stat_no_follow", side_effect=swap_parent), \
+                         patch.object(identity, "_stream_hash_open_fd", side_effect=restore_parent):
+                        with self.assertRaisesRegex(ValueError, "traversed safely|changed during identity scan"):
+                            identity._get_local_worktree_identity(str(repo))
+                    if parent.is_symlink():
+                        parent.unlink()
+                    else:
+                        (parent / "x.py").unlink()
+                        parent.rmdir()
+                    aside = base / "aside"
+                    if (aside / "x.py").exists():
+                        (aside / "x.py").unlink()
+                    aside.rmdir()
+
             # Path traversal or absolute paths from ls-files are refused.
             for bad_path in ("../escape.py", "app/../escape.py", "./escape.py", "app/./x.py", "/etc/passwd", "app//dup.py"):
                 with self.subTest(bad_path=bad_path), \
@@ -716,6 +759,53 @@ class BenchmarkEnvironmentIdentitySafetyTests(unittest.TestCase):
                 for nt_bad in (b"app\\x.py", b"C:x.py", b"C:/x.py"):
                     with self.subTest(nt_bad=nt_bad), self.assertRaisesRegex(ValueError, "invalid untracked benchmark path"):
                         identity._split_relative_parts(nt_bad)
+
+    @isolate_git_environment()
+    def test_every_scan_closes_its_descriptors_and_a_failed_listing_is_refused(self):
+        self.assertEqual((16 * 1024 * 1024, 64 * 1024 * 1024),
+                         (identity.MAX_UNTRACKED_FILE_BYTES, identity.MAX_UNTRACKED_TOTAL_BYTES))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            _init_repo(repo)
+            nested = repo / "app" / "one" / "two"
+            nested.mkdir(parents=True)
+            (nested / "x.py").write_bytes(b"x")
+            before_ignored = identity._get_local_worktree_identity(str(repo))
+            (repo / ".git" / "info").mkdir(exist_ok=True)
+            (repo / ".git" / "info" / "exclude").write_text("*.ignored\n", encoding="utf-8")
+            (repo / "app" / "cache.ignored").write_bytes(b"ignored")
+            self.assertEqual(before_ignored, identity._get_local_worktree_identity(str(repo)))
+            real_run = subprocess.run
+
+            def failed_listing(argv, **kwargs):
+                result = real_run(argv, **kwargs)
+                if argv[3] == "ls-files":
+                    result.returncode = 128
+                return result
+
+            with patch.object(identity.subprocess, "run", side_effect=failed_listing):
+                with self.assertRaisesRegex(ValueError, "could not be identified"):
+                    identity._get_local_worktree_identity(str(repo))
+
+            if not os.path.isdir("/dev/fd"):
+                return
+            irregular = types.SimpleNamespace(st_mode=stat.S_IFIFO | 0o644, st_size=0, st_ino=0, st_dev=0)
+            for path, fstat_result, message in (
+                ("app/one/two/x.py", None, None),
+                ("app/one/two/gone.py", None, "could not be read"),
+                ("app/one/two/gone/x.py", None, "traversed safely"),
+                ("app/one/two/x.py", irregular, "not a regular file"),
+            ):
+                with self.subTest(path=path, message=message), \
+                     patch.object(identity.subprocess, "run", side_effect=_mock_untracked_run([path])):
+                    before = len(os.listdir("/dev/fd"))
+                    with patch.object(os, "fstat", return_value=fstat_result) if fstat_result else patch.object(os, "fstat", os.fstat):
+                        if message is None:
+                            identity._get_local_worktree_identity(str(repo))
+                        else:
+                            with self.assertRaisesRegex(ValueError, message):
+                                identity._get_local_worktree_identity(str(repo))
+                    self.assertEqual(before, len(os.listdir("/dev/fd")))
 
 
 class BenchmarkEnvironmentIdentityPropertyTests(unittest.TestCase):

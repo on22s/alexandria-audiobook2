@@ -256,6 +256,8 @@ def _read_untracked_entry(
             fd, info, display, MAX_UNTRACKED_FILE_BYTES, remaining_total_bytes
         )
         if parent_fd is None:
+            # A parent swapped for a link since the first walk would have led outside.
+            _resolve_untracked_leaf(root_dir, None, parts, display)
             try:
                 after_info = _stat_no_follow(leaf)
             except OSError as error:
