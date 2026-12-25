@@ -6280,7 +6280,9 @@
                 // there. A keyed 409 (a busy library) must stop the run.
                 try { await API.post('/api/voice_library/casts', { name: cast, exist_ok: true }); } catch (e) { if (e.status !== 409 || e.messageKey) { throw e; } }
                 const res = await API.post('/api/voice_library/save', { cast, characters: have, cast_specific: [] });
-                showToast(t('voice.library.saved', 'Saved {count} current voices to the library as "{cast}".', {count: have.length, cast}), 'success');
+                const saved = res && res.saved;
+                const savedCount = saved ? ((saved.cast?.length || 0) + (saved.shared?.length || 0)) : have.length;
+                showToast(t('voice.library.saved', 'Saved {count} current voices to the library as "{cast}".', {count: savedCount, cast}), savedCount > 0 ? 'success' : 'warning');
                 if (typeof loadCastLibrary === 'function') { try { await loadCastLibrary(); } catch (e) { /* display only */ } }
                 return !!res;
             } catch (e) {
@@ -7734,7 +7736,8 @@
                     return loadVoices.publishedResult;
                 }
                 refreshVoicesScope();
-                const narrator = ownByName.NARRATOR || ownByName.Narrator;
+                const narrator = ownByName.NARRATOR || ownByName.Narrator
+                    || voices.find(v => (v.name || '').trim().toLowerCase() === 'narrator');
                 const narratorSelect = document.getElementById('narrator-strategy');
                 if (narratorSelect && narrator?.config?.narrator_strategy) {
                     narratorSelect.value = narrator.config.narrator_strategy;
