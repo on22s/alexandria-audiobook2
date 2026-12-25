@@ -16,7 +16,7 @@ import core
 from routers import script, scripts_library as library
 from review_script import _checkpoint_path
 from tests import test_saved_book_publication as saved_publication
-from tests.test_support import skip_unless_symlink
+from tests.test_support import HANG_SECONDS, skip_unless_symlink
 
 
 CLEAN = ['Review complete: 1 -> 1 entries', 'Total changes: 0']
@@ -82,11 +82,11 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                 book = root / 'scripts/book.json'
                 checkpoint = Path(_checkpoint_path(str(book)))
                 loaded = book.read_bytes()
-                def stream(*_args, **_kwargs):
+                def stream(*_args, release=release, **_kwargs):
                     self.assertEqual(loaded, book.read_bytes())
                     checkpoint.write_bytes(b'synthetic resumable review checkpoint')
                     entered.set()
-                    if not release.wait(5):
+                    if not release.wait(HANG_SECONDS):
                         raise AssertionError('review worker not released')
                     if not states['batch_review']['cancel']:
                         book.write_bytes(loaded)
@@ -254,7 +254,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                     self.assertTrue(attempted.wait(2), 'batch refusal must not wait for Save file I/O')
                 finally:
                     release.set()
-                    saver.join(5)
+                    saver.join(HANG_SECONDS)
                     if worker.ident is not None:
                         worker.join(5)
             self.assertFalse(saver.is_alive() or worker.is_alive())
@@ -269,6 +269,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
         code = '''import asyncio,json,sys
 from contextlib import contextmanager
 from pathlib import Path
+import tests  # so that a lock it gives up on fails this test
 import core
 from routers import scripts_library as lib
 from utils import file_lock
@@ -289,7 +290,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
             def stream(*_args, **_kwargs):
                 for name in ('book', 'distinct'):
                     process = subprocess.run([sys.executable, '-c', code, str(root), name],
-                                             capture_output=True, text=True, timeout=8)
+                                             capture_output=True, text=True, timeout=HANG_SECONDS)
                     self.assertEqual(0, process.returncode, process.stderr)
                     observed.append(json.loads(process.stdout.splitlines()[-1])['status'])
                 self.assertEqual(before, {name: value for name, value in helper.artifacts(root).items()
@@ -335,7 +336,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
                 worker, saver = threading.Thread(target=generate), threading.Thread(target=save)
                 worker.start()
                 try:
-                    self.assertTrue(entered.wait(2))
+                    self.assertTrue(entered.wait(HANG_SECONDS), 'the generation never started')
                     saver.start()
                     self.assertTrue(save_entered.wait(2))
                     acquired = core._gpu_lock.acquire(blocking=False)
@@ -346,7 +347,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
                     proceed.set()
                     worker.join(5)
                     if saver.ident is not None:
-                        saver.join(5)
+                        saver.join(HANG_SECONDS)
             self.assertFalse(worker.is_alive() or saver.is_alive())
             self.assertEqual([], errors)
             self.assertEqual([200], statuses)

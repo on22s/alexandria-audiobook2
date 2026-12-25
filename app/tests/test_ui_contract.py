@@ -4,6 +4,7 @@ import re
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
+from tests.test_support import HANG_SECONDS
 
 
 STATIC = Path(__file__).parent.parent / "static"
@@ -867,7 +868,7 @@ assert(fs.existsSync(path.join(seedDir, seeder.SEED_MARKER_FILE)));
                 env=api_env,
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=HANG_SECONDS,
                 check=False,
             )
             self.assertEqual(0, api_res.returncode, api_res.stdout + api_res.stderr)

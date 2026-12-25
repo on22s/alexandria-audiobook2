@@ -17,6 +17,7 @@ import core
 import llm_provider
 from llm_provider import ManualClient, make_llm_client
 from routers import script
+from tests.test_support import HANG_SECONDS
 
 
 def _answer_when_pending(client, content, mismatch_first=False, previous_id=None, seen=None):
@@ -637,7 +638,7 @@ class ManualThreePassTests(unittest.TestCase):
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(os.path.abspath(path) for path in sys.path)}
         try:
             result = subprocess.run([sys.executable, "-c", code], env=env,
-                                    capture_output=True, text=True, timeout=60)
+                                    capture_output=True, text=True, timeout=HANG_SECONDS)
         except subprocess.TimeoutExpired as error:
             self.fail(f"Manual three-pass fixture timed out: {error.stdout!r} {error.stderr!r}")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)

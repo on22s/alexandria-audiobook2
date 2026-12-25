@@ -15,7 +15,7 @@ import unittest
 
 from tests import test_llm_campaign_ownership as campaign
 from tests.test_subprocess_finally import is_live
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 REPO = Path(__file__).resolve().parents[2]
 CHAIN = 'overnight_2026_08_09c.sh'
@@ -55,7 +55,7 @@ print('CPU completed fixture')
 
     def run_campaign(self, **flags):
         process = self.launch(CHAIN, **flags)
-        stdout, stderr = process.communicate(timeout=15)
+        stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         return process.returncode, stdout, stderr
 
     def assert_restored(self):
@@ -73,7 +73,7 @@ print('CPU completed fixture')
             self.assertEqual(self.original,self.config.read_bytes())
             self.assertFalse(self.backup.exists());self.assertFalse((self.root/'started').exists())
             fcntl.flock(lock,fcntl.LOCK_UN)
-        stdout,stderr=process.communicate(timeout=15)
+        stdout,stderr=process.communicate(timeout=HANG_SECONDS)
         self.assertEqual(0,process.returncode,stdout+stderr)
         self.assertIn('5/5 stages ok',stdout)
         self.assertEqual('start\n',(self.root/'started').read_text())

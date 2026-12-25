@@ -15,7 +15,7 @@ Case folding is NOT the same hazard and must keep working: the live config has
 eleven pairs like EMILIA/Emilia and NOT-SATELLA/Not-Satella that are one
 character each and rely on being merged.
 """
-from tests.test_support import assert_file_lock_released, use_private_cpu_fixture_lock
+from tests.test_support import HANG_SECONDS, assert_file_lock_released, use_private_cpu_fixture_lock
 import os
 import json
 import sys
@@ -875,7 +875,7 @@ with patch.object(personas,'run_advanced_persona_generation',side_effect=advance
                 root=Path(tmp);(root/'case.json').write_text(json.dumps(case))
                 script=root/'annotated_script.json';script.write_text(json.dumps([{'speaker':name,'text':'Hello there, my friend.'} for name in case['speakers']]))
                 before=script.read_bytes();cast=root/'voice_config.json';cast.write_text(json.dumps(case['initial']))
-                result=subprocess.run([sys.executable,'-c',worker,tmp],capture_output=True,text=True,timeout=15)
+                result=subprocess.run([sys.executable,'-c',worker,tmp],capture_output=True,text=True,timeout=HANG_SECONDS)
                 output=result.stdout+result.stderr
                 current=case.get('late',case['initial'])
                 if case.get('failed'):

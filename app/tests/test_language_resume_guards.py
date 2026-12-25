@@ -1,5 +1,5 @@
 """CPU providers and complete isolated chains exercise resume decisions."""
-from tests.test_support import get_isolated_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 from contextlib import ExitStack
 import builtins
 import copy
@@ -171,7 +171,7 @@ class StopGateChainTests(unittest.TestCase):
                 env={**get_isolated_git_environment(),'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],'PYTHON':sys.executable,
                     'CONFIG':str(config),'CALLS':str(marker),'FRESH':'malformed' if fresh=='malformed' else str(fresh).lower(),
                     'GATE_RC':str(rc)}
-                result=subprocess.run(['bash',str(root/'run_chains/chain.sh')],env=env,text=True,capture_output=True,timeout=15)
+                result=subprocess.run(['bash',str(root/'run_chains/chain.sh')],env=env,text=True,capture_output=True,timeout=HANG_SECONDS)
                 calls=marker.read_text().splitlines() if marker.exists() else []
                 self.assertEqual(gate_calls,calls.count('verify_adapter_stops.py'),result.stdout+result.stderr)
                 self.assertEqual(allowed,'ljspeech_generate.py' in calls,result.stdout+result.stderr)

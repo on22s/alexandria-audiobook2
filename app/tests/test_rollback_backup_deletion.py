@@ -14,7 +14,7 @@ from routers import lora
 import adapter_naming_transaction as transaction
 from adapter_publication import NAMING_PUBLICATION_JOURNAL, get_adapter_publication_recovery_command
 from tests.test_adapter_deletion_transaction import tree_bytes
-from tests.test_support import write_test_adapter, start_adapter_fixture_process, skip_unless_symlink
+from tests.test_support import HANG_SECONDS, write_test_adapter, start_adapter_fixture_process, skip_unless_symlink
 
 
 def crash_delete(root, point):
@@ -98,7 +98,7 @@ class RollbackBackupDeletionTests(unittest.TestCase):
                 (root/'manifest.json').write_bytes(self.before_manifest)
                 (root/'manifest.json.bak').write_bytes(self.before_metadata_backup)
                 process=start_adapter_fixture_process(crash_delete,root,point)
-                process.join(5)
+                process.join(HANG_SECONDS)
                 try:
                     self.assertFalse(process.is_alive());self.assertEqual(71,process.exitcode)
                     self.assertIn('name_voices.py --recover',get_adapter_publication_recovery_command(root))

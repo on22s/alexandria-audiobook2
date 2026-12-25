@@ -25,6 +25,7 @@ from dialogue_spans import (apply_dialogue_map, apply_source_narration, apply_so
                             speaker_labels, spoken_spans, uses_speaker_labels,
                             validate_spoken_spans)
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
+from tests.test_support import HANG_SECONDS, assert_linear_time
 
 
 def _call_with_deadline(call, label, timeout=5.0):
@@ -1971,13 +1972,11 @@ class SpanTest(_ScannerTestCase):
         )
         for mark in ('"', '＂'):
             with self.subTest(mark=mark):
-                source = "\n\n".join(mark + "line" for _ in range(8000))
-                started = time.monotonic()
                 # Every mark opens a paragraph, so none can close a pair.
-                spans = _call_with_deadline(lambda: spoken_spans(source, "paired_quotes"),
-                                            f"reprise chain {mark}")
-                self.assertEqual([], spans)
-                self.assertLess(time.monotonic() - started, 1.0)
+                assert_linear_time(
+                    self, lambda source, mark=mark: self.assertEqual([], _call_with_deadline(
+                        lambda: spoken_spans(source, "paired_quotes"), f"reprise chain {mark}", HANG_SECONDS)),
+                    lambda count, mark=mark: "\n\n".join(mark + "line" for _ in range(count)), 4000)
 
     def test_a_foreign_quote_density_stays_secondary_in_an_english_book(self):
         # Even at the detection threshold, low-high pairs fewer than the book's
@@ -2045,8 +2044,7 @@ class SpanTest(_ScannerTestCase):
 
     def test_shared_mark_disambiguation_is_linear(self):
         # The shared-mark roles are resolved with position-indexed lookups. A
-        # linear rescan per quote made a 20k-pair text take seconds; this is a
-        # coarse wall-clock guard with a wide margin (measured ~0.05s).
+        # linear rescan per quote made a 20k-pair text take seconds.
         #
         # Assert the #94 output FIRST: that regression both truncates the pair
         # and spins this test, so without the guard the failure would surface
@@ -2056,12 +2054,10 @@ class SpanTest(_ScannerTestCase):
             _call_with_deadline(lambda: spoken_spans(_SHARED_MARK_SCAN_SOURCE, "paired_quotes"),
                                 "shared mark scan guard"),
         )
-        source = "\n\n".join("„Speech " + str(i) + " here“ said he." for i in range(20000))
-        started = time.monotonic()
-        spans = _call_with_deadline(lambda: spoken_spans(source, "paired_quotes"),
-                                    "shared mark disambiguation chain")
-        self.assertEqual(20000, len(spans))
-        self.assertLess(time.monotonic() - started, 2.0)
+        assert_linear_time(
+            self, lambda source: self.assertEqual(source.count("„"), len(_call_with_deadline(
+                lambda: spoken_spans(source, "paired_quotes"), "shared mark disambiguation chain", HANG_SECONDS))),
+            lambda count: "\n\n".join("„Speech " + str(i) + " here“ said he." for i in range(count)), 5000)
 
     def test_guillemet_closers_do_not_pair_as_openers(self):
         # Both «…» and »…« are in PAIRED, but a text uses one direction. With
@@ -9259,22 +9255,11 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             ("guillemet_unclosed_lines", "«Hello\nThen she said «Bye» and left. ", ""),
             ("nested_wrapped_chain", "«le mot\npas «x» mais «y»,» dit-il. ", ""),
         ):
-            timings = []
-            for count in (4000, 8000):
-                source = unit * count + tail
-                # Best of three, so one scheduler stall on a shared CI runner
-                # cannot read as quadratic growth.
-                best = None
-                for _ in range(3):
-                    started = time.monotonic()
-                    _call_with_deadline(lambda: dialogue_spans._paired_spans(source),
-                                        f"region chain {shape}")
-                    elapsed = time.monotonic() - started
-                    best = elapsed if best is None else min(best, elapsed)
-                timings.append(best)
-            with self.subTest(shape=shape, timings=timings):
-                self.assertLess(timings[1], 1.0)
-                self.assertLess(timings[1], 4 * timings[0] + 0.05)
+            with self.subTest(shape=shape):
+                assert_linear_time(
+                    self, lambda source, shape=shape: _call_with_deadline(
+                        lambda: dialogue_spans._paired_spans(source), f"region chain {shape}", HANG_SECONDS),
+                    lambda count, unit=unit, tail=tail: unit * count + tail, 2000)
 
 
 class PrintedSpeakerLabelIssue3907Tests(unittest.TestCase):
