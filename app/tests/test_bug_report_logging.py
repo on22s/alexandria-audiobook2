@@ -295,10 +295,10 @@ class BugReportLoggingTests(unittest.TestCase):
                  'No input file selected for the active book.'),
                 ('absent audiobook', lambda: client.head('/api/audiobook'), 404, None),
                 ('missing default ZIP folder', lambda: client.get('/api/voicelab/inspect'), 400,
-                 f'Folder not found: {default_zips}'),
+                 'Folder not found: zips2'),
                 ('missing default ZIP folder from the form',
                  lambda: client.get('/api/voicelab/inspect', params={'zips_dir': str(default_zips)}), 400,
-                 f'Folder not found: {default_zips}'),
+                 'Folder not found: zips2'),
             ]
             for label, request, status, detail in probes:
                 with self.subTest(probe=label), self.assertNoLogs('AlexandriaDiagnostics', level='WARNING'):

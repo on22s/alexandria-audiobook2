@@ -1,7 +1,10 @@
 """Unit tests for the translation preview builder; synthetic text only."""
+import concurrent.futures
+import errno
 import json
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -9,7 +12,11 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
 import translated_edition
+from tests import hypothesis_profile
+from tests.test_support import create_test_symlink_or_skip
 
 PAIR = {"from_code": "en", "to_code": "fr", "from_name": "English",
         "to_name": "French", "package_version": "1.0"}
@@ -900,6 +907,968 @@ class ProposalTests(unittest.TestCase):
         gitignore = Path(translated_edition.__file__).resolve().parents[1] / ".gitignore"
         lines = {line.strip() for line in gitignore.read_text(encoding="utf-8").splitlines()}
         self.assertIn("translation_proposals/", lines)
+
+
+class TranslatedEditionSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+
+    def build(self, rows=None, **kwargs):
+        rows = rows or [{"speaker": "ALICE", "text": "Synthetic line."}]
+        get_book(self.root, rows)
+        return translated_edition.build_proposal(
+            str(self.root), source_language="en", target_language="fr",
+            translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR], **kwargs)
+
+    def _proposal_payload(self, proposal_id, *, book_id="fixture", extra=None):
+        payload = {
+            "kind": translated_edition.PROPOSAL_KIND,
+            "label": translated_edition.PROPOSAL_LABEL,
+            "proposal_id": proposal_id,
+            "status": "complete",
+            "source_language": "en",
+            "target_language": "fr",
+            "source_script_sha256": "0" * 64,
+            "book_id": book_id,
+            "row_limit": 25,
+            "excerpt": {"start": 0, "row_count": 1, "total_rows": 1},
+            "package_version": "1.0",
+            "runtime_version": None,
+            "created_at": "2099-01-01T00:00:00+00:00",
+            "counts": {
+                "translated": 1, "unsupported": 0, "failed": 0,
+                "skipped": 0, "cancelled": 0, "flagged": 0,
+            },
+            "rows": [{
+                "index": 0, "speaker": "ALICE",
+                "source_text": "Synthetic line.", "translated_text": "FR: Synthetic line.",
+                "status": "translated", "flags": [], "error": None,
+            }],
+        }
+        if extra is not None:
+            payload["extra"] = extra
+        return payload
+
+    def test_deep_json_rejected_cleanly_in_script_and_proposals(self):
+        # Depth-1500 JSON must raise ValueError (never RecursionError) on both
+        # Python 3.10 and Python 3.14, both at root and nested inside an object.
+        deep_arr = "[" * 1500 + "]" * 1500
+        deep_row_script = ('[{"speaker": "ALICE", "text": "ok", "extra": '
+                           + deep_arr + "}]")
+        for raw in (deep_arr, deep_row_script):
+            with self.subTest(kind="script", prefix=raw[:16]):
+                with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                    translated_edition._get_script_rows(raw.encode("utf-8"))
+
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        deep_root_id = "1" * 32
+        (proposals_dir / f"{deep_root_id}.json").write_text(
+            '{"a":' * 1500 + "1" + "}" * 1500, encoding="utf-8")
+
+        deep_extra_id = "2" * 32
+        base_json = json.dumps(self._proposal_payload(deep_extra_id))
+        deep_extra_json = base_json[:-1] + ',"extra":' + deep_arr + "}"
+        (proposals_dir / f"{deep_extra_id}.json").write_text(
+            deep_extra_json, encoding="utf-8")
+
+        for pid in (deep_root_id, deep_extra_id):
+            with self.subTest(kind="get_proposal", pid=pid):
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), pid)
+
+        result = translated_edition.get_latest_proposal(str(self.root))
+        self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+        self.assertEqual(
+            sorted([f"{deep_root_id}.json", f"{deep_extra_id}.json"]),
+            sorted(result["malformed_proposals"]),
+        )
+
+    def test_nonfinite_json_rejected_in_script_and_proposals(self):
+        for token in ("NaN", "Infinity", "-Infinity", "1e400"):
+            script_raw = f'[{{"text": "Synthetic line.", "score": {token}}}]'.encode("utf-8")
+            with self.subTest(scope="script", token=token):
+                with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                    translated_edition._get_script_rows(script_raw)
+
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        bad_ids = []
+        for idx, token in enumerate(("NaN", "Infinity", "-Infinity", "1e400"), start=1):
+            pid = f"{idx:032x}"
+            bad_ids.append(pid)
+            base_json = json.dumps(self._proposal_payload(pid))
+            (proposals_dir / f"{pid}.json").write_text(
+                base_json[:-1] + f',"extra":{token}}}', encoding="utf-8")
+            with self.subTest(scope="get_proposal", token=token):
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), pid)
+
+        result = translated_edition.get_latest_proposal(str(self.root))
+        self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+        self.assertEqual(
+            sorted(f"{pid}.json" for pid in bad_ids),
+            sorted(result["malformed_proposals"]),
+        )
+
+    def test_trailing_newlines_rejected_for_language_codes_and_proposal_ids(self):
+        for bad_code in ("en\n", "fr\r\n", "\nen", "zh-CN\n"):
+            with self.subTest(bad_code=bad_code):
+                self.assertIsNone(translated_edition._LANGUAGE_CODE_PATTERN.fullmatch(bad_code))
+                self.assertIsNone(translated_edition._LANGUAGE_CODE_PATTERN.match(bad_code))
+                with self.assertRaisesRegex(ValueError, "Invalid source_language"):
+                    translated_edition.validate_language_code(bad_code, "source_language")
+                self.assertFalse(translated_edition.is_pair_supported(
+                    [{"from_code": bad_code, "to_code": "fr"}], bad_code, "fr"))
+                self.assertFalse(translated_edition.is_pair_supported(
+                    [{"from_code": "en", "to_code": bad_code}], "en", bad_code))
+
+        good = self.build()
+        for bad_id in ("a" * 32 + "\n", good["proposal_id"] + "\n", "b" * 64 + "\n"):
+            with self.subTest(bad_id=bad_id):
+                self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.fullmatch(bad_id))
+                self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.match(bad_id))
+                with self.assertRaisesRegex(ValueError, "Invalid proposal id"):
+                    translated_edition.get_proposal(str(self.root), bad_id)
+                payload = self._proposal_payload(bad_id)
+                self.assertEqual(
+                    "invalid proposal id",
+                    translated_edition._saved_proposal_problem(payload),
+                )
+
+        if os.name != "nt":
+            newline_name = "a" * 32 + "\n.json"
+            proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+            (proposals_dir / newline_name).write_text(
+                json.dumps(self._proposal_payload("a" * 32 + "\n")), encoding="utf-8")
+            result = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+            self.assertEqual([newline_name], result["malformed_proposals"])
+
+    def test_symlinked_proposal_files_are_refused(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+
+        valid_link_id = "4" * 32
+        outside_valid = outside_dir / "outside_valid.json"
+        outside_valid.write_text(
+            json.dumps(self._proposal_payload(valid_link_id)), encoding="utf-8")
+        create_test_symlink_or_skip(proposals_dir / f"{valid_link_id}.json", outside_valid)
+
+        deep_link_id = "5" * 32
+        outside_deep = outside_dir / "outside_deep.json"
+        outside_deep.write_text('{"a":' * 1500 + "1" + "}" * 1500, encoding="utf-8")
+        create_test_symlink_or_skip(proposals_dir / f"{deep_link_id}.json", outside_deep)
+
+        broken_link_id = "6" * 32
+        create_test_symlink_or_skip(
+            proposals_dir / f"{broken_link_id}.json", outside_dir / "missing.json")
+
+        for pid in (valid_link_id, deep_link_id, broken_link_id):
+            with self.subTest(pid=pid):
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), pid)
+
+        result = translated_edition.get_latest_proposal(str(self.root))
+        self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+        self.assertEqual(
+            sorted([f"{valid_link_id}.json", f"{deep_link_id}.json", f"{broken_link_id}.json"]),
+            sorted(result["malformed_proposals"]),
+        )
+
+    def test_symlinked_proposals_directory_is_refused_for_read_and_write(self):
+        get_book(self.root, [{"speaker": "ALICE", "text": "Synthetic line."}])
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+        pid = "7" * 32
+        (outside_dir / f"{pid}.json").write_text(
+            json.dumps(self._proposal_payload(pid)), encoding="utf-8")
+        create_test_symlink_or_skip(
+            self.root / translated_edition.PROPOSALS_DIR,
+            outside_dir,
+            target_is_directory=True,
+        )
+
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_proposal(str(self.root), pid)
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_latest_proposal(str(self.root))
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            translated_edition.build_proposal(
+                str(self.root), source_language="en", target_language="fr",
+                translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+        self.assertEqual([f"{pid}.json"], sorted(p.name for p in outside_dir.iterdir()))
+
+        # Non-dir_fd fallback path (Windows-style) also refuses the symlinked directory.
+        with patch.object(translated_edition, "_supports_dir_fd_reads", return_value=False):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), pid)
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_latest_proposal(str(self.root))
+
+        # A regular file at translation_proposals/ is also refused cleanly on read and write.
+        (self.root / translated_edition.PROPOSALS_DIR).unlink()
+        (self.root / translated_edition.PROPOSALS_DIR).write_text("not a dir", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_proposal(str(self.root), pid)
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_latest_proposal(str(self.root))
+        with self.assertRaisesRegex(ValueError, "must be a directory"):
+            translated_edition.build_proposal(
+                str(self.root), source_language="en", target_language="fr",
+                translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+
+    def test_non_dir_fd_fallback_reads_valid_and_rejects_symlink_and_oversized(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+        link_id = "d" * 32
+        outside_file = outside_dir / "outside.json"
+        outside_file.write_text(json.dumps(self._proposal_payload(link_id)), encoding="utf-8")
+        create_test_symlink_or_skip(proposals_dir / f"{link_id}.json", outside_file)
+
+        with patch.object(translated_edition, "_supports_dir_fd_reads", return_value=False):
+            loaded = translated_edition.get_proposal(str(self.root), good["proposal_id"])
+            self.assertEqual(good["proposal_id"], loaded["proposal_id"])
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), link_id)
+            latest = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], latest["proposal"]["proposal_id"])
+            self.assertEqual([f"{link_id}.json"], latest["malformed_proposals"])
+
+        # Simulating Windows (os.name == "nt") or missing O_DIRECTORY must
+        # dynamically disable dir_fd without patching _supports_dir_fd_reads.
+        with patch.object(os, "name", "nt"):
+            self.assertFalse(translated_edition._supports_dir_fd_reads())
+        if hasattr(os, "O_DIRECTORY"):
+            saved_o_dir = os.O_DIRECTORY
+            delattr(os, "O_DIRECTORY")
+            try:
+                self.assertFalse(translated_edition._supports_dir_fd_reads())
+                loaded_win = translated_edition.get_proposal(str(self.root), good["proposal_id"])
+                self.assertEqual(good["proposal_id"], loaded_win["proposal_id"])
+                latest_win = translated_edition.get_latest_proposal(str(self.root))
+                self.assertEqual(good["proposal_id"], latest_win["proposal"]["proposal_id"])
+            finally:
+                os.O_DIRECTORY = saved_o_dir
+
+    def test_fifo_proposal_refused_without_blocking(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        fifo_id = "8" * 32
+        fifo_path = proposals_dir / f"{fifo_id}.json"
+
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(fifo_path)
+
+            def run_reads():
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), fifo_id)
+                return translated_edition.get_latest_proposal(str(self.root))
+
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            try:
+                future = executor.submit(run_reads)
+                latest = future.result(timeout=5)
+            finally:
+                executor.shutdown(wait=False)
+            self.assertEqual(good["proposal_id"], latest["proposal"]["proposal_id"])
+            self.assertEqual([f"{fifo_id}.json"], latest["malformed_proposals"])
+            fifo_path.unlink()
+
+        # Cross-platform check: non-regular fstat after open (TOCTOU FIFO swap)
+        # must also be refused without reading and must close the descriptor.
+        regular_id = "9" * 32
+        regular_path = proposals_dir / f"{regular_id}.json"
+        regular_path.write_text(json.dumps(self._proposal_payload(regular_id)), encoding="utf-8")
+        real_fstat = os.fstat
+        real_open = os.open
+        real_close = os.close
+        opened_flags = []
+        closed_fds = []
+        opened_fds = []
+
+        def spy_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if str(path).endswith(f"{regular_id}.json"):
+                opened_flags.append(flags)
+                opened_fds.append(fd)
+            return fd
+
+        def spy_close(fd):
+            closed_fds.append(fd)
+            return real_close(fd)
+
+        def fstat_as_fifo(fd):
+            info = real_fstat(fd)
+            if fd in opened_fds:
+                return SimpleNamespace(
+                    st_mode=stat.S_IFIFO | 0o600,
+                    st_ino=info.st_ino,
+                    st_dev=info.st_dev,
+                    st_size=info.st_size,
+                    st_mtime=info.st_mtime,
+                )
+            return info
+
+        with patch.object(os, "open", side_effect=spy_open), \
+                patch.object(os, "close", side_effect=spy_close), \
+                patch.object(os, "fstat", side_effect=fstat_as_fifo):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), regular_id)
+
+        self.assertEqual(1, len(opened_flags))
+        if hasattr(os, "O_NOFOLLOW"):
+            self.assertTrue(opened_flags[0] & os.O_NOFOLLOW)
+        if hasattr(os, "O_NONBLOCK"):
+            self.assertTrue(opened_flags[0] & os.O_NONBLOCK)
+        self.assertIn(opened_fds[0], closed_fds)
+
+    def test_oversized_proposal_and_invalid_utf8_refused(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        good_path = proposals_dir / f"{good['proposal_id']}.json"
+        exact_size = len(good_path.read_bytes())
+
+        # A real file over the default 8 MiB cap is refused without patching.
+        huge_id = "c" * 32
+        huge_bytes = json.dumps(self._proposal_payload(huge_id)).encode("utf-8")
+        huge_path = proposals_dir / f"{huge_id}.json"
+        huge_path.write_bytes(huge_bytes + b" " * (8 * 1024 * 1024 + 1 - len(huge_bytes)))
+        try:
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), huge_id)
+            huge_latest = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], huge_latest["proposal"]["proposal_id"])
+            self.assertEqual([f"{huge_id}.json"], huge_latest["malformed_proposals"])
+        finally:
+            huge_path.unlink()
+
+        # Exact byte limit succeeds; one byte over fails cleanly.
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", exact_size):
+            loaded = translated_edition.get_proposal(str(self.root), good["proposal_id"])
+            self.assertEqual(good["proposal_id"], loaded["proposal_id"])
+
+        oversized_id = "a" * 32
+        oversized_payload = self._proposal_payload(oversized_id)
+        oversized_bytes = json.dumps(oversized_payload).encode("utf-8")
+        # Pad with trailing spaces so size exceeds MAX_PROPOSAL_BYTES by 1 byte
+        # while remaining syntactically valid JSON if the cap were missing.
+        cap = max(exact_size, len(oversized_bytes))
+        (proposals_dir / f"{oversized_id}.json").write_bytes(
+            oversized_bytes + b" " * (cap - len(oversized_bytes) + 1)
+        )
+
+        bad_utf8_id = "b" * 32
+        (proposals_dir / f"{bad_utf8_id}.json").write_bytes(b"\xff\xfeinvalid")
+
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", cap):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), oversized_id)
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), bad_utf8_id)
+            result = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+            self.assertEqual(
+                sorted([f"{oversized_id}.json", f"{bad_utf8_id}.json"]),
+                sorted(result["malformed_proposals"]),
+            )
+
+        # Even if lstat/stat/fstat reports size 0, streaming read must still stop past cap.
+        real_lstat = os.lstat
+        real_stat = os.stat
+        real_fstat = os.fstat
+        real_open = os.open
+        real_close = os.close
+        proposal_fds = set()
+
+        def track_oversized_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if os.fspath(path).endswith(f"{oversized_id}.json"):
+                proposal_fds.add(fd)
+            return fd
+
+        def track_oversized_close(fd):
+            proposal_fds.discard(fd)
+            return real_close(fd)
+
+        def zero_size_lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if str(path).endswith(f"{oversized_id}.json"):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
+                    st_size=0, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                )
+            return info
+
+        def zero_size_stat(path, *args, **kwargs):
+            info = real_stat(path, *args, **kwargs)
+            if (kwargs.get("follow_symlinks") is False
+                    and str(path).endswith(f"{oversized_id}.json")):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
+                    st_size=0, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                )
+            return info
+
+        def zero_size_fstat(fd):
+            info = real_fstat(fd)
+            if fd in proposal_fds and stat.S_ISREG(info.st_mode):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
+                    st_size=0, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                )
+            return info
+
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", cap), \
+                patch.object(os, "open", side_effect=track_oversized_open), \
+                patch.object(os, "close", side_effect=track_oversized_close), \
+                patch.object(os, "lstat", side_effect=zero_size_lstat), \
+                patch.object(os, "stat", side_effect=zero_size_stat), \
+                patch.object(os, "fstat", side_effect=zero_size_fstat):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), oversized_id)
+
+        with self.assertRaisesRegex(ValueError, "not valid JSON"):
+            translated_edition._get_script_rows(b"\xff\xfe")
+
+    def test_json_depth_exact_boundary_and_non_bytes_input(self):
+        # Exact depth limit (100) must pass for both dicts and lists; depth 101 must fail.
+        def nested_dict(levels):
+            val = 1
+            for _ in range(levels):
+                val = {"a": val}
+            return val
+
+        def nested_list(levels):
+            val = 1
+            for _ in range(levels):
+                val = [val]
+            return val
+
+        # Outer list (1) + row dict (1) + 98 inner containers = depth 100 (allowed).
+        for kind, make_inner in (("dict", nested_dict), ("list", nested_list)):
+            with self.subTest(kind=kind, depth=100):
+                payload_ok = json.dumps(
+                    [{"text": "Synthetic line.", "extra": make_inner(98)}]
+                ).encode("utf-8")
+                rows = translated_edition._get_script_rows(payload_ok)
+                self.assertEqual("Synthetic line.", rows[0]["text"])
+            with self.subTest(kind=kind, depth=101):
+                payload_bad = json.dumps(
+                    [{"text": "Synthetic line.", "extra": make_inner(99)}]
+                ).encode("utf-8")
+                with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                    translated_edition._get_script_rows(payload_bad)
+
+        for non_bytes in (None, "[]", 123):
+            with self.subTest(non_bytes=non_bytes):
+                with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                    translated_edition._get_script_rows(non_bytes)
+
+    def test_dir_fd_pinning_flags_listdir_and_fstat_errors(self):
+        good = self.build()
+        if (os.name != "nt"
+                and hasattr(os, "O_DIRECTORY")
+                and hasattr(os, "O_NOFOLLOW")
+                and os.open in os.supports_dir_fd
+                and os.stat in os.supports_dir_fd
+                and os.stat in os.supports_follow_symlinks):
+            self.assertTrue(translated_edition._supports_dir_fd_reads())
+
+        real_open = os.open
+        real_listdir = os.listdir
+        real_fstat = os.fstat
+        real_close = os.close
+        dir_opens = []
+        file_opens = []
+        listdir_args = []
+
+        def spy_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            name = os.fspath(path)
+            if name.endswith(translated_edition.PROPOSALS_DIR):
+                dir_opens.append((flags, fd))
+            elif name.endswith(f"{good['proposal_id']}.json"):
+                file_opens.append((flags, kwargs.get("dir_fd"), fd))
+            return fd
+
+        def spy_listdir(target):
+            listdir_args.append(target)
+            return real_listdir(target)
+
+        with patch.object(os, "open", side_effect=spy_open), \
+                patch.object(os, "listdir", side_effect=spy_listdir):
+            loaded = translated_edition.get_proposal(str(self.root), good["proposal_id"])
+            self.assertEqual(good["proposal_id"], loaded["proposal_id"])
+            latest = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], latest["proposal"]["proposal_id"])
+
+        if translated_edition._supports_dir_fd_reads():
+            self.assertGreaterEqual(len(dir_opens), 2)
+            self.assertGreaterEqual(len(file_opens), 2)
+            for flags, _fd in dir_opens:
+                self.assertTrue(flags & os.O_DIRECTORY)
+                self.assertTrue(flags & os.O_NOFOLLOW)
+                if hasattr(os, "O_NONBLOCK"):
+                    self.assertTrue(flags & os.O_NONBLOCK)
+            for idx, (flags, used_dir_fd, _fd) in enumerate(file_opens):
+                self.assertTrue(flags & os.O_NOFOLLOW)
+                if hasattr(os, "O_NONBLOCK"):
+                    self.assertTrue(flags & os.O_NONBLOCK)
+                self.assertEqual(dir_opens[idx][1], used_dir_fd)
+            if os.listdir in os.supports_fd:
+                self.assertTrue(any(isinstance(arg, int) for arg in listdir_args))
+
+            # Non-directory fstat on dir_fd and OSError from fstat(dir_fd) both
+            # raise ValueError and close dir_fd without leaking.
+            for mode_label, fail_kind in (("non_dir", "reg"), ("oserror", "eio")):
+                with self.subTest(dir_fstat=mode_label):
+                    captured_dir_fds = []
+                    open_dir_fds = set()
+                    closed_fds = []
+
+                    def track_dir_open(path, flags, *args, _fds=captured_dir_fds, _open=open_dir_fds, **kwargs):
+                        fd = real_open(path, flags, *args, **kwargs)
+                        if os.fspath(path).endswith(translated_edition.PROPOSALS_DIR):
+                            _fds.append(fd)
+                            _open.add(fd)
+                        return fd
+
+                    def track_close(fd, _closed=closed_fds, _open=open_dir_fds):
+                        _closed.append(fd)
+                        _open.discard(fd)
+                        return real_close(fd)
+
+                    def bad_dir_fstat(fd, kind=fail_kind, _open=open_dir_fds):
+                        if fd in _open:
+                            if kind == "eio":
+                                raise OSError(errno.EIO, "simulated dir fstat error")
+                            info = real_fstat(fd)
+                            return SimpleNamespace(
+                                st_mode=stat.S_IFREG | 0o600,
+                                st_ino=info.st_ino, st_dev=info.st_dev,
+                                st_size=info.st_size, st_mtime=info.st_mtime,
+                                st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                            )
+                        return real_fstat(fd)
+
+                    with patch.object(os, "open", side_effect=track_dir_open), \
+                            patch.object(os, "close", side_effect=track_close), \
+                            patch.object(os, "fstat", side_effect=bad_dir_fstat):
+                        with self.assertRaisesRegex(ValueError, "cannot be read"):
+                            translated_edition.get_proposal(str(self.root), good["proposal_id"])
+                        with self.assertRaisesRegex(ValueError, "cannot be read"):
+                            translated_edition.get_latest_proposal(str(self.root))
+                    self.assertEqual(2, len(captured_dir_fds))
+                    for dfd in captured_dir_fds:
+                        self.assertIn(dfd, closed_fds)
+
+    def test_toctou_identity_swaps_and_pre_or_post_open_size_guards(self):
+        good = self.build()
+        pid = good["proposal_id"]
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        exact_size = len((proposals_dir / f"{pid}.json").read_bytes())
+        real_open = os.open
+        real_fstat = os.fstat
+        real_close = os.close
+        real_stat_nf = translated_edition._stat_no_follow
+
+        # Pre-open size guard must refuse BEFORE os.open is called on the file.
+        def forbid_file_open(path, flags, *args, **kwargs):
+            if os.fspath(path).endswith(f"{pid}.json"):
+                raise AssertionError("must reject oversized file before os.open")
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", exact_size - 1), \
+                patch.object(os, "open", side_effect=forbid_file_open):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), pid)
+
+        # Post-open fstat size guard must refuse BEFORE os.fdopen and close fd.
+        opened_file_fds = []
+        active_file_fds = set()
+        closed_fds = []
+        real_fdopen = os.fdopen
+
+        def spy_file_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if os.fspath(path).endswith(f"{pid}.json"):
+                opened_file_fds.append(fd)
+                active_file_fds.add(fd)
+            return fd
+
+        def spy_close(fd):
+            closed_fds.append(fd)
+            active_file_fds.discard(fd)
+            return real_close(fd)
+
+        def small_pre_stat(target, dir_fd=None):
+            info = real_stat_nf(target, dir_fd=dir_fd)
+            if os.fspath(target).endswith(f"{pid}.json"):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                    st_size=10, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                )
+            return info
+
+        def oversized_fstat(fd):
+            info = real_fstat(fd)
+            if fd in active_file_fds:
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                    st_size=exact_size + 1, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                )
+            return info
+
+        def guard_fdopen(fd, *args, **kwargs):
+            if fd in active_file_fds:
+                raise AssertionError("must not fdopen")
+            return real_fdopen(fd, *args, **kwargs)
+
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", exact_size), \
+                patch.object(translated_edition, "_stat_no_follow", side_effect=small_pre_stat), \
+                patch.object(os, "open", side_effect=spy_file_open), \
+                patch.object(os, "close", side_effect=spy_close), \
+                patch.object(os, "fstat", side_effect=oversized_fstat), \
+                patch.object(os, "fdopen", side_effect=guard_fdopen):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), pid)
+        self.assertEqual(1, len(opened_file_fds))
+        self.assertIn(opened_file_fds[0], closed_fds)
+
+        # All (st_dev, st_ino) TOCTOU swaps, including half-zero and both-zero
+        # inode cases, must be rejected before os.fdopen and close fd.
+        swap_cases = (
+            ("ino_changed", (10, 100), (10, 200)),
+            ("dev_changed_nonzero_ino", (10, 100), (11, 100)),
+            ("half_zero_ino", (10, 0), (10, 200)),
+            ("both_zero_ino_dev_changed", (10, 0), (11, 0)),
+        )
+        for label, before_id, opened_id in swap_cases:
+            with self.subTest(swap=label):
+                file_fds = []
+                active_swap_fds = set()
+                closed = []
+
+                def open_spy(path, flags, *args, _fds=file_fds, _active=active_swap_fds, **kwargs):
+                    fd = real_open(path, flags, *args, **kwargs)
+                    if os.fspath(path).endswith(f"{pid}.json"):
+                        _fds.append(fd)
+                        _active.add(fd)
+                    return fd
+
+                def close_spy(fd, _closed=closed, _active=active_swap_fds):
+                    _closed.append(fd)
+                    _active.discard(fd)
+                    return real_close(fd)
+
+                def swap_pre_stat(target, dir_fd=None, _id=before_id):
+                    info = real_stat_nf(target, dir_fd=dir_fd)
+                    if os.fspath(target).endswith(f"{pid}.json"):
+                        return SimpleNamespace(
+                            st_mode=info.st_mode, st_dev=_id[0], st_ino=_id[1],
+                            st_size=info.st_size, st_mtime=info.st_mtime,
+                            st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                        )
+                    return info
+
+                def swap_fstat(fd, _active=active_swap_fds, _id=opened_id):
+                    info = real_fstat(fd)
+                    if fd in _active:
+                        return SimpleNamespace(
+                            st_mode=info.st_mode, st_dev=_id[0], st_ino=_id[1],
+                            st_size=info.st_size, st_mtime=info.st_mtime,
+                            st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                        )
+                    return info
+
+                def guard_swap_fdopen(fd, *args, _active=active_swap_fds, **kwargs):
+                    if fd in _active:
+                        raise AssertionError("must not fdopen")
+                    return real_fdopen(fd, *args, **kwargs)
+
+                with patch.object(translated_edition, "_stat_no_follow", side_effect=swap_pre_stat), \
+                        patch.object(os, "open", side_effect=open_spy), \
+                        patch.object(os, "close", side_effect=close_spy), \
+                        patch.object(os, "fstat", side_effect=swap_fstat), \
+                        patch.object(os, "fdopen", side_effect=guard_swap_fdopen):
+                    with self.assertRaisesRegex(ValueError, "cannot be read"):
+                        translated_edition.get_proposal(str(self.root), pid)
+                self.assertEqual(1, len(file_fds))
+                self.assertIn(file_fds[0], closed)
+
+    def test_windows_reparse_tags_junctions_and_post_mkdir_link_race(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        reparse_id = "e" * 32
+        (proposals_dir / f"{reparse_id}.json").write_text(
+            json.dumps(self._proposal_payload(reparse_id)), encoding="utf-8")
+        real_stat_nf = translated_edition._stat_no_follow
+
+        # Surrogate reparse bit (Windows symlink/junction) on a regular-mode file
+        # must be rejected; non-surrogate reparse bit (cloud placeholder) allowed.
+        def surrogate_file_stat(target, dir_fd=None):
+            info = real_stat_nf(target, dir_fd=dir_fd)
+            if os.fspath(target).endswith(f"{reparse_id}.json"):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                    st_size=info.st_size, st_mtime=info.st_mtime,
+                    st_reparse_tag=0xA0000003,
+                )
+            return info
+
+        with patch.object(translated_edition, "_stat_no_follow", side_effect=surrogate_file_stat):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), reparse_id)
+            latest = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], latest["proposal"]["proposal_id"])
+            self.assertEqual([f"{reparse_id}.json"], latest["malformed_proposals"])
+
+        def cloud_reparse_stat(target, dir_fd=None):
+            info = real_stat_nf(target, dir_fd=dir_fd)
+            if os.fspath(target).endswith(f"{reparse_id}.json"):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                    st_size=info.st_size, st_mtime=info.st_mtime,
+                    st_reparse_tag=0x80000017,
+                )
+            return info
+
+        with patch.object(translated_edition, "_stat_no_follow", side_effect=cloud_reparse_stat):
+            loaded = translated_edition.get_proposal(str(self.root), reparse_id)
+            self.assertEqual(reparse_id, loaded["proposal_id"])
+
+        # Windows directory junction (S_IFDIR + surrogate reparse tag) in
+        # get_latest_proposal must NOT be skipped as a plain directory.
+        junction_id = "f" * 32
+        (proposals_dir / f"{junction_id}.json").mkdir()
+
+        def junction_dir_stat(target, dir_fd=None):
+            info = real_stat_nf(target, dir_fd=dir_fd)
+            if os.fspath(target).endswith(f"{junction_id}.json"):
+                return SimpleNamespace(
+                    st_mode=stat.S_IFDIR | 0o755, st_dev=info.st_dev, st_ino=info.st_ino,
+                    st_size=0, st_mtime=info.st_mtime,
+                    st_reparse_tag=0xA0000003,
+                )
+            return info
+
+        with patch.object(translated_edition, "_stat_no_follow", side_effect=junction_dir_stat):
+            latest = translated_edition.get_latest_proposal(str(self.root))
+            self.assertIn(f"{junction_id}.json", latest["malformed_proposals"])
+
+        # Post-mkdir link check in _ensure_proposals_dir catches a dir turned
+        # into a link right during mkdir.
+        shutil.rmtree(proposals_dir)
+        link_calls = []
+
+        def link_on_second_call(_path):
+            link_calls.append(1)
+            return len(link_calls) >= 2
+
+        with patch.object(translated_edition, "is_link_or_junction", side_effect=link_on_second_call):
+            with self.assertRaisesRegex(ValueError, "must not be a link"):
+                translated_edition._ensure_proposals_dir(self.root)
+        self.assertEqual(2, len(link_calls))
+
+    def test_build_proposal_pinned_dir_fd_write_and_swap_toctou(self):
+        get_book(self.root, [{"speaker": "ALICE", "text": "Synthetic line."}])
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+
+        # Case 1: Swapping translation_proposals to a symlink right after
+        # _ensure_proposals_dir returns must refuse and write nothing outside.
+        real_ensure = translated_edition._ensure_proposals_dir
+        proposals_path = self.root / translated_edition.PROPOSALS_DIR
+
+        def ensure_then_swap_to_symlink(root):
+            target = real_ensure(root)
+            shutil.rmtree(target)
+            create_test_symlink_or_skip(target, outside_dir, target_is_directory=True)
+            return target
+
+        if translated_edition._supports_dir_fd_reads():
+            with patch.object(translated_edition, "_ensure_proposals_dir",
+                              side_effect=ensure_then_swap_to_symlink):
+                with self.assertRaisesRegex(ValueError, "must not be a link"):
+                    translated_edition.build_proposal(
+                        str(self.root), source_language="en", target_language="fr",
+                        translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+            self.assertEqual([], list(outside_dir.iterdir()))
+            proposals_path.unlink()
+
+            # Case 2: Swapping translation_proposals AFTER dir_fd is opened
+            # must write only into the original pinned directory, never outside.
+            real_open = os.open
+            real_replace = os.replace
+            real_fstat = os.fstat
+            real_close = os.close
+            parked_dir = self.root / "parked_proposals"
+            write_events = {}
+
+            def open_then_swap(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                name = os.fspath(path)
+                if name.endswith(translated_edition.PROPOSALS_DIR):
+                    write_events["dir_flags"] = flags
+                    write_events["dir_fd"] = fd
+                    proposals_path.rename(parked_dir)
+                    create_test_symlink_or_skip(
+                        proposals_path, outside_dir, target_is_directory=True)
+                elif name.startswith(".tmp_") and kwargs.get("dir_fd") == write_events.get("dir_fd"):
+                    write_events["tmp_flags"] = flags
+                    write_events["tmp_dir_fd"] = kwargs.get("dir_fd")
+                return fd
+
+            def spy_replace(src, dst, **kwargs):
+                write_events["replace_fds"] = (
+                    kwargs.get("src_dir_fd"), kwargs.get("dst_dir_fd"))
+                return real_replace(src, dst, **kwargs)
+
+            with patch.object(os, "open", side_effect=open_then_swap), \
+                    patch.object(os, "replace", side_effect=spy_replace):
+                saved = translated_edition.build_proposal(
+                    str(self.root), source_language="en", target_language="fr",
+                    translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+            self.assertEqual([], list(outside_dir.iterdir()))
+            self.assertTrue((parked_dir / f"{saved['proposal_id']}.json").is_file())
+            self.assertTrue(write_events["dir_flags"] & os.O_DIRECTORY)
+            self.assertTrue(write_events["dir_flags"] & os.O_NOFOLLOW)
+            if hasattr(os, "O_NONBLOCK"):
+                self.assertTrue(write_events["dir_flags"] & os.O_NONBLOCK)
+            self.assertTrue(write_events["tmp_flags"] & os.O_CREAT)
+            self.assertTrue(write_events["tmp_flags"] & os.O_EXCL)
+            self.assertTrue(write_events["tmp_flags"] & os.O_NOFOLLOW)
+            self.assertEqual(
+                (write_events["dir_fd"], write_events["dir_fd"]),
+                write_events["replace_fds"],
+            )
+            proposals_path.unlink()
+            shutil.rmtree(parked_dir)
+
+            # Case 3: os.replace failure cleans up temp file via dir_fd and closes dir_fd.
+            closed_fds = []
+            opened_dir_fds = []
+
+            def track_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if os.fspath(path).endswith(translated_edition.PROPOSALS_DIR):
+                    opened_dir_fds.append(fd)
+                return fd
+
+            def track_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+
+            with patch.object(os, "open", side_effect=track_open), \
+                    patch.object(os, "close", side_effect=track_close), \
+                    patch.object(os, "replace", side_effect=OSError(errno.EIO, "replace failed")):
+                with self.assertRaises(OSError):
+                    translated_edition.build_proposal(
+                        str(self.root), source_language="en", target_language="fr",
+                        translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+            self.assertEqual([], list(proposals_path.iterdir()))
+            self.assertIn(opened_dir_fds[0], closed_fds)
+
+            # Case 4: os.fstat failure or non-dir mode on dir_fd raises ValueError and closes fd.
+            for kind in ("eio", "reg"):
+                with self.subTest(write_fstat=kind):
+                    w_fds = []
+                    w_closed = []
+
+                    def w_open(path, flags, *args, _fds=w_fds, **kwargs):
+                        fd = real_open(path, flags, *args, **kwargs)
+                        if os.fspath(path).endswith(translated_edition.PROPOSALS_DIR):
+                            _fds.append(fd)
+                        return fd
+
+                    def w_close(fd, _closed=w_closed):
+                        _closed.append(fd)
+                        return real_close(fd)
+
+                    def w_fstat(fd, _fds=w_fds, _kind=kind):
+                        if fd in _fds:
+                            if _kind == "eio":
+                                raise OSError(errno.EIO, "fstat failed")
+                            info = real_fstat(fd)
+                            return SimpleNamespace(
+                                st_mode=stat.S_IFREG | 0o600,
+                                st_ino=info.st_ino, st_dev=info.st_dev,
+                                st_size=info.st_size, st_mtime=info.st_mtime,
+                            )
+                        return real_fstat(fd)
+
+                    with patch.object(os, "open", side_effect=w_open), \
+                            patch.object(os, "close", side_effect=w_close), \
+                            patch.object(os, "fstat", side_effect=w_fstat):
+                        with self.assertRaises(ValueError):
+                            translated_edition.build_proposal(
+                                str(self.root), source_language="en", target_language="fr",
+                                translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+                    self.assertEqual(1, len(w_fds))
+                    self.assertIn(w_fds[0], w_closed)
+
+        # Case 5: Non-dir_fd write fallback still saves valid proposal atomically.
+        with patch.object(translated_edition, "_supports_dir_fd_reads", return_value=False):
+            fallback_saved = translated_edition.build_proposal(
+                str(self.root), source_language="en", target_language="fr",
+                translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+        loaded = translated_edition.get_proposal(str(self.root), fallback_saved["proposal_id"])
+        self.assertEqual(fallback_saved["proposal_id"], loaded["proposal_id"])
+
+
+class TranslatedEditionSafetyPropertyTests(unittest.TestCase):
+    def test_hypothesis_profile_bound(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertGreaterEqual(len(configured), 3)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @example(code="en", suffix="\n")
+    @given(
+        code=st.from_regex(r"\A[A-Za-z][A-Za-z0-9_-]{0,19}\Z", fullmatch=True),
+        suffix=st.sampled_from(["\n", "\r\n", "\n ", " ", "\t"]),
+    )
+    def test_language_code_with_trailing_newline_or_space_always_rejected(self, code, suffix):
+        self.assertEqual(code, translated_edition.validate_language_code(code, "source_language"))
+        bad = code + suffix
+        with self.assertRaises(ValueError):
+            translated_edition.validate_language_code(bad, "source_language")
+        self.assertFalse(translated_edition.is_pair_supported(
+            [{"from_code": bad, "to_code": "fr"}], bad, "fr"))
+
+    @example(pid="a" * 32, suffix="\n")
+    @given(
+        pid=st.from_regex(r"\A[0-9a-f]{32,64}\Z", fullmatch=True),
+        suffix=st.sampled_from(["\n", "\r\n", " ", "\t", "z"]),
+    )
+    def test_proposal_id_with_trailing_suffix_always_rejected(self, pid, suffix):
+        bad = pid + suffix
+        self.assertIsNotNone(translated_edition._PROPOSAL_ID_PATTERN.fullmatch(pid))
+        self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.fullmatch(bad))
+        self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.match(bad))
+        with self.assertRaisesRegex(ValueError, "Invalid proposal id"):
+            translated_edition.get_proposal("/nonexistent", bad)
+
+    @example(depth=1500)
+    @given(depth=st.integers(min_value=101, max_value=1600))
+    def test_deep_script_json_always_raises_value_error(self, depth):
+        root_deep = ("[" * depth + "]" * depth).encode("utf-8")
+        row_deep = ('[{"text": "ok", "extra": ' + "[" * depth + "]" * depth + "}]").encode("utf-8")
+        for raw in (root_deep, row_deep):
+            with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                translated_edition._get_script_rows(raw)
 
 
 if __name__ == "__main__":

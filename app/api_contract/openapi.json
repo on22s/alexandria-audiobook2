@@ -1592,7 +1592,7 @@
           "voice_id": {
             "maxLength": 400,
             "minLength": 1,
-            "pattern": "^(persona/[^/\\\\]+/[^/\\\\]+|designer/[A-Za-z0-9_.-]+)$",
+            "pattern": "^(persona/[^/\\\\\\r\\n]+/[^/\\\\\\r\\n]+|designer/[A-Za-z0-9_.-]+)$",
             "title": "Voice Id",
             "type": "string"
           }
@@ -1655,7 +1655,7 @@
           "voice_id": {
             "maxLength": 400,
             "minLength": 1,
-            "pattern": "^(persona/[^/\\\\]+/[^/\\\\]+|designer/[A-Za-z0-9_.-]+)$",
+            "pattern": "^(persona/[^/\\\\\\r\\n]+/[^/\\\\\\r\\n]+|designer/[A-Za-z0-9_.-]+)$",
             "title": "Voice Id",
             "type": "string"
           }
@@ -1786,7 +1786,7 @@
           "voice_id": {
             "maxLength": 400,
             "minLength": 1,
-            "pattern": "^(persona/[^/\\\\]+/[^/\\\\]+|designer/[A-Za-z0-9_.-]+)$",
+            "pattern": "^(persona/[^/\\\\\\r\\n]+/[^/\\\\\\r\\n]+|designer/[A-Za-z0-9_.-]+)$",
             "title": "Voice Id",
             "type": "string"
           }

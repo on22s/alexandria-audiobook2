@@ -29,7 +29,7 @@
 
 | 模型 | ID | 用途 |
 |---|---|---|
-| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B` | 9 个内置声音，遵循演绎指令 |
+| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B-CustomVoice` | 9 个内置声音，遵循演绎指令 |
 | **Base** | `Qwen3-TTS-12Hz-1.7B-Base` | 从参考音频克隆声音，以及 LoRA 声音 |
 | **VoiceDesign** | `Qwen3-TTS-12Hz-1.7B-VoiceDesign` | 从文字描述创建声音 |
 
