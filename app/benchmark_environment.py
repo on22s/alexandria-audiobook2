@@ -157,7 +157,7 @@ def _get_configured_interpreters(voicelab_cfg):
 
 
 def _get_forbidden_local_python_dirs(root_dir=None):
-    """Collect directories that hold uploaded, generated, or book content."""
+    """Collect directories that hold uploaded or generated content."""
     dirs = []
     core_mod = sys.modules.get("core")
     if core_mod is not None:
@@ -182,26 +182,13 @@ def _get_forbidden_local_python_dirs(root_dir=None):
             for subdir in _FORBIDDEN_DATA_SUBDIRS:
                 dirs.append(os.path.join(root_abs, subdir))
 
-    roots_for_protection = [_APP_ROOT_DIR, data_dir]
-    if isinstance(root_dir, (str, os.PathLike)):
-        root_str = os.fspath(root_dir)
-        if root_str and not _has_control_or_nul(root_str):
-            roots_for_protection.append(root_str)
-    protected_targets = set()
-    for protected in roots_for_protection:
-        protected_targets.add(os.path.normcase(os.path.realpath(protected)))
-        for rel in _PROJECT_VENV_RELPATHS:
-            venv_path = os.path.join(os.path.abspath(protected), rel)
-            protected_targets.add(os.path.normcase(venv_path))
-            protected_targets.add(os.path.normcase(os.path.realpath(venv_path)))
+    return dirs
 
+
+def _get_book_dirs():
+    """Return the resolved Voice Lab book folders."""
+    data_dir = get_runtime_data_dir(_APP_ROOT_DIR)
     voicelab_cfg = _get_voicelab_config_snapshot()
-    # The most specific path wins: a broad book folder, such as the home folder,
-    # must not refuse an interpreter that is configured in one of its subfolders.
-    interpreter_dirs = set()
-    for interpreter in _get_configured_interpreters(voicelab_cfg):
-        for path in (os.path.abspath(interpreter), os.path.realpath(interpreter)):
-            interpreter_dirs.add(os.path.normcase(os.path.realpath(os.path.dirname(path))))
     book_candidates = []
     zips_dir = voicelab_cfg.get("zips_dir") or os.environ.get("ALEXANDRIA_ZIPS_DIR", "")
     if isinstance(zips_dir, str) and zips_dir.strip():
@@ -212,6 +199,7 @@ def _get_forbidden_local_python_dirs(root_dir=None):
     env_epubs = os.environ.get("ALEXANDRIA_EPUB_DIRS", "")
     if env_epubs:
         book_candidates.extend(p.strip() for p in env_epubs.split(os.pathsep) if p.strip())
+    dirs = set()
     for candidate in book_candidates:
         if _has_control_or_nul(candidate):
             continue
@@ -219,13 +207,7 @@ def _get_forbidden_local_python_dirs(root_dir=None):
             os.path.abspath(candidate) if os.path.isabs(candidate)
             else os.path.abspath(os.path.join(data_dir, candidate))
         )
-        cand_real = os.path.normcase(os.path.realpath(resolved_candidate))
-        cand_prefix = cand_real if cand_real.endswith(os.sep) else cand_real + os.sep
-        if not (any(target == cand_real or target.startswith(cand_prefix)
-                    for target in protected_targets)
-                or any(folder.startswith(cand_prefix) for folder in interpreter_dirs)):
-            dirs.append(resolved_candidate)
-
+        dirs.add(os.path.normcase(os.path.realpath(resolved_candidate)))
     return dirs
 
 
@@ -327,7 +309,11 @@ def validate_local_python(python_executable, root_dir=None, *, required=False,
         )
 
     resolved = os.path.realpath(normalized)
-    if _is_in_forbidden_dir(resolved, forbidden_dirs):
+    # A broad book folder, such as the home folder, can hold trusted interpreters in
+    # its subfolders. Only a Python placed directly in a book folder is refused.
+    parents = {os.path.normcase(os.path.realpath(os.path.dirname(path)))
+               for path in (normalized, resolved)}
+    if _is_in_forbidden_dir(resolved, forbidden_dirs) or parents & _get_book_dirs():
         raise ValueError(
             "local_python cannot reside inside an uploaded, generated, or book directory"
         )

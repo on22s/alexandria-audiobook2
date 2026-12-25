@@ -443,6 +443,67 @@ class BenchmarkLocalPythonUnitTests(unittest.TestCase):
                  config(key, external_py.parent, str(external_py)):
                 self._assert_rejected_without_path_leak(str(external_py), root_dir=root)
 
+    def _config(self, rocm_python="", books=()):
+        return patch.object(core, "_load_voicelab_config", return_value={
+            "rocm_python": str(rocm_python), "zips_dir": "", "epub_dirs": [str(b) for b in books]})
+
+    def test_python_directly_in_book_folder_stays_refused_beside_other_interpreters(self):
+        direct = self.books / ("python.exe" if os.name == "nt" else "python")
+        shutil.copy2(os.path.realpath(sys.executable), direct)
+        nested = _create_venv_python(self.books / "envs" / "other")
+        with self._config(direct, [self.books]), \
+             patch.dict(os.environ, {"ALEXANDRIA_QWEN_PYTHON": str(nested)}):
+            self.assertEqual(str(nested), env.validate_local_python(str(nested), root_dir=str(self.tmp)))
+            self._assert_rejected_without_path_leak(str(direct))
+
+    def test_book_folder_rule_follows_links_to_the_real_folder(self):
+        name = "python.exe" if os.name == "nt" else "python"
+        disk_python = _create_venv_python(self.tmp / "disk" / "rocm")
+        linked = self.books / "rocm" / disk_python.parent.name / name
+        create_test_symlink_or_skip(self.books / "rocm", self.tmp / "disk" / "rocm", target_is_directory=True)
+        with self.subTest("environment folder linked into the book folder"), \
+             self._config(linked, [self.books]):
+            self.assertEqual(str(linked), env.validate_local_python(str(linked), root_dir=str(self.tmp)))
+
+        base = self.books / "bases" / "bin" / name
+        base.parent.mkdir(parents=True)
+        shutil.copy2(os.path.realpath(sys.executable), base)
+        python = self.tmp / "preparer_env" / disk_python.parent.name / name
+        python.parent.mkdir(parents=True)
+        python.symlink_to(base)
+        with self.subTest("base of a project environment below the book folder"), \
+             self._config(books=[self.books]):
+            self.assertEqual(str(python), env.validate_local_python(str(python), root_dir=str(self.tmp)))
+
+        direct = self.books / name
+        shutil.copy2(base, direct)
+        alias = self.tmp / "alias"
+        alias.symlink_to(self.books, target_is_directory=True)
+        python.unlink()
+        python.symlink_to(direct)
+        outward = self.books / name.replace("python", "python3")
+        outward.symlink_to(disk_python)
+        for label, candidate, books in (
+                ("book folder reached through a link", alias / name, self.books),
+                ("link out of a book folder reached through a link", alias / outward.name, self.books),
+                ("book folder configured as a link", direct, alias),
+                ("project environment linked to it", python, self.books)):
+            with self.subTest(label), self._config(candidate, [books]):
+                self._assert_rejected_without_path_leak(str(candidate))
+
+    def test_upload_folder_stays_refused_for_a_configured_interpreter_in_a_subfolder(self):
+        nested = _create_venv_python(self.uploads / "envs" / "x")
+        with self._config(nested, [self.uploads]):
+            self._assert_rejected_without_path_leak(str(nested))
+
+    def test_folders_beside_or_below_an_environment_bin_are_not_allowed(self):
+        python = _create_venv_python(self.tmp / "app" / "env")
+        for folder in (python.parent / "sub", python.parent.with_name(python.parent.name + "2")):
+            folder.mkdir()
+            shutil.copy2(os.path.realpath(sys.executable), folder / python.name)
+            with self.subTest(folder=folder.name):
+                self._assert_rejected_without_path_leak(str(folder / python.name))
+
     def test_only_the_configured_name_is_allowed_beside_an_external_interpreter(self):
         external_py = _create_venv_python(self.tmp / "custom_rocm_env")
         suffix = ".exe" if os.name == "nt" else ""
