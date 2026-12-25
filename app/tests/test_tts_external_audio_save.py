@@ -163,6 +163,15 @@ class ExternalPredictionValidationTests(unittest.TestCase):
             self.assertEqual(raw, output.read_bytes())
             self.assertFalse(good_dir.exists())
 
+            err_dir = root / "pred_err"
+            err_dir.mkdir()
+            fifo = err_dir / "audio.fifo"
+            os.mkfifo(fifo)
+            err_pred = ExternalPrediction(str(fifo), err_dir)
+            with self.assertRaisesRegex(GeneratedAudioError, "regular file"):
+                engine._save_external_prediction(err_pred, str(output), None, "Hi")
+            self.assertFalse(err_dir.exists())
+
     def test_missing_and_empty_regular_files_preserve_failure_contract(self):
         engine = _new_engine()
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,7 +221,16 @@ class ExternalPredictionValidationTests(unittest.TestCase):
             regular = root / "file.wav"
             regular.write_bytes(b"RIFF")
             not_a_dir_child = str(regular / "child.wav")
-            for result, text in (((), None), (("\ud800",), "Hi"), ((not_a_dir_child,), "Hi")):
+            loop_dir = root / "pred_loop"
+            os.symlink(loop_dir, loop_dir)
+            long_src = str(root / ("a" * 300 + ".wav"))
+            for result, text in (
+                ((), None),
+                (("\ud800",), "Hi"),
+                ((not_a_dir_child,), "Hi"),
+                ((str(loop_dir / "a.wav"),), "Hi"),
+                ((long_src,), "Hi"),
+            ):
                 with self.subTest(result=result, text=text):
                     ok, failures = _capture_failures(
                         lambda r=result, t=text: engine._save_external_prediction(r, str(output), None, t)
@@ -220,6 +238,22 @@ class ExternalPredictionValidationTests(unittest.TestCase):
                     self.assertFalse(ok)
                     self.assertEqual(1, len(failures))
                     self.assertEqual("invalid_audio", failures[0].category)
+            denied_src = root / "denied.wav"
+            denied_src.write_bytes(b"RIFF")
+            real_lstat = os.lstat
+
+            def deny_lstat(path):
+                if path == str(denied_src):
+                    raise PermissionError(13, "denied", path)
+                return real_lstat(path)
+
+            with patch.object(tts.os, "lstat", side_effect=deny_lstat):
+                ok, failures = _capture_failures(
+                    lambda: engine._save_external_prediction((str(denied_src),), str(output), None, "Hi")
+                )
+            self.assertFalse(ok)
+            self.assertEqual(1, len(failures))
+            self.assertEqual("invalid_audio", failures[0].category)
 
     def test_prediction_rejects_fifo_and_zero_size_reparse_point_as_non_regular(self):
         engine = _new_engine()
@@ -769,6 +803,82 @@ class ExternalAudioSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "symlink|non-regular"):
                     TTSEngine._save_external_audio(str(src), str(output))
 
+            # 4. Windows cloud/WebDAV st_ino == 0 compatibility: equal (dev, 0) passes,
+            # while dev mismatch, ino mismatch, or size mismatch is rejected.
+            ino0_out = root / "ino0_out.wav"
+
+            def make_ino0_lstat(path):
+                info = real_lstat(path)
+                if path == str(src):
+                    return SimpleNamespace(
+                        st_mode=info.st_mode,
+                        st_dev=5,
+                        st_ino=0,
+                        st_size=info.st_size,
+                    )
+                return info
+
+            def ino0_fstat_same(fd):
+                info = real_fstat(fd)
+                return SimpleNamespace(
+                    st_mode=info.st_mode,
+                    st_dev=5,
+                    st_ino=0,
+                    st_size=info.st_size,
+                )
+
+            with patch.object(tts.os, "lstat", side_effect=make_ino0_lstat), \
+                 patch.object(tts.os, "fstat", side_effect=ino0_fstat_same):
+                self.assertTrue(TTSEngine._save_external_audio(str(src), str(ino0_out)))
+            self.assertEqual(raw, ino0_out.read_bytes())
+
+            for label, f_dev, f_ino, f_size in (
+                ("dev", 6, 0, len(raw)),
+                ("ino", 5, 99, len(raw)),
+                ("size", 5, 0, len(raw) + 1),
+            ):
+                with self.subTest(ino0_mismatch=label):
+                    def ino0_fstat_bad(fd, _d=f_dev, _i=f_ino, _s=f_size):
+                        info = real_fstat(fd)
+                        return SimpleNamespace(
+                            st_mode=info.st_mode,
+                            st_dev=_d,
+                            st_ino=_i,
+                            st_size=_s,
+                        )
+
+                    with patch.object(tts.os, "lstat", side_effect=make_ino0_lstat), \
+                         patch.object(tts.os, "fstat", side_effect=ino0_fstat_bad):
+                        with self.assertRaisesRegex(GeneratedAudioError, "changed|regular file"):
+                            TTSEngine._save_external_audio(str(src), str(output2))
+
+            # 5. Windows reparse point planted on output_path during validation is rejected before publish.
+            reparse_raced = root / "reparse_raced.wav"
+            from audio_validation import validate_generated_audio as real_validate
+
+            def plant_reparse_target(staging_path, *args, **kwargs):
+                res = real_validate(staging_path, *args, **kwargs)
+                reparse_raced.write_bytes(b"prior")
+                return res
+
+            def lstat_reparse_raced(path):
+                info = real_lstat(path)
+                if path == str(reparse_raced):
+                    return SimpleNamespace(
+                        st_mode=stat.S_IFREG | 0o600,
+                        st_dev=info.st_dev,
+                        st_ino=info.st_ino,
+                        st_size=info.st_size,
+                        st_file_attributes=0x400,
+                    )
+                return info
+
+            with patch.object(tts.os, "lstat", side_effect=lstat_reparse_raced), \
+                 patch("audio_validation.validate_generated_audio", side_effect=plant_reparse_target), \
+                 patch.object(tts, "publish_audio_output", side_effect=AssertionError("should not publish")):
+                with self.assertRaisesRegex(ValueError, "symlink|non-regular"):
+                    TTSEngine._save_external_audio(str(src), str(reparse_raced))
+
     def test_valid_244_to_255_byte_output_filenames_succeed_without_enametoolong(self):
         raw = _make_wav_bytes()
         with tempfile.TemporaryDirectory() as tmp:
@@ -794,9 +904,29 @@ class ExternalAudioSafetyTests(unittest.TestCase):
             src.write_bytes(raw)
             output = root / "output.wav"
             events = []
+            read_sizes = []
             real_fsync = os.fsync
+            real_fdopen = os.fdopen
             real_publish = tts.publish_audio_output
             from audio_validation import validate_generated_audio as real_validate
+
+            class _ReadSpy:
+                def __init__(self, inner):
+                    self.inner = inner
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return self.inner.__exit__(*args)
+
+                def read(self, size=-1):
+                    read_sizes.append(size)
+                    return self.inner.read(size)
+
+            def spy_fdopen(fd, mode, *args, **kwargs):
+                handle = real_fdopen(fd, mode, *args, **kwargs)
+                return _ReadSpy(handle) if mode == "rb" else handle
 
             def spy_fsync(fd):
                 info = os.fstat(fd)
@@ -811,12 +941,15 @@ class ExternalAudioSafetyTests(unittest.TestCase):
                 events.append(("publish", os.path.basename(staging_path)))
                 return real_publish(staging_path, output_path, cancelled)
 
-            with patch.object(tts.os, "fsync", side_effect=spy_fsync), \
+            with patch.object(tts.os, "fdopen", side_effect=spy_fdopen), \
+                 patch.object(tts.os, "fsync", side_effect=spy_fsync), \
                  patch("audio_validation.validate_generated_audio", side_effect=spy_validate), \
                  patch.object(tts, "publish_audio_output", side_effect=spy_publish):
                 self.assertTrue(TTSEngine._save_external_audio(str(src), str(output)))
 
             self.assertEqual(["fsync", "validate", "publish"], [kind for kind, _ in events])
+            self.assertGreaterEqual(len(read_sizes), 2)
+            self.assertTrue(all(0 < size <= 64 * 1024 for size in read_sizes))
             self.assertEqual(len(raw), events[0][1])
             self.assertTrue(events[1][1].startswith(".ext-audio."))
             self.assertTrue(events[1][1].endswith(".tmp"))
@@ -948,6 +1081,74 @@ class ExternalAudioSafetyTests(unittest.TestCase):
                             os.fstat(fd)
                     self.assertEqual([], list(root.glob(".ext-audio.*.tmp")))
 
+            # 7. os.close(src_fd) failure in finally must not mask original fdopen error.
+            tracked_src = []
+            real_close = os.close
+
+            def track_src_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if path == str(src):
+                    tracked_src.append(fd)
+                return fd
+
+            def fail_src_close(fd):
+                if fd in tracked_src:
+                    real_close(fd)
+                    raise OSError(9, "bad fd on close")
+                return real_close(fd)
+
+            with patch.object(tts.os, "open", side_effect=track_src_open), \
+                 patch.object(tts.os, "fdopen", side_effect=RuntimeError("original fdopen error")), \
+                 patch.object(tts.os, "close", side_effect=fail_src_close):
+                with self.assertLogs("tts", level="WARNING"):
+                    with self.assertRaisesRegex(RuntimeError, "original fdopen error"):
+                        TTSEngine._save_external_audio(str(src), str(output))
+
+            # 8. publish_audio_output returning False does not call record_tts_audio.
+            with patch.object(tts, "publish_audio_output", return_value=False), \
+                 patch.object(tts, "record_tts_audio", side_effect=AssertionError("should not record")):
+                self.assertFalse(TTSEngine._save_external_audio(str(src), str(output)))
+            self.assertEqual([], list(root.glob(".ext-audio.*.tmp")))
+
+            # 9. Successful copy closes src_fd and dst_fd exactly once via file handles (no double-close).
+            raw_fds = []
+            closed_fds = []
+
+            def track_raw_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if path == str(src):
+                    raw_fds.append(fd)
+                return fd
+
+            def track_raw_mkstemp(*args, **kwargs):
+                fd, path = real_mkstemp(*args, **kwargs)
+                raw_fds.append(fd)
+                return fd, path
+
+            def spy_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+
+            with patch.object(tts.os, "open", side_effect=track_raw_open), \
+                 patch.object(tts.tempfile, "mkstemp", side_effect=track_raw_mkstemp), \
+                 patch.object(tts.os, "close", side_effect=spy_close):
+                self.assertTrue(TTSEngine._save_external_audio(str(src), str(output)))
+            self.assertEqual(2, len(raw_fds))
+            self.assertTrue(set(raw_fds).isdisjoint(closed_fds))
+
+            # 10. Non-FileNotFoundError from os.lstat(output_path) propagates instead of being swallowed.
+            real_lstat = os.lstat
+
+            def deny_dst_lstat(path):
+                if path == str(output):
+                    raise PermissionError(13, "denied", path)
+                return real_lstat(path)
+
+            with patch.object(tts.os, "lstat", side_effect=deny_dst_lstat), \
+                 patch.object(tts.os, "open", side_effect=AssertionError("should not open")):
+                with self.assertRaisesRegex(PermissionError, "denied"):
+                    TTSEngine._save_external_audio(str(src), str(output))
+
     def test_symlink_output_path_is_rejected_before_copy_and_before_publish(self):
         raw = _make_wav_bytes()
         with tempfile.TemporaryDirectory() as tmp:
@@ -999,6 +1200,11 @@ class ExternalAudioSafetyTests(unittest.TestCase):
             self.assertTrue(TTSEngine._save_external_audio(src, out_path))
             self.assertEqual(expected, out_path.read_bytes())
             self.assertEqual([], list(root.glob(".ext-audio.*.tmp")))
+
+            engine = _new_engine()
+            list_out = root / "published_list.wav"
+            self.assertTrue(engine._save_external_prediction([str(src)], str(list_out), None, "Hi"))
+            self.assertEqual(expected, list_out.read_bytes())
 
             # Bare filename with empty os.path.dirname(output_path) stages in "." safely.
             cwd = os.getcwd()

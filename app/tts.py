@@ -4341,6 +4341,8 @@ class TTSEngine:
                 raise GeneratedAudioError(
                     f"External TTS audio file exceeds maximum size of {max_audio_bytes} bytes."
                 )
+            if src_info.st_ino == 0 and src_info.st_size != source_lstat.st_size:
+                raise GeneratedAudioError("External TTS audio source changed or is not a regular file.")
 
             if cancelled and cancelled.is_set():
                 return False
@@ -4435,7 +4437,7 @@ class TTSEngine:
             generated_audio_filepath = result[0]
             try:
                 source_info = os.lstat(generated_audio_filepath)
-            except (FileNotFoundError, NotADirectoryError, UnicodeEncodeError):
+            except (OSError, ValueError):
                 print(f"Error: No audio file generated for {text_len} chars")
                 apply_tts_failure("External TTS returned no audio file.", "invalid_audio",
                                   "Check the TTS server logs before retrying.")
