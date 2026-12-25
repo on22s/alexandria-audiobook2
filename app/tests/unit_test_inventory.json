@@ -26173,6 +26173,7 @@
     , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_lone_surrogates_are_rejected_safely"
     , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_malformed_and_truncated_escapes_raise_harvest_error"
     , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_matches_node_js_strict_mode_evaluation"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_multiline_continued_string_errors_report_offending_line"
     , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_surrogate_pairs_decode_to_astral_code_points"
     , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_unicode_four_digit_escapes_in_both_readers"
     , "tests.test_ui_catalog_escapes.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"

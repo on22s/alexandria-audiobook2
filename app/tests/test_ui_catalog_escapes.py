@@ -160,6 +160,9 @@ class JsEscapeUnitTests(unittest.TestCase):
             (r"'\u{D83D}\uDE00'", "\U0001f600"),
             ("'\\uD83D\\\n\\uDE00'", "\U0001f600"),
             ("'\\uD83D\\\r\n\\uDE00'", "\U0001f600"),
+            ("'\\uD83D\\\r\\uDE00'", "\U0001f600"),
+            ("'\\uD83D\\\u2028\\uDE00'", "\U0001f600"),
+            ("'\\uD83D\\\u2029\\uDE00'", "\U0001f600"),
         )
         for literal, expected in cases:
             with self.subTest(literal=literal):
@@ -214,6 +217,8 @@ class JsEscapeUnitTests(unittest.TestCase):
             ("'a\\\rb'", "ab"),
             ("'a\\\u2028b'", "ab"),
             ("'a\\\u2029b'", "ab"),
+            ("'a\u2028b'", "a\u2028b"),
+            ("'a\u2029b'", "a\u2029b"),
             (r"'it\'s \u00b7 ok'", "it's \u00b7 ok"),
             (r'"say \"hi\" \x21"', 'say "hi" !'),
         )
@@ -235,6 +240,8 @@ class JsEscapeUnitTests(unittest.TestCase):
             r"'\uD800\n'",
             r"'\uD800\x41'",
             r"'\uD800\0'",
+            r"'\uD800\0\uDC00'",
+            r"'\uD800\n\uDC00'",
             r"'\uD800\u0020'",
             r"'\uD800\u{1F600}'",
             r"'\uD800\uD800\uDC00'",
@@ -290,6 +297,14 @@ class JsEscapeUnitTests(unittest.TestCase):
             r"'\8'",
             "'unterminated",
             "'trailing\\",
+            "'\\0",
+            "'a\\\r",
+            "'a\nb'",
+            '"a\nb"',
+            "'a\rb'",
+            '"a\rb"',
+            "'a\r\nb'",
+            "'a\\\n\rb'",
         )
         for literal in bad_literals:
             with self.subTest(literal=literal):
@@ -298,12 +313,20 @@ class JsEscapeUnitTests(unittest.TestCase):
                 with self.assertRaises(EXTRACT.HarvestError):
                     EXTRACT.JsObjectReader(literal, 0)._read_string()
 
-        # Truncated escapes right at EOF must fail as malformed escapes, not as
-        # valid shorter escapes that only fail later on the missing closing quote.
+        # Truncated and malformed escapes must emit specific errors instead of
+        # falling through to Python's raw int() ValueError or quote errors.
         for literal, pattern in (
             (r"'\u123", r"invalid unicode escape"),
+            (r"'\u123g'", r"invalid unicode escape"),
             (r"'\x4", r"invalid hex escape"),
+            (r"'\x4g'", r"invalid hex escape"),
+            (r"'\u{}'", r"invalid unicode code point escape"),
+            (r"'\u{1g}'", r"invalid unicode code point escape"),
             (r"'\u{110000}'", r"out of range"),
+            ("'\\0", r"unterminated string"),
+            ("'a\\\r", r"unterminated string"),
+            ("'a\nb'", r"unescaped newline"),
+            ("'a\\\n\rb'", r"unescaped newline"),
         ):
             with self.subTest(truncated=literal):
                 with self.assertRaisesRegex(EXTRACT.HarvestError, pattern):
@@ -356,15 +379,83 @@ class JsEscapeUnitTests(unittest.TestCase):
             self.assertEqual("Inline \u00b7", help_messages["help.inline"])
 
     def test_harvest_js_reports_filename_and_line_on_malformed_escape(self):
+        with self.assertRaisesRegex(EXTRACT.HarvestError, r"^line 2: invalid unicode escape"):
+            EXTRACT._read_argument("\n'\\u12'", 0)
         with tempfile.TemporaryDirectory() as directory:
-            js_file = Path(directory) / "broken.js"
-            js_file.write_text("const x = 1;\nt('k.bad', 'Broken \\u12');\n", encoding="utf-8")
-            with self.assertRaisesRegex(EXTRACT.HarvestError, r"broken\.js:2:"):
-                EXTRACT.harvest_js(js_file, {})
+            root = Path(directory)
+            call_cases = (
+                ("broken_t.js", "const x = 1;\nt('k.bad', 'Broken \\u12');\n", r"broken_t\.js:2:"),
+                (
+                    "broken_node.js",
+                    "const x = 1;\ncreateUiMessageNode('span', 'k.bad', 'Broken \\u12');\n",
+                    r"broken_node\.js:2:",
+                ),
+                (
+                    "broken_safety.js",
+                    "const x = 1;\nrenderUiSafety(target, 'k.bad', 'Broken \\u12');\n",
+                    r"broken_safety\.js:2:",
+                ),
+                (
+                    "broken_set.js",
+                    "const x = 1;\nsetUiMessage(target, 'k.bad', 'Broken \\u12');\n",
+                    r"broken_set\.js:2:",
+                ),
+                (
+                    "broken_fmt.js",
+                    "const x = 1;\nformatUiSafetyText('k.bad', 'Broken \\u12');\n",
+                    r"broken_fmt\.js:2:",
+                ),
+            )
+            for filename, code, pattern in call_cases:
+                with self.subTest(filename=filename):
+                    js_file = root / filename
+                    js_file.write_text(code, encoding="utf-8")
+                    with self.assertRaisesRegex(EXTRACT.HarvestError, pattern):
+                        EXTRACT.harvest_js(js_file, {})
+
+            help_file = root / "app-help.js"
+            help_file.write_text(
+                "const FIELD_HELP = {a: {what: 'ok'}};\n"
+                "const ACTION_HELP = {a: 'ok'};\n"
+                "const ITEM_HELP = {a: 'ok'};\n"
+                "const NAV_HELP = {a: 'ok'};\n"
+                "const DYNAMIC_FIELD_HELP = {a: 'ok'};\n"
+                "const CHANGED_FIELD_HELP = {u: {f: 'ok'}};\n"
+                "t('help.inline', 'Broken \\u12');\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(EXTRACT.HarvestError, r"app-help\.js:7:"):
+                EXTRACT.harvest_help(help_file, {})
 
     def test_help_reader_reports_filename_and_line_on_malformed_escape(self):
         reader = EXTRACT.JsObjectReader("{\n  key: 'Broken \\u12'\n}", 0)
         with self.assertRaisesRegex(EXTRACT.HarvestError, r"app-help\.js:2:"):
+            reader.read_object()
+
+    def test_multiline_continued_string_errors_report_offending_line(self):
+        cases = (
+            ("lf_bad_u", "t('k', 'a\\\nb\\\n\\u12');\n", r"multi\.js:3: invalid unicode escape"),
+            ("crlf_bad_u", "t('k', 'a\\\r\nb\\\r\n\\u12');\n", r"multi\.js:3: invalid unicode escape"),
+            ("cr_bad_u", "t('k', 'a\\\rb\\\r\\u12');\n", r"multi\.js:3: invalid unicode escape"),
+            ("lf_bad_x", "t('k', 'a\\\nb\\\n\\x4');\n", r"multi\.js:3: invalid hex escape"),
+            ("lf_bad_decimal", "t('k', 'a\\\nb\\\n\\1');\n", r"multi\.js:3: unsupported decimal escape"),
+            ("lf_unterm", "t('k', 'a\\\nb\\\nc", r"multi\.js:1: unterminated string"),
+            ("lf_lone_high", "t('k', '\\uD83D\\\n\\u0041');\n", r"multi\.js:1: unpaired UTF-16 high surrogate"),
+            ("lf_lone_high_quote", "t('k', '\\uD83D\\\n');\n", r"multi\.js:1: unpaired UTF-16 high surrogate"),
+            ("lf_unesc_nl", "t('k', 'a\\\nb\nc');\n", r"multi\.js:2: unescaped newline"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for name, code, pattern in cases:
+                with self.subTest(name=name):
+                    js_file = Path(directory) / "multi.js"
+                    js_file.write_text(code, encoding="utf-8", newline="")
+                    with self.assertRaisesRegex(EXTRACT.HarvestError, pattern):
+                        EXTRACT.harvest_js(js_file, {})
+
+        with self.assertRaisesRegex(EXTRACT.HarvestError, r"multi\.js:3: invalid unicode escape"):
+            EXTRACT._read_argument("'a\\\rb\\\r\\u12'", 0, source="multi.js")
+        reader = EXTRACT.JsObjectReader("{\n  key: 'a\\\nb\\\n\\u12'\n}", 0)
+        with self.assertRaisesRegex(EXTRACT.HarvestError, r"app-help\.js:4: invalid unicode escape"):
             reader.read_object()
 
     def test_matches_node_js_strict_mode_evaluation(self):
@@ -372,17 +463,42 @@ class JsEscapeUnitTests(unittest.TestCase):
             r"'Persona review: {persona} \u00b7 Voice review: {voice}'",
             r"'\u00b7\u00B7\u2014\u30fb\ud7ff\ue000'",
             r"'\uD83D\uDE00\uD800\uDC00\uDBFF\uDFFF'",
-            r"'\u{0}\u{b7}\u{0000b7}\u{1F600}\u{10FFFF}'",
+            r"'\u{0}\u{b7}\u{0000b7}\u{00000041}\u{1F600}\u{10FFFF}'",
             r"'\u{D83D}\u{DE00}\uD83D\u{DE00}\u{D83D}\uDE00'",
             r"'\x00\x20\x41\x7f\xb7\xff'",
             r"'\n\r\t\b\f\v\\\'\"\`\/\0a'",
             "'a\\\nb\\\r\nc\\\rd\\\u2028e\\\u2029f'",
+            "'a\u2028b\u2029c'",
             "'\\uD83D\\\n\\uDE00'",
+            "'\\uD83D\\\r\n\\uDE00'",
+            "'\\uD83D\\\r\\uDE00'",
+            "'\\uD83D\\\u2028\\uDE00'",
+            "'\\uD83D\\\u2029\\uDE00'",
+        ]
+        rejected_literals = [
+            "'a\nb'",
+            '"a\nb"',
+            "'a\rb'",
+            "'a\\\n\rb'",
+            r"'\00'",
+            r"'\09'",
+            r"'\1'",
+            r"'\9'",
+            r"'\u{}'",
+            r"'\u{110000}'",
+            r"'\u123'",
+            r"'\x4'",
         ]
         script = (
             '"use strict";\n'
-            "const values = [" + ", ".join(literals) + "];\n"
-            "process.stdout.write(JSON.stringify(values));\n"
+            "const good = " + json.dumps(literals) + ";\n"
+            "const bad = " + json.dumps(rejected_literals) + ";\n"
+            "const ok = good.map(s => (new Function('\"use strict\"; return (' + s + ');'))());\n"
+            "const err = bad.map(s => {\n"
+            "  try { (new Function('\"use strict\"; return (' + s + ');'))(); return false; }\n"
+            "  catch (e) { return e instanceof SyntaxError; }\n"
+            "});\n"
+            "process.stdout.write(JSON.stringify({ ok, err }));\n"
         )
         result = subprocess.run(
             ["node", "-e", script],
@@ -392,10 +508,17 @@ class JsEscapeUnitTests(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(0, result.returncode, result.stderr)
-        expected_values = json.loads(result.stdout)
-        for literal, expected in zip(literals, expected_values, strict=True):
+        payload = json.loads(result.stdout)
+        for literal, expected in zip(literals, payload["ok"], strict=True):
             with self.subTest(literal=literal):
                 self.assertEqual((expected, expected), _read_both(literal))
+        for literal, is_syntax_error in zip(rejected_literals, payload["err"], strict=True):
+            with self.subTest(rejected=literal):
+                self.assertTrue(is_syntax_error, literal)
+                with self.assertRaises(EXTRACT.HarvestError):
+                    EXTRACT._read_argument(literal, 0)
+                with self.assertRaises(EXTRACT.HarvestError):
+                    EXTRACT.JsObjectReader(literal, 0)._read_string()
 
 
 class JsEscapePropertyTests(unittest.TestCase):

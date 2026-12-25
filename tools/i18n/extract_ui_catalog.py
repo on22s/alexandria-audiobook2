@@ -214,12 +214,43 @@ def _emit_code_point(chunks, pending_high, code_point):
     return None
 
 
+class _JsStringError(ValueError):
+    """ValueError carrying the character offset of the offending token."""
+
+    def __init__(self, message, offset):
+        super().__init__(message)
+        self.offset = offset
+
+
+def _line_number(text, offset):
+    """Return the 1-based line number for `offset` across LF, CRLF, and CR."""
+    return (
+        text.count("\n", 0, offset)
+        + text.count("\r", 0, offset)
+        - text.count("\r\n", 0, offset)
+        + 1
+    )
+
+
 def _read_js_string(text, index):
     """Read a single- or double-quoted JS string literal starting at `index`."""
+    start = index
     quote = text[index]
     index += 1
     chunks = []
     pending_high = None
+    pending_offset = None
+
+    def emit(code_point, at):
+        nonlocal pending_high, pending_offset
+        try:
+            next_high = _emit_code_point(chunks, pending_high, code_point)
+        except ValueError as error:
+            error_offset = pending_offset if pending_high is not None else at
+            raise _JsStringError(str(error), error_offset) from error
+        pending_offset = at if next_high is not None else None
+        pending_high = next_high
+
     while index < len(text):
         char = text[index]
         if char == "\\":
@@ -233,30 +264,40 @@ def _read_js_string(text, index):
                 index += 2
                 continue
             if escape == "u":
-                code_point, index = _decode_unicode_escape(text, index)
-                pending_high = _emit_code_point(chunks, pending_high, code_point)
+                err_at = index
+                try:
+                    code_point, index = _decode_unicode_escape(text, index)
+                except ValueError as error:
+                    raise _JsStringError(str(error), err_at) from error
+                emit(code_point, err_at)
                 continue
             if escape == "x":
-                code_point, index = _decode_hex_escape(text, index)
-                pending_high = _emit_code_point(chunks, pending_high, code_point)
+                err_at = index
+                try:
+                    code_point, index = _decode_hex_escape(text, index)
+                except ValueError as error:
+                    raise _JsStringError(str(error), err_at) from error
+                emit(code_point, err_at)
                 continue
             if escape == "0" and (index + 2 >= len(text) or text[index + 2] not in "0123456789"):
-                pending_high = _emit_code_point(chunks, pending_high, 0)
+                emit(0, index)
                 index += 2
                 continue
             if escape in "0123456789":
-                raise ValueError(f"unsupported decimal escape \\{escape}")
+                raise _JsStringError(f"unsupported decimal escape \\{escape}", index)
             decoded = UNESCAPE.get(escape, escape)
-            pending_high = _emit_code_point(chunks, pending_high, ord(decoded))
+            emit(ord(decoded), index)
             index += 2
             continue
+        if char in "\n\r":
+            raise _JsStringError("unescaped newline in string literal", index)
         if char == quote:
             if pending_high is not None:
-                raise ValueError(f"unpaired UTF-16 high surrogate \\u{pending_high:04x}")
+                raise _JsStringError(f"unpaired UTF-16 high surrogate \\u{pending_high:04x}", pending_offset)
             return "".join(chunks), index + 1
-        pending_high = _emit_code_point(chunks, pending_high, ord(char))
+        emit(ord(char), index)
         index += 1
-    raise ValueError("unterminated string")
+    raise _JsStringError("unterminated string", start)
 
 
 def _read_argument(text, index, source=None):
@@ -266,8 +307,8 @@ def _read_argument(text, index, source=None):
         return None, index
     try:
         return _read_js_string(text, index)
-    except ValueError as error:
-        line = text.count("\n", 0, index) + 1
+    except _JsStringError as error:
+        line = _line_number(text, error.offset)
         prefix = f"{source}:{line}" if source else f"line {line}"
         raise HarvestError(f"{prefix}: {error}") from error
 
@@ -396,8 +437,8 @@ class JsObjectReader:
     def _read_string(self):
         try:
             value, self.index = _read_js_string(self.text, self.index)
-        except ValueError as error:
-            line = self.text.count("\n", 0, self.index) + 1
+        except _JsStringError as error:
+            line = _line_number(self.text, error.offset)
             raise HarvestError(f"app-help.js:{line}: {error}") from error
         return value
 
