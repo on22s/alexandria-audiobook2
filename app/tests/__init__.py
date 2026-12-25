@@ -66,6 +66,14 @@ if not _is_inherited_test_gpu_lock():
     if 'experiments.gpu_guard' in sys.modules:
         sys.modules['experiments.gpu_guard'].default_lock.cache_clear()
 
+# Give each test process its own data folder, so that two of them in one checkout
+# never share a task lock or a book lock (#3930). A folder set by the caller stays,
+# and a process that a test starts inherits the folder of its parent.
+if not os.environ.get('ALEXANDRIA_DATA_DIR', '').strip():
+    _test_data_dir = tempfile.TemporaryDirectory(prefix='aa2-test-data-', ignore_cleanup_errors=True)
+    atexit.register(_test_data_dir.cleanup)
+    os.environ['ALEXANDRIA_DATA_DIR'] = _test_data_dir.name
+
 # Fail every test in which the app gave up on a lock (#3969).
 from tests import lock_watch
 

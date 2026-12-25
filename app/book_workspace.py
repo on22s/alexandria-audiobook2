@@ -26,7 +26,7 @@ WORKSPACE_ENUMS = {
     'exportStatus': ['unavailable', 'observed'],
     'exportInputs': ['not_rechecked'],
     'audioStatus': ['not_started', 'files_present', 'needs_attention', 'unavailable'],
-    'outputStatus': ['present_unverified', 'historical_source_scope', 'not_found', 'unavailable'],
+    'outputStatus': ['present_unverified', 'historical_source_scope', 'historical_previous_book', 'not_found', 'unavailable'],
     'nextTab': ['script', 'voices', 'editor', 'audio'],
 }
 

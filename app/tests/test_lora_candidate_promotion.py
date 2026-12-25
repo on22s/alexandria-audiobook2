@@ -73,6 +73,11 @@ def _promotion_fixture(test,models):
 
 class LoraCandidatePromotionTests(unittest.TestCase):
     def setUp(self):
+        self._data_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._data_dir.cleanup)
+        data_dir = patch("core.DATA_DIR", self._data_dir.name)
+        data_dir.start()
+        self.addCleanup(data_dir.stop)
         admission = patch.object(lora, "_require_current_candidate_evidence")
         admission.start()
         self.addCleanup(admission.stop)
@@ -454,6 +459,11 @@ class LoraCheckpointSwapRouteClaimTests(unittest.TestCase):
         _write_real_checkpoint(root,marker)
 
     def setUp(self):
+        self._data_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._data_dir.cleanup)
+        data_dir = patch("core.DATA_DIR", self._data_dir.name)
+        data_dir.start()
+        self.addCleanup(data_dir.stop)
         admission = patch.object(lora, "_require_current_candidate_evidence")
         admission.start()
         self.addCleanup(admission.stop)
@@ -626,7 +636,7 @@ class NativeCheckpointHttpArtifactTests(unittest.TestCase):
                     running=process_state['lora_training']['running']
                     try:
                         process_state['lora_training']['running']=False
-                        with patch.object(lora,'LORA_MODELS_DIR',str(models)),patch.object(lora,'LORA_MODELS_MANIFEST',str(manifest)),patch.object(lora,'project_manager',SimpleNamespace(engine=object())),TestClient(app) as client:
+                        with patch('core.DATA_DIR',tmp),patch.object(lora,'LORA_MODELS_DIR',str(models)),patch.object(lora,'LORA_MODELS_MANIFEST',str(manifest)),patch.object(lora,'project_manager',SimpleNamespace(engine=object())),TestClient(app) as client:
                             if operation=='rollback':
                                 response=client.post('/api/lora/models/voice/promote');self.assertEqual(200,response.status_code)
                                 self.assertEqual('promoted',response.json()['status']);self.assertFalse(process_state['lora_training']['running'])

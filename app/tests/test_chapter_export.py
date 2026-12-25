@@ -604,6 +604,8 @@ class DeferredExportCancelTests(unittest.TestCase):
             require_published_selection(tmp)
             before = {str(path.relative_to(tmp)): path.read_bytes()
                       for path in Path(tmp).rglob("*") if path.is_file()}
+            task_data = stack.enter_context(tempfile.TemporaryDirectory())
+            stack.enter_context(patch.object(core, "DATA_DIR", task_data))
             stack.enter_context(patch.object(core, "process_state", state))
             stack.enter_context(patch.object(editor_module, "process_state", state))
             stack.enter_context(patch.object(core, "_gpu_leases", {}))

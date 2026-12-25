@@ -82,7 +82,8 @@ from utils import (atomic_json_write, file_lock,
                    run_rocm_smi_json, system_has_gpu)
 from run_history import get_run, list_runs
 from runtime_info import get_runtime_info
-from book_state_transaction import ensure_book_state
+from book_state_transaction import allow_damaged_export_records, ensure_book_state
+from voice_storage import raise_book_record_fault
 from chunk_status_journal import get_chunk_status_journal_path
 from lora_evidence import get_tts_model_settings
 from pronunciation import get_pronunciation_model_context, is_pronunciation_settings_dependent
@@ -1703,6 +1704,7 @@ def save_config_document(config):
     try:
         return apply_pronunciation_config_change(config, manager)
     except ValueError as error:
+        raise_book_record_fault(error)
         raise HTTPException(status_code=409, detail=(
             "Settings could not be applied safely. Check saved book/config files and retry; "
             "affected lines may require regeneration.")) from error
@@ -1714,7 +1716,7 @@ def apply_pronunciation_config_change(config, manager):
     # Inspect rules before consulting the engine: legacy saves must reach
     # reset even while a constructor holds its lock. Book ownership keeps rule
     # approval from racing the configuration write and reset.
-    with ensure_book_state(root, recover=False):
+    with allow_damaged_export_records(), ensure_book_state(root, recover=False):
         with manager._chunks_lock, file_lock(manager.chunks_path), file_lock(CONFIG_PATH):
             existing = load_config_for_save()
             normalized = get_config_to_save(config, existing.data)

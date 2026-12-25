@@ -130,7 +130,7 @@ class CastRound3AttestationTests(unittest.TestCase):
 
 
 class CastRound3PromotionAndContestedTests(unittest.TestCase):
-    """Rules B and C: single-alias-only promotion and persistent contested aliases."""
+    """Rules B and C: the names behind a refused label (#3974) and persistent contested aliases."""
 
     def test_frozen_promotion_cases(self):
         cases = [
@@ -139,13 +139,19 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
              [("BRADDOCKS", ("HENRY",))]),
             ("twins_group_two_members",
              [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}],
-             []),
+             [], ["FRED", "GEORGE"]),      # A group is several people: one row each, never one row for both.
             ("category_unattested_key",
              [{"name": "SPEAKERS", "aliases": ["ALICE", "BOB"]}, {"name": "OTHERS", "aliases": ["CAROL"]}],
-             [("CAROL", ())]),
+             [("CAROL", ())], ["ALICE", "BOB", "CAROL"]),
             ("women_men",
              [{"name": "WOMEN", "aliases": ["ALICE", "CAROL"]}, {"name": "MEN", "aliases": ["BOB", "HENRY"]}],
-             []),
+             [], ["ALICE", "BOB", "CAROL", "HENRY"]),
+            ("two_names_of_one_person",
+             [{"name": "PORTER", "aliases": ["BRADDOCKS", "MRS. BRADDOCKS"]}],
+             [], ["MRS. BRADDOCKS=BRADDOCKS"]),
+            ("two_names_and_one_belongs_to_another_row",
+             [{"name": "PORTER", "aliases": ["ALICE", "HENRY"]}, {"name": "BOB", "aliases": ["HENRY"]}],
+             [("BOB", ("HENRY",))], ["ALICE", "BOB=HENRY"]),
             ("single_alias_misspelt_name",
              [{"name": "MRS. BRADDLOCKS", "aliases": ["MRS. BRADDOCKS"]}],
              [("MRS. BRADDOCKS", ())]),
@@ -168,16 +174,20 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
              [{"name": "ALICE", "aliases": []}, {"name": "HENRY", "aliases": ["MRS. BRADDOCKS"]}],
              [("ALICE", ()), ("HENRY", ("MRS. BRADDOCKS",))]),
         ]
-        for tag, cast, want in cases:
+        for tag, cast, want, *finished in cases:       # Two names or more behind a refused label wait for the end of the build (#3974).
             with self.subTest(tag=tag):
                 kept, _, _ = cast_list.get_cast_attested_in_source(cast, SYNTHETIC_TEXT)
                 self.assertEqual(sorted(want), _rows_summary(kept))
+                rows = cast_list._finalize_whole_book_cast(cast, SYNTHETIC_TEXT)[0]
+                self.assertEqual(*(finished or [["=".join((name, *aliases)) for name, aliases in sorted(want)]]),
+                                 sorted("=".join((row["name"], *row["aliases"])) for row in rows))
 
     def test_refused_row_aliases_are_recorded_as_dropped(self):
         # Kills B5: dropped aliases of a refused row are recorded.
         kept, dropped, refused = cast_list.get_cast_attested_in_source(
-            [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}], SYNTHETIC_TEXT)
-        self.assertEqual([], kept)
+            [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}, {"name": "FRED", "aliases": []}, {"name": "GEORGE", "aliases": []}],
+            SYNTHETIC_TEXT)
+        self.assertEqual([{"name": "FRED", "aliases": []}, {"name": "GEORGE", "aliases": []}], kept)
         self.assertEqual([("THE TWINS", "not attested in source text")], refused)
         self.assertEqual(
             [("FRED", "THE TWINS", "its character's name is not attested"),
@@ -336,10 +346,10 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
             self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}], saved["cast"])
             # S11: provenance contested_aliases must contain ONLY contested ALLY, not NARRATOR or ALICE.
             self.assertEqual([{"key": K("ALLY"), "label": "ALLY"}], saved["provenance"]["contested_aliases"])
-            # Line 808: incremental report announces refused unattested name count without leaking ROBERTA.
+            # Line 808: incremental report announces refused unattested name count. The end of the log names ROBERTA (#3974).
             printed = stdout.getvalue()
             self.assertIn("Cast window 2/2: refused 1 unattested cast name(s).", printed)
-            self.assertNotIn("ROBERTA", printed)
+            self.assertIn("Left out ROBERTA: the text that the model read does not have this name.", printed)
 
 
 class CastRound3ReplyShapeTests(unittest.TestCase):
@@ -409,13 +419,15 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cast_list.parse_cast_list('```json\n[{"name": "ALICE"}]\n```\n```json\n[{"name": "BOB"}]\n```')
 
-    def test_refused_names_and_unattested_row_aliases_never_print_to_stdout(self):
-        # Kills R6, R19, Cosmic Ray 740 and 1024.
-        source_text = "Alice spoke. Bob spoke. Fred said hi. George said bye."
+    def test_refused_names_print_with_a_reason_but_unattested_row_aliases_never_do(self):
+        # Kills R6, R19, Cosmic Ray 740 and 1024. The owner of the book sees which characters are missing (#3974).
+        source_text = "Alice spoke. Bob spoke. Fred said hi. George said bye. Then the porter left."
         reply = [
             {"name": "ALICE", "aliases": ["GHOST"]},
             {"name": "SECRET-PAIR", "aliases": ["FRED", "GEORGE"]},
             {"name": "SECRET-SOLO", "aliases": []},
+            {"name": "BOB", "aliases": ["FRED"]},
+            {"name": "PORTER", "aliases": []},
         ]
         for mode in ("--no-incremental", "--incremental"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
@@ -428,13 +440,12 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         self, source, out, Client([reply]), mode, output=stdout)
                 self.assertEqual(0, code)
                 printed = stdout.getvalue()
-                self.assertNotIn("SECRET-PAIR", printed)
-                self.assertNotIn("SECRET-SOLO", printed)
+                self.assertIn("Left out PORTER: the text that the model read has this word with a small letter, not as a name.\n"
+                              "Left out SECRET-PAIR, SECRET-SOLO: the text that the model read does not have this name.\n", printed)
                 self.assertNotIn("GHOST", printed)
                 self.assertNotIn("FRED", printed)
                 self.assertNotIn("GEORGE", printed)
-                self.assertIn("Refused 2 unattested cast name(s).", printed)
-                self.assertIn("Dropped 3 unattested cast alias(es).", printed)
+                self.assertIn("Dropped 2 unattested cast alias(es).", printed)
                 logged = log_path.read_text(encoding="utf-8")
                 self.assertIn("unattested cast name", logged)
                 self.assertIn("SECRET-SOLO", logged)
@@ -455,10 +466,9 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     self, source, out, Client([reply]), "--no-incremental", output=stdout)
             self.assertEqual(0, code)
             printed = stdout.getvalue()
-            self.assertNotIn("MR. SMITH", printed)
+            self.assertIn("Left out MR. SMITH: the text that the model read does not have this name.", printed)
             self.assertNotIn("NARRATOR", printed)
             self.assertNotIn("Dropped alias", printed)
-            self.assertIn("Refused 1 unattested cast name(s).", printed)
             self.assertIn("Dropped 1 unattested cast alias(es).", printed)
         # Also verify a public dropped alias on a KEPT row is NOT miscounted as private (kills line 1145 True).
         reply_mixed = [
@@ -475,7 +485,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     self, source, out, Client([reply_mixed]), "--no-incremental", output=stdout)
             self.assertEqual(0, code)
             printed = stdout.getvalue()
-            self.assertNotIn("MR. SMITH", printed)
+            self.assertNotIn("from MR. SMITH", printed)
             self.assertIn("Dropped alias NARRATOR from ALICE:", printed)
             self.assertIn("Dropped 1 unattested cast alias(es).", printed)
 
@@ -2982,7 +2992,7 @@ class CastWindowContractTests(unittest.TestCase):
     def test_refused_identity_promotion_aggregates_aliases_across_rows(self):
         from three_pass_generate import load_cast
         text = "Then Clara, Cl\u00e1ra, and Nadia told the guards to wait."
-        refused_cases = (
+        kept_cases = (      # Nothing says that CLARA and NADIA behind a refused label are one person (#3974).
             ("multi_and_single", [
                 {"name": "UNSEEN", "aliases": ["CLARA", "NADIA"]},
                 {"name": "UNSEEN", "aliases": ["CLARA"]},
@@ -2996,12 +3006,12 @@ class CastWindowContractTests(unittest.TestCase):
                 {"name": "UNSEEN", "aliases": ["NADIA"]},
             ]),
         )
-        for tag, pair in refused_cases:
+        for tag, pair in kept_cases:
             for order in (pair, pair[::-1]):
                 kept, dropped, refused = cast_list.get_cast_attested_in_source(order, text)
                 self.assertEqual([], kept, tag)
                 self.assertEqual(2, len(refused), tag)
-                self.assertEqual(sum(len(row["aliases"]) for row in order), len(dropped), tag)
+                self.assertCountEqual([("clara", "clara"), ("nadia", "nadia")], [(K(alias), K(name)) for alias, name, _ in dropped], tag)
                 for mode in ("--no-incremental", "--incremental"):
                     with self.subTest(tag=tag, order=order, mode=mode), tempfile.TemporaryDirectory() as directory:
                         source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
@@ -3010,7 +3020,9 @@ class CastWindowContractTests(unittest.TestCase):
                         with patch("generate_script.get_response_log_path",
                                    return_value=str(Path(directory) / "responses.log")):
                             code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
-                        self.assertEqual((1, False), (code, out.exists()))
+                        self.assertEqual((0, True), (code, out.exists()))
+                        saved = json.loads(out.read_bytes())["cast"]
+                        self.assertCountEqual([["clara"], ["nadia"]], [[K(label) for label in (row["name"], *row["aliases"])] for row in saved], tag)
 
         promoted_cases = (
             ("exact_dup", [{"name": "UNSEEN", "aliases": ["CLARA"]}, {"name": "UNSEEN", "aliases": ["CLARA"]}]),
@@ -3024,7 +3036,8 @@ class CastWindowContractTests(unittest.TestCase):
             for order in (pair, pair[::-1]) if pair[0] != pair[1] else (pair,):
                 kept, dropped, refused = cast_list.get_cast_attested_in_source(order, text)
                 self.assertEqual(1, len(kept), tag)
-                self.assertEqual([], dropped, tag)
+                others = [alias for row in order for alias in row["aliases"] if alias in ("GHOST", "NARRATOR")]
+                self.assertEqual([(alias, "UNSEEN", "its character's name is not attested") for alias in others], dropped, tag)
                 self.assertEqual(2, len(refused), tag)
                 expected_name = next(
                     alias for row in order for alias in row["aliases"]
@@ -3045,14 +3058,15 @@ class CastWindowContractTests(unittest.TestCase):
                         self.assertEqual([], saved[0]["aliases"])
                         self.assertEqual({}, load_cast(out)["alias_to_name"])
 
-        # A prior-window alias counts as attested evidence for refused-row promotion cardinality.
+        # ALICE has a row from an earlier window. A refused label doesn't prove that CLARA is ALICE, so CLARA waits for a row (#3974).
         for rows in (
             [{"name": "UNSEEN", "aliases": ["ALICE", "CLARA"]}],
             [{"name": "UNSEEN", "aliases": ["ALICE"]}, {"name": "UNSEEN", "aliases": ["CLARA"]}],
             [{"name": "UNSEEN", "aliases": ["CLARA"]}, {"name": "UNSEEN", "aliases": ["ALICE"]}],
         ):
-            kept, _, _ = cast_list.get_cast_attested_in_source(rows, "Then Clara spoke.", prior_keys={"alice"})
+            kept, dropped, _ = cast_list.get_cast_attested_in_source(rows, "Then Clara spoke.", prior_keys={"alice"})
             self.assertEqual([], kept, rows)
+            self.assertIn(("CLARA", "CLARA", "the reply had it next to a refused name"), dropped, rows)
 
     def test_discarded_unrelated_group_refusal_does_not_carry_tentative_split_into_retry(self):
         from three_pass_generate import load_cast
