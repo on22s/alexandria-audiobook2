@@ -1610,6 +1610,7 @@
     <link rel="stylesheet" href="/static/css/phone-layout.css?v=__APP_BUILD__">
     <link rel="stylesheet" href="/static/css/advanced-intros.css?v=__APP_BUILD__">
     <link rel="stylesheet" href="/static/css/pc98-theme.css?v=__APP_BUILD__">
+    <link rel="stylesheet" href="/static/css/pixel-art.css?v=__APP_BUILD__">
 </head>
 <body>
     <a id="skip-main-link" class="visually-hidden-focusable position-fixed top-0 start-0 btn btn-primary" style="z-index:1100;" href="#app-main" data-i18n="shell.skip-content">Skip to main content</a>
@@ -1730,6 +1731,7 @@
                         <button type="button" class="btn btn-primary" id="workspace-continue" onclick="continueBookWorkspace()" disabled data-i18n="home.workspace.continue">Continue</button>
                     </div>
                     <div id="workspace-empty" class="mb-3" hidden>
+                        <span class="pixel-art" data-pixel-art="home" aria-hidden="true"></span>
                         <p data-i18n="home.workspace.no-book">Choose a source to begin, or open Script to review the workflow.</p>
                         <button type="button" class="btn btn-sm btn-outline-primary" data-help-key="scriptIngestUpload" onclick="activateTab('script'); document.getElementById('file-upload').click()" data-i18n="home.workspace.choose-source">Choose a source</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" data-help-key="openScriptWorkspace" onclick="activateTab('script')" data-i18n="home.workspace.open-script">Open Script</button>
@@ -2746,6 +2748,7 @@
                             </ol>
                         </div>
                         <p class="small" id="script-ingest-metadata"></p>
+                        <span class="pixel-art" data-pixel-art="upload" aria-hidden="true"></span>
                         <p class="small" data-i18n="script.ingest.analysis-help">Build and review the character roster here, then generate the script for scene context. There is no separate scene-analysis job. Source statistics describe the accepted text; chapter headings and reading time are estimates, not an audio plan.</p>
                         <p class="small" id="script-ingest-feedback" role="status" aria-live="polite"></p>
                         <div class="d-flex flex-wrap gap-2 mb-3">
@@ -3214,6 +3217,7 @@
                 </div>
                 <div class="card-body p-0">
                     <div id="script-progress" class="tp-wrap px-2 pt-2" hidden>
+                        <span class="pixel-art" data-pixel-art="script" aria-hidden="true"></span>
                         <div class="tp-head"><span class="tp-label" id="script-progress-label"></span><b class="tp-value" id="script-progress-value"></b></div>
                         <div id="script-progress-bar" class="tp tp-ticks" role="progressbar" aria-labelledby="script-progress-label" aria-valuemin="0" aria-valuemax="100" aria-busy="true"><div class="tp-fill"></div><span class="tp-lead" aria-hidden="true"></span></div>
                     </div>
@@ -3251,6 +3255,7 @@
                     </div>
                 </div>
                 <div class="card-body">
+                    <span class="pixel-art" data-pixel-art="voices" aria-hidden="true"></span>
                     <p data-i18n="voices.intro">Voices are detected from the generated script. Changes are saved automatically.</p>
                     <div id="voice-save-drafts" aria-live="polite"></div>
                     <p class="small" id="voice-essential-help" data-i18n="voices.essential.help">Pick a voice, listen to a sample, then explicitly mark Ready. Persona and voice approvals remain separate; Ready does not approve either.</p>
@@ -3406,6 +3411,7 @@
                 </div>
                 <div class="card-body">
                     <section data-advanced-intro="designer"></section>
+                    <span class="pixel-art" data-pixel-art="designer" aria-hidden="true"></span>
                     <p data-i18n="designer.intro">Design new voices from text descriptions. Generated voices can be saved and used as clone sources in the Voices tab.</p>
 
                     <div class="row g-3 mb-3">
@@ -3495,6 +3501,7 @@
                         <span id="casting-playback-status" class="small" role="status" aria-live="polite"></span>
 
                     </div>
+                    <span class="pixel-art" data-pixel-art="casting" aria-hidden="true"></span>
                     <div id="casting-results"><p class="text-muted mb-0" data-i18n="casting.results.empty">Open this tab to load the casting library.</p></div>
                     <div id="casting-pagination" class="mt-3" data-i18n-attr="aria-label:casting.pagination.aria" aria-label="Results navigation"></div>
                     <div class="text-center mt-3"><button type="button" class="btn btn-sm btn-outline-secondary" id="casting-more" hidden data-i18n="casting.more">Load more</button></div>
@@ -3835,6 +3842,7 @@
                     <div id="preparer-progress-section" class="mt-4" style="display:none;">
                         <hr>
                         <div class="tp-wrap mb-3">
+                            <span class="pixel-art" data-pixel-art="preparer" aria-hidden="true"></span>
                             <div class="tp-head"><span class="tp-label" id="preparer-progress-label" data-i18n="core.task-label.preparer">Dataset preparer</span><b class="tp-value" id="preparer-progress-value"></b></div>
                             <div id="preparer-progress-bar" class="tp tp-hatch" role="progressbar" aria-labelledby="preparer-progress-label" aria-valuemin="0" aria-valuemax="100" aria-busy="true"><div class="tp-fill"></div><span class="tp-lead" aria-hidden="true"></span></div>
                         </div>
@@ -4005,6 +4013,7 @@
 
                     <!-- Stage progress -->
                     <div id="vl-progress" class="tp-wrap mb-2" style="display:none;">
+                        <span class="pixel-art" data-pixel-art="voicelab" aria-hidden="true"></span>
                         <div class="tp-head"><span class="tp-label" id="vl-progress-label" data-i18n="core.task-label.voicelab">Voice Lab pipeline</span><b class="tp-value" id="vl-progress-value"></b></div>
                         <div id="vl-progress-bar" class="tp tp-halftone" role="progressbar" aria-labelledby="vl-progress-label" aria-valuemin="0" aria-valuemax="100" aria-busy="true"><div class="tp-fill"></div><span class="tp-lead" aria-hidden="true"></span><span class="tp-lead2" aria-hidden="true"></span></div>
                     </div>
@@ -4183,6 +4192,7 @@
                                         <div class="tp-fill"></div><span class="tp-lead" aria-hidden="true"></span><span class="tp-lead2" aria-hidden="true"></span>
                                     </div>
                                 </div>
+                                <span class="pixel-art" data-pixel-art="training" aria-hidden="true"></span>
                             </div>
                             <div class="col-md-8">
                                 <div id="lora-train-logs" class="log-window" style="height: 200px;" tabindex="0" role="region" data-i18n-attr="aria-label:training.logs.title" aria-label="Training Logs"></div>
@@ -4282,6 +4292,7 @@
 
                     <!-- Progress bar -->
                     <div class="tp-wrap mb-3" id="dsb-progress-wrap" style="display: none;">
+                        <span class="pixel-art" data-pixel-art="dataset" aria-hidden="true"></span>
                         <div class="tp-head"><span class="tp-label"></span><b class="tp-value"></b></div>
                         <div id="dsb-progress-bar" class="tp tp-hatch" role="progressbar" data-i18n-attr="aria-label:core.task-label.dataset-builder" aria-label="Dataset builder batch" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                             <div class="tp-fill"></div><span class="tp-lead" aria-hidden="true"></span>
@@ -4360,6 +4371,7 @@
                      <div id="chunk-load-status" class="small mb-2" role="status" aria-live="polite"></div>
                      <!-- Full Progress Bar -->
                      <div class="tp-wrap mb-3">
+                         <span class="pixel-art" data-pixel-art="editor" aria-hidden="true"></span>
                          <div class="tp-head"><span class="tp-label" id="full-progress-label" data-i18n="editor.render.progress-loading">Loading rendering progress…</span><b class="tp-value" id="full-progress-value"></b></div>
                          <div id="full-progress-bar" class="tp tp-dither" role="progressbar" data-i18n-attr="aria-label:editor.render.progress" aria-label="Audio rendering progress" aria-valuemin="0" aria-valuemax="100" aria-busy="true">
                              <div class="tp-fill"></div><span class="tp-lead" aria-hidden="true"></span>
@@ -4630,6 +4642,7 @@
                     <h4><span class="step-indicator step-active">5</span><span data-i18n="audio.header.title">Final Result</span></h4>
                 </div>
                 <div class="card-body">
+                    <span class="pixel-art" data-pixel-art="result" aria-hidden="true"></span>
                     <p id="audio-empty-state" class="text-muted text-center" role="status" data-i18n="audio.empty">No final audiobook is loaded here yet. In Editor, choose Merge All to build the MP3.</p>
                     <div id="audio-player-container" class="text-center" style="display:none;">
                         <h5 data-i18n="audio.player.title">Your Audiobook</h5>
