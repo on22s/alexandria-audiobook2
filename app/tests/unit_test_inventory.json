@@ -13021,6 +13021,16 @@
     , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_two_saves_of_different_books_at_the_same_moment_both_work"
     , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_without_a_limit_a_step_still_refuses_at_once"
   ]
+  , "test_issue_3938_monotonic_role_match": [
+    "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_both_wrong_directions_refused_in_auto_with_unclosed_quote"
+    , "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_exempt_row_advances_cursor_past_earlier_matching_tokens"
+    , "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_issue_repro_narration_labelled_as_spoken_when_speech_repeats_words"
+    , "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_issue_repro_speech_labelled_as_narrator_when_narration_repeats_words"
+    , "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_multiple_quote_conventions_enforce_monotonic_roles"
+    , "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_order_sensitive_edge_cases_and_swapped_identical_lines"
+    , "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_segment_chunk_adaptively_refuses_wrong_reply_and_accepts_retry"
+    , "tests.test_issue_3938_monotonic_role_match.Issue3938MonotonicRoleMatchTests.test_valid_repeated_lines_and_splits_continue_to_pass"
+  ]
   , "test_issue_3942_editor_idle_cancel": [
     "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_keeps_only_a_take_that_would_be_made_again"
     , "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_leaves_a_line_that_another_server_changed_meanwhile"
@@ -18146,6 +18156,11 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
+  ]
+  , "test_property_issue_3938_role_match": [
+    "tests.test_property_issue_3938_role_match.MonotonicRoleMatchPropertyTests.test_repeated_alternating_turns_accept_truth_and_reject_any_flip"
+    , "tests.test_property_issue_3938_role_match.MonotonicRoleMatchPropertyTests.test_valid_truth_passes_and_single_role_flip_always_fails"
+    , "tests.test_property_issue_3938_role_match.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_property_json_depth": [
     "tests.test_property_json_depth.JsonDepthRuleTests.test_scanned_depth_is_the_depth_of_the_parsed_document"
