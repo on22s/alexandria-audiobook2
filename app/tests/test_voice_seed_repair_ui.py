@@ -236,6 +236,21 @@ class VoiceSeedValidationAndUseNormalizationTests(unittest.TestCase):
                     voices.get_validated_voice_changes("ALICE", before, after)
                 self.assertEqual(422, caught.exception.status_code)
 
+        # Non-dict previous version entries must be validated without raising TypeError.
+        before_bad_ver = {"type": "custom", "voice": "Ryan", "versions": {"v1": 123}}
+        voices.get_validated_voice_changes(
+            "ALICE", before_bad_ver,
+            {"type": "custom", "voice": "Ryan", "versions": {"v1": {"type": "custom", "seed": "7"}}},
+        )
+        for bad_seed in (True, -2):
+            with self.subTest(bad_prev_version_seed=bad_seed):
+                with self.assertRaises(HTTPException) as caught:
+                    voices.get_validated_voice_changes(
+                        "ALICE", before_bad_ver,
+                        {"type": "custom", "voice": "Ryan", "versions": {"v1": {"type": "custom", "seed": bad_seed}}},
+                    )
+                self.assertEqual(422, caught.exception.status_code)
+
     def test_get_played_seed_always_returns_valid_seed(self):
         import voice_candidates
 

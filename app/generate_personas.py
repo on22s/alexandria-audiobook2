@@ -1809,7 +1809,10 @@ class StatePublisher:
             previous_versions.pop(version_id, None)
         refreshed = dict(self.base)
         if speaker in current:
-            refreshed[speaker] = {**copy.deepcopy(current[speaker]), "versions": previous_versions}
+            if isinstance(current_card, dict):
+                refreshed[speaker] = {**copy.deepcopy(current_card), "versions": previous_versions}
+            else:
+                refreshed[speaker] = copy.deepcopy(current_card)
         else:
             refreshed.pop(speaker, None)
         self.base = refreshed

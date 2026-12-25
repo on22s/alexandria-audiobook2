@@ -62,7 +62,20 @@ class SaveGeneratedVoiceConfigCorruptVersionsTests(unittest.TestCase):
                 merged = gp.save_generated_voice_config(
                     str(path), generated, initial, ["ALICE"], {})
                 self.assertEqual(bad_latest, merged["ALICE"]["versions"])
+                self.assertIs(type(bad_latest), type(merged["ALICE"]["versions"]))
                 self.assertEqual(bad_latest, json.loads(path.read_text(encoding="utf-8"))["ALICE"]["versions"])
+        for before_versions, bad_latest in ((1, True), (0, False), (True, 1), (False, 0)):
+            with self.subTest(before=before_versions, bad_latest=bad_latest), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "voice_config.json"
+                initial = {"ALICE": {"type": "custom", "voice": "Ryan", "versions": before_versions}}
+                on_disk_before = {"ALICE": {"type": "custom", "voice": "Ryan", "versions": bad_latest}}
+                path.write_text(json.dumps(on_disk_before), encoding="utf-8")
+                generated = {"ALICE": {"type": "custom", "voice": "Ryan",
+                                       "versions": {"v1": dict(new_version)}}}
+                merged = gp.save_generated_voice_config(
+                    str(path), generated, initial, ["ALICE"], {})
+                self.assertEqual(bad_latest, merged["ALICE"]["versions"])
+                self.assertIs(type(bad_latest), type(merged["ALICE"]["versions"]))
 
     def test_save_handles_non_dict_initial_versions_repaired_concurrently_on_disk(self):
         human_v2 = {"type": "lora", "adapter_id": "human_v2", "adapter_path": "lora_models/human_v2"}
@@ -93,6 +106,33 @@ class SaveGeneratedVoiceConfigCorruptVersionsTests(unittest.TestCase):
             result = publisher.publish(generated, "ALICE", "v1")
             self.assertEqual(new_version, result["ALICE"]["versions"]["v1"])
             self.assertEqual(new_version, publisher.base["ALICE"]["versions"]["v1"])
+        for bad_disk in ([1], 123, "bad", True):
+            with self.subTest(bad_disk=bad_disk), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "voice_config.json"
+                initial = {"ALICE": {"type": "custom", "voice": "Ryan", "versions": {}}}
+                path.write_text(json.dumps({"ALICE": {"type": "custom", "voice": "Ryan", "versions": bad_disk}}),
+                                encoding="utf-8")
+                publisher = gp.StatePublisher(str(path), initial, book_snapshot=None, roster=["ALICE"])
+                gen1 = {"ALICE": {"type": "custom", "voice": "Ryan", "versions": {"v1": dict(new_version)}}}
+                res1 = publisher.publish(gen1, "ALICE", "v1")
+                gen2 = {"ALICE": {"type": "custom", "voice": "Ryan",
+                                  "versions": {"v1": dict(new_version), "v2": dict(new_version)}}}
+                res2 = publisher.publish(gen2, "ALICE", "v2")
+                self.assertEqual(bad_disk, res1["ALICE"]["versions"])
+                self.assertIs(type(bad_disk), type(res1["ALICE"]["versions"]))
+                self.assertEqual(bad_disk, res2["ALICE"]["versions"])
+                self.assertIs(type(bad_disk), type(res2["ALICE"]["versions"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "voice_config.json"
+            initial = {"ALICE": {"type": "custom", "voice": "Ryan", "versions": {}}}
+            path.write_text(json.dumps({"ALICE": "text"}), encoding="utf-8")
+            publisher = gp.StatePublisher(str(path), initial, book_snapshot=None, roster=["ALICE"])
+            gen1 = {"ALICE": {"type": "custom", "voice": "Ryan", "versions": {"v1": dict(new_version)}}}
+            res1 = publisher.publish(gen1, "ALICE", "v1")
+            res2 = publisher.publish(gen1, "ALICE", "v1")
+            self.assertEqual("text", res1["ALICE"])
+            self.assertEqual("text", res2["ALICE"])
+            self.assertEqual("text", publisher.base["ALICE"])
 
 
 class DamagedVoiceCardNewOnlyTests(unittest.TestCase):
@@ -191,22 +231,26 @@ class DamagedVoiceCardNewOnlyTests(unittest.TestCase):
                     wav.write_bytes(b"RIFF0000WAVE")
                     return str(wav)
 
-                fake_persona = {
-                    "description": "Warm, steady baritone voice.",
-                    "ref_text": "A long enough line for Bob to speak clearly.",
-                }
+                def fake_persona(*args, **kwargs):
+                    label = args[6] if len(args) > 6 else ""
+                    line = ("A long enough line for Pip to speak clearly."
+                            if "PIP" in str(label) else "A long enough line for Bob to speak clearly.")
+                    return {"description": "Warm, steady baritone voice.", "ref_text": line}
+
                 with patch.object(sys, "argv", ["generate_personas.py", *extra_args]), \
                         patch.object(gp, "get_runtime_data_dir", return_value=str(root)), \
                         patch.object(gp, "load_app_config", return_value={}), \
                         patch.object(gp, "ensure_ideal_settings", return_value=(None, {"context_length": 4096}, "ok")), \
                         patch.object(gp, "make_run_client", return_value=object()), \
                         patch.object(gp, "TTSEngine", return_value=object()), \
-                        patch.object(gp, "request_persona_with_evidence", return_value=fake_persona), \
+                        patch.object(gp, "request_persona_with_evidence", side_effect=fake_persona), \
                         patch.object(gp, "_discover_batch_characters", return_value={"PIP": {}, "BOB": {}}), \
                         patch.object(gp, "_generate_persona_preview_wav", side_effect=fake_generate_wav), \
-                        patch("builtins.print"):
+                        patch("builtins.print") as mock_print:
                     with self.assertRaisesRegex(RuntimeError, r"^Persona generation failed for: PIP$"):
                         gp.main()
+                printed = "\n".join(" ".join(str(part) for part in call.args) for call in mock_print.call_args_list)
+                self.assertNotIn("PersonaContextRecoveryError", printed)
 
                 saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
                 self.assertEqual("text", saved["PIP"])
