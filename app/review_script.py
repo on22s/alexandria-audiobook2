@@ -2028,7 +2028,7 @@ def _is_voice_usable(card, config, busy_folders=None):
 def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
     """Return (remapped_config, moved) without touching `cfg`.
 
-    Joining Al into Alice leaves one card, Alice. Who speaks with it:
+    Joining Al into Alice keeps Alice's saved spelling, if she has one. Who speaks with it:
     1. the joined card that Alice was linked to;
     2. Alice herself, if somebody chose a voice for her and a line can use it;
     3. the first joined card with a chosen voice;
@@ -2040,15 +2040,30 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
     `is_usable` tells about a card what the cards cannot tell: whether the files and the TTS mode allow it.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
+    from replaced_voice_lines import get_voice_card_entry
     from speaker_identity import get_joined_names
     from tts import (VERSION_OVERLAY_EXCLUDED, get_chunk_render_voice_selection, get_ensemble_member_names, get_voice_alias,
-                     get_voice_change_lines, resolve_flat_ensemble_members, voice_category)
+                     get_voice_change_lines, iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
     from voice_candidates import get_refused_fields
+    from voice_collisions import is_split_person
 
     if is_voice_config_depth_exceeded(cfg):
         raise ValueError("Voice configuration nesting exceeds maximum supported depth")
-    joined = {name: root for name, root in get_joined_names(mapping).items() if name in cfg}
-    gone = {name: root for name, root in joined.items() if name not in (keep_sources or ())}
+    # Resolve the script names once, before moving any cards. Saved links and
+    # ensemble members below name exact keys, just as they do in the renderer.
+    joined, kept = {}, set()
+    for name, root in get_joined_names(mapping).items():
+        source, _ = get_voice_card_entry(cfg, name, same_person_only=True)
+        if source is None:
+            continue
+        target, _ = get_voice_card_entry(cfg, root, same_person_only=True)
+        if source == target or (target is None and is_split_person(cfg, root)):
+            continue  # already one card, or conflicting voices that the renderer cannot choose between
+        joined[source] = target or root
+        if name in (keep_sources or ()):
+            kept.add(source)
+    kept.update(joined.values())  # another script spelling may still use this key as its destination
+    gone = {name: root for name, root in joined.items() if name not in kept}
 
     def get_linked_card(card, root):
         """The last card on the link path of `card` that is joined into `root`. None: no such card, or a loop."""
@@ -2160,9 +2175,24 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
                         if key in _CARD_VOICE_FIELDS and key not in VERSION_OVERLAY_EXCLUDED}}
         return get_renamed_card(state, owner)
 
-    result = {name: card for name, card in cfg.items() if name not in gone}
+    result = dict(cfg)
     for root in dict.fromkeys(joined.values()):
         result[root] = get_joined_card(root)
+    if gone:
+        # A group cannot take itself as a member. Keep the card it still
+        # needs, including through a link or a change of voice mid-book.
+        lines = get_voice_change_lines(result)
+        for root in set(gone.values()):
+            for line in lines:
+                try:
+                    path = iter_dispatch_voice_names(result, root, line)
+                except (AttributeError, TypeError, ValueError):  # generation reports a damaged state
+                    continue
+                for name, member in path:
+                    if member and gone.get(name) == root:
+                        del gone[name]
+        for name in gone:
+            del result[name]
     for name, card in result.items() if gone else ():
         if isinstance(card, dict):
             result[name] = card = get_renamed_card(card, name)

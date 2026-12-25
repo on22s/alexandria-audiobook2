@@ -112,6 +112,55 @@ class ChosenVoiceTests(unittest.TestCase):
         for name in GENERATION_FILES:
             Path(folder, name).write_bytes(b"RIFF")
 
+    def test_join_uses_stored_keys_for_chains_links_and_groups(self):
+        target = {**self.CLONE, "versions": {"early": {"alias_of": "PÉPE"}},
+                  "version_timeline": [{"from_index": 1, "version_id": "early"}]}
+        cards = {"JOSE": target, "PÉPE": self.SERENA, "Joe.": self.RYAN,
+                 "Friend": {"alias_of": "Joe."}, "Other": {"alias_of": "Joe"},
+                 "Crowd": {"type": "ensemble", "members": ["PÉPE", "JOSE", "Joe.", "Friend"]}}
+        before = copy.deepcopy(cards)
+        for order in itertools.permutations([("Pepe", "Joe"), ("Joe", "José")]):
+            with self.subTest(order=order):
+                saved, moved = review._remapped_voice_config(cards, dict(order))
+                self.assertEqual(2, moved)
+                self.assertEqual({"JOSE", "Friend", "Other", "Crowd"}, set(saved))
+                self.assertEqual({"alias_of": "JOSE"}, saved["Friend"])
+                self.assertEqual(cards["Other"], saved["Other"])  # a missing exact link stays missing
+                self.assertEqual(["JOSE", "Friend"], saved["Crowd"]["members"])
+                self.assertEqual(target["version_timeline"], saved["JOSE"]["version_timeline"])
+                self.assertEqual(self.CLONE["ref_audio"], saved["JOSE"]["ref_audio"])
+                early = saved["JOSE"]["versions"]["early"]
+                self.assertNotIn("alias_of", early)
+                self.assertEqual("Serena", early["voice"])
+                self.assertEqual(before, cards)
+
+    def test_a_shared_spelling_is_one_card_and_preserved_sources_stay_linked(self):
+        cards = {"ALICE": self.CLONE, "Bob": {"alias_of": "ALICE"}}
+        self.assertEqual((cards, 0), review._remapped_voice_config(cards, {"ALICE": "Alice"}))
+        saved, moved = review._remapped_voice_config(
+            {"AL": self.RYAN, "ALICE": self.CLONE}, {"Al": "Alice", "Ál": "Alice"})
+        self.assertEqual(({"ALICE": self.CLONE}, 1), (saved, moved))
+        cards = {"System": self.SERENA, "Bob": {"alias_of": "System"}}
+        self.assertEqual(({**cards, "NARRATOR": self.SERENA}, 1), review._remapped_voice_config(
+            cards, {"SYSTEM": "NARRATOR"}, keep_sources=("SYSTEM",)))
+        # The script still uses José, even though it joined the separate spelling Jose into Bob.
+        cards = {"JOSE": self.CLONE, "Pepe": self.SERENA, "Friend": {"alias_of": "JOSE"}}
+        self.assertEqual({"JOSE": self.CLONE, "Bob": self.CLONE, "Friend": cards["Friend"]},
+                         self.join(cards, {"Pepe": "José", "Jose": "Bob"}))
+
+    def test_joins_respect_exact_cards_and_word_boundaries(self):
+        cards = {"Alice": self.CLONE, "ALICE": self.SERENA, "Al": self.RYAN, "AL": self.SERENA}
+        self.assertEqual({key: cards[key] for key in ("Alice", "ALICE", "AL")}, self.join(cards))
+        # Two different voices and no exact match. Don't hide the conflict with a third card.
+        split = {"ALICE": self.CLONE, "alice": self.SERENA, "Al": self.RYAN}
+        self.assertEqual(split, self.join(split))
+        cards = {"ANNA BELL": self.CLONE, "Al": self.SERENA}
+        self.assertEqual({"ANNA BELL": self.CLONE, "Ann Abell": self.SERENA},
+                         self.join(cards, {"Al": "Ann Abell"}))
+        self.assertEqual(cards, self.join(cards, {"Ann Abell": "Alice"}))
+        self.assertEqual({"MR  SNOW": self.CLONE},
+                         self.join({"MR  SNOW": self.CLONE, "Al": self.SERENA}, {"Al": "Mr. Snow"}))
+
     def test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one(self):
         for label, alice in {"as the page saves it": self.UNSET, "a note": {"description": "Kind."}, "a type": {"type": "custom"},
                              "a seed": {"seed": 9}, "nothing": {}, "null": None}.items():

@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 
 import book_state_transaction as books
 import core
@@ -33,8 +34,10 @@ import script_selection_binding as binding
 from speech_policy import SIGNS_OF_3768
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from take_retention import make_retained_take
+from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_generation_model_binding import config as gen_config
 from tests.test_support import intercept_book_publications
+from tts import get_chunk_render_voice_selection
 
 
 PRESET = {"type": "custom", "voice": "Ryan", "seed": 42}
@@ -146,6 +149,59 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
             {"speaker": "Bob", "text": "A brief pause."},
             {"speaker": "Alice", "text": "The train arrived on time."},
         ]
+
+    @example("ALICE", "Al", CLONE, SERENA)
+    @example("Alice", "AL", None, SERENA)
+    @example("Alice", "Al", None, None)
+    @example(" ÁLICE. ", "Al!", PRESET, PRESET)
+    @example("ALICE", "AL", PRESET, {**PRESET, "seed": 43})
+    @given(st.sampled_from(["Alice", "ALICE", " ÁLICE. ", "A\u0301lice"]),
+           st.sampled_from(["Al", "AL", "ál", " Al! "]),
+           st.sampled_from([None, CLONE, PRESET, SERENA]),
+           st.sampled_from([None, CLONE, PRESET, SERENA]))
+    def test_join_keeps_the_saved_voice_and_only_matching_audio(self, target, source, alice, al):
+        """A script spelling must not shadow a saved card or change which lines need a new take (#3971)."""
+        voices = {"Bob": PRESET}
+        if alice:
+            voices[target] = alice
+        if al:
+            voices[source] = al
+        book = self.seed_book(self.before, voices)
+        rows = self.publish_review(book, self.after, {"Al": "Alice"})
+        saved = json.loads(book.voices_path.read_bytes())
+        winner = alice or al
+        key = target if alice else "Alice"
+        self.assertEqual({"Bob": PRESET, **({key: winner} if winner else {})}, saved)
+        speaker, cards, _ = get_chunk_render_voice_selection(saved, "Alice", rows[0], 0)
+        self.assertEqual((key, winner), (speaker, cards.get(speaker)))
+        self.assert_kept(book, rows[1], book.rows[1], "Bob")
+        for index, old_voice in ((0, alice), (2, al)):
+            if old_voice == winner:
+                self.assert_kept(book, rows[index], book.rows[index], "Alice")
+            else:
+                self.assert_reset(rows[index], book.rows)
+
+    def test_saved_review_moves_a_legacy_card_with_its_voice_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder, "scripts")
+            directory.mkdir()
+            script = directory / "book.json"
+            voices = directory / "book.voice_config.json"
+            script.write_bytes(encode(self.before))
+            card = {"voice": "Ryan", "versions": {"later": SERENA},
+                    "version_timeline": [{"from_index": 2, "version_id": "later"}]}
+            voices.write_bytes(encode({"AL": card, "Bob": CLONE}))
+            moved = binding.publish_saved_script_edit(
+                folder, str(directory), str(script), script.read_bytes(), encode(self.after),
+                voice_config_path=str(voices), voice_mapping={"Al": "Alice"},
+                remap_voice_config=review_script._remapped_voice_config)
+            self.assertEqual(1, moved)
+            self.assertEqual(self.after, json.loads(script.read_bytes()))
+            saved = json.loads(voices.read_bytes())
+            self.assertEqual({"Alice": card, "Bob": CLONE}, saved)
+            for index, expected in ((0, "Ryan"), (2, "Serena")):
+                speaker, cards, _ = get_chunk_render_voice_selection(saved, "Alice", self.after[index], index)
+                self.assertEqual(expected, cards[speaker]["voice"])
 
     def test_stale_ref_text_empty_style_and_identical_cards_keep_all_audio(self):
         cases = {
@@ -783,6 +839,36 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
     def assert_all_kept(self, book, rows):
         for row, old, entry in zip(rows, book.rows, self.AFTER, strict=True):
             self.assert_kept(book, row, old, entry["speaker"])
+
+    def test_join_reaches_the_stored_cards_on_both_sides(self):
+        # Alice and Carol both spoke through AL. The name sent to the local renderer changes, the sound stays.
+        book, rows, saved = self.review({"ALICE": {"alias_of": "AL"}, "AL": CLONE, "Carol": {"alias": "AL"}})
+        self.assertEqual((CLONE, {"alias_of": "ALICE"}), (saved["ALICE"], saved["Carol"]))
+        self.assert_all_kept(book, rows)
+
+        # The old preset omitted its type. The chosen preset sounds the same until its voice changes.
+        chosen = {"type": "custom", "voice": "Aiden", "ready": True}
+        for source in (chosen, SERENA):
+            with self.subTest(source=source):
+                book, rows, saved = self.review({"ALICE": {"voice": "Aiden"}, "AL": source})
+                self.assertEqual(source, saved["ALICE"])
+                if source == chosen:
+                    self.assert_all_kept(book, rows)
+                else:
+                    self.assert_reset(rows[0], book.rows)
+                    self.assert_kept(book, rows[2], book.rows[2], "Alice")
+
+    def test_a_join_keeps_a_card_the_target_still_needs_as_a_group_member(self):
+        group = {"type": "ensemble", "members": ["AL", "Bob"]}
+        later = {**CLONE, "versions": {"later": group}, "version_timeline": [{"from_index": 2, "version_id": "later"}]}
+        for target in (group, {"alias_of": "Chorus"}, later):
+            with self.subTest(target=target):
+                book, rows, saved = self.review({"ALICE": target, "AL": PRESET, "Chorus": group})
+                self.assertEqual(PRESET, saved["AL"])
+                speaker, cards, _ = get_chunk_render_voice_selection(saved, "Alice", rows[2], 2)
+                self.assertEqual(group["members"], cards[speaker]["members"])
+                self.assert_kept(book, rows[0], book.rows[0], "Alice")
+                self.assert_reset(rows[2], book.rows)
 
     def test_a_card_linked_to_the_joined_name_takes_its_voice(self):
         cases = {"as the page saves it": {"Alice": self.LINKED},
