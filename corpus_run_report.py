@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import reprlib
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,68 @@ from alexandria_run_manifest import (CorpusPairError, get_file_identity,
                                      validate_corpus_pair, write_json_atomic)
 from alexandria_file_lock import acquire_exclusive_file_lock
 from alexandria_zip_publication import ensure_zip_family_readable
+
+MAX_JSON_DEPTH = 100
+_CELL_LINEBREAKS = str.maketrans({ch: ' ' for ch in '\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029'})
+
+
+def _is_nonempty_path_str(value):
+    return isinstance(value, str) and bool(value) and '\x00' not in value
+
+
+def _reject_nonfinite_constant(token):
+    raise ValueError(f'non-finite JSON constant: {token}')
+
+
+def _parse_finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f'non-finite JSON number: {token}')
+    return value
+
+
+def _json_nesting_exceeds(value, limit):
+    """Return iteratively whether container nesting in value exceeds limit."""
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            depth += 1
+            if depth > limit:
+                return True
+            stack.extend((item, depth) for item in current.values())
+        elif isinstance(current, list):
+            depth += 1
+            if depth > limit:
+                return True
+            stack.extend((item, depth) for item in current)
+    return False
+
+
+def _load_json_file(path):
+    """Decode a UTF-8 JSON file with bounded nesting and finite numbers."""
+    text = Path(path).read_text(encoding='utf-8')
+    try:
+        document = json.loads(
+            text,
+            parse_constant=_reject_nonfinite_constant,
+            parse_float=_parse_finite_float,
+        )
+    except RecursionError as error:
+        raise ValueError('JSON nesting exceeds maximum depth') from error
+    if _json_nesting_exceeds(document, MAX_JSON_DEPTH):
+        raise ValueError('JSON nesting exceeds maximum depth')
+    return document
+
+
+def _format_failed_target(row):
+    """Render a bounded row identifier for stderr without raising on malformed rows."""
+    if isinstance(row, dict) and 'audio' in row:
+        audio = row['audio']
+        if isinstance(audio, str) or audio is None:
+            return audio
+        return reprlib.repr(audio)
+    return reprlib.repr(row)
 
 
 def get_dataset_identity(output):
@@ -27,10 +90,12 @@ def _get_dataset_identity_locked(output):
     if not manifest.exists():
         return get_file_identity(output)
     before = get_file_identity(manifest)
-    document = json.loads(manifest.read_text(encoding='utf-8'))
+    document = _load_json_file(manifest)
+    if not isinstance(document, dict):
+        raise ValueError('invalid dataset volume manifest')
     names = document.get('volumes')
     if (not isinstance(names, list) or not names
-            or any(not isinstance(name, str) or not name or '/' in name or '\\' in name
+            or any(not isinstance(name, str) or not name or '/' in name or '\\' in name or '\x00' in name
                    or not name.endswith(output.suffix)
                    or not (name == output.name or name.startswith(output.stem + '_'))
                    for name in names)
@@ -48,75 +113,143 @@ def _get_dataset_identity_locked(output):
 
 
 def get_annotation_metrics(row):
-    path = Path(row['summary_path'])
-    if get_file_identity(path) != row['summary_identity']:
+    if not isinstance(row, dict):
+        raise ValueError('corpus attempt row must be an object')
+    summary_path = row.get('summary_path')
+    if not _is_nonempty_path_str(summary_path):
+        raise ValueError('invalid summary path')
+    output_path = row.get('output')
+    if not _is_nonempty_path_str(output_path):
+        raise ValueError('invalid dataset output path')
+    summary_identity = row.get('summary_identity')
+    path = Path(summary_path)
+    if not isinstance(summary_identity, dict) or get_file_identity(path) != summary_identity:
         raise ValueError('annotation summary changed')
-    if get_dataset_identity(row['output']) != row['dataset_identity']:
+    dataset_identity = row.get('dataset_identity')
+    if not isinstance(dataset_identity, dict) or get_dataset_identity(output_path) != dataset_identity:
         raise ValueError('dataset changed')
-    document = json.loads(path.read_text(encoding='utf-8'))
-    if (type(document.get('version')) is not int or document['version'] != 1
+    document = _load_json_file(path)
+    if (not isinstance(document, dict)
+            or type(document.get('version')) is not int or document['version'] != 1
             or document.get('phase') != 'annotation_complete'
             or document.get('counter_scope') != 'current_attempt'):
         raise ValueError('unsupported annotation summary')
-    identity = document['identity']
+    identity = document.get('identity')
+    if not isinstance(identity, dict):
+        raise ValueError('unsupported annotation summary')
     for name in ('audio', 'source'):
-        if identity[name] != row[name + '_identity'] or get_file_identity(row[name]) != identity[name]:
+        row_input = row.get(name)
+        row_identity = row.get(name + '_identity')
+        summary_input = identity.get(name)
+        if (not _is_nonempty_path_str(row_input)
+                or not isinstance(row_identity, dict)
+                or not isinstance(summary_input, dict)
+                or summary_input != row_identity
+                or get_file_identity(row_input) != summary_input):
             raise ValueError('annotation summary inputs changed or belong to another pair')
-    options = identity['options']
-    for key, value in row['options'].items():
-        if options.get(key) != value:
+    options = identity.get('options')
+    if not isinstance(options, dict):
+        raise ValueError('unsupported annotation summary')
+    row_options = row.get('options')
+    if not isinstance(row_options, dict) or not row_options:
+        raise ValueError('invalid attempt options')
+    for key, value in row_options.items():
+        if not isinstance(key, str) or (isinstance(value, float) and not math.isfinite(value)):
+            raise ValueError('invalid attempt options')
+        actual = options.get(key)
+        if isinstance(actual, bool) != isinstance(value, bool) or actual != value:
             raise ValueError('annotation summary belongs to another invocation')
-    totals = document['totals']
+    totals = document.get('totals')
+    if not isinstance(totals, dict):
+        raise ValueError('invalid segment counts')
     for key in ('segments_total', 'segments_this_run', 'resumed_segments'):
-        if type(totals[key]) is not int or totals[key] < 0:
+        if type(totals.get(key)) is not int or totals[key] < 0:
             raise ValueError('invalid segment counts')
     if totals['segments_total'] != totals['segments_this_run'] + totals['resumed_segments']:
         raise ValueError('inconsistent resumed segment counts')
-    seconds = totals['dataset_seconds']
+    seconds = totals.get('dataset_seconds')
     if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
         raise ValueError('invalid dataset duration')
-    counters = document['counters']
+    counters = document.get('counters')
+    if not isinstance(counters, dict):
+        raise ValueError('invalid annotation counter')
     for key in ('llm_success', 'llm_fail', 'sanitize_changed', 'realign_events', 'reanchor_events'):
-        if type(counters[key]) is not int or counters[key] < 0:
+        if type(counters.get(key)) is not int or counters[key] < 0:
             raise ValueError('invalid annotation counter')
     for key in ('cut_strategy', 'source_action'):
-        if not isinstance(counters[key], dict) or any(not isinstance(k, str) or type(v) is not int or v < 0
-                                                     for k, v in counters[key].items()):
+        histogram = counters.get(key)
+        if not isinstance(histogram, dict) or any(not isinstance(k, str) or type(v) is not int or v < 0
+                                                 for k, v in histogram.items()):
             raise ValueError('invalid annotation histogram')
+    if 'source_cursor' not in document:
+        raise ValueError('invalid source cursor')
     cursor = document['source_cursor']
     if cursor is not None:
-        if any(type(cursor[k]) is not int or cursor[k] < 0 for k in ('word', 'total_words')):
+        if (not isinstance(cursor, dict)
+                or any(type(cursor.get(k)) is not int or cursor[k] < 0
+                       for k in ('word', 'total_words'))):
             raise ValueError('invalid source cursor')
     return document
 
 
 def save_corpus_report(index, output_dir):
     """Validate owned artifacts and replace the report, retaining every failed row."""
-    if type(index.get('version')) is not int or index['version'] != 1 or not isinstance(index.get('rows'), list):
+    if (not isinstance(index, dict)
+            or type(index.get('version')) is not int or index['version'] != 1
+            or not isinstance(index.get('rows'), list)):
         raise ValueError('unsupported corpus attempt index')
-    run_dir = Path(index['run_dir']).resolve(strict=True)
-    if run_dir.parent != (output_dir / 'annotation_reports').resolve() or run_dir.name != index['run_id']:
+    run_id = index.get('run_id')
+    raw_run_dir = index.get('run_dir')
+    if not _is_nonempty_path_str(run_id) or not _is_nonempty_path_str(raw_run_dir):
+        raise ValueError('unsupported corpus attempt index')
+    output_dir = Path(output_dir)
+    run_dir = Path(raw_run_dir).resolve(strict=True)
+    if not run_dir.is_dir() or run_dir.parent != (output_dir / 'annotation_reports').resolve() or run_dir.name != run_id:
         raise ValueError('attempt index belongs to another corpus')
     def cell(value):
-        return str(value).replace('|', r'\|').replace('\n', ' ').replace('\r', ' ')
+        return str(value).replace('|', r'\|').translate(_CELL_LINEBREAKS)
     lines = ['# Aggregated preparer-run report', '',
-        'Corpus run: ' + cell(index['run_id']), '',
+        'Corpus run: ' + cell(run_id), '',
         'Only this corpus attempt index is read. Counters describe the final successful annotation attempt; '
         'segment and audio totals include resumed checkpoint entries. Earlier failed retry counters are not included.', '',
         '| run | audio | status | segs | new/resumed | replace% | drop% | realign | re-anchor | LLM ok/fail | sanitised | dataset sec | cursor end |',
         '|---|---|---|---:|---|---:|---:|---:|---:|---|---:|---:|---|']
     metrics, rates, warnings, failures, attempted = [], [], [], 0, 0
     for row in index['rows']:
-        status = row['status']
-        audio_name = row['audio'] if isinstance(row['audio'], str) and row['audio'] else None
-        values = [index['run_id'], Path(audio_name).name if audio_name else '-', status] + ['-'] * 10
-        if status != 'no source match':
-            if row.get('attempted', True):
-                attempted += 1
-            try:
+        values = [run_id, '-', '-'] + ['-'] * 10
+        try:
+            if not isinstance(row, dict):
+                raise ValueError('corpus attempt row must be an object')
+            raw_audio = row.get('audio')
+            audio_name = raw_audio if _is_nonempty_path_str(raw_audio) else None
+            audio_label = Path(audio_name).name if audio_name else ''
+            if audio_label:
+                values[1] = audio_label
+            if 'status' not in row:
+                raise ValueError('missing row status')
+            status = row['status']
+            if not isinstance(status, str) or not status.strip():
+                raise ValueError('invalid row status')
+            values[2] = status
+            if 'attempted' in row and type(row['attempted']) is not bool:
+                raise ValueError('invalid row attempted flag')
+            if status == 'no source match':
+                if not audio_label:
+                    raise ValueError('row audio must be a nonempty path string')
+            else:
+                attempted_flag = row.get('attempted', True)
+                if attempted_flag:
+                    attempted += 1
                 if status != 'completed':
                     raise ValueError(status)
-                if Path(row['summary_path']).resolve().parent != run_dir:
+                if not attempted_flag:
+                    raise ValueError('completed row must be attempted')
+                if not audio_label:
+                    raise ValueError('row audio must be a nonempty path string')
+                summary_path = row.get('summary_path')
+                if not _is_nonempty_path_str(summary_path):
+                    raise ValueError('invalid summary path')
+                if Path(summary_path).resolve().parent != run_dir:
                     raise ValueError('summary is outside the owned run directory')
                 data = get_annotation_metrics(row)
                 totals, counters = data['totals'], data['counters']
@@ -131,20 +264,20 @@ def save_corpus_report(index, output_dir):
                     totals['dataset_seconds'], f"{cursor['word']}/{cursor['total_words']}" if cursor else '-']
                 metrics.append(data)
                 rates.append((replace, dropped))
-                label = cell(Path(row['audio']).name)
+                label = cell(audio_label)
                 if dropped > 20:
                     warnings.append(f'{label}: drop rate {dropped:.1f}%; inspect source/audio pairing.')
                 if counters['llm_fail'] > 5:
                     warnings.append(f"{label}: {counters['llm_fail']} LLM failures.")
                 if counters['realign_events'] > 10:
                     warnings.append(f"{label}: {counters['realign_events']} realign events; inspect cursor recovery.")
-            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-                failures += 1
-                message = str(error)
-                if not message.startswith('failed: '):
-                    message = 'failed: ' + message
-                values[2] = message
-                print(f"FAILED: {row['audio']}: {message}", file=sys.stderr, flush=True)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+            failures += 1
+            message = str(error)
+            if not message.startswith('failed: '):
+                message = 'failed: ' + message
+            values[2] = message
+            print(f"FAILED: {_format_failed_target(row)}: {message}", file=sys.stderr, flush=True)
         lines.append('| ' + ' | '.join(cell(v) for v in values) + ' |')
     lines += ['', '## Aggregate stats across completed pairs', '',
         f"- Total segments emitted: **{sum(d['totals']['segments_total'] for d in metrics)}**",
@@ -201,7 +334,7 @@ def run_corpus(repo, pairs_path, output_dir, model, fallback):
     if not isinstance(model, str) or not model.strip():
         raise ValueError('--model is required when running --pairs')
     fallback = fallback or None
-    pairs = json.loads(pairs_path.read_text(encoding='utf-8'))
+    pairs = _load_json_file(pairs_path)
     if not isinstance(pairs, list):
         raise ValueError('pairs must be a JSON array')
     reports = output_dir / 'annotation_reports'
@@ -232,7 +365,8 @@ def run_corpus(repo, pairs_path, output_dir, model, fallback):
         try:
             audio, source = Path(row_audio).resolve(strict=True), Path(source_value).resolve(strict=True)
             name = pair['output_name']
-            if not isinstance(name, str) or Path(name).name != name or name in ('', '.', '..'):
+            if (not isinstance(name, str) or '/' in name or '\\' in name or '\x00' in name
+                    or Path(name).name != name or name in ('', '.', '..')):
                 raise ValueError('unsafe pair output name')
             output, summary = output_dir / name, run_dir / (name + '.summary.json')
             row.update(audio=str(audio), source=str(source), output=str(output), summary_path=str(summary),
@@ -249,7 +383,7 @@ def run_corpus(repo, pairs_path, output_dir, model, fallback):
             row['dataset_identity'] = get_dataset_identity(output)
             get_annotation_metrics(row)
             row['status'] = 'completed'
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
             row['status'] = 'failed: ' + str(error)
         save_index()
     return save_corpus_report(index, output_dir)
@@ -273,8 +407,8 @@ def main():
             path = output_dir / 'corpus_attempts.json'
             if not path.is_file():
                 raise ValueError('No owned corpus attempt index; run with --pairs and --model first')
-            return save_corpus_report(json.loads(path.read_text(encoding='utf-8')), output_dir)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            return save_corpus_report(_load_json_file(path), output_dir)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         print(f'Corpus report failed: {error}', file=sys.stderr, flush=True)
         return 1
 

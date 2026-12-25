@@ -5321,6 +5321,24 @@
     "tests.test_corpus_run_report_malformed_pairs.CorpusRunReportMalformedPairTests.test_report_reader_records_a_failed_row_without_an_audio_path"
     , "tests.test_corpus_run_report_malformed_pairs.CorpusRunReportMalformedPairTests.test_run_corpus_indexes_each_malformed_pair_and_publishes_the_report"
   ]
+  , "test_corpus_run_report_safety": [
+    "tests.test_corpus_run_report_safety.CorpusRunReportPropertyTests.test_properties_use_shared_hypothesis_profile"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportPropertyTests.test_property_invalid_rows_never_crash_and_never_corrupt_valid_rows"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportPropertyTests.test_property_json_nesting_exceeds_matches_exact_depth"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportPropertyTests.test_property_malformed_summary_documents_fail_cleanly"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_dataset_manifest_rejects_non_dict_nonfinite_and_deep_json"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_deeply_nested_in_memory_row_does_not_crash_error_logging"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_get_annotation_metrics_rejects_malformed_row_and_summary_shapes"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_invalid_index_headers_raise_value_error"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_json_depth_boundary_allows_100_and_rejects_101"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_missing_and_invalid_row_fields_are_recorded_as_failed_rows"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_mixed_valid_and_invalid_rows_preserve_valid_metrics"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_non_dict_rows_record_failures_without_crashing"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_outer_handlers_catch_recursion_error_from_downstream_helpers"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_run_corpus_and_main_handle_deep_nonfinite_and_unsafe_inputs"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_unicode_linebreaks_in_row_fields_do_not_split_markdown_table_rows"
+    , "tests.test_corpus_run_report_safety.CorpusRunReportSafetyTests.test_valid_report_preserves_exact_markdown_format_and_warnings"
+  ]
   , "test_cors_auth_order": [
     "tests.test_cors_auth_order.CorsAuthOrderTests.test_native_allowed_denied_origins_and_optional_auth"
   ]
