@@ -34,7 +34,7 @@ from routers import voices
 from tests.test_voice_candidate_page_save import DESIGNED, LINES, SUGGESTED
 from tests.test_voice_design_text_range import run_main, state_book
 from tests.test_voice_page_unedited_save import DESIGNER, PRESET, TRAINED, FinishedBookCase
-from tts import VOICE_RENDER_IDENTITY_FIELDS
+from tts import VOICE_RENDER_IDENTITY_FIELDS, voice_is_set
 from utils import file_lock
 import voice_config_store
 
@@ -273,8 +273,9 @@ class PersonaRunTests(FinishedBookCase):
             with self.subTest(name=name):
                 self.open_finished_book({"Pip": card, "PIP": other, **MEMBERS})
                 run_main(str(self.root), ["--speaker", "Pip"], engine=self.engine, reply=lambda *_, **__: NEW)
-                self.assertEqual("PIP" if other else None, self.get_card("Pip").get("alias_of"))  # an empty card has no voice to share
-                self.assertEqual(reset, self.get_reset_speakers())
+                has_voice = voice_is_set(other or {})  # an empty card and a preset have no voice to share, so Pip gets a new one
+                self.assertEqual("PIP" if has_voice else None, self.get_card("Pip").get("alias_of"))
+                self.assertEqual(reset if has_voice else {"Pip", "PIP"}, self.get_reset_speakers())
 
 
 class PersonaSaveTests(FinishedBookCase):
