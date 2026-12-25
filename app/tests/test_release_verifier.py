@@ -343,10 +343,10 @@ class CiEnvParityTests(unittest.TestCase):
                 "name": "test", "status": "completed", "conclusion": "success",
             }],
         }
-        self.assertEqual([], mark_pr_ready.get_readiness_errors(ready, head))
+        self.assertEqual([], mark_pr_ready.get_readiness_errors(ready, head, {"test"}))
         ready["headRefOid"] = "stale"
         ready["statusCheckRollup"][0]["conclusion"] = "FAILURE"
-        errors = mark_pr_ready.get_readiness_errors(ready, head)
+        errors = mark_pr_ready.get_readiness_errors(ready, head, {"test"})
         self.assertTrue(any("does not match" in error for error in errors))
         self.assertTrue(any("not completed successfully" in error for error in errors))
 
