@@ -18270,6 +18270,7 @@
     , "tests.test_readaloud_extraction_followups.RubyTests.test_extraction_reads_the_kana_once"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_kana_readings_replace_base_and_return_nfc"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_ruby_end_to_end_extraction_and_read_aloud"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_older_script_with_an_inserted_title_in_a_chunk_still_exports"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_only_the_reading_is_normalized"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_read_aloud_builds_in_both_modes"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_script_saved_before_nfd_readings_still_exports"

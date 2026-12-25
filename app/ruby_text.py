@@ -19,20 +19,24 @@ RUBY_READING_TAG = "rt"
 RUBY_FALLBACK_TAG = "rp"
 
 
-def _is_kana_reading(text):
-    letters = [ch for ch in unicodedata.normalize("NFC", text) if not ch.isspace()]
+def _is_kana_reading(text, *, older_rule=False):
+    if not older_rule:
+        text = unicodedata.normalize("NFC", text)
+    letters = [ch for ch in text if not ch.isspace()]
     return bool(letters) and all(
         unicodedata.name(ch, "").startswith(("HIRAGANA", "KATAKANA")) for ch in letters)
 
 
-def get_ruby_spoken_text(pairs):
+def get_ruby_spoken_text(pairs, *, older_rule=False):
     """Spoken text of one ruby element from its (base, reading) pairs.
 
     ``reading`` is None for base text with no reading after it.
+    ``older_rule`` reads as versions before #4019 did: a kana reading in
+    decomposed Unicode is no kana reading, so its base is spoken.
     """
     spoken = []
     for base, reading in pairs:
-        if reading is not None and _is_kana_reading(reading):
+        if reading is not None and _is_kana_reading(reading, older_rule=older_rule):
             spoken.append(unicodedata.normalize("NFC", reading).strip())
         else:
             spoken.append(base)
@@ -46,7 +50,8 @@ class RubyCollector:
     base text gathered since the previous reading.
     """
 
-    def __init__(self):
+    def __init__(self, *, older_rule=False):
+        self._older_rule = older_rule
         self.pairs = []
         self._base = []
         self._reading = None
@@ -103,4 +108,4 @@ class RubyCollector:
         pairs = list(self.pairs)
         if self._base:
             pairs.append(("".join(self._base), None))
-        return get_ruby_spoken_text(pairs)
+        return get_ruby_spoken_text(pairs, older_rule=self._older_rule)

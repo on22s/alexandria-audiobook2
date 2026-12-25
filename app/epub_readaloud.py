@@ -515,7 +515,7 @@ def _is_xhtml_break(tag, excluded_tags, *, legacy_joined=False):
 
 
 def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False,
-                    legacy_joined=False):
+                    legacy_joined=False, older_ruby=False):
     """Yield visible text-node strings of a subtree in order."""
     labels = ForeignLabelSpacing(html=excluded_tags is _EXCLUDE_METADATA)
     flow_blocks = _LEGACY_FLOW_BLOCKS if legacy_joined else _FLOW_BLOCKS
@@ -544,7 +544,8 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                 if tag == RUBY_TAG:
                     space, spoken = labels.consume_ruby(
                         _collect_ruby_element(
-                            child, excluded, skip_titles=skip_titles, in_svg=in_svg))
+                            child, excluded, skip_titles=skip_titles, in_svg=in_svg,
+                            older_ruby=older_ruby))
                     if space:
                         yield " "
                     if spoken:
@@ -625,7 +626,7 @@ def _get_extraction_toc_targets(toc):
 
 
 def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets, *,
-                                 legacy_joined=False):
+                                 legacy_joined=False, older_ruby=False):
     """Map real insertion offsets to segment starts in the unlabelled chapter."""
     excluded = _get_excluded_tags(media_type)
     if not _first_visible_body(root, excluded)[0] and (
@@ -643,7 +644,7 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     text, anchors, _, _ = get_epub_resource_text_with_anchors(
         raw, path, media_type.split(';', 1)[0].strip().lower(),
         {fragment for fragment, _ in targets if fragment},
-        joined_tags=_LEGACY_JOINED_TAGS if legacy_joined else frozenset())
+        joined_tags=_LEGACY_JOINED_TAGS if legacy_joined else frozenset(), older_ruby=older_ruby)
     decisions = _get_epub_toc_title_decisions(text, anchors, targets)
     insertions = sorted((row for row in decisions if row['reason'] == 'insert_navigation_label'),
                         key=lambda row: row['position'])
@@ -679,8 +680,8 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     return titles
 
 
-def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=False):
-    collector = RubyCollector()
+def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=False, older_ruby=False):
+    collector = RubyCollector(older_rule=older_ruby)
 
     def _walk(node, in_svg):
         tag = _flow_name(node.tag, excluded_tags)
@@ -704,11 +705,11 @@ def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=Fals
 
 
 def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False,
-                  legacy_joined=False):
+                  legacy_joined=False, older_ruby=False):
     return " ".join(get_epub_word_text(
         "".join(_visible_pieces(
             node, excluded_tags, skip_titles=skip_titles, in_svg=in_svg,
-            legacy_joined=legacy_joined))).split())
+            legacy_joined=legacy_joined, older_ruby=older_ruby))).split())
 
 
 def _get_visible_label_text(segment, media_type):
@@ -729,28 +730,17 @@ def _get_visible_label_text(segment, media_type):
         in_svg=bool(segment.get("in_svg")))
 
 
-def _get_decomposed_readings(tree, excluded):
-    return [node for node in tree.iter() if _flow_name(node.tag, excluded) == RUBY_READING_TAG
-            and not {"\u3099", "\u309a"}.isdisjoint("".join(node.itertext()))]
-
-
 def _get_older_ruby_segments(segments, media_type, *, legacy_joined=False):
-    """Return the segments as versions before #4019 read them, or None if nothing differs.
-
-    Those versions spoke the base of a ruby whose kana reading is decomposed.
-    """
+    """Return the segments as versions before #4019 read them, or None if nothing differs."""
     older, changed = [], False
     for segment in segments:
-        excluded = (_XHTML_BODY_EXCLUDE if segment.get("in_body")
-                    else _get_excluded_tags(media_type))
-        if _get_decomposed_readings(segment["element"], excluded):
-            # The published tree keeps its text. Any reading that is not kana keeps the base.
-            clone = copy.deepcopy(segment["element"])
-            for reading in _get_decomposed_readings(clone, excluded):
-                reading.text, reading[:] = "-", []
-            segment = {**segment, "text": _visible_text(
-                clone, excluded, skip_titles=bool(segment.get("skip_titles")),
-                in_svg=bool(segment.get("in_svg")), legacy_joined=legacy_joined)}
+        current_text, older_text = (_visible_text(
+            segment["element"],
+            _XHTML_BODY_EXCLUDE if segment.get("in_body") else _get_excluded_tags(media_type),
+            skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg")),
+            legacy_joined=legacy_joined, older_ruby=older_ruby) for older_ruby in (False, True))
+        if older_text != current_text:
+            segment = {**segment, "text": older_text}
             changed = True
         older.append(segment)
     return older if changed else None
@@ -4830,7 +4820,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                 yield legacy_root, older or legacy_segments, True
 
     def _sync_chapter(spine_path, mtype, ch_root, ch_segments, *,
-                      start_cursor, start_carry, start_consumed, legacy_joined):
+                      start_cursor, start_carry, start_consumed, legacy_joined, older_ruby=False):
         ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
             ch_segments, script_entries, start=start_cursor, allow_span=True,
             optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
@@ -4841,7 +4831,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             allow_joined_title=aligned_rows is None,
             get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
                                          spine_path, mtype, ch_root, ch_segments, get_targets,
-                                         legacy_joined=legacy_joined)
+                                         legacy_joined=legacy_joined, older_ruby=older_ruby)
                                  if meta["toc"] else None),
             get_hidden_note=get_hidden_note)
         if not ch_mapping:
@@ -5028,7 +5018,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                     synced = _sync_chapter(
                         spine_item["path"], mtype, old_root, old_segments,
                         start_cursor=cursor, start_carry=carry,
-                        start_consumed=consumed_normalizations, legacy_joined=legacy_joined)
+                        start_consumed=consumed_normalizations, legacy_joined=legacy_joined,
+                        older_ruby=True)
                 except (_ExportCancelledError, EpubMarkupRefusal, EpubXmlEncodingError,
                         UnsafeEpubMember, EpubResourceError):
                     raise

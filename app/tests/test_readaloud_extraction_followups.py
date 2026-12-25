@@ -238,6 +238,30 @@ class RubyTests(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError, "No unambiguous synchronization"):
                                 _build(epub, qwen=qwen)
 
+    def test_older_script_with_an_inserted_title_in_a_chunk_still_exports(self):
+        # A contents label that the chapter lacks is spoken before its paragraph,
+        # and a label that ends a sentence shares a chunk with it.
+        ruby = "<ruby>漢字<rt>か\u3099んし\u3099</rt></ruby>"
+        cases = (  # chapter, contents label, script from before #4019
+            (f"<p>{ruby}を読んだ。</p>", "朝は来る。", "朝は来る。 漢字を読んだ。"),
+            (f"<p>{ruby}だ。</p><center>一</center><center>二</center>", "朝は来る。", "朝は来る。 漢字だ。 一二"),
+            # The reading now carries the label; the older words did not.
+            (f"<h1>{ruby}</h1><p>次の行。</p>", "がんじ", "がんじ 漢字 次の行。"),
+        )
+        for body, label, older in cases:
+            epub = _epub([body], toc_label=label, lang="ja")
+            for text, exports in ((older, True), (older.replace("漢字", "感じ"), False)):
+                chunks = project.group_into_chunks([{"speaker": "NARRATOR", "text": text, "instruct": ""}])
+                self.assertEqual(1, len(chunks))
+                for qwen in (False, True):
+                    with self.subTest(text=text, qwen=qwen), \
+                            mock.patch(f"{__name__}._script", return_value=("", chunks)):
+                        if exports:
+                            _build(epub, qwen=qwen)
+                        else:
+                            with self.assertRaises(ValueError):
+                                _build(epub, qwen=qwen)
+
     def test_only_the_reading_is_normalized(self):
         # A name's variant character and a base in NFD stay as the book has them.
         for base in ("\ufa19", "か\u3099"):
