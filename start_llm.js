@@ -41,8 +41,14 @@ module.exports = {
               "--n_gpu_layers", "-1", "--n_ctx", "8192"]
         },
         on: [{
-          event: "/(http:\\/\\/[0-9.:]+)/",
+          // Capture the serving announcement, after Uvicorn has bound the server
+          event: "/Uvicorn running on (http:\\/\\/\\S+)/",
           done: true
+        }, {
+          // Stop visibly instead of leaving the launcher waiting for a URL
+          // after a Python/import/model/bind/startup failure.
+          event: "/(ModuleNotFoundError|ImportError|OSError|Address already in use|error while attempting to bind|Application startup failed|Failed to load model|Traceback \\(most recent call last\\):|Error:)/i",
+          break: true
         }]
       },
       when: "{{exists('app/env') && exists(args.model)}}"

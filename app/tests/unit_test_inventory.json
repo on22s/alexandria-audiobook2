@@ -23378,8 +23378,16 @@
     , "tests.test_stage_gpu_reclamation.StageGpuReclamationTests.test_wrapper_death_during_reclamation_retains_lease_until_cleanup"
   ]
   , "test_start_llm_model_profile": [
-    "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_prerequisite_failure_returns_before_server_and_config_write"
+    "tests.test_start_llm_model_profile.StartLlmHandlerPropertyTests.test_early_url_followed_by_failure_always_breaks"
+    , "tests.test_start_llm_model_profile.StartLlmHandlerPropertyTests.test_early_urls_never_hijack_bound_uvicorn_url"
+    , "tests.test_start_llm_model_profile.StartLlmHandlerPropertyTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_early_urls_before_bind_do_not_match_and_uvicorn_line_captures_bound_url"
+    , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_healthy_startup_lines_never_trigger_break_or_premature_done"
+    , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_on_handlers_define_anchored_ready_and_break_error_rules"
+    , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_prerequisite_failure_returns_before_server_and_config_write"
+    , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_real_uvicorn_bind_announcement_and_bind_conflict_match_js_handlers"
     , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_selected_models_replace_stale_local_profile_and_mirror"
+    , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_startup_error_lines_trigger_break_even_after_early_url"
   ]
   , "test_start_server_identity": [
     "tests.test_start_server_identity.ServerStopTests.test_exit_during_stat_read_is_normal_but_permission_error_propagates"
