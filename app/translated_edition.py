@@ -50,6 +50,7 @@ Everything here is a proposal until separately reviewed and admitted; nothing
 in this module approves or publishes a translation.
 """
 import contextlib
+import errno
 import importlib
 import json
 import math
@@ -132,14 +133,31 @@ def _is_reparse_link(stat_result):
     )
 
 
+_OS_SUPPORTS_DIR_FD_READS = (
+    os.open in os.supports_dir_fd
+    and os.stat in os.supports_dir_fd
+    and os.stat in os.supports_follow_symlinks
+)
+_OS_SUPPORTS_DIR_FD_WRITES = (
+    os.rename in os.supports_dir_fd
+    and os.unlink in os.supports_dir_fd
+)
+_OS_SUPPORTS_LISTDIR_FD = os.listdir in os.supports_fd
+
+
 def _supports_dir_fd_reads():
     return (
         os.name != "nt"
         and hasattr(os, "O_DIRECTORY")
         and hasattr(os, "O_NOFOLLOW")
-        and os.open in os.supports_dir_fd
-        and os.lstat in os.supports_dir_fd
+        and _OS_SUPPORTS_DIR_FD_READS
     )
+
+
+def _stat_no_follow(target, dir_fd=None):
+    if dir_fd is not None:
+        return os.stat(target, dir_fd=dir_fd, follow_symlinks=False)
+    return os.lstat(target)
 
 
 def _ensure_proposals_dir(root):
@@ -167,6 +185,74 @@ def _ensure_proposals_dir(root):
     return proposals_dir
 
 
+def _write_proposal_json(root, proposal):
+    """Atomically write a proposal without following a swapped proposals dir."""
+    target_dir = _ensure_proposals_dir(root)
+    final_name = f"{proposal['proposal_id']}.json"
+    if not (_supports_dir_fd_reads() and _OS_SUPPORTS_DIR_FD_WRITES):
+        atomic_json_write(proposal, str(target_dir / final_name),
+                          allow_nonatomic_fallback=False)
+        return
+    dir_flags = (
+        os.O_RDONLY
+        | os.O_DIRECTORY
+        | os.O_NOFOLLOW
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        dir_fd = os.open(target_dir, dir_flags)
+    except OSError as error:
+        raise ValueError("Translation proposals directory must not be a link") from error
+    tmp_name = None
+    try:
+        try:
+            dir_info = os.fstat(dir_fd)
+        except OSError as error:
+            raise ValueError("Translation proposals directory could not be verified") from error
+        if not stat.S_ISDIR(dir_info.st_mode):
+            raise ValueError("Translation proposals directory must be a directory")
+        payload = json.dumps(
+            proposal, indent=2, ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
+        file_flags = (
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | os.O_NOFOLLOW
+            | getattr(os, "O_BINARY", 0)
+        )
+        file_fd = None
+        for _ in range(5):
+            candidate = f".tmp_{uuid.uuid4().hex}.json"
+            try:
+                file_fd = os.open(candidate, file_flags, 0o600, dir_fd=dir_fd)
+                tmp_name = candidate
+                break
+            except FileExistsError:
+                continue
+        if file_fd is None or tmp_name is None:
+            raise OSError(errno.EEXIST, "Could not create temporary proposal file")
+        try:
+            handle = os.fdopen(file_fd, "wb")
+            file_fd = None
+        finally:
+            if file_fd is not None:
+                os.close(file_fd)
+        with handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, final_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        tmp_name = None
+        with contextlib.suppress(OSError):
+            os.fsync(dir_fd)
+    finally:
+        if tmp_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name, dir_fd=dir_fd)
+        os.close(dir_fd)
+
+
 @contextlib.contextmanager
 def _open_proposals_dir(root):
     """Open ``root/translation_proposals`` without following a link, or yield None if absent."""
@@ -188,7 +274,11 @@ def _open_proposals_dir(root):
         except OSError as error:
             raise ValueError("Saved translation proposal cannot be read") from error
         try:
-            if not stat.S_ISDIR(os.fstat(dir_fd).st_mode):
+            try:
+                dir_info = os.fstat(dir_fd)
+            except OSError as error:
+                raise ValueError("Saved translation proposal cannot be read") from error
+            if not stat.S_ISDIR(dir_info.st_mode):
                 raise ValueError("Saved translation proposal cannot be read")
             yield (proposals_dir, dir_fd)
         finally:
@@ -229,8 +319,7 @@ def _read_regular_proposal_bytes(target, *, max_bytes=None, dir_fd=None):
     """
     limit = MAX_PROPOSAL_BYTES if max_bytes is None else max_bytes
     try:
-        before = (os.lstat(target, dir_fd=dir_fd) if dir_fd is not None
-                  else os.lstat(target))
+        before = _stat_no_follow(target, dir_fd=dir_fd)
     except FileNotFoundError:
         raise
     except OSError as error:
@@ -256,8 +345,7 @@ def _read_regular_proposal_bytes(target, *, max_bytes=None, dir_fd=None):
     try:
         opened = os.fstat(fd)
         if (not stat.S_ISREG(opened.st_mode)
-                or (before.st_ino and (opened.st_ino != before.st_ino
-                                       or opened.st_dev != before.st_dev))
+                or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
                 or opened.st_size > limit):
             raise ValueError("Saved translation proposal cannot be read")
         stream = os.fdopen(fd, "rb")
@@ -683,9 +771,7 @@ def build_proposal(data_dir, *, source_language, target_language, translate_fn,
                 # as complete. A cancel racing the write below can only be
                 # reported honestly by the caller, not known here.
                 proposal["status"] = "cancelled"
-            target_dir = _ensure_proposals_dir(root)
-            atomic_json_write(proposal, str(target_dir / f"{proposal['proposal_id']}.json"),
-                              allow_nonatomic_fallback=False)
+            _write_proposal_json(root, proposal)
     except TimeoutError as error:
         raise ValueError("Book is busy; the proposal was not saved") from error
     return proposal
@@ -829,7 +915,7 @@ def get_latest_proposal(data_dir):
                     try:
                         names = sorted(
                             os.listdir(dir_fd)
-                            if dir_fd is not None and os.listdir in os.supports_fd
+                            if dir_fd is not None and _OS_SUPPORTS_LISTDIR_FD
                             else os.listdir(proposals_dir)
                         )
                     except OSError as error:
@@ -841,8 +927,7 @@ def get_latest_proposal(data_dir):
                             continue
                         target = name if dir_fd is not None else entry_path
                         try:
-                            entry_info = (os.lstat(target, dir_fd=dir_fd)
-                                          if dir_fd is not None else os.lstat(target))
+                            entry_info = _stat_no_follow(target, dir_fd=dir_fd)
                         except FileNotFoundError:
                             continue
                         except OSError:
