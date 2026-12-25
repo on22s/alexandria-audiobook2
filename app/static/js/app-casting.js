@@ -28,7 +28,8 @@
     const panelStates = new Map();
     let s = {voices: [], marks: {}, skipped: [], view: 'cards', shown: PAGE, chips: new Set(), epoch: 0, bound: false, mode: 'active',
              speakers: [], speakerRequest: 0, review: null, playing: null, queue: null, variant: '', collections: [], shared: [],
-             collectionEpoch: 0, research: null, playSeconds: 8, playFull: false, playToken: 0, timer: null};
+             collectionEpoch: 0, collectionRequest: 0, research: null, playSeconds: 8, playFull: false, playToken: 0, timer: null,
+             markSeq: new Map()};
 
     // ---- pure helpers (also used by the tests) ----
     function parseQuery(text) {
@@ -517,21 +518,29 @@
         box.append(name, add); return box;
     }
     async function loadCollections() {
-        const epoch = s.epoch, library = await API.get('/api/voice_library');
-        if (epoch !== s.epoch) { return; }
+        const request = ++s.collectionRequest, epoch = s.epoch;
+        const library = await API.get('/api/voice_library');
+        if (request !== s.collectionRequest || epoch !== s.epoch) { return false; }
         s.collections = library.casts || []; s.shared = library.shared || [];
         fillSelect('collection', s.collections.map(cast => cast.name), t('casting.saved.empty', 'Choose a saved cast'));
+        return true;
     }
     async function createCollection() {
         const name = el('collection-name').value.trim();
         if (!name) { showToast(t('casting.saved.enter-name', 'Enter a saved cast name.'), 'info'); return; }
+        const epoch = s.epoch;
         el('create-collection').disabled = true;
         try {
             await API.post('/api/voice_library/casts', {name});
-            await loadCollections(); el('collection').value = name; el('collection-name').value = '';
+            if (epoch !== s.epoch) { return; }
+            const applied = await loadCollections();
+            if (!applied || epoch !== s.epoch) { return; }
+            el('collection').value = name; el('collection-name').value = '';
             s.collectionEpoch++; el('collection-review').replaceChildren();
-        } catch (error) { showActionError(t('casting.saved.create', 'Create saved cast'), error); }
-        finally { el('create-collection').disabled = false; }
+        } catch (error) {
+            if (epoch !== s.epoch) { return; }
+            showActionError(t('casting.saved.create', 'Create saved cast'), error);
+        } finally { el('create-collection').disabled = false; }
     }
     async function reviewCollection() {
         const cast = el('collection').value;
@@ -597,16 +606,35 @@
     }
 
     // ---- actions ----
+    function isPlainObject(value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) { return false; }
+        const proto = Object.getPrototypeOf(value);
+        return (proto === null || Object.getPrototypeOf(proto) === null)
+            && !(Symbol.toStringTag in value)
+            && !(Symbol.iterator in value);
+    }
     async function saveMark(voice, patch) {
+        if (!voice || !voice.id) { return {ok: false}; }
         if (s.research) { return s.research.saveMark(voice, patch); }
+        const voiceId = voice.id;
+        const epoch = s.epoch;
+        const seq = (s.markSeq.get(voiceId) || 0) + 1;
+        s.markSeq.set(voiceId, seq);
         try {
-            const result = await API.post('/api/casting/marks', {voice_id: voice.id, ...patch, expected_lifecycle: lifecycleOf(voice.id)});
-            s.marks[voice.id] = result.mark;
+            const result = await API.post('/api/casting/marks', {voice_id: voiceId, ...patch, expected_lifecycle: lifecycleOf(voiceId)});
+            if (epoch !== s.epoch || s.markSeq.get(voiceId) !== seq) { return {ok: false, stale: true}; }
+            if (!result || !isPlainObject(result.mark)) {
+                throw new Error('Unexpected casting mark response.');
+            }
+            s.marks[voiceId] = result.mark;
             render();
             if (s.review) { renderReview(); }
+            return {ok: true};
         } catch (error) {
+            if (epoch !== s.epoch || s.markSeq.get(voiceId) !== seq) { return {ok: false, stale: true}; }
             showActionError(t('casting.action.save-mark', 'Save casting mark'), error, t('casting.recovery.reload', 'Reload the casting library and try again.'));
             render();
+            return {ok: false, error};
         }
     }
     async function loadSpeakers() {
@@ -770,12 +798,76 @@
     }
 
     // ---- review ----
+    function isEditableTarget(target) {
+        let current = target;
+        let checkContentEditable = true;
+        const seen = new Set();
+        while (current && typeof current === 'object' && !seen.has(current)) {
+            seen.add(current);
+            const tag = String(current.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'select' || tag === 'textarea') { return true; }
+            const role = typeof current.getAttribute === 'function'
+                ? String(current.getAttribute('role') || '').trim().toLowerCase()
+                : String(current.role || '').trim().toLowerCase();
+            if (role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton') { return true; }
+            if (checkContentEditable) {
+                if (typeof current.isContentEditable === 'boolean') {
+                    if (current.isContentEditable) { return true; }
+                    checkContentEditable = false;
+                } else {
+                    const attr = typeof current.getAttribute === 'function' ? current.getAttribute('contenteditable') : null;
+                    const raw = attr !== null && attr !== undefined ? attr : current.contentEditable;
+                    if (raw === true) { return true; }
+                    if (typeof raw === 'string') {
+                        const value = raw.trim().toLowerCase();
+                        if (value === '' || value === 'true' || value === 'plaintext-only') { return true; }
+                        if (value === 'false') { checkContentEditable = false; }
+                    }
+                }
+            }
+            if (!current.parentElement && !current.parentNode && typeof current.closest === 'function') {
+                if (current.closest('input, select, textarea, [role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"]')) {
+                    return true;
+                }
+                if (checkContentEditable && current.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')) {
+                    return true;
+                }
+            }
+            current = current.parentElement || current.parentNode || null;
+        }
+        return false;
+    }
+    function matchesControlAncestor(target, tags, roles, selector) {
+        let current = target;
+        const seen = new Set();
+        while (current && typeof current === 'object' && !seen.has(current)) {
+            seen.add(current);
+            const tag = String(current.tagName || '').toLowerCase();
+            if (tags.includes(tag)) { return true; }
+            const role = typeof current.getAttribute === 'function'
+                ? String(current.getAttribute('role') || '').trim().toLowerCase()
+                : String(current.role || '').trim().toLowerCase();
+            if (roles.includes(role)) { return true; }
+            if (!current.parentElement && !current.parentNode && typeof current.closest === 'function'
+                && current.closest(selector)) {
+                return true;
+            }
+            current = current.parentElement || current.parentNode || null;
+        }
+        return false;
+    }
     function renderReview() {
-        const r = s.review, voice = r.list[r.index];
+        const r = s.review;
+        if (!r) { return; }
+        const voice = r.list[r.index];
         if (!voice) { return; }
         const mark = markOf(s.marks, voice.id), body = el('review-body');
         const head = node('div', undefined, 'mb-2');
-        head.append(node('span', voice.book_id, 'badge bg-secondary me-2'), node('span', statusLabel(mark.status), 'badge ' + STATUS_CLASS[mark.status]));
+        const knownStatus = STATUSES.includes(mark.status) ? mark.status : null;
+        head.append(
+            node('span', voice.book_id, 'badge bg-secondary me-2'),
+            node('span', knownStatus ? statusLabel(knownStatus) : t('casting.status.unknown', 'Unknown status'),
+                'badge ' + (knownStatus ? STATUS_CLASS[knownStatus] : 'bg-secondary')));
         body.replaceChildren(head, node('h3', voice.name, 'mb-2'), tagBadges(voice, '', mark),
                              node('p', voice.description || t('casting.voice.no-description', 'No description.'), 'mb-2'));
         if (voice.ref_text) { body.append(node('p', '“' + voice.ref_text + '”', 'text-muted fst-italic')); }
@@ -797,35 +889,87 @@
     function moveReview(delta) {
         if (!s.review) { return; }
         stopPlayback();
-        s.review.index = Math.max(0, Math.min(s.review.list.length - 1, s.review.index + delta));
+        const nextIndex = Math.max(0, Math.min(s.review.list.length - 1, s.review.index + delta));
+        if (nextIndex !== s.review.index) {
+            s.review.index = nextIndex;
+            s.review.step = (s.review.step || 0) + 1;
+        }
         renderReview();
     }
     async function reviewStatus(value) {
-        if (!s.review) { return; }
-        const voice = s.review.list[s.review.index];
-        const result = await saveMark(voice, {status: value});
-        if (result && !result.ok) { return; }
-        if (s.review && s.review.index < s.review.list.length - 1) { moveReview(1); }
+        const review = s.review;
+        if (!review || review.inFlightToken) { return {ok: false, busy: Boolean(review && review.inFlightToken)}; }
+        const voice = review.list[review.index];
+        if (!voice) { return {ok: false}; }
+        const index = review.index, step = review.step || 0, epoch = s.epoch;
+        const token = (review.saveToken || 0) + 1;
+        review.saveToken = token;
+        review.inFlightToken = token;
+        try {
+            const result = await saveMark(voice, {status: value});
+            if (!result || !result.ok) { return result || {ok: false}; }
+            if (s.review !== review || s.epoch !== epoch || review.index !== index || (review.step || 0) !== step) {
+                return {ok: true, advanced: false};
+            }
+            if (review.index < review.list.length - 1) {
+                moveReview(1);
+                return {ok: true, advanced: true};
+            }
+            return {ok: true, advanced: false};
+        } catch (error) {
+            return {ok: false, error};
+        } finally {
+            if (review.inFlightToken === token) { review.inFlightToken = 0; }
+        }
     }
     function openReview() {
         const list = visible();
         if (!list.length) { showToast(t('casting.results.none', 'No voices match these filters.'), 'info'); return; }
         const firstOpen = list.findIndex(v => markOf(s.marks, v.id).status === 'unreviewed');
-        s.review = {list, index: firstOpen < 0 ? 0 : firstOpen};
+        s.review = {list, index: firstOpen < 0 ? 0 : firstOpen, step: 0, saveToken: 0, inFlightToken: 0};
         renderReview();
         const modal = el('review-modal');
         if (window.bootstrap?.Modal) { window.bootstrap.Modal.getOrCreateInstance(modal).show(); }
     }
     function onReviewKey(event) {
-        if (!s.review || event.target?.tagName?.toLowerCase() === 'textarea') { return; }
+        if (!s.review || !event || event.defaultPrevented || event.isComposing || event.keyCode === 229) { return; }
+        if (event.ctrlKey || event.metaKey || event.altKey) { return; }
+        if (isEditableTarget(event.target)) { return; }
         const key = String(event.key || '').toLowerCase();
         // Space activates a focused control natively; only play when focus is elsewhere (#1806).
-        const tag = event.target?.tagName?.toLowerCase();
-        if (key === ' ' && ['button', 'a', 'input', 'select', 'summary'].includes(tag)) { return; }
-        const actions = {s: () => reviewStatus('shortlist'), c: () => reviewStatus('callback'), r: () => reviewStatus('reject'),
-                         arrowright: () => moveReview(1), arrowleft: () => moveReview(-1),
-                         ' ': () => togglePlay(s.review.list[s.review.index], null)};
-        if (actions[key]) { event.preventDefault?.(); actions[key](); }
+        if (key === ' ' && matchesControlAncestor(
+            event.target,
+            ['button', 'a', 'summary', 'audio', 'video'],
+            ['button', 'link', 'slider', 'checkbox', 'radio', 'switch', 'menuitem', 'tab'],
+            'button, a, summary, audio, video, [role="button"], [role="link"], [role="slider"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="tab"]')) {
+            return;
+        }
+        if (key === 's' || key === 'c' || key === 'r') {
+            if (event.repeat) { return; }
+            event.preventDefault?.();
+            const nextStatus = key === 's' ? 'shortlist' : key === 'c' ? 'callback' : 'reject';
+            void reviewStatus(nextStatus);
+            return;
+        }
+        if (key === 'arrowright' || key === 'arrowleft') {
+            if (event.shiftKey || matchesControlAncestor(
+                event.target,
+                ['audio', 'video'],
+                ['slider', 'tab', 'menuitem', 'radio'],
+                'audio, video, [role="slider"], [role="tab"], [role="menuitem"], [role="radio"]')) {
+                return;
+            }
+            event.preventDefault?.();
+            moveReview(key === 'arrowright' ? 1 : -1);
+            return;
+        }
+        if (key === ' ') {
+            if (event.shiftKey || event.repeat) { return; }
+            const voice = s.review.list[s.review.index];
+            if (!voice) { return; }
+            event.preventDefault?.();
+            togglePlay(voice, null);
+        }
     }
 
     function rerender() {
@@ -886,10 +1030,16 @@
         el('review').addEventListener('click', openReview);
         el('review-prev').addEventListener('click', () => moveReview(-1));
         el('review-next').addEventListener('click', () => moveReview(1));
-        el('review-play').addEventListener('click', () => s.review && togglePlay(s.review.list[s.review.index], null));
-        el('review-save-notes').addEventListener('click', () => s.review && saveMark(s.review.list[s.review.index], {notes: el('review-notes').value}));
+        el('review-play').addEventListener('click', () => {
+            const voice = s.review && s.review.list[s.review.index];
+            if (voice) { togglePlay(voice, null); }
+        });
+        el('review-save-notes').addEventListener('click', () => {
+            const voice = s.review && s.review.list[s.review.index];
+            if (voice) { void saveMark(voice, {notes: el('review-notes').value}); }
+        });
         for (const b of el('review-modal').querySelectorAll('[data-casting-status]')) {
-            b.addEventListener('click', () => reviewStatus(b.dataset.castingStatus));
+            b.addEventListener('click', () => { void reviewStatus(b.dataset.castingStatus); });
         }
         el('review-modal').addEventListener('keydown', onReviewKey);
         el('review-modal').addEventListener('hidden.bs.modal', () => { stopQueuePlayback(); s.review = null; });
@@ -907,6 +1057,8 @@
     window.loadCastingLibrary = async () => {
         bind();
         const epoch = ++s.epoch;
+        s.markSeq.clear();
+        if (s.review) { s.review.inFlightToken = 0; }
         stopQueuePlayback();
         if (s.research) { s.research.beforeLoad(); }
         s.collectionEpoch++; el('collection-review').replaceChildren();
