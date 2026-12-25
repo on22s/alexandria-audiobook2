@@ -656,12 +656,36 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
                     with self.assertRaisesRegex(er.ReviewError, "Pending review decision is invalid"):
                         er._get_decision_journal(str(path))
 
-            # Non-bool record.blind (e.g. int 1 == True) is rejected.
+            # Non-bool record.blind (e.g. int 1 == True) or mismatched blind is rejected.
             doc = _valid_journal_document("review_1", "voice_x")
             doc["record"]["blind"] = 1
             path.write_text(json.dumps(doc), encoding="utf-8")
             with self.assertRaisesRegex(er.ReviewError, "record is invalid"):
                 er._get_decision_journal(str(path))
+            doc = _valid_journal_document("review_1", "voice_x")
+            doc["record"]["blind"] = False
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            with self.assertRaisesRegex(er.ReviewError, "record is invalid"):
+                er._get_decision_journal(str(path))
+
+            # Non-bool session.blind (even when record.blind matches bool(session.blind)) is rejected.
+            for bad_blind in (1, 0, "false", "true", [1], None):
+                with self.subTest(session_blind=bad_blind):
+                    doc = _valid_journal_document("review_1", "voice_x")
+                    doc["session"]["blind"] = bad_blind
+                    doc["record"]["blind"] = bool(bad_blind)
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    with self.assertRaisesRegex(er.ReviewError, "record is invalid"):
+                        er._get_decision_journal(str(path))
+
+            # None session build and automated remain valid when paired with empty dicts.
+            for field in ("build", "automated"):
+                with self.subTest(none_field=field):
+                    doc = _valid_journal_document("review_1", "voice_x")
+                    doc["session"][field] = None
+                    doc["record"][field] = {}
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    self.assertEqual({}, er._get_decision_journal(str(path))["record"][field])
 
             # Float rating 3.0 in journal is rejected while _clean_rating(3.0) stays 3.
             doc = _valid_journal_document("review_1", "voice_x")
@@ -747,12 +771,17 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
                         with self.assertRaisesRegex(er.ReviewError, "labels are invalid"):
                             er.submit(directory, "voice_x", "review_labels", choice, _fp())
 
-            # Non-dict build / automated in submit.
+            # Non-dict build / automated or non-bool blind in submit.
             for field in ("build", "automated"):
                 with self.subTest(bad_meta=field):
                     write_session("review_meta", **{field: ["bad"]})
                     with self.assertRaisesRegex(er.ReviewError, "metadata is invalid"):
                         er.submit(directory, "voice_x", "review_meta", "A", _fp())
+            for bad_blind in (1, 0, "false", None):
+                with self.subTest(bad_blind=bad_blind):
+                    write_session("review_blind", blind=bad_blind)
+                    with self.assertRaisesRegex(er.ReviewError, "metadata is invalid"):
+                        er.submit(directory, "voice_x", "review_blind", "A", _fp())
 
             # Non-dict human, unhashable choice_role, non-dict review rows, non-str created_at.
             self.assertEqual(
@@ -770,6 +799,10 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
             self.assertEqual(
                 {"count": 0, "preferred_production": 0, "preferred_candidate": 0, "tie": 0, "latest_at": None},
                 er.get_review_summary("not-a-list"),
+            )
+            self.assertEqual(
+                {"count": 1, "preferred_production": 0, "preferred_candidate": 0, "tie": 1, "latest_at": now},
+                er.get_review_summary(({"created_at": now, "human": {"choice_role": "tie"}},)),
             )
 
             # Store containing non-dict rows or non-list reviews in list_reviews, submit & cleanup.
@@ -807,9 +840,21 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
             # evidence_fingerprint and create_session tolerate non-dict subfields cleanly.
             fp_bad = er.evidence_fingerprint(["bad"], {"evidence": 123})
             self.assertTrue(all(value is None for value in fp_bad.values()))
+            fp_bad_prod = er.evidence_fingerprint({"evidence": 123}, ["bad"])
+            self.assertTrue(all(value is None for value in fp_bad_prod.values()))
             sess = er.create_session(directory, "voice_x", "cand1", _fp(), [123, {"id": "p1", "text": "ok"}],
-                                     {"production": ["bad"], "candidate": 42}, build="bad", blind=False)
+                                     {"production": ["bad"], "candidate": 42}, build="bad", blind=0)
             self.assertEqual([{"id": "p1", "text": "ok"}], sess["pairs"])
+            self.assertIs(sess["blind"], False)
+            saved_sess = json.loads((sessions_dir / f"{sess['session_id']}.json").read_text(encoding="utf-8"))
+            self.assertIs(saved_sess["blind"], False)
+            self.assertEqual({}, saved_sess["build"])
+            sess_tuple = er.create_session(directory, "voice_x", "cand1", _fp(), ({"id": "p2", "text": "t"},),
+                                           {"production": {}, "candidate": {}}, blind=False)
+            self.assertEqual([{"id": "p2", "text": "t"}], sess_tuple["pairs"])
+            sess_bad_pairs = er.create_session(directory, "voice_x", "cand1", _fp(), 123,
+                                               {"production": {}, "candidate": {}}, blind=False)
+            self.assertEqual([], sess_bad_pairs["pairs"])
 
     def test_file_safety_symlinks_fifos_byte_cap_nonfinite_and_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -851,12 +896,14 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
             self.assertTrue(dir_store.is_dir())
             dir_store.rmdir()
 
-            # TOCTOU ELOOP from open on a store path still raises ReviewError instead of falling back.
+            # TOCTOU ELOOP/ENXIO/EISDIR from open on a store path still raise ReviewError.
             eloop_store = Path(er._store_path(str(reviews), "voice_eloop"))
             eloop_store.write_text('{"version": 1, "reviews": []}', encoding="utf-8")
-            with patch.object(er.os, "open", side_effect=OSError(errno.ELOOP, "Too many levels of symbolic links")):
-                with self.assertRaisesRegex(er.ReviewError, "regular file"):
-                    er.list_reviews(str(reviews), "voice_eloop")
+            for toctou_errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR):
+                with self.subTest(toctou_errno=toctou_errno):
+                    with patch.object(er.os, "open", side_effect=OSError(toctou_errno, "swapped")):
+                        with self.assertRaisesRegex(er.ReviewError, "regular file"):
+                            er.list_reviews(str(reviews), "voice_eloop")
             eloop_store.unlink()
 
             # 2. Leaf symlinks (valid target and broken target) when platform allows symlinks.
@@ -886,6 +933,9 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
                     er.list_reviews(str(reviews), "voice_link")
                 with self.assertRaises(er.ReviewError):
                     er.cleanup(str(reviews), "voice_link")
+                with patch.object(er, "_apply_pending_decisions", return_value={"version": 1, "reviews": []}):
+                    with self.assertRaisesRegex(er.ReviewError, "regular file"):
+                        er.cleanup(str(reviews), "voice_link")
                 self.assertTrue(link_store.is_symlink())
                 link_store.unlink()
 
@@ -925,12 +975,15 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
 
             sample = pending_dir / "review_1.json"
             sample.write_text(json.dumps(_valid_journal_document("review_1", "voice_x")), encoding="utf-8")
+            real_sample_st = os.lstat(sample)
             fake_fifo = os.stat_result((stat.S_IFIFO | 0o600, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+            same_id_fifo = os.stat_result((stat.S_IFIFO | 0o600, real_sample_st.st_ino, real_sample_st.st_dev,
+                                           1, 0, 0, 0, 0, 0, 0))
             with patch.object(er.os, "lstat", return_value=fake_fifo), \
                     patch("builtins.open", side_effect=AssertionError("must not open non-regular file")):
                 with self.assertRaises(er.ReviewError):
                     er._get_decision_journal(str(sample))
-            with patch.object(er.os, "fstat", return_value=fake_fifo):
+            with patch.object(er.os, "fstat", return_value=same_id_fifo):
                 with self.assertRaises(er.ReviewError):
                     er._get_decision_journal(str(sample))
 
@@ -944,19 +997,53 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
             with patch.object(er.os, "open", side_effect=record_open):
                 self.assertIsNotNone(er._get_decision_journal(str(sample)))
             self.assertEqual(1, len(seen_flags))
+            self.assertEqual(os.O_RDONLY, seen_flags[0] & os.O_ACCMODE)
             if hasattr(os, "O_NOFOLLOW"):
                 self.assertTrue(seen_flags[0] & os.O_NOFOLLOW)
             if hasattr(os, "O_NONBLOCK"):
                 self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+            # Inode-swap TOCTOU (including half-zero st_ino and dev mismatch) must be rejected;
+            # matching (dev, 0) remains accepted for volumes without file IDs.
+            dev99_0 = os.stat_result((stat.S_IFREG | 0o600, 0, 99, 1, 0, 0, 12, 0, 0, 0))
+            dev99_42 = os.stat_result((stat.S_IFREG | 0o600, 42, 99, 1, 0, 0, 12, 0, 0, 0))
+            dev99_43 = os.stat_result((stat.S_IFREG | 0o600, 43, 99, 1, 0, 0, 12, 0, 0, 0))
+            dev100_0 = os.stat_result((stat.S_IFREG | 0o600, 0, 100, 1, 0, 0, 12, 0, 0, 0))
+            for before_st, after_st in ((dev99_42, dev99_43), (dev99_0, dev99_42),
+                                        (dev99_42, dev99_0), (dev99_0, dev100_0)):
+                with self.subTest(before_id=(before_st.st_dev, before_st.st_ino),
+                                  after_id=(after_st.st_dev, after_st.st_ino)):
+                    with patch.object(er.os, "lstat", return_value=before_st), \
+                            patch.object(er.os, "fstat", return_value=after_st):
+                        with self.assertRaisesRegex(er.ReviewError, "Could not read pending review decision"):
+                            er._get_decision_journal(str(sample))
+            with patch.object(er.os, "lstat", return_value=dev99_0), \
+                    patch.object(er.os, "fstat", return_value=dev99_0):
+                self.assertIsNotNone(er._get_decision_journal(str(sample)))
             sample.unlink()
 
-            # 4. Byte cap exact boundary vs +1 byte.
+            # 4. Byte cap exact boundary vs +1 byte, pre-read fstat cap, plus post-fstat growth.
             cap_file = root / "cap.json"
             exact_text = '{"a":"' + ("x" * 100) + '"}'
             cap_file.write_text(exact_text, encoding="utf-8")
             self.assertEqual({"a": "x" * 100}, er._read_json_file(str(cap_file), max_bytes=len(exact_text)))
             with self.assertRaisesRegex(ValueError, "byte limit"):
                 er._read_json_file(str(cap_file), max_bytes=len(exact_text) - 1)
+            cap_st = os.lstat(cap_file)
+            oversized_st = os.stat_result((cap_st.st_mode, cap_st.st_ino, cap_st.st_dev,
+                                           1, 0, 0, len(exact_text) + 1, 0, 0, 0))
+            with patch.object(er.os, "fstat", return_value=oversized_st):
+                with self.assertRaisesRegex(ValueError, "byte limit"):
+                    er._read_json_file(str(cap_file), max_bytes=len(exact_text))
+            real_fstat = os.fstat
+
+            def grow_after_fstat(fd):
+                st = real_fstat(fd)
+                cap_file.write_text(exact_text + "  ", encoding="utf-8")
+                return st
+
+            with patch.object(er.os, "fstat", side_effect=grow_after_fstat):
+                with self.assertRaisesRegex(ValueError, "byte limit"):
+                    er._read_json_file(str(cap_file), max_bytes=len(exact_text))
 
             # 5. Non-finite JSON constants, float overflow (1e309), and duplicate keys
             # embedded inside an otherwise valid journal so rejection is proven by the parser.
@@ -1000,6 +1087,20 @@ class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
                     self.assertEqual(1, sum(1 for call in diagnostic.call_args_list
                                             if call.args and call.args[0] == "review_session_prune_failed"))
                     target.unlink()
+            # A session file that vanishes before open is skipped silently without logging failure.
+            vanished = sessions_dir / "vanished.json"
+            vanished.write_text("{}", encoding="utf-8")
+            real_read = er._read_json_file
+
+            def disappear(p, *args, **kwargs):
+                if Path(p) == vanished:
+                    raise FileNotFoundError(str(p))
+                return real_read(p, *args, **kwargs)
+
+            with patch.object(er, "_read_json_file", side_effect=disappear), \
+                    patch("review_startup.record_failure") as diagnostic:
+                self.assertEqual([], er.prune_sessions(directory))
+            diagnostic.assert_not_called()
 
 
 class ReviewPropertyTests(unittest.TestCase):

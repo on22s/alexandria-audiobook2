@@ -108,8 +108,11 @@ def _read_json_file(path, *, max_bytes=MAX_JSON_BYTES, max_depth=MAX_JSON_DEPTH)
         raise _NonRegularFileError("Review file must be a regular file")
     with open(path, "rb", opener=_open_regular_nofollow) as handle:
         opened = os.fstat(handle.fileno())
-        if not stat.S_ISREG(opened.st_mode):
+        if (not stat.S_ISREG(opened.st_mode)
+                or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)):
             raise _NonRegularFileError("Review file must be a regular file")
+        if opened.st_size > max_bytes:
+            raise ValueError("Review file exceeds byte limit")
         raw = handle.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError("Review file exceeds byte limit")
@@ -132,7 +135,7 @@ def _load_store(path):
     except _NonRegularFileError as error:
         raise ReviewError("Review history file must be a regular file") from error
     except OSError as error:
-        if error.errno == errno.ELOOP:
+        if error.errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR):
             raise ReviewError("Review history file must be a regular file") from error
         logger.warning("Corrupted/unreadable review store; using default (%s)", type(error).__name__)
         return default
@@ -233,8 +236,9 @@ def _get_decision_journal(path):
             or (session_automated is not None and not isinstance(session_automated, dict))
             or record.get("build") != (session_build or {})
             or record.get("automated") != (session_automated or {})
+            or type(session.get("blind")) is not bool
             or type(record.get("blind")) is not bool
-            or record.get("blind") != bool(session.get("blind"))
+            or record.get("blind") != session.get("blind")
             or not isinstance(human, dict)
             or human.get("choice_role") not in ("production", "candidate", "tie")
             or not isinstance(human.get("notes"), str)
@@ -471,6 +475,10 @@ def submit(reviews_dir, adapter_id, session_id, choice, current_fingerprint,
             if choice_role not in ("production", "candidate", "tie"):
                 raise ReviewError("Review session labels are invalid; reopen the review")
 
+            blind = session.get("blind")
+            if type(blind) is not bool:
+                raise ReviewError("Review session metadata is invalid; reopen the review")
+
             build = session.get("build")
             automated = session.get("automated")
             if ((build is not None and not isinstance(build, dict))
@@ -482,7 +490,7 @@ def submit(reviews_dir, adapter_id, session_id, choice, current_fingerprint,
                 "created_at": _utc_now(),
                 "adapter_id": adapter_id,
                 "candidate_id": session.get("candidate_id"),
-                "blind": bool(session.get("blind")),
+                "blind": blind,
                 "evidence": current_fingerprint,
                 "build": build or {},
                 "automated": automated or {},
