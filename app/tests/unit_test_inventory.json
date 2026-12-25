@@ -6939,17 +6939,24 @@
   , "test_docx_preview": [
     "tests.test_docx_preview.DocxPreviewTests.test_ambiguous_body_structures_are_specific_refusals"
     , "tests.test_docx_preview.DocxPreviewTests.test_bounds_and_malformed_zip"
+    , "tests.test_docx_preview.DocxPreviewTests.test_diamond_style_dag_is_linear_and_fast"
     , "tests.test_docx_preview.DocxPreviewTests.test_duplicate_encrypted_symlink_and_unsupported_compression"
     , "tests.test_docx_preview.DocxPreviewTests.test_entities_encoding_and_malformed_xml"
     , "tests.test_docx_preview.DocxPreviewTests.test_exact_text_and_source_binding"
     , "tests.test_docx_preview.DocxPreviewTests.test_hidden_numbering_unknown_attributes_and_empty_text_refuse"
     , "tests.test_docx_preview.DocxPreviewTests.test_known_metadata_requires_correct_root_and_safe_xml"
+    , "tests.test_docx_preview.DocxPreviewTests.test_memoized_style_depth_limit_and_override_precedence"
+    , "tests.test_docx_preview.DocxPreviewTests.test_nested_property_containers_in_deep_style_chain_do_not_recurse_overflow"
     , "tests.test_docx_preview.DocxPreviewTests.test_relationships_do_not_fetch_or_traverse"
+    , "tests.test_docx_preview.DocxPreviewTests.test_style_cycles_and_direct_checker_reuse"
     , "tests.test_docx_preview.DocxPreviewTests.test_synthetic_producer_shaped_package"
     , "tests.test_docx_preview.DocxPreviewTests.test_truncated_member_error_is_a_malformed_input_refusal"
     , "tests.test_docx_preview.DocxPreviewTests.test_unsafe_paths"
     , "tests.test_docx_preview.DocxPreviewTests.test_unsupported_package_parts_are_never_silently_omitted"
     , "tests.test_docx_preview.DocxPreviewTests.test_zip_directory_bounds_precede_library_index_allocation"
+    , "tests.test_docx_preview.DocxStylePropertyTests.test_style_dag_traversal_stays_linear"
+    , "tests.test_docx_preview.DocxStylePropertyTests.test_style_graph_matches_unmemoized_reference"
+    , "tests.test_docx_preview.DocxStylePropertyTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_docx_preview_js": [
     "tests.test_docx_preview_js.DocxPreviewJsTests.test_exact_preview_accept_cancel_and_stale_responses"
@@ -22934,7 +22941,9 @@
   ]
   , "test_source_repair_publication": [
     "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_backup_and_rollback_sync_parent_directory"
+    , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_both_clis_refuse_symlink_targets_before_llm_calls_and_allow_dry_run_output_symlink"
     , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_hypothesis_property_uses_shared_profile"
+    , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_interrupt_during_directory_sync_keeps_report_and_output_in_agreement"
     , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_long_ascii_and_utf8_filenames_up_to_255_bytes_save_and_backup_cleanly"
     , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_non_regular_targets_and_backup_toctou_are_handled_safely"
     , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_parent_directory_sync_handles_windows_open_errors_and_fsync_errors_without_fd_leak"
@@ -22943,6 +22952,8 @@
     , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_save_repair_text_syncs_file_and_parent_directory_and_closes_fd"
     , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_symlink_targets_are_rejected_without_touching_target_or_leaking_temps"
     , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_temp_and_backup_cleanup_on_write_fsync_replace_and_backup_failures_preserves_primary_error"
+    , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_uncheckable_output_preserves_unapplied_report_and_helpers_handle_errors"
+    , "tests.test_source_repair_publication.SourceRepairDurabilityTests.test_unusable_targets_are_refused_before_the_repair_runs"
     , "tests.test_source_repair_publication.SourceRepairPublicationTests.test_dry_runs_and_successful_apply_have_truthful_reports"
     , "tests.test_source_repair_publication.SourceRepairPublicationTests.test_failed_output_write_or_replace_keeps_complete_output_and_false_report_then_retries"
     , "tests.test_source_repair_publication.SourceRepairPublicationTests.test_llm_review_sample_includes_repair_site_at_start_and_after_expanded_newlines"
