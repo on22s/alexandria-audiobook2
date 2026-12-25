@@ -28587,6 +28587,13 @@
     , "tests.test_voice_drift.VoiceDriftPersistenceTests.test_drift_check_is_exempt_from_the_gpu_lock"
     , "tests.test_voice_drift.VoiceDriftPersistenceTests.test_results_are_written_onto_chunks_and_cleared_by_regeneration"
     , "tests.test_voice_drift.VoiceDriftPersistenceTests.test_speaker_model_interpreter_prefers_the_running_env"
+    , "tests.test_voice_drift.VoiceDriftSafetyHardeningTests.test_check_voice_drift_batch_reports_non_regular_chunks_without_hanging"
+    , "tests.test_voice_drift.VoiceDriftSafetyHardeningTests.test_decode_to_wav_identity_matching_and_windows_zero_inode_drives"
+    , "tests.test_voice_drift.VoiceDriftSafetyHardeningTests.test_decode_to_wav_opens_regular_and_dash_prefixed_paths_safely"
+    , "tests.test_voice_drift.VoiceDriftSafetyHardeningTests.test_decode_to_wav_refuses_non_regular_files_symlinks_fifos_and_reparse_points"
+    , "tests.test_voice_drift.VoiceDriftSafetyHardeningTests.test_numeric_validation_rejects_bool_nonfinite_and_huge_ints"
+    , "tests.test_voice_drift.VoiceDriftSafetyHardeningTests.test_path_type_validation_handles_non_string_and_nul_paths_cleanly"
+    , "tests.test_voice_drift.VoiceDriftSafetyHardeningTests.test_voice_groups_rejects_deep_cyclic_and_exponential_configs_iteratively"
     , "tests.test_voice_drift.VoiceDriftScoringTests.test_duplicate_reference_uid_keeps_first_match_and_path_refusal"
     , "tests.test_voice_drift.VoiceDriftScoringTests.test_indices_restrict_which_chunks_are_scored"
     , "tests.test_voice_drift.VoiceDriftScoringTests.test_missing_reference_is_reported_per_chunk_not_flagged"
@@ -28609,6 +28616,13 @@
     "tests.test_voice_drift_cache_identity.VoiceDriftCacheIdentityTests.test_adapter_change_during_scoring_refuses_publication_of_cached_audio"
     , "tests.test_voice_drift_cache_identity.VoiceDriftCacheIdentityTests.test_changed_or_unreceipted_wav_regenerates_only_that_line"
     , "tests.test_voice_drift_cache_identity.VoiceDriftCacheIdentityTests.test_seed_source_adapter_and_settings_changes_refuse_old_pcm_before_scoring"
+  ]
+  , "test_voice_drift_properties": [
+    "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_batch_handles_arbitrary_chunk_audio_path_types_without_crashing"
+    , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_get_drift_threshold_always_returns_valid_open_interval_float"
+    , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_get_reference_for_speaker_never_raises_type_or_nul_error"
+    , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_the_shared_profile_is_in_force"
+    , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_voice_groups_enforces_exact_depth_boundary"
   ]
   , "test_voice_feature_benchmark": [
     "tests.test_voice_feature_benchmark.BenchmarkDeviceProvenanceTests.test_cli_reports_the_device_requested_for_the_measurements"
