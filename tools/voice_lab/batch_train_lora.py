@@ -505,7 +505,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         final_loss = training_meta.get("final_loss")
         best_loss = training_meta.get("best_loss", final_loss)
         if not isinstance(best_loss, (int, float)):
-            raise ValueError("training metadata has no numeric best_loss/final_loss")
+            raise ValueError("training metadata has no numeric best_loss or final_loss")
     except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
         fail(f"invalid training metadata: {get_safe_error(e)}")
         return None
@@ -689,7 +689,7 @@ def main() -> int:
                     adapter_id = pending_registration['adapter_id']
                     if (pending_registration.get('ownership') != BATCH_OWNERSHIP_PROTOCOL
                             and pending_registration.get('entry') is None):
-                        raise ValueError('Unowned legacy/unsupported batch intent: confirm the original trainer is stopped before manual recovery')
+                        raise ValueError('Unowned legacy or unsupported batch intent: confirm the original trainer is stopped before manual recovery')
                     with lock_adapter_naming(args.models_dir, args.manifest):
                         pending = get_adapter_publication_recovery_command(args.models_dir)
                         if pending:
