@@ -28,16 +28,28 @@ from urllib.parse import urlsplit
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS", "TRACE")
 DEFAULT_PORTS = {"http": 80, "https": 443}
+_HOST_FORBIDDEN_CHARS = frozenset("@/\\?#")
+
+
+def _format_origin(scheme, hostname, port):
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    return f"{scheme}://{host}:{port}"
 
 
 def _split_host(value):
     """'Host' header -> (hostname, port or None), lower-cased; None if malformed."""
+    if not isinstance(value, str) or not value:
+        return None
+    if any(ch in _HOST_FORBIDDEN_CHARS or ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return None
     try:
-        parts = urlsplit("//" + (value or "").strip())
+        parts = urlsplit("//" + value)
         hostname, port = parts.hostname, parts.port
     except ValueError:
         return None
-    return (hostname, port) if hostname else None
+    if not hostname or port == 0:
+        return None
+    return hostname, port
 
 
 def _split_origin(value):
@@ -47,7 +59,7 @@ def _split_origin(value):
         scheme, hostname, port = parts.scheme.lower(), parts.hostname, parts.port
     except ValueError:
         return None
-    if scheme not in DEFAULT_PORTS or not hostname:
+    if scheme not in DEFAULT_PORTS or not hostname or port == 0:
         return None
     return scheme, hostname, port or DEFAULT_PORTS[scheme]
 
@@ -100,7 +112,7 @@ def get_request_refusal(method, host, origin, referer, allowed_origins=(), allow
         source = origin.strip()
     elif referer:
         split = _split_origin(referer)
-        source = f"{split[0]}://{split[1]}:{split[2]}" if split else "null"
+        source = _format_origin(*split) if split else "null"
     else:
         return None
     # "null" (sandboxed frames, file://) has no scheme, so it is never allowed
