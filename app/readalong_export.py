@@ -1993,14 +1993,20 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
             timeline = data["timeline"]
             bounds = data["bounds"]
             layout = data["layout"]
+            from epub_readaloud import build_epub_readaloud, get_entries_to_align
             script_entries = []
             for position, ((chunk, _seg, _start), (start_frame, end_frame)) in enumerate(zip(timeline, bounds)):
                 prepared = get_speech_preparation(chunk.get("text", ""), chunk.get("instruct"))["text"]
-                script_entries.append({"index": position, "prepared_text": prepared,
+                script_entries.append({"index": position, "text": chunk.get("text", ""), "prepared_text": prepared,
                                        "start_frame": start_frame, "end_frame": end_frame,
                                        "sample_rate": int(layout[1])})
-            from epub_readaloud import build_epub_readaloud
             fresh_bytes = Path(fresh["path"]).read_bytes()
+            source_normalizations = get_recorded_source_normalizations(
+                getattr(manager, "script_path", None), captured_source,
+                cancel_check=cancel_check)
+            build_inputs = {"retained_epub_bytes": retained_bytes, "audio_bytes": fresh_bytes,
+                            "audio_filename": "audiobook.mp3", "cancel_check": cancel_check,
+                            "source_normalizations": source_normalizations}
             aligned_rows = None
             timing_summary = {"mode": "chunk", "label": "chunk-estimated"}
             if timing is not None and timing.get("timing_mode") == "qwen":
@@ -2017,6 +2023,7 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                 capability = dict(timing.get("capability") or {})
                 capability["device"] = timing.get("device") or "cpu"
                 capability["dtype"] = timing.get("dtype") or capability.get("dtype")
+                script_entries = get_entries_to_align(script_entries=script_entries, **build_inputs)
                 try:
                     aligned_rows, alignment = collect_aligned_rows(
                         data, language, capability, cancel_check, staging.path,
@@ -2046,15 +2053,9 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                            alignment["rows"], alignment["windows"]))
             if timing_summary.get("mode") == "chunk" and progress_callback is not None:
                 progress_callback("Chunk timing selected (chunk-estimated, CPU).")
-            source_normalizations = get_recorded_source_normalizations(
-                getattr(manager, "script_path", None), captured_source,
-                cancel_check=cancel_check)
             try:
                 epub_bytes, report = build_epub_readaloud(
-                    retained_epub_bytes=retained_bytes, audio_bytes=fresh_bytes,
-                    audio_filename="audiobook.mp3", script_entries=script_entries,
-                    cancel_check=cancel_check, aligned_rows=aligned_rows,
-                    source_normalizations=source_normalizations)
+                    script_entries=script_entries, aligned_rows=aligned_rows, **build_inputs)
             except ParseError as error:
                 raise ValueError("The EPUB contains malformed XML.") from error
             except ValueError as error:

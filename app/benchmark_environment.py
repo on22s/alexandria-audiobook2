@@ -183,12 +183,19 @@ def collect_thunder_environment(root_dir, ssh_alias, model_name, remote_root=Non
     return build_environment_fingerprint("thunder", observations)
 
 
+def _get_qwen_import_code(app_dir):
+    """Return Python that imports qwen_tts as the app does, on every transformers version."""
+    return (f"import sys; sys.path.append({app_dir!r}); import qwen_tts_compat; "
+            "qwen_tts_compat.ensure_qwen_tts_compat(); ")
+
+
 def collect_local_tts_environment(root_dir, python_executable=None):
     """Fingerprint the Python environment that will execute local TTS."""
     runtime = get_runtime_info(root_dir)
     gpu_name, backend = get_gpu_name_and_backend()
     python_executable = python_executable or sys.executable
     probe = subprocess.run([python_executable, "-c",
+                            _get_qwen_import_code(os.path.dirname(os.path.abspath(__file__))) +
                             "import json,platform,torch,qwen_tts; print(json.dumps({'python':platform.python_version(),'torch':torch.__version__,'qwen_tts':getattr(qwen_tts,'__version__','unknown')}))"],
                            capture_output=True, text=True, timeout=20, check=False)
     if probe.returncode or not gpu_name or not backend:
@@ -217,7 +224,8 @@ def collect_thunder_tts_environment(root_dir, ssh_alias, remote_root, remote_pyt
     """Fingerprint the exact remote checkout and Python used by the TTS worker."""
     if not ssh_alias or not remote_root or not remote_python:
         raise ValueError("Thunder TTS preflight requires SSH alias, remote_root, and remote_python")
-    code = ("import json,platform,torch,qwen_tts; print(json.dumps({"
+    code = (_get_qwen_import_code(f"{remote_root.rstrip('/')}/app") +
+            "import json,platform,torch,qwen_tts; print(json.dumps({"
             "'hostname':platform.node(),'python_version':platform.python_version(),"
             "'torch':torch.__version__,'qwen_tts':getattr(qwen_tts,'__version__','unknown')}))")
     command = (f"{shlex.quote(remote_python)} -c {shlex.quote(code)} && "

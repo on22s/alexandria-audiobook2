@@ -194,6 +194,7 @@ class MLXStatusTests(unittest.TestCase):
         install = (Path(__file__).parent.parent.parent / 'install.js').read_text(encoding='utf-8')
         step = install[install.index('venv: "mlx_env"'):]
         step = step[:step.index('}, {')]
+        self.assertIn('download_model_snapshot as s', step)
         self.assertIn("s('Qwen/Qwen3-TTS-12Hz-1.7B-' + f)", step)
         self.assertNotIn('mlx-community', install)
 

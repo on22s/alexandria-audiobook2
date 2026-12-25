@@ -12,10 +12,13 @@ import os
 from pathlib import Path
 import re
 import struct
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import wave
+
+from packaging.requirements import Requirement
 
 from external_tts_client import ExternalTTSClient
 import tts
@@ -25,12 +28,21 @@ REPO = APP.parent
 RATE = 24000
 
 
-def get_exact_pins(text):
+def get_exact_pins(text, python=None):
+    python = python or f"{sys.version_info.major}.{sys.version_info.minor}"
+    env = {"python_version": python, "python_full_version": f"{python}.0", "sys_platform": "linux",
+           "platform_system": "Linux", "platform_machine": "x86_64", "os_name": "posix"}
     pins = {}
     for line in text.splitlines():
-        match = re.fullmatch(r"\s*([A-Za-z0-9_.-]+)\s*==\s*([^\s;#]+)\s*(?:#.*)?", line)
-        if match:
-            pins[match.group(1).lower().replace("_", "-")] = match.group(2)
+        body = line.partition(" #")[0].strip()
+        if not body or body.startswith(("#", "-")):
+            continue
+        req = Requirement(body)
+        if req.marker and not req.marker.evaluate(env):
+            continue
+        specifiers = list(req.specifier)
+        if len(specifiers) == 1 and specifiers[0].operator == "==":
+            pins[req.name.lower().replace("_", "-")] = specifiers[0].version
     return pins
 
 
@@ -67,7 +79,7 @@ class GradioPinPairTests(unittest.TestCase):
         self.assertEqual(declared, pins["gradio-client"])
 
     def test_workflow_client_pins_match_requirements(self):
-        expected = get_exact_pins((APP / "requirements.txt").read_text(encoding="utf-8"))["gradio-client"]
+        expected = get_exact_pins((APP / "requirements.txt").read_text(encoding="utf-8"), python="3.14")["gradio-client"]
         for name in ("external-tts-lifetime.yml", "qwen-readalong.yml"):
             text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
