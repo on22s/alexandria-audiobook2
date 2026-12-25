@@ -1,10 +1,10 @@
 # Results index
 
-Generated 2026-12-13 from `ab_test_runtime/experiments/` — 1820 artifacts, 3091 arms.
+Generated 2026-12-24 from `ab_test_runtime/experiments/` — 1820 artifacts, 3091 arms.
 
 Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_index.csv`.
 
-`resolution_tier` says how confidently an artifact's origin is known: `provenance` records the script and its arguments and can be re-run exactly (`replayable=yes`); `git+naming` means the producing script and the commit that added the file are known but the arguments are not, so it can be read but not reproduced; `none` is neither. 999 of 4387 rows are replayable.
+`resolution_tier` says how confidently an artifact's origin is known: `provenance` records the script and its arguments and can be re-run exactly (`replayable=yes`); `git+naming` means the producing script and the commit that added the file are known but the arguments are not, so it can be read but not reproduced; `none` is neither. 936 of 4387 rows are replayable.
 
 `cited_by_goal` is populated on 340 rows of 4387. It lists goals that cite an artifact by filename. An empty value means no filename citation was found for that artifact.
 
@@ -19,741 +19,11 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 `closed_set.json` and `two_by_two.json` predate the environment contract and captured no `context_length` or `parallel`, which cannot be reconstructed. Their rows and summaries were recomputed and are internally consistent, but the runs are not comparable to artifacts that record an environment: inspectable, not citable.
 
 
-## batch_alignment
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | aligned | 385 | 70.9% | exploratory | ok | False | 1295.5s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | fixed | 385 | 71.4% | exploratory | ok | False | 1295.5s |
-
-## batch_contiguity
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 133 | 68.4% | exploratory | ok | False | 15992.9s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 133 | 31.6% | exploratory | ok | False | 15992.9s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | contiguous | 385 | 74.5% | exploratory | ok | False | 5518.1s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | scattered | 385 | 57.9% | exploratory | ok | False | 5518.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 162 | 53.7% | exploratory | ok | False | 19624.4s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 162 | 35.2% | exploratory | ok | False | 19624.4s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 92 | 75.0% | exploratory | ok | False | 10801.7s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 92 | 67.4% | exploratory | ok | False | 10801.7s |
-
-## batch_size
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b1 | 139 | 30.2% | exploratory | ok | False | 952.5s |
-| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b1 | 139 | 28.8% | exploratory | ok | False | 1396.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b10 | 139 | 46.0% | exploratory | ok | False | 952.5s |
-| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b10 | 139 | 38.1% | exploratory | ok | False | 1396.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 139 | 49.6% | exploratory | ok | True | 3425.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 139 | 51.8% | exploratory | ok | True | 3425.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b25 | 139 | 49.6% | exploratory | ok | False | 952.5s |
-| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b25 | 139 | 46.8% | exploratory | ok | False | 1396.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b5 | 139 | 40.3% | exploratory | ok | False | 952.5s |
-| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b5 | 139 | 37.4% | exploratory | ok | False | 1396.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 139 | 48.9% | exploratory | ok | True | 3425.6s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b1 | 400 | 60.5% | exploratory | ok | False | 3853.3s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b25 | 400 | 79.2% | exploratory | ok | False | 3853.3s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b5 | 400 | 69.0% | exploratory | ok | False | 3853.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b1 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
-| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b1 | 400 | 52.8% | exploratory | ok | False | 2647.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b10 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
-| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b10 | 400 | 52.0% | exploratory | ok | False | 2647.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 400 | 62.3% | exploratory | ok | True | 2990.1s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 400 | 59.8% | exploratory | ok | True | 2990.1s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b25 | 400 | 55.5% | exploratory | ok | False | 2298.0s |
-| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b25 | 400 | 55.8% | exploratory | ok | False | 2647.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b5 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
-| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b5 | 400 | 52.0% | exploratory | ok | False | 2647.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 400 | 63.7% | exploratory | ok | True | 2990.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b10 | 162 | 36.4% | exploratory | ok | False | 2716.3s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 162 | 46.3% | exploratory | ok | True | 8526.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 162 | 46.3% | exploratory | ok | True | 8230.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 40.7% | exploratory | ok | True | 8526.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 40.7% | exploratory | ok | True | 8230.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 39.5% | exploratory | ok | False | 2716.3s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b5 | 162 | 26.5% | exploratory | ok | False | 2716.3s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 47.5% | exploratory | ok | True | 8526.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 47.5% | exploratory | ok | True | 8230.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 46.3% | exploratory | ok | False | 2716.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b10 | 99 | 68.7% | exploratory | ok | False | 1851.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 99 | 66.7% | exploratory | ok | False | 1851.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b5 | 99 | 54.5% | exploratory | ok | False | 1851.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 99 | 54.5% | exploratory | ok | False | 1851.3s |
-
-## because_production
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | True | 4564.3s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | False | 2668.6s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 139 | 42.4% | exploratory | ok | True | 4564.3s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 139 | 43.2% | exploratory | ok | True | 4564.3s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 139 | 52.5% | exploratory | ok | False | 2668.6s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 400 | 55.5% | exploratory | ok | False | 4766.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 400 | 63.7% | exploratory | ok | False | 4766.2s |
-
 ## booknlp_baseline
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
 | ? | booknlp-big | local-lmstudio | lmstudio |  | booknlp | 1226 | 54.2% | exploratory | None | None | s |
-
-## candidate_id
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | id | 147 | 35.4% | historical_only | ok | False | 68.3s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | name | 147 | 49.0% | historical_only | ok | False | 68.3s |
-
-## cascade
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 136 | 64.0% | exploratory | ok | False | 0.1s |
-| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 139 | 64.0% | exploratory | ok | False | 0.1s |
-| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 136 | 61.8% | exploratory | ok | False | 0.1s |
-| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 136 | 50.0% | exploratory | ok | False | 0.1s |
-| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 139 | 47.5% | exploratory | ok | False | 0.1s |
-| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 136 | 55.1% | exploratory | ok | False | 0.1s |
-| seriesa16 | qwen3-32b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 139 | 45.3% | exploratory | ok | False | 0.1s |
-| seriesa16 | qwen3-32b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 139 | 47.5% | exploratory | ok | False | 0.1s |
-| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 396 | 73.7% | exploratory | ok | False | 0.1s |
-| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 400 | 77.8% | exploratory | ok | False | 0.1s |
-| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 396 | 84.6% | exploratory | ok | False | 0.2s |
-| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 396 | 57.3% | exploratory | ok | False | 0.1s |
-| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 400 | 55.8% | exploratory | ok | False | 0.1s |
-| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 396 | 82.3% | exploratory | ok | False | 0.2s |
-| seriesd3 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 162 | 46.3% | exploratory | ok | False | 0.1s |
-| seriesd3 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 162 | 42.6% | exploratory | ok | False | 0.1s |
-| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 162 | 54.9% | exploratory | ok | False | 0.1s |
-| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 162 | 56.2% | exploratory | ok | False | 0.1s |
-| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 162 | 59.9% | exploratory | ok | False | 0.1s |
-| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 162 | 40.1% | exploratory | ok | False | 0.1s |
-| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 162 | 42.0% | exploratory | ok | False | 0.1s |
-| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 162 | 54.3% | exploratory | ok | False | 0.1s |
-| setcx18 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 99 | 65.7% | exploratory | ok | False | 0.1s |
-| setcx18 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
-| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 99 | 69.7% | exploratory | ok | False | 0.1s |
-| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 99 | 73.7% | exploratory | ok | False | 0.1s |
-| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 99 | 63.6% | exploratory | ok | False | 0.1s |
-| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
-| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
-| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 99 | 57.6% | exploratory | ok | False | 0.1s |
-
-## closed_set
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-6 | 147 | 38.8% | exploratory | ok | False | 81.9s |
-| seriesa16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-oracle | 147 | 49.7% | exploratory | ok | False | 81.9s |
-| seriesa16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | open | 147 | 39.5% | exploratory | ok | False | 81.9s |
-| seriesa16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 44.6% | historical_only | ok | False | 421.3s |
-| seriesa16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 59.0% | historical_only | ok | False | 421.3s |
-| seriesa16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 55.4% | historical_only | ok | False | 421.3s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-6 | 139 | 60.4% | exploratory | ok | False | 445.8s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-oracle | 139 | 74.8% | exploratory | ok | False | 445.8s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | open | 139 | 59.7% | exploratory | ok | False | 445.8s |
-| seriesa16 | phi-4 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 32.7% | exploratory | ok | False | 112.6s |
-| seriesa16 | phi-4 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 59.2% | exploratory | ok | False | 112.6s |
-| seriesa16 | phi-4 | local-lmstudio | lmstudio | 16384 | open | 147 | 45.6% | exploratory | ok | False | 112.6s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 41.5% | exploratory | ok | False | 64.0s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 61.2% | exploratory | ok | False | 64.0s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 147 | 47.6% | exploratory | ok | False | 64.0s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 40.8% | exploratory | ok | False | 84.9s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 59.2% | exploratory | ok | False | 84.9s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 147 | 46.9% | exploratory | ok | False | 84.9s |
-| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | closed-6 | 139 | 45.3% | historical_only | ok | False | 100.5s |
-| seriesa16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 45.3% | historical_only | ok | False | 254.3s |
-| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | closed-oracle | 139 | 57.6% | historical_only | ok | False | 100.5s |
-| seriesa16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 56.8% | historical_only | ok | False | 254.3s |
-| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open | 139 | 53.2% | historical_only | ok | False | 100.5s |
-| seriesa16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 52.5% | historical_only | ok | False | 254.3s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 36.7% | exploratory | ok | False | 92.7s |
-| seriesa16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 139 | 38.8% | historical_only | ok | False | 317.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 136 | 40.4% | supported_measurement | ok | False | 65.2s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | closed-6 | 139 | 38.8% | historical_only | ok | False | 81.7s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 139 | 39.6% | historical_only | ok | False | 90.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | closed-6 | 139 | 39.6% | historical_only | ok | False | 87.6s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 66.0% | exploratory | ok | False | 92.7s |
-| seriesa16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 317.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 136 | 66.2% | supported_measurement | ok | False | 65.2s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 81.7s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 66.2% | historical_only | ok | False | 90.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 87.6s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 147 | 48.3% | exploratory | ok | False | 92.7s |
-| seriesa16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 139 | 50.4% | historical_only | ok | False | 317.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 136 | 52.9% | supported_measurement | ok | False | 65.2s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | open | 139 | 48.2% | historical_only | ok | False | 81.7s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 139 | 49.6% | historical_only | ok | False | 90.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | open | 139 | 49.6% | historical_only | ok | False | 87.6s |
-| seriesa16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 46.8% | historical_only | ok | False | 496.9s |
-| seriesa16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 64.0% | historical_only | ok | False | 496.9s |
-| seriesa16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 52.5% | historical_only | ok | False | 496.9s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | closed-6 | 147 | 34.7% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | closed-6 | 147 | 34.7% | exploratory | ok | False | 150.0s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | closed-oracle | 147 | 49.0% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | closed-oracle | 147 | 49.0% | exploratory | ok | False | 150.0s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | open | 147 | 35.4% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | open | 147 | 35.4% | exploratory | ok | False | 150.0s |
-| seriesb03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-6 | 400 | 59.8% | historical_only | ok | False | 198.1s |
-| seriesb03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-oracle | 400 | 65.5% | historical_only | ok | False | 198.1s |
-| seriesb03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | open | 400 | 57.2% | historical_only | ok | False | 198.1s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 62.3% | historical_only | ok | False | 1206.5s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 70.5% | historical_only | ok | False | 1206.5s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.5% | historical_only | ok | False | 1206.5s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-6 | 400 | 76.5% | exploratory | ok | False | 1489.6s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-oracle | 400 | 83.0% | exploratory | ok | False | 1489.6s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | open | 400 | 75.8% | exploratory | ok | False | 1489.6s |
-| seriesb03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 400 | 52.5% | historical_only | ok | False | 285.2s |
-| seriesb03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 58.2% | historical_only | ok | False | 285.2s |
-| seriesb03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 400 | 51.5% | historical_only | ok | False | 285.2s |
-| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 396 | 64.4% | supported_measurement | ok | False | 470.2s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 58.0% | historical_only | ok | False | 854.3s |
-| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 396 | 77.3% | supported_measurement | ok | False | 470.2s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 70.8% | historical_only | ok | False | 854.3s |
-| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 396 | 64.1% | supported_measurement | ok | False | 470.2s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.3% | historical_only | ok | False | 854.3s |
-| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 400 | 60.8% | historical_only | ok | False | 915.3s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 400 | 60.5% | historical_only | ok | False | 291.8s |
-| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 400 | 60.8% | historical_only | ok | False | 915.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 396 | 64.4% | supported_measurement | ok | False | 261.7s |
-| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 400 | 72.8% | historical_only | ok | False | 915.3s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 72.5% | historical_only | ok | False | 291.8s |
-| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 400 | 72.8% | historical_only | ok | False | 915.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 396 | 73.7% | supported_measurement | ok | False | 261.7s |
-| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 400 | 61.3% | historical_only | ok | False | 915.3s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 400 | 60.8% | historical_only | ok | False | 291.8s |
-| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 400 | 61.3% | historical_only | ok | False | 915.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 396 | 62.6% | supported_measurement | ok | False | 261.7s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 61.5% | historical_only | ok | False | 1430.8s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 76.2% | historical_only | ok | False | 1430.8s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.8% | historical_only | ok | False | 1430.8s |
-| seriesd3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 162 | 41.4% | supported_measurement | ok | False | 165.9s |
-| seriesd3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 162 | 57.4% | supported_measurement | ok | False | 165.9s |
-| seriesd3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 162 | 46.9% | supported_measurement | ok | False | 165.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 162 | 42.6% | supported_measurement | ok | False | 110.4s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 162 | 51.9% | supported_measurement | ok | False | 110.4s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 162 | 47.5% | supported_measurement | ok | False | 110.4s |
-| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 99 | 70.7% | supported_measurement | ok | False | 97.5s |
-| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 99 | 78.8% | supported_measurement | ok | False | 97.5s |
-| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 99 | 65.7% | supported_measurement | ok | False | 97.5s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 99 | 60.6% | supported_measurement | ok | False | 62.6s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 99 | 72.7% | supported_measurement | ok | False | 62.6s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 99 | 66.7% | supported_measurement | ok | False | 62.6s |
-
-## committed_history
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 136 | 50.7% | supported_measurement | ok | False | 77.8s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 136 | 54.4% | supported_measurement | ok | False | 77.8s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 136 | 47.8% | supported_measurement | ok | False | 77.8s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | none | 400 | 63.5% | historical_only | ok | False | 337.5s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | oracle | 400 | 63.5% | historical_only | ok | False | 337.5s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | predicted | 400 | 62.3% | historical_only | ok | False | 337.5s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | gated | 162 | 48.8% | exploratory | ok | False | 417.6s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | gated | 162 | 48.8% | exploratory | ok | False | 579.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 162 | 50.0% | supported_measurement | ok | False | 116.4s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | none | 162 | 50.0% | exploratory | ok | False | 417.6s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | none | 162 | 50.0% | exploratory | ok | False | 579.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 162 | 59.3% | supported_measurement | ok | False | 116.4s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | oracle | 162 | 59.3% | exploratory | ok | False | 417.6s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | oracle | 162 | 59.3% | exploratory | ok | False | 579.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 162 | 46.9% | supported_measurement | ok | False | 116.4s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | predicted | 162 | 48.1% | exploratory | ok | False | 417.6s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | predicted | 162 | 48.1% | exploratory | ok | False | 579.9s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 99 | 63.6% | supported_measurement | ok | False | 80.8s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 99 | 60.6% | supported_measurement | ok | False | 80.8s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 99 | 63.6% | supported_measurement | ok | False | 80.8s |
-
-## context_width
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 136 | 38.2% | supported_measurement | ok | False | 140.1s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 136 | 45.6% | supported_measurement | ok | False | 140.1s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 136 | 55.9% | supported_measurement | ok | False | 140.1s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w1 | 400 | 55.8% | historical_only | ok | False | 1003.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w15 | 400 | 61.5% | historical_only | ok | False | 1003.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w4 | 400 | 62.0% | historical_only | ok | False | 1003.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w40 | 400 | 60.5% | historical_only | ok | False | 1003.4s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 162 | 41.4% | supported_measurement | ok | False | 238.7s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 162 | 46.3% | supported_measurement | ok | False | 238.7s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 162 | 46.9% | supported_measurement | ok | False | 238.7s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 99 | 48.5% | supported_measurement | ok | False | 146.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 99 | 63.6% | supported_measurement | ok | False | 146.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 99 | 65.7% | supported_measurement | ok | False | 146.2s |
-
-## context_width_production
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 139 | 66.9% | exploratory | ok | False | 2904.1s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 139 | 59.0% | exploratory | ok | False | 2904.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w1 | 139 | 49.6% | exploratory | ok | False | 826.8s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w4 | 139 | 44.6% | exploratory | ok | False | 826.8s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 400 | 79.2% | exploratory | ok | False | 4704.6s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 400 | 76.8% | exploratory | ok | False | 4704.6s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 59.8% | exploratory | ok | False | 1914.8s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 58.0% | exploratory | ok | False | 1897.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 58.0% | exploratory | ok | False | 1882.6s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w1 | 400 | 57.0% | exploratory | ok | False | 1426.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1914.8s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1897.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1882.6s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w4 | 400 | 67.5% | exploratory | ok | False | 1426.2s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 162 | 59.3% | exploratory | ok | False | 5596.8s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 162 | 62.3% | exploratory | ok | False | 5596.8s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w1 | 162 | 40.1% | exploratory | ok | False | 2955.3s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w4 | 162 | 40.1% | exploratory | ok | False | 2955.3s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 99 | 70.7% | exploratory | ok | False | 4411.0s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 99 | 72.7% | exploratory | ok | False | 4411.0s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w1 | 99 | 65.7% | exploratory | ok | False | 1317.4s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w4 | 99 | 68.7% | exploratory | ok | False | 1317.4s |
-
-## distill_eval
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.1% | exploratory | ok | False | 7319.4s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 52.6% | exploratory | ok | False | 14029.3s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12633.8s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12249.7s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12328.6s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12852.6s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12125.9s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 11630.4s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12965.7s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | exploratory | ok | False | 7319.4s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 58.6% | exploratory | ok | False | 14029.3s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 51.1% | exploratory | ok | False | 12633.8s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.9% | exploratory | ok | False | 12249.7s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 50.4% | exploratory | ok | False | 12328.6s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 52.6% | exploratory | ok | False | 12852.6s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.1% | exploratory | ok | False | 12125.9s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 57.1% | exploratory | ok | False | 11630.4s |
-| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 49.6% | exploratory | ok | False | 12965.7s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6359.1s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6184.2s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6444.6s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | supported_measurement | ok | False | 6359.1s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 56.4% | supported_measurement | ok | False | 6184.2s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | supported_measurement | ok | False | 6444.6s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 41016.0s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 3116.6s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 46972.6s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 42125.5s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 44817.8s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 43536.4s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 41016.0s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 3116.6s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 46972.6s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 42125.5s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 78.2% | exploratory | ok | False | 44817.8s |
-| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 78.2% | exploratory | ok | False | 43536.4s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13576.8s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13881.0s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13647.9s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 14009.3s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13804.9s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 27294.0s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13576.8s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 13881.0s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13647.9s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 69.9% | exploratory | ok | False | 14009.3s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13804.9s |
-| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 22.6% | exploratory | ok | False | 27294.0s |
-| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 19058.8s |
-| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 18449.6s |
-| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 16187.8s |
-| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 52.6% | exploratory | ok | False | 19058.8s |
-| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.9% | exploratory | ok | False | 18449.6s |
-| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 51.1% | exploratory | ok | False | 16187.8s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 47025.9s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 44789.2s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 46101.9s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 79.7% | exploratory | ok | False | 47025.9s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 44789.2s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 69.9% | exploratory | ok | False | 46101.9s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 19197.8s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 14320.0s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 13769.2s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 13722.5s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15856.9s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15987.6s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 16363.7s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 18069.2s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 12184.7s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 18656.4s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 12546.9s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 26754.7s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15444.0s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 19197.8s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 14320.0s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 13769.2s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 77.4% | exploratory | ok | False | 13722.5s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 77.4% | exploratory | ok | False | 15856.9s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 15987.6s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 16363.7s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 18069.2s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 12184.7s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.9% | exploratory | ok | False | 18656.4s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 12546.9s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 26754.7s |
-| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 15444.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 1.9s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 11010.4s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 970.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 15616.2s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 0.0% | exploratory | ok | False | 28.6s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18920.4s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 0.0% | exploratory | ok | False | 29.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 17394.5s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 16723.5s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18279.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 1.9s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 11010.4s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 970.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 15616.2s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 0.0% | exploratory | ok | False | 28.6s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 18920.4s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 0.0% | exploratory | ok | False | 29.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 17394.5s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 16723.5s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 18279.0s |
-| seriesa16 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 133 | 70.7% | exploratory | ok | False | 18131.2s |
-| seriesa16 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 18131.2s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 40304.5s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 40991.3s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 50138.1s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.9% | exploratory | ok | False | 40304.5s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 40991.3s |
-| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 50138.1s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40304.5s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40991.3s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 23636.2s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 50138.1s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 84.4% | exploratory | ok | False | 40304.5s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 78.7% | exploratory | ok | False | 40991.3s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 68.3% | exploratory | ok | False | 23636.2s |
-| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 78.4% | exploratory | ok | False | 50138.1s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 39.5% | exploratory | ok | False | 26607.3s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 33318.2s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12633.8s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12249.7s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12328.6s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12852.6s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12125.9s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 11630.4s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12965.7s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 42.0% | exploratory | ok | False | 26607.3s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.2% | exploratory | ok | False | 33318.2s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 38.3% | exploratory | ok | False | 12633.8s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 41.4% | exploratory | ok | False | 12249.7s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 41.4% | exploratory | ok | False | 12328.6s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 43.8% | exploratory | ok | False | 12852.6s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 35.2% | exploratory | ok | False | 12125.9s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 31.5% | exploratory | ok | False | 11630.4s |
-| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 36.4% | exploratory | ok | False | 12965.7s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 16551.1s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 15970.8s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 16038.1s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 55.6% | historical_only | ok | False | 16551.1s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 36.4% | historical_only | ok | False | 15970.8s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.2% | historical_only | ok | False | 16038.1s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 41016.0s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 3116.6s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 46972.6s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 42125.5s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 44817.8s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 43536.4s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 41016.0s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 90.0% | exploratory | ok | False | 3116.6s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.3% | exploratory | ok | False | 46972.6s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 42125.5s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 44817.8s |
-| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 72.8% | exploratory | ok | False | 43536.4s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13576.8s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13881.0s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13647.9s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 14009.3s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13804.9s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 27294.0s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13576.8s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.9% | exploratory | ok | False | 13881.0s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13647.9s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 14009.3s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13804.9s |
-| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 28.4% | exploratory | ok | False | 27294.0s |
-| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 19058.8s |
-| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 18449.6s |
-| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 16187.8s |
-| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 33.3% | exploratory | ok | False | 19058.8s |
-| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 37.7% | exploratory | ok | False | 18449.6s |
-| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 32.7% | exploratory | ok | False | 16187.8s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 47025.9s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 44789.2s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 46101.9s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.0% | exploratory | ok | False | 47025.9s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 57.4% | exploratory | ok | False | 44789.2s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.9% | exploratory | ok | False | 46101.9s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 19197.8s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 14320.0s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 13769.2s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 13722.5s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15856.9s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15987.6s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 16363.7s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18069.2s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 12184.7s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18656.4s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 68.5% | exploratory | ok | False | 12546.9s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 61.7% | exploratory | ok | False | 26754.7s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 61.7% | exploratory | ok | False | 15444.0s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.6% | exploratory | ok | False | 19197.8s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 65.4% | exploratory | ok | False | 14320.0s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 62.3% | exploratory | ok | False | 13769.2s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 13722.5s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.3% | exploratory | ok | False | 15856.9s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 15987.6s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 16363.7s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 18069.2s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 12184.7s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 18656.4s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 12546.9s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 54.9% | exploratory | ok | False | 26754.7s |
-| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 15444.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 1.9s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 11010.4s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 970.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15616.2s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 0.0% | exploratory | ok | False | 28.6s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18920.4s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 0.0% | exploratory | ok | False | 29.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 17394.5s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 16723.5s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18279.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 1.9s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 11010.4s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 970.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 15616.2s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 0.0% | exploratory | ok | False | 28.6s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 56.2% | exploratory | ok | False | 18920.4s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 0.0% | exploratory | ok | False | 29.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 17394.5s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.2% | exploratory | ok | False | 16723.5s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.6% | exploratory | ok | False | 18279.0s |
-| seriesd3 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 18131.2s |
-| seriesd3 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 162 | 58.6% | exploratory | ok | False | 18131.2s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 40304.5s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 40991.3s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 23636.2s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 50138.1s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 69.1% | exploratory | ok | False | 40304.5s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.9% | exploratory | ok | False | 40991.3s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 45.7% | exploratory | ok | False | 23636.2s |
-| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 50138.1s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6678.2s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6705.1s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6666.3s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 6539.6s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 60.2% | exploratory | ok | False | 4222.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 4123.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 4339.3s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 4217.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 60.2% | exploratory | ok | False | 6468.8s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 6254.9s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6444.9s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12633.8s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12249.7s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12328.6s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12852.6s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12125.9s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 11630.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12965.7s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 6678.2s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 6705.1s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 6666.3s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 6539.6s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 4222.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 4123.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 4339.3s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 4217.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 6468.8s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 6254.9s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 63.6% | exploratory | ok | False | 6444.9s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 12633.8s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 12249.7s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 12328.6s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 12852.6s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 12125.9s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 72.7% | exploratory | ok | False | 11630.4s |
-| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 12965.7s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 41016.0s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 3116.6s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 46972.6s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 42125.5s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 44817.8s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 43536.4s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 41016.0s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 80.0% | exploratory | ok | False | 3116.6s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 78.4% | exploratory | ok | False | 46972.6s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 42125.5s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 44817.8s |
-| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 43536.4s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13576.8s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13881.0s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13647.9s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 14009.3s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13804.9s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 27294.0s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13576.8s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 64.8% | exploratory | ok | False | 13881.0s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13647.9s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 14009.3s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13804.9s |
-| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 25.0% | exploratory | ok | False | 27294.0s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | supported_measurement | ok | False | 4420.8s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | supported_measurement | ok | False | 4272.4s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 19058.8s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 18449.6s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 16187.8s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 62.5% | supported_measurement | ok | False | 4420.8s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 59.1% | supported_measurement | ok | False | 4272.4s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 60.2% | exploratory | ok | False | 19058.8s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 59.1% | exploratory | ok | False | 18449.6s |
-| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 58.0% | exploratory | ok | False | 16187.8s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9583.0s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 8840.7s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9701.7s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9593.6s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 47025.9s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 44789.2s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 46101.9s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | supported_measurement | ok | False | 9583.0s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 8840.7s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 79.5% | supported_measurement | ok | False | 9701.7s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | supported_measurement | ok | False | 9593.6s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 47025.9s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 44789.2s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 46101.9s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 19197.8s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 14320.0s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 13769.2s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 13722.5s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15856.9s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15987.6s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 16363.7s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18069.2s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 12184.7s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18656.4s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 12546.9s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 26754.7s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15444.0s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 72.7% | exploratory | ok | False | 19197.8s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 14320.0s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 13769.2s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 13722.5s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 15856.9s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 15987.6s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 16363.7s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 18069.2s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 12184.7s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 18656.4s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 12546.9s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 26754.7s |
-| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 15444.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 1.9s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 2.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 11010.4s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 970.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 15616.2s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 28.6s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18920.4s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 29.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 17394.5s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 16723.5s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18279.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 1.9s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 2.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 11010.4s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 90.0% | exploratory | ok | False | 970.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 15616.2s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 28.6s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 18920.4s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 29.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 17394.5s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 16723.5s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 18279.0s |
-| setcx18 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18131.2s |
-| setcx18 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 18131.2s |
-| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 40304.5s |
-| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 40991.3s |
-| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 50138.1s |
-| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 40304.5s |
-| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 40991.3s |
-| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 50138.1s |
-
-## grammar_constraint
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open-free | 139 | 53.2% | supported_measurement | ok | False | 114.0s |
-| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open-grammar | 139 | 51.8% | supported_measurement | ok | False | 114.0s |
-| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | oracle-free | 139 | 58.3% | supported_measurement | ok | False | 114.0s |
-| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | oracle-grammar | 139 | 66.2% | supported_measurement | ok | False | 114.0s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | open-free | 139 | 61.2% | exploratory | ok | False | 1382.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | open-grammar | 139 | 59.0% | exploratory | ok | False | 1382.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | oracle-free | 139 | 77.0% | exploratory | ok | False | 1382.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | oracle-grammar | 139 | 79.1% | exploratory | ok | False | 1382.5s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 396 | 62.6% | supported_measurement | ok | False | 360.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 396 | 62.6% | supported_measurement | ok | False | 360.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 396 | 74.2% | supported_measurement | ok | False | 360.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 396 | 76.8% | supported_measurement | ok | False | 360.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 162 | 47.5% | supported_measurement | ok | False | 135.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 162 | 46.3% | supported_measurement | ok | False | 135.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 162 | 51.9% | supported_measurement | ok | False | 135.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 162 | 51.2% | supported_measurement | ok | False | 135.1s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 99 | 66.7% | supported_measurement | ok | False | 71.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 99 | 65.7% | supported_measurement | ok | False | 71.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 99 | 73.7% | supported_measurement | ok | False | 71.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 99 | 74.7% | supported_measurement | ok | False | 71.3s |
-
-## joint_scene
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 139 | 59.7% | exploratory | ok | False | 996.8s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 139 | 58.3% | exploratory | ok | False | 996.8s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 139 | 43.9% | exploratory | ok | False | 996.8s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 139 | 51.8% | historical_only | ok | False | 213.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 139 | 47.5% | historical_only | ok | False | 213.6s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 139 | 48.9% | historical_only | ok | False | 213.6s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 400 | 71.5% | exploratory | ok | False | 2149.6s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 400 | 63.2% | exploratory | ok | False | 2149.6s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 400 | 47.8% | exploratory | ok | False | 2149.6s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 400 | 60.5% | historical_only | ok | False | 498.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 400 | 57.0% | historical_only | ok | False | 498.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 400 | 50.2% | historical_only | ok | False | 498.9s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 162 | 59.3% | exploratory | ok | False | 1996.3s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 162 | 69.8% | exploratory | ok | False | 1996.3s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 162 | 43.8% | exploratory | ok | False | 1996.3s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 162 | 48.8% | historical_only | ok | False | 538.3s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 162 | 45.7% | historical_only | ok | False | 538.3s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 162 | 45.7% | historical_only | ok | False | 538.3s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 99 | 76.8% | exploratory | ok | False | 957.2s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 99 | 66.7% | exploratory | ok | False | 957.2s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 99 | 58.6% | exploratory | ok | False | 957.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 99 | 61.6% | supported_measurement | ok | False | 199.5s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 99 | 54.5% | supported_measurement | ok | False | 199.5s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 99 | 54.5% | supported_measurement | ok | False | 199.5s |
 
 ## lora_serving_eval
 
@@ -1676,1069 +946,6 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | pdnc_winniethepooh | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 78 | 51.3% | historical_only | ok | False | 6259.3s |
 | pdnc_winniethepooh | qwen35-9b-q4km | local-lmstudio | lmstudio | 12288 | base | 78 | 67.9% | historical_only | ok | False | 7830.3s |
 | pdnc_winniethepooh | qwen38-q3kxl | local-lmstudio | lmstudio | 12288 | base | 78 | 84.6% | historical_only | ok | False | 16473.7s |
-| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 97.0% | exploratory | ok | True | 13648.7s |
-| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 91.0% | exploratory | ok | True | 1196.6s |
-| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 94.7% | exploratory | ok | True | 1160.4s |
-| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 95.5% | exploratory | ok | True | 1327.3s |
-| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 92.5% | exploratory | ok | True | 1104.2s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4477.1s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3830.8s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 45.9% | exploratory | ok | False | 7068.1s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 44.4% | exploratory | ok | False | 3694.4s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3952.2s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3702.3s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4969.2s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3704.9s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3744.4s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3671.6s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 5767.7s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3501.2s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4968.9s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4924.9s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 45.1% | exploratory | ok | False | 4477.1s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 45.9% | exploratory | ok | False | 3830.8s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 7068.1s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 56.4% | exploratory | ok | False | 3694.4s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 50.4% | exploratory | ok | False | 3952.2s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 46.6% | exploratory | ok | False | 3702.3s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 53.4% | exploratory | ok | False | 4969.2s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 50.4% | exploratory | ok | False | 3704.9s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 3744.4s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 3671.6s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.1% | exploratory | ok | False | 5767.7s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 43.6% | exploratory | ok | False | 3501.2s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 4968.9s |
-| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.9% | exploratory | ok | False | 4924.9s |
-| seriesa16 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 80.0% | exploratory | ok | True | 2343.0s |
-| seriesa16 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 82.5% | exploratory | ok | True | 2343.0s |
-| seriesa16 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 5.0% | exploratory | ok | True | 1287.6s |
-| seriesa16 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 37.5% | exploratory | ok | True | 1287.6s |
-| seriesa16 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 32.5% | exploratory | ok | True | 1388.0s |
-| seriesa16 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 65.0% | exploratory | ok | True | 1388.0s |
-| seriesa16 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 133 | 73.7% | exploratory | ok | False | 4021.8s |
-| seriesa16 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 3282.9s |
-| seriesa16 | muse-base | local-lmstudio | lmstudio | 32768 | base | 133 | 81.2% | historical_only | ok | False | 13601.5s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 12824.3s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 133 | 79.7% | supported_measurement | ok | False | 2625.2s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | historical_only | ok | False | 19563.9s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 78.2% | exploratory | ok | True | 13009.6s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 1920.1s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1195.4s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 1237.3s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 5076.0s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | False | 21870.9s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1112.6s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 26074.1s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 16857.1s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1176.3s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 13113.3s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 8360.7s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 79.7% | exploratory | ok | True | 16603.3s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | True | 19078.9s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 670.6s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | True | 15289.0s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 85.7% | exploratory | ok | True | 13428.7s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 92.5% | exploratory | ok | True | 16770.1s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 87.2% | exploratory | ok | True | 14716.5s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.7% | exploratory | ok | True | 17959.2s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 12824.3s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 1920.1s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 44.4% | exploratory | ok | False | 1195.4s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 56.4% | exploratory | ok | False | 1237.3s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 30.1% | exploratory | ok | False | 5076.0s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 65.4% | exploratory | ok | False | 21870.9s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.9% | exploratory | ok | False | 1112.6s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 26074.1s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 80.5% | exploratory | ok | True | 16857.1s |
-| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.1% | exploratory | ok | False | 1176.3s |
-| seriesa16 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 40 | 25.0% | exploratory | ok | True | 48745.6s |
-| seriesa16 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 40 | 75.0% | exploratory | ok | True | 48745.6s |
-| seriesa16 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 40 | 75.0% | exploratory | ok | True | 7426.9s |
-| seriesa16 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 40 | 82.5% | exploratory | ok | True | 7426.9s |
-| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 40 | 87.5% | exploratory | ok | False | 6174.6s |
-| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 40 | 80.0% | exploratory | ok | True | 12795.6s |
-| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 40 | 87.5% | exploratory | ok | False | 6174.6s |
-| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 12795.6s |
-| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 40 | 87.5% | exploratory | ok | True | 6343.7s |
-| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 40 | 82.5% | exploratory | ok | True | 4336.0s |
-| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 40 | 92.5% | exploratory | ok | True | 6343.7s |
-| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 40 | 92.5% | exploratory | ok | True | 4336.0s |
-| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 40 | 92.5% | exploratory | ok | True | 8411.5s |
-| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 40 | 92.5% | exploratory | ok | True | 4337.0s |
-| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 8411.5s |
-| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 4337.0s |
-| seriesa16 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 133 | 49.6% | exploratory | ok | False | 6206.6s |
-| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4494.5s |
-| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 6000.3s |
-| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4544.9s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 133 | 51.9% | exploratory | ok | False | 19529.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.9% | historical_only | ok | False | 3249.8s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 57.1% | exploratory | ok | True | 2917.6s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 56.4% | exploratory | ok | True | 2126.7s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 51.1% | exploratory | ok | False | 2056.0s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4753.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5938.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4793.0s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1193.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1554.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 79.7% | exploratory | ok | True | 7365.8s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 59.4% | exploratory | ok | True | 2441.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | True | 7460.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 64.7% | exploratory | ok | True | 1983.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 85.7% | exploratory | ok | True | 7886.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 57.9% | exploratory | ok | True | 8005.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1573.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 42.1% | historical_only | ok | True | 806.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.9% | historical_only | ok | True | 5951.0s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1361.0s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1301.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1320.8s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4835.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 64.7% | supported_measurement | ok | False | 3766.7s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 63.2% | exploratory | ok | True | 26158.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 67.7% | exploratory | ok | True | 11599.6s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5573.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5180.3s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5428.7s |
-| seriesa16 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 133 | 64.7% | exploratory | ok | False | 6206.6s |
-| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 59.4% | exploratory | ok | False | 4494.5s |
-| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 62.4% | exploratory | ok | False | 6000.3s |
-| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 62.4% | exploratory | ok | False | 4544.9s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 133 | 60.9% | exploratory | ok | False | 19529.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 59.4% | historical_only | ok | False | 4753.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 68.4% | historical_only | ok | False | 5938.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 63.2% | historical_only | ok | False | 4793.0s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 43.6% | exploratory | ok | False | 1193.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 1554.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 1573.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.9% | historical_only | ok | True | 806.9s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 69.2% | historical_only | ok | True | 5951.0s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.1% | exploratory | ok | False | 1361.0s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 1301.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 42.1% | exploratory | ok | False | 1320.8s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 66.2% | historical_only | ok | False | 4835.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 78.2% | supported_measurement | ok | False | 3766.7s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 77.4% | exploratory | ok | True | 26158.1s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 76.7% | exploratory | ok | True | 11599.6s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 58.6% | historical_only | ok | False | 5573.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 63.2% | historical_only | ok | False | 5180.3s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 61.7% | historical_only | ok | False | 5428.7s |
-| seriesa16 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 2690.7s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | False | 22071.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 70.7% | exploratory | ok | False | 23705.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 13622.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 7329.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4352.7s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18441.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 6147.6s |
-| seriesa16 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 2684.0s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | False | 20538.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.2% | exploratory | ok | False | 24066.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 23059.2s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 22071.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 23705.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 13622.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 18441.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 20538.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 24066.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 71.4% | exploratory | ok | False | 22071.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.2% | exploratory | ok | False | 23705.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 69.2% | exploratory | ok | False | 13622.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.2% | exploratory | ok | False | 7329.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 4352.7s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 18441.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 71.4% | exploratory | ok | False | 6147.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.9% | exploratory | ok | False | 20538.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 67.7% | exploratory | ok | False | 24066.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 23059.2s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 22071.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 23705.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 13622.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 18441.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 20538.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 24066.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 75.9% | exploratory | ok | False | 22071.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 71.4% | exploratory | ok | False | 13622.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 76.7% | exploratory | ok | False | 18441.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 75.9% | exploratory | ok | False | 20538.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 74.4% | exploratory | ok | False | 24066.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 77.4% | exploratory | ok | False | 22071.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 72.2% | exploratory | ok | False | 13622.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 78.2% | exploratory | ok | False | 18441.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 77.4% | exploratory | ok | False | 20538.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 75.9% | exploratory | ok | False | 24066.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 75.9% | exploratory | ok | False | 22071.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 72.2% | exploratory | ok | False | 13622.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.2% | exploratory | ok | False | 18441.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.9% | exploratory | ok | False | 20538.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.9% | exploratory | ok | False | 24066.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 133 | 74.4% | exploratory | ok | False | 23059.2s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 133 | 47.4% | exploratory | ok | False | 23059.2s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 133 | 75.2% | exploratory | ok | False | 23059.2s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 133 | 50.4% | historical_only | ok | False | 3355.9s |
-| seriesa16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 52.6% | exploratory | ok | True | 1052.5s |
-| seriesa16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | True | 6665.4s |
-| seriesa16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 60.2% | exploratory | ok | True | 7129.7s |
-| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 53.4% | exploratory | ok | True | 5048.9s |
-| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.9% | exploratory | ok | False | 6088.0s |
-| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 65.4% | exploratory | ok | True | 4812.8s |
-| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 73.7% | exploratory | ok | False | 5801.0s |
-| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | False | 6099.8s |
-| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 59.4% | exploratory | ok | True | 6823.0s |
-| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 6994.6s |
-| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | True | 6378.9s |
-| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 75.9% | exploratory | ok | False | 6555.4s |
-| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.9% | exploratory | ok | False | 7804.8s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 4316.6s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 14974.4s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 83.5% | exploratory | ok | True | 3300.4s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 93.2% | exploratory | ok | True | 15040.2s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 7207.3s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 14630.6s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 6489.7s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 15843.8s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 7006.5s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 87.2% | exploratory | ok | True | 6296.2s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 89.5% | exploratory | ok | True | 590.8s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 6319.6s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 80.5% | exploratory | ok | True | 4316.6s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 78.9% | exploratory | ok | True | 14974.4s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 85.7% | exploratory | ok | True | 15040.2s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 83.5% | exploratory | ok | True | 14630.6s |
-| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 83.5% | exploratory | ok | True | 15843.8s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 21237.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 10995.8s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 25507.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 13155.7s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 9660.9s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 28193.4s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.7% | exploratory | ok | True | 4931.5s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 11077.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 13770.4s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 14251.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 85.7% | exploratory | ok | True | 21237.6s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 86.5% | exploratory | ok | True | 25507.1s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 86.5% | exploratory | ok | True | 9660.9s |
-| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 89.5% | exploratory | ok | True | 28193.4s |
-| seriesa16 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 1090.3s |
-| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2352.4s |
-| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 2352.4s |
-| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2251.0s |
-| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 2251.0s |
-| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2348.9s |
-| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 51.1% | exploratory | ok | False | 2348.9s |
-| seriesa16 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2306.9s |
-| seriesa16 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 2306.9s |
-| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 23.5s |
-| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2831.8s |
-| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2758.0s |
-| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2791.1s |
-| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2831.8s |
-| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2758.0s |
-| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2791.1s |
-| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 1374.4s |
-| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2992.4s |
-| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2854.6s |
-| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2957.1s |
-| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 53.4% | exploratory | ok | False | 2992.4s |
-| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 2854.6s |
-| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 51.9% | exploratory | ok | False | 2957.1s |
-| seriesa16 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2890.6s |
-| seriesa16 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 2890.6s |
-| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 133 | 77.4% | exploratory | ok | False | 9071.5s |
-| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 7080.7s |
-| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 133 | 78.2% | exploratory | ok | False | 9071.5s |
-| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 7080.7s |
-| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 96.6% | exploratory | ok | True | 13648.7s |
-| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 92.5% | exploratory | ok | True | 1196.6s |
-| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 93.8% | exploratory | ok | True | 1160.4s |
-| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 96.9% | exploratory | ok | True | 1327.3s |
-| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 95.3% | exploratory | ok | True | 1104.2s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4477.1s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3830.8s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 57.1% | exploratory | ok | False | 7068.1s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 55.6% | exploratory | ok | False | 3694.4s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3952.2s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3702.3s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4969.2s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3704.9s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3744.4s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3671.6s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 5767.7s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3501.2s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4968.9s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4924.9s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 56.6% | exploratory | ok | False | 4477.1s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 51.9% | exploratory | ok | False | 3830.8s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.3% | exploratory | ok | False | 7068.1s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.0% | exploratory | ok | False | 3694.4s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 59.7% | exploratory | ok | False | 3952.2s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.6% | exploratory | ok | False | 3702.3s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 62.9% | exploratory | ok | False | 4969.2s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 64.7% | exploratory | ok | False | 3704.9s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.3% | exploratory | ok | False | 3744.4s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 63.6% | exploratory | ok | False | 3671.6s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 69.9% | exploratory | ok | False | 5767.7s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 62.6% | exploratory | ok | False | 3501.2s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.5% | exploratory | ok | False | 4968.9s |
-| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 4924.9s |
-| seriesb03 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 95.5% | exploratory | ok | True | 2343.0s |
-| seriesb03 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 97.0% | exploratory | ok | True | 2343.0s |
-| seriesb03 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 10.6% | exploratory | ok | True | 1287.6s |
-| seriesb03 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 78.8% | exploratory | ok | True | 1287.6s |
-| seriesb03 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 59.1% | exploratory | ok | True | 1388.0s |
-| seriesb03 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 65.2% | exploratory | ok | True | 1388.0s |
-| seriesb03 | muse-base | local-lmstudio | lmstudio | 32768 | base | 385 | 86.8% | historical_only | ok | False | 13601.5s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 12824.3s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 385 | 86.2% | supported_measurement | ok | False | 4501.0s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | historical_only | ok | False | 19563.9s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.9% | exploratory | ok | True | 13009.6s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 1920.1s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1195.4s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 1237.3s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 5076.0s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.4% | exploratory | ok | False | 21870.9s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1112.6s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 26074.1s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.0% | exploratory | ok | True | 16857.1s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1176.3s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.0% | exploratory | ok | True | 13113.3s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 8360.7s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 81.8% | exploratory | ok | True | 16603.3s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.4% | exploratory | ok | True | 19078.9s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.4% | exploratory | ok | True | 670.6s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.3% | exploratory | ok | True | 15289.0s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 13428.7s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 16770.1s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.9% | exploratory | ok | True | 14716.5s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.6% | exploratory | ok | True | 17959.2s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 12824.3s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 1920.1s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 65.5% | exploratory | ok | False | 1195.4s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 70.6% | exploratory | ok | False | 1237.3s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 55.3% | exploratory | ok | False | 5076.0s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 84.7% | exploratory | ok | False | 21870.9s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 69.1% | exploratory | ok | False | 1112.6s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 26074.1s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 86.8% | exploratory | ok | True | 16857.1s |
-| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.0% | exploratory | ok | False | 1176.3s |
-| seriesb03 | muse-spec | local-lmstudio | lmstudio | 32768 | base | 66 | 98.5% | exploratory | ok | True | 1274.2s |
-| seriesb03 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 66 | 13.6% | exploratory | ok | True | 48745.6s |
-| seriesb03 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 66 | 84.8% | exploratory | ok | True | 48745.6s |
-| seriesb03 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 7426.9s |
-| seriesb03 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 66 | 97.0% | exploratory | ok | True | 7426.9s |
-| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 66 | 92.4% | exploratory | ok | False | 6174.6s |
-| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 66 | 87.9% | exploratory | ok | True | 12795.6s |
-| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 66 | 95.5% | exploratory | ok | False | 6174.6s |
-| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 66 | 95.5% | exploratory | ok | True | 12795.6s |
-| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 6343.7s |
-| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 4336.0s |
-| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 66 | 92.4% | exploratory | ok | True | 6343.7s |
-| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 66 | 92.4% | exploratory | ok | True | 4336.0s |
-| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 66 | 95.5% | exploratory | ok | True | 8411.5s |
-| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 66 | 95.5% | exploratory | ok | True | 4337.0s |
-| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 66 | 90.9% | exploratory | ok | True | 8411.5s |
-| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 66 | 90.9% | exploratory | ok | True | 4337.0s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 6206.6s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 2253.6s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 1984.6s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 1929.7s |
-| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 4494.5s |
-| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 6000.3s |
-| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 4544.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 79.7% | exploratory | ok | True | 28194.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 64.4% | exploratory | ok | False | 3920.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | historical_only | ok | False | 3249.8s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.5% | exploratory | ok | True | 2917.6s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 71.9% | exploratory | ok | True | 2126.7s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | exploratory | ok | False | 2056.0s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4753.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5938.9s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4793.0s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1193.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1554.1s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.3% | exploratory | ok | True | 7365.8s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.4% | exploratory | ok | True | 2441.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.4% | exploratory | ok | True | 7460.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 80.8% | exploratory | ok | True | 1983.1s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.3% | exploratory | ok | True | 7886.9s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | exploratory | ok | True | 8005.9s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1573.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | historical_only | ok | True | 806.9s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | historical_only | ok | True | 5951.0s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1361.0s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1301.1s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1320.8s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4835.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.4% | supported_measurement | ok | False | 5221.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 76.4% | exploratory | ok | True | 26158.1s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 76.9% | exploratory | ok | True | 11599.6s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5573.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5180.3s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5428.7s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 75.8% | exploratory | ok | False | 6206.6s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 2253.6s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 72.7% | exploratory | ok | False | 1984.6s |
-| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 76.6% | exploratory | ok | False | 1929.7s |
-| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 78.4% | exploratory | ok | False | 4494.5s |
-| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 72.5% | exploratory | ok | False | 6000.3s |
-| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 77.9% | exploratory | ok | False | 4544.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 83.9% | exploratory | ok | True | 28194.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 80.3% | exploratory | ok | False | 3920.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.8% | historical_only | ok | False | 4753.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.2% | historical_only | ok | False | 5938.9s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.5% | historical_only | ok | False | 4793.0s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 63.1% | exploratory | ok | False | 1193.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 1554.1s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.0% | exploratory | ok | False | 1573.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.5% | historical_only | ok | True | 806.9s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.6% | historical_only | ok | True | 5951.0s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.5% | exploratory | ok | False | 1361.0s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.3% | exploratory | ok | False | 1301.1s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.8% | exploratory | ok | False | 1320.8s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 83.9% | historical_only | ok | False | 4835.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 83.1% | supported_measurement | ok | False | 5221.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.6% | exploratory | ok | True | 26158.1s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 81.6% | exploratory | ok | True | 11599.6s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 79.0% | historical_only | ok | False | 5573.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 79.0% | historical_only | ok | False | 5180.3s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.1% | historical_only | ok | False | 5428.7s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 69.1% | exploratory | ok | False | 4352.7s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 72.5% | exploratory | ok | False | 4352.7s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 385 | 63.4% | historical_only | ok | False | 3355.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1456.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1799.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1441.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 78.4% | exploratory | ok | True | 1456.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 72.5% | exploratory | ok | True | 1799.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 77.9% | exploratory | ok | True | 1441.2s |
-| seriesb03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.9% | exploratory | ok | True | 1052.5s |
-| seriesb03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.2% | exploratory | ok | True | 6665.4s |
-| seriesb03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 71.2% | exploratory | ok | True | 7129.7s |
-| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.1% | exploratory | ok | True | 5048.9s |
-| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | False | 6088.0s |
-| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | True | 4812.8s |
-| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 80.8% | exploratory | ok | False | 5801.0s |
-| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 78.4% | exploratory | ok | False | 6099.8s |
-| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 73.5% | exploratory | ok | True | 6823.0s |
-| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | False | 6994.6s |
-| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.6% | exploratory | ok | True | 6378.9s |
-| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | exploratory | ok | False | 6555.4s |
-| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 81.3% | exploratory | ok | False | 7804.8s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 4316.6s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.8% | exploratory | ok | True | 14974.4s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.8% | exploratory | ok | True | 3300.4s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 15040.2s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.7% | exploratory | ok | True | 7207.3s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.2% | exploratory | ok | True | 14630.6s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 6489.7s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.6% | exploratory | ok | True | 15843.8s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.3% | exploratory | ok | True | 7006.5s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.4% | exploratory | ok | True | 6296.2s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.7% | exploratory | ok | True | 590.8s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.1% | exploratory | ok | True | 6319.6s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.4% | exploratory | ok | True | 4316.6s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.4% | exploratory | ok | True | 14974.4s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.6% | exploratory | ok | True | 15040.2s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 92.2% | exploratory | ok | True | 14630.6s |
-| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 91.7% | exploratory | ok | True | 15843.8s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 21237.6s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 10995.8s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.8% | exploratory | ok | True | 25507.1s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.8% | exploratory | ok | True | 13155.7s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.9% | exploratory | ok | True | 9660.9s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 92.2% | exploratory | ok | True | 28193.4s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.5% | exploratory | ok | True | 4931.5s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 94.3% | exploratory | ok | True | 11077.1s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 92.2% | exploratory | ok | True | 13770.4s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.9% | exploratory | ok | True | 14251.6s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.1% | exploratory | ok | True | 21237.6s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 94.0% | exploratory | ok | True | 25507.1s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 93.8% | exploratory | ok | True | 9660.9s |
-| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 93.8% | exploratory | ok | True | 28193.4s |
-| seriesb03 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 385 | 88.3% | exploratory | ok | False | 9071.5s |
-| seriesb03 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 385 | 89.9% | exploratory | ok | False | 9071.5s |
-| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 93.8% | exploratory | ok | True | 13648.7s |
-| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 94.4% | exploratory | ok | True | 1196.6s |
-| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 95.7% | exploratory | ok | True | 1160.4s |
-| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 95.7% | exploratory | ok | True | 1327.3s |
-| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 96.9% | exploratory | ok | True | 1104.2s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4477.1s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3830.8s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | exploratory | ok | False | 7068.1s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 32.1% | exploratory | ok | False | 3694.4s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3952.2s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3702.3s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4969.2s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3704.9s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 27.2% | exploratory | ok | False | 3744.4s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3671.6s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 5767.7s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3501.2s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4968.9s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4924.9s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 33.3% | exploratory | ok | False | 4477.1s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 3830.8s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 38.3% | exploratory | ok | False | 7068.1s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 35.8% | exploratory | ok | False | 3694.4s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 29.0% | exploratory | ok | False | 3952.2s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | exploratory | ok | False | 3702.3s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 4969.2s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 34.6% | exploratory | ok | False | 3704.9s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 3744.4s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 31.5% | exploratory | ok | False | 3671.6s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 5767.7s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 3501.2s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | exploratory | ok | False | 4968.9s |
-| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 26.5% | exploratory | ok | False | 4924.9s |
-| seriesd3 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 87.2% | exploratory | ok | True | 2343.0s |
-| seriesd3 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 74.4% | exploratory | ok | True | 2343.0s |
-| seriesd3 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 10.3% | exploratory | ok | True | 1287.6s |
-| seriesd3 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 35.9% | exploratory | ok | True | 1287.6s |
-| seriesd3 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 0.0% | exploratory | ok | True | 1388.0s |
-| seriesd3 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 61.5% | exploratory | ok | True | 1388.0s |
-| seriesd3 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 162 | 65.4% | exploratory | ok | False | 4021.8s |
-| seriesd3 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 3282.9s |
-| seriesd3 | muse-base | local-lmstudio | lmstudio | 32768 | base | 162 | 72.2% | historical_only | ok | False | 13601.5s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 12824.3s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 162 | 75.3% | supported_measurement | ok | False | 4405.2s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | historical_only | ok | False | 19563.9s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | True | 13009.6s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 1920.1s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1195.4s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 1237.3s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 5076.0s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 77.8% | exploratory | ok | False | 21870.9s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1112.6s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 26074.1s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 5355.5s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 16857.1s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1176.3s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 13113.3s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 8360.7s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 72.8% | exploratory | ok | True | 16603.3s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | True | 19078.9s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 670.6s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.2% | exploratory | ok | True | 15289.0s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 93.8% | exploratory | ok | True | 13428.7s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 92.0% | exploratory | ok | True | 16770.1s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 14716.5s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 93.8% | exploratory | ok | True | 17959.2s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 12824.3s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 1920.1s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 29.6% | exploratory | ok | False | 1195.4s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 44.4% | exploratory | ok | False | 1237.3s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 23.5% | exploratory | ok | False | 5076.0s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 68.5% | exploratory | ok | False | 21870.9s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 43.2% | exploratory | ok | False | 1112.6s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 26074.1s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 70.4% | exploratory | ok | True | 5355.5s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 70.4% | exploratory | ok | True | 16857.1s |
-| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 40.1% | exploratory | ok | False | 1176.3s |
-| seriesd3 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 39 | 17.9% | exploratory | ok | True | 48745.6s |
-| seriesd3 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 39 | 59.0% | exploratory | ok | True | 48745.6s |
-| seriesd3 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 39 | 82.1% | exploratory | ok | True | 7426.9s |
-| seriesd3 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | True | 7426.9s |
-| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 39 | 87.2% | exploratory | ok | False | 6174.6s |
-| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 39 | 87.2% | exploratory | ok | True | 12795.6s |
-| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | False | 6174.6s |
-| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | True | 12795.6s |
-| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 39 | 89.7% | exploratory | ok | True | 6343.7s |
-| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 4336.0s |
-| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 39 | 89.7% | exploratory | ok | True | 6343.7s |
-| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 39 | 87.2% | exploratory | ok | True | 4336.0s |
-| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 8411.5s |
-| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 4337.0s |
-| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 39 | 79.5% | exploratory | ok | True | 8411.5s |
-| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 39 | 79.5% | exploratory | ok | True | 4337.0s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 162 | 45.7% | exploratory | ok | False | 6206.6s |
-| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 4494.5s |
-| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 6000.3s |
-| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 4544.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 162 | 53.7% | exploratory | ok | True | 28194.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 3920.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 35.2% | historical_only | ok | False | 3249.8s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 39.5% | exploratory | ok | True | 2917.6s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.1% | exploratory | ok | True | 2126.7s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 2056.0s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4753.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5938.9s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4793.0s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1193.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1554.1s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.7% | exploratory | ok | True | 7365.8s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 2441.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | True | 7460.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 64.8% | exploratory | ok | True | 1983.1s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.7% | exploratory | ok | True | 7886.9s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | True | 8005.9s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1573.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.3% | historical_only | ok | True | 806.9s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 35.2% | historical_only | ok | True | 5951.0s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1361.0s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1301.1s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1320.8s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4835.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 48.8% | supported_measurement | ok | False | 7675.4s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.9% | exploratory | ok | True | 26158.1s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 43.2% | exploratory | ok | True | 11599.6s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5573.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5180.3s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5428.7s |
-| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 162 | 54.9% | exploratory | ok | False | 6206.6s |
-| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 42.0% | exploratory | ok | False | 4494.5s |
-| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 6000.3s |
-| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 4544.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 162 | 58.0% | exploratory | ok | True | 28194.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 57.4% | exploratory | ok | False | 3920.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | historical_only | ok | False | 4753.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 39.5% | historical_only | ok | False | 5938.9s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 34.6% | historical_only | ok | False | 4793.0s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 25.3% | exploratory | ok | False | 1193.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 25.3% | exploratory | ok | False | 1554.1s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 28.4% | exploratory | ok | False | 1573.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | historical_only | ok | True | 806.9s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 37.0% | historical_only | ok | True | 5951.0s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 27.8% | exploratory | ok | False | 1361.0s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 22.8% | exploratory | ok | False | 1301.1s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 23.5% | exploratory | ok | False | 1320.8s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 56.2% | historical_only | ok | False | 4835.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 62.3% | supported_measurement | ok | False | 7675.4s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 61.7% | exploratory | ok | True | 26158.1s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 61.7% | exploratory | ok | True | 11599.6s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 45.1% | historical_only | ok | False | 5573.5s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 50.6% | historical_only | ok | False | 5180.3s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 53.1% | historical_only | ok | False | 5428.7s |
-| seriesd3 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 162 | 63.6% | exploratory | ok | False | 2690.7s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 69.1% | exploratory | ok | False | 22071.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 68.5% | exploratory | ok | False | 23705.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.2% | exploratory | ok | False | 13622.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 7329.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 42.6% | exploratory | ok | False | 4352.7s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | False | 18441.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 6147.6s |
-| seriesd3 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 162 | 65.4% | exploratory | ok | False | 2684.0s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 63.0% | exploratory | ok | False | 20538.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 51.2% | exploratory | ok | False | 24066.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | False | 23059.2s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 22071.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 23705.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 13622.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 18441.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 20538.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 24066.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 53.7% | exploratory | ok | False | 22071.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 57.4% | exploratory | ok | False | 23705.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 13622.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 7329.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 4352.7s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 18441.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 56.2% | exploratory | ok | False | 6147.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 54.3% | exploratory | ok | False | 20538.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 47.5% | exploratory | ok | False | 24066.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 23059.2s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 22071.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 23705.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 13622.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 18441.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 20538.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 24066.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 68.5% | exploratory | ok | False | 22071.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 66.0% | exploratory | ok | False | 23705.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 59.3% | exploratory | ok | False | 13622.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 63.6% | exploratory | ok | False | 18441.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 59.9% | exploratory | ok | False | 20538.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 53.1% | exploratory | ok | False | 24066.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 63.6% | exploratory | ok | False | 22071.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 62.3% | exploratory | ok | False | 23705.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 55.6% | exploratory | ok | False | 13622.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 61.7% | exploratory | ok | False | 18441.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 53.7% | exploratory | ok | False | 20538.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 48.1% | exploratory | ok | False | 24066.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 58.6% | exploratory | ok | False | 22071.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 56.2% | exploratory | ok | False | 23705.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 56.8% | exploratory | ok | False | 13622.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 61.7% | exploratory | ok | False | 18441.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 55.6% | exploratory | ok | False | 20538.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 47.5% | exploratory | ok | False | 24066.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 162 | 58.6% | exploratory | ok | False | 23059.2s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 162 | 41.4% | exploratory | ok | False | 23059.2s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 162 | 51.2% | exploratory | ok | False | 23059.2s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 162 | 30.2% | historical_only | ok | False | 3355.9s |
-| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 162 | 31.5% | historical_only | ok | False | 1919.5s |
-| seriesd3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 1052.5s |
-| seriesd3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | True | 6665.4s |
-| seriesd3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 7129.7s |
-| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 40.7% | exploratory | ok | True | 5048.9s |
-| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 6088.0s |
-| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | True | 4812.8s |
-| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 71.6% | exploratory | ok | False | 5801.0s |
-| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 64.2% | exploratory | ok | False | 6099.8s |
-| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | exploratory | ok | True | 6823.0s |
-| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 48.1% | exploratory | ok | False | 6994.6s |
-| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.9% | exploratory | ok | True | 6378.9s |
-| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 52.5% | exploratory | ok | False | 6555.4s |
-| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.1% | exploratory | ok | False | 7804.8s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 78.4% | exploratory | ok | True | 4316.6s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 92.0% | exploratory | ok | True | 14974.4s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 3300.4s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 15040.2s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.9% | exploratory | ok | True | 7207.3s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.2% | exploratory | ok | True | 14630.6s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 6489.7s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 96.3% | exploratory | ok | True | 15843.8s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.7% | exploratory | ok | True | 7006.5s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 83.3% | exploratory | ok | True | 6296.2s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 88.9% | exploratory | ok | True | 590.8s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 85.8% | exploratory | ok | True | 6319.6s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 80.9% | exploratory | ok | True | 4316.6s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 79.6% | exploratory | ok | True | 14974.4s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 89.5% | exploratory | ok | True | 15040.2s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 79.6% | exploratory | ok | True | 14630.6s |
-| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 87.7% | exploratory | ok | True | 15843.8s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 79.0% | exploratory | ok | True | 21237.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 79.0% | exploratory | ok | True | 10995.8s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 25507.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 13155.7s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 9660.9s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 84.0% | exploratory | ok | True | 28193.4s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.9% | exploratory | ok | True | 4931.5s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 85.8% | exploratory | ok | True | 11077.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 84.0% | exploratory | ok | True | 13770.4s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 94.4% | exploratory | ok | True | 14251.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 78.4% | exploratory | ok | True | 21237.6s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 82.1% | exploratory | ok | True | 25507.1s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 81.5% | exploratory | ok | True | 9660.9s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 82.7% | exploratory | ok | True | 28193.4s |
-| seriesd3 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 1090.3s |
-| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2352.4s |
-| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2352.4s |
-| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2251.0s |
-| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2251.0s |
-| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2348.9s |
-| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 35.2% | exploratory | ok | False | 2348.9s |
-| seriesd3 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2306.9s |
-| seriesd3 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2306.9s |
-| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 23.5s |
-| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2831.8s |
-| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2758.0s |
-| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2791.1s |
-| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2831.8s |
-| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2758.0s |
-| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.6% | exploratory | ok | False | 2791.1s |
-| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 1374.4s |
-| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2992.4s |
-| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2854.6s |
-| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2957.1s |
-| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2992.4s |
-| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2854.6s |
-| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 33.3% | exploratory | ok | False | 2957.1s |
-| seriesd3 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2890.6s |
-| seriesd3 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2890.6s |
-| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 162 | 70.4% | exploratory | ok | False | 9071.5s |
-| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 162 | 65.4% | exploratory | ok | False | 7080.7s |
-| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 162 | 71.0% | exploratory | ok | False | 9071.5s |
-| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 162 | 56.8% | exploratory | ok | False | 7080.7s |
-| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 90.9% | exploratory | ok | True | 13648.7s |
-| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 85.2% | exploratory | ok | True | 1196.6s |
-| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 84.1% | exploratory | ok | True | 1160.4s |
-| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 84.1% | exploratory | ok | True | 1327.3s |
-| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 83.0% | exploratory | ok | True | 1104.2s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4477.1s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3830.8s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 55.7% | exploratory | ok | False | 7068.1s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 52.3% | exploratory | ok | False | 3694.4s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3952.2s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3702.3s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4969.2s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3704.9s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 54.5% | exploratory | ok | False | 3744.4s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3671.6s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 5767.7s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3501.2s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4968.9s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4924.9s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 4477.1s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 53.4% | exploratory | ok | False | 3830.8s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 7068.1s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3694.4s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 52.3% | exploratory | ok | False | 3952.2s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 3702.3s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 4969.2s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3704.9s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 3744.4s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 56.8% | exploratory | ok | False | 3671.6s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 54.5% | exploratory | ok | False | 5767.7s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3501.2s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 4968.9s |
-| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 4924.9s |
-| setcx18 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 77.4% | exploratory | ok | True | 2343.0s |
-| setcx18 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 77.4% | exploratory | ok | True | 2343.0s |
-| setcx18 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 0.0% | exploratory | ok | True | 1287.6s |
-| setcx18 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 71.0% | exploratory | ok | True | 1287.6s |
-| setcx18 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 22.6% | exploratory | ok | True | 1388.0s |
-| setcx18 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 83.9% | exploratory | ok | True | 1388.0s |
-| setcx18 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | False | 4021.8s |
-| setcx18 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 3282.9s |
-| setcx18 | muse-base | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | historical_only | ok | False | 13601.5s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 12824.3s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 88 | 71.6% | supported_measurement | ok | False | 2411.2s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | historical_only | ok | False | 19563.9s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | True | 13009.6s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1920.1s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1195.4s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1237.3s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 5076.0s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 21870.9s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1112.6s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 26074.1s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 16857.1s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1176.3s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 13113.3s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 8360.7s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 16603.3s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | True | 19078.9s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 670.6s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | True | 15289.0s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13428.7s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 80.7% | exploratory | ok | True | 16770.1s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 14716.5s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 17959.2s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 12824.3s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 1920.1s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1195.4s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 1237.3s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 38.6% | exploratory | ok | False | 5076.0s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | exploratory | ok | False | 21870.9s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1112.6s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 26074.1s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | exploratory | ok | True | 16857.1s |
-| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 1176.3s |
-| setcx18 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 31 | 6.5% | exploratory | ok | True | 48745.6s |
-| setcx18 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 48745.6s |
-| setcx18 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 31 | 77.4% | exploratory | ok | True | 7426.9s |
-| setcx18 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 7426.9s |
-| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 31 | 83.9% | exploratory | ok | False | 6174.6s |
-| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 12795.6s |
-| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | False | 6174.6s |
-| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 12795.6s |
-| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 31 | 80.6% | exploratory | ok | True | 6343.7s |
-| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 31 | 83.9% | exploratory | ok | True | 4336.0s |
-| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 31 | 87.1% | exploratory | ok | True | 6343.7s |
-| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 31 | 87.1% | exploratory | ok | True | 4336.0s |
-| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 8411.5s |
-| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 4337.0s |
-| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 8411.5s |
-| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 4337.0s |
-| setcx18 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 92 | 70.7% | exploratory | ok | False | 6206.6s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 92 | 73.9% | exploratory | ok | False | 19529.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 3249.8s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 2917.6s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 67.0% | exploratory | ok | True | 2126.7s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 2056.0s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4753.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5938.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4793.0s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1193.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1554.1s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | True | 7365.8s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | True | 2441.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 7460.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 1983.1s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 7886.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | True | 8005.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1573.5s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | historical_only | ok | True | 806.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | True | 5951.0s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1361.0s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1301.1s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1320.8s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4835.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | supported_measurement | ok | False | 3290.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 26158.1s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 63.6% | exploratory | ok | True | 11599.6s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5573.5s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5180.3s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5428.7s |
-| setcx18 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 92 | 67.4% | exploratory | ok | False | 6206.6s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 92 | 81.5% | exploratory | ok | False | 19529.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 56.8% | historical_only | ok | False | 4753.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | historical_only | ok | False | 5938.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | historical_only | ok | False | 4793.0s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 1193.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 61.4% | exploratory | ok | False | 1554.1s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 1573.5s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | historical_only | ok | True | 806.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | historical_only | ok | True | 5951.0s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1361.0s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 54.5% | exploratory | ok | False | 1301.1s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 1320.8s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | historical_only | ok | False | 4835.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 71.6% | supported_measurement | ok | False | 3290.9s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | exploratory | ok | True | 26158.1s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | exploratory | ok | True | 11599.6s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | historical_only | ok | False | 5573.5s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | historical_only | ok | False | 5180.3s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | historical_only | ok | False | 5428.7s |
-| setcx18 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 2690.7s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 22071.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 23705.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 13622.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 7329.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 4352.7s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 18441.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6147.6s |
-| setcx18 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 2684.0s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | False | 20538.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 24066.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 23059.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 4068.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 3350.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 22071.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 23705.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 13622.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 18441.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 20538.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 24066.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 4068.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 3350.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 22071.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 23705.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 13622.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 7329.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 61.4% | exploratory | ok | False | 4352.7s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 18441.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | exploratory | ok | False | 6147.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 71.6% | exploratory | ok | False | 20538.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 24066.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 23059.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 4068.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 3350.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 22071.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 23705.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 13622.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 18441.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 20538.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 24066.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 4068.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 3350.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 22071.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 23705.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 13622.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 18441.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 70.5% | exploratory | ok | False | 20538.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 68.2% | exploratory | ok | False | 24066.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 4068.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 3350.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 75.0% | exploratory | ok | False | 22071.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 77.3% | exploratory | ok | False | 23705.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 13622.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 75.0% | exploratory | ok | False | 18441.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 20538.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 67.0% | exploratory | ok | False | 24066.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 4068.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 3350.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 77.3% | exploratory | ok | False | 22071.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 77.3% | exploratory | ok | False | 23705.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 13622.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 72.7% | exploratory | ok | False | 18441.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 72.7% | exploratory | ok | False | 20538.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 68.2% | exploratory | ok | False | 24066.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 4068.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 3350.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 88 | 75.0% | exploratory | ok | False | 23059.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 88 | 43.2% | exploratory | ok | False | 23059.2s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 88 | 73.9% | exploratory | ok | False | 23059.2s |
-| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 88 | 59.1% | historical_only | ok | False | 3355.9s |
-| setcx18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 1052.5s |
-| setcx18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | True | 6665.4s |
-| setcx18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | True | 7129.7s |
-| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | exploratory | ok | True | 5048.9s |
-| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6088.0s |
-| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | True | 4812.8s |
-| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 5801.0s |
-| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 6099.8s |
-| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | exploratory | ok | True | 6823.0s |
-| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 6994.6s |
-| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 6378.9s |
-| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6555.4s |
-| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 7804.8s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 4316.6s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 14974.4s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 3300.4s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 15040.2s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 7207.3s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 14630.6s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 6489.7s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 15843.8s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 7006.5s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 6296.2s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 590.8s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 6319.6s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 84.1% | exploratory | ok | True | 4316.6s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 80.7% | exploratory | ok | True | 14974.4s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | True | 15040.2s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 14630.6s |
-| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 84.1% | exploratory | ok | True | 15843.8s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 21237.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 10995.8s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 25507.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13155.7s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 9660.9s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 28193.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 4931.5s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 88.6% | exploratory | ok | True | 11077.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13770.4s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 84.1% | exploratory | ok | True | 14251.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 21237.6s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 81.8% | exploratory | ok | True | 25507.1s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 9660.9s |
-| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 86.4% | exploratory | ok | True | 28193.4s |
-| setcx18 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1090.3s |
-| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2352.4s |
-| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 2352.4s |
-| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2251.0s |
-| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 2251.0s |
-| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2348.9s |
-| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 53.4% | exploratory | ok | False | 2348.9s |
-| setcx18 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2306.9s |
-| setcx18 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 2306.9s |
-| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 23.5s |
-| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2831.8s |
-| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2758.0s |
-| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2791.1s |
-| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 2831.8s |
-| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 2758.0s |
-| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 2791.1s |
-| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 1374.4s |
-| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2992.4s |
-| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2854.6s |
-| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2957.1s |
-| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 2992.4s |
-| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 2854.6s |
-| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 2957.1s |
-| setcx18 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2890.6s |
-| setcx18 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 2890.6s |
-| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 88 | 77.3% | exploratory | ok | False | 9071.5s |
-| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 7080.7s |
-| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 88 | 78.4% | exploratory | ok | False | 9071.5s |
-| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 7080.7s |
-
-## narrator_prior
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 139 | 51.8% | exploratory | ok | False | 842.4s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 139 | 56.1% | exploratory | ok | False | 842.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 400 | 57.2% | exploratory | ok | False | 2180.7s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 400 | 60.2% | exploratory | ok | False | 2180.7s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 162 | 38.3% | exploratory | ok | False | 1783.8s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | narrator | 162 | 38.9% | exploratory | ok | False | 1783.8s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 64.6% | exploratory | ok | False | 1021.5s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 99 | 65.7% | exploratory | ok | False | 1021.5s |
 
 ## pdnc_context_evidence
 
@@ -2844,223 +1051,6 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run6 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
 | seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run7 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
 | seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run8 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-
-## qwen38_forced_choice
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 8 | 12.5% | exploratory | ok | False | 19.4s |
-| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned | 8 | 12.5% | exploratory | ok | False | 19.4s |
-
-## reasoning_arms
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 39.6% | exploratory | ok | True | 5021.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 139 | 50.4% | exploratory | ok | True | 5021.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold | 139 | 41.0% | exploratory | ok | True | 5021.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 139 | 48.2% | exploratory | ok | True | 5021.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 139 | 41.7% | exploratory | ok | True | 5021.5s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 71.5% | exploratory | ok | False | 9454.9s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 72.2% | exploratory | ok | False | 9454.9s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 68.2% | exploratory | ok | False | 9454.9s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 68.2% | exploratory | ok | False | 9454.9s |
-| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 71.2% | exploratory | ok | False | 9454.9s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 64.0% | exploratory | ok | False | 8256.2s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 61.8% | exploratory | ok | False | 8256.2s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 52.0% | exploratory | ok | False | 8256.2s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 52.0% | exploratory | ok | False | 8256.2s |
-| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 63.0% | exploratory | ok | False | 8256.2s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 400 | 56.5% | exploratory | ok | True | 8588.7s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 400 | 54.8% | exploratory | ok | True | 8588.7s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold | 400 | 52.5% | exploratory | ok | True | 8588.7s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 56.5% | exploratory | ok | True | 8588.7s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 400 | 66.2% | exploratory | ok | True | 8588.7s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 67.2% | exploratory | ok | False | 21565.9s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 67.5% | exploratory | ok | False | 21565.9s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 57.8% | exploratory | ok | False | 21565.9s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 68.5% | exploratory | ok | False | 21565.9s |
-| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 72.2% | exploratory | ok | False | 21565.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 162 | 43.2% | exploratory | ok | False | 12654.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | because | 162 | 47.5% | exploratory | ok | False | 12654.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold | 162 | 38.9% | exploratory | ok | False | 12654.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold_thinking | 162 | 43.2% | exploratory | ok | False | 12654.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | thinking | 162 | 38.9% | exploratory | ok | False | 12654.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 61.6% | exploratory | ok | False | 8280.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | because | 99 | 62.6% | exploratory | ok | False | 8280.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold | 99 | 56.6% | exploratory | ok | False | 8280.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold_thinking | 99 | 68.7% | exploratory | ok | False | 8280.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | thinking | 99 | 68.7% | exploratory | ok | False | 8280.2s |
-
-## reasoning_check
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 139 | 51.1% | exploratory | ok | False | 1970.5s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 139 | 48.2% | exploratory | ok | False | 1970.5s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 396 | 58.1% | exploratory | ok | False | 3748.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 396 | 59.3% | exploratory | ok | False | 3748.4s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 162 | 40.7% | exploratory | ok | False | 2902.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 162 | 41.4% | exploratory | ok | False | 2902.2s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 99 | 62.6% | exploratory | ok | False | 1966.4s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 99 | 58.6% | exploratory | ok | False | 1966.4s |
-
-## reexamine
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | True | 2737.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | narration | 139 | 34.5% | exploratory | ok | True | 2737.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | narrator | 139 | 51.8% | exploratory | ok | True | 2737.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | prose | 139 | 47.5% | exploratory | ok | True | 2737.5s |
-| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | voting | 139 | 49.6% | exploratory | ok | True | 2737.5s |
-
-## roster_quality
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 133 | 69.2% | exploratory | ok | False | 4930.5s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 133 | 69.2% | exploratory | ok | False | 4930.5s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 133 | 69.9% | exploratory | ok | False | 4930.5s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 133 | 68.4% | exploratory | ok | False | 4930.5s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 133 | 51.9% | provisional | ok | True | 2800.3s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 133 | 48.9% | provisional | ok | True | 2800.3s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 133 | 48.9% | provisional | ok | True | 2800.3s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 133 | 48.1% | provisional | ok | True | 2800.3s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 385 | 85.7% | exploratory | ok | False | 8051.1s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 385 | 84.9% | exploratory | ok | False | 8051.1s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 385 | 83.9% | exploratory | ok | False | 8051.1s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 385 | 83.6% | exploratory | ok | False | 8051.1s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 385 | 63.6% | provisional | ok | True | 4837.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 385 | 59.7% | provisional | ok | True | 4837.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 385 | 61.6% | provisional | ok | True | 4837.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 385 | 61.0% | provisional | ok | True | 4837.9s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 162 | 62.3% | exploratory | ok | False | 10475.7s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 162 | 59.9% | exploratory | ok | False | 10475.7s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 162 | 66.7% | exploratory | ok | False | 10475.7s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 162 | 62.3% | exploratory | ok | False | 10475.7s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 162 | 45.1% | historical_only | ok | True | 7321.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 162 | 40.7% | historical_only | ok | True | 7321.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 162 | 42.6% | historical_only | ok | True | 7321.2s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 162 | 30.9% | historical_only | ok | True | 7321.2s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 92 | 79.3% | exploratory | ok | False | 7535.3s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 92 | 80.4% | exploratory | ok | False | 7535.3s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 92 | 82.6% | exploratory | ok | False | 7535.3s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 92 | 79.3% | exploratory | ok | False | 7535.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 92 | 71.7% | provisional | ok | True | 2056.7s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 92 | 67.4% | provisional | ok | True | 2056.7s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 92 | 69.6% | provisional | ok | True | 2056.7s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 92 | 66.3% | provisional | ok | True | 2056.7s |
-
-## roster_warmup
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | incremental | 139 | 41.0% | supported_measurement | ok | False | 8408.8s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | oracle | 139 | 46.8% | supported_measurement | ok | False | 8408.8s |
-| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | warm | 139 | 44.6% | supported_measurement | ok | False | 8408.8s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | incremental | 139 | 27.3% | exploratory | ok | False | 1039.6s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | oracle | 139 | 35.3% | exploratory | ok | False | 1039.6s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | warm | 139 | 32.4% | exploratory | ok | False | 1039.6s |
-
-## scene_cast
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 133 | 69.2% | exploratory | ok | False | 4011.9s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 133 | 62.4% | exploratory | ok | False | 4011.9s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 133 | 70.7% | exploratory | ok | False | 4011.9s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 133 | 51.9% | provisional | ok | True | 1690.7s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 133 | 51.9% | provisional | ok | True | 1714.3s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 133 | 51.9% | provisional | ok | True | 1690.7s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 133 | 52.6% | provisional | ok | True | 1714.3s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 133 | 52.6% | provisional | ok | True | 1690.7s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 133 | 51.9% | provisional | ok | True | 1714.3s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 385 | 85.7% | exploratory | ok | False | 6197.0s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 385 | 84.9% | exploratory | ok | False | 6197.0s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 385 | 86.8% | exploratory | ok | False | 6197.0s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 63.6% | provisional | ok | True | 2178.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 63.6% | provisional | ok | True | 2284.5s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 66.0% | provisional | ok | True | 2094.8s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 66.0% | provisional | ok | True | 2178.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 62.3% | provisional | ok | True | 2284.5s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 63.1% | provisional | ok | True | 2094.8s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 65.5% | provisional | ok | True | 2178.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 63.1% | provisional | ok | True | 2284.5s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 63.6% | provisional | ok | True | 2094.8s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 162 | 64.2% | exploratory | ok | False | 7587.4s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 162 | 54.9% | exploratory | ok | False | 7587.4s |
-| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 162 | 62.3% | exploratory | ok | False | 7587.4s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 162 | 45.1% | historical_only | ok | True | 3728.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 162 | 38.9% | historical_only | ok | True | 3728.1s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 162 | 40.7% | historical_only | ok | True | 3728.1s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 92 | 81.5% | exploratory | ok | False | 5653.6s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 92 | 80.4% | exploratory | ok | False | 5653.6s |
-| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 92 | 80.4% | exploratory | ok | False | 5653.6s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 92 | 71.7% | provisional | ok | True | 1518.9s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 92 | 68.5% | provisional | ok | True | 1518.9s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 92 | 68.5% | provisional | ok | True | 1518.9s |
-
-## segmentation_crossover
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.0,rep=1 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.0,rep=2 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=1 | 399 | 57.1% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=2 | 399 | 57.9% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=3 | 399 | 59.4% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.0,rep=1 | 399 | 60.9% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.0,rep=2 | 399 | 60.9% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=1 | 399 | 60.7% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=2 | 399 | 60.7% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=3 | 399 | 59.9% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.0,rep=1 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.0,rep=2 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=1 | 399 | 55.9% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=2 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=3 | 399 | 57.4% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.0,rep=1 | 399 | 58.4% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.0,rep=2 | 399 | 58.4% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=1 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=2 | 399 | 57.9% | historical_only | ok | False | 1832.5s |
-| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=3 | 399 | 58.1% | historical_only | ok | False | 1832.5s |
-
-## tag_priority
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | baseline | 136 | 67.6% | exploratory | ok | False | 2362.9s |
-| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | tagfirst | 136 | 66.2% | exploratory | ok | False | 2362.9s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 139 | 51.1% | exploratory | ok | True | 1073.2s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 139 | 45.3% | exploratory | ok | True | 1073.2s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | baseline | 396 | 82.6% | exploratory | ok | False | 4007.5s |
-| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | tagfirst | 396 | 82.8% | exploratory | ok | False | 4007.5s |
-| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 70.7% | exploratory | ok | True | 2667.2s |
-| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 68.9% | exploratory | ok | True | 2667.2s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 63.4% | exploratory | ok | False | 1803.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 62.4% | exploratory | ok | False | 1782.1s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 62.4% | exploratory | ok | False | 1781.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 400 | 56.5% | exploratory | ok | True | 1887.0s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1803.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1782.1s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1781.9s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 400 | 63.0% | exploratory | ok | True | 1887.0s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 162 | 40.7% | exploratory | ok | False | 1891.9s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | tagfirst | 162 | 43.2% | exploratory | ok | False | 1891.9s |
-| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 68.7% | exploratory | ok | True | 1642.5s |
-| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 99 | 64.6% | exploratory | ok | True | 1642.5s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 99 | 64.6% | exploratory | ok | False | 913.0s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | tagfirst | 99 | 65.7% | exploratory | ok | False | 913.0s |
-
-## two_by_two
-
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | A | 139 | 19.4% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | B | 139 | 2.2% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | C | 139 | 34.5% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
-| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | D | 139 | 18.7% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
 
 ## two_stage_attribution
 
@@ -3265,20 +1255,1912 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | attribution_gold_wp2021_train | qwen3-14b | local-lmstudio | lmstudio | 32768 | single | 1440 | 83.2% | exploratory | ok | False | 1378.1s |
 | attribution_gold_wp2021_train | qwen3-14b | local-lmstudio | lmstudio | 32768 | single | 1440 | 84.2% | exploratory | ok | False | 613.5s |
 
-## voting
+## Historical counts
 
-| book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
-|---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 139 | 47.5% | exploratory | ok | False | 3221.3s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 139 | 48.9% | exploratory | ok | False | 3221.3s |
-| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote5 | 139 | 48.9% | exploratory | ok | False | 3221.3s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 400 | 55.8% | exploratory | ok | False | 6517.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 400 | 58.0% | exploratory | ok | False | 6517.4s |
-| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote5 | 400 | 57.8% | exploratory | ok | False | 6517.4s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 162 | 40.7% | exploratory | ok | False | 2872.6s |
-| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 162 | 38.3% | exploratory | ok | False | 2872.6s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 99 | 64.6% | exploratory | ok | False | 1607.3s |
-| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 99 | 63.6% | exploratory | ok | False | 1607.3s |
+The source rows are private. These scores cannot be revalidated here.
+
+| artifact | book | arm | n | correct | accuracy |
+|---|---|---|---:|---:|---:|
+| `batch_alignment__seriesb03__qwen__qwen3-14b__thunder-a6000-align.json` | seriesb03 | aligned | 385 | 273 | 70.9% |
+| `batch_alignment__seriesb03__qwen__qwen3-14b__thunder-a6000-align.json` | seriesb03 | fixed | 385 | 275 | 71.4% |
+| `batch_contiguity__seriesa16__qwen__qwen3-14b__local-rocm-contig.json` | seriesa16 | contiguous | 133 | 91 | 68.4% |
+| `batch_contiguity__seriesa16__qwen__qwen3-14b__local-rocm-contig.json` | seriesa16 | scattered | 133 | 42 | 31.6% |
+| `batch_contiguity__seriesb03__qwen__qwen3-14b__thunder-a6000-cuda.json` | seriesb03 | contiguous | 385 | 287 | 74.5% |
+| `batch_contiguity__seriesb03__qwen__qwen3-14b__thunder-a6000-cuda.json` | seriesb03 | scattered | 385 | 223 | 57.9% |
+| `batch_contiguity__seriesd3__qwen__qwen3-14b__local-rocm-contig.json` | seriesd3 | contiguous | 162 | 87 | 53.7% |
+| `batch_contiguity__seriesd3__qwen__qwen3-14b__local-rocm-contig.json` | seriesd3 | scattered | 162 | 57 | 35.2% |
+| `batch_contiguity__setcx18__qwen__qwen3-14b__local-rocm-contig.json` | setcx18 | contiguous | 92 | 69 | 75.0% |
+| `batch_contiguity__setcx18__qwen__qwen3-14b__local-rocm-contig.json` | setcx18 | scattered | 92 | 62 | 67.4% |
+| `batch_size__seriesa16__qwen__qwen3-14b__local-llamacpp-wide.json` | seriesa16 | b100 | 139 | 69 | 49.6% |
+| `batch_size__seriesa16__qwen__qwen3-14b__local-llamacpp-wide.json` | seriesa16 | b25 | 139 | 72 | 51.8% |
+| `batch_size__seriesa16__qwen__qwen3-14b__local-llamacpp-wide.json` | seriesa16 | b50 | 139 | 68 | 48.9% |
+| `batch_size__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | b1 | 139 | 42 | 30.2% |
+| `batch_size__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | b10 | 139 | 64 | 46.0% |
+| `batch_size__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | b25 | 139 | 69 | 49.6% |
+| `batch_size__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | b5 | 139 | 56 | 40.3% |
+| `batch_size__seriesa16__qwen__qwen3-14b__thunder-a6000.json` | seriesa16 | b1 | 139 | 40 | 28.8% |
+| `batch_size__seriesa16__qwen__qwen3-14b__thunder-a6000.json` | seriesa16 | b10 | 139 | 53 | 38.1% |
+| `batch_size__seriesa16__qwen__qwen3-14b__thunder-a6000.json` | seriesa16 | b25 | 139 | 65 | 46.8% |
+| `batch_size__seriesa16__qwen__qwen3-14b__thunder-a6000.json` | seriesa16 | b5 | 139 | 52 | 37.4% |
+| `batch_size__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | b1 | 400 | 242 | 60.5% |
+| `batch_size__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | b25 | 400 | 317 | 79.2% |
+| `batch_size__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | b5 | 400 | 276 | 69.0% |
+| `batch_size__seriesb03__qwen__qwen3-14b__local-llamacpp-wide.json` | seriesb03 | b100 | 400 | 249 | 62.3% |
+| `batch_size__seriesb03__qwen__qwen3-14b__local-llamacpp-wide.json` | seriesb03 | b25 | 400 | 239 | 59.8% |
+| `batch_size__seriesb03__qwen__qwen3-14b__local-llamacpp-wide.json` | seriesb03 | b50 | 400 | 255 | 63.7% |
+| `batch_size__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | b1 | 400 | 216 | 54.0% |
+| `batch_size__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | b10 | 400 | 216 | 54.0% |
+| `batch_size__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | b25 | 400 | 222 | 55.5% |
+| `batch_size__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | b5 | 400 | 216 | 54.0% |
+| `batch_size__seriesb03__qwen__qwen3-14b__thunder-a6000.json` | seriesb03 | b1 | 400 | 211 | 52.8% |
+| `batch_size__seriesb03__qwen__qwen3-14b__thunder-a6000.json` | seriesb03 | b10 | 400 | 208 | 52.0% |
+| `batch_size__seriesb03__qwen__qwen3-14b__thunder-a6000.json` | seriesb03 | b25 | 400 | 223 | 55.8% |
+| `batch_size__seriesb03__qwen__qwen3-14b__thunder-a6000.json` | seriesb03 | b5 | 400 | 208 | 52.0% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp-rep1.json` | seriesd3 | b100 | 162 | 75 | 46.3% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp-rep1.json` | seriesd3 | b25 | 162 | 66 | 40.7% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp-rep1.json` | seriesd3 | b50 | 162 | 77 | 47.5% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp-rep2.json` | seriesd3 | b100 | 162 | 75 | 46.3% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp-rep2.json` | seriesd3 | b25 | 162 | 66 | 40.7% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp-rep2.json` | seriesd3 | b50 | 162 | 77 | 47.5% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | b10 | 162 | 59 | 36.4% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | b25 | 162 | 64 | 39.5% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | b5 | 162 | 43 | 26.5% |
+| `batch_size__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | b50 | 162 | 75 | 46.3% |
+| `batch_size__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | b10 | 99 | 68 | 68.7% |
+| `batch_size__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | b25 | 99 | 66 | 66.7% |
+| `batch_size__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | b5 | 99 | 54 | 54.5% |
+| `batch_size__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | b50 | 99 | 54 | 54.5% |
+| `because_production__qwen__qwen3-14b.json` | seriesa16 | baseline | 139 | 69 | 49.6% |
+| `because_production__qwen__qwen3-14b.json` | seriesa16 | because | 139 | 59 | 42.4% |
+| `because_production__qwen__qwen3-14b.json` | seriesa16 | scaffold_thinking | 139 | 60 | 43.2% |
+| `because_production__seriesa16__qwen__qwen3-14b__local.json` | seriesa16 | baseline | 139 | 69 | 49.6% |
+| `because_production__seriesa16__qwen__qwen3-14b__local.json` | seriesa16 | thinking | 139 | 73 | 52.5% |
+| `because_production__seriesb03__qwen__qwen3-14b__local.json` | seriesb03 | baseline | 400 | 222 | 55.5% |
+| `because_production__seriesb03__qwen__qwen3-14b__local.json` | seriesb03 | thinking | 400 | 255 | 63.7% |
+| `candidate_id__qwen__qwen3-14b.json` | seriesa16 | id | 147 | 52 | 35.4% |
+| `candidate_id__qwen__qwen3-14b.json` | seriesa16 | name | 147 | 72 | 49.0% |
+| `cascade__seriesa16__llama-3.3-70b__a6000-batchtrig.json` | seriesa16 | cascade | 136 | 87 | 64.0% |
+| `cascade__seriesa16__llama-3.3-70b__a6000-batchtrig.json` | seriesa16 | cheap-w1 | 136 | 68 | 50.0% |
+| `cascade__seriesa16__llama-3.3-70b__a6000-contig.json` | seriesa16 | cascade | 139 | 89 | 64.0% |
+| `cascade__seriesa16__llama-3.3-70b__a6000-contig.json` | seriesa16 | cheap-w1 | 139 | 66 | 47.5% |
+| `cascade__seriesa16__llama-3.3-70b__tuned-cheap-arm.json` | seriesa16 | cascade | 136 | 84 | 61.8% |
+| `cascade__seriesa16__llama-3.3-70b__tuned-cheap-arm.json` | seriesa16 | cheap-w1 | 136 | 75 | 55.1% |
+| `cascade__seriesa16__qwen__qwen3-32b__a6000-contig.json` | seriesa16 | cascade | 139 | 63 | 45.3% |
+| `cascade__seriesa16__qwen__qwen3-32b__a6000-contig.json` | seriesa16 | cheap-w1 | 139 | 66 | 47.5% |
+| `cascade__seriesb03__llama-3.3-70b__a6000-batchtrig.json` | seriesb03 | cascade | 396 | 292 | 73.7% |
+| `cascade__seriesb03__llama-3.3-70b__a6000-batchtrig.json` | seriesb03 | cheap-w1 | 396 | 227 | 57.3% |
+| `cascade__seriesb03__llama-3.3-70b__a6000-contig.json` | seriesb03 | cascade | 400 | 311 | 77.8% |
+| `cascade__seriesb03__llama-3.3-70b__a6000-contig.json` | seriesb03 | cheap-w1 | 400 | 223 | 55.8% |
+| `cascade__seriesb03__llama-3.3-70b__tuned-cheap-arm.json` | seriesb03 | cascade | 396 | 335 | 84.6% |
+| `cascade__seriesb03__llama-3.3-70b__tuned-cheap-arm.json` | seriesb03 | cheap-w1 | 396 | 326 | 82.3% |
+| `cascade__seriesd3__google__gemma-3-27b__a6000-newbook.json` | seriesd3 | cascade | 162 | 75 | 46.3% |
+| `cascade__seriesd3__google__gemma-3-27b__a6000-newbook.json` | seriesd3 | cheap-w1 | 162 | 69 | 42.6% |
+| `cascade__seriesd3__llama-3.3-70b__a6000-batchtrig.json` | seriesd3 | cascade | 162 | 89 | 54.9% |
+| `cascade__seriesd3__llama-3.3-70b__a6000-batchtrig.json` | seriesd3 | cheap-w1 | 162 | 65 | 40.1% |
+| `cascade__seriesd3__llama-3.3-70b__a6000-newbook.json` | seriesd3 | cascade | 162 | 91 | 56.2% |
+| `cascade__seriesd3__llama-3.3-70b__a6000-newbook.json` | seriesd3 | cheap-w1 | 162 | 68 | 42.0% |
+| `cascade__seriesd3__llama-3.3-70b__tuned-cheap-arm.json` | seriesd3 | cascade | 162 | 97 | 59.9% |
+| `cascade__seriesd3__llama-3.3-70b__tuned-cheap-arm.json` | seriesd3 | cheap-w1 | 162 | 88 | 54.3% |
+| `cascade__setcx18__google__gemma-3-27b__a6000-newbook.json` | setcx18 | cascade | 99 | 65 | 65.7% |
+| `cascade__setcx18__google__gemma-3-27b__a6000-newbook.json` | setcx18 | cheap-w1 | 99 | 62 | 62.6% |
+| `cascade__setcx18__llama-3.3-70b__a6000-batchtrig.json` | setcx18 | cascade | 99 | 69 | 69.7% |
+| `cascade__setcx18__llama-3.3-70b__a6000-batchtrig.json` | setcx18 | cheap-w1 | 99 | 62 | 62.6% |
+| `cascade__setcx18__llama-3.3-70b__a6000-newbook.json` | setcx18 | cascade | 99 | 73 | 73.7% |
+| `cascade__setcx18__llama-3.3-70b__a6000-newbook.json` | setcx18 | cheap-w1 | 99 | 62 | 62.6% |
+| `cascade__setcx18__llama-3.3-70b__tuned-cheap-arm.json` | setcx18 | cascade | 99 | 63 | 63.6% |
+| `cascade__setcx18__llama-3.3-70b__tuned-cheap-arm.json` | setcx18 | cheap-w1 | 99 | 57 | 57.6% |
+| `closed_set.json` | seriesa16 | closed-6 | 147 | 51 | 34.7% |
+| `closed_set.json` | seriesa16 | closed-oracle | 147 | 72 | 49.0% |
+| `closed_set.json` | seriesa16 | open | 147 | 52 | 35.4% |
+| `closed_set__gemma-4-e4b-uncensored-hauhaucs-aggressive.json` | seriesa16 | closed-6 | 147 | 57 | 38.8% |
+| `closed_set__gemma-4-e4b-uncensored-hauhaucs-aggressive.json` | seriesa16 | closed-oracle | 147 | 73 | 49.7% |
+| `closed_set__gemma-4-e4b-uncensored-hauhaucs-aggressive.json` | seriesa16 | open | 147 | 58 | 39.5% |
+| `closed_set__microsoft__phi-4.json` | seriesa16 | closed-6 | 147 | 48 | 32.7% |
+| `closed_set__microsoft__phi-4.json` | seriesa16 | closed-oracle | 147 | 87 | 59.2% |
+| `closed_set__microsoft__phi-4.json` | seriesa16 | open | 147 | 67 | 45.6% |
+| `closed_set__ministral-3-14b-instruct-2512-absolute-heresy-i1.json` | seriesa16 | closed-6 | 147 | 60 | 40.8% |
+| `closed_set__ministral-3-14b-instruct-2512-absolute-heresy-i1.json` | seriesa16 | closed-oracle | 147 | 87 | 59.2% |
+| `closed_set__ministral-3-14b-instruct-2512-absolute-heresy-i1.json` | seriesa16 | open | 147 | 69 | 46.9% |
+| `closed_set__ministral-3-14b-instruct-2512.json` | seriesa16 | closed-6 | 147 | 61 | 41.5% |
+| `closed_set__ministral-3-14b-instruct-2512.json` | seriesa16 | closed-oracle | 147 | 90 | 61.2% |
+| `closed_set__ministral-3-14b-instruct-2512.json` | seriesa16 | open | 147 | 70 | 47.6% |
+| `closed_set__qwen3.5-9b-uncensored-hauhaucs-aggressive.json` | seriesa16 | closed-6 | 147 | 51 | 34.7% |
+| `closed_set__qwen3.5-9b-uncensored-hauhaucs-aggressive.json` | seriesa16 | closed-oracle | 147 | 72 | 49.0% |
+| `closed_set__qwen3.5-9b-uncensored-hauhaucs-aggressive.json` | seriesa16 | open | 147 | 52 | 35.4% |
+| `closed_set__qwen__qwen3-14b.json` | seriesa16 | closed-6 | 147 | 54 | 36.7% |
+| `closed_set__qwen__qwen3-14b.json` | seriesa16 | closed-oracle | 147 | 97 | 66.0% |
+| `closed_set__qwen__qwen3-14b.json` | seriesa16 | open | 147 | 71 | 48.3% |
+| `closed_set__seriesa16__google__gemma-3-27b__thunder-a6000.json` | seriesa16 | closed-6 | 139 | 62 | 44.6% |
+| `closed_set__seriesa16__google__gemma-3-27b__thunder-a6000.json` | seriesa16 | closed-oracle | 139 | 82 | 59.0% |
+| `closed_set__seriesa16__google__gemma-3-27b__thunder-a6000.json` | seriesa16 | open | 139 | 77 | 55.4% |
+| `closed_set__seriesa16__llama-3.3-70b__thunder-a6000-loopback.json` | seriesa16 | closed-6 | 139 | 84 | 60.4% |
+| `closed_set__seriesa16__llama-3.3-70b__thunder-a6000-loopback.json` | seriesa16 | closed-oracle | 139 | 104 | 74.8% |
+| `closed_set__seriesa16__llama-3.3-70b__thunder-a6000-loopback.json` | seriesa16 | open | 139 | 83 | 59.7% |
+| `closed_set__seriesa16__mistralai__magistral-small__local-llamacpp.json` | seriesa16 | closed-6 | 139 | 63 | 45.3% |
+| `closed_set__seriesa16__mistralai__magistral-small__local-llamacpp.json` | seriesa16 | closed-oracle | 139 | 80 | 57.6% |
+| `closed_set__seriesa16__mistralai__magistral-small__local-llamacpp.json` | seriesa16 | open | 139 | 74 | 53.2% |
+| `closed_set__seriesa16__mistralai__magistral-small__thunder-a6000.json` | seriesa16 | closed-6 | 139 | 63 | 45.3% |
+| `closed_set__seriesa16__mistralai__magistral-small__thunder-a6000.json` | seriesa16 | closed-oracle | 139 | 79 | 56.8% |
+| `closed_set__seriesa16__mistralai__magistral-small__thunder-a6000.json` | seriesa16 | open | 139 | 73 | 52.5% |
+| `closed_set__seriesa16__qwen__qwen3-14b.json` | seriesa16 | closed-6 | 139 | 54 | 38.8% |
+| `closed_set__seriesa16__qwen__qwen3-14b.json` | seriesa16 | closed-oracle | 139 | 93 | 66.9% |
+| `closed_set__seriesa16__qwen__qwen3-14b.json` | seriesa16 | open | 139 | 70 | 50.4% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesa16 | closed-6 | 136 | 55 | 40.4% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesa16 | closed-oracle | 136 | 90 | 66.2% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesa16 | open | 136 | 72 | 52.9% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | closed-6 | 139 | 54 | 38.8% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | closed-oracle | 139 | 93 | 66.9% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | open | 139 | 67 | 48.2% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-lmstudio.json` | seriesa16 | closed-6 | 139 | 55 | 39.6% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-lmstudio.json` | seriesa16 | closed-oracle | 139 | 92 | 66.2% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-lmstudio.json` | seriesa16 | open | 139 | 69 | 49.6% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-vulkan.json` | seriesa16 | closed-6 | 139 | 55 | 39.6% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-vulkan.json` | seriesa16 | closed-oracle | 139 | 93 | 66.9% |
+| `closed_set__seriesa16__qwen__qwen3-14b__local-vulkan.json` | seriesa16 | open | 139 | 69 | 49.6% |
+| `closed_set__seriesa16__qwen__qwen3-32b__thunder-a6000.json` | seriesa16 | closed-6 | 139 | 65 | 46.8% |
+| `closed_set__seriesa16__qwen__qwen3-32b__thunder-a6000.json` | seriesa16 | closed-oracle | 139 | 89 | 64.0% |
+| `closed_set__seriesa16__qwen__qwen3-32b__thunder-a6000.json` | seriesa16 | open | 139 | 73 | 52.5% |
+| `closed_set__seriesb03__gemma-4-e4b-uncensored-hauhaucs-aggressive.json` | seriesb03 | closed-6 | 400 | 239 | 59.8% |
+| `closed_set__seriesb03__gemma-4-e4b-uncensored-hauhaucs-aggressive.json` | seriesb03 | closed-oracle | 400 | 262 | 65.5% |
+| `closed_set__seriesb03__gemma-4-e4b-uncensored-hauhaucs-aggressive.json` | seriesb03 | open | 400 | 229 | 57.2% |
+| `closed_set__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | closed-6 | 400 | 249 | 62.3% |
+| `closed_set__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | closed-oracle | 400 | 282 | 70.5% |
+| `closed_set__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | open | 400 | 246 | 61.5% |
+| `closed_set__seriesb03__llama-3.3-70b__thunder-a6000-loopback.json` | seriesb03 | closed-6 | 400 | 306 | 76.5% |
+| `closed_set__seriesb03__llama-3.3-70b__thunder-a6000-loopback.json` | seriesb03 | closed-oracle | 400 | 332 | 83.0% |
+| `closed_set__seriesb03__llama-3.3-70b__thunder-a6000-loopback.json` | seriesb03 | open | 400 | 303 | 75.8% |
+| `closed_set__seriesb03__ministral-3-14b-instruct-2512.json` | seriesb03 | closed-6 | 400 | 210 | 52.5% |
+| `closed_set__seriesb03__ministral-3-14b-instruct-2512.json` | seriesb03 | closed-oracle | 400 | 233 | 58.2% |
+| `closed_set__seriesb03__ministral-3-14b-instruct-2512.json` | seriesb03 | open | 400 | 206 | 51.5% |
+| `closed_set__seriesb03__mistralai__magistral-small__local-llamacpp.json` | seriesb03 | closed-6 | 396 | 255 | 64.4% |
+| `closed_set__seriesb03__mistralai__magistral-small__local-llamacpp.json` | seriesb03 | closed-oracle | 396 | 306 | 77.3% |
+| `closed_set__seriesb03__mistralai__magistral-small__local-llamacpp.json` | seriesb03 | open | 396 | 254 | 64.1% |
+| `closed_set__seriesb03__mistralai__magistral-small__thunder-a6000.json` | seriesb03 | closed-6 | 400 | 232 | 58.0% |
+| `closed_set__seriesb03__mistralai__magistral-small__thunder-a6000.json` | seriesb03 | closed-oracle | 400 | 283 | 70.8% |
+| `closed_set__seriesb03__mistralai__magistral-small__thunder-a6000.json` | seriesb03 | open | 400 | 245 | 61.3% |
+| `closed_set__seriesb03__qwen__qwen3-14b.CLOUD-a6000.json` | seriesb03 | closed-6 | 400 | 243 | 60.8% |
+| `closed_set__seriesb03__qwen__qwen3-14b.CLOUD-a6000.json` | seriesb03 | closed-oracle | 400 | 291 | 72.8% |
+| `closed_set__seriesb03__qwen__qwen3-14b.CLOUD-a6000.json` | seriesb03 | open | 400 | 245 | 61.3% |
+| `closed_set__seriesb03__qwen__qwen3-14b.LOCAL-9070xt.json` | seriesb03 | closed-6 | 400 | 242 | 60.5% |
+| `closed_set__seriesb03__qwen__qwen3-14b.LOCAL-9070xt.json` | seriesb03 | closed-oracle | 400 | 290 | 72.5% |
+| `closed_set__seriesb03__qwen__qwen3-14b.LOCAL-9070xt.json` | seriesb03 | open | 400 | 243 | 60.8% |
+| `closed_set__seriesb03__qwen__qwen3-14b.json` | seriesb03 | closed-6 | 400 | 243 | 60.8% |
+| `closed_set__seriesb03__qwen__qwen3-14b.json` | seriesb03 | closed-oracle | 400 | 291 | 72.8% |
+| `closed_set__seriesb03__qwen__qwen3-14b.json` | seriesb03 | open | 400 | 245 | 61.3% |
+| `closed_set__seriesb03__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesb03 | closed-6 | 396 | 255 | 64.4% |
+| `closed_set__seriesb03__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesb03 | closed-oracle | 396 | 292 | 73.7% |
+| `closed_set__seriesb03__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesb03 | open | 396 | 248 | 62.6% |
+| `closed_set__seriesb03__qwen__qwen3-32b__thunder-a6000.json` | seriesb03 | closed-6 | 400 | 246 | 61.5% |
+| `closed_set__seriesb03__qwen__qwen3-32b__thunder-a6000.json` | seriesb03 | closed-oracle | 400 | 305 | 76.2% |
+| `closed_set__seriesb03__qwen__qwen3-32b__thunder-a6000.json` | seriesb03 | open | 400 | 247 | 61.8% |
+| `closed_set__seriesd3__mistralai__magistral-small__local-llamacpp.json` | seriesd3 | closed-6 | 162 | 67 | 41.4% |
+| `closed_set__seriesd3__mistralai__magistral-small__local-llamacpp.json` | seriesd3 | closed-oracle | 162 | 93 | 57.4% |
+| `closed_set__seriesd3__mistralai__magistral-small__local-llamacpp.json` | seriesd3 | open | 162 | 76 | 46.9% |
+| `closed_set__seriesd3__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesd3 | closed-6 | 162 | 69 | 42.6% |
+| `closed_set__seriesd3__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesd3 | closed-oracle | 162 | 84 | 51.9% |
+| `closed_set__seriesd3__qwen__qwen3-14b__local-llamacpp-regold.json` | seriesd3 | open | 162 | 77 | 47.5% |
+| `closed_set__setcx18__mistralai__magistral-small__local-llamacpp.json` | setcx18 | closed-6 | 99 | 70 | 70.7% |
+| `closed_set__setcx18__mistralai__magistral-small__local-llamacpp.json` | setcx18 | closed-oracle | 99 | 78 | 78.8% |
+| `closed_set__setcx18__mistralai__magistral-small__local-llamacpp.json` | setcx18 | open | 99 | 65 | 65.7% |
+| `closed_set__setcx18__qwen__qwen3-14b__local-llamacpp-regold.json` | setcx18 | closed-6 | 99 | 60 | 60.6% |
+| `closed_set__setcx18__qwen__qwen3-14b__local-llamacpp-regold.json` | setcx18 | closed-oracle | 99 | 72 | 72.7% |
+| `closed_set__setcx18__qwen__qwen3-14b__local-llamacpp-regold.json` | setcx18 | open | 99 | 66 | 66.7% |
+| `committed_history__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | none | 136 | 69 | 50.7% |
+| `committed_history__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | oracle | 136 | 74 | 54.4% |
+| `committed_history__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | predicted | 136 | 65 | 47.8% |
+| `committed_history__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | none | 400 | 254 | 63.5% |
+| `committed_history__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | oracle | 400 | 254 | 63.5% |
+| `committed_history__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | predicted | 400 | 249 | 62.3% |
+| `committed_history__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | none | 162 | 81 | 50.0% |
+| `committed_history__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | oracle | 162 | 96 | 59.3% |
+| `committed_history__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | predicted | 162 | 76 | 46.9% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated.json` | seriesd3 | gated | 162 | 79 | 48.8% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated.json` | seriesd3 | none | 162 | 81 | 50.0% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated.json` | seriesd3 | oracle | 162 | 96 | 59.3% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated.json` | seriesd3 | predicted | 162 | 78 | 48.1% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated2.json` | seriesd3 | gated | 162 | 79 | 48.8% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated2.json` | seriesd3 | none | 162 | 81 | 50.0% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated2.json` | seriesd3 | oracle | 162 | 96 | 59.3% |
+| `committed_history__seriesd3__qwen__qwen3-14b__thunder-a6000-gated2.json` | seriesd3 | predicted | 162 | 78 | 48.1% |
+| `committed_history__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | none | 99 | 63 | 63.6% |
+| `committed_history__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | oracle | 99 | 60 | 60.6% |
+| `committed_history__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | predicted | 99 | 63 | 63.6% |
+| `context_width__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | w1 | 136 | 52 | 38.2% |
+| `context_width__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | w15 | 136 | 62 | 45.6% |
+| `context_width__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | w4 | 136 | 76 | 55.9% |
+| `context_width__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | w1 | 400 | 223 | 55.8% |
+| `context_width__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | w15 | 400 | 246 | 61.5% |
+| `context_width__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | w4 | 400 | 248 | 62.0% |
+| `context_width__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | w40 | 400 | 242 | 60.5% |
+| `context_width__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | w1 | 162 | 67 | 41.4% |
+| `context_width__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | w15 | 162 | 75 | 46.3% |
+| `context_width__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | w4 | 162 | 76 | 46.9% |
+| `context_width__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | w1 | 99 | 48 | 48.5% |
+| `context_width__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | w15 | 99 | 63 | 63.6% |
+| `context_width__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | w4 | 99 | 65 | 65.7% |
+| `context_width_production__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | w1 | 139 | 93 | 66.9% |
+| `context_width_production__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | w4 | 139 | 82 | 59.0% |
+| `context_width_production__seriesa16__qwen__qwen3-14b__local.json` | seriesa16 | w1 | 139 | 69 | 49.6% |
+| `context_width_production__seriesa16__qwen__qwen3-14b__local.json` | seriesa16 | w4 | 139 | 62 | 44.6% |
+| `context_width_production__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | w1 | 400 | 317 | 79.2% |
+| `context_width_production__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | w4 | 400 | 307 | 76.8% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local-llamacpp-rep1.json` | seriesb03 | w1 | 400 | 239 | 59.8% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local-llamacpp-rep1.json` | seriesb03 | w4 | 400 | 279 | 69.8% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local-llamacpp-rep2.json` | seriesb03 | w1 | 400 | 232 | 58.0% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local-llamacpp-rep2.json` | seriesb03 | w4 | 400 | 279 | 69.8% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local-llamacpp-rep3.json` | seriesb03 | w1 | 400 | 232 | 58.0% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local-llamacpp-rep3.json` | seriesb03 | w4 | 400 | 279 | 69.8% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local.json` | seriesb03 | w1 | 400 | 228 | 57.0% |
+| `context_width_production__seriesb03__qwen__qwen3-14b__local.json` | seriesb03 | w4 | 400 | 270 | 67.5% |
+| `context_width_production__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | w1 | 162 | 96 | 59.3% |
+| `context_width_production__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | w4 | 162 | 101 | 62.3% |
+| `context_width_production__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | w1 | 162 | 65 | 40.1% |
+| `context_width_production__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | w4 | 162 | 65 | 40.1% |
+| `context_width_production__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | w1 | 99 | 70 | 70.7% |
+| `context_width_production__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | w4 | 99 | 72 | 72.7% |
+| `context_width_production__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | w1 | 99 | 65 | 65.7% |
+| `context_width_production__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | w4 | 99 | 68 | 68.7% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=gemma,t=0.0,rep=1 | 399 | 234 | 58.6% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=gemma,t=0.0,rep=2 | 399 | 234 | 58.6% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=gemma,t=0.6,rep=1 | 399 | 228 | 57.1% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=gemma,t=0.6,rep=2 | 399 | 231 | 57.9% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=gemma,t=0.6,rep=3 | 399 | 237 | 59.4% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=qwen,t=0.0,rep=1 | 399 | 243 | 60.9% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=qwen,t=0.0,rep=2 | 399 | 243 | 60.9% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=qwen,t=0.6,rep=1 | 399 | 242 | 60.7% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=qwen,t=0.6,rep=2 | 399 | 242 | 60.7% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=gemma,attr=qwen,t=0.6,rep=3 | 399 | 239 | 59.9% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=gemma,t=0.0,rep=1 | 399 | 226 | 56.6% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=gemma,t=0.0,rep=2 | 399 | 226 | 56.6% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=gemma,t=0.6,rep=1 | 399 | 223 | 55.9% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=gemma,t=0.6,rep=2 | 399 | 226 | 56.6% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=gemma,t=0.6,rep=3 | 399 | 229 | 57.4% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=qwen,t=0.0,rep=1 | 399 | 233 | 58.4% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=qwen,t=0.0,rep=2 | 399 | 233 | 58.4% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=qwen,t=0.6,rep=1 | 399 | 234 | 58.6% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=qwen,t=0.6,rep=2 | 399 | 231 | 57.9% |
+| `crossover__seriesb03__local.json` | seriesb03 | seg=qwen,attr=qwen,t=0.6,rep=3 | 399 | 232 | 58.1% |
+| `distill_eval__mixed_register.json` | seriesa16 | base | 133 | 67 | 50.4% |
+| `distill_eval__mixed_register.json` | seriesa16 | tuned | 133 | 97 | 72.9% |
+| `distill_eval__mixed_register.json` | seriesb03 | base | 385 | 265 | 68.8% |
+| `distill_eval__mixed_register.json` | seriesb03 | tuned | 385 | 325 | 84.4% |
+| `distill_eval__mixed_register.json` | seriesd3 | base | 162 | 65 | 40.1% |
+| `distill_eval__mixed_register.json` | seriesd3 | tuned | 162 | 112 | 69.1% |
+| `distill_eval__mixed_register.json` | setcx18 | base | 92 | 66 | 71.7% |
+| `distill_eval__mixed_register.json` | setcx18 | tuned | 92 | 69 | 75.0% |
+| `distill_eval__pdnc_only.json` | seriesa16 | base | 133 | 67 | 50.4% |
+| `distill_eval__pdnc_only.json` | seriesa16 | tuned | 133 | 83 | 62.4% |
+| `distill_eval__pdnc_only.json` | seriesb03 | base | 385 | 265 | 68.8% |
+| `distill_eval__pdnc_only.json` | seriesb03 | tuned | 385 | 303 | 78.7% |
+| `distill_eval__pdnc_only.json` | seriesd3 | base | 162 | 65 | 40.1% |
+| `distill_eval__pdnc_only.json` | seriesd3 | tuned | 162 | 84 | 51.9% |
+| `distill_eval__pdnc_only.json` | setcx18 | base | 92 | 66 | 71.7% |
+| `distill_eval__pdnc_only.json` | setcx18 | tuned | 92 | 69 | 75.0% |
+| `distill_eval__qwen3-14b-apos-damaged-h100-20260903.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__qwen3-14b-apos-damaged-h100-20260903.json` | setcx18 | tuned | 88 | 62 | 70.5% |
+| `distill_eval__qwen3-14b-apos-repaired-h100-20260903.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__qwen3-14b-apos-repaired-h100-20260903.json` | setcx18 | tuned | 88 | 59 | 67.0% |
+| `distill_eval__qwen3-14b-lr2e4_r16-h100-20260901.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__qwen3-14b-lr2e4_r16-h100-20260901.json` | setcx18 | tuned | 88 | 60 | 68.2% |
+| `distill_eval__qwen3-14b-lr2e5_r16-h100-20260901.json` | setcx18 | base | 88 | 55 | 62.5% |
+| `distill_eval__qwen3-14b-lr2e5_r16-h100-20260901.json` | setcx18 | tuned | 88 | 63 | 71.6% |
+| `distill_eval__qwen3-14b-lr2e5_r16-seriesa16-h100-20260903.json` | seriesa16 | base | 133 | 68 | 51.1% |
+| `distill_eval__qwen3-14b-lr2e5_r16-seriesa16-h100-20260903.json` | seriesa16 | tuned | 133 | 79 | 59.4% |
+| `distill_eval__qwen3-14b-lr2e5_r16-seriesd3-h100-20260903.json` | seriesd3 | base | 162 | 64 | 39.5% |
+| `distill_eval__qwen3-14b-lr2e5_r16-seriesd3-h100-20260903.json` | seriesd3 | tuned | 162 | 68 | 42.0% |
+| `distill_eval__qwen3-14b-lr2e5_r32-h100-20260901.json` | setcx18 | base | 88 | 53 | 60.2% |
+| `distill_eval__qwen3-14b-lr2e5_r32-h100-20260901.json` | setcx18 | tuned | 88 | 66 | 75.0% |
+| `distill_eval__qwen3-14b-lr2e5_r32-seriesa16-h100-20260903.json` | seriesa16 | base | 133 | 70 | 52.6% |
+| `distill_eval__qwen3-14b-lr2e5_r32-seriesa16-h100-20260903.json` | seriesa16 | tuned | 133 | 78 | 58.6% |
+| `distill_eval__qwen3-14b-lr2e5_r32-seriesd3-h100-20260903.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__qwen3-14b-lr2e5_r32-seriesd3-h100-20260903.json` | seriesd3 | tuned | 162 | 83 | 51.2% |
+| `distill_eval__qwen3-14b-lr2e5_r64-h100-20260901.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__qwen3-14b-lr2e5_r64-h100-20260901.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen3-14b-lr2e5_r64-seriesa16-tnr2-20260904.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `distill_eval__qwen3-14b-lr2e5_r64-seriesa16-tnr2-20260904.json` | seriesa16 | tuned | 133 | 79 | 59.4% |
+| `distill_eval__qwen3-14b-lr2e5_r64-seriesd3-tnr2-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__qwen3-14b-lr2e5_r64-seriesd3-tnr2-20260904.json` | seriesd3 | tuned | 162 | 90 | 55.6% |
+| `distill_eval__qwen3-14b-lr2e5_r8-h100-20260901.json` | setcx18 | base | 88 | 55 | 62.5% |
+| `distill_eval__qwen3-14b-lr2e5_r8-h100-20260901.json` | setcx18 | tuned | 88 | 66 | 75.0% |
+| `distill_eval__qwen3-14b-lr2e5_r8-seriesa16-tnr2-20260904.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `distill_eval__qwen3-14b-lr2e5_r8-seriesa16-tnr2-20260904.json` | seriesa16 | tuned | 133 | 75 | 56.4% |
+| `distill_eval__qwen3-14b-lr2e5_r8-seriesd3-tnr2-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__qwen3-14b-lr2e5_r8-seriesd3-tnr2-20260904.json` | seriesd3 | tuned | 162 | 59 | 36.4% |
+| `distill_eval__qwen3-14b-lr5e5_r16-h100-20260901.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__qwen3-14b-lr5e5_r16-h100-20260901.json` | setcx18 | tuned | 88 | 65 | 73.9% |
+| `distill_eval__qwen3-14b-lr5e5_r16-seriesa16-tnr2-20260904.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `distill_eval__qwen3-14b-lr5e5_r16-seriesa16-tnr2-20260904.json` | seriesa16 | tuned | 133 | 79 | 59.4% |
+| `distill_eval__qwen3-14b-lr5e5_r16-seriesd3-tnr2-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__qwen3-14b-lr5e5_r16-seriesd3-tnr2-20260904.json` | seriesd3 | tuned | 162 | 83 | 51.2% |
+| `distill_eval__qwen3-14b-lr5e5_r64_combined-h100-20260902.json` | setcx18 | base | 88 | 53 | 60.2% |
+| `distill_eval__qwen3-14b-lr5e5_r64_combined-h100-20260902.json` | setcx18 | tuned | 88 | 60 | 68.2% |
+| `distill_eval__qwen3-14b-lr5e5_r64_orderseed20260902-h100-20260902.json` | setcx18 | base | 88 | 55 | 62.5% |
+| `distill_eval__qwen3-14b-lr5e5_r64_orderseed20260902-h100-20260902.json` | setcx18 | tuned | 88 | 68 | 77.3% |
+| `distill_eval__qwen3-14b-lr5e6_r16-h100-20260901.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__qwen3-14b-lr5e6_r16-h100-20260901.json` | setcx18 | tuned | 88 | 56 | 63.6% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-full-a6000-20260901.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-full-a6000-20260901.json` | seriesa16 | tuned | 133 | 100 | 75.2% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-full-a6000-20260901.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-full-a6000-20260901.json` | seriesd3 | tuned | 162 | 114 | 70.4% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-full-a6000-20260901.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-full-a6000-20260901.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-n10-a6000-20260831.json` | seriesa16 | base | 10 | 8 | 80.0% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-n10-a6000-20260831.json` | seriesa16 | tuned | 10 | 10 | 100.0% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-n10-a6000-20260831.json` | seriesd3 | base | 10 | 9 | 90.0% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-n10-a6000-20260831.json` | seriesd3 | tuned | 10 | 9 | 90.0% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-n10-a6000-20260831.json` | setcx18 | base | 10 | 9 | 90.0% |
+| `distill_eval__qwen35-27b-lightnovel-teacher-production-off-diagnostic-n10-a6000-20260831.json` | setcx18 | tuned | 10 | 8 | 80.0% |
+| `distill_eval__qwen35-9b-apos-damaged-a6000-20260904.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `distill_eval__qwen35-9b-apos-damaged-a6000-20260904.json` | setcx18 | tuned | 88 | 55 | 62.5% |
+| `distill_eval__qwen35-9b-apos-repaired-a6000-20260904.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `distill_eval__qwen35-9b-apos-repaired-a6000-20260904.json` | setcx18 | tuned | 88 | 52 | 59.1% |
+| `distill_eval__qwen35_27b_nf4_author_heldout_balanced-corrected-gold-a6000-20260828.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen35_27b_nf4_author_heldout_balanced-corrected-gold-a6000-20260828.json` | seriesa16 | tuned | 133 | 96 | 72.2% |
+| `distill_eval__qwen35_27b_nf4_author_heldout_balanced-corrected-gold-a6000-20260828.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `distill_eval__qwen35_27b_nf4_author_heldout_balanced-corrected-gold-a6000-20260828.json` | seriesd3 | tuned | 162 | 109 | 67.3% |
+| `distill_eval__qwen35_27b_nf4_author_heldout_balanced-corrected-gold-a6000-20260828.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `distill_eval__qwen35_27b_nf4_author_heldout_balanced-corrected-gold-a6000-20260828.json` | setcx18 | tuned | 88 | 69 | 78.4% |
+| `distill_eval__qwen35_27b_nf4_lightnovel75_pdnc25_70bteacher_1epoch-corrected-gold-a6000-20260829.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen35_27b_nf4_lightnovel75_pdnc25_70bteacher_1epoch-corrected-gold-a6000-20260829.json` | seriesa16 | tuned | 133 | 100 | 75.2% |
+| `distill_eval__qwen35_27b_nf4_lightnovel75_pdnc25_70bteacher_1epoch-corrected-gold-a6000-20260829.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `distill_eval__qwen35_27b_nf4_lightnovel75_pdnc25_70bteacher_1epoch-corrected-gold-a6000-20260829.json` | seriesd3 | tuned | 162 | 114 | 70.4% |
+| `distill_eval__qwen35_27b_nf4_lightnovel75_pdnc25_70bteacher_1epoch-corrected-gold-a6000-20260829.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `distill_eval__qwen35_27b_nf4_lightnovel75_pdnc25_70bteacher_1epoch-corrected-gold-a6000-20260829.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-20260828.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen35_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-20260828.json` | seriesa16 | tuned | 133 | 104 | 78.2% |
+| `distill_eval__qwen35_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-20260828.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `distill_eval__qwen35_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-20260828.json` | seriesd3 | tuned | 162 | 107 | 66.0% |
+| `distill_eval__qwen35_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-20260828.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `distill_eval__qwen35_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-20260828.json` | setcx18 | tuned | 88 | 68 | 77.3% |
+| `distill_eval__qwen35_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-20260828.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen35_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-20260828.json` | seriesa16 | tuned | 133 | 104 | 78.2% |
+| `distill_eval__qwen35_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-20260828.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `distill_eval__qwen35_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-20260828.json` | seriesd3 | tuned | 162 | 118 | 72.8% |
+| `distill_eval__qwen35_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-20260828.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `distill_eval__qwen35_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-20260828.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-20260827.json` | seriesa16 | base | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-20260827.json` | seriesa16 | tuned | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-20260827.json` | seriesd3 | base | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-20260827.json` | seriesd3 | tuned | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-20260827.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-20260827.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-loaderfix-20260828.json` | seriesa16 | base | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-loaderfix-20260828.json` | seriesa16 | tuned | 133 | 98 | 73.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-loaderfix-20260828.json` | seriesd3 | base | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-loaderfix-20260828.json` | seriesd3 | tuned | 162 | 110 | 67.9% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-loaderfix-20260828.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-loaderfix-20260828.json` | setcx18 | tuned | 88 | 57 | 64.8% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-20260827.json` | seriesa16 | base | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-20260827.json` | seriesa16 | tuned | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-20260827.json` | seriesd3 | base | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-20260827.json` | seriesd3 | tuned | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-20260827.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-20260827.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-loaderfix-20260828.json` | seriesa16 | base | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-loaderfix-20260828.json` | seriesa16 | tuned | 133 | 93 | 69.9% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-loaderfix-20260828.json` | seriesd3 | base | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-loaderfix-20260828.json` | seriesd3 | tuned | 162 | 105 | 64.8% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-loaderfix-20260828.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-a100-loaderfix-20260828.json` | setcx18 | tuned | 88 | 63 | 71.6% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-20260827.json` | seriesa16 | base | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-20260827.json` | seriesa16 | tuned | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-20260827.json` | seriesd3 | base | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-20260827.json` | seriesd3 | tuned | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-20260827.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-20260827.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-loaderfix-20260828.json` | seriesa16 | base | 133 | 82 | 61.7% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-loaderfix-20260828.json` | seriesa16 | tuned | 133 | 30 | 22.6% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-loaderfix-20260828.json` | seriesd3 | base | 162 | 99 | 61.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-loaderfix-20260828.json` | seriesd3 | tuned | 162 | 46 | 28.4% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-loaderfix-20260828.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-loaderfix-20260828.json` | setcx18 | tuned | 88 | 22 | 25.0% |
+| `distill_eval__qwen35_9b_bf16_author_heldout_balanced-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `distill_eval__qwen35_9b_bf16_author_heldout_balanced-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesa16 | tuned | 133 | 70 | 52.6% |
+| `distill_eval__qwen35_9b_bf16_author_heldout_balanced-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesd3 | base | 162 | 49 | 30.2% |
+| `distill_eval__qwen35_9b_bf16_author_heldout_balanced-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesd3 | tuned | 162 | 54 | 33.3% |
+| `distill_eval__qwen35_9b_bf16_author_heldout_balanced-corrected-gold-production-off-diagnostic-a6000-20260901.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `distill_eval__qwen35_9b_bf16_author_heldout_balanced-corrected-gold-production-off-diagnostic-a6000-20260901.json` | setcx18 | tuned | 88 | 53 | 60.2% |
+| `distill_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `distill_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesa16 | tuned | 133 | 73 | 54.9% |
+| `distill_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesd3 | base | 162 | 49 | 30.2% |
+| `distill_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesd3 | tuned | 162 | 61 | 37.7% |
+| `distill_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-production-off-diagnostic-a6000-20260901.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `distill_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-production-off-diagnostic-a6000-20260901.json` | setcx18 | tuned | 88 | 52 | 59.1% |
+| `distill_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `distill_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesa16 | tuned | 133 | 68 | 51.1% |
+| `distill_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesd3 | base | 162 | 49 | 30.2% |
+| `distill_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-production-off-diagnostic-a6000-20260901.json` | seriesd3 | tuned | 162 | 53 | 32.7% |
+| `distill_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-production-off-diagnostic-a6000-20260901.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `distill_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-production-off-diagnostic-a6000-20260901.json` | setcx18 | tuned | 88 | 51 | 58.0% |
+| `distill_eval__qwen38-27b-bf16-author-balanced-lr2e5-r16-1epoch-h100-20260902.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38-27b-bf16-author-balanced-lr2e5-r16-1epoch-h100-20260902.json` | seriesa16 | tuned | 133 | 101 | 75.9% |
+| `distill_eval__qwen38-27b-bf16-author-balanced-lr2e5-r16-1epoch-h100-20260902.json` | seriesd3 | base | 162 | 110 | 67.9% |
+| `distill_eval__qwen38-27b-bf16-author-balanced-lr2e5-r16-1epoch-h100-20260902.json` | seriesd3 | tuned | 162 | 103 | 63.6% |
+| `distill_eval__qwen38-27b-bf16-author-balanced-lr2e5-r16-1epoch-h100-20260902.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `distill_eval__qwen38-27b-bf16-author-balanced-lr2e5-r16-1epoch-h100-20260902.json` | setcx18 | tuned | 88 | 64 | 72.7% |
+| `distill_eval__qwen38-h100-smoke-accelerated-20260901.json` | seriesa16 | base | 3 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-accelerated-20260901.json` | seriesa16 | tuned | 3 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-accelerated-20260901.json` | seriesd3 | base | 2 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-accelerated-20260901.json` | seriesd3 | tuned | 2 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-accelerated-20260901.json` | setcx18 | base | 1 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-accelerated-20260901.json` | setcx18 | tuned | 1 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-kernels-20260901.json` | seriesa16 | base | 3 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-kernels-20260901.json` | seriesa16 | tuned | 3 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-kernels-20260901.json` | seriesd3 | base | 2 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-kernels-20260901.json` | seriesd3 | tuned | 2 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-kernels-20260901.json` | setcx18 | base | 1 | 0 | 0.0% |
+| `distill_eval__qwen38-h100-smoke-kernels-20260901.json` | setcx18 | tuned | 1 | 0 | 0.0% |
+| `distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json` | seriesa16 | tuned | 133 | 88 | 66.2% |
+| `distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json` | seriesd3 | tuned | 162 | 76 | 46.9% |
+| `distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json` | setcx18 | tuned | 88 | 54 | 61.4% |
+| `distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json` | seriesa16 | base | 10 | 10 | 100.0% |
+| `distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json` | seriesa16 | tuned | 10 | 10 | 100.0% |
+| `distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json` | seriesd3 | base | 10 | 8 | 80.0% |
+| `distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json` | seriesd3 | tuned | 10 | 0 | 0.0% |
+| `distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json` | setcx18 | base | 10 | 9 | 90.0% |
+| `distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json` | setcx18 | tuned | 10 | 9 | 90.0% |
+| `distill_eval__qwen38-nf4-heldout-one_pass-setcx18-tnr2-20260904.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `distill_eval__qwen38-nf4-heldout-one_pass-setcx18-tnr2-20260904.json` | setcx18 | tuned | 88 | 68 | 77.3% |
+| `distill_eval__qwen38-nf4-heldout-stage1_only-setcx18-tnr2-20260904.json` | setcx18 | base | 88 | 0 | 0.0% |
+| `distill_eval__qwen38-nf4-heldout-stage1_only-setcx18-tnr2-20260904.json` | setcx18 | tuned | 88 | 0 | 0.0% |
+| `distill_eval__qwen38-ratio-mix75-tnr0-20260904.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `distill_eval__qwen38-ratio-mix75-tnr0-20260904.json` | setcx18 | tuned | 88 | 70 | 79.5% |
+| `distill_eval__qwen38-ratio-task4k-tnr0-20260904.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `distill_eval__qwen38-ratio-task4k-tnr0-20260904.json` | setcx18 | tuned | 88 | 61 | 69.3% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | tuned | 133 | 98 | 73.7% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | tuned | 162 | 106 | 65.4% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | tuned | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r4_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r4_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | tuned | 133 | 101 | 75.9% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r4_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r4_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | tuned | 162 | 101 | 62.3% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r4_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r4_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | tuned | 88 | 63 | 71.6% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r8_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r8_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | tuned | 133 | 103 | 77.4% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r8_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r8_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | tuned | 162 | 107 | 66.0% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r8_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_author_balanced_r8_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | tuned | 88 | 62 | 70.5% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr1e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr1e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | tuned | 133 | 103 | 77.4% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr1e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr1e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | tuned | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr1e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr1e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | tuned | 88 | 61 | 69.3% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr2e5_2epoch-corrected-gold-a100-20260901.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr2e5_2epoch-corrected-gold-a100-20260901.json` | seriesa16 | tuned | 133 | 102 | 76.7% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr2e5_2epoch-corrected-gold-a100-20260901.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr2e5_2epoch-corrected-gold-a100-20260901.json` | seriesd3 | tuned | 162 | 105 | 64.8% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr2e5_2epoch-corrected-gold-a100-20260901.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_hybrid_r16_lr2e5_2epoch-corrected-gold-a100-20260901.json` | setcx18 | tuned | 88 | 62 | 70.5% |
+| `distill_eval__qwen38_27b_bf16_hybrid_rank32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_hybrid_rank32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesa16 | tuned | 133 | 98 | 73.7% |
+| `distill_eval__qwen38_27b_bf16_hybrid_rank32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_hybrid_rank32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | seriesd3 | tuned | 162 | 114 | 70.4% |
+| `distill_eval__qwen38_27b_bf16_hybrid_rank32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_hybrid_rank32_lr2e5_1epoch-corrected-gold-a100-20260901.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesa16 | tuned | 133 | 102 | 76.7% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesd3 | tuned | 162 | 108 | 66.7% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-corrected-gold-a100-20260831.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-corrected-gold-a100-20260831.json` | setcx18 | tuned | 88 | 63 | 71.6% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesa16 | tuned | 133 | 102 | 76.7% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesd3 | tuned | 162 | 108 | 66.7% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `distill_eval__qwen38_27b_bf16_origin_author_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | setcx18 | tuned | 88 | 63 | 71.6% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesa16 | tuned | 133 | 97 | 72.9% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-corrected-gold-a100-20260831.json` | seriesd3 | tuned | 162 | 107 | 66.0% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-corrected-gold-a100-20260831.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-corrected-gold-a100-20260831.json` | setcx18 | tuned | 88 | 67 | 76.1% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesa16 | tuned | 133 | 98 | 73.7% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesd3 | base | 162 | 111 | 68.5% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesd3 | tuned | 162 | 107 | 66.0% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `distill_eval__qwen38_27b_bf16_origin_hybrid_targets_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | setcx18 | tuned | 88 | 66 | 75.0% |
+| `distill_eval__qwen38_27b_fp8_author_balanced_multientry25_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_fp8_author_balanced_multientry25_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesa16 | tuned | 133 | 88 | 66.2% |
+| `distill_eval__qwen38_27b_fp8_author_balanced_multientry25_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_fp8_author_balanced_multientry25_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesd3 | tuned | 162 | 76 | 46.9% |
+| `distill_eval__qwen38_27b_fp8_author_balanced_multientry25_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen38_27b_fp8_author_balanced_multientry25_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | setcx18 | tuned | 88 | 54 | 61.4% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-diagnostic-off-h100-20260904.json` | seriesa16 | base | 133 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-diagnostic-off-h100-20260904.json` | seriesa16 | tuned | 133 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-diagnostic-off-h100-20260904.json` | seriesd3 | base | 162 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-diagnostic-off-h100-20260904.json` | seriesd3 | tuned | 162 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-diagnostic-off-h100-20260904.json` | setcx18 | base | 88 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-diagnostic-off-h100-20260904.json` | setcx18 | tuned | 88 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesa16 | tuned | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesd3 | tuned | 162 | 91 | 56.2% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json` | setcx18 | tuned | 88 | 66 | 75.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesa16 | base | 133 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesa16 | tuned | 133 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesd3 | base | 162 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | seriesd3 | tuned | 162 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | setcx18 | base | 88 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-diagnostic-off-h100-20260904.json` | setcx18 | tuned | 88 | 0 | 0.0% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesa16 | tuned | 133 | 101 | 75.9% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | seriesd3 | tuned | 162 | 105 | 64.8% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.json` | setcx18 | tuned | 88 | 66 | 75.0% |
+| `distill_eval__qwen38_27b_nf4_author_heldout_balanced-corrected-gold-a6000-loaderfix-20260829.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_nf4_author_heldout_balanced-corrected-gold-a6000-loaderfix-20260829.json` | seriesa16 | tuned | 133 | 106 | 79.7% |
+| `distill_eval__qwen38_27b_nf4_author_heldout_balanced-corrected-gold-a6000-loaderfix-20260829.json` | seriesd3 | base | 162 | 101 | 62.3% |
+| `distill_eval__qwen38_27b_nf4_author_heldout_balanced-corrected-gold-a6000-loaderfix-20260829.json` | seriesd3 | tuned | 162 | 102 | 63.0% |
+| `distill_eval__qwen38_27b_nf4_author_heldout_balanced-corrected-gold-a6000-loaderfix-20260829.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `distill_eval__qwen38_27b_nf4_author_heldout_balanced-corrected-gold-a6000-loaderfix-20260829.json` | setcx18 | tuned | 88 | 68 | 77.3% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-loaderfix-20260829.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-loaderfix-20260829.json` | seriesa16 | tuned | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-loaderfix-20260829.json` | seriesd3 | base | 162 | 101 | 62.3% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-loaderfix-20260829.json` | seriesd3 | tuned | 162 | 93 | 57.4% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-loaderfix-20260829.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-corrected-gold-a6000-loaderfix-20260829.json` | setcx18 | tuned | 88 | 62 | 70.5% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-diagnostic-off-h100-20260904.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-diagnostic-off-h100-20260904.json` | seriesa16 | tuned | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-diagnostic-off-h100-20260904.json` | seriesd3 | base | 162 | 100 | 61.7% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-diagnostic-off-h100-20260904.json` | seriesd3 | tuned | 162 | 89 | 54.9% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-diagnostic-off-h100-20260904.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-diagnostic-off-h100-20260904.json` | setcx18 | tuned | 88 | 63 | 71.6% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesa16 | tuned | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesd3 | tuned | 162 | 104 | 64.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-fp8-corrected-gold-a100-loaderfix-20260829.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen38_27b_nf4_speaker_hardcases_split_nonmajor-fp8-corrected-gold-a100-loaderfix-20260829.json` | setcx18 | tuned | 88 | 63 | 71.6% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-loaderfix-20260829.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-loaderfix-20260829.json` | seriesa16 | tuned | 133 | 93 | 69.9% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-loaderfix-20260829.json` | seriesd3 | base | 162 | 101 | 62.3% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-loaderfix-20260829.json` | seriesd3 | tuned | 162 | 110 | 67.9% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-loaderfix-20260829.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-corrected-gold-a6000-loaderfix-20260829.json` | setcx18 | tuned | 88 | 68 | 77.3% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-diagnostic-off-h100-20260904.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-diagnostic-off-h100-20260904.json` | seriesa16 | tuned | 133 | 95 | 71.4% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-diagnostic-off-h100-20260904.json` | seriesd3 | base | 162 | 100 | 61.7% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-diagnostic-off-h100-20260904.json` | seriesd3 | tuned | 162 | 108 | 66.7% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-diagnostic-off-h100-20260904.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-diagnostic-off-h100-20260904.json` | setcx18 | tuned | 88 | 68 | 77.3% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesa16 | tuned | 133 | 100 | 75.2% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesd3 | base | 162 | 109 | 67.3% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-fp8-corrected-gold-a100-loaderfix-20260829.json` | seriesd3 | tuned | 162 | 103 | 63.6% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-fp8-corrected-gold-a100-loaderfix-20260829.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `distill_eval__qwen38_27b_nf4_speaker_longcontext_tophalf_5epoch-fp8-corrected-gold-a100-loaderfix-20260829.json` | setcx18 | tuned | 88 | 68 | 77.3% |
+| `distill_eval__qwen38_27b_unsloth_bnb4_origin_author_balanced_lr2e5_r16_1epoch-corrected-gold-a100-20260902.json` | seriesa16 | base | 133 | 94 | 70.7% |
+| `distill_eval__qwen38_27b_unsloth_bnb4_origin_author_balanced_lr2e5_r16_1epoch-corrected-gold-a100-20260902.json` | seriesa16 | tuned | 133 | 98 | 73.7% |
+| `distill_eval__qwen38_27b_unsloth_bnb4_origin_author_balanced_lr2e5_r16_1epoch-corrected-gold-a100-20260902.json` | seriesd3 | base | 162 | 99 | 61.1% |
+| `distill_eval__qwen38_27b_unsloth_bnb4_origin_author_balanced_lr2e5_r16_1epoch-corrected-gold-a100-20260902.json` | seriesd3 | tuned | 162 | 95 | 58.6% |
+| `distill_eval__qwen38_27b_unsloth_bnb4_origin_author_balanced_lr2e5_r16_1epoch-corrected-gold-a100-20260902.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `distill_eval__qwen38_27b_unsloth_bnb4_origin_author_balanced_lr2e5_r16_1epoch-corrected-gold-a100-20260902.json` | setcx18 | tuned | 88 | 59 | 67.0% |
+| `distill_eval__rank-seed-control-r16-seed20260904-h100-20260904.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `distill_eval__rank-seed-control-r16-seed20260904-h100-20260904.json` | seriesa16 | tuned | 133 | 68 | 51.1% |
+| `distill_eval__rank-seed-control-r16-seed20260904-h100-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__rank-seed-control-r16-seed20260904-h100-20260904.json` | seriesd3 | tuned | 162 | 62 | 38.3% |
+| `distill_eval__rank-seed-control-r16-seed20260904-h100-20260904.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__rank-seed-control-r16-seed20260904-h100-20260904.json` | setcx18 | tuned | 88 | 61 | 69.3% |
+| `distill_eval__rank-seed-control-r16-seed20260905-h100-20260904.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `distill_eval__rank-seed-control-r16-seed20260905-h100-20260904.json` | seriesa16 | tuned | 133 | 73 | 54.9% |
+| `distill_eval__rank-seed-control-r16-seed20260905-h100-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__rank-seed-control-r16-seed20260905-h100-20260904.json` | seriesd3 | tuned | 162 | 67 | 41.4% |
+| `distill_eval__rank-seed-control-r16-seed20260905-h100-20260904.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__rank-seed-control-r16-seed20260905-h100-20260904.json` | setcx18 | tuned | 88 | 62 | 70.5% |
+| `distill_eval__rank-seed-control-r16-seed20260906-h100-20260904.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `distill_eval__rank-seed-control-r16-seed20260906-h100-20260904.json` | seriesa16 | tuned | 133 | 67 | 50.4% |
+| `distill_eval__rank-seed-control-r16-seed20260906-h100-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__rank-seed-control-r16-seed20260906-h100-20260904.json` | seriesd3 | tuned | 162 | 67 | 41.4% |
+| `distill_eval__rank-seed-control-r16-seed20260906-h100-20260904.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__rank-seed-control-r16-seed20260906-h100-20260904.json` | setcx18 | tuned | 88 | 60 | 68.2% |
+| `distill_eval__rank-seed-control-r32-seed20260904-h100-20260904.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `distill_eval__rank-seed-control-r32-seed20260904-h100-20260904.json` | seriesa16 | tuned | 133 | 70 | 52.6% |
+| `distill_eval__rank-seed-control-r32-seed20260904-h100-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__rank-seed-control-r32-seed20260904-h100-20260904.json` | seriesd3 | tuned | 162 | 71 | 43.8% |
+| `distill_eval__rank-seed-control-r32-seed20260904-h100-20260904.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__rank-seed-control-r32-seed20260904-h100-20260904.json` | setcx18 | tuned | 88 | 61 | 69.3% |
+| `distill_eval__rank-seed-control-r8-seed20260904-h100-20260904.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `distill_eval__rank-seed-control-r8-seed20260904-h100-20260904.json` | seriesa16 | tuned | 133 | 72 | 54.1% |
+| `distill_eval__rank-seed-control-r8-seed20260904-h100-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__rank-seed-control-r8-seed20260904-h100-20260904.json` | seriesd3 | tuned | 162 | 57 | 35.2% |
+| `distill_eval__rank-seed-control-r8-seed20260904-h100-20260904.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__rank-seed-control-r8-seed20260904-h100-20260904.json` | setcx18 | tuned | 88 | 65 | 73.9% |
+| `distill_eval__rank-seed-control-r8-seed20260905-h100-20260904.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `distill_eval__rank-seed-control-r8-seed20260905-h100-20260904.json` | seriesa16 | tuned | 133 | 76 | 57.1% |
+| `distill_eval__rank-seed-control-r8-seed20260905-h100-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__rank-seed-control-r8-seed20260905-h100-20260904.json` | seriesd3 | tuned | 162 | 51 | 31.5% |
+| `distill_eval__rank-seed-control-r8-seed20260905-h100-20260904.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__rank-seed-control-r8-seed20260905-h100-20260904.json` | setcx18 | tuned | 88 | 64 | 72.7% |
+| `distill_eval__rank-seed-control-r8-seed20260906-h100-20260904.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `distill_eval__rank-seed-control-r8-seed20260906-h100-20260904.json` | seriesa16 | tuned | 133 | 66 | 49.6% |
+| `distill_eval__rank-seed-control-r8-seed20260906-h100-20260904.json` | seriesd3 | base | 162 | 63 | 38.9% |
+| `distill_eval__rank-seed-control-r8-seed20260906-h100-20260904.json` | seriesd3 | tuned | 162 | 59 | 36.4% |
+| `distill_eval__rank-seed-control-r8-seed20260906-h100-20260904.json` | setcx18 | base | 88 | 54 | 61.4% |
+| `distill_eval__rank-seed-control-r8-seed20260906-h100-20260904.json` | setcx18 | tuned | 88 | 59 | 67.0% |
+| `distill_eval__thunder-a6000-cheapa.json` | seriesb03 | base | 385 | 265 | 68.8% |
+| `distill_eval__thunder-a6000-cheapa.json` | seriesb03 | tuned | 385 | 263 | 68.3% |
+| `distill_eval__thunder-a6000-cheapa.json` | seriesd3 | base | 162 | 65 | 40.1% |
+| `distill_eval__thunder-a6000-cheapa.json` | seriesd3 | tuned | 162 | 74 | 45.7% |
+| `distill_eval__thunder-a6000-distill.json` | seriesa16 | base | 133 | 67 | 50.4% |
+| `distill_eval__thunder-a6000-distill.json` | seriesa16 | tuned | 133 | 83 | 62.4% |
+| `distill_eval__thunder-a6000-distill.json` | seriesb03 | base | 385 | 265 | 68.8% |
+| `distill_eval__thunder-a6000-distill.json` | seriesb03 | tuned | 385 | 302 | 78.4% |
+| `distill_eval__thunder-a6000-distill.json` | seriesd3 | base | 162 | 65 | 40.1% |
+| `distill_eval__thunder-a6000-distill.json` | seriesd3 | tuned | 162 | 99 | 61.1% |
+| `distill_eval__thunder-a6000-distill.json` | setcx18 | base | 92 | 66 | 71.7% |
+| `distill_eval__thunder-a6000-distill.json` | setcx18 | tuned | 92 | 69 | 75.0% |
+| `grammar_constraint__seriesa16__mistralai__magistral-small__local-llamacpp.json` | seriesa16 | open-free | 139 | 74 | 53.2% |
+| `grammar_constraint__seriesa16__mistralai__magistral-small__local-llamacpp.json` | seriesa16 | open-grammar | 139 | 72 | 51.8% |
+| `grammar_constraint__seriesa16__mistralai__magistral-small__local-llamacpp.json` | seriesa16 | oracle-free | 139 | 81 | 58.3% |
+| `grammar_constraint__seriesa16__mistralai__magistral-small__local-llamacpp.json` | seriesa16 | oracle-grammar | 139 | 92 | 66.2% |
+| `grammar_constraint__seriesa16__qwen__qwen3.8-27b__qwen38-fp8-author-balanced-grammar-a100-20260830.json` | seriesa16 | open-free | 139 | 85 | 61.2% |
+| `grammar_constraint__seriesa16__qwen__qwen3.8-27b__qwen38-fp8-author-balanced-grammar-a100-20260830.json` | seriesa16 | open-grammar | 139 | 82 | 59.0% |
+| `grammar_constraint__seriesa16__qwen__qwen3.8-27b__qwen38-fp8-author-balanced-grammar-a100-20260830.json` | seriesa16 | oracle-free | 139 | 107 | 77.0% |
+| `grammar_constraint__seriesa16__qwen__qwen3.8-27b__qwen38-fp8-author-balanced-grammar-a100-20260830.json` | seriesa16 | oracle-grammar | 139 | 110 | 79.1% |
+| `grammar_constraint__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | open-free | 396 | 248 | 62.6% |
+| `grammar_constraint__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | open-grammar | 396 | 248 | 62.6% |
+| `grammar_constraint__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | oracle-free | 396 | 294 | 74.2% |
+| `grammar_constraint__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | oracle-grammar | 396 | 304 | 76.8% |
+| `grammar_constraint__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | open-free | 162 | 77 | 47.5% |
+| `grammar_constraint__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | open-grammar | 162 | 75 | 46.3% |
+| `grammar_constraint__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | oracle-free | 162 | 84 | 51.9% |
+| `grammar_constraint__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | oracle-grammar | 162 | 83 | 51.2% |
+| `grammar_constraint__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | open-free | 99 | 66 | 66.7% |
+| `grammar_constraint__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | open-grammar | 99 | 65 | 65.7% |
+| `grammar_constraint__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | oracle-free | 99 | 73 | 73.7% |
+| `grammar_constraint__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | oracle-grammar | 99 | 74 | 74.7% |
+| `joint_scene__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | independent | 139 | 83 | 59.7% |
+| `joint_scene__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | joint-chrono | 139 | 81 | 58.3% |
+| `joint_scene__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | joint-shuffled | 139 | 61 | 43.9% |
+| `joint_scene__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | independent | 139 | 72 | 51.8% |
+| `joint_scene__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | joint-chrono | 139 | 66 | 47.5% |
+| `joint_scene__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | joint-shuffled | 139 | 68 | 48.9% |
+| `joint_scene__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | independent | 400 | 286 | 71.5% |
+| `joint_scene__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | joint-chrono | 400 | 253 | 63.2% |
+| `joint_scene__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | joint-shuffled | 400 | 191 | 47.8% |
+| `joint_scene__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | independent | 400 | 242 | 60.5% |
+| `joint_scene__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | joint-chrono | 400 | 228 | 57.0% |
+| `joint_scene__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | joint-shuffled | 400 | 201 | 50.2% |
+| `joint_scene__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | independent | 162 | 96 | 59.3% |
+| `joint_scene__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | joint-chrono | 162 | 113 | 69.8% |
+| `joint_scene__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | joint-shuffled | 162 | 71 | 43.8% |
+| `joint_scene__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | independent | 162 | 79 | 48.8% |
+| `joint_scene__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | joint-chrono | 162 | 74 | 45.7% |
+| `joint_scene__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | joint-shuffled | 162 | 74 | 45.7% |
+| `joint_scene__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | independent | 99 | 76 | 76.8% |
+| `joint_scene__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | joint-chrono | 99 | 66 | 66.7% |
+| `joint_scene__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | joint-shuffled | 99 | 58 | 58.6% |
+| `joint_scene__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | independent | 99 | 61 | 61.6% |
+| `joint_scene__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | joint-chrono | 99 | 54 | 54.5% |
+| `joint_scene__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | joint-shuffled | 99 | 54 | 54.5% |
+| `lora_serving_eval__cloud-alldata.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `lora_serving_eval__cloud-alldata.json` | seriesa16 | lora | 133 | 86 | 64.7% |
+| `lora_serving_eval__cloud-alldata.json` | seriesb03 | base | 385 | 248 | 64.4% |
+| `lora_serving_eval__cloud-alldata.json` | seriesb03 | lora | 385 | 292 | 75.8% |
+| `lora_serving_eval__cloud-alldata.json` | seriesd3 | base | 162 | 74 | 45.7% |
+| `lora_serving_eval__cloud-alldata.json` | seriesd3 | lora | 162 | 89 | 54.9% |
+| `lora_serving_eval__cloud-alldata.json` | setcx18 | base | 92 | 65 | 70.7% |
+| `lora_serving_eval__cloud-alldata.json` | setcx18 | lora | 92 | 62 | 67.4% |
+| `lora_serving_eval__cloud-curve-25.json` | seriesb03 | base | 385 | 248 | 64.4% |
+| `lora_serving_eval__cloud-curve-25.json` | seriesb03 | lora | 385 | 262 | 68.1% |
+| `lora_serving_eval__cloud-curve-50.json` | seriesb03 | base | 385 | 248 | 64.4% |
+| `lora_serving_eval__cloud-curve-50.json` | seriesb03 | lora | 385 | 280 | 72.7% |
+| `lora_serving_eval__cloud-curve-75.json` | seriesb03 | base | 385 | 248 | 64.4% |
+| `lora_serving_eval__cloud-curve-75.json` | seriesb03 | lora | 385 | 295 | 76.6% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-low-8k-michel2_full-20260917.json` | seriesa16 | base | 133 | 129 | 97.0% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-low-8k-michel2_full-20260917.json` | seriesb03 | base | 385 | 372 | 96.6% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-low-8k-michel2_full-20260917.json` | seriesd3 | base | 162 | 152 | 93.8% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-low-8k-michel2_full-20260917.json` | setcx18 | base | 88 | 80 | 90.9% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel-20260917.json` | seriesa16 | base | 133 | 121 | 91.0% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel-20260917.json` | seriesb03 | base | 385 | 356 | 92.5% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel-20260917.json` | seriesd3 | base | 162 | 153 | 94.4% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel-20260917.json` | setcx18 | base | 88 | 75 | 85.2% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2-20260917.json` | seriesa16 | base | 133 | 126 | 94.7% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2-20260917.json` | seriesb03 | base | 385 | 361 | 93.8% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2-20260917.json` | seriesd3 | base | 162 | 155 | 95.7% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2-20260917.json` | setcx18 | base | 88 | 74 | 84.1% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_full-20260917.json` | seriesa16 | base | 133 | 127 | 95.5% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_full-20260917.json` | seriesb03 | base | 385 | 373 | 96.9% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_full-20260917.json` | seriesd3 | base | 162 | 155 | 95.7% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_full-20260917.json` | setcx18 | base | 88 | 74 | 84.1% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_shot-20260917.json` | seriesa16 | base | 133 | 123 | 92.5% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_shot-20260917.json` | seriesb03 | base | 385 | 367 | 95.3% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_shot-20260917.json` | seriesd3 | base | 162 | 157 | 96.9% |
+| `lora_serving_eval__deepseek-v4-pro-api-cleangold-batch25-thinking-off-michel2_shot-20260917.json` | setcx18 | base | 88 | 73 | 83.0% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 60 | 45.1% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 218 | 56.6% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 54 | 33.3% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-12b-hardcases-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 49 | 55.7% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 61 | 45.9% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 200 | 51.9% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 53 | 32.7% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-12b-longcontext-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | seriesa16 | base | 133 | 61 | 45.9% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | seriesa16 | lora | 133 | 70 | 52.6% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | seriesb03 | base | 385 | 220 | 57.1% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | seriesb03 | lora | 385 | 259 | 67.3% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | seriesd3 | lora | 162 | 62 | 38.3% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | setcx18 | base | 88 | 49 | 55.7% |
+| `lora_serving_eval__gemma4-12b-qatbase-multin-tnr0-gold-verified-20260910.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | seriesa16 | base | 133 | 59 | 44.4% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | seriesa16 | lora | 133 | 75 | 56.4% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | seriesb03 | base | 385 | 214 | 55.6% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | seriesb03 | lora | 385 | 258 | 67.0% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | seriesd3 | base | 162 | 52 | 32.1% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | seriesd3 | lora | 162 | 58 | 35.8% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | setcx18 | base | 88 | 46 | 52.3% |
+| `lora_serving_eval__gemma4-12b-qatbase-real-multin-tnr2-gold-verified-20260910.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 67 | 50.4% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 230 | 59.7% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 47 | 29.0% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-12b-task4k-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 46 | 52.3% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | seriesa16 | base | 40 | 32 | 80.0% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | seriesa16 | lora | 40 | 33 | 82.5% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | seriesb03 | base | 66 | 63 | 95.5% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | seriesb03 | lora | 66 | 64 | 97.0% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | seriesd3 | base | 39 | 34 | 87.2% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | seriesd3 | lora | 39 | 29 | 74.4% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | setcx18 | base | 31 | 24 | 77.4% |
+| `lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json` | setcx18 | lora | 31 | 24 | 77.4% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | seriesa16 | lora | 133 | 62 | 46.6% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | seriesb03 | lora | 385 | 264 | 68.6% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | seriesd3 | lora | 162 | 50 | 30.9% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-author-balanced-r16-schema-checked-20260911.json` | setcx18 | lora | 88 | 52 | 59.1% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | seriesa16 | lora | 133 | 71 | 53.4% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | seriesb03 | lora | 385 | 242 | 62.9% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | seriesd3 | lora | 162 | 49 | 30.2% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-schema-checked-20260911.json` | setcx18 | lora | 88 | 53 | 60.2% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | seriesa16 | lora | 133 | 67 | 50.4% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | seriesb03 | lora | 385 | 249 | 64.7% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | seriesd3 | lora | 162 | 56 | 34.6% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-author-balanced-r32-lr1e-4-seed2-schema-checked-20260911.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | seriesa16 | lora | 133 | 70 | 52.6% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | seriesb03 | lora | 385 | 259 | 67.3% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | seriesd3 | base | 162 | 44 | 27.2% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | seriesd3 | lora | 162 | 53 | 32.7% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | setcx18 | base | 88 | 48 | 54.5% |
+| `lora_serving_eval__gemma4-author-balanced-r8-schema-checked-20260911.json` | setcx18 | lora | 88 | 53 | 60.2% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | seriesa16 | lora | 133 | 63 | 47.4% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | seriesb03 | lora | 385 | 245 | 63.6% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | seriesd3 | lora | 162 | 51 | 31.5% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-author-balanced-r8-seed2-schema-checked-20260911.json` | setcx18 | lora | 88 | 50 | 56.8% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | seriesa16 | lora | 133 | 72 | 54.1% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | seriesb03 | lora | 385 | 269 | 69.9% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | seriesd3 | lora | 162 | 49 | 30.2% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-author-task4k-mix50-r8-schema-checked-20260911.json` | setcx18 | lora | 88 | 48 | 54.5% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | seriesa16 | base | 40 | 2 | 5.0% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | seriesa16 | lora | 40 | 15 | 37.5% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | seriesb03 | base | 66 | 7 | 10.6% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | seriesb03 | lora | 66 | 52 | 78.8% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | seriesd3 | base | 39 | 4 | 10.3% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | seriesd3 | lora | 39 | 14 | 35.9% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | setcx18 | base | 31 | 0 | 0.0% |
+| `lora_serving_eval__gemma4-e2b-w25-earlyread-w20-tnr1-20260924.json` | setcx18 | lora | 31 | 22 | 71.0% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | seriesa16 | base | 40 | 13 | 32.5% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | seriesa16 | lora | 40 | 26 | 65.0% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | seriesb03 | base | 66 | 39 | 59.1% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | seriesb03 | lora | 66 | 43 | 65.2% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | seriesd3 | base | 39 | 0 | 0.0% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | seriesd3 | lora | 39 | 24 | 61.5% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | setcx18 | base | 31 | 7 | 22.6% |
+| `lora_serving_eval__gemma4-e4b-w25-earlyread-w20-tnr1-20260924.json` | setcx18 | lora | 31 | 26 | 83.9% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | seriesa16 | lora | 133 | 58 | 43.6% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | seriesb03 | lora | 385 | 241 | 62.6% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | seriesd3 | lora | 162 | 49 | 30.2% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-mixed-r16-schema-checked-20260911.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | seriesa16 | lora | 133 | 66 | 49.6% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | seriesb03 | lora | 385 | 260 | 67.5% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | seriesd3 | lora | 162 | 50 | 30.9% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-mixed-r16-seed2-schema-checked-20260911.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | seriesa16 | base | 133 | 52 | 39.1% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | seriesa16 | lora | 133 | 73 | 54.9% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | seriesb03 | base | 385 | 208 | 54.0% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | seriesb03 | lora | 385 | 262 | 68.1% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | seriesd3 | base | 162 | 42 | 25.9% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | seriesd3 | lora | 162 | 43 | 26.5% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__gemma4-task4k-single-sep10recipe-r8-schema-checked-20260911.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__llama33-q4km-corrected-gold-a100-20260830.json` | seriesa16 | base | 133 | 98 | 73.7% |
+| `lora_serving_eval__llama33-q4km-corrected-gold-a100-20260830.json` | seriesd3 | base | 162 | 106 | 65.4% |
+| `lora_serving_eval__llama33-q4km-corrected-gold-a100-20260830.json` | setcx18 | base | 88 | 68 | 77.3% |
+| `lora_serving_eval__local-12h-muse-base-20260916.json` | seriesa16 | base | 133 | 108 | 81.2% |
+| `lora_serving_eval__local-12h-muse-base-20260916.json` | seriesb03 | base | 385 | 334 | 86.8% |
+| `lora_serving_eval__local-12h-muse-base-20260916.json` | seriesd3 | base | 162 | 117 | 72.2% |
+| `lora_serving_eval__local-12h-muse-base-20260916.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `lora_serving_eval__local-4book-base-20260907.json` | seriesa16 | base | 133 | 67 | 50.4% |
+| `lora_serving_eval__local-4book-base-20260907.json` | seriesb03 | base | 385 | 244 | 63.4% |
+| `lora_serving_eval__local-4book-base-20260907.json` | seriesd3 | base | 162 | 49 | 30.2% |
+| `lora_serving_eval__local-4book-base-20260907.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__local-balanced-q4-20260825.json` | seriesa16 | base | 133 | 64 | 48.1% |
+| `lora_serving_eval__local-balanced-q4-20260825.json` | seriesa16 | lora | 133 | 79 | 59.4% |
+| `lora_serving_eval__local-balanced-q4-20260825.json` | seriesb03 | base | 385 | 245 | 63.6% |
+| `lora_serving_eval__local-balanced-q4-20260825.json` | seriesb03 | lora | 385 | 302 | 78.4% |
+| `lora_serving_eval__local-balanced-q4-20260825.json` | seriesd3 | base | 162 | 71 | 43.8% |
+| `lora_serving_eval__local-balanced-q4-20260825.json` | seriesd3 | lora | 162 | 68 | 42.0% |
+| `lora_serving_eval__local-hardcases-q4-20260825.json` | seriesa16 | base | 133 | 64 | 48.1% |
+| `lora_serving_eval__local-hardcases-q4-20260825.json` | seriesa16 | lora | 133 | 83 | 62.4% |
+| `lora_serving_eval__local-hardcases-q4-20260825.json` | seriesb03 | base | 385 | 245 | 63.6% |
+| `lora_serving_eval__local-hardcases-q4-20260825.json` | seriesb03 | lora | 385 | 279 | 72.5% |
+| `lora_serving_eval__local-hardcases-q4-20260825.json` | seriesd3 | base | 162 | 71 | 43.8% |
+| `lora_serving_eval__local-hardcases-q4-20260825.json` | seriesd3 | lora | 162 | 71 | 43.8% |
+| `lora_serving_eval__local-longcontext-q4-20260825.json` | seriesa16 | base | 133 | 64 | 48.1% |
+| `lora_serving_eval__local-longcontext-q4-20260825.json` | seriesa16 | lora | 133 | 83 | 62.4% |
+| `lora_serving_eval__local-longcontext-q4-20260825.json` | seriesb03 | base | 385 | 245 | 63.6% |
+| `lora_serving_eval__local-longcontext-q4-20260825.json` | seriesb03 | lora | 385 | 300 | 77.9% |
+| `lora_serving_eval__local-longcontext-q4-20260825.json` | seriesd3 | base | 162 | 71 | 43.8% |
+| `lora_serving_eval__local-longcontext-q4-20260825.json` | seriesd3 | lora | 162 | 71 | 43.8% |
+| `lora_serving_eval__local-rocm-lora-b2.json` | seriesa16 | base | 133 | 69 | 51.9% |
+| `lora_serving_eval__local-rocm-lora-b2.json` | seriesa16 | lora | 133 | 81 | 60.9% |
+| `lora_serving_eval__local-rocm-lora-b2.json` | setcx18 | base | 92 | 68 | 73.9% |
+| `lora_serving_eval__local-rocm-lora-b2.json` | setcx18 | lora | 92 | 75 | 81.5% |
+| `lora_serving_eval__local-rocm-lora.json` | seriesb03 | base | 385 | 307 | 79.7% |
+| `lora_serving_eval__local-rocm-lora.json` | seriesb03 | lora | 385 | 323 | 83.9% |
+| `lora_serving_eval__local-rocm-lora.json` | seriesd3 | base | 162 | 87 | 53.7% |
+| `lora_serving_eval__local-rocm-lora.json` | seriesd3 | lora | 162 | 94 | 58.0% |
+| `lora_serving_eval__local-seriesd3-diagnostic-20260907.json` | seriesd3 | base | 162 | 51 | 31.5% |
+| `lora_serving_eval__mixed-shippable.json` | seriesb03 | base | 385 | 248 | 64.4% |
+| `lora_serving_eval__mixed-shippable.json` | seriesb03 | lora | 385 | 309 | 80.3% |
+| `lora_serving_eval__mixed-shippable.json` | seriesd3 | base | 162 | 74 | 45.7% |
+| `lora_serving_eval__mixed-shippable.json` | seriesd3 | lora | 162 | 93 | 57.4% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 225 | 58.4% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 75 | 46.3% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 50 | 56.8% |
+| `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-seriesa16-20260914.json` | seriesa16 | base | 133 | 106 | 79.7% |
+| `lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-seriesb03-20260914.json` | seriesb03 | base | 385 | 332 | 86.2% |
+| `lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-seriesd3-20260914.json` | seriesd3 | base | 162 | 122 | 75.3% |
+| `lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-setcx18-20260914.json` | setcx18 | base | 88 | 63 | 71.6% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr0-product-batch25-q3-jsonschema-reasoningmedium-20260914.json` | seriesa16 | base | 133 | 109 | 82.0% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr0-product-batch25-q3-jsonschema-reasoningmedium-20260914.json` | seriesb03 | base | 385 | 322 | 83.6% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr0-product-batch25-q3-jsonschema-reasoningmedium-20260914.json` | seriesd3 | base | 162 | 121 | 74.7% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr0-product-batch25-q3-jsonschema-reasoningmedium-20260914.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr4-product-batch25-q3-jsonschema-reasoninglow-mentioned-20260914.json` | seriesa16 | base | 133 | 104 | 78.2% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr4-product-batch25-q3-jsonschema-reasoninglow-mentioned-20260914.json` | seriesb03 | base | 385 | 323 | 83.9% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr4-product-batch25-q3-jsonschema-reasoninglow-mentioned-20260914.json` | seriesd3 | base | 162 | 107 | 66.0% |
+| `lora_serving_eval__muse-glimmer-30b-base-tnr4-product-batch25-q3-jsonschema-reasoninglow-mentioned-20260914.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 226 | 58.7% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 77 | 47.5% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 59 | 44.4% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 225 | 58.4% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 252 | 65.5% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 75 | 46.3% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 48 | 29.6% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 50 | 56.8% |
+| `lora_serving_eval__muse-glimmer-30b-hardcases-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 55 | 62.5% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 75 | 56.4% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 226 | 58.7% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 272 | 70.6% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 77 | 47.5% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 72 | 44.4% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 59 | 67.0% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 40 | 30.1% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 225 | 58.4% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 213 | 55.3% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 75 | 46.3% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 38 | 23.5% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 50 | 56.8% |
+| `lora_serving_eval__muse-glimmer-30b-longcontext-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 34 | 38.6% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | seriesa16 | base | 133 | 109 | 82.0% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | seriesa16 | lora | 133 | 87 | 65.4% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | seriesb03 | base | 385 | 344 | 89.4% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | seriesb03 | lora | 385 | 326 | 84.7% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | seriesd3 | base | 162 | 126 | 77.8% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | seriesd3 | lora | 162 | 111 | 68.5% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-lossfix-michel-tnr0-low-20260916_working.json` | setcx18 | lora | 88 | 62 | 70.5% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 69 | 51.9% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 225 | 58.4% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 266 | 69.1% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 75 | 46.3% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 70 | 43.2% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 50 | 56.8% |
+| `lora_serving_eval__muse-glimmer-30b-mixed-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 55 | 62.5% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 226 | 58.7% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 77 | 47.5% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 0 | 0.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-onebook-owari-workingrecipe-20260916.json` | seriesd3 | base | 162 | 121 | 74.7% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-onebook-owari-workingrecipe-20260916.json` | seriesd3 | lora | 162 | 114 | 70.4% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | seriesa16 | base | 133 | 109 | 82.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | seriesa16 | lora | 133 | 107 | 80.5% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | seriesb03 | base | 385 | 331 | 86.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | seriesb03 | lora | 385 | 334 | 86.8% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | seriesd3 | base | 162 | 121 | 74.7% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | seriesd3 | lora | 162 | 114 | 70.4% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-lossfix-tnr0-product-batch25-q3-jsonschema-reasoninglow-hint-20260914.json` | setcx18 | lora | 88 | 65 | 73.9% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 68 | 51.1% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 225 | 58.4% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 281 | 73.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 75 | 46.3% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 65 | 40.1% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 50 | 56.8% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 59 | 67.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-seed2-tnr0-product-batch25-q3-jsonschema-reasoninglow-baseonly-hint-20260914.json` | seriesa16 | base | 133 | 109 | 82.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-seed2-tnr0-product-batch25-q3-jsonschema-reasoninglow-baseonly-hint-20260914.json` | seriesb03 | base | 385 | 331 | 86.0% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-seed2-tnr0-product-batch25-q3-jsonschema-reasoninglow-baseonly-hint-20260914.json` | seriesd3 | base | 162 | 121 | 74.7% |
+| `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-seed2-tnr0-product-batch25-q3-jsonschema-reasoninglow-baseonly-hint-20260914.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `lora_serving_eval__muse-glimmer-30b-tplfix-baseline-low-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 66 | 49.6% |
+| `lora_serving_eval__muse-glimmer-30b-tplfix-baseline-low-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 225 | 58.4% |
+| `lora_serving_eval__muse-glimmer-30b-tplfix-baseline-low-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 75 | 46.3% |
+| `lora_serving_eval__muse-glimmer-30b-tplfix-baseline-low-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 50 | 56.8% |
+| `lora_serving_eval__muse-michel-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 106 | 79.7% |
+| `lora_serving_eval__muse-michel-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 315 | 81.8% |
+| `lora_serving_eval__muse-michel-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 118 | 72.8% |
+| `lora_serving_eval__muse-michel-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `lora_serving_eval__muse-michel-none-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `lora_serving_eval__muse-michel-none-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 321 | 83.4% |
+| `lora_serving_eval__muse-michel-none-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 101 | 62.3% |
+| `lora_serving_eval__muse-michel-none-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `lora_serving_eval__muse-michel2-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 112 | 84.2% |
+| `lora_serving_eval__muse-michel2-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 348 | 90.4% |
+| `lora_serving_eval__muse-michel2-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 133 | 82.1% |
+| `lora_serving_eval__muse-michel2-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 72 | 81.8% |
+| `lora_serving_eval__muse-michel2-none-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 91 | 68.4% |
+| `lora_serving_eval__muse-michel2-none-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 317 | 82.3% |
+| `lora_serving_eval__muse-michel2-none-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 91 | 56.2% |
+| `lora_serving_eval__muse-michel2-none-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 55 | 62.5% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 114 | 85.7% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 352 | 91.4% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 152 | 93.8% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 77 | 87.5% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-reworded-20260920.json` | seriesa16 | base | 133 | 123 | 92.5% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-reworded-20260920.json` | seriesb03 | base | 385 | 352 | 91.4% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-reworded-20260920.json` | seriesd3 | base | 162 | 149 | 92.0% |
+| `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-reworded-20260920.json` | setcx18 | base | 88 | 71 | 80.7% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 116 | 87.2% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 346 | 89.9% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 133 | 82.1% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-reworded-20260920.json` | seriesa16 | base | 133 | 110 | 82.7% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-reworded-20260920.json` | seriesb03 | base | 385 | 345 | 89.6% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-reworded-20260920.json` | seriesd3 | base | 162 | 152 | 93.8% |
+| `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-reworded-20260920.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | seriesa16 | base | 40 | 10 | 25.0% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | seriesa16 | lora | 40 | 30 | 75.0% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | seriesb03 | base | 66 | 9 | 13.6% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | seriesb03 | lora | 66 | 56 | 84.8% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | seriesd3 | base | 39 | 7 | 17.9% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | seriesd3 | lora | 39 | 23 | 59.0% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | setcx18 | base | 31 | 2 | 6.5% |
+| `lora_serving_eval__muse-window25b-iq2xxs-nani-gold-paired-michel2_full-tnr-2-20260924.json` | setcx18 | lora | 31 | 28 | 90.3% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | seriesa16 | base | 40 | 30 | 75.0% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | seriesa16 | lora | 40 | 33 | 82.5% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | seriesb03 | base | 66 | 64 | 97.0% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | seriesb03 | lora | 66 | 64 | 97.0% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | seriesd3 | base | 39 | 32 | 82.1% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | seriesd3 | lora | 39 | 32 | 82.1% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | setcx18 | base | 31 | 24 | 77.4% |
+| `lora_serving_eval__muse-window25b-iq3m-gold-paired-michel2_full-tnr-4-20260924.json` | setcx18 | lora | 31 | 28 | 90.3% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | seriesa16 | base | 40 | 35 | 87.5% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | seriesa16 | lora | 40 | 35 | 87.5% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | seriesb03 | base | 66 | 61 | 92.4% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | seriesb03 | lora | 66 | 63 | 95.5% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | seriesd3 | base | 39 | 34 | 87.2% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | seriesd3 | lora | 39 | 32 | 82.1% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | setcx18 | base | 31 | 26 | 83.9% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-local9070xt-20260925.json` | setcx18 | lora | 31 | 28 | 90.3% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | seriesa16 | base | 40 | 32 | 80.0% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | seriesa16 | lora | 40 | 36 | 90.0% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | seriesb03 | base | 66 | 58 | 87.9% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | seriesb03 | lora | 66 | 63 | 95.5% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | seriesd3 | base | 39 | 34 | 87.2% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | seriesd3 | lora | 39 | 32 | 82.1% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | setcx18 | base | 31 | 27 | 87.1% |
+| `lora_serving_eval__muse-window25b-iq3xxs-gold-paired-michel2_full-tnr-2-20260924.json` | setcx18 | lora | 31 | 28 | 90.3% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | seriesa16 | base | 40 | 35 | 87.5% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | seriesa16 | lora | 40 | 37 | 92.5% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | seriesb03 | base | 66 | 64 | 97.0% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | seriesb03 | lora | 66 | 61 | 92.4% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | seriesd3 | base | 39 | 35 | 89.7% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | seriesd3 | lora | 39 | 35 | 89.7% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | setcx18 | base | 31 | 25 | 80.6% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-1-20260924.json` | setcx18 | lora | 31 | 27 | 87.1% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | seriesa16 | base | 40 | 33 | 82.5% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | seriesa16 | lora | 40 | 37 | 92.5% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | seriesb03 | base | 66 | 64 | 97.0% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | seriesb03 | lora | 66 | 61 | 92.4% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | seriesd3 | base | 39 | 33 | 84.6% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | seriesd3 | lora | 39 | 34 | 87.2% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | setcx18 | base | 31 | 26 | 83.9% |
+| `lora_serving_eval__muse-window25b-q3kxl-gold-paired-michel2_full-tnr-4-20260924.json` | setcx18 | lora | 31 | 27 | 87.1% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | seriesa16 | base | 40 | 37 | 92.5% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | seriesa16 | lora | 40 | 36 | 90.0% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | seriesb03 | base | 66 | 63 | 95.5% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | seriesb03 | lora | 66 | 60 | 90.9% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | seriesd3 | base | 39 | 33 | 84.6% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | seriesd3 | lora | 39 | 31 | 79.5% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | setcx18 | base | 31 | 27 | 87.1% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-0-20260924.json` | setcx18 | lora | 31 | 28 | 90.3% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | seriesa16 | base | 40 | 37 | 92.5% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | seriesa16 | lora | 40 | 36 | 90.0% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | seriesb03 | base | 66 | 63 | 95.5% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | seriesb03 | lora | 66 | 60 | 90.9% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | seriesd3 | base | 39 | 33 | 84.6% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | seriesd3 | lora | 39 | 31 | 79.5% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | setcx18 | base | 31 | 27 | 87.1% |
+| `lora_serving_eval__muse-window25b-q4km-gold-paired-michel2_full-tnr-4-20260924.json` | setcx18 | lora | 31 | 28 | 90.3% |
+| `lora_serving_eval__new-author_heldout_balanced-seriesb03.json` | seriesb03 | base | 385 | 245 | 63.6% |
+| `lora_serving_eval__new-author_heldout_balanced-seriesb03.json` | seriesb03 | lora | 385 | 302 | 78.4% |
+| `lora_serving_eval__new-speaker_hardcases_split_nonmajor-seriesb03.json` | seriesb03 | base | 385 | 245 | 63.6% |
+| `lora_serving_eval__new-speaker_hardcases_split_nonmajor-seriesb03.json` | seriesb03 | lora | 385 | 279 | 72.5% |
+| `lora_serving_eval__new-speaker_longcontext_tophalf_5epoch-seriesb03.json` | seriesb03 | base | 385 | 245 | 63.6% |
+| `lora_serving_eval__new-speaker_longcontext_tophalf_5epoch-seriesb03.json` | seriesb03 | lora | 385 | 300 | 77.9% |
+| `lora_serving_eval__qwen3-14b-base-local-9070xt-inrepo-batch25-20260912.json` | seriesa16 | base | 133 | 73 | 54.9% |
+| `lora_serving_eval__qwen3-14b-base-local-9070xt-inrepo-batch25-20260912.json` | seriesb03 | base | 385 | 280 | 72.7% |
+| `lora_serving_eval__qwen3-14b-base-local-9070xt-inrepo-batch25-20260912.json` | seriesd3 | base | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen3-14b-base-local-9070xt-inrepo-batch25-20260912.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-base-tnr1-cleangold-minorhint-20260914.json` | seriesa16 | base | 133 | 76 | 57.1% |
+| `lora_serving_eval__qwen3-14b-base-tnr1-cleangold-minorhint-20260914.json` | seriesb03 | base | 385 | 287 | 74.5% |
+| `lora_serving_eval__qwen3-14b-base-tnr1-cleangold-minorhint-20260914.json` | seriesd3 | base | 162 | 64 | 39.5% |
+| `lora_serving_eval__qwen3-14b-base-tnr1-cleangold-minorhint-20260914.json` | setcx18 | base | 88 | 61 | 69.3% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-current-20260914.json` | seriesa16 | base | 133 | 75 | 56.4% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-current-20260914.json` | seriesb03 | base | 385 | 277 | 71.9% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-current-20260914.json` | seriesd3 | base | 162 | 73 | 45.1% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-current-20260914.json` | setcx18 | base | 88 | 59 | 67.0% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-v2-20260914.json` | seriesa16 | base | 133 | 68 | 51.1% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-v2-20260914.json` | seriesb03 | base | 385 | 280 | 72.7% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-v2-20260914.json` | seriesd3 | base | 162 | 74 | 45.7% |
+| `lora_serving_eval__qwen3-14b-base-tnr4-cleangold-prompt-v2-20260914.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | seriesa16 | lora | 133 | 79 | 59.4% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | seriesb03 | base | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | seriesb03 | lora | 385 | 265 | 68.8% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | seriesd3 | lora | 162 | 50 | 30.9% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-dracor-en-a6000-product-batch25-20260913.json` | setcx18 | lora | 88 | 50 | 56.8% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | seriesa16 | lora | 133 | 91 | 68.4% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | seriesb03 | base | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | seriesb03 | lora | 385 | 282 | 73.2% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | seriesd3 | lora | 162 | 64 | 39.5% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-dracor-en-prose-a6000-product-batch25-20260914.json` | setcx18 | lora | 88 | 59 | 67.0% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | seriesa16 | lora | 133 | 84 | 63.2% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | seriesb03 | base | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | seriesb03 | lora | 385 | 287 | 74.5% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | seriesd3 | lora | 162 | 56 | 34.6% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-dracor-mixed-a6000-product-batch25-20260913.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 50 | 37.6% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 58 | 43.6% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 207 | 53.8% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 243 | 63.1% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 36 | 22.2% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 41 | 25.3% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen3-14b-hardcases-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 49 | 55.7% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 50 | 37.6% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 66 | 49.6% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 207 | 53.8% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 262 | 68.1% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 36 | 22.2% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 41 | 25.3% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen3-14b-longcontext-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 54 | 61.4% |
+| `lora_serving_eval__qwen3-14b-michel-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 106 | 79.7% |
+| `lora_serving_eval__qwen3-14b-michel-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 317 | 82.3% |
+| `lora_serving_eval__qwen3-14b-michel-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 108 | 66.7% |
+| `lora_serving_eval__qwen3-14b-michel-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 68 | 77.3% |
+| `lora_serving_eval__qwen3-14b-michel-none-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 79 | 59.4% |
+| `lora_serving_eval__qwen3-14b-michel-none-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 298 | 77.4% |
+| `lora_serving_eval__qwen3-14b-michel-none-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 92 | 56.8% |
+| `lora_serving_eval__qwen3-14b-michel-none-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen3-14b-michel2-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 95 | 71.4% |
+| `lora_serving_eval__qwen3-14b-michel2-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 321 | 83.4% |
+| `lora_serving_eval__qwen3-14b-michel2-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 110 | 67.9% |
+| `lora_serving_eval__qwen3-14b-michel2-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `lora_serving_eval__qwen3-14b-michel2-none-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 86 | 64.7% |
+| `lora_serving_eval__qwen3-14b-michel2-none-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 311 | 80.8% |
+| `lora_serving_eval__qwen3-14b-michel2-none-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 105 | 64.8% |
+| `lora_serving_eval__qwen3-14b-michel2-none-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen3-14b-michel2full-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 114 | 85.7% |
+| `lora_serving_eval__qwen3-14b-michel2full-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 336 | 87.3% |
+| `lora_serving_eval__qwen3-14b-michel2full-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 108 | 66.7% |
+| `lora_serving_eval__qwen3-14b-michel2full-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 72 | 81.8% |
+| `lora_serving_eval__qwen3-14b-michel2shot-low-tnr1-cleangold-replication-20260917.json` | seriesa16 | base | 133 | 77 | 57.9% |
+| `lora_serving_eval__qwen3-14b-michel2shot-low-tnr1-cleangold-replication-20260917.json` | seriesb03 | base | 385 | 322 | 83.6% |
+| `lora_serving_eval__qwen3-14b-michel2shot-low-tnr1-cleangold-replication-20260917.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `lora_serving_eval__qwen3-14b-michel2shot-low-tnr1-cleangold-replication-20260917.json` | setcx18 | base | 88 | 68 | 77.3% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 50 | 37.6% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 65 | 48.9% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 207 | 53.8% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 36 | 22.2% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 46 | 28.4% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen3-14b-mixed-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | seriesa16 | base | 133 | 56 | 42.1% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | seriesa16 | lora | 133 | 69 | 51.9% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | seriesb03 | base | 385 | 207 | 53.8% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | seriesb03 | lora | 385 | 287 | 74.5% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | seriesd3 | base | 162 | 41 | 25.3% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | seriesd3 | lora | 162 | 50 | 30.9% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | seriesa16 | base | 133 | 73 | 54.9% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | seriesa16 | lora | 133 | 92 | 69.2% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | seriesb03 | base | 385 | 280 | 72.7% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | seriesb03 | lora | 385 | 318 | 82.6% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | seriesd3 | base | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | seriesd3 | lora | 162 | 60 | 37.0% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json` | setcx18 | lora | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 50 | 37.6% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 207 | 53.8% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 283 | 73.5% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 36 | 22.2% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 45 | 27.8% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen3-14b-mixed-seed2-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 55 | 62.5% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 50 | 37.6% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 65 | 48.9% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 207 | 53.8% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 263 | 68.3% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 36 | 22.2% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 37 | 22.8% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen3-14b-pdnc-r16-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 48 | 54.5% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | seriesa16 | base | 133 | 50 | 37.6% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | seriesa16 | lora | 133 | 56 | 42.1% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | seriesb03 | base | 385 | 207 | 53.8% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | seriesb03 | lora | 385 | 265 | 68.8% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | seriesd3 | base | 162 | 36 | 22.2% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | seriesd3 | lora | 162 | 38 | 23.5% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | setcx18 | base | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen3-14b-pdnc-r32-a6000-gold-schema-checked-20260911.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | seriesa16 | lora | 133 | 88 | 66.2% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | seriesb03 | base | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | seriesb03 | lora | 385 | 323 | 83.9% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | seriesd3 | lora | 162 | 91 | 56.2% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-rightsclean-a6000-product-batch25-20260914.json` | setcx18 | lora | 88 | 62 | 70.5% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesa16-20260917.json` | seriesa16 | base | 133 | 86 | 64.7% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesa16-20260917.json` | seriesa16 | lora | 133 | 104 | 78.2% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesb03-20260917.json` | seriesb03 | base | 385 | 271 | 70.4% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesb03-20260917.json` | seriesb03 | lora | 385 | 320 | 83.1% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesd3-20260917.json` | seriesd3 | base | 162 | 79 | 48.8% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesd3-20260917.json` | seriesd3 | lora | 162 | 101 | 62.3% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-setcx18-20260917.json` | setcx18 | base | 88 | 60 | 68.2% |
+| `lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-setcx18-20260917.json` | setcx18 | lora | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | seriesa16 | base | 133 | 84 | 63.2% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | seriesa16 | lora | 133 | 103 | 77.4% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | seriesb03 | base | 385 | 294 | 76.4% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | seriesb03 | lora | 385 | 318 | 82.6% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | seriesd3 | base | 162 | 76 | 46.9% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | seriesd3 | lora | 162 | 100 | 61.7% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | setcx18 | base | 88 | 61 | 69.3% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget2048-schema-20260917.json` | setcx18 | lora | 88 | 62 | 70.5% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | seriesa16 | base | 133 | 90 | 67.7% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | seriesa16 | lora | 133 | 102 | 76.7% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | seriesb03 | base | 385 | 296 | 76.9% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | seriesb03 | lora | 385 | 314 | 81.6% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | seriesd3 | base | 162 | 70 | 43.2% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | seriesd3 | lora | 162 | 100 | 61.7% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | setcx18 | base | 88 | 56 | 63.6% |
+| `lora_serving_eval__qwen3-14b-rightsclean-tnr2-cleangold-budget512-schema-20260917.json` | setcx18 | lora | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | seriesa16 | lora | 133 | 78 | 58.6% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | seriesb03 | base | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | seriesb03 | lora | 385 | 304 | 79.0% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | seriesd3 | lora | 162 | 73 | 45.1% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-riqua-a6000-product-batch25-20260914.json` | setcx18 | lora | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | seriesa16 | lora | 133 | 84 | 63.2% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | seriesb03 | base | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | seriesb03 | lora | 385 | 304 | 79.0% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | seriesd3 | lora | 162 | 82 | 50.6% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-riqua3ep-a6000-product-batch25-20260914.json` | setcx18 | lora | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | seriesa16 | base | 133 | 72 | 54.1% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | seriesa16 | lora | 133 | 82 | 61.7% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | seriesb03 | base | 385 | 285 | 74.0% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | seriesb03 | lora | 385 | 316 | 82.1% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | seriesd3 | lora | 162 | 86 | 53.1% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-14b-riquax2-retry-20260915c.json` | setcx18 | lora | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen3-30b-a3b-instruct-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | seriesa16 | base | 133 | 70 | 52.6% |
+| `lora_serving_eval__qwen3-30b-a3b-instruct-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | seriesb03 | base | 385 | 273 | 70.9% |
+| `lora_serving_eval__qwen3-30b-a3b-instruct-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | seriesd3 | base | 162 | 92 | 56.8% |
+| `lora_serving_eval__qwen3-30b-a3b-instruct-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | setcx18 | base | 88 | 61 | 69.3% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-michel2_full-tnr4-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 91 | 68.4% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-michel2_full-tnr4-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 332 | 86.2% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-michel2_full-tnr4-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-michel2_full-tnr4-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | seriesa16 | base | 133 | 80 | 60.2% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | seriesb03 | base | 385 | 274 | 71.2% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | seriesd3 | base | 162 | 92 | 56.8% |
+| `lora_serving_eval__qwen3-30b-a3b-thinking-2507-tnr0-cleangold-product-batch25-schema-20260917.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen3-8b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 71 | 53.4% |
+| `lora_serving_eval__qwen3-8b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 270 | 70.1% |
+| `lora_serving_eval__qwen3-8b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 66 | 40.7% |
+| `lora_serving_eval__qwen3-8b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 60 | 68.2% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesa16 | base | 133 | 93 | 69.9% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesb03 | base | 385 | 300 | 77.9% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesd3 | base | 162 | 101 | 62.3% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 87 | 65.4% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 300 | 77.9% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 101 | 62.3% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesa16 | base | 133 | 98 | 73.7% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesb03 | base | 385 | 311 | 80.8% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesd3 | base | 162 | 116 | 71.6% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesa16 | base | 133 | 91 | 68.4% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesb03 | base | 385 | 302 | 78.4% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesd3 | base | 162 | 104 | 64.2% |
+| `lora_serving_eval__qwen3-8b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen35-9b-q4km-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 46 | 34.6% |
+| `lora_serving_eval__qwen35-9b-q4km-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 60 | 37.0% |
+| `lora_serving_eval__qwen35-9b-q4km-clean-gold-local-20260827.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen35-9b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 79 | 59.4% |
+| `lora_serving_eval__qwen35-9b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 283 | 73.5% |
+| `lora_serving_eval__qwen35-9b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 59 | 36.4% |
+| `lora_serving_eval__qwen35-9b-q4km-default-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 60 | 68.2% |
+| `lora_serving_eval__qwen35-9b-q4km-hardcases-clean-gold-repeat-20260828.json` | seriesa16 | base | 133 | 46 | 34.6% |
+| `lora_serving_eval__qwen35-9b-q4km-hardcases-clean-gold-repeat-20260828.json` | seriesa16 | lora | 133 | 66 | 49.6% |
+| `lora_serving_eval__qwen35-9b-q4km-hardcases-clean-gold-repeat-20260828.json` | seriesd3 | base | 162 | 60 | 37.0% |
+| `lora_serving_eval__qwen35-9b-q4km-hardcases-clean-gold-repeat-20260828.json` | seriesd3 | lora | 162 | 55 | 34.0% |
+| `lora_serving_eval__qwen35-9b-q4km-hardcases-clean-gold-repeat-20260828.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen35-9b-q4km-hardcases-clean-gold-repeat-20260828.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesa16 | base | 133 | 99 | 74.4% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesb03 | base | 385 | 300 | 77.9% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesd3 | base | 162 | 78 | 48.1% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 97 | 72.9% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 318 | 82.6% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 76 | 46.9% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-local-9070xt-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 61 | 69.3% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesa16 | base | 133 | 101 | 75.9% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesb03 | base | 385 | 322 | 83.6% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesd3 | base | 162 | 85 | 52.5% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_full-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesa16 | base | 133 | 93 | 69.9% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesb03 | base | 385 | 313 | 81.3% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | seriesd3 | base | 162 | 73 | 45.1% |
+| `lora_serving_eval__qwen35-9b-q4km-michel2_shot-post616-local-9070xt-cleangold-low-budget1024-schema-20260924.json` | setcx18 | base | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen35-9b-q6k-baseline-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `lora_serving_eval__qwen35-9b-q6k-baseline-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 50 | 30.9% |
+| `lora_serving_eval__qwen35-9b-q6k-baseline-clean-gold-local-20260827.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 65 | 48.9% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 50 | 30.9% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 55 | 34.0% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 59 | 67.0% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 65 | 48.9% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 50 | 30.9% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 53 | 32.7% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 65 | 48.9% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 50 | 30.9% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 56 | 34.6% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `lora_serving_eval__qwen35-9b-q6k-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 55 | 62.5% |
+| `lora_serving_eval__qwen35-9b-q8-baseline-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 55 | 41.4% |
+| `lora_serving_eval__qwen35-9b-q8-baseline-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen35-9b-q8-baseline-clean-gold-local-20260827.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen35-9b-q8-hardcases-clean-gold-repeat-20260828.json` | seriesa16 | base | 133 | 55 | 41.4% |
+| `lora_serving_eval__qwen35-9b-q8-hardcases-clean-gold-repeat-20260828.json` | seriesa16 | lora | 133 | 63 | 47.4% |
+| `lora_serving_eval__qwen35-9b-q8-hardcases-clean-gold-repeat-20260828.json` | seriesd3 | base | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen35-9b-q8-hardcases-clean-gold-repeat-20260828.json` | seriesd3 | lora | 162 | 53 | 32.7% |
+| `lora_serving_eval__qwen35-9b-q8-hardcases-clean-gold-repeat-20260828.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen35-9b-q8-hardcases-clean-gold-repeat-20260828.json` | setcx18 | lora | 88 | 49 | 55.7% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 55 | 41.4% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 71 | 53.4% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 55 | 34.0% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_author_heldout_balanced-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 55 | 41.4% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 63 | 47.4% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 53 | 32.7% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_hardcases_split_nonmajor-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 49 | 55.7% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 55 | 41.4% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 69 | 51.9% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 54 | 33.3% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | setcx18 | base | 88 | 58 | 65.9% |
+| `lora_serving_eval__qwen35-9b-q8-qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 53 | 60.2% |
+| `lora_serving_eval__qwen35_9b_bf16_author_heldout_balanced-q4km-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 46 | 34.6% |
+| `lora_serving_eval__qwen35_9b_bf16_author_heldout_balanced-q4km-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 70 | 52.6% |
+| `lora_serving_eval__qwen35_9b_bf16_author_heldout_balanced-q4km-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 60 | 37.0% |
+| `lora_serving_eval__qwen35_9b_bf16_author_heldout_balanced-q4km-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 55 | 34.0% |
+| `lora_serving_eval__qwen35_9b_bf16_author_heldout_balanced-q4km-clean-gold-local-20260827.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen35_9b_bf16_author_heldout_balanced-q4km-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 53 | 60.2% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-q4km-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 46 | 34.6% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-q4km-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 66 | 49.6% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-q4km-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 60 | 37.0% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-q4km-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 55 | 34.0% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-q4km-clean-gold-local-20260827.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-q4km-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 51 | 58.0% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-q4km-clean-gold-local-20260827.json` | seriesa16 | base | 133 | 46 | 34.6% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-q4km-clean-gold-local-20260827.json` | seriesa16 | lora | 133 | 68 | 51.1% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-q4km-clean-gold-local-20260827.json` | seriesd3 | base | 162 | 60 | 37.0% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-q4km-clean-gold-local-20260827.json` | seriesd3 | lora | 162 | 57 | 35.2% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-q4km-clean-gold-local-20260827.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-q4km-clean-gold-local-20260827.json` | setcx18 | lora | 88 | 47 | 53.4% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesa16 | base | 133 | 109 | 82.0% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesa16 | lora | 133 | 107 | 80.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesb03 | base | 385 | 329 | 85.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesb03 | lora | 385 | 348 | 90.4% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesd3 | base | 162 | 127 | 78.4% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesd3 | lora | 162 | 131 | 80.9% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | setcx18 | base | 88 | 72 | 81.8% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningoff-schema-20260917.json` | setcx18 | lora | 88 | 74 | 84.1% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | base | 133 | 115 | 86.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | lora | 133 | 105 | 78.9% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | base | 385 | 338 | 87.8% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | lora | 385 | 348 | 90.4% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | base | 162 | 149 | 92.0% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | lora | 162 | 129 | 79.6% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | base | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | lora | 88 | 71 | 80.7% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 111 | 83.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 338 | 87.8% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 132 | 81.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq1m-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 72 | 81.8% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | base | 133 | 124 | 93.2% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | lora | 133 | 114 | 85.7% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | base | 385 | 352 | 91.4% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | lora | 385 | 349 | 90.6% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | base | 162 | 132 | 81.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | lora | 162 | 145 | 89.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | base | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | lora | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 118 | 88.7% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 353 | 91.7% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 131 | 80.9% |
+| `lora_serving_eval__qwen36-35b-a3b-iq2xxs-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 72 | 81.8% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | base | 133 | 121 | 91.0% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | lora | 133 | 111 | 83.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | base | 385 | 351 | 91.2% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | lora | 385 | 355 | 92.2% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | base | 162 | 130 | 80.2% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | lora | 162 | 129 | 79.6% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | base | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | lora | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-thinking-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 118 | 88.7% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-thinking-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 352 | 91.4% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-thinking-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 133 | 82.1% |
+| `lora_serving_eval__qwen36-35b-a3b-iq3xxs-thinking-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 73 | 83.0% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | base | 133 | 122 | 91.7% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | lora | 133 | 111 | 83.5% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | base | 385 | 349 | 90.6% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | lora | 385 | 353 | 91.7% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | base | 162 | 156 | 96.3% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | lora | 162 | 142 | 87.7% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | base | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen36-35b-a3b-q4kxl-rightsclean-michel2-adapter-tnr0-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | lora | 88 | 74 | 84.1% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 118 | 88.7% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 340 | 88.3% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 134 | 82.7% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 73 | 83.0% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 116 | 87.2% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 348 | 90.4% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 135 | 83.3% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 73 | 83.0% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 119 | 89.5% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 353 | 91.7% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 144 | 88.9% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 72 | 81.8% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 115 | 86.5% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 339 | 88.1% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 139 | 85.8% |
+| `lora_serving_eval__qwen36-35b-a3b-thinking-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 72 | 81.8% |
+| `lora_serving_eval__qwen36-q4km-untuned-clean-gold.json` | seriesa16 | base | 133 | 97 | 72.9% |
+| `lora_serving_eval__qwen36-q4km-untuned-clean-gold.json` | seriesd3 | base | 162 | 103 | 63.6% |
+| `lora_serving_eval__qwen36-q4km-untuned-clean-gold.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | base | 133 | 112 | 84.2% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | lora | 133 | 114 | 85.7% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | base | 385 | 329 | 85.5% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | lora | 385 | 347 | 90.1% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | base | 162 | 128 | 79.0% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | lora | 162 | 127 | 78.4% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `lora_serving_eval__qwen38-27b-iq2-xxs-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | lora | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen38-27b-iq2xxs-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 112 | 84.2% |
+| `lora_serving_eval__qwen38-27b-iq2xxs-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 329 | 85.5% |
+| `lora_serving_eval__qwen38-27b-iq2xxs-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 128 | 79.0% |
+| `lora_serving_eval__qwen38-27b-iq2xxs-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 69 | 78.4% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | base | 133 | 121 | 91.0% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | lora | 133 | 115 | 86.5% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | base | 385 | 342 | 88.8% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | lora | 385 | 362 | 94.0% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | base | 162 | 132 | 81.5% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | lora | 162 | 133 | 82.1% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | base | 88 | 77 | 87.5% |
+| `lora_serving_eval__qwen38-27b-q3-k-xl-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | lora | 88 | 72 | 81.8% |
+| `lora_serving_eval__qwen38-27b-q3kxl-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 121 | 91.0% |
+| `lora_serving_eval__qwen38-27b-q3kxl-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 342 | 88.8% |
+| `lora_serving_eval__qwen38-27b-q3kxl-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 132 | 81.5% |
+| `lora_serving_eval__qwen38-27b-q3kxl-michel2_full-tnr2-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 77 | 87.5% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesa16 | base | 133 | 118 | 88.7% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesa16 | lora | 133 | 115 | 86.5% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesb03 | base | 385 | 350 | 90.9% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesb03 | lora | 385 | 361 | 93.8% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesd3 | base | 162 | 133 | 82.1% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | seriesd3 | lora | 162 | 132 | 81.5% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | setcx18 | base | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningoff-schema-20260917.json` | setcx18 | lora | 88 | 70 | 79.5% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | base | 133 | 122 | 91.7% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesa16 | lora | 133 | 119 | 89.5% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | base | 385 | 355 | 92.2% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesb03 | lora | 385 | 361 | 93.8% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | base | 162 | 136 | 84.0% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | seriesd3 | lora | 162 | 134 | 82.7% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | base | 88 | 77 | 87.5% |
+| `lora_serving_eval__qwen38-27b-q4-k-m-rightsclean-michel2-adapter-tnr4-cleangold-michel2_full-reasoningon-schema-20260917.json` | setcx18 | lora | 88 | 76 | 86.4% |
+| `lora_serving_eval__qwen38-27b-q4km-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 110 | 82.7% |
+| `lora_serving_eval__qwen38-27b-q4km-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 337 | 87.5% |
+| `lora_serving_eval__qwen38-27b-q4km-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 131 | 80.9% |
+| `lora_serving_eval__qwen38-27b-q4km-michel-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 73 | 83.0% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 118 | 88.7% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 363 | 94.3% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 139 | 85.8% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 78 | 88.6% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 122 | 91.7% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 355 | 92.2% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 136 | 84.0% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_full-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 77 | 87.5% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesa16 | base | 133 | 115 | 86.5% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesb03 | base | 385 | 350 | 90.9% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | seriesd3 | base | 162 | 153 | 94.4% |
+| `lora_serving_eval__qwen38-27b-q4km-michel2_shot-tnr0-cleangold-low-budget1024-schema-20260917.json` | setcx18 | base | 88 | 74 | 84.1% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesa16 | base | 133 | 97 | 72.9% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesa16 | base-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesa16 | lora | 133 | 95 | 71.4% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesa16 | lora-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesa16 | scale025 | 133 | 101 | 75.9% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesa16 | scale050 | 133 | 103 | 77.4% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesa16 | scale075 | 133 | 101 | 75.9% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesd3 | base | 162 | 112 | 69.1% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesd3 | base-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesd3 | lora | 162 | 87 | 53.7% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesd3 | lora-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesd3 | scale025 | 162 | 111 | 68.5% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesd3 | scale050 | 162 | 103 | 63.6% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | seriesd3 | scale075 | 162 | 95 | 58.6% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | setcx18 | lora | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | setcx18 | scale025 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | setcx18 | scale050 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q6_K-a6000-20260901.json` | setcx18 | scale075 | 88 | 68 | 77.3% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesa16 | base | 133 | 94 | 70.7% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesa16 | base-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesa16 | lora | 133 | 96 | 72.2% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesa16 | lora-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesa16 | scale025 | 133 | 102 | 76.7% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesa16 | scale050 | 133 | 102 | 76.7% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesa16 | scale075 | 133 | 102 | 76.7% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesd3 | base | 162 | 111 | 68.5% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesd3 | base-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesd3 | lora | 162 | 93 | 57.4% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesd3 | lora-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesd3 | scale025 | 162 | 107 | 66.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesd3 | scale050 | 162 | 101 | 62.3% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | seriesd3 | scale075 | 162 | 91 | 56.2% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | setcx18 | base | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | setcx18 | lora | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | setcx18 | scale025 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | setcx18 | scale050 | 88 | 68 | 77.3% |
+| `lora_serving_eval__qwen38-author-balanced-Q8_0-a6000-20260901.json` | setcx18 | scale075 | 88 | 68 | 77.3% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesa16 | base-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesa16 | lora | 133 | 92 | 69.2% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesa16 | lora-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesa16 | scale025 | 133 | 95 | 71.4% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesa16 | scale050 | 133 | 96 | 72.2% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesa16 | scale075 | 133 | 96 | 72.2% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesd3 | base | 162 | 91 | 56.2% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesd3 | base-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesd3 | lora | 162 | 90 | 55.6% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesd3 | lora-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesd3 | scale025 | 162 | 96 | 59.3% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesd3 | scale050 | 162 | 90 | 55.6% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | seriesd3 | scale075 | 162 | 92 | 56.8% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | setcx18 | base | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | setcx18 | lora | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | setcx18 | scale025 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | setcx18 | scale050 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-author-balanced-UD-Q2_K_XL-a6000-tnr0-20260902.json` | setcx18 | scale075 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-contract-fixed-a6000-20260901e.json` | seriesa16 | base | 133 | 99 | 74.4% |
+| `lora_serving_eval__qwen38-author-balanced-contract-fixed-a6000-20260901e.json` | seriesa16 | lora | 133 | 96 | 72.2% |
+| `lora_serving_eval__qwen38-author-balanced-contract-fixed-a6000-20260901e.json` | seriesd3 | base | 162 | 110 | 67.9% |
+| `lora_serving_eval__qwen38-author-balanced-contract-fixed-a6000-20260901e.json` | seriesd3 | lora | 162 | 90 | 55.6% |
+| `lora_serving_eval__qwen38-author-balanced-contract-fixed-a6000-20260901e.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen38-author-balanced-contract-fixed-a6000-20260901e.json` | setcx18 | lora | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | seriesa16 | base | 133 | 64 | 48.1% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | seriesa16 | lora | 133 | 70 | 52.6% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | seriesb03 | base | 385 | 266 | 69.1% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | seriesb03 | lora | 385 | 279 | 72.5% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | seriesd3 | base | 162 | 69 | 42.6% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | seriesd3 | lora | 162 | 71 | 43.8% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | setcx18 | base | 88 | 52 | 59.1% |
+| `lora_serving_eval__qwen38-author-balanced-r8-schema-checked-20260911.json` | setcx18 | lora | 88 | 54 | 61.4% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesa16 | base-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesa16 | lora | 133 | 98 | 73.7% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesa16 | lora-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesa16 | scale025 | 133 | 102 | 76.7% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesa16 | scale050 | 133 | 104 | 78.2% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesa16 | scale075 | 133 | 104 | 78.2% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesd3 | base | 162 | 107 | 66.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesd3 | base-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesd3 | lora | 162 | 90 | 55.6% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesd3 | lora-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesd3 | scale025 | 162 | 103 | 63.6% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesd3 | scale050 | 162 | 100 | 61.7% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | seriesd3 | scale075 | 162 | 100 | 61.7% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | setcx18 | lora | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | setcx18 | scale025 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | setcx18 | scale050 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.json` | setcx18 | scale075 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | seriesa16 | base | 133 | 103 | 77.4% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | seriesa16 | lora | 133 | 104 | 78.2% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | seriesb03 | base | 385 | 340 | 88.3% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | seriesb03 | lora | 385 | 346 | 89.9% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | seriesd3 | base | 162 | 114 | 70.4% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | seriesd3 | lora | 162 | 115 | 71.0% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | setcx18 | base | 88 | 68 | 77.3% |
+| `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | setcx18 | lora | 88 | 69 | 78.4% |
+| `lora_serving_eval__qwen38-fp8-author-balanced-q4km-scale01-compliance-a100-20260830.json` | seriesa16 | base | 133 | 99 | 74.4% |
+| `lora_serving_eval__qwen38-fp8-author-balanced-q4km-scale01-compliance-a100-20260830.json` | seriesa16 | lora | 133 | 95 | 71.4% |
+| `lora_serving_eval__qwen38-fp8-author-balanced-q4km-scale01-compliance-a100-20260830.json` | seriesd3 | base | 162 | 110 | 67.9% |
+| `lora_serving_eval__qwen38-fp8-author-balanced-q4km-scale01-compliance-a100-20260830.json` | seriesd3 | lora | 162 | 91 | 56.2% |
+| `lora_serving_eval__qwen38-fp8-author-balanced-q4km-scale01-compliance-a100-20260830.json` | setcx18 | base | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen38-fp8-author-balanced-q4km-scale01-compliance-a100-20260830.json` | setcx18 | lora | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen38-q4km-untuned-clean-gold.json` | seriesa16 | base | 133 | 97 | 72.9% |
+| `lora_serving_eval__qwen38-q4km-untuned-clean-gold.json` | seriesd3 | base | 162 | 106 | 65.4% |
+| `lora_serving_eval__qwen38-q4km-untuned-clean-gold.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesa16 | base | 133 | 97 | 72.9% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesa16 | base-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesa16 | lora | 133 | 97 | 72.9% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesa16 | lora-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesa16 | scale025 | 133 | 101 | 75.9% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesa16 | scale050 | 133 | 103 | 77.4% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesa16 | scale075 | 133 | 105 | 78.9% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesd3 | base | 162 | 102 | 63.0% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesd3 | base-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesd3 | lora | 162 | 88 | 54.3% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesd3 | lora-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesd3 | scale025 | 162 | 97 | 59.9% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesd3 | scale050 | 162 | 87 | 53.7% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | seriesd3 | scale075 | 162 | 90 | 55.6% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | setcx18 | base | 88 | 61 | 69.3% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | setcx18 | lora | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | setcx18 | scale025 | 88 | 62 | 70.5% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | setcx18 | scale050 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-refusal-repeat105-a6000-20260901.json` | setcx18 | scale075 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesa16 | base | 133 | 92 | 69.2% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesa16 | base-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesa16 | lora | 133 | 90 | 67.7% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesa16 | lora-contract | 133 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesa16 | scale025 | 133 | 99 | 74.4% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesa16 | scale050 | 133 | 101 | 75.9% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesa16 | scale075 | 133 | 105 | 78.9% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesd3 | base | 162 | 83 | 51.2% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesd3 | base-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesd3 | lora | 162 | 77 | 47.5% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesd3 | lora-contract | 162 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesd3 | scale025 | 162 | 86 | 53.1% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesd3 | scale050 | 162 | 78 | 48.1% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | seriesd3 | scale075 | 162 | 77 | 47.5% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | setcx18 | base | 88 | 57 | 64.8% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | setcx18 | lora | 88 | 59 | 67.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | setcx18 | scale025 | 88 | 60 | 68.2% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | setcx18 | scale050 | 88 | 59 | 67.0% |
+| `lora_serving_eval__qwen38-refusal-repeat110-a6000-20260901.json` | setcx18 | scale075 | 88 | 60 | 68.2% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesa16 | base | 133 | 96 | 72.2% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesa16 | lora | 133 | 98 | 73.7% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesa16 | tuned-gold-guaranteed | 133 | 99 | 74.4% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesa16 | tuned-open | 133 | 63 | 47.4% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesa16 | tuned-reversed | 133 | 100 | 75.2% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesd3 | base | 162 | 107 | 66.0% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesd3 | lora | 162 | 90 | 55.6% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesd3 | tuned-gold-guaranteed | 162 | 95 | 58.6% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesd3 | tuned-open | 162 | 67 | 41.4% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | seriesd3 | tuned-reversed | 162 | 83 | 51.2% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | setcx18 | base | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | setcx18 | lora | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | setcx18 | tuned-gold-guaranteed | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | setcx18 | tuned-open | 88 | 38 | 43.2% |
+| `lora_serving_eval__qwen38-roster-factorial-a6000-20260901.json` | setcx18 | tuned-reversed | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json` | setcx18 | base | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json` | setcx18 | lora | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json` | setcx18 | scale025 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json` | setcx18 | scale050 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json` | setcx18 | scale075 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json` | setcx18 | base | 88 | 63 | 71.6% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json` | setcx18 | base-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json` | setcx18 | lora | 88 | 67 | 76.1% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json` | setcx18 | lora-contract | 88 | 0 | 0.0% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json` | setcx18 | scale025 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json` | setcx18 | scale050 | 88 | 64 | 72.7% |
+| `lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json` | setcx18 | scale075 | 88 | 66 | 75.0% |
+| `lora_serving_eval__qwen38_27b_fp8_author_heldout_balanced-q4km-clean-gold-cloud-20260827.json` | seriesa16 | base | 133 | 97 | 72.9% |
+| `lora_serving_eval__qwen38_27b_fp8_author_heldout_balanced-q4km-clean-gold-cloud-20260827.json` | seriesa16 | lora | 133 | 98 | 73.7% |
+| `lora_serving_eval__qwen38_27b_fp8_author_heldout_balanced-q4km-clean-gold-cloud-20260827.json` | seriesd3 | base | 162 | 106 | 65.4% |
+| `lora_serving_eval__qwen38_27b_fp8_author_heldout_balanced-q4km-clean-gold-cloud-20260827.json` | seriesd3 | lora | 162 | 92 | 56.8% |
+| `lora_serving_eval__qwen38_27b_fp8_author_heldout_balanced-q4km-clean-gold-cloud-20260827.json` | setcx18 | base | 88 | 65 | 73.9% |
+| `lora_serving_eval__qwen38_27b_fp8_author_heldout_balanced-q4km-clean-gold-cloud-20260827.json` | setcx18 | lora | 88 | 64 | 72.7% |
+| `lora_serving_eval__scout-q4km-corrected-gold-a100-20260830.json` | seriesa16 | base | 133 | 60 | 45.1% |
+| `lora_serving_eval__scout-q4km-corrected-gold-a100-20260830.json` | seriesd3 | base | 162 | 74 | 45.7% |
+| `lora_serving_eval__scout-q4km-corrected-gold-a100-20260830.json` | setcx18 | base | 88 | 55 | 62.5% |
+| `lora_serving_eval__specdecode-ngram-20260924.json` | seriesb03 | base | 66 | 65 | 98.5% |
+| `narrator_prior__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | baseline | 139 | 72 | 51.8% |
+| `narrator_prior__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | narrator | 139 | 78 | 56.1% |
+| `narrator_prior__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | baseline | 400 | 229 | 57.2% |
+| `narrator_prior__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | narrator | 400 | 241 | 60.2% |
+| `narrator_prior__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | baseline | 162 | 62 | 38.3% |
+| `narrator_prior__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | narrator | 162 | 63 | 38.9% |
+| `narrator_prior__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | baseline | 99 | 64 | 64.6% |
+| `narrator_prior__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | narrator | 99 | 65 | 65.7% |
+| `qwen38_forced_choice__qwen38-fp8-author-balanced-forced-choice-a6000-20260902b.json` | seriesd3 | base | 8 | 1 | 12.5% |
+| `qwen38_forced_choice__qwen38-fp8-author-balanced-forced-choice-a6000-20260902b.json` | seriesd3 | tuned | 8 | 1 | 12.5% |
+| `reasoning_arms__qwen__qwen3-14b.json` | seriesa16 | baseline | 139 | 55 | 39.6% |
+| `reasoning_arms__qwen__qwen3-14b.json` | seriesa16 | because | 139 | 70 | 50.4% |
+| `reasoning_arms__qwen__qwen3-14b.json` | seriesa16 | scaffold | 139 | 57 | 41.0% |
+| `reasoning_arms__qwen__qwen3-14b.json` | seriesa16 | scaffold_thinking | 139 | 67 | 48.2% |
+| `reasoning_arms__qwen__qwen3-14b.json` | seriesa16 | thinking | 139 | 58 | 41.7% |
+| `reasoning_arms__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | baseline | 400 | 286 | 71.5% |
+| `reasoning_arms__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | because | 400 | 289 | 72.2% |
+| `reasoning_arms__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | scaffold | 400 | 273 | 68.2% |
+| `reasoning_arms__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | scaffold_thinking | 400 | 273 | 68.2% |
+| `reasoning_arms__seriesb03__google__gemma-3-27b__thunder-a6000.json` | seriesb03 | thinking | 400 | 285 | 71.2% |
+| `reasoning_arms__seriesb03__mistralai__magistral-small__thunder-a6000-loopback.json` | seriesb03 | baseline | 400 | 256 | 64.0% |
+| `reasoning_arms__seriesb03__mistralai__magistral-small__thunder-a6000-loopback.json` | seriesb03 | because | 400 | 247 | 61.8% |
+| `reasoning_arms__seriesb03__mistralai__magistral-small__thunder-a6000-loopback.json` | seriesb03 | scaffold | 400 | 208 | 52.0% |
+| `reasoning_arms__seriesb03__mistralai__magistral-small__thunder-a6000-loopback.json` | seriesb03 | scaffold_thinking | 400 | 208 | 52.0% |
+| `reasoning_arms__seriesb03__mistralai__magistral-small__thunder-a6000-loopback.json` | seriesb03 | thinking | 400 | 252 | 63.0% |
+| `reasoning_arms__seriesb03__qwen__qwen3-14b.json` | seriesb03 | baseline | 400 | 226 | 56.5% |
+| `reasoning_arms__seriesb03__qwen__qwen3-14b.json` | seriesb03 | because | 400 | 219 | 54.8% |
+| `reasoning_arms__seriesb03__qwen__qwen3-14b.json` | seriesb03 | scaffold | 400 | 210 | 52.5% |
+| `reasoning_arms__seriesb03__qwen__qwen3-14b.json` | seriesb03 | scaffold_thinking | 400 | 226 | 56.5% |
+| `reasoning_arms__seriesb03__qwen__qwen3-14b.json` | seriesb03 | thinking | 400 | 265 | 66.2% |
+| `reasoning_arms__seriesb03__qwen__qwen3-32b__thunder-a6000-loopback.json` | seriesb03 | baseline | 400 | 269 | 67.2% |
+| `reasoning_arms__seriesb03__qwen__qwen3-32b__thunder-a6000-loopback.json` | seriesb03 | because | 400 | 270 | 67.5% |
+| `reasoning_arms__seriesb03__qwen__qwen3-32b__thunder-a6000-loopback.json` | seriesb03 | scaffold | 400 | 231 | 57.8% |
+| `reasoning_arms__seriesb03__qwen__qwen3-32b__thunder-a6000-loopback.json` | seriesb03 | scaffold_thinking | 400 | 274 | 68.5% |
+| `reasoning_arms__seriesb03__qwen__qwen3-32b__thunder-a6000-loopback.json` | seriesb03 | thinking | 400 | 289 | 72.2% |
+| `reasoning_arms__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | baseline | 162 | 70 | 43.2% |
+| `reasoning_arms__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | because | 162 | 77 | 47.5% |
+| `reasoning_arms__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | scaffold | 162 | 63 | 38.9% |
+| `reasoning_arms__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | scaffold_thinking | 162 | 70 | 43.2% |
+| `reasoning_arms__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | thinking | 162 | 63 | 38.9% |
+| `reasoning_arms__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | baseline | 99 | 61 | 61.6% |
+| `reasoning_arms__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | because | 99 | 62 | 62.6% |
+| `reasoning_arms__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | scaffold | 99 | 56 | 56.6% |
+| `reasoning_arms__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | scaffold_thinking | 99 | 68 | 68.7% |
+| `reasoning_arms__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | thinking | 99 | 68 | 68.7% |
+| `reasoning_check__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | plain | 139 | 71 | 51.1% |
+| `reasoning_check__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | reasoned | 139 | 67 | 48.2% |
+| `reasoning_check__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | plain | 396 | 230 | 58.1% |
+| `reasoning_check__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | reasoned | 396 | 235 | 59.3% |
+| `reasoning_check__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | plain | 162 | 66 | 40.7% |
+| `reasoning_check__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | reasoned | 162 | 67 | 41.4% |
+| `reasoning_check__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | plain | 99 | 62 | 62.6% |
+| `reasoning_check__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | reasoned | 99 | 58 | 58.6% |
+| `reexamine__qwen__qwen3-14b.json` | seriesa16 | baseline | 139 | 69 | 49.6% |
+| `reexamine__qwen__qwen3-14b.json` | seriesa16 | narration | 139 | 48 | 34.5% |
+| `reexamine__qwen__qwen3-14b.json` | seriesa16 | narrator | 139 | 72 | 51.8% |
+| `reexamine__qwen__qwen3-14b.json` | seriesa16 | prose | 139 | 66 | 47.5% |
+| `reexamine__qwen__qwen3-14b.json` | seriesa16 | voting | 139 | 69 | 49.6% |
+| `roster_quality__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | augmented | 133 | 92 | 69.2% |
+| `roster_quality__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | generated | 133 | 92 | 69.2% |
+| `roster_quality__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | gold | 133 | 93 | 69.9% |
+| `roster_quality__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | inflated | 133 | 91 | 68.4% |
+| `roster_quality__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | augmented | 133 | 69 | 51.9% |
+| `roster_quality__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | generated | 133 | 65 | 48.9% |
+| `roster_quality__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | gold | 133 | 65 | 48.9% |
+| `roster_quality__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | inflated | 133 | 64 | 48.1% |
+| `roster_quality__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | augmented | 385 | 330 | 85.7% |
+| `roster_quality__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | generated | 385 | 327 | 84.9% |
+| `roster_quality__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | gold | 385 | 323 | 83.9% |
+| `roster_quality__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | inflated | 385 | 322 | 83.6% |
+| `roster_quality__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | augmented | 385 | 245 | 63.6% |
+| `roster_quality__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | generated | 385 | 230 | 59.7% |
+| `roster_quality__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | gold | 385 | 237 | 61.6% |
+| `roster_quality__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | inflated | 385 | 235 | 61.0% |
+| `roster_quality__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | augmented | 162 | 101 | 62.3% |
+| `roster_quality__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | generated | 162 | 97 | 59.9% |
+| `roster_quality__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | gold | 162 | 108 | 66.7% |
+| `roster_quality__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | inflated | 162 | 101 | 62.3% |
+| `roster_quality__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | augmented | 162 | 73 | 45.1% |
+| `roster_quality__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | generated | 162 | 66 | 40.7% |
+| `roster_quality__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | gold | 162 | 69 | 42.6% |
+| `roster_quality__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | inflated | 162 | 50 | 30.9% |
+| `roster_quality__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | augmented | 92 | 73 | 79.3% |
+| `roster_quality__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | generated | 92 | 74 | 80.4% |
+| `roster_quality__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | gold | 92 | 76 | 82.6% |
+| `roster_quality__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | inflated | 92 | 73 | 79.3% |
+| `roster_quality__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | augmented | 92 | 66 | 71.7% |
+| `roster_quality__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | generated | 92 | 62 | 67.4% |
+| `roster_quality__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | gold | 92 | 64 | 69.6% |
+| `roster_quality__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | inflated | 92 | 61 | 66.3% |
+| `roster_warmup.json` | seriesa16 | incremental | 139 | 38 | 27.3% |
+| `roster_warmup.json` | seriesa16 | oracle | 139 | 49 | 35.3% |
+| `roster_warmup.json` | seriesa16 | warm | 139 | 45 | 32.4% |
+| `roster_warmup__ministral-3-14b-instruct-2512.json` | seriesa16 | incremental | 139 | 57 | 41.0% |
+| `roster_warmup__ministral-3-14b-instruct-2512.json` | seriesa16 | oracle | 139 | 65 | 46.8% |
+| `roster_warmup__ministral-3-14b-instruct-2512.json` | seriesa16 | warm | 139 | 62 | 44.6% |
+| `scene_cast__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | full | 133 | 92 | 69.2% |
+| `scene_cast__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | scene | 133 | 83 | 62.4% |
+| `scene_cast__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | scene+2 | 133 | 94 | 70.7% |
+| `scene_cast__seriesa16__qwen__qwen3-14b__local-llamacpp-look6.json` | seriesa16 | full | 133 | 69 | 51.9% |
+| `scene_cast__seriesa16__qwen__qwen3-14b__local-llamacpp-look6.json` | seriesa16 | scene | 133 | 69 | 51.9% |
+| `scene_cast__seriesa16__qwen__qwen3-14b__local-llamacpp-look6.json` | seriesa16 | scene+2 | 133 | 70 | 52.6% |
+| `scene_cast__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | full | 133 | 69 | 51.9% |
+| `scene_cast__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | scene | 133 | 70 | 52.6% |
+| `scene_cast__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | scene+2 | 133 | 69 | 51.9% |
+| `scene_cast__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | full | 385 | 330 | 85.7% |
+| `scene_cast__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | scene | 385 | 327 | 84.9% |
+| `scene_cast__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | scene+2 | 385 | 334 | 86.8% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp-look1.json` | seriesb03 | full | 385 | 245 | 63.6% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp-look1.json` | seriesb03 | scene | 385 | 254 | 66.0% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp-look1.json` | seriesb03 | scene+2 | 385 | 252 | 65.5% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp-look6.json` | seriesb03 | full | 385 | 245 | 63.6% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp-look6.json` | seriesb03 | scene | 385 | 240 | 62.3% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp-look6.json` | seriesb03 | scene+2 | 385 | 243 | 63.1% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | full | 385 | 254 | 66.0% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | scene | 385 | 243 | 63.1% |
+| `scene_cast__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | scene+2 | 385 | 245 | 63.6% |
+| `scene_cast__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | full | 162 | 104 | 64.2% |
+| `scene_cast__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | scene | 162 | 89 | 54.9% |
+| `scene_cast__seriesd3__llama-3.3-70b__thunder-a6000-70b.json` | seriesd3 | scene+2 | 162 | 101 | 62.3% |
+| `scene_cast__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | full | 162 | 73 | 45.1% |
+| `scene_cast__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | scene | 162 | 63 | 38.9% |
+| `scene_cast__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | scene+2 | 162 | 66 | 40.7% |
+| `scene_cast__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | full | 92 | 75 | 81.5% |
+| `scene_cast__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | scene | 92 | 74 | 80.4% |
+| `scene_cast__setcx18__llama-3.3-70b__thunder-a6000-70b.json` | setcx18 | scene+2 | 92 | 74 | 80.4% |
+| `scene_cast__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | full | 92 | 66 | 71.7% |
+| `scene_cast__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | scene | 92 | 63 | 68.5% |
+| `scene_cast__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | scene+2 | 92 | 63 | 68.5% |
+| `tag_priority__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | baseline | 136 | 92 | 67.6% |
+| `tag_priority__seriesa16__llama-3.3-70b__thunder-a6000-70b.json` | seriesa16 | tagfirst | 136 | 90 | 66.2% |
+| `tag_priority__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | baseline | 139 | 71 | 51.1% |
+| `tag_priority__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | tagfirst | 139 | 63 | 45.3% |
+| `tag_priority__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | baseline | 396 | 327 | 82.6% |
+| `tag_priority__seriesb03__llama-3.3-70b__thunder-a6000-70b.json` | seriesb03 | tagfirst | 396 | 328 | 82.8% |
+| `tag_priority__seriesb03__mistralai__magistral-small__local-llamacpp.json` | seriesb03 | baseline | 396 | 280 | 70.7% |
+| `tag_priority__seriesb03__mistralai__magistral-small__local-llamacpp.json` | seriesb03 | tagfirst | 396 | 273 | 68.9% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp-rep1.json` | seriesb03 | baseline | 396 | 251 | 63.4% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp-rep1.json` | seriesb03 | tagfirst | 396 | 247 | 62.4% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp-rep2.json` | seriesb03 | baseline | 396 | 247 | 62.4% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp-rep2.json` | seriesb03 | tagfirst | 396 | 247 | 62.4% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp-rep3.json` | seriesb03 | baseline | 396 | 247 | 62.4% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp-rep3.json` | seriesb03 | tagfirst | 396 | 247 | 62.4% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | baseline | 400 | 226 | 56.5% |
+| `tag_priority__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | tagfirst | 400 | 252 | 63.0% |
+| `tag_priority__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | baseline | 162 | 66 | 40.7% |
+| `tag_priority__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | tagfirst | 162 | 70 | 43.2% |
+| `tag_priority__setcx18__mistralai__magistral-small__local-llamacpp.json` | setcx18 | baseline | 99 | 68 | 68.7% |
+| `tag_priority__setcx18__mistralai__magistral-small__local-llamacpp.json` | setcx18 | tagfirst | 99 | 64 | 64.6% |
+| `tag_priority__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | baseline | 99 | 64 | 64.6% |
+| `tag_priority__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | tagfirst | 99 | 65 | 65.7% |
+| `two_by_two.json` | seriesa16 | A | 139 | 27 | 19.4% |
+| `two_by_two.json` | seriesa16 | B | 139 | 3 | 2.2% |
+| `two_by_two.json` | seriesa16 | C | 139 | 48 | 34.5% |
+| `two_by_two.json` | seriesa16 | D | 139 | 26 | 18.7% |
+| `voting__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | greedy | 139 | 66 | 47.5% |
+| `voting__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | vote3 | 139 | 68 | 48.9% |
+| `voting__seriesa16__qwen__qwen3-14b__local-llamacpp.json` | seriesa16 | vote5 | 139 | 68 | 48.9% |
+| `voting__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | greedy | 400 | 223 | 55.8% |
+| `voting__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | vote3 | 400 | 232 | 58.0% |
+| `voting__seriesb03__qwen__qwen3-14b__local-llamacpp.json` | seriesb03 | vote5 | 400 | 231 | 57.8% |
+| `voting__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | greedy | 162 | 66 | 40.7% |
+| `voting__seriesd3__qwen__qwen3-14b__local-llamacpp.json` | seriesd3 | vote3 | 162 | 62 | 38.3% |
+| `voting__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | greedy | 99 | 64 | 64.6% |
+| `voting__setcx18__qwen__qwen3-14b__local-llamacpp.json` | setcx18 | vote3 | 99 | 63 | 63.6% |
 
 ## Not indexed
 
@@ -3286,9 +3168,9 @@ These records have no published per-arm attribution scores. Local-only records e
 
 | artifact | why |
 |---|---|
-| `adapter_listening.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `adapter_listening.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `adapter_listening_ratings.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `adapter_listening_v2.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `adapter_listening_v2.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `adapter_listening_v2_ratings.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `adapter_stop_check_aishell3.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `adapter_stop_check_kokoro.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -3353,8 +3235,8 @@ These records have no published per-arm attribution scores. Local-only records e
 | `audible_errors.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `audio_views.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `background_speakers_ab.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `background_speakers_eval.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `background_speakers_threepass.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `background_speakers_eval.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `background_speakers_threepass.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `baseline_heldout__husky_baritone_40s_m_2.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `baseline_heldout__husky_baritone_40s_m_scifi.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `baseline_heldout__husky_tenor_30s_m_literary.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -3388,9 +3270,9 @@ These records have no published per-arm attribution scores. Local-only records e
 | `cascade_state__setcx18__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `chapter_cuts_20260914.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `chapter_cuts_cleangold_20260914.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `chapter_manifest.json` | SKIPPED: not a result object (list) |
-| `chapter_validation.json` | SKIPPED: 'rows' is not a list of scored arms |
-| `character_distinctiveness.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `chapter_manifest.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `chapter_validation.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `character_distinctiveness.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `character_traits.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `chinese_attribution__r16_seed20260904__jy_test__20260908.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `chinese_attribution__r16_seed20260904__wp_test__20260908.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -3448,8 +3330,8 @@ These records have no published per-arm attribution scores. Local-only records e
 | `decontaminate_batch5.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `decontaminate_batch6.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `descriptor_candidates.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `dialogue_attribution.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `dialogue_attribution_library.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `dialogue_attribution.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `dialogue_attribution_library.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `dialogue_map_compare.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `dialogue_map_compare_fresh.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `dila_candidate_logprob_canary__qwen3-14b__20260908.json` | SKIPPED: 'rows' is not a list of scored arms |
@@ -3463,14 +3345,14 @@ These records have no published per-arm attribution scores. Local-only records e
 | `duration_probe_20260811_overnight.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `duration_probe_20260811_rerun.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `duration_probe_same_speaker_20260815.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `earcheck_separator_key.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `earcheck_separator_package.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `earcheck_separator_results.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `earcheck_separator_key.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `earcheck_separator_package.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `earcheck_separator_results.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `ecapa_duration_confound.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__seriesa16.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__seriesb03.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__seriesd3.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__setcx18.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `elson_trigram__seriesa16.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `elson_trigram__seriesb03.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `elson_trigram__seriesd3.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `elson_trigram__setcx18.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `elson_trigram_w3200.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `epub_extraction_fidelity.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `epub_extractor_comparison.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -3691,7 +3573,7 @@ These records have no published per-arm attribution scores. Local-only records e
 | `hnr_length_probe.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `homograph_listening_ratings.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `homograph_probe.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `honest_retrains_listening_20260912.json` | SKIPPED: 'rows' is not a list of scored arms |
+| `honest_retrains_listening_20260912.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `identity_recheck__breathy_alto_50s_f_fantasy__seed20260902.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `identity_recheck__husky_baritone_20s_m_supernatural__seed20260902.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `identity_recheck__husky_tenor_30s_m__seed20260902.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -3700,11 +3582,11 @@ These records have no published per-arm attribution scores. Local-only records e
 | `identity_recheck__warm_baritone_30s_m_3__seed20260902.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `identity_recheck__warm_baritone_40s_m_1__seed20260902.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `identity_recheck__warm_baritone_50s_m_gothic__seed20260902.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `instruct_audit_20260918.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `instruct_audit_20260918.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `instruct_listening.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `instruct_listening_fixed.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `instruct_value.json` | SKIPPED: 'rows' is not a list of scored arms |
-| `instruct_value_seeded.json` | SKIPPED: 'rows' is not a list of scored arms |
+| `instruct_listening_fixed.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `instruct_value.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `instruct_value_seeded.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `instrument_null_test.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `japanese_accent_calibration_key.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `japanese_quote_robustness.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -3717,7 +3599,7 @@ These records have no published per-arm attribution scores. Local-only records e
 | `lexicon_attributed.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lexicon_attributed_v2.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lexicon_backmatter_probe.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `lexicon_candidates.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `lexicon_candidates.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lexicon_corpus_candidates.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lexicon_pilot.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `library_fidelity_control_ryan_seed20260925.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -3817,13 +3699,13 @@ These records have no published per-arm attribution scores. Local-only records e
 | `modernbooknlp_joint__TheSunAlsoRises.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `modernbooknlp_joint__anneofgreengables.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `name_consistency.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `name_variant_triage.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `nonprose_category_expansion.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `nonprose_category_expansion_pilot.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `name_variant_triage.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `nonprose_category_expansion.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `nonprose_category_expansion_pilot.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `nonprose_gate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `nonprose_mechanism.json` | SKIPPED: 'rows' is not a list of scored arms |
-| `nonprose_replication.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `nonprose_replication_pilot.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `nonprose_replication.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `nonprose_replication_pilot.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `nonprose_split.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `nonprose_split_v2.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `offbyone_turns.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -3883,8 +3765,8 @@ These records have no published per-arm attribution scores. Local-only records e
 | `pdnc_old_adapter_attrib-lora-f16_full_b5.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pdnc_old_adapter_attrib-lora-f16_n200_b5.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pdnc_pilots_paired.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `pitch_profile_matrix.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `pitch_profile_matrix_pilot.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `pitch_profile_matrix.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `pitch_profile_matrix_pilot.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pitch_quality_SSB0748.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pitch_quality_longref.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pitch_quality_probe.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -3892,8 +3774,8 @@ These records have no published per-arm attribution scores. Local-only records e
 | `pitch_separation.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pitch_stability.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pr308_narration_context__seriesa16_setcx18__current.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `production_trigram_audit.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `proper_noun_pronunciation.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `production_trigram_audit.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `proper_noun_pronunciation.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `prose_vs_nonprose.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `prose_vs_nonprose_v2.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `prose_vs_nonprose_v3.json` | SKIPPED: 'rows' is not a list of scored arms |
@@ -3948,14 +3830,14 @@ These records have no published per-arm attribution scores. Local-only records e
 | `rebuild_newexp__warm_alto_40s_f_1__shipped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `rebuild_newexp__warm_tenor_20s_m__rebuilt.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `rebuild_newexp__warm_tenor_20s_m__shipped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `ref_clip_edges.json` | SKIPPED: 'rows' is not a list of scored arms |
+| `ref_clip_edges.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `ref_clip_match.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `reference_audit.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `reference_intervention__husky_baritone_20s_m_anime.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `reference_intervention_sharp.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `reference_rank1_all21.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `reference_rank1_pilot.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `reference_rank2_failed.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `reference_rank1_all21.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `reference_rank1_pilot.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `reference_rank2_failed.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `reference_spread__21seed_aggregate_20260828.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `reference_spread__en.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `reference_spread__en_generate_arm0.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4213,37 +4095,37 @@ These records have no published per-arm attribution scores. Local-only records e
 | `rescore_vf__warm_baritone_40s_m_1.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `rescore_vf__warm_baritone_50s_m_gothic.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `residual_errors.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `respelling_dot_allrows_n1600.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_e_row__ay.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_e_row__ay_n1200.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_e_row__ay_n1600.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_e_row__ay_n800.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_e_row__ay_sample2.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_e_row__e.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_e_row__ei.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `respelling_dot_allrows_n1600.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_e_row__ay.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_e_row__ay_n1200.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_e_row__ay_n1600.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_e_row__ay_n800.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_e_row__ay_sample2.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_e_row__e.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_e_row__ei.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `respelling_earcheck.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `respelling_five_terms_ja.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `respelling_five_terms_unattributed.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_hyphen_allrows_n1600.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `respelling_hyphen_allrows_n1600.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `respelling_measure.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `respelling_measure_rescored.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `respelling_measure_shipped_neither_20260913.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_none_allrows.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_none_allrows_n1600.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_none_allrows_n3200.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_pauses.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_pauses_allrows.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_pauses_allrows_4arm.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_pauses_separators.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_pauses_separators_3arm.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `respelling_none_allrows.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_none_allrows_n1600.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_none_allrows_n3200.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_pauses.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_pauses_allrows.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_pauses_allrows_4arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_pauses_separators.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_pauses_separators_3arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `respelling_rule_b.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `respelling_rule_b_rescored.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `respelling_selectivity.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_separator__dot.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_separator__none.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_separator__none_n400.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_separator__space.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `respelling_space_allrows_n1600.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `respelling_separator__dot.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_separator__none.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_separator__none_n400.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_separator__space.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `respelling_space_allrows_n1600.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `retrain_bad_refs.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `retrain_honest.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `retrain_rebuild_group.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4252,40 +4134,40 @@ These records have no published per-arm attribution scores. Local-only records e
 | `robotic_proxy_clips.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `roster_order_bias.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `run_lengths.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `satella_quality_probe.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `satella_quality_probe_n10.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `satella_quality_ratings.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `satella_quality_ratings_n10.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `scale_vs_register.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `scene_aware_casting.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `scene_narrowing_w3200.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `script_text_fidelity.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `script_text_fidelity_fresh.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__husky_baritone_50s_m_military_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__husky_soprano_20s_f_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__silky_alto_40s_f_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__silky_baritone_30s_m_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__silky_baritone_40s_m_scifi_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__warm_baritone_30s_m_1_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__warm_baritone_30s_m_scifi_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_english__warm_baritone_50s_m_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `second_rater_listening.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `second_english__husky_baritone_50s_m_military_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_english__husky_soprano_20s_f_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_english__silky_alto_40s_f_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_english__silky_baritone_30s_m_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_english__silky_baritone_40s_m_scifi_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_english__warm_baritone_30s_m_1_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_english__warm_baritone_30s_m_scifi_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_english__warm_baritone_50s_m_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `second_rater_listening.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `second_rater_ratings.json` | SKIPPED: 'rows' is not a list of scored arms |
-| `seed_instruction_controls.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `seed_adapter_quality_probe.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `seed_adapter_quality_probe_n10.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `seed_adapter_quality_ratings.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `seed_adapter_quality_ratings_n10.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `seed_instruction_controls.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `segmentation_classifier.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `selection_gap_recheck.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `shipped_book_lexicon_coverage.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `shipped_book_lexicon_coverage.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `shipped_term_triage.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `shipping_readiness.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `shipping_voices_listening_20260912.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `simd_benchmark.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `source_coverage_single.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `source_coverage_single.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `source_encoding_audit.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `split_quote_evidence.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `stack_overlap.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `stage6_instruction_source.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `stage6_scene_aware_casting.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `statistic_discriminability.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `stage6_instruction_source.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `stage6_scene_aware_casting.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `statistic_discriminability.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `symbolization.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `symbolization_owari.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `text_audio_alignment_pilot.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4532,10 +4414,10 @@ These records have no published per-arm attribution scores. Local-only records e
 | `tight_rebuild__velvety_mezzo_30s_f_gothic__shipped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_rebuild__warm_baritone_40s_m_1__rebuilt.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_rebuild__warm_baritone_40s_m_1__shipped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `time_skip_traits.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `time_skip_traits_v2.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `time_skip_traits_v3.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `time_split__warm_baritone_30s_m_1_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `time_skip_traits.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `time_skip_traits_v2.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `time_skip_traits_v3.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `time_split__warm_baritone_30s_m_1_generate.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `tone_spread_sensitivity.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `training_composition.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `training_determinism.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4543,8 +4425,8 @@ These records have no published per-arm attribution scores. Local-only records e
 | `tts_batch_quality__tnr0-a6000-20260929.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tts_batch_quality_control__tnr0-a6000-20260929.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `tts_boundary_audit.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `tts_output_validation_adapter_seed20260925.json` | SKIPPED: 'rows' is not a list of scored arms |
-| `tts_output_validation_control_seed20260925.json` | SKIPPED: 'rows' is not a list of scored arms |
+| `tts_output_validation_adapter_seed20260925.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `tts_output_validation_control_seed20260925.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `tuned_disagreement.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `two_stage_attribution.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `two_stage_diagnostic.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4563,9 +4445,9 @@ These records have no published per-arm attribution scores. Local-only records e
 | `unseen_gate__husky_tenor_30s_m_literary__shipped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `unseen_gate__silky_baritone_40s_m_scifi__clean.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `unseen_gate__silky_baritone_40s_m_scifi__shipped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `validation_baseline.json` | SKIPPED: 'rows' is not a list of scored arms |
-| `validation_manifest.json` | SKIPPED: not a result object (list) |
-| `validation_smoke.json` | SKIPPED: 'rows' is not a list of scored arms |
+| `validation_baseline.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `validation_manifest.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `validation_smoke.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `voice_adapter_health.json` | SKIPPED: 'rows' is not a list of scored arms |
 | `voice_blending.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `voice_data_saturation.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -4577,7 +4459,7 @@ These records have no published per-arm attribution scores. Local-only records e
 | `voice_drift__husky_tenor_30s_m_literary.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `voice_drift__warm_mezzo_30s_f_fantasy_2.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `voice_val_contamination_audit_20260928.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `weak_supervision.json` | SKIPPED: 'rows' is not a list of scored arms |
+| `weak_supervision.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `wider_tts_NARRATOR.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `wider_tts__test_voice.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `wider_tts_pilot_lora.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
