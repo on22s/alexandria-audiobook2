@@ -3078,6 +3078,7 @@
     , "tests.test_calibre_catalog.ConfigTests.test_password_only_in_vault_never_in_file_returns_or_errors"
     , "tests.test_calibre_catalog.ConfigTests.test_unconfigured_browse_refused"
     , "tests.test_calibre_catalog.NavigationTests.test_cross_origin_category_target_and_redirect_review_without_credentials"
+    , "tests.test_calibre_catalog.NavigationTests.test_mint_capture_redirect_review_maps_malformed_url_to_catalog_error"
     , "tests.test_calibre_catalog.NavigationTests.test_mixed_entry_keeps_navigation_but_mints_one_book_preview"
     , "tests.test_calibre_catalog.NavigationTests.test_nav_cycle_page_cap_and_token_guards_apply_before_fetch"
     , "tests.test_calibre_catalog.NavigationTests.test_relative_nav_resolved_against_final_feed_url"

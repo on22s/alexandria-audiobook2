@@ -238,12 +238,12 @@ def _parse_url_parts(url):
         raise OpdsError("invalid URL")
     try:
         parts = urlsplit(url)
-    except ValueError as exc:
-        raise OpdsError("invalid URL") from exc
+    except ValueError:
+        raise OpdsError("invalid URL") from None
     try:
         port = parts.port
-    except ValueError as exc:
-        raise OpdsError("invalid URL port") from exc
+    except ValueError:
+        raise OpdsError("invalid URL port") from None
     if port == 0:
         raise OpdsError("invalid URL port")
     return parts, port
@@ -290,8 +290,8 @@ def resolve_link(base_url, href):
         raise BrokenLinkError("empty link href")
     try:
         joined = urljoin(base_url, href.strip())
-    except ValueError as exc:
-        raise OpdsError("invalid URL") from exc
+    except ValueError:
+        raise OpdsError("invalid URL") from None
     return _validate_url(joined)
 
 

@@ -853,6 +853,25 @@ class NavigationTests(CatalogMixin):
             svc_exp.browse_next_page(exp_token)
         self.assertEqual(self.server.seen_paths, before)
 
+    def test_mint_capture_redirect_review_maps_malformed_url_to_catalog_error(self):
+        self.server.route(
+            "/opds",
+            feed_xml("F", [("1", "One", "A", "S", "1", "1.epub", "application/epub+zip")]),
+        )
+        svc = self.make_service(keyring_factory=lambda: None)
+        svc.save_config(f"{self.origin}/opds")
+        page = svc.browse_root_page()
+        preview_token = page["entries"][0]["preview_token"]
+        for bad_url in (
+            "http://[",
+            "http://example.com:99999/book.epub",
+            "http://example.com:0/book.epub",
+        ):
+            with self.subTest(bad_url=bad_url):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.mint_capture_redirect_review(preview_token, bad_url, None)
+                self.assertEqual(ctx.exception.status, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

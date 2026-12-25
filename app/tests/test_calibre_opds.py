@@ -738,6 +738,7 @@ class PolicyAndUrlTests(unittest.TestCase):
             "http://[::1]extra/feed",
             None,
             b"http://example.com/feed",
+            123,
         )
         for bad in malformed:
             with self.subTest(fn="_origin", url=bad):
@@ -750,9 +751,24 @@ class PolicyAndUrlTests(unittest.TestCase):
         with self.assertRaises(opds.OpdsError) as port_ctx:
             opds._origin("http://example.com:secret_pw/feed")
         self.assertNotIn("secret_pw", str(port_ctx.exception))
+        self.assertIsNone(port_ctx.exception.__cause__)
+        self.assertTrue(port_ctx.exception.__suppress_context__)
         with self.assertRaises(opds.OpdsError) as host_ctx:
             opds._validate_url("http://[secret_host]/feed")
         self.assertNotIn("secret_host", str(host_ctx.exception))
+        self.assertIsNone(host_ctx.exception.__cause__)
+        self.assertTrue(host_ctx.exception.__suppress_context__)
+        with self.assertRaises(opds.OpdsError) as cred_ctx:
+            opds._validate_url("http://secretuser:secretpass@[:8080/opds")
+        self.assertNotIn("secretuser", str(cred_ctx.exception))
+        self.assertNotIn("secretpass", str(cred_ctx.exception))
+        self.assertIsNone(cred_ctx.exception.__cause__)
+        self.assertTrue(cred_ctx.exception.__suppress_context__)
+        with self.assertRaises(opds.OpdsError) as resolve_ctx:
+            opds.resolve_link("http://localhost/opds", "http://[secret_href]")
+        self.assertNotIn("secret_href", str(resolve_ctx.exception))
+        self.assertIsNone(resolve_ctx.exception.__cause__)
+        self.assertTrue(resolve_ctx.exception.__suppress_context__)
 
         for bad_href in ("http://[", "//[", "http://example.com:0/next", "http://example.com:99999/next"):
             with self.subTest(fn="resolve_link", href=bad_href):
@@ -774,8 +790,12 @@ class PolicyAndUrlTests(unittest.TestCase):
         self.assertEqual(opds._origin("http://[::1]:8000/feed"), "http://[::1]:8000")
         self.assertEqual(opds._origin("https://[::1]/feed"), "https://[::1]")
         self.assertEqual(opds._origin("http://[2001:DB8::1]:8080/opds"), "http://[2001:db8::1]:8080")
+        self.assertEqual(opds._origin("http://[2001:db8:0:0:0:0:0:1]:8080/opds"),
+                         "http://[2001:db8:0:0:0:0:0:1]:8080")
         self.assertEqual(opds._origin("http://[::ffff:192.0.2.128]:8080/opds"),
                          "http://[::ffff:192.0.2.128]:8080")
+        self.assertEqual(opds._origin("http://example.com:80/feed"), "http://example.com:80")
+        self.assertEqual(opds._origin("https://[::1]:443/feed"), "https://[::1]:443")
         self.assertEqual(opds.safe_url("http://[::1]:8000/feed"), "http://[::1]/feed")
         self.assertEqual(opds.safe_url("https://[::1]/feed?token=secret&ok=1"),
                          "https://[::1]/feed?token=%3Credacted%3E&ok=1")
