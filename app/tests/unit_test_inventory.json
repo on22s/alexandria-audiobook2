@@ -3819,9 +3819,12 @@
   ]
   , "test_cast_group_multilingual": [
     "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_all_faker_international_names_unblocked"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_cast_saved_before_the_guard_still_loads"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_chinese_group_labels_detected_by_both_helpers"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_english_helper_parity_preserved"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_english_protected_labels_do_not_link_descriptions"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_european_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_existing_cast_keeps_its_digest_but_an_edit_cannot_add_a_group_alias"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_incremental_reply_rows_keep_protected_groups_out_of_description_merges"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_individual_non_english_and_control_labels_unblocked"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_japanese_group_labels_detected_by_both_helpers"
@@ -4530,6 +4533,7 @@
     "tests.test_character_roster.CharacterRosterTests.test_alias_conflicts_protected_labels_and_malformed_imports_are_refused"
     , "tests.test_character_roster.CharacterRosterTests.test_competing_decisions_cannot_steal_or_replace_existing_ids"
     , "tests.test_character_roster.CharacterRosterTests.test_import_requires_explicit_adds_and_returns_detached_records"
+    , "tests.test_character_roster.CharacterRosterTests.test_legacy_group_alias_can_be_read_but_not_proposed"
     , "tests.test_character_roster.CharacterRosterTests.test_merge_preserves_survivor_and_split_allocates_new_identity"
     , "tests.test_character_roster.CharacterRosterTests.test_rename_alias_and_retirement_are_explicit"
     , "tests.test_character_roster.CharacterRosterTests.test_retirement_history_and_decision_identity_lists_refuse_malformed_imports"
@@ -18109,6 +18113,8 @@
   ]
   , "test_property_cast_group_multilingual": [
     "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_individual_multilingual_names_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_japanese_given_names_with_a_joining_character_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_chinese_names_always_blocked"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_cjk_names_always_blocked_in_both_helpers"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_katakana_foreign_names_with_middle_dot_stay_unblocked"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_multilingual_groups_always_flagged_and_block_merges"

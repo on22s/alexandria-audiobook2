@@ -1068,10 +1068,11 @@ def _is_one_person_label(label):
     return bool(_ONE_PERSON_SHAPE_RE.fullmatch(shape))
 
 
-_GROUP_ALWAYS_SEPARATORS = ("/", "&", "+", "\uff0f", "\uff06", "\uff0b", "\u3001")
-_KATAKANA_FOREIGN_NAME_RE = re.compile(
-    r"^[\u30a1-\u30fa\u30fc-\u30fe]+(?:\u30fb[\u30a1-\u30fa\u30fc-\u30fe]+)+$"
-)
+_ASCII_GROUP_SEPARATORS = ("/", "&", "+")
+_GROUP_ALWAYS_SEPARATORS = _ASCII_GROUP_SEPARATORS + ("／", "＆", "＋", "、")
+# A middle dot can join parts of one name. Treat katakana and initials as evidence for that reading.
+_MIDDLE_DOT_RE = re.compile("[\u30fb\uff65]")
+_FOREIGN_NAME_PART_RE = re.compile("[\u30a1-\u30fa\u30fc-\u30fe\uff66-\uff9f]|^.?$")
 _HAS_CJK_OR_KANA_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 _HAS_LATIN_OR_CYRILLIC_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
 _MULTILINGUAL_PAREN_TAG_RE = re.compile(
@@ -1085,38 +1086,50 @@ _MULTILINGUAL_PAREN_TAG_RE = re.compile(
     r"УНИСОН|TUTTI|TUTTE|INSIEME)\s*\uff09)"
 )
 _CJK_CONJUNCTION_RE = re.compile(r"以及|および|及び|ならびに|並びに|[和与與及跟と]")
+# 和 and 与 are also part of names and words: 佐々木与次郎, 佐藤和佳奈, 古埃及女王. So a person must follow: a frequent
+# family name, 老王 or 小李, or (not after 及) a noun for a person.
+_ZH_PERSON_START_RE = re.compile(
+    "[王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭何高林罗羅郑鄭梁谢謝宋唐许許韩韓冯馮邓鄧曹彭曾肖蕭萧田董袁潘于蒋蔣蔡余杜"
+    "叶葉程苏蘇魏吕呂丁任沈姚卢盧姜崔钟鐘谭譚陆陸汪范金石廖贾賈韦韋付方白邹鄒孟熊秦邱江尹薛闫閻段雷侯龙龍史陶黎贺賀顾顧毛郝龚龔"
+    "邵万萬钱錢严嚴覃武戴莫孔向汤湯关關鲁魯施洪倪老小阿他她我你]|欧阳|歐陽|司马|司馬|诸葛|諸葛|上官")
+_ZH_PERSON_END_RE = re.compile("(?:[兵士人尚王后母父亲親长長师師爷爺]|公主|女儿|女兒|儿子|兒子|孩子|[男女][子孩])$")
+_ZH_WORD_WITH_CONJUNCTION_RE = re.compile(
+    "(?<=[温溫柔缓緩祥随隨谐諧共饱飽总總调調])和|和[尚善蔼藹睦气氣国國平]|(?<=[埃普])及|及[时時格]|(?<=[参參])[与與]|[与與][謝谢]野")
 _CJK_PAIR_ATOMS = frozenset("他她我你男女父母兄弟姐妹")
 _JA_HIRAGANA_RA_PLURALS = frozenset(
     "かれら ぼくら おれら わしら きみら やつら あいつら こいつら そいつら こどもら ひとら おとこら おんなら これら それら あれら".split()
 )
 _JA_TACHI_KANJI_STEMS = tuple(
-    "私 僕 俺 彼 彼女 君 人 男 女 子供 子ども 子 村人 兵士 衛兵 兵 市民 住民 生徒 学生 仲間 友人 家族 兄弟 姉妹 "
-    "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 親 者 奴 我".split()
+    "私 僕 俺 彼 彼女 君 人 男 女 子供 子ども 村人 兵士 衛兵 兵 市民 住民 生徒 学生 仲間 友人 家族 兄弟 姉妹 "
+    "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 弟子 男子 女子 王子 親 者 奴 我".split()
 )
-_CJK_EXACT_GROUP_WORDS = frozenset({"皆", "众", "衆"})
+_CJK_EXACT_GROUP_WORDS = frozenset({"皆", "众", "衆", "親子", "子達"})     # 藤原親子 and 金子達 are names.
+_JA_TACHI_WORDS = frozenset({"いたち", "かまいたち", "おいたち", "ついたち"})
+_JA_ONE_RELATIVE_RE = re.compile("お?(?:[母父](?:親|さん|上)?|親|祖[母父]|乳母|妻|夫|師匠?|主人|隊長)")   # 二人の母
+_CJK_PERSON_NOUN_END_RE = re.compile("[人子弟妹儿兒兵士盗盜贼賊匪民女男生徒客官将將汉漢童孩]$")     # 两个孩子的母亲
 _CJK_GROUP_SUFFIX_WORDS = tuple((
     "众人 眾人 人群 群众 群眾 大家 大伙儿 大伙 大夥兒 大夥 所有人 全部人 全员 全員 全体 全體 "
     "一家人 全家人 全家 一家子 一家老小 双胞胎 雙胞胎 孪生兄弟 孿生兄弟 孪生姐妹 孿生姐妹 双生子 雙生子 "
     "夫妻 夫妇 夫婦 两口子 兩口子 小两口 老两口 情侣 情侶 兄妹 姐弟 父子 母女 母子 父女 祖孙 祖孫 婆媳 师徒 師徒 主仆 主僕 "
     "俩人 倆人 两人 兩人 二人 三人 四人 五人 六人 七人 八人 九人 十人 数人 數人 几人 幾人 多人 诸人 諸人 群人 "
     "一伙人 一夥人 一群人 一帮人 一幫人 一班人 一队人 一隊人 一行人 一众人 一眾人 "
-    "齐声 齊聲 合唱团 合唱團 合唱 合声 合聲 异口同声 異口同聲 诸位 諸位 各位 老百姓 百姓 民众 民眾 大众 大眾 "
+    "齐声 齊聲 合唱团 合唱團 合唱 合声 合聲 异口同声 異口同聲 诸位 諸位 各位 老百姓 民众 民眾 大众 大眾 "
     "听众 聽眾 观众 觀眾 会众 會眾 教众 教眾 帮众 幫眾 官兵 警卫队 警衛隊 军队 軍隊 部队 部隊 卫队 衛隊 "
     "商队 商隊 船队 船隊 车队 車隊 小队 小隊 队伍 隊伍 团队 團隊 团伙 團夥 陪审团 陪審團 委员会 委員會 议会 議會 警方 "
     "みんな 皆さん みなさん 皆様 みなさま 皆さま 一同 人々 ひとびと 群衆 大衆 観衆 聴衆 観客 連中 一味 一団 一族 家族 一家 "
-    "カップル ペア 双子 ふたご 三つ子 四つ子 親子 斉唱 異口同音 両方 両者 双方 両名 諸君 方々 かたがた "
+    "カップル ペア 双子 ふたご 三つ子 四つ子 斉唱 異口同音 両方 両者 双方 両名 諸君 方々 かたがた "
     "数名 複数人 複数名 複数 大勢 老若男女 男女 ふたり さんにん よにん 二名 三名 四名 五名 二人組 三人組 四人組"
 ).split())
 _CJK_COUNT_CLASSIFIER_PREFIX_RE = re.compile(
-    r"^(?:(?:两|兩|二|三|四|五|六|七|八|九|十|百|千|万|萬|几|幾|数|數|多|[2-9]|[1-9]\d+)(?:个|個|名|位)"
-    r"|(?:一群|一伙|一夥|一帮|一幫|一队|一隊|一行|一班|一众|一眾|一对|一對|全体|全體|所有|全部|各位|诸位|諸位|複数|大勢|多数))"
+    r"^(?:(?:两|兩|二|三|四|五|六|七|八|九|十|百|千|万|萬|几|幾|数|數|多|[2-9]|[1-9]\d+)(?:个|個|名|位(?!尼|中将|少将|局|殿|入道))"
+    r"|(?:一群|一伙|一夥|一帮|一幫|一队|一隊|一班|一众|一眾|一对|一對|全体|全體|所有|全部|各位|诸位|諸位|複数|大勢|多数))"
     r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]"
 )
 _CJK_DIGIT_OR_PAIR_PREFIX_RE = re.compile(
-    r"^(?:(?:[2-9]|[1-9]\d+)(?:人|名|人組|兄弟|姐妹|姊妹)"
-    r"|(?:两|兩|二|三|四|五|六|七|八|九|十|几|幾|数|數|多)(?:兄弟|姐妹|姊妹|兄妹|姐弟|父子|母女|母子|父女|夫妻|夫妇|夫婦|双胞胎|雙胞胎))"
+    r"^(?:(?:[2-9]|[1-9]\d+)(?:[人名](?!目)|人組|兄弟|姐妹|姊妹|姉妹)"
+    r"|(?:两|兩|二|三|四|五|六|七|八|九|十|几|幾|数|數|多)(?:兄弟|姐妹|姊妹|姉妹|兄妹|姐弟|父子|母女|母子|父女|夫妻|夫妇|夫婦|双胞胎|雙胞胎))"
 )
-_CJK_LIANG_PREFIX_RE = re.compile(r"^[两兩][\u3400-\u4dbf\u4e00-\u9fff]")
+_CJK_LIANG_PREFIX_RE = re.compile("^[两兩][人男女老少村民士兵侍卫衛护護强強盗盜贼賊孩丫和道仆僕商官将將僧姐妹兄弟]")   # Not 两广总督.
 _CJK_ZHONG_PREFIX_RE = re.compile(
     r"^[众眾诸諸](?:人|将|將|兵|僧|官|臣|贼|賊|匪|徒|弟子|村民|宾客|賓客|护卫|護衛|侍卫|侍衛|卫兵|衛兵|士兵|丫鬟|位|兄弟|姐妹|长老|長老|百姓|乡亲|鄉親)"
 )
@@ -1127,14 +1140,28 @@ _JA_DIGIT_NO_PREFIX_RE = re.compile(r"^(?:[2-9]|[1-9]\d+)[人名]$")
 
 _EU_WORD_RE = re.compile(r"[^\W\d_]+|\d+")
 _EU_CONJUNCTIONS = frozenset({"et", "und", "и"})
-_EU_EN_TITLES = frozenset("mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt".split())
-_EU_PERSONAL_TITLES = _EU_EN_TITLES | frozenset((
-    "monsieur mme madame mlle mademoiselle herr frau fraulein fraeulein "
+_EU_PERSONAL_TITLES = frozenset((
+    "mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt monsieur mme madame mlle mademoiselle herr frau fraulein fraeulein "
     "senor senora senorita don dona signor signora senhor senhora "
     "господин госпожа мистер миссис доктор профессор"
 ).split())
+# Y joins two family names of one person too: ORTEGA Y GASSET. So an article, a title or a first name must follow.
+_ES_PERSON_STARTS = frozenset((
+    "el la los las un una su sus mi don dona senor senora senorita fray sor maria jose juan luis carlos ana pedro pablo "
+    "miguel antonio francisco manuel javier diego jorge fernando rafael andres alberto alejandro ramiro sancho lola "
+    "ines isabel carmen elena lucia marta laura rosa teresa julia clara sofia pilar dolores mercedes paula sara eva "
+    "beatriz catalina blanca luisa juana josefa ignacio enrique ricardo roberto felipe tomas vicente joaquin"
+).split())
+# A plural noun ends the label of a group if the label has only that noun or starts with one of these words. So JOHN DONNE,
+# HANS VOLK and ОТЕЦ ДЕВОЧКИ are one person each.
+_EU_LEADING_WORDS = frozenset((
+    "le la l les un une ce cet cette ces mes tes ses nos vos leurs der die das den dem ein eine el los las una unos unas "
+    "sus mis tus il lo i gli uno o a os as um uma uns umas meus minhas seus suas meine deine seine ihre unsere eure "
+    "мои твои его ее их наши ваши свои эти те"
+).split())
+_EU_BARE_NAMES = frozenset("amis donne jurado pareja coro volk kinder heere jungen damen bande gens conseil menge".split())
 _EU_PREPOSITIONS = frozenset((
-    "de du des a au aux dans en avec sur sous par pour chez entre sans del con sin por para al sobre bajo "
+    "d di da do della dello dell de du des a au aux dans en avec sur sous par pour chez entre sans del con sin por para al sobre bajo "
     "desde hacia nel nella dei degli delle dos das no na com sem "
     "von vom in im aus mit bei beim zu zum zur auf an am fur uber unter vor hinter neben zwischen durch ohne "
     "из в во на с со у от к ко о об при для без под над перед за между среди через"
@@ -1193,7 +1220,7 @@ _DE_ZERO_PLURAL_NOUNS = frozenset((
     "wächter waechter mädchen maedchen besucher diener arbeiter schüler schueler dorfbewohner stadtbewohner "
     "bewohner bürger buerger sprecher zuschauer zuhörer zuhoerer priester räuber raeuber ritter lehrer "
     "sänger saenger tänzer taenzer jäger jaeger fischer händler haendler künstler kuenstler wanderer "
-    "reisende reisenden angestellten verwandten bekannten alten"
+    "reisenden angestellten verwandten bekannten alten"
 ).split())
 _FR_PLURAL_DETERMINERS = frozenset(
     "les plusieurs quelques tous toutes deux trois quatre cinq sept huit neuf dix".split()
@@ -1213,27 +1240,30 @@ _ES_PLURAL_DETERMINERS = frozenset((
     "los las estos estas esos esas aquellos aquellas varios varias algunos algunas muchos muchas "
     "pocos pocas todos todas ambos ambas dos tres cuatro cinco seis siete ocho nueve diez"
 ).split())
+_ES_NAME_TAILS = frozenset("santos passos reis anjos ramos casas vegas palmas heras angeles rios arcos".split())   # DOS PASSOS
+_FR_PLURAL_ENDINGS = ("eurs", "iers", "iens", "istes", "euses", "ieres", "iennes")     # LES and DIX are first names too: LES ROBERTS.
 _ES_EXTRA_PLURAL_HEADS = frozenset("dos tres cuatro cinco seis siete ocho nueve diez".split())
 _RU_PLURAL_DETERMINERS = frozenset(
     "два две три четыре пять шесть семь восемь девять десять двое трое четверо пятеро оба обе все несколько многие эти те".split()
 )
+_EU_GROUP_STARTS = (_EU_LEADING_WORDS | _DE_PLURAL_DETERMINERS | _FR_PLURAL_DETERMINERS
+                    | _ES_PLURAL_DETERMINERS | _RU_PLURAL_DETERMINERS)
 
 
 def has_group_speaker_separator(name):
     """True if ``name`` contains an explicit multi-speaker separator (#3588).
 
     Recognizes ASCII (``/``, ``&``, ``+``), fullwidth (``／``, ``＆``, ``＋``),
-    and CJK enumeration separators (``、``, ``・``). Keeps single katakana
-    foreign names joined with ``・`` (such as ``ノラ・ベルク``) unblocked.
+    and CJK enumeration separators (``、``, ``・``, ``･``). Keeps foreign names joined
+    with ``・`` (``ノラ・ベルク``, ``ジョン・H・ワトソン``) unblocked.
     """
     text = unicodedata.normalize("NFC", remove_silent_word_characters(str(name or ""))).strip()
     if not text:
         return False
     if any(sep in text for sep in _GROUP_ALWAYS_SEPARATORS):
         return True
-    if "\u30fb" in text:
-        return not bool(_KATAKANA_FOREIGN_NAME_RE.fullmatch(text))
-    return False
+    parts = _MIDDLE_DOT_RE.split(text)
+    return len(parts) > 1 and not any(_FOREIGN_NAME_PART_RE.search(part.strip()) for part in parts)
 
 
 def _is_cjk_or_katakana_or_alnum(char):
@@ -1244,25 +1274,31 @@ def _is_cjk_or_katakana_or_alnum(char):
 
 
 def _has_cjk_top_level_conjunction(text):
+    # Only inspect the neighbors of each conjunction. A long label can contain many of them.
+    first_owner = max(text.find("的"), text.find("の"))
+    person_noun = _ZH_PERSON_END_RE.search(text)
     for match in _CJK_CONJUNCTION_RE.finditer(text):
         conj = match.group(0)
         start, end = match.span()
-        left = text[:start].strip()
-        right = text[end:].strip()
-        if not left or not right:
+        if not start or end == len(text) or start < first_owner:
             continue
-        if ("的" in right and "的" not in left) or ("の" in right and "の" not in left):
-            continue
-        spaced = (start > 0 and text[start - 1].isspace()
-                  and end < len(text) and text[end].isspace())
+        spaced = text[start - 1].isspace() and text[end].isspace()
         if conj in ("以及", "および", "及び", "ならびに", "並びに") or spaced:
             return True
+        left, right = start, end
+        while left and text[left - 1].isspace():
+            left -= 1
+        while right < len(text) and text[right].isspace():
+            right += 1
         if conj == "と":
-            if _is_cjk_or_katakana_or_alnum(left[-1]) and _is_cjk_or_katakana_or_alnum(right[0]):
+            if _is_cjk_or_katakana_or_alnum(text[left - 1]) and _is_cjk_or_katakana_or_alnum(text[right]):
                 return True
-        else:
-            if (len(left) >= 2 and len(right) >= 2) or (left in _CJK_PAIR_ATOMS and right in _CJK_PAIR_ATOMS):
-                return True
+        elif left == 1 and right == len(text) - 1 and text[0] in _CJK_PAIR_ATOMS and text[-1] in _CJK_PAIR_ATOMS:
+            return True
+        elif (left >= 2 and len(text) - right >= 2
+              and not _ZH_WORD_WITH_CONJUNCTION_RE.match(text, start)
+              and (_ZH_PERSON_START_RE.match(text, right) or (conj != "及" and person_noun))):
+            return True
     return False
 
 
@@ -1276,14 +1312,17 @@ def _is_cjk_group_speaker_label(text):
         left, right = head.rsplit("的", 1)
         left, right = left.strip(), right.strip()
         if right:
-            if _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(left):
+            if _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(left) and not _CJK_PERSON_NOUN_END_RE.search(left):
                 return True
             head = right
+    if "之" in head[1:-1]:
+        head = head.rsplit("之", 1)[1]
     if "の" in head:
         left, right = head.rsplit("の", 1)
         left, right = left.strip(), right.strip()
         if left and right:
-            if left in _JA_PLURAL_NO_PREFIXES or _JA_DIGIT_NO_PREFIX_RE.match(left):
+            if ((left in _JA_PLURAL_NO_PREFIXES or _JA_DIGIT_NO_PREFIX_RE.match(left))
+                    and not _JA_ONE_RELATIVE_RE.fullmatch(right)):
                 return True
             head = right
     if not head:
@@ -1292,7 +1331,7 @@ def _is_cjk_group_speaker_label(text):
         return True
     if len(head) >= 2 and head[-1] in ("们", "們", "俩", "倆") and _is_cjk_or_katakana_or_alnum(head[-2]):
         return True
-    if len(head) >= 3 and head.endswith("たち"):
+    if len(head) >= 3 and head.endswith("たち") and head not in _JA_TACHI_WORDS:
         return True
     if len(head) >= 2 and head.endswith("ら"):
         if head in _JA_HIRAGANA_RA_PLURALS:
@@ -1300,15 +1339,15 @@ def _is_cjk_group_speaker_label(text):
         if head != "自ら" and (0x4E00 <= ord(head[-2]) <= 0x9FFF
                              or 0x30A1 <= ord(head[-2]) <= 0x30FA or head[-2] == "\u30fc"):
             return True
-    if len(head) >= 2 and head[-1] in ("達", "等") and head != "友達":
+    if len(head) >= 2 and head[-1] in ("達", "等"):
         stem = head[:-1]
         if any(stem.endswith(suffix) for suffix in _JA_TACHI_KANJI_STEMS):
             return True
-    if any(head.endswith(word) for word in _CJK_GROUP_SUFFIX_WORDS):
+    if not head.startswith("第") and any(head.endswith(word) for word in _CJK_GROUP_SUFFIX_WORDS):
         return True
     if _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(head) or _CJK_DIGIT_OR_PAIR_PREFIX_RE.match(head):
         return True
-    if _CJK_LIANG_PREFIX_RE.match(head) and head not in ("两仪", "兩儀"):
+    if _CJK_LIANG_PREFIX_RE.match(head):
         return True
     if _CJK_ZHONG_PREFIX_RE.match(head):
         return True
@@ -1334,15 +1373,13 @@ def _is_european_group_speaker_label(text):
     if len(folded_words) >= 3:
         for i in range(1, len(folded_words) - 1):
             word = folded_words[i]
-            if word in _EU_CONJUNCTIONS:
+            if word in _EU_CONJUNCTIONS and (folded_words[i - 1], folded_words[i + 1]) != ("von", "zu"):
                 return True
-            if word == "y":
-                after_char = text[matches[i].end():matches[i].end() + 1]
-                if after_char != "." and folded_words[i - 1] not in _EU_EN_TITLES:
-                    return True
+            if word == "y" and folded_words[i + 1] in _ES_PERSON_STARTS and not text.startswith(".", matches[i].end()):
+                return True
     prep_index = len(folded_words)
     for i in range(1, len(folded_words) - 1):
-        if folded_words[i] in _EU_PREPOSITIONS or (i >= 2 and folded_words[i] in ("der", "des")):
+        if folded_words[i] in _EU_PREPOSITIONS or folded_words[i] == "der":
             prep_index = i
             break
     head_raw = raw_words[:prep_index]
@@ -1358,6 +1395,12 @@ def _is_european_group_speaker_label(text):
         return True
     last_raw = head_raw[-1].replace("ё", "е")
     last_folded = head_folded[-1]
+    if len(head_folded) == 1:
+        if last_folded in _EU_BARE_NAMES:
+            return False
+    elif not (head_folded[0] in _EU_GROUP_STARTS or head_raw[0] in _DE_PLURAL_DETERMINERS
+              or head_raw[0].endswith(("ые", "ие"))):
+        return False
     if last_raw in _EU_COLLECTIVE_OR_PLURAL_HEADS or last_folded in _EU_COLLECTIVE_OR_PLURAL_HEADS:
         return True
     if len(last_raw) >= 7 and last_raw.endswith("innen"):
@@ -1373,13 +1416,14 @@ def _is_european_group_speaker_label(text):
                 return True
             if (len(last_folded) >= 4 and last_folded[-1] in ("s", "x")
                     and last_folded not in _FR_EXCLUDED_S_WORDS
+                    and (first_folded not in ("les", "dix") or last_folded.endswith(_FR_PLURAL_ENDINGS))
                     and not last_folded.endswith(("ss", "us", "is", "os", "as"))):
                 return True
         if first_folded in _ES_PLURAL_DETERMINERS:
             if last_folded in _ES_EXTRA_PLURAL_HEADS:
                 return True
             if (len(last_folded) >= 4 and last_folded.endswith("s")
-                    and last_folded not in _FR_EXCLUDED_S_WORDS
+                    and last_folded not in _FR_EXCLUDED_S_WORDS | _ES_NAME_TAILS
                     and not last_folded.endswith(("ss", "us", "is"))):
                 return True
         if first_raw in _RU_PLURAL_DETERMINERS:
@@ -1392,43 +1436,59 @@ def is_group_mention(name):
     return bool(_GROUP_KEYWORD_RE.search((name or "").upper()))
 
 
+def _is_english_group_label(name):
+    """The rule before #3588. A cast on disk was saved under it, so loading one must not refuse more than this."""
+    return any(sep in name for sep in _ASCII_GROUP_SEPARATORS) or _has_english_group_words(name)
+
+
+def _has_english_group_words(name):
+    n = (name or "").upper()
+    if re.search(r"\bAND\b", n):
+        return True
+    return is_group_mention(n) and not _is_one_person_label(n)
+
+
 def is_group_speaker_label(name):
     """True if a speaker label denotes multiple characters speaking together
     (e.g. 'ALICE AND BOB', 'MARA/COLE (DUAL)', 'TWINS', 'CROWD', '众人',
     '村人たち', 'les gardes', 'die Soldaten', 'los soldados', 'толпа'). Such
     labels must never be merged into a single character — that would collapse
     two voices into one.
-    A label that mentions a group but clearly names one person is not a group (#3576, #3588)."""
-    if has_group_speaker_separator(name):
-        return True
+    A label that mentions a group but clearly names one person is not a group (#3576, #3588).
+    Prefer one person for ambiguous labels to avoid splitting that person's voice."""
+    return has_group_speaker_separator(name) or is_group_speaker_head(name)
+
+
+def is_group_speaker_head(name):
+    """Check words after the caller has checked separators on the full label.
+
+    The cast builder also strips possessives and prepositional phrases before this step.
+    """
     cleaned = unicodedata.normalize("NFC", remove_silent_word_characters(str(name or ""))).strip()
     if not cleaned:
         return False
-    n = cleaned.upper()
-    if re.search(r"\bAND\b", n):
-        return True
-    if is_group_mention(n) and not _is_one_person_label(n):
+    if _has_english_group_words(cleaned):
         return True
     if _HAS_CJK_OR_KANA_RE.search(cleaned) and _is_cjk_group_speaker_label(cleaned):
         return True
-    if _HAS_LATIN_OR_CYRILLIC_RE.search(cleaned) and _is_european_group_speaker_label(cleaned):
-        return True
-    return False
+    return bool(_HAS_LATIN_OR_CYRILLIC_RE.search(cleaned)) and _is_european_group_speaker_label(cleaned)
 
 
-def is_speaker_merge_allowed(variant, canonical):
+def is_speaker_merge_allowed(variant, canonical, *, saved=False):
     """Protect narration and groups, allowing the same group's spelling.
 
     Protected labels are compared by the same NFC/casefold/word identity the
     alias index uses, so ``UN-KNOWN``/``un known`` cannot be used as a spelling
     variant to launder a merge into UNKNOWN (#2203-adjacent reserved-edge bug).
+    ``saved`` is for a cast on disk: it keeps the group rule it was saved under.
     """
     protected_keys = {_identity_key(name) for name in (
         "NARRATOR", "NARRATION", "NARRATIVE", "UNKNOWN")}
     if (_identity_key(variant) in protected_keys
             or _identity_key(canonical) in protected_keys):
         return False
-    if is_group_speaker_label(variant) or is_group_speaker_label(canonical):
+    is_group = _is_english_group_label if saved else is_group_speaker_label
+    if is_group(variant) or is_group(canonical):
         first = get_normalized_speaker_label(
             get_case_folded(unicodedata.normalize("NFC", variant)))
         second = get_normalized_speaker_label(

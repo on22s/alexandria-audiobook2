@@ -672,10 +672,11 @@ def load_cast(path):
     return {**cast, "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def is_cast_alias_allowed(alias, name):
+def is_cast_alias_allowed(alias, name, *, saved=False):
     """May ``alias`` be another name for cast member ``name``? Narration,
-    UNKNOWN and group labels never merge into a character (#1913)."""
-    return is_speaker_merge_allowed(alias, name) and alias != "UNKNOWN"
+    UNKNOWN and group labels never merge into a character (#1913).
+    ``saved``: the cast is on disk already, so only the rule before #3588 may refuse it."""
+    return is_speaker_merge_allowed(alias, name, saved=saved) and alias != "UNKNOWN"
 
 
 def get_cast_identity_collisions(names, alias_to_name):
@@ -718,10 +719,11 @@ def get_cast_identity_collisions(names, alias_to_name):
     return sorted(rows, key=lambda row: (row["kind"], row["variants"]))
 
 
-def get_cast_from_data(data):
+def get_cast_from_data(data, *, saved=True):
     """The one cast validator, for a file (load_cast) and an edited list (the
     app's PUT /api/cast_list) alike. Returns load_cast's dict without the
-    file hash, which only a file has.
+    file hash, which only a file has. Readers keep the alias rules that
+    admitted existing casts. Builds and edits pass saved=False (#3588).
 
     Duplicate labels are refused only when main refused them (the same label
     twice after trim/upper/silent-removal); an accent-only collision main
@@ -755,7 +757,7 @@ def get_cast_from_data(data):
         names.append(name)
         groups.append([name] + aliases)
         for alias in aliases:
-            if not is_cast_alias_allowed(alias, name):
+            if not is_cast_alias_allowed(alias, name, saved=saved):
                 raise ValueError(f"protected cast alias: {alias} -> {name}")
             if alias in alias_to_name and alias_to_name[alias] != name:
                 raise ValueError(f"duplicate cast alias ownership: {alias}")

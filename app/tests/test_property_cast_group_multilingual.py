@@ -53,6 +53,8 @@ MULTILINGUAL_GROUPS_ST = st.sampled_from((
 
 ALWAYS_SEPARATORS_ST = st.sampled_from(("/", "&", "+", "／", "＆", "＋", "、"))
 KANJI_NAMES_ST = st.sampled_from(("张三", "李四", "王五", "林黛玉", "太郎", "花子", "田中太郎", "佐藤花子"))
+CHINESE_NAMES_ST = st.sampled_from(("张三", "李四", "王五", "林黛玉", "薛宝钗"))
+JAPANESE_NAMES_ST = st.sampled_from(("佐藤", "鈴木", "佐々木", "山田", "高橋"))
 KATAKANA_PART_ST = st.sampled_from(("ノラ", "ベルク", "ジョン", "スミス", "アリス", "ボブ", "メアリー", "ホームズ"))
 
 
@@ -60,7 +62,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     def test_uses_shared_hypothesis_profile(self):
         """Every property test in this module stays on the shared CI profile."""
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(5, len(configured), sorted(configured))
+        self.assertEqual(7, len(configured), sorted(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
@@ -123,24 +125,39 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     @given(
         left=KANJI_NAMES_ST,
         right=KANJI_NAMES_ST,
-        sep=st.one_of(ALWAYS_SEPARATORS_ST, st.just("・"), st.just("和"), st.just("と")),
+        sep=st.one_of(ALWAYS_SEPARATORS_ST, st.sampled_from(("・", "･", "と"))),
     )
     @example(left="张三", right="李四", sep="／")
     @example(left="张三", right="李四", sep="＆")
-    @example(left="张三", right="李四", sep="和")
     @example(left="太郎", right="花子", sep="と")
     @example(left="太郎", right="花子", sep="・")
+    @example(left="太郎", right="花子", sep="･")
     @example(left="太郎", right="花子", sep="、")
     def test_joined_cjk_names_always_blocked_in_both_helpers(self, left, right, sep):
         label = f"{left}{sep}{right}"
         self.assertIs(True, speaker_identity.is_group_speaker_label(label), label)
         self.assertIs(True, cast_list._is_cast_group_or_plural_label(label), label)
 
-    @given(parts=st.lists(KATAKANA_PART_ST, min_size=2, max_size=3))
-    @example(parts=["ノラ", "ベルク"])
-    @example(parts=["ジョン", "スミス"])
-    def test_katakana_foreign_names_with_middle_dot_stay_unblocked(self, parts):
-        label = "・".join(parts)
+    @given(left=CHINESE_NAMES_ST, right=CHINESE_NAMES_ST, sep=st.sampled_from("和与跟及"))
+    @example(left="张三", right="李四", sep="和")
+    @example(left="林平", right="李文", sep="和")
+    def test_joined_chinese_names_always_blocked(self, left, right, sep):
+        self.assertIs(True, speaker_identity.is_group_speaker_label(left + sep + right))
+        self.assertIs(True, cast_list._is_cast_group_or_plural_label(left + sep + right))
+
+    @given(family=JAPANESE_NAMES_ST, given_name=st.sampled_from(("和佳奈", "和歌子", "和一郎", "与次郎", "与三郎")))
+    @example(family="佐々木", given_name="与次郎")
+    def test_japanese_given_names_with_a_joining_character_stay_unblocked(self, family, given_name):
+        self.assertIs(False, speaker_identity.is_group_speaker_label(family + given_name))
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label(family + given_name))
+
+    @given(parts=st.lists(KATAKANA_PART_ST, min_size=2, max_size=3), initial=st.sampled_from(("", "H・", "J・R・")),
+           title=st.sampled_from(("", "氏", "さん", "教授", "伯爵", "嬢")))
+    @example(parts=["ノラ", "ベルク"], initial="", title="")
+    @example(parts=["ジョン", "スミス"], initial="", title="")
+    @example(parts=["ジョン", "ホームズ"], initial="H・", title="氏")
+    def test_katakana_foreign_names_with_middle_dot_stay_unblocked(self, parts, initial, title):
+        label = parts[0] + "・" + initial + "・".join(parts[1:]) + title
         self.assertIs(False, speaker_identity.is_group_speaker_label(label), label)
         self.assertIs(False, cast_list._is_cast_group_or_plural_label(label), label)
 

@@ -20,7 +20,7 @@ def _validate_id(value):
         raise ValueError('Expected an opaque character ID')
 
 
-def _get_entry_packet(source_characters, fingerprint, entries):
+def _get_entry_packet(source_characters, fingerprint, entries, *, saved=False):
     if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_ENTRIES:
         raise ValueError('Roster requires between 1 and 200 entries')
     cast, claims = [], []
@@ -42,7 +42,7 @@ def _get_entry_packet(source_characters, fingerprint, entries):
     validate_source_evidence_packet(source_characters, fingerprint, packet)
     # Share generation's protected-label and cross-character alias ownership rules.
     from three_pass_generate import get_cast_from_data
-    get_cast_from_data(cast)
+    get_cast_from_data(cast, saved=saved)
     return packet, cast
 
 
@@ -51,7 +51,7 @@ def validate_character_roster(roster):
     _require_keys(roster, ('schema', 'source_sha256', 'source_characters', 'entries', 'retired_ids'), 'Roster')
     if type(roster['schema']) is not int or roster['schema'] != 1:
         raise ValueError('Unsupported roster schema')
-    _get_entry_packet(roster['source_characters'], roster['source_sha256'], roster['entries'])
+    _get_entry_packet(roster['source_characters'], roster['source_sha256'], roster['entries'], saved=True)
     retired = roster['retired_ids']
     if not isinstance(retired, list) or len(retired) > MAX_RETIRED_IDS:
         raise ValueError('Retired character history exceeds the supported limit')

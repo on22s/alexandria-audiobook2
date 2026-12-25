@@ -371,7 +371,7 @@ def _iter_group_tokens(text):
 
 def _is_cast_group_or_plural_label(name):
     """True when ``name`` denotes a group or plural collection of speakers (#3481, #3588)."""
-    from speaker_identity import has_group_speaker_separator, is_group_speaker_label
+    from speaker_identity import has_group_speaker_separator, is_group_speaker_head
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
@@ -389,7 +389,7 @@ def _is_cast_group_or_plural_label(name):
                 head_text[possessives[0].end():possessives[-1].start()]):
             return True
         head_text = head_text[possessives[-1].end():]
-    if is_group_speaker_label(head_text):
+    if is_group_speaker_head(head_text):
         return True
     phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
     if not phrase:
@@ -2095,11 +2095,11 @@ def merge_cast_window(previous, contribution, contested=frozenset(), *, retry_di
     """Union established identities; drop conflicting aliases and carry contested keys (#3420)."""
     from three_pass_generate import get_cast_from_data
     if previous:
-        get_cast_from_data(previous)
+        get_cast_from_data(previous, saved=False)
     merged, dropped, conflicts, _, _ = _resolve_cast_window(
         previous, contribution, contested, retry_disputes=retry_disputes)
     if merged:
-        get_cast_from_data(merged)  # Safety invariant: all owners checked together.
+        get_cast_from_data(merged, saved=False)  # Safety invariant: all owners checked together.
     return merged, dropped, conflicts
 
 
@@ -2577,7 +2577,7 @@ def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None)
     """
     from three_pass_generate import get_cast_from_data
     try:
-        collisions = get_cast_from_data(cast)["identity_collisions"]
+        collisions = get_cast_from_data(cast, saved=False)["identity_collisions"]
     except ValueError as exc:
         raise _CastAdmissionError(str(exc)) from exc
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

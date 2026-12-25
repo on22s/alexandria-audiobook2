@@ -6,7 +6,9 @@ cast_list without blocking individual non-English or English character names.
 All test fixtures are synthetic.
 """
 
+import hashlib
 import json
+import tempfile
 import time
 import unicodedata
 import unittest
@@ -28,7 +30,7 @@ CHINESE_GROUP_LABELS = (
     "两兄弟", "兩兄弟", "三兄弟", "两姐妹", "兄弟俩", "姐妹俩", "父子俩",
     "一家人", "全家人", "全家", "双胞胎", "雙胞胎", "夫妻", "夫妇", "父子", "母女",
     "人群", "群众", "群眾", "大家", "大伙", "大伙儿", "所有人", "全员", "全体",
-    "张三和李四", "林黛玉和薛宝钗", "老王和小李", "张三与李四", "张三與李四",
+    "张三和李四", "林平和李文", "林黛玉和薛宝钗", "老王和小李", "张三与李四", "张三與李四",
     "张三跟李四", "张三及李四", "张三以及李四", "张三 和 李四", "他和她",
     "张三的母亲和李四的父亲", "老和尚和小和尚", "和尚与道士",
     "张三／李四", "张三＆李四", "张三＋李四", "张三、李四",
@@ -45,10 +47,10 @@ JAPANESE_GROUP_LABELS = (
     "村人達", "衛兵達", "子供達", "兵士達", "彼達", "私達", "彼等",
     "二人", "三人", "四人", "ふたり", "2人", "3人", "二人組",
     "二人の男", "三人の兵士", "数人の村人", "大勢の村人", "複数の兵士",
-    "双子", "ふたご", "夫婦", "親子", "連中", "家族", "一家", "田中一家",
+    "双子", "ふたご", "三姉妹", "夫婦", "親子", "連中", "家族", "一家", "田中一家",
     "太郎と花子", "田中太郎と佐藤花子", "アリスとボブ", "太郎とアリス", "男と女",
     "たろう と はなこ", "太郎および花子", "村の男と町の女",
-    "太郎・花子", "田中太郎・佐藤花子", "たろう・はなこ", "村人A・村人B", "ALICE・BOB",
+    "太郎・花子", "太郎･花子", "田中太郎・佐藤花子", "たろう・はなこ", "村人A・村人B", "ALICE・BOB",
     "太郎、花子", "太郎／花子", "太郎＆花子", "太郎＋花子",
     "村の村人たち", "城の衛兵たち", "太郎の友人たち", "太郎（全員）", "太郎 (斉唱)",
 )
@@ -130,9 +132,24 @@ INDIVIDUAL_NON_ENGLISH_LABELS = (
     "человек в толпе", "капитан стражи", "мать близнецов", "солдат", "стражник",
     # English false-positive controls
     "Les Brown", "Les Jones", "Les Miles", "Les Paul", "Des Smith",
-    "John Y. Smith", "Mr. Y Smith", "THE RAT", "ALICE", "ANDREW",
+    "John Y. Smith", "John Y. Martin", "John Y. Diego", "Mr. Y Smith", "THE RAT", "ALICE", "ANDREW",
     "A MAN IN THE CROWD", "THE MOTHER OF THE TWINS", "THE CAPTAIN OF THE GUARDS",
-    "THE MAN FROM LOS ANGELES",
+    "THE MAN FROM LOS ANGELES", "JOHN DONNE", "MARTIN AMIS", "LES ROBERTS", "LES MATTHEWS", "MARY Y SMITH",
+    # A person whose label has a plural, a joining word or a separator in it
+    "ジョン・H・ワトソン", "デイヴィッド･H･コール", "C・オーギュスト・デュパン", "ヴァン・ヘルシング教授", "シャーロック・ホームズ氏", "怪盗アルセーヌ・ルパン",
+    "ジャン＝ポール・マラー", "佐々木与次郎", "佐藤和佳奈", "山田和一郎", "長屋の与太郎", "二位尼", "三位中将", "二人の母", "2人目",
+    "かまいたち", "藤原親子", "金子達", "两个孩子的母亲", "一群强盗的首领", "众人之首", "两广总督", "少林和尚玄慈", "人民共和国士兵", "古埃及女王", "第三人",
+    "EINER DER MÄNNER", "ANFÜHRER DER BANDITEN", "MUTTER DER ZWILLINGE", "HANS VOLK", "Volk", "DONNE", "AMIS", "Jurado", "die Reisende", "Karl von und zu Liechtenstein",
+    "отец девочки", "мать девушки", "муж сестры", "командир группы", "le maître d'équipage", "chef d'équipe",
+    "uomo della folla", "o homem da multidão", "médico da família", "José Ortega y Gasset", "Ramón y Cajal", "dos Santos", "Rosa Jurado",
+)
+
+# Main loads such a cast. So must every later version, even if the alias is a group.
+SAVED_CASTS = (
+    {"name": "ジョン・H・ワトソン", "aliases": ["ワトソン"]},
+    {"name": "HANS KELLER", "aliases": ["EINER DER MÄNNER"]},
+    {"name": "张三", "aliases": ["众人"]},
+    {"name": "PIERRE", "aliases": ["LES GARDES"]},
 )
 
 
@@ -202,6 +219,8 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             ("ja_two", "二人は言った。太郎は言った。花子は言った。", "二人", ["太郎", "花子"]),
             ("ja_conj", "太郎と花子は言った。太郎は言った。花子は言った。", "太郎と花子", ["太郎", "花子"]),
             ("ja_dot", "太郎・花子は言った。太郎は言った。花子は言った。", "太郎・花子", ["太郎", "花子"]),
+            ("ja_half_dot", "太郎･花子は言った。太郎は言った。花子は言った。", "太郎･花子", ["太郎", "花子"]),
+            ("ja_sisters", "三姉妹は言った。春子は言った。花子は言った。", "三姉妹", ["春子", "花子"]),
             ("ja_comma", "太郎、花子は言った。太郎は言った。花子は言った。", "太郎、花子", ["太郎", "花子"]),
             ("fr_guards", "Alors les gardes parlèrent. Alors Pierre parla. Alors Luc parla.", "les gardes", ["Pierre", "Luc"]),
             ("de_soldiers", "Nun sprachen die Soldaten. Nun sprach Hans. Nun sprach Peter.", "die Soldaten", ["Hans", "Peter"]),
@@ -245,9 +264,31 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                     speaker_identity.get_saveable_alias_graph({expected_name: expected_aliases[0]})
                 self.assertEqual({}, speaker_identity.get_resolved_speaker_merge_map({expected_aliases[0]: expected_name}))
 
-                # three_pass_generate cast loader rejects protected group aliases.
-                with self.assertRaisesRegex(ValueError, "protected cast alias"):
-                    three_pass_generate.get_cast_from_data(parsed)
+                self.assertFalse(three_pass_generate.is_cast_alias_allowed(expected_aliases[0], expected_name))
+
+    def test_cast_saved_before_the_guard_still_loads(self):
+        for row in SAVED_CASTS:
+            with self.subTest(row=row):
+                loaded = three_pass_generate.get_cast_from_data([row])
+                self.assertEqual({row["aliases"][0]: row["name"]}, loaded["alias_to_name"])
+        for alias in ("THE CROWD", "ALICE AND BOB", "NARRATOR"):
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValueError, "protected cast alias"):
+                three_pass_generate.get_cast_from_data([{"name": "TOM", "aliases": [alias]}])
+
+    def test_existing_cast_keeps_its_digest_but_an_edit_cannot_add_a_group_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cast.json"
+            for name, alias in (("张三", "众人"), ("三姉妹", "花子"), ("PIERRE", "LES GARDES"), ("太郎", "太郎･花子")):
+                with self.subTest(name=name, alias=alias):
+                    rows = [{"name": name, "aliases": [alias]}]
+                    raw = json.dumps({"cast": rows, "provenance": {}}, ensure_ascii=False).encode()
+                    path.write_bytes(raw)
+                    loaded = three_pass_generate.load_cast(path)
+                    self.assertEqual({alias: name}, loaded["alias_to_name"])
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), loaded["sha256"])
+                    with self.assertRaisesRegex(ValueError, "protected cast alias"):
+                        cast_list.save_cast_list(str(path), rows)
+                    self.assertEqual(raw, path.read_bytes())
 
     def test_valid_individual_multilingual_cast_rows_pass_unblocked(self):
         cases = (
@@ -300,12 +341,21 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
         self.assertEqual([[speaker_identity.get_speaker_identity_key("庭の男")]], described2)
         self.assertEqual([("衛兵たち", "庭の男", cast_list._SEPARATE_SPEAKER_REASON)], dropped2)
 
+    def test_english_protected_labels_do_not_link_descriptions(self):
+        for label in ("ALICE AND BOB", "NARRATOR", "UNKNOWN"):
+            with self.subTest(label=label):
+                row = {"name": label, "aliases": ["THE GUARD"]}
+                named, described, _ = cast_list._get_reply_rows([row], [], [], {}, "The guard said.")
+                self.assertEqual([row], named)
+                self.assertEqual([], described)
+
     def test_long_multilingual_labels_finish_quickly(self):
         started = time.perf_counter()
         long_cjk = "林" * 20_000
         long_katakana = "ノラ・" * 5_000 + "ベルク"
         long_eu = "der alte Mann " * 2_000
         self.assertIs(False, speaker_identity.is_group_speaker_label(long_cjk))
+        self.assertIs(False, speaker_identity.is_group_speaker_label("和尚" * 10_000))
         self.assertIs(True, speaker_identity.is_group_speaker_label(long_cjk + "们"))
         self.assertIs(False, speaker_identity.is_group_speaker_label(long_katakana))
         self.assertIs(False, speaker_identity.is_group_speaker_label(long_eu))
