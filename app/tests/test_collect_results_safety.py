@@ -265,6 +265,8 @@ class RepeatScoresAndArtifactJsonSafetyTests(unittest.TestCase):
             ("rows_null", '{"rows": null}'),
             ("row_primitives", '{"rows": [123, "bad", null, [], true]}'),
             ("row_bad_artifact", '{"rows": [{"artifact": 123}]}'),
+            ("row_bad_artifact_exp", json.dumps({"rows": [{**_valid_repeat_row(), "artifact": 123}]})),
+            ("row_bad_artifact_note", '{"rows": [{"artifact": 123, "note": "orphan"}]}'),
             ("row_bad_experiment", json.dumps({"rows": [{**_valid_repeat_row(), "experiment": ["bad"]}]})),
             ("row_bad_experiment_int", json.dumps({"rows": [{**_valid_repeat_row(), "experiment": 123}]})),
             ("row_missing_md_cols", '{"rows": [{"artifact": "r.json", "experiment": "pipeline_repeat"}]}'),
@@ -805,6 +807,7 @@ class CollectResultsPropertyTests(unittest.TestCase):
     @example(document=[])
     @example(document={"rows": [{}]})
     @example(document={"rows": [{"artifact": "", "note": "orphan"}]})
+    @example(document={"rows": [{"artifact": 123, "note": "orphan"}]})
     def test_property_repeat_score_rows_returns_safe_dict_rows_for_any_json(self, document):
         rows = collector._get_repeat_score_rows(document)
         self.assertIsInstance(rows, list)
