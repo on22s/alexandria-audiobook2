@@ -213,6 +213,68 @@ class AbsRouteTests(unittest.TestCase):
             self.assertEqual(400, response.status_code)
             self.assertNotIn('route-secret', response.text)
 
+    def test_routes_return_400_for_malformed_ipv6_control_chars_userinfo_and_bad_ports(self):
+        client = TestClient(self.app, raise_server_exceptions=False)
+        with patch.object(editor, 'DATA_DIR', self.data_dir), \
+                patch.object(delivery, '_get_keyring', return_value=self.fake), client:
+            for bad_query in (
+                'http://%5B',
+                'http://@127.0.0.1:8000',
+                'http://127.0.0.1%09:8000',
+                'http://127.0.0.1%0a:8000',
+                'http://127.0.0.1:0',
+                'http://127.0.0.1:99999',
+                'https://example.com:abc',
+                'http://127.0.0.1:',
+            ):
+                with self.subTest(route='libraries', base_url=bad_query):
+                    response = client.get(f'/api/abs/libraries?base_url={bad_query}')
+                    self.assertEqual(400, response.status_code, response.text)
+            for bad_url in (
+                'http://[',
+                'http://@127.0.0.1:8000',
+                'http://127.0.0.1\t:8000',
+                'http://127.0.0.1\n:8000',
+                'http://127.0.0.1:8000/abs\x7f',
+                'http://127.0.0.1:0',
+                'http://127.0.0.1:99999',
+                'https://example.com:abc',
+                'http://127.0.0.1:',
+                'http://[::1]:',
+                'http://127.0.0.1:13378?',
+            ):
+                with self.subTest(route='config', base_url=bad_url):
+                    response = client.post('/api/abs/config', json={'base_url': bad_url})
+                    self.assertEqual(400, response.status_code, response.text)
+                    self.assertFalse(Path(self.data_dir, delivery.CONFIG_NAME).exists())
+
+            saved = client.post('/api/abs/config',
+                                json={'base_url': self.base, 'api_key': 'route-secret'})
+            self.assertEqual(200, saved.status_code, saved.text)
+            with patch.object(editor, '_abs_book_check', lambda token: None):
+                preview_body = dict(self._preview_body(), base_url='http://[')
+                preview_resp = client.post('/api/abs/preview', json=preview_body)
+                self.assertEqual(400, preview_resp.status_code, preview_resp.text)
+                send_body = dict(preview_body, preview_id='p1',
+                                 right_to_share=True, acknowledge_unknown=False)
+                send_resp = client.post('/api/abs/send', json=send_body)
+                self.assertEqual(400, send_resp.status_code, send_resp.text)
+
+    def test_routes_accept_valid_loopback_ipv6_and_https_prefix_urls(self):
+        client, patch_dir, patch_keyring = self._client()
+        with patch_dir, patch_keyring, client:
+            for valid_url in (
+                'http://localhost:13378',
+                'http://127.0.0.1:13378',
+                'http://[::1]:13378',
+                'https://abs.example.com',
+                'https://[2001:db8::1]:443/prefix',
+            ):
+                with self.subTest(base_url=valid_url):
+                    response = client.post('/api/abs/config', json={'base_url': valid_url})
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual(valid_url, response.json()['base_url'])
+
     def test_libraries_listing_uses_stored_key(self):
         client, patch_dir, patch_keyring = self._client()
         with patch_dir, patch_keyring, client:

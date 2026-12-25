@@ -235,7 +235,11 @@ class ModelRevisionsTests(unittest.TestCase):
         steps = json.loads(output)
         mlx_steps = [s for s in steps if s.get("params", {}).get("venv") == "mlx_env"]
         self.assertEqual(1, len(mlx_steps))
-        _python, *arguments = shlex.split(mlx_steps[0]["params"]["message"][1])
+        message = mlx_steps[0]["params"]["message"]
+        self.assertIsInstance(message, str)
+        install_command, download_command = message.split(" && ")
+        self.assertEqual("uv pip install -r requirements-mlx.txt", install_command)
+        _python, *arguments = shlex.split(download_command)
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "huggingface_hub.py").write_text(
                 "def snapshot_download(repo_id, revision):\n    print(repo_id, revision)\n    return '/none'\n", encoding="utf-8")

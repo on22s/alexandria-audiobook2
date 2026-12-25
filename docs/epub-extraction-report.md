@@ -138,9 +138,10 @@ hidden-bearing accepted document is substituted as UTF-8 and does load, so
 encoding support is not claimed end-to-end. A spine document is entirely
 hidden only when hidden omission actually removed narrated non-whitespace text
 **and no visible text remains after the cut**. "Visible" is the shared walker's
-answer on the substituted XML, not `ebooklib`'s body-only text: flow content
-outside `<body>` counts as visible (though `load_epub`'s own text stays
-body-only, as before), a head `<title>` does not, and a body `<title>` does.
+answer on the substituted XML, not `ebooklib`'s body-only text. Flow content
+outside `<body>` counts as visible, and `load_epub` keeps visible content after
+`</body>` too. A head `<title>` does not count as visible, and a body `<title>`
+does.
 The shape does not matter: a hidden root, a hidden body with nothing visible
 beside it, or all text inside hidden elements. In that case script extraction
 returns no chapter text (with no navigation target it returns `''`; a

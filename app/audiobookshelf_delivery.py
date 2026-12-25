@@ -242,17 +242,46 @@ def _is_loopback_host(hostname):
 
 def _validate_base_url(value):
     """Validate the server base URL; credentials in URLs are refused."""
-    raw = str(value or '').strip().rstrip('/')
-    if not raw or '\0' in raw or ' ' in raw:
+    if not isinstance(value, str):
         raise DeliveryError('Enter the Audiobookshelf server URL.', 400)
-    parsed = urlparse(raw)
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise DeliveryError('The server URL must not contain control characters or whitespace.', 400)
+    raw = value.strip(' ').rstrip('/')
+    if not raw:
+        raise DeliveryError('Enter the Audiobookshelf server URL.', 400)
+    if any(ch.isspace() for ch in raw):
+        raise DeliveryError('The server URL must not contain control characters or whitespace.', 400)
+    parsed = None
+    hostname = None
+    try:
+        parsed = urlparse(raw)
+        hostname = parsed.hostname
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        raise DeliveryError('The server URL is not valid.', 400)
+    if parsed.scheme not in ('http', 'https') or not hostname:
         raise DeliveryError('The server URL must start with http:// or https://.', 400)
-    if parsed.username or parsed.password:
+    if '@' in parsed.netloc:
         raise DeliveryError('Do not embed credentials in the server URL; use the API key field.', 400)
-    if parsed.query or parsed.fragment:
+    if '\\' in parsed.netloc:
+        raise DeliveryError('The server URL is not valid.', 400)
+    host_rest = parsed.netloc.split(']', 1)[1] if parsed.netloc.startswith('[') else parsed.netloc
+    if ':' in host_rest:
+        port_text = host_rest.split(':', 1)[1]
+        if not (port_text.isascii() and port_text.isdigit()):
+            raise DeliveryError('The server URL port must be between 1 and 65535.', 400)
+    port = None
+    port_valid = True
+    try:
+        port = parsed.port
+    except ValueError:
+        port_valid = False
+    if not port_valid or (port is not None and not (1 <= port <= 65535)):
+        raise DeliveryError('The server URL port must be between 1 and 65535.', 400)
+    if '?' in raw or '#' in raw:
         raise DeliveryError('The server URL must not contain a query string or fragment.', 400)
-    if parsed.scheme == 'http' and not _is_loopback_host(parsed.hostname):
+    if parsed.scheme == 'http' and not _is_loopback_host(hostname):
         raise DeliveryError(
             'Plain HTTP is only allowed for loopback servers (localhost/127.0.0.1). '
             'Use https:// for any other host.', 400)

@@ -1546,7 +1546,8 @@
             if (_systemStatsPending) { return; }
             _systemStatsPending = true;
             try {
-                const stats = await API.get('/api/system/stats');
+                // A lost response must release the single-flight guard for the next interval.
+                const stats = await API.get('/api/system/stats', {timeoutMs: 10000});
                 const buildWrap = document.getElementById('sys-build');
                 const gpuWrap = document.getElementById('sys-gpu');
                 const diskWrap = document.getElementById('sys-disk');

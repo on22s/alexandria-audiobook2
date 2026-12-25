@@ -4,6 +4,7 @@ import hashlib
 import asyncio
 import math
 import logging
+import ntpath
 import os
 import shutil
 import stat
@@ -238,11 +239,78 @@ class _MissingBuilderState:
 _MISSING_BUILDER_STATE = _MissingBuilderState()
 
 
+_MAX_BUILDER_STATE_DEPTH = 100
+
+
+def _is_builder_state_depth_exceeded(value, limit=_MAX_BUILDER_STATE_DEPTH):
+    """Iteratively check whether decoded JSON nests past limit."""
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            depth += 1
+            if depth > limit:
+                return True
+            stack.extend((item, depth) for item in current.values())
+        elif isinstance(current, (list, tuple)):
+            depth += 1
+            if depth > limit:
+                return True
+            stack.extend((item, depth) for item in current)
+    return False
+
+
+def _require_builder_project_name(raw_name: str) -> str:
+    """Reject hidden dot-prefixed names and sanitize valid dataset names."""
+    if not isinstance(raw_name, str) or raw_name.lstrip().startswith("."):
+        return _require_safe_filename("", "Invalid dataset name")
+    return _require_safe_filename(raw_name, "Invalid dataset name")
+
+
+def _reject_nonfinite_builder_json(constant):
+    raise ValueError(f"Non-finite JSON constant: {constant}")
+
+
+def _parse_finite_builder_float(value_str):
+    value = float(value_str)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON float")
+    return value
+
+
+def _open_regular_builder_state(state_path):
+    """Open a regular state.json without following symlinks or blocking on FIFOs."""
+    project_dir = os.path.dirname(state_path)
+    dir_info = os.lstat(project_dir)
+    if not stat.S_ISDIR(dir_info.st_mode):
+        raise OSError("Project path is not a directory")
+    info = os.lstat(state_path)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("State path is not a regular file")
+
+    def _opener(path, flags):
+        safe_flags = (
+            flags
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        fd = os.open(path, safe_flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("State path is not a regular file")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    return open(state_path, "r", encoding="utf-8", opener=_opener)
+
+
 def _load_builder_state_for_generation(name):
     """Verified absence is first-run; nonregular or unreadable state is a failure."""
     state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
     try:
-        os.lstat(state_path)
+        source = _open_regular_builder_state(state_path)
     except FileNotFoundError:
         return _MISSING_BUILDER_STATE
     except OSError as error:
@@ -250,13 +318,17 @@ def _load_builder_state_for_generation(name):
         raise AppError(500, "Dataset project state could not be read",
                        key='error.dataset.state_unreadable') from error
     try:
-        if not stat.S_ISREG(os.stat(state_path).st_mode):
-            raise OSError("State path is not a regular file")
-        with open(state_path, "r", encoding="utf-8") as source:
-            state = json.load(source)
+        with source:
+            state = json.load(
+                source,
+                parse_constant=_reject_nonfinite_builder_json,
+                parse_float=_parse_finite_builder_float,
+            )
+        if _is_builder_state_depth_exceeded(state):
+            raise ValueError("Builder state JSON is too deeply nested")
         if not isinstance(state, dict) or not isinstance(state.get("samples", []), list):
             raise ValueError("Expected a JSON object with a samples list")
-    except (OSError, json.JSONDecodeError, ValueError) as error:
+    except (OSError, json.JSONDecodeError, ValueError, RecursionError) as error:
         logger.warning("Failed to read builder state '%s' for generation: %s", name, get_safe_error(error))
         raise AppError(500, "Dataset project state could not be read",
                        key='error.dataset.state_unreadable') from error
@@ -385,7 +457,8 @@ def resolve_dataset_generation_inputs(name, *, requested, expected_count, expect
         metadata = creation_metadata or {}
         state = {"description": metadata.get("description", ""),
                  "global_seed": metadata.get("global_seed", ""), "samples": []}
-    samples = state.get("samples", [])
+    raw_samples = state.get("samples", [])
+    samples = raw_samples if isinstance(raw_samples, list) else []
     count = len(samples)
     if expected_count is not None and expected_count != count:
         raise AppError(409, "Dataset rows changed; regenerate", key='error.dataset.rows_changed')
@@ -469,9 +542,14 @@ def get_effective_dataset_seed(row_seed, global_seed):
 def get_merged_dataset_sample(row, existing=None):
     if _is_uninitialized_dataset_row(row):
         return dict(row)
-    sample = {"emotion": row.get("emotion", ""), "text": row.get("text", "").strip(),
+    raw_text = row.get("text", "")
+    text = raw_text.strip() if isinstance(raw_text, str) else ""
+    raw_emotion = row.get("emotion", "")
+    emotion = raw_emotion if isinstance(raw_emotion, str) else ""
+    sample = {"emotion": emotion, "text": text,
               "seed": row.get("seed", ""), "status": "pending", "audio_url": None}
-    if (existing is not None
+    if (isinstance(existing, dict)
+            and isinstance(existing.get("text", ""), str)
             and existing.get("text", "").strip() == sample["text"]
             and existing.get("emotion", "") == sample["emotion"]
             and existing.get("seed", "") == sample["seed"]):
@@ -496,19 +574,28 @@ def _browser_safe_dataset_row(row):
 def _load_builder_state(name):
     """Load project state from dataset builder working directory."""
     state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
-    if os.path.exists(state_path):
-        try:
-            with open(state_path, "r", encoding="utf-8") as f:
-                state = json.load(f)
-            if not isinstance(state, dict):
-                raise ValueError(f"Expected a JSON object, got {type(state).__name__}")
-            # Ensure new fields exist for backward compat
-            state.setdefault("description", "")
-            state.setdefault("global_seed", "")
-            state.setdefault("samples", [])
-            return state
-        except (OSError, json.JSONDecodeError, ValueError) as e:
-            logger.warning(f"Failed to load builder state '{name}': {get_safe_error(e)}")
+    try:
+        with _open_regular_builder_state(state_path) as f:
+            state = json.load(
+                f,
+                parse_constant=_reject_nonfinite_builder_json,
+                parse_float=_parse_finite_builder_float,
+            )
+        if _is_builder_state_depth_exceeded(state):
+            raise ValueError("Builder state JSON is too deeply nested")
+        if not isinstance(state, dict):
+            raise ValueError(f"Expected a JSON object, got {type(state).__name__}")
+        if not isinstance(state.get("samples", []), list):
+            raise ValueError(f"Expected a samples list, got {type(state.get('samples')).__name__}")
+        # Ensure new fields exist for backward compat
+        state.setdefault("description", "")
+        state.setdefault("global_seed", "")
+        state.setdefault("samples", [])
+        return state
+    except FileNotFoundError:
+        pass
+    except (OSError, json.JSONDecodeError, ValueError, RecursionError) as e:
+        logger.warning(f"Failed to load builder state '{name}': {get_safe_error(e)}")
     return {"description": "", "global_seed": "", "samples": []}
 
 def _save_builder_state(name, state):
@@ -523,26 +610,41 @@ async def dataset_builder_list():
     projects = []
     if os.path.isdir(DATASET_BUILDER_DIR):
         for name in sorted(os.listdir(DATASET_BUILDER_DIR)):
-            state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
-            if os.path.isfile(state_path):
+            if name.lstrip().startswith("."):
+                continue
+            project_dir = os.path.join(DATASET_BUILDER_DIR, name)
+            try:
+                dir_info = os.lstat(project_dir)
+            except OSError:
+                continue
+            if not stat.S_ISDIR(dir_info.st_mode):
+                continue
+            state_path = os.path.join(project_dir, "state.json")
+            try:
+                state_info = os.lstat(state_path)
+            except OSError:
+                continue
+            if stat.S_ISREG(state_info.st_mode):
                 state = _load_builder_state(name)
-                samples = state.get("samples", [])
+                raw_samples = state.get("samples", [])
+                samples = raw_samples if isinstance(raw_samples, list) else []
+                description = state.get("description", "")
                 projects.append({
                     "name": name,
-                    "description": state.get("description", ""),
+                    "description": description if isinstance(description, str) else "",
                     "sample_count": len(samples),
-                    "done_count": sum(1 for s in samples if s.get("status") == "done"),
+                    "done_count": sum(1 for s in samples if isinstance(s, dict) and s.get("status") == "done"),
                 })
     return projects
 
 @router.post("/api/dataset_builder/create")
 async def dataset_builder_create(request: DatasetBuilderCreateRequest):
     """Create a new dataset builder project."""
-    safe_name = _require_safe_filename(request.name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(request.name)
     work_dir = os.path.join(DATASET_BUILDER_DIR, safe_name)
     def create():
         with ensure_builder_project_mutation(safe_name, "Wait for dataset generation before creating its project"):
-            if os.path.exists(work_dir):
+            if os.path.lexists(work_dir):
                 raise HTTPException(status_code=400, detail=f"Project '{safe_name}' already exists")
             _save_builder_state(safe_name, {"description": "", "global_seed": "", "samples": []})
     await asyncio.to_thread(create)
@@ -550,10 +652,11 @@ async def dataset_builder_create(request: DatasetBuilderCreateRequest):
 
 def _dataset_builder_update_meta_sync(request: DatasetBuilderUpdateMetaRequest):
     """Invalidate cached samples whose inherited generation inputs changed."""
-    safe_name = _require_safe_filename(request.name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(request.name)
     with ensure_builder_project_mutation(safe_name, "Stop dataset generation before editing its metadata"):
         state = _require_existing_builder_state(safe_name)
-        existing = state.get("samples", [])
+        raw_existing = state.get("samples", [])
+        existing = raw_existing if isinstance(raw_existing, list) else []
         check_expected_dataset_metadata(state, request.expected_description,
                                         request.expected_global_seed)
         if request.expected_revisions is not None:
@@ -565,8 +668,12 @@ def _dataset_builder_update_meta_sync(request: DatasetBuilderUpdateMetaRequest):
         description_changed = state.get("description", "") != request.description
         seed_changed = get_effective_dataset_seed("", state.get("global_seed", "")) != get_effective_dataset_seed("", request.global_seed)
         state["samples"] = [
-            _invalidate_dataset_row_for_metadata(row) if (description_changed or
-                (seed_changed and get_effective_dataset_seed(row.get("seed", ""), "") < 0))
+            _invalidate_dataset_row_for_metadata(row) if (
+                isinstance(row, dict) and (
+                    description_changed or
+                    (seed_changed and get_effective_dataset_seed(row.get("seed", ""), "") < 0)
+                )
+            )
             else row for row in existing]
         state["description"] = request.description
         state["global_seed"] = request.global_seed
@@ -584,11 +691,12 @@ async def dataset_builder_update_meta(request: DatasetBuilderUpdateMetaRequest):
 
 def _dataset_builder_update_rows_sync(request: DatasetBuilderUpdateRowsRequest):
     """Update row definitions, preserving existing generation status/audio."""
-    safe_name = _require_safe_filename(request.name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(request.name)
     validate_dataset_row_definitions(request.rows)
     with ensure_builder_project_mutation(safe_name, "Stop dataset generation before editing its rows"):
         state = _require_existing_builder_state(safe_name)
-        existing = state.get("samples", [])
+        raw_existing = state.get("samples", [])
+        existing = raw_existing if isinstance(raw_existing, list) else []
         if request.expected_revisions is not None:
             revisions = request.expected_revisions
             if (request.expected_count is None or request.expected_count != len(existing)
@@ -627,14 +735,15 @@ async def dataset_builder_update_rows(request: DatasetBuilderUpdateRowsRequest):
     return await asyncio.to_thread(_dataset_builder_update_rows_sync, request)
 
 def _dataset_builder_edit_rows_sync(request: DatasetBuilderEditRowsRequest):
-    safe_name = _require_safe_filename(request.name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(request.name)
     validate_dataset_row_definitions([edit.row for edit in request.edits])
     indices = [edit.index for edit in request.edits]
     if len(set(indices)) != len(indices):
         raise HTTPException(status_code=400, detail="Each row may appear only once in an edit")
     with ensure_builder_project_mutation(safe_name, "Stop dataset generation before editing its rows"):
         state = _require_existing_builder_state(safe_name)
-        samples = state.get("samples", [])
+        raw_samples = state.get("samples", [])
+        samples = raw_samples if isinstance(raw_samples, list) else []
         if len(samples) != request.expected_count:
             raise HTTPException(status_code=409, detail="Dataset rows changed; reload before editing")
         for edit in request.edits:
@@ -659,7 +768,7 @@ async def dataset_builder_edit_rows(request: DatasetBuilderEditRowsRequest):
 
 def _generate_dataset_sample_sync(request: DatasetSampleGenRequest):
     """Generate a single dataset sample using VoiceDesign."""
-    safe_name = _require_safe_filename(request.dataset_name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(request.dataset_name)
 
     # Same "dataset_builder" slot as the sibling /generate_batch route -
     # fail fast before any setup work below. See F-043.
@@ -779,7 +888,7 @@ def _dataset_builder_generate_batch(request: DatasetBatchGenRequest):
     if not request.samples or len(request.samples) == 0:
         raise HTTPException(status_code=400, detail="No samples provided")
 
-    safe_name = _require_safe_filename(request.name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(request.name)
 
     work_dir = os.path.join(DATASET_BUILDER_DIR, safe_name)
     root_desc = request.description.strip()
@@ -878,7 +987,7 @@ def _dataset_builder_generate_batch(request: DatasetBatchGenRequest):
                 description = resolved[idx]["description"]
 
                 # Mark as generating (preserve existing fields like emotion, seed)
-                existing_s = samples_state[idx] if idx < len(samples_state) else {}
+                existing_s = samples_state[idx] if idx < len(samples_state) and isinstance(samples_state[idx], dict) else {}
                 samples_state[idx] = {
                     **{key: value for key, value in existing_s.items() if key != "error"},
                     "status": "generating", "text": text, "emotion": emotion, "description": description}
@@ -958,7 +1067,7 @@ def _dataset_builder_generate_batch(request: DatasetBatchGenRequest):
 @router.post("/api/dataset_builder/cancel")
 async def dataset_builder_cancel(name: Optional[str] = None):
     """Cancel the requested project's worker; unnamed callers target the active job."""
-    safe_name = _require_safe_filename(name, "Invalid dataset name") if name is not None else None
+    safe_name = _require_builder_project_name(name) if name is not None else None
     with _builder_task_lock:
         activity = get_builder_activity(safe_name) if safe_name is not None else None
         busy = activity["busy"] if activity is not None else is_task_running("dataset_builder", states=process_state)
@@ -970,11 +1079,12 @@ async def dataset_builder_cancel(name: Optional[str] = None):
 @router.get("/api/dataset_builder/status/{name}")
 async def dataset_builder_status(name: str):
     """Get per-sample generation status for a dataset builder project."""
-    safe_name = _require_safe_filename(name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(name)
     state = await asyncio.to_thread(_load_builder_state_for_generation, safe_name)
     if state is _MISSING_BUILDER_STATE:
         raise HTTPException(status_code=404, detail="Dataset builder project not found")
-    samples = state["samples"]
+    raw_samples = state.get("samples", [])
+    samples = raw_samples if isinstance(raw_samples, list) else []
     return {
         "description": state.get("description", ""),
         "global_seed": state.get("global_seed", ""),
@@ -986,15 +1096,19 @@ async def dataset_builder_status(name: str):
 
 def _dataset_builder_save_sync(request: DatasetSaveRequest):
     """Finalize dataset builder project as a training dataset."""
-    safe_name = _require_safe_filename(request.name, "Invalid dataset name")
+    safe_name = _require_builder_project_name(request.name)
 
     with ensure_builder_project_mutation(safe_name, "Wait for dataset generation before saving"):
         work_dir = os.path.join(DATASET_BUILDER_DIR, safe_name)
         state = _require_existing_builder_state(safe_name)
-        samples = state.get("samples", [])
+        raw_samples = state.get("samples", [])
+        samples = raw_samples if isinstance(raw_samples, list) else []
 
         # Collect completed samples
-        done_samples = [(i, s) for i, s in enumerate(samples) if s.get("status") == "done"]
+        done_samples = [
+            (i, s) for i, s in enumerate(samples)
+            if isinstance(s, dict) and s.get("status") == "done"
+        ]
         if not done_samples:
             raise HTTPException(status_code=400, detail="No completed samples to save")
         missing_samples = [
@@ -1065,14 +1179,14 @@ def _dataset_builder_save_sync(request: DatasetSaveRequest):
 
                     metadata_lines.append(json.dumps({
                         "audio_filepath": dest_filename,
-                        "text": sample.get("text", ""),
+                        "text": sample.get("text", "") if isinstance(sample.get("text", ""), str) else "",
                         "ref_audio": "ref.wav",
                     }, ensure_ascii=False))
 
                 # Copy ref sample and save its text for correct clone prompt alignment
                 ref_src = os.path.join(dataset_dir, f"sample_{ref_idx:03d}.wav")
                 shutil.copy2(ref_src, os.path.join(dataset_dir, "ref.wav"))
-                ref_text = ref_sample.get("text", "")
+                ref_text = ref_sample.get("text", "") if isinstance(ref_sample.get("text", ""), str) else ""
                 with open(os.path.join(dataset_dir, "ref_text.txt"), "w", encoding="utf-8") as f:
                     f.write(ref_text)
 
@@ -1099,12 +1213,38 @@ def _dataset_builder_save_sync(request: DatasetSaveRequest):
 async def dataset_builder_save(request: DatasetSaveRequest):
     return await asyncio.to_thread(_dataset_builder_save_sync, request)
 
+def _get_builder_delete_target(name: str):
+    """Resolve and validate a dataset builder project directory for deletion."""
+    if (
+        not isinstance(name, str)
+        or not name
+        or "\x00" in name
+        or "/" in name
+        or "\\" in name
+        or name.lstrip().startswith(".")
+        or os.path.isabs(name)
+        or ntpath.splitdrive(name)[0]
+    ):
+        _require_safe_filename("", "Invalid dataset name")
+    base_real = os.path.realpath(DATASET_BUILDER_DIR)
+    raw_dir = os.path.normpath(os.path.join(base_real, name))
+    if raw_dir == base_real or os.path.islink(raw_dir):
+        _require_safe_filename("", "Invalid dataset name")
+    work_dir = _safe_subpath(DATASET_BUILDER_DIR, name)
+    relative = os.path.relpath(work_dir, base_real)
+    parts = relative.split(os.sep)
+    if len(parts) != 1 or parts[0].lstrip().startswith("."):
+        _require_safe_filename("", "Invalid dataset name")
+    return work_dir, parts[0]
+
+
 def _dataset_builder_delete_sync(name: str):
     """Discard a dataset builder working project."""
-    work_dir = _safe_subpath(DATASET_BUILDER_DIR, name)
-    project_name = os.path.relpath(work_dir, os.path.realpath(DATASET_BUILDER_DIR)).split(os.sep)[0]
+    work_dir, project_name = _get_builder_delete_target(name)
     with ensure_builder_project_mutation(project_name, "Stop dataset generation before deleting its project"):
-        if not os.path.exists(work_dir):
+        if os.path.islink(work_dir):
+            _require_safe_filename("", "Invalid dataset name")
+        if not os.path.isdir(work_dir):
             raise HTTPException(status_code=404, detail="Dataset builder project not found")
         shutil.rmtree(work_dir)
         logger.info(f"Dataset builder project discarded: {name}")

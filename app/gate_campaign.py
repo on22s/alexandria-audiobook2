@@ -34,7 +34,7 @@ def get_campaign_document(path):
 
 def save_campaign_start(queue_path, journal_path):
     members = {}
-    for line in Path(queue_path).read_text().splitlines():
+    for line in Path(queue_path).read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
             continue
         name, adapter, dataset = line.split("\t")
