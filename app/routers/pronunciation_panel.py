@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, m
 
 import pronunciation
 from audio_validation import validate_generated_audio
-from book_state_transaction import ensure_book_state, get_book_operation_token
+from book_state_transaction import allow_damaged_export_records, ensure_book_state, get_book_operation_token
 from core import (project_manager, run_claimed_task_worker, process_state, ensure_book_switch_allowed,
                   is_task_running, _gpu_lock)
 from routers.editor import (check_chunk_identity, SCRIPT_PATH, _ensure_editor_chunks,
@@ -27,7 +27,7 @@ from speech_text import get_prelexicon_speech_normalization
 from tts import (is_voice_config_present, get_chunk_render_voice_selection)
 from timeline_anchors import resolve_timeline_anchors
 from utils import atomic_json_write, file_lock, safe_load_json
-from voice_storage import translate_book_storage_errors
+from voice_storage import raise_book_record_fault, translate_book_storage_errors
 
 router = APIRouter()
 MAX_DOCUMENT_BYTES = 1024 * 1024
@@ -318,7 +318,7 @@ def get_occurrence_response(request, row, rules, revision, projection, settings_
 
 def get_occurrence_editor(request):
     try:
-        with ensure_book_state(os.path.dirname(SCRIPT_PATH), recover=False):
+        with allow_damaged_export_records(), ensure_book_state(os.path.dirname(SCRIPT_PATH), recover=False):
             chunks = project_manager.get_saved_chunks()
             row = get_occurrence_target(request, chunks)
             rules, revision = get_occurrence_rule_document(row)
@@ -436,6 +436,7 @@ def save_occurrence_rules(request):
     try:
         return _save_occurrence_rules_admitted(request)
     except (OSError, ValueError) as error:
+        raise_book_record_fault(error)
         raise HTTPException(status_code=409, detail=(
             'Saved book state needs preparation or repair before saving occurrence rules.')) from error
 

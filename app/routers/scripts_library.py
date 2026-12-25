@@ -10,7 +10,8 @@ import shutil
 import uuid
 import contextlib
 from pathlib import Path
-from book_state_transaction import (ensure_book_state, apply_book_state_locked,
+from book_state_transaction import (ExportTransactionError, allow_damaged_export_records,
+                                    ensure_book_state, apply_book_state_locked,
                                     get_book_operation_token, get_book_snapshot,
                                     BookTransactionError, raise_if_saved_book_journal_invalid,
                                     BookJournalMigrationRequired,
@@ -39,8 +40,8 @@ from core import (
 )
 from project import CHAPTER_EXPORT_DIR
 from project_scope_exports import (PUBLICATIONS_FILE,
-                                   get_compacted_publication_receipts,
-                                   get_scope_export_inventory, read_book_state_bounded,
+                                   get_compacted_publication_receipts, get_export_record_fault,
+                                   get_scope_export_inventory, get_waiting_export_fault, read_book_state_bounded,
                                    read_publication_receipts, write_publication_ledger)
 from translated_edition import PROPOSALS_DIR as TRANSLATION_PROPOSALS_DIR
 from review_script import _checkpoint_path, clear_checkpoint
@@ -65,7 +66,7 @@ from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
 from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES
 from collection_overview import MAX_OVERVIEW_BOOKS
-from voice_storage import raise_book_fault, translate_voice_storage_errors
+from voice_storage import raise_book_fault, raise_book_record_fault, translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
 from bracket_roles import BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, get_book_bracket_roles, is_model_system_allowed
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
@@ -233,6 +234,22 @@ async def list_saved_scripts():
     """List saved scripts without blocking the FastAPI event loop on disk I/O."""
     return await asyncio.to_thread(_list_saved_scripts_sync)
 
+def _get_export_record_notice(*, recover):
+    """-> files and reason of a stopped export whose record is still there after a try to settle it, or None (#3958).
+
+    The caller holds the book. This reads only the records, so Workspace can
+    name one even if it can't read the book itself."""
+    fault = get_export_record_fault(DATA_DIR, recover=recover)
+    waiting = get_waiting_export_fault(DATA_DIR)  # It names each record that is left, also one beside a damaged one.
+    if waiting is None:
+        return None
+    if isinstance(fault, ExportTransactionError):
+        reason = fault.reason
+    else:  # Any other fault: the system refused the record itself, for example because another program holds it open.
+        reason = waiting.reason if fault is None else "folder"
+    return {"files": list(waiting.files), "reason": reason}
+
+
 def _get_book_workspace_sync():
     from book_workspace import get_book_workspace
     from routers.voices import get_voice_rows
@@ -240,9 +257,13 @@ def _get_book_workspace_sync():
 
     try:
         with ensure_book_state(DATA_DIR, recover=False):
+            # A stopped export: finish it now, or say why the book can't be changed (#3958).
+            export_record = _get_export_record_notice(recover=True)
             workspace = get_book_workspace(DATA_DIR, {"MP3": AUDIOBOOK_PATH, "M4B": M4B_PATH},
                                           get_voice_rows, project_manager.get_chunk_audio_path, export_states=process_state)
             workspace["collection_overview_limit"] = MAX_OVERVIEW_BOOKS
+            if export_record is not None:
+                workspace["export_record"] = export_record
             return workspace
     except (OSError, ValueError, TypeError, RecursionError, AttributeError, KeyError) as error:
         logger.warning("Book workspace inputs could not be read: %s: %s", type(error).__name__, str(error)[:240])
@@ -261,12 +282,19 @@ async def get_book_workspace_status():
 def _get_book_recovery_sync():
     from book_state_recovery import get_book_recovery_summary
     try:
-        return get_book_recovery_summary(DATA_DIR)
+        summary = get_book_recovery_summary(DATA_DIR)
     except (OSError, ValueError) as error:
         logger.warning("Book recovery state could not be read: %s: %s", type(error).__name__, str(error)[:240])
         raise HTTPException(status_code=409, detail=(
             "Book recovery state could not be read. Run python app/book_state_recovery.py inspect "
             "to see why. Nothing was changed.")) from error
+    try:
+        # Workspace asks here after it could not read the book, so this must not need the book (#3958).
+        with ensure_book_state(DATA_DIR, timeout=1, recover=False):
+            summary["export_record"] = _get_export_record_notice(recover=False)
+    except (OSError, ValueError):  # A stopped change of the book is named first, and a busy book is no fault.
+        summary["export_record"] = None
+    return summary
 
 
 @router.get("/api/book/recovery")
@@ -356,7 +384,7 @@ def _get_collection_overview_sync(names):
         # facts are captured; the per-book saved scan then runs under the
         # saved-book lock alone so inactive rows never queue behind it
         # (efficiency-7). Both admissions are recover=False throughout.
-        with (ensure_book_state(DATA_DIR, recover=False),
+        with (allow_damaged_export_records(), ensure_book_state(DATA_DIR, recover=False),
               ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR, recover=False)):
             active_workspace, active_saved_name, active_script_sha256, active_voice_sha256 = \
                 _capture_active_facts(safe_names)
@@ -783,7 +811,7 @@ def _load_script_sync(request: ScriptLoadRequest):
         from project_scope_exports import read_publication_journal, read_set_journal
         if (read_publication_journal(DATA_DIR) is not None
                 or read_set_journal(DATA_DIR) is not None):
-            _refuse_inspection('An export publication is pending; retry the load after recovery.')
+            raise_book_record_fault(get_waiting_export_fault(DATA_DIR))
         prior_state_valid = True
         try:
             state = read_book_state_bounded(DATA_DIR)
@@ -828,7 +856,7 @@ def _load_script_sync(request: ScriptLoadRequest):
                 prior_book_label = get_book_operation_identity(DATA_DIR, state=state)[1] or ''
                 prior_retired_rows = ProjectManager(
                     DATA_DIR, create_audio_dir=False)._get_saved_chunks_locked()
-            except (OSError, ValueError, RecursionError):
+            except (FileNotFoundError, ValueError, RecursionError):
                 prior_book_token = None
                 prior_retired_rows = []
         state.update(active_book_id=book_id, input_file_path=src,
@@ -915,28 +943,12 @@ def _load_script_sync(request: ScriptLoadRequest):
             removals.append(VOICE_CONFIG_PATH)
         if len(replacements['state.json']) > 4 * 1024**2:
             _refuse_inspection('Loaded book state exceeds the readable bound; existing files were preserved.')
-        staged_retired = None
-        if prior_book_token and prior_retired_rows:
-            try:
-                from audio_take_history import AudioTakeHistory
-                staged_retired = AudioTakeHistory(DATA_DIR).stage_retired_takes(
-                    prior_retired_rows, prior_book_token,
-                    book_label=prior_book_label, reason='book_load')
-            except (OSError, ValueError, RecursionError):
-                _refuse_inspection('Unable to preserve retired takes before loading the saved book; existing files were preserved.')
-        try:
+        from audio_take_history import preserve_retired_takes
+        with preserve_retired_takes(DATA_DIR, prior_retired_rows if prior_book_token else None, prior_book_token,
+                                    book_label=prior_book_label, reason='book_load'):
             apply_book_state_locked(DATA_DIR, replacements,
                                     [os.path.relpath(path, DATA_DIR) for path in removals],
                                     restore_export_receipts=prior_state_valid and _ledger_raw is not None)
-        except BaseException:
-            if staged_retired is not None:
-                staged_retired.abort()
-            raise
-        if staged_retired is not None:
-            try:
-                staged_retired.commit()
-            except (OSError, ValueError):
-                logger.warning("Unable to commit staged retired takes after loading script '%s'.", request.name)
         if discard_another_book_proposals:
             _discard_another_book_proposals()
         # Identity seam for the loading tab (DS3074): derive the response
