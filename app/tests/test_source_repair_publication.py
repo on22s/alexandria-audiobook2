@@ -226,6 +226,8 @@ class SourceRepairDurabilityTests(unittest.TestCase):
             self.assertEqual(content, destination.read_text(encoding='utf-8'))
             self.assertEqual([], list(root.glob('.*.tmp')))
             self.assertEqual(1, len(created_temps))
+            self.assertTrue(created_temps[0].startswith('.'))
+            self.assertTrue(created_temps[0].endswith('.tmp'))
             self.assertLessEqual(len(created_temps[0].encode('utf-8')), 32)
 
     def test_save_repair_text_syncs_file_and_parent_directory_and_closes_fd(self):
@@ -248,7 +250,10 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                 return fd
 
             def spy_fsync(fd):
-                events.append(('fsync_dir' if any(d == fd for d, _ in opened_dir_fds) else 'fsync_file', fd))
+                is_dir = any(d == fd for d, _ in opened_dir_fds)
+                if not is_dir:
+                    self.assertEqual(len('synced payload'.encode('utf-8')), os.fstat(fd).st_size)
+                events.append(('fsync_dir' if is_dir else 'fsync_file', fd))
                 return real_fsync(fd)
 
             def spy_close(fd):
@@ -339,6 +344,31 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                         sr.save_repair_text(destination, f'fallback {err_no}')
                     self.assertEqual([fake_dir_fd], closed)
                     self.assertEqual(f'fallback {err_no}', destination.read_text(encoding='utf-8'))
+
+            with self.subTest(case='dir_close_oserror_does_not_rollback_applied_result'):
+                output = root / 'close_err_out.txt'
+                report = root / 'close_err_report.json'
+                output.write_bytes(b'prior')
+                real_open = os.open
+                real_close = os.close
+                dir_fds = set()
+                def track_dir_open(path, flags, *args, _root=root, _fds=dir_fds, _open=real_open, **kwargs):
+                    fd = _open(path, flags, *args, **kwargs)
+                    if Path(path) == _root:
+                        _fds.add(fd)
+                    return fd
+                def fail_dir_close(fd, _fds=dir_fds, _close=real_close):
+                    if fd in _fds:
+                        _fds.remove(fd)
+                        _close(fd)
+                        raise OSError(errno.EIO, 'dir close failed')
+                    return _close(fd)
+                proxy = _OsProxy(name='posix', open=track_dir_open, close=fail_dir_close)
+                with patch.object(sr, 'os', proxy):
+                    published = sr.save_source_repair_result(report, {'ok': True}, output, 'committed')
+                self.assertTrue(published['applied'])
+                self.assertTrue(json.loads(report.read_text(encoding='utf-8'))['applied'])
+                self.assertEqual('committed', output.read_text(encoding='utf-8'))
 
     def test_backup_and_rollback_sync_parent_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -463,6 +493,29 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                      self.assertRaises(KeyboardInterrupt):
                     sr.save_source_repair_result(report, {}, output, 'repaired')
                 self.assertFalse(output.exists())
+
+            with self.subTest(case='keyboard_interrupt_rolls_back_present_output_and_backup'):
+                fresh = root / 'interrupted_fresh.txt'
+                real_save = sr.save_repair_text
+                calls = []
+                def interrupt_final(path, text):
+                    calls.append(Path(path))
+                    if len(calls) == 3:
+                        raise KeyboardInterrupt()
+                    return real_save(path, text)
+                with patch.object(sr, 'save_repair_text', side_effect=interrupt_final), \
+                     self.assertRaises(KeyboardInterrupt):
+                    sr.save_source_repair_result(report, {}, fresh, 'new text')
+                self.assertFalse(fresh.exists())
+
+                existing = root / 'interrupted_existing.txt'
+                existing.write_bytes(b'prior bytes')
+                calls.clear()
+                with patch.object(sr, 'save_repair_text', side_effect=interrupt_final), \
+                     self.assertRaises(KeyboardInterrupt):
+                    sr.save_source_repair_result(report, {}, existing, 'new text')
+                self.assertEqual(b'prior bytes', existing.read_bytes())
+                self.assertEqual([], list(root.glob('.*.tmp')))
 
     def test_temp_and_backup_cleanup_on_write_fsync_replace_and_backup_failures_preserves_primary_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -601,6 +654,29 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                 self.assertEqual(b'keep me', backups[0].read_bytes())
                 backups[0].unlink()
 
+            with self.subTest(case='rollback_replace_keyboard_interrupt_retains_backup'):
+                destination.write_text('keep me', encoding='utf-8')
+                real_save = sr.save_repair_text
+                real_replace = Path.replace
+                calls = []
+                def fail_final(path, text):
+                    calls.append(Path(path))
+                    if len(calls) == 3:
+                        raise OSError('final report failed')
+                    return real_save(path, text)
+                def interrupt_rollback(self_path, target):
+                    if '.backup.' in self_path.name:
+                        raise KeyboardInterrupt()
+                    return real_replace(self_path, target)
+                with patch.object(sr, 'save_repair_text', side_effect=fail_final), \
+                     patch.object(Path, 'replace', autospec=True, side_effect=interrupt_rollback), \
+                     self.assertRaises(KeyboardInterrupt):
+                    sr.save_source_repair_result(report, {}, destination, 'new text')
+                backups = list(root.glob('.*.backup.*.tmp'))
+                self.assertEqual(1, len(backups))
+                self.assertEqual(b'keep me', backups[0].read_bytes())
+                backups[0].unlink()
+
     def test_symlink_targets_are_rejected_without_touching_target_or_leaking_temps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -642,6 +718,12 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                 self.assertFalse(output.exists())
                 self.assertTrue(report_link.is_symlink())
                 self.assertEqual('{"keep": true}', report_target.read_text(encoding='utf-8'))
+                self.assertEqual([], list(root.glob('.*.tmp')))
+
+            with self.subTest(case='create_output_backup_refuses_broken_symlink'):
+                with self.assertRaisesRegex(OSError, 'symlink'):
+                    sr._create_output_backup(broken_link)
+                self.assertTrue(broken_link.is_symlink())
                 self.assertEqual([], list(root.glob('.*.tmp')))
 
     def test_non_regular_targets_and_backup_toctou_are_handled_safely(self):
@@ -697,3 +779,30 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                 self.assertEqual([expected_flags], seen_flags)
                 self.assertEqual([], list(root.glob('.*.tmp')))
                 self.assertIsNotNone(real_fstat)
+
+            with self.subTest(case='lstat_fifo_and_eacces_rejected_without_swallowing'):
+                regular = root / 'regular_fifo_mock.txt'
+                regular.write_text('hello', encoding='utf-8')
+                class _FifoStat:
+                    st_mode = stat.S_IFIFO | 0o600
+                with patch.object(os, 'lstat', return_value=_FifoStat()), \
+                     self.assertRaisesRegex(OSError, 'non-regular'):
+                    sr.save_repair_text(regular, 'overwrite fifo')
+                with patch.object(os, 'lstat', side_effect=PermissionError(errno.EACCES, 'denied')), \
+                     self.assertRaises(PermissionError):
+                    sr._reject_symlink_or_non_regular(regular)
+                sizes_at_fsync = []
+                real_fsync = os.fsync
+                def spy_fsync(fd):
+                    st_info = os.fstat(fd)
+                    if stat.S_ISREG(st_info.st_mode):
+                        sizes_at_fsync.append(st_info.st_size)
+                    return real_fsync(fd)
+                with patch.object(os, 'fsync', side_effect=spy_fsync):
+                    backup = sr._create_output_backup(regular)
+                try:
+                    self.assertIsNotNone(backup)
+                    self.assertEqual([5], sizes_at_fsync)
+                finally:
+                    if backup is not None:
+                        backup.unlink(missing_ok=True)

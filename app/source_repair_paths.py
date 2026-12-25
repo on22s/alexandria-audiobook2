@@ -41,7 +41,8 @@ def _sync_parent_directory(path):
         with contextlib.suppress(OSError):
             os.fsync(descriptor)
     finally:
-        os.close(descriptor)
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
 
 
 def _reject_symlink_or_non_regular(destination):
@@ -153,6 +154,9 @@ def save_source_repair_result(report_path, report, output_path=None, repaired_te
                         raise OSError(
                             f"Repair rollback failed; prior output preserved at {recovery_path}"
                         ) from rollback_error
+                    except BaseException:
+                        backup = None  # retain the prior output for explicit recovery
+                        raise
                     backup = None
                     _sync_parent_directory(destination)
                 else:
