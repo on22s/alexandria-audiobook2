@@ -3,6 +3,7 @@
 import concurrent.futures
 import copy
 import errno
+import hashlib
 import io
 import json
 import os
@@ -120,12 +121,13 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             closed = []
             real_close = os.close
 
-            def spy_close(fd):
+            def fail_close(fd):
                 closed.append(fd)
-                return real_close(fd)
+                real_close(fd)
+                raise OSError(errno.EBADF, "close err")
 
             with patch.object(review_script.os, "fdopen", side_effect=OSError("fdopen failed")), \
-                    patch.object(review_script.os, "close", side_effect=spy_close):
+                    patch.object(review_script.os, "close", side_effect=fail_close):
                 with self.assertRaisesRegex(OSError, "fdopen failed"):
                     review_script._atomic_write_bytes(str(target), b"data")
 
@@ -150,31 +152,71 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             opened = []
             synced = []
             closed = []
+            events = []
             real_open = os.open
+            real_fdopen = os.fdopen
             real_fsync = os.fsync
+            real_replace = os.replace
             real_close = os.close
+
+            class SpyStream:
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def __enter__(self):
+                    self._inner.__enter__()
+                    return self
+
+                def __exit__(self, *args):
+                    return self._inner.__exit__(*args)
+
+                def write(self, data):
+                    events.append("write")
+                    return self._inner.write(data)
+
+                def flush(self):
+                    events.append("flush")
+                    return self._inner.flush()
+
+                def fileno(self):
+                    return self._inner.fileno()
 
             def spy_open(path, flags, *args, **kwargs):
                 fd = real_open(path, flags, *args, **kwargs)
                 opened.append((os.fspath(path), flags, fd))
+                if os.fspath(path) == str(root):
+                    events.append("dir_open")
                 return fd
+
+            def spy_fdopen(fd, *args, **kwargs):
+                return SpyStream(real_fdopen(fd, *args, **kwargs))
 
             def spy_fsync(fd):
                 synced.append(fd)
+                events.append("fsync")
                 return real_fsync(fd)
+
+            def spy_replace(src, dst):
+                events.append("replace")
+                return real_replace(src, dst)
 
             def spy_close(fd):
                 closed.append(fd)
                 return real_close(fd)
 
             with patch.object(review_script.os, "open", side_effect=spy_open), \
+                    patch.object(review_script.os, "fdopen", side_effect=spy_fdopen), \
                     patch.object(review_script.os, "fsync", side_effect=spy_fsync), \
+                    patch.object(review_script.os, "replace", side_effect=spy_replace), \
                     patch.object(review_script.os, "close", side_effect=spy_close), \
                     patch.object(review_script.os, "unlink") as mock_unlink:
                 review_script._atomic_write_bytes(str(target), b'{"ok":true}')
 
             mock_unlink.assert_not_called()
             self.assertEqual(b'{"ok":true}', target.read_bytes())
+            self.assertLess(events.index("write"), events.index("flush"))
+            self.assertLess(events.index("flush"), events.index("fsync"))
+            self.assertLess(events.index("fsync"), events.index("replace"))
             if os.name != "nt":
                 expected_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                 dir_opens = [entry for entry in opened if entry[0] == str(root)]
@@ -184,6 +226,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
                 self.assertEqual(2, len(synced))
                 self.assertEqual(dir_fd, synced[-1])
                 self.assertIn(dir_fd, closed)
+                self.assertLess(events.index("replace"), events.index("dir_open"))
 
     def test_parent_directory_fsync_closes_fd_and_suppresses_oserror(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,6 +262,16 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
 
             self.assertEqual(b"payload", target.read_bytes())
             self.assertEqual([fake_dir_fd], closed)
+
+            # Falsy dir_fd == 0 must still be synced and closed.
+            zero_synced, zero_closed = [], []
+            with patch.object(review_script.os, "name", "posix"), \
+                    patch.object(review_script.os, "open", return_value=0), \
+                    patch.object(review_script.os, "fsync", side_effect=zero_synced.append), \
+                    patch.object(review_script.os, "close", side_effect=zero_closed.append):
+                review_script._fsync_directory(str(root))
+            self.assertEqual([0], zero_synced)
+            self.assertEqual([0], zero_closed)
 
     def test_parent_directory_fsync_suppresses_open_and_close_oserror(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -468,6 +521,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                 review_script._remap_voice_config(
                     str(over_vc), {"X": "Y"}, strict=True, stage_only=True
                 )
+            self.assertEqual(0, review_script._remap_voice_config(str(over_vc), {"X": "Y"}, strict=False))
 
     def test_remap_voice_config_keeps_bom_support(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -489,6 +543,18 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
         for depth in (depth_limit + 1, 500):
             with self.assertRaisesRegex(ValueError, "nesting exceeds maximum supported depth"):
                 review_script._remapped_voice_config(_nested_dict(depth), {"A": "B"})
+
+        nested_tuple = 0
+        for _ in range(depth_limit):
+            nested_tuple = (nested_tuple,)
+        self.assertFalse(review_script._json_nesting_exceeds(nested_tuple, depth_limit))
+        self.assertTrue(review_script._json_nesting_exceeds((nested_tuple,), depth_limit))
+        self.assertEqual([[0]], review_script._loads_bounded_json("[[0]]", limit=2))
+        with self.assertRaisesRegex(ValueError, "maximum supported depth"):
+            review_script._loads_bounded_json("[[[0]]]", limit=2)
+        with patch.object(review_script.json, "loads", side_effect=RecursionError("deep json")):
+            with self.assertRaisesRegex(ValueError, "maximum supported depth"):
+                review_script._loads_bounded_json("{}")
 
         shallow_cfg = {"ALICE": {"type": "custom", "voice": "Vivian"}}
         with patch.object(review_script.copy, "deepcopy", side_effect=RecursionError("stack exhausted")):
@@ -524,6 +590,13 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             out.write_bytes(inp_bytes)
             ckpt = Path(review_script._checkpoint_path(str(out)))
             ckpt.write_text(DEEP_OBJ, encoding="utf-8")
+            # Real deep checkpoint document (depth 1500) must be rejected on both
+            # Python 3.10 and Python 3.14 (where json.load parses depth 1500).
+            with self.assertRaisesRegex(ValueError, "checkpoint changed during completion reuse"):
+                review_script.ensure_reused_review_output_key_order(
+                    str(inp), str(out), source_rows, inp_bytes, "0" * 64,
+                    observed_output_bytes=inp_bytes,
+                )
             with patch.object(
                 review_script,
                 "load_generation_checkpoint_document",
@@ -547,7 +620,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             self.assertIsNone(review_script.load_checkpoint(str(out), 1, 1, 0, rows))
             self.assertIsNone(review_script.get_verified_checkpoint(str(out), "e", "i", "o"))
 
-            # Valid checkpoint header paired with deep published output file
+            # Valid checkpoint header paired with deep (1500 and limit+1) or BOM published output file
             src_sha = review_script._entries_fingerprint(rows)
             ckpt.write_text(json.dumps({
                 "batch_size": 1,
@@ -560,9 +633,68 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                 "batch_lengths": [1],
                 "failed_batches": [],
             }), encoding="utf-8")
-            # Should not raise RecursionError when reading deep published output
-            loaded = review_script.load_checkpoint(str(out), 1, 1, 0, rows)
-            self.assertTrue(loaded is None or isinstance(loaded, dict))
+            seen_published = []
+            real_validate = review_script.is_review_checkpoint_evidence_valid
+
+            def spy_validate(*args, **kwargs):
+                seen_published.append(kwargs.get("published_rows"))
+                return real_validate(*args, **kwargs)
+
+            over_limit_arr = "[" * (review_script.MAX_REVIEW_JSON_DEPTH + 1) + "0" + "]" * (review_script.MAX_REVIEW_JSON_DEPTH + 1)
+            with patch.object(review_script, "is_review_checkpoint_evidence_valid", side_effect=spy_validate):
+                for bad_bytes in (
+                    DEEP_ARR.encode("utf-8"),
+                    over_limit_arr.encode("utf-8"),
+                    BOM + json.dumps(rows).encode("utf-8"),
+                ):
+                    out.write_bytes(bad_bytes)
+                    review_script.load_checkpoint(str(out), 1, 1, 0, rows)
+            self.assertEqual([None, None, None], seen_published)
+
+            # Deep checkpoint document (1500 levels) must be rejected identically on
+            # Python 3.10 and Python 3.14 (where json.load parses depth 1500).
+            small_ckpt = root / "small_ckpt.json"
+            small_ckpt.write_text('{"a": [1]}', encoding="utf-8")
+            self.assertEqual({"a": [1]}, review_script._load_bounded_checkpoint_document(str(small_ckpt), limit=2))
+            small_ckpt.write_text('{"a": [[1]]}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "maximum supported depth"):
+                review_script._load_bounded_checkpoint_document(str(small_ckpt), limit=2)
+
+            deep_extra = "[" * 1500 + "0" + "]" * 1500
+            out.write_text(json.dumps(rows), encoding="utf-8")
+            deep_canonical = (
+                '[{"extra":' + deep_extra + ',"instruct":"","speaker":"NARRATOR","text":"hi"}]'
+            )
+            deep_out_sha = hashlib.sha256(deep_canonical.encode("utf-8")).hexdigest()
+            deep_ckpt_text = (
+                '{"execution_sha256":"e","batch_size":1,"context_window":0,'
+                f'"source_sha256":"{src_sha}","output_sha256":"{deep_out_sha}",'
+                '"completed_batches":1,"all_corrected":[{"speaker":"NARRATOR","text":"hi",'
+                f'"instruct":"","extra":{deep_extra}}}],"previous_tail":null,'
+                '"total_stats":{},"batch_lengths":[1],"source_offsets":[1],'
+                f'"failed_batches":[],"retained_sha256":"{deep_out_sha}"}}'
+            )
+            ckpt.write_text(deep_ckpt_text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "maximum supported depth"):
+                review_script._load_bounded_checkpoint_document(str(ckpt))
+            self.assertIsNone(review_script.get_verified_checkpoint(str(out), "e", src_sha, deep_out_sha))
+            self.assertIsNone(review_script.load_checkpoint(str(out), 1, 1, 0, rows, execution_sha256="e"))
+            matching_fact = {
+                "input_path": str(out),
+                "output_path": str(out),
+                "fingerprint": "e",
+                "settings_fingerprint": None,
+                "output_sha256": deep_out_sha,
+                "companions": {},
+                "summary": {"accounting_unverified": False},
+                "entries_before": 1,
+                "entries_after": 1,
+            }
+            with patch.object(review_script, "get_durable_review_fact", return_value=matching_fact):
+                matched_deep, *_ = review_script.get_reusable_review_completion(
+                    str(out), str(out), src_sha, deep_out_sha, "e", (), "forward", {}
+                )
+            self.assertTrue(matched_deep)
 
             # get_reusable_review_completion handles RecursionError from checkpoint load
             with patch.object(
@@ -576,12 +708,16 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             self.assertFalse(matched)
 
     def test_main_exits_cleanly_on_deep_script_json(self):
-        for fname, content in (("deep_arr.json", DEEP_ARR), ("deep_entry.json", DEEP_ENTRY_ARR)):
+        for fname, content in (
+            ("deep_arr.json", DEEP_ARR.encode("utf-8")),
+            ("deep_entry.json", DEEP_ENTRY_ARR.encode("utf-8")),
+            ("bom_script.json", BOM + b'[{"speaker":"NARRATOR","text":"hi","instruct":""}]'),
+        ):
             with self.subTest(fname=fname), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 src = root / fname
                 out = root / "out.json"
-                src.write_text(content, encoding="utf-8")
+                src.write_bytes(content)
                 buf = io.StringIO()
                 with patch("sys.argv", ["review_script.py", "--input", str(src), "--output", str(out)]), \
                         redirect_stdout(buf):

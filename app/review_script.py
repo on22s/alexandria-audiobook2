@@ -129,6 +129,21 @@ def _loads_bounded_json(raw, *, limit=MAX_REVIEW_JSON_DEPTH):
     return parsed
 
 
+def _load_bounded_checkpoint_document(path, *, limit=MAX_REVIEW_JSON_DEPTH):
+    """Load a checkpoint document and reject container nesting deeper than `limit`."""
+    try:
+        data = load_generation_checkpoint_document(path)
+    except RecursionError as error:
+        raise ValueError(
+            f"JSON nesting exceeds maximum supported depth ({limit})"
+        ) from error
+    if _json_nesting_exceeds(data, limit):
+        raise ValueError(
+            f"JSON nesting exceeds maximum supported depth ({limit})"
+        )
+    return data
+
+
 def _read_review_script_bytes(path):
     """Read one exact regular file without following an alias or blocking FIFO."""
     before = os.lstat(path)
@@ -291,8 +306,8 @@ def get_verified_checkpoint(output_path, execution_sha256, input_sha256, output_
     if not os.path.exists(path):
         return None
     try:
-        data = load_generation_checkpoint_document(path)
-    except (OSError, ValueError, RecursionError):
+        data = _load_bounded_checkpoint_document(path)
+    except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
         return None
@@ -686,8 +701,8 @@ def get_reusable_review_completion(input_path, output_path, input_sha256, output
         # Canonical replay: an indexed delta checkpoint stores its current state
         # in shards, so a raw read of the header cannot authenticate a run.
         try:
-            return load_generation_checkpoint_document(checkpoint_path)
-        except (OSError, ValueError, TypeError, RecursionError):
+            return _load_bounded_checkpoint_document(checkpoint_path)
+        except (OSError, ValueError, TypeError):
             return None
 
     def with_counts(fact):
@@ -1135,8 +1150,8 @@ def load_checkpoint(output_path, total_batches, batch_size, context_window, entr
     if not os.path.exists(path):
         return None
     try:
-        data = load_generation_checkpoint_document(path)
-    except (ValueError, OSError, RecursionError):
+        data = _load_bounded_checkpoint_document(path)
+    except (ValueError, OSError):
         return None
     if not isinstance(data, dict):
         print("Invalid review checkpoint shape - starting fresh.")
@@ -2992,8 +3007,8 @@ def ensure_reused_review_output_key_order(input_path, output_path, source_entrie
             raise ValueError('The completed review receipt changed during reuse.')
         if os.path.exists(checkpoint_path):
             try:
-                checkpoint = load_generation_checkpoint_document(checkpoint_path)
-            except (OSError, ValueError, TypeError, RecursionError) as error:
+                checkpoint = _load_bounded_checkpoint_document(checkpoint_path)
+            except (OSError, ValueError, TypeError) as error:
                 raise ValueError(
                     'A review checkpoint changed during completion reuse.') from error
             if (isinstance(checkpoint, dict)
