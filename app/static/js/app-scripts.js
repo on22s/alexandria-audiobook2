@@ -289,7 +289,7 @@
             const previewStatus = document.getElementById('design-status');
             if (previewStatus) { previewStatus.innerHTML = ''; }
             const saveStatus = document.getElementById('design-save-status');
-            if (saveStatus) { saveStatus.textContent = ''; }
+            if (saveStatus) { saveStatus.textContent = ''; if (saveStatus.dataset) { saveStatus.dataset.state = ''; } }
             stopDesignedVoicePlayback();
             const audio = document.getElementById('design-preview-audio');
             audio?.removeAttribute?.('src');
@@ -431,7 +431,7 @@
             const status = document.getElementById('design-save-status');
             window._designSavePending = true;
             if (button) { button.disabled = true; button.innerHTML = t('designer.save.saving', 'Saving…'); }
-            if (status) { status.textContent = t('designer.save.saving-status', 'Saving voice…'); }
+            if (status) { status.textContent = t('designer.save.saving-status', 'Saving voice…'); if (status.dataset) { status.dataset.state = 'saving'; } }
             try {
                 const result = await API.post('/api/voice_design/save', {
                     name,
@@ -470,6 +470,7 @@
             } catch (e) {
                 if (isDesignerGenerationCurrent(generation) && status) {
                     status.textContent = getActionErrorMessage(t('designer.save.error', 'Saving designed voice failed'), e, t('designer.save.error-recovery', 'Your form is retained. Check the voice library for the saved voice before trying again.'));
+                    if (status.dataset) { status.dataset.state = 'failed'; } // css/pixel-art.css reads it
                 }
                 showActionError(t('designer.save.error', 'Saving designed voice failed'), e, t('designer.save.error-recovery-toast', 'Your form is retained. Refresh the voice library and check whether the voice was saved before saving again.'));
             } finally {

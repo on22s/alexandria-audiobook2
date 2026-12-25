@@ -449,6 +449,7 @@ PR の宛先は `on22s/alexandria-audiobook2` の `main` です。コミット�
 - [Darkkingwill](https://github.com/Darkkingwill/alexandria-audiobook)：中止可能な結合と Result の修正（#534 で再実装）。
 - [cjdell](https://github.com/cjdell/alexandria-audiobook)：AMD APU の fp32 修正（#573）。
 - [XinchaoGou](https://github.com/XinchaoGou/alexandria-audiobook)：OpenAI 推論モデルのリクエスト形式、`env:NAME` の API キー（#574）、外部 TTS プールの着想（#532）。
+- [Pixel Grove](https://github.com/goemon-labs/pixel-grove)（作者：goemon-labs）：画面のドット絵（CC0 1.0）。スプライトシートは、その絵から本プロジェクトで作成しました。
 - モデル：Qwen3-TTS、Qwen3、Muse-Glimmer。
 - 注釈データ：Project Dialogism Novel Corpus（Vishnubhotla、Hammond、Hirst）、RiQuA（Papay & Padó）、DraCor。PDNC の注釈には明示されたライセンスがなく、利用許可を申請しています。
 - 参照朗読：Kokoro、LJSpeech、Hi-Fi TTS、AISHELL-3。
