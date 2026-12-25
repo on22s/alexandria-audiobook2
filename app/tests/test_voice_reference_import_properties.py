@@ -13,11 +13,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from hypothesis import given, strategies as st
-
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from tests import hypothesis_profile
+from hypothesis import given, strategies as st
 import voice_reference_import as vri
 
 
@@ -64,20 +63,46 @@ class VoiceReferenceImportPropertyTests(unittest.TestCase):
 
     @given(
         dev1=_UINT64,
-        dev2=_UINT64,
+        same_dev=st.booleans(),
+        other_dev=_UINT64,
         ino1=st.one_of(st.just(0), _UINT64),
-        ino2=st.one_of(st.just(0), _UINT64),
+        same_ino=st.booleans(),
+        other_ino=st.one_of(st.just(0), _UINT64),
         size1=_UINT64,
-        size2=_UINT64,
+        same_size=st.booleans(),
+        other_size=_UINT64,
         mtime1=_UINT64,
-        mtime2=_UINT64,
+        same_mtime=st.booleans(),
+        other_mtime=_UINT64,
         ctime1=_UINT64,
-        ctime2=_UINT64,
+        same_ctime=st.booleans(),
+        other_ctime=_UINT64,
         is_dir=st.booleans(),
     )
     def test_same_stat_identity_windows_cloud_drive_contract(
-        self, dev1, dev2, ino1, ino2, size1, size2, mtime1, mtime2, ctime1, ctime2, is_dir
+        self,
+        dev1,
+        same_dev,
+        other_dev,
+        ino1,
+        same_ino,
+        other_ino,
+        size1,
+        same_size,
+        other_size,
+        mtime1,
+        same_mtime,
+        other_mtime,
+        ctime1,
+        same_ctime,
+        other_ctime,
+        is_dir,
     ):
+        dev2 = dev1 if same_dev else other_dev
+        ino2 = ino1 if same_ino else other_ino
+        size2 = size1 if same_size else other_size
+        mtime2 = mtime1 if same_mtime else other_mtime
+        ctime2 = ctime1 if same_ctime else other_ctime
         before = SimpleNamespace(
             st_dev=dev1, st_ino=ino1, st_size=size1, st_mtime_ns=mtime1, st_ctime_ns=ctime1
         )

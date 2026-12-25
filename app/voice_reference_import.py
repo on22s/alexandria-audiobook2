@@ -19,6 +19,7 @@ Thresholds, with the reason each exists:
 - MIN_PEAK 0.05: below -26 dBFS peak the clip is effectively empty.
 """
 import contextlib
+import contextvars
 import errno
 import hashlib
 import io
@@ -47,20 +48,32 @@ MIN_PEAK = 0.05
 _REPARSE_POINT_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 _NAME_SURROGATE_TAG_BIT = 0x20000000
 _SPECIAL_OPEN_ERRNOS = frozenset(
-    code
-    for code in (
-        errno.ELOOP,
-        errno.EISDIR,
-        getattr(errno, "EMLINK", None),
-        getattr(errno, "ENXIO", None),
-        getattr(errno, "ENOTDIR", None),
-    )
-    if code is not None
+    c for c in (errno.ELOOP, errno.EISDIR, getattr(errno, "EMLINK", None),
+                getattr(errno, "ENXIO", None), getattr(errno, "ENOTDIR", None))
+    if c is not None
 )
 
 
+class _ImportTracker:
+    def __init__(self, dst_abs: str | None) -> None:
+        self.dst_abs = dst_abs
+        self.entered_normalize = False
+        self.published_stat: os.stat_result | None = None
+
+
+_ACTIVE_IMPORT_TRACKER: contextvars.ContextVar[_ImportTracker | None] = contextvars.ContextVar(
+    "voice_reference_import_tracker", default=None,
+)
+
+
+def _lstat_or_none(path: str) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+
 def _is_reparse_point(info: os.stat_result) -> bool:
-    """Return True when ``info`` marks a Windows reparse point or name surrogate."""
     reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", _REPARSE_POINT_ATTR)
     file_attrs = getattr(info, "st_file_attributes", 0) or 0
     reparse_tag = getattr(info, "st_reparse_tag", 0) or 0
@@ -68,24 +81,35 @@ def _is_reparse_point(info: os.stat_result) -> bool:
 
 
 def _same_stat_identity(before: os.stat_result, after: os.stat_result, *, is_dir: bool = False) -> bool:
-    """Return whether two stat results refer to the same filesystem entry.
-
-    Allows Windows cloud drives that report ``st_ino == 0`` when ``st_dev``
-    matches (and for regular files, size and timestamps match as well).
-    """
+    """Compare stat identities, allowing Windows ``st_ino == 0`` cloud drives when ``st_dev`` matches."""
     if before.st_dev != after.st_dev or before.st_ino != after.st_ino:
         return False
     if not is_dir and before.st_ino == 0:
+        b_size = getattr(before, "st_size", None)
+        b_mtime = getattr(before, "st_mtime_ns", None)
+        b_ctime = getattr(before, "st_ctime_ns", None)
         return (
-            getattr(before, "st_size", None) == getattr(after, "st_size", None)
-            and getattr(before, "st_mtime_ns", None) == getattr(after, "st_mtime_ns", None)
-            and getattr(before, "st_ctime_ns", None) == getattr(after, "st_ctime_ns", None)
+            b_size is not None and b_mtime is not None and b_ctime is not None
+            and b_size == getattr(after, "st_size", None)
+            and b_mtime == getattr(after, "st_mtime_ns", None)
+            and b_ctime == getattr(after, "st_ctime_ns", None)
         )
     return True
 
 
+def _same_file_snapshot(before: os.stat_result, after: os.stat_result) -> bool:
+    return (_same_stat_identity(before, after, is_dir=False) and after.st_size == before.st_size
+            and after.st_mtime_ns == before.st_mtime_ns and after.st_ctime_ns == before.st_ctime_ns)
+
+
+def _matches_published_stat(published: os.stat_result, current: os.stat_result) -> bool:
+    # POSIX rename(2) bumps st_ctime_ns while keeping st_dev/st_ino/st_size/st_mtime_ns;
+    # when st_ino == 0, _same_stat_identity also verifies Windows birthtime st_ctime_ns.
+    return (_same_stat_identity(published, current, is_dir=False)
+            and current.st_size == published.st_size and current.st_mtime_ns == published.st_mtime_ns)
+
+
 def _normalize_file_path(raw_path, *, label: str) -> tuple[str, str, str]:
-    """Validate and split a file path without following symlinks."""
     if isinstance(raw_path, (bytes, bytearray)) or not isinstance(raw_path, (str, os.PathLike)):
         raise ValueError(f"{label} path must be a string or path")
     path_str = os.fspath(raw_path)
@@ -100,8 +124,26 @@ def _normalize_file_path(raw_path, *, label: str) -> tuple[str, str, str]:
     return abs_path, parent_dir, name
 
 
+def _is_real_directory(path: str) -> bool:
+    info = _lstat_or_none(path)
+    return (info is not None and not stat.S_ISLNK(info.st_mode)
+            and not _is_reparse_point(info) and stat.S_ISDIR(info.st_mode))
+
+
+def _ensure_regular_stat(info: os.stat_result, *, label: str, refuse_hardlink: bool = False) -> None:
+    if stat.S_ISLNK(info.st_mode):
+        raise ValueError(f"{label} must not be a symbolic link")
+    if _is_reparse_point(info):
+        raise ValueError(f"{label} must not be a reparse point")
+    if stat.S_ISDIR(info.st_mode):
+        raise ValueError(f"{label} must not be a directory")
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{label} must be a regular file")
+    if refuse_hardlink and info.st_nlink > 1:
+        raise ValueError(f"{label} must not be a hard link")
+
+
 def _validate_destination_parent(parent_dir: str) -> os.stat_result:
-    """Ensure the destination parent exists and is a real directory."""
     try:
         info = os.lstat(parent_dir)
     except OSError as exc:
@@ -116,53 +158,27 @@ def _validate_destination_parent(parent_dir: str) -> os.stat_result:
 
 
 def _validate_destination_path(dst_path: str) -> os.stat_result | None:
-    """Validate ``dst_path`` if present; refuse links, FIFOs, directories, and reparse points."""
     try:
         info = os.lstat(dst_path)
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise ValueError("destination path could not be inspected") from exc
-    if stat.S_ISLNK(info.st_mode):
-        raise ValueError("destination must not be a symbolic link")
-    if _is_reparse_point(info):
-        raise ValueError("destination must not be a reparse point")
-    if stat.S_ISDIR(info.st_mode):
-        raise ValueError("destination must not be a directory")
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("destination must be a regular file")
-    if info.st_nlink > 1:
-        raise ValueError("destination must not be a hard link")
+    _ensure_regular_stat(info, label="destination", refuse_hardlink=True)
     return info
 
 
 def _open_regular_read_stream(abs_path: str, *, label: str):
-    """Open a regular file for reading without following symlinks or blocking on FIFOs."""
     before = os.lstat(abs_path)
-    if stat.S_ISLNK(before.st_mode):
-        raise ValueError(f"{label} must not be a symbolic link")
-    if _is_reparse_point(before):
-        raise ValueError(f"{label} must not be a reparse point")
-    if stat.S_ISDIR(before.st_mode):
-        raise ValueError(f"{label} must not be a directory")
-    if not stat.S_ISREG(before.st_mode):
-        raise ValueError(f"{label} must be a regular file")
-
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOINHERIT", 0)
-    )
+    _ensure_regular_stat(before, label=label)
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOINHERIT", 0))
     try:
         fd = os.open(abs_path, flags)
     except OSError as exc:
         if exc.errno in _SPECIAL_OPEN_ERRNOS:
             raise ValueError(f"{label} must be a regular file") from exc
         raise
-
     try:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
@@ -179,58 +195,47 @@ def _open_regular_read_stream(abs_path: str, *, label: str):
 
 
 def _validate_regular_input(abs_path: str, *, label: str) -> os.stat_result:
-    """Confirm ``abs_path`` is a readable regular file and return its opened stat."""
     with _open_regular_read_stream(abs_path, label=label) as stream:
         return os.fstat(stream.fileno())
 
 
 def _verify_regular_input_unchanged(abs_path: str, before: os.stat_result, *, label: str) -> None:
-    """Confirm ``abs_path`` was not swapped to another entry while decoding."""
-    try:
-        after = os.lstat(abs_path)
-    except OSError as exc:
-        raise ValueError(f"{label} changed during decode") from exc
-    if (
-        stat.S_ISLNK(after.st_mode)
-        or _is_reparse_point(after)
-        or not stat.S_ISREG(after.st_mode)
-        or not _same_stat_identity(before, after, is_dir=False)
-    ):
+    after = _lstat_or_none(abs_path)
+    if (after is None or stat.S_ISLNK(after.st_mode) or _is_reparse_point(after)
+            or not stat.S_ISREG(after.st_mode) or not _same_stat_identity(before, after, is_dir=False)):
         raise ValueError(f"{label} changed during decode")
 
 
-def _format_decode_error(exc: Exception) -> str:
-    """Format a decode failure without exposing raw host filesystem paths."""
+def _format_safe_error(prefix: str, exc: Exception) -> str:
     if isinstance(exc, subprocess.CalledProcessError):
-        return f"could not decode audio: decoder exited with status {exc.returncode}"
+        return f"{prefix}: decoder exited with status {exc.returncode}"
     if isinstance(exc, subprocess.TimeoutExpired):
-        return "could not decode audio: decoder timed out"
+        return f"{prefix}: decoder timed out"
     if isinstance(exc, OSError):
-        if exc.filename is not None or exc.filename2 is not None:
-            detail = exc.strerror or type(exc).__name__
-            return f"could not decode audio: {detail}"
-        return f"could not decode audio: {exc}"
-    return f"could not decode audio: {exc}"
+        text = str(exc)
+        if (exc.filename is not None or exc.filename2 is not None
+                or "/" in text or "\\" in text or os.sep in text):
+            detail = exc.strerror
+            if not detail or "/" in detail or "\\" in detail or os.sep in detail:
+                detail = type(exc).__name__
+            return f"{prefix}: {detail}"
+        return f"{prefix}: {text}"
+    return f"{prefix}: {exc}"
+
+
+def _format_decode_error(exc: Exception) -> str:
+    return _format_safe_error("could not decode audio", exc)
 
 
 def _format_normalise_error(exc: Exception) -> str:
-    """Format a normalisation/export failure without leaking raw host paths."""
-    if isinstance(exc, OSError) and (exc.filename is not None or exc.filename2 is not None):
-        detail = exc.strerror or type(exc).__name__
-        return f"could not normalise audio: {detail}"
-    return f"could not normalise audio: {exc}"
+    return _format_safe_error("could not normalise audio", exc)
 
 
 def _fsync_parent_dir(parent_dir: str) -> None:
-    """Best-effort durability sync on the parent directory on POSIX."""
     if os.name == "nt":
         return
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
+    flags = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     dir_fd = -1
     try:
         dir_fd = os.open(parent_dir, flags)
@@ -243,25 +248,15 @@ def _fsync_parent_dir(parent_dir: str) -> None:
                 os.close(dir_fd)
 
 
-def _write_normalized_audio_atomic(
-    audio,
-    abs_dst: str,
-    parent_dir: str,
-    parent_before: os.stat_result,
-    dst_before: os.stat_result | None,
-) -> None:
-    """Stage normalized WAV beside ``abs_dst``, fsync, recheck identity, and replace atomically."""
+def _write_normalized_audio_atomic(audio, abs_dst: str, parent_dir: str,
+                                   parent_before: os.stat_result, dst_before: os.stat_result | None) -> None:
     fd = -1
     tmp_path: str | None = None
     replaced = False
     try:
         try:
             normalized = audio.set_channels(1).set_frame_rate(TARGET_RATE).set_sample_width(2)
-            fd, tmp_path = tempfile.mkstemp(
-                prefix=".ref_import_",
-                suffix=".wav.tmp",
-                dir=parent_dir,
-            )
+            fd, tmp_path = tempfile.mkstemp(prefix=".ref_import_", suffix=".wav.tmp", dir=parent_dir)
             stream = os.fdopen(fd, "wb+")
             fd = -1
             with stream as target:
@@ -280,25 +275,21 @@ def _write_normalized_audio_atomic(
         if dst_before is None:
             if dst_after is not None:
                 raise ValueError("destination appeared during normalisation")
-        elif dst_after is None or not _same_stat_identity(dst_before, dst_after, is_dir=False):
+        elif dst_after is None or not _same_file_snapshot(dst_before, dst_after):
             raise ValueError("destination changed during normalisation")
 
-        try:
-            tmp_after = os.lstat(tmp_path)
-        except OSError as exc:
-            raise ValueError("staged audio file disappeared before replace") from exc
-        if (
-            stat.S_ISLNK(tmp_after.st_mode)
-            or _is_reparse_point(tmp_after)
-            or not stat.S_ISREG(tmp_after.st_mode)
-            or tmp_after.st_nlink > 1
-            or not _same_stat_identity(tmp_before, tmp_after, is_dir=False)
-        ):
+        tmp_after = _lstat_or_none(tmp_path)
+        if (tmp_after is None or stat.S_ISLNK(tmp_after.st_mode) or _is_reparse_point(tmp_after)
+                or not stat.S_ISREG(tmp_after.st_mode) or tmp_after.st_nlink > 1
+                or not _same_stat_identity(tmp_before, tmp_after, is_dir=False)):
             raise ValueError("staged audio file changed before replace")
 
         try:
             os.replace(tmp_path, abs_dst)
             replaced = True
+            tracker = _ACTIVE_IMPORT_TRACKER.get()
+            if tracker is not None and tracker.dst_abs == abs_dst:
+                tracker.published_stat = tmp_before
         except Exception as exc:                            # noqa: BLE001
             raise ValueError(_format_normalise_error(exc)) from exc
 
@@ -307,7 +298,7 @@ def _write_normalized_audio_atomic(
         if fd >= 0:
             with contextlib.suppress(OSError):
                 os.close(fd)
-        if not replaced and tmp_path is not None:
+        if not replaced and tmp_path is not None and _is_real_directory(parent_dir):
             with contextlib.suppress(OSError):
                 os.unlink(tmp_path)
 
@@ -318,8 +309,11 @@ def normalize_reference_audio(src, dst, channel="mix"):
     Raises ValueError when decoding, normalising, or exporting fails."""
     from pydub import AudioSegment
 
-    abs_src, _, _ = _normalize_file_path(src, label="source audio")
     abs_dst, parent_dir, _ = _normalize_file_path(dst, label="destination")
+    tracker = _ACTIVE_IMPORT_TRACKER.get()
+    if tracker is not None and tracker.dst_abs == abs_dst:
+        tracker.entered_normalize = True
+    abs_src, _, _ = _normalize_file_path(src, label="source audio")
     parent_before = _validate_destination_parent(parent_dir)
     dst_before = _validate_destination_path(abs_dst)
 
@@ -368,29 +362,26 @@ def measure_reference_audio(path):
     n = silent = clipped = 0
     peak = 0.0
     digest = hashlib.sha256()
-    with _open_regular_read_stream(abs_path, label="reference audio") as stream:
-        opened = os.fstat(stream.fileno())
-        with sf.SoundFile(stream, mode="r", closefd=False) as audio:
-            rate = audio.samplerate
-            for samples in audio.blocks(blocksize=24000, dtype="float32", always_2d=True):
-                mono = samples.mean(axis=1) if samples.shape[1] > 1 else samples[:, 0]
-                amplitude = np.abs(mono)
-                n += int(mono.size)
-                peak = max(peak, float(np.max(amplitude)))
-                silent += int(np.count_nonzero(amplitude < 0.001))
-                clipped += int(np.count_nonzero(amplitude >= 0.999))
-        stream.seek(0)
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-        after = os.fstat(stream.fileno())
-        if (
-            not stat.S_ISREG(after.st_mode)
-            or not _same_stat_identity(opened, after, is_dir=False)
-            or after.st_size != opened.st_size
-            or after.st_mtime_ns != opened.st_mtime_ns
-            or after.st_ctime_ns != opened.st_ctime_ns
-        ):
-            raise ValueError("reference audio changed during measurement")
+    try:
+        with _open_regular_read_stream(abs_path, label="reference audio") as stream:
+            opened = os.fstat(stream.fileno())
+            with sf.SoundFile(stream, mode="r", closefd=False) as audio:
+                rate = audio.samplerate
+                for samples in audio.blocks(blocksize=24000, dtype="float32", always_2d=True):
+                    mono = samples.mean(axis=1) if samples.shape[1] > 1 else samples[:, 0]
+                    amplitude = np.abs(mono)
+                    n += int(mono.size)
+                    peak = max(peak, float(np.max(amplitude)))
+                    silent += int(np.count_nonzero(amplitude < 0.001))
+                    clipped += int(np.count_nonzero(amplitude >= 0.999))
+            stream.seek(0)
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+            after = os.fstat(stream.fileno())
+            if not stat.S_ISREG(after.st_mode) or not _same_file_snapshot(opened, after):
+                raise ValueError("reference audio changed during measurement")
+    except OSError as exc:
+        raise ValueError(_format_safe_error("could not measure audio", exc)) from exc
     return {
         "duration_s": n / rate if rate else 0.0,
         "sample_rate": int(rate),
@@ -419,64 +410,37 @@ def check_reference_audio(measures):
     return problems
 
 
-def _probe_destination_state(dst) -> tuple[os.stat_result | None, os.stat_result | None]:
-    """Snapshot parent and destination ``lstat`` state before an import attempt."""
+def _probe_destination_state(dst) -> tuple[str | None, os.stat_result | None, os.stat_result | None]:
     try:
         abs_dst, parent_dir, _ = _normalize_file_path(dst, label="destination")
     except ValueError:
-        return None, None
-    try:
-        parent_info = os.lstat(parent_dir)
-    except OSError:
-        parent_info = None
-    try:
-        dst_info = os.lstat(abs_dst)
-    except OSError:
-        dst_info = None
-    return parent_info, dst_info
+        return None, None, None
+    return abs_dst, _lstat_or_none(parent_dir), _lstat_or_none(abs_dst)
 
 
 def _cleanup_imported_destination(
-    dst,
-    parent_before: os.stat_result | None,
-    dst_before: os.stat_result | None,
-    normalized: bool,
+    dst, parent_before: os.stat_result | None, dst_before: os.stat_result | None,
+    normalized: bool, *, entered_normalize: bool = False, published_stat: os.stat_result | None = None,
 ) -> None:
-    """Remove an orphaned or partial regular ``dst`` without touching links or unrelated files."""
+    if entered_normalize and published_stat is None:
+        return
     try:
         abs_dst, parent_dir, _ = _normalize_file_path(dst, label="destination")
     except ValueError:
         return
-    try:
-        parent_after = os.lstat(parent_dir)
-    except OSError:
+    parent_after = _lstat_or_none(parent_dir)
+    if (parent_after is None or stat.S_ISLNK(parent_after.st_mode) or _is_reparse_point(parent_after)
+            or not stat.S_ISDIR(parent_after.st_mode)
+            or (parent_before is not None and not _same_stat_identity(parent_before, parent_after, is_dir=True))):
         return
-    if (
-        stat.S_ISLNK(parent_after.st_mode)
-        or _is_reparse_point(parent_after)
-        or not stat.S_ISDIR(parent_after.st_mode)
-        or (parent_before is not None and not _same_stat_identity(parent_before, parent_after, is_dir=True))
-    ):
+    current = _lstat_or_none(abs_dst)
+    if (current is None or stat.S_ISLNK(current.st_mode) or _is_reparse_point(current)
+            or not stat.S_ISREG(current.st_mode) or current.st_nlink > 1):
         return
-    try:
-        current = os.lstat(abs_dst)
-    except OSError:
-        return
-    if (
-        stat.S_ISLNK(current.st_mode)
-        or _is_reparse_point(current)
-        or not stat.S_ISREG(current.st_mode)
-        or current.st_nlink > 1
-    ):
-        return
-    if (
-        dst_before is not None
-        and not normalized
-        and _same_stat_identity(dst_before, current, is_dir=False)
-        and current.st_size == dst_before.st_size
-        and current.st_mtime_ns == dst_before.st_mtime_ns
-        and current.st_ctime_ns == dst_before.st_ctime_ns
-    ):
+    if published_stat is not None:
+        if not _matches_published_stat(published_stat, current):
+            return
+    elif dst_before is not None and not normalized and _same_file_snapshot(dst_before, current):
         return
     with contextlib.suppress(OSError):
         os.unlink(abs_dst)
@@ -485,7 +449,9 @@ def _cleanup_imported_destination(
 def import_reference_audio(src, dst, channel="mix"):
     """Normalise src into dst, measure, and return (measures, problems).
     On a decode or normalisation failure returns ({}, [reason]) and removes dst."""
-    parent_before, dst_before = _probe_destination_state(dst)
+    dst_abs, parent_before, dst_before = _probe_destination_state(dst)
+    tracker = _ImportTracker(dst_abs)
+    token = _ACTIVE_IMPORT_TRACKER.set(tracker)
     normalized = False
     try:
         if channel == "mix":
@@ -495,9 +461,11 @@ def import_reference_audio(src, dst, channel="mix"):
         normalized = True
         measures = measure_reference_audio(dst)
         return measures, check_reference_audio(measures)
-    except ValueError as exc:
-        _cleanup_imported_destination(dst, parent_before, dst_before, normalized)
-        return {}, [str(exc)]
-    except BaseException:
-        _cleanup_imported_destination(dst, parent_before, dst_before, normalized)
+    except BaseException as exc:
+        _cleanup_imported_destination(dst, parent_before, dst_before, normalized,
+                                      entered_normalize=tracker.entered_normalize, published_stat=tracker.published_stat)
+        if isinstance(exc, ValueError):
+            return {}, [str(exc)]
         raise
+    finally:
+        _ACTIVE_IMPORT_TRACKER.reset(token)
