@@ -37,8 +37,10 @@ def run_benchmark_subprocess(command, *, timeout=None, check=False, input=None,
                               capture_output=capture_output, **kwargs)
     if state.get('cancel'):
         raise BenchmarkCancelled('Benchmark cancellation requested')
-    if os.path.basename(command[0]) == 'ssh' and len(command) == 3:
-        worker = shlex.split(command[2])
+    if os.path.basename(command[0]) == 'ssh' and (
+        len(command) == 3 or (len(command) == 4 and command[1] == '--')
+    ):
+        worker = shlex.split(command[-1])
         if len(worker) >= 2 and (worker[1].endswith('_benchmark.py')
                                  or is_llm_benchmark_command(worker)):
             from benchmark_remote_execution import run_remote_benchmark_subprocess
