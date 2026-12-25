@@ -112,12 +112,12 @@ class CompareCheckpointValidationTests(unittest.TestCase):
                 loaded = compare.load_checkpoint(self.jsonl)
             self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
             self.assertIn("WARNING: checkpoint", out.getvalue())
-        if sys.version_info < (3, 14):
-            cp.write_text('{"a":' * 2000 + '1' + '}' * 2000, encoding="utf-8")
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                loaded = compare.load_checkpoint(self.jsonl)
-            self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
+        cp.write_text('{"a":' * 2000 + '1' + '}' * 2000, encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            loaded = compare.load_checkpoint(self.jsonl)
+        self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
+        self.assertIn("WARNING: checkpoint", out.getvalue())
 
     def test_load_checkpoint_rejects_malformed_decision_shapes(self):
         bad_decisions = (
@@ -353,13 +353,12 @@ class CompareLoadJsonlTests(unittest.TestCase):
                 compare.load_jsonl(str(missing))
 
             payloads = [
+                b'{"a":' * 2000 + b"1" + b"}" * 2000 + b"\n",
                 b'{"x":' + b"9" * 4301 + b"}\n",
                 b'{"text":"ok","start":NaN}\n',
                 b'{"text":"ok","start":Infinity}\n',
                 b'{"text":"ok","start":-Infinity}\n',
             ]
-            if sys.version_info < (3, 14):
-                payloads.insert(0, b'{"a":' * 2000 + b"1" + b"}" * 2000 + b"\n")
             for payload in payloads:
                 with self.subTest(payload=payload[:30]):
                     edge = Path(tmp) / "edge.jsonl"
@@ -602,6 +601,268 @@ class ComparePropertyTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 compare.load_jsonl(str(bad_path))
             self.assertIn(f"line {expected_line_no}", str(caught.exception))
+
+
+class CompareJsonDepthGuardTests(unittest.TestCase):
+    @staticmethod
+    def _nested_objects(depth: int) -> str:
+        return '{"a":' * depth + "1" + "}" * depth
+
+    @staticmethod
+    def _nested_arrays(depth: int) -> str:
+        return "[" * depth + "1" + "]" * depth
+
+    @staticmethod
+    def _nested_mixed(depth: int) -> str:
+        opens, closes = [], []
+        for idx in range(depth):
+            if idx % 2 == 0:
+                opens.append('{"a":')
+                closes.append("}")
+            else:
+                opens.append("[")
+                closes.append("]")
+        return "".join(opens) + "1" + "".join(reversed(closes))
+
+    def test_check_json_depth_enforces_exact_boundary_and_leading_closers(self):
+        limit = compare.MAX_JSON_DEPTH
+        self.assertEqual(100, limit)
+
+        for label, builder in (
+            ("objects", self._nested_objects),
+            ("arrays", self._nested_arrays),
+            ("mixed", self._nested_mixed),
+        ):
+            with self.subTest(kind=label):
+                compare._check_json_depth(builder(limit))
+                with self.assertRaisesRegex(ValueError, f"JSON nesting depth exceeds {limit}"):
+                    compare._check_json_depth(builder(limit + 1))
+
+        # Wide sibling containers stay at depth 2 and must not accumulate depth.
+        wide_arrays = "[" + ",".join("[]" for _ in range(limit + 25)) + "]"
+        wide_objects = "{" + ",".join(f'"{i}":{{}}' for i in range(limit + 25)) + "}"
+        compare._check_json_depth(wide_arrays)
+        compare._check_json_depth(wide_objects)
+
+        # Leading unmatched closers must never drive depth negative to hide overflow.
+        for closer, opener in (("}", "{"), ("]", "[")):
+            with self.subTest(leading=closer):
+                compare._check_json_depth(closer * 5 + opener * limit + closer * limit)
+                with self.assertRaisesRegex(ValueError, f"JSON nesting depth exceeds {limit}"):
+                    compare._check_json_depth(closer * 20 + opener * (limit + 1))
+
+        # Explicit custom max_depth boundary.
+        compare._check_json_depth("[[]]", max_depth=2)
+        with self.assertRaisesRegex(ValueError, "JSON nesting depth exceeds 2"):
+            compare._check_json_depth("[[[]]]", max_depth=2)
+
+    def test_check_json_depth_ignores_brackets_and_escapes_inside_strings(self):
+        limit = compare.MAX_JSON_DEPTH
+        # Escaped quotes, escaped backslashes, odd backslash runs before quotes,
+        # and hundreds of braces/brackets inside string values must not count as depth.
+        tricky_value = (
+            '\\"'
+            + "{" * (limit * 2)
+            + "[" * (limit * 2)
+            + "}" * (limit * 2)
+            + "]" * (limit * 2)
+            + '\\\\"'
+            + '"quote"'
+            + "\\u0022"
+            + "\\"
+        )
+        encoded = json.dumps({"text": tricky_value})
+        compare._check_json_depth(encoded)
+
+        # Odd number of backslashes before a quote keeps the scanner inside the string.
+        odd_slashes = '{"text":"\\\\\\"' + "[" * (limit + 20) + '"}'
+        compare._check_json_depth(odd_slashes)
+
+        # Even number of backslashes before a quote closes the string, so trailing
+        # containers outside the string are counted and refused past the limit.
+        even_slashes_overflow = '{"k":"\\\\","v":' + "[" * limit + "1" + "]" * limit + "}"
+        with self.assertRaisesRegex(ValueError, f"JSON nesting depth exceeds {limit}"):
+            compare._check_json_depth(even_slashes_overflow)
+
+        # End-to-end string-escape acceptance across all four loaders.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jsonl = root / "escaped.jsonl"
+            jsonl.write_text(encoded + "\n", encoding="utf-8")
+            self.assertEqual([{"text": tricky_value}], compare.load_jsonl(str(jsonl)))
+
+            cp = compare.checkpoint_path(str(jsonl))
+            cp.write_text(
+                json.dumps({"decisions": {"0": {"action": "keep", "text": tricky_value}}, "cursor": 1}),
+                encoding="utf-8",
+            )
+            loaded = compare.load_checkpoint(str(jsonl))
+            self.assertEqual(tricky_value, loaded["decisions"]["0"]["text"])
+
+            generation = compare.save_checkpoint(str(jsonl), {}, 0)
+            compare.save_decision_checkpoint(
+                str(jsonl), "0", {"action": "edit", "text": tricky_value}, 1, generation
+            )
+            replayed = compare.load_checkpoint(str(jsonl))
+            self.assertEqual(tricky_value, replayed["decisions"]["0"]["text"])
+
+            log = root / "review.jsonl"
+            log.write_text(json.dumps({"entry_idx": 0, "annotated": tricky_value}) + "\n", encoding="utf-8")
+            self.assertEqual(1, compare.remove_log_entries(log, {0}))
+            self.assertEqual(b"", log.read_bytes())
+
+    def test_all_loaders_enforce_exact_depth_boundary_without_invoking_json_loads_on_overflow(self):
+        limit = compare.MAX_JSON_DEPTH
+        inner_ok = "[" * (limit - 1) + "1" + "]" * (limit - 1)
+        inner_over = "[" * limit + "1" + "]" * limit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jsonl = root / "book.jsonl"
+
+            # 1. load_jsonl: exact limit accepted; limit + 1 refused before json.loads.
+            ok_jsonl_line = '{"text":"ok","nested":' + inner_ok + "}\n"
+            over_jsonl_line = '{"text":"ok","nested":' + inner_over + "}\n"
+            jsonl.write_text(ok_jsonl_line, encoding="utf-8")
+            entries = compare.load_jsonl(str(jsonl))
+            self.assertEqual(1, len(entries))
+            self.assertEqual("ok", entries[0]["text"])
+
+            jsonl.write_text(over_jsonl_line, encoding="utf-8")
+            with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")):
+                with self.assertRaisesRegex(
+                    SystemExit, f"Invalid JSONL.*line 1: JSON nesting depth exceeds {limit}"
+                ):
+                    compare.load_jsonl(str(jsonl))
+
+            # 2. load_checkpoint: exact limit accepted; limit + 1 refused before json.loads.
+            cp = compare.checkpoint_path(str(jsonl))
+            ok_cp = '{"decisions":{"0":{"action":"keep","text":"ok"}},"cursor":1,"nested":' + inner_ok + "}"
+            over_cp = '{"decisions":{"0":{"action":"keep","text":"ok"}},"cursor":1,"nested":' + inner_over + "}"
+            cp.write_text(ok_cp, encoding="utf-8")
+            loaded_ok = compare.load_checkpoint(str(jsonl))
+            self.assertEqual(1, loaded_ok["cursor"])
+            self.assertEqual("ok", loaded_ok["decisions"]["0"]["text"])
+
+            cp.write_text(over_cp, encoding="utf-8")
+            out = io.StringIO()
+            with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")), \
+                 contextlib.redirect_stdout(out):
+                loaded_over = compare.load_checkpoint(str(jsonl))
+            self.assertEqual({"decisions": {}, "cursor": 0}, loaded_over)
+            self.assertIn(f"JSON nesting depth exceeds {limit}", out.getvalue())
+            self.assertTrue(list(root.glob(cp.name + ".damaged-*")))
+
+            journal = compare.checkpoint_journal_path(str(jsonl))
+            journal_bytes = b'{"generation":"g1","key":"0","decision":{"action":"keep"},"cursor":1}\n'
+            journal.write_bytes(journal_bytes)
+            cp_bytes = cp.read_bytes()
+            with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")):
+                with self.assertRaisesRegex(
+                    SystemExit, f"Cannot recover checkpoint.*JSON nesting depth exceeds {limit}.*Files preserved"
+                ):
+                    compare.load_checkpoint(str(jsonl))
+            self.assertEqual(cp_bytes, cp.read_bytes())
+            self.assertEqual(journal_bytes, journal.read_bytes())
+            journal.unlink()
+
+            # 3. load_decision_journal: exact limit accepted; limit + 1 and bad UTF-8 refused.
+            generation = compare.save_checkpoint(str(jsonl), {}, 0)
+            ok_journal = (
+                f'{{"generation":"{generation}","key":"0","decision":{{"action":"keep","text":"ok"}},'
+                f'"cursor":1,"nested":{inner_ok}}}\n'
+            ).encode("utf-8")
+            journal.write_bytes(ok_journal)
+            replayed = compare.load_checkpoint(str(jsonl))
+            self.assertEqual("ok", replayed["decisions"]["0"]["text"])
+            self.assertEqual(1, replayed["cursor"])
+
+            over_journal = (
+                f'{{"generation":"{generation}","key":"0","decision":{{"action":"keep","text":"ok"}},'
+                f'"cursor":1,"nested":{inner_over}}}\n'
+            ).encode("utf-8")
+            journal.write_bytes(over_journal)
+            saved_snapshot = {"decisions": {}, "cursor": 0, "generation": generation}
+            with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")):
+                with self.assertRaisesRegex(
+                    SystemExit, f"Invalid decision journal.*record 1: JSON nesting depth exceeds {limit}.*Files preserved"
+                ):
+                    compare.load_decision_journal(str(jsonl), saved_snapshot)
+            self.assertEqual(over_journal, journal.read_bytes())
+
+            bad_utf8_journal = b"\xff\xfe\n"
+            journal.write_bytes(bad_utf8_journal)
+            with self.assertRaisesRegex(SystemExit, "Invalid decision journal.*record 1.*Files preserved"):
+                compare.load_decision_journal(str(jsonl), saved_snapshot)
+            self.assertEqual(bad_utf8_journal, journal.read_bytes())
+            journal.unlink()
+
+            # 4. remove_log_entries: exact limit parsed & removed; limit + 1 preserved without json.loads.
+            log = root / "review.jsonl"
+            ok_log = ('{"entry_idx":0,"nested":' + inner_ok + "}\n").encode("utf-8")
+            log.write_bytes(ok_log)
+            self.assertEqual(1, compare.remove_log_entries(log, {0}))
+            self.assertEqual(b"", log.read_bytes())
+
+            over_log = ('{"entry_idx":0,"nested":' + inner_over + "}\n").encode("utf-8")
+            log.write_bytes(over_log)
+            with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")):
+                self.assertEqual(0, compare.remove_log_entries(log, {0}))
+            self.assertEqual(over_log, log.read_bytes())
+
+    def test_deep_payloads_refused_cleanly_under_high_recursion_limit(self):
+        # Simulates Python 3.12+/3.14 deeper C recursion stacks by raising Python's
+        # recursion limit above payload depth and confirming every loader refuses upfront.
+        previous_limit = sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(max(previous_limit, 5000))
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                jsonl = root / "deep.jsonl"
+                cp = compare.checkpoint_path(str(jsonl))
+                journal = compare.checkpoint_journal_path(str(jsonl))
+                log = root / "deep_log.jsonl"
+
+                for depth in (1200, 2000):
+                    with self.subTest(depth=depth):
+                        deep_obj = self._nested_objects(depth)
+
+                        jsonl.write_text(deep_obj + "\n", encoding="utf-8")
+                        with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")):
+                            with self.assertRaisesRegex(
+                                SystemExit,
+                                f"Invalid JSONL.*line 1: JSON nesting depth exceeds {compare.MAX_JSON_DEPTH}",
+                            ):
+                                compare.load_jsonl(str(jsonl))
+
+                        cp.write_text(deep_obj, encoding="utf-8")
+                        out = io.StringIO()
+                        with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")), \
+                             contextlib.redirect_stdout(out):
+                            loaded = compare.load_checkpoint(str(jsonl))
+                        self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
+                        self.assertIn(f"JSON nesting depth exceeds {compare.MAX_JSON_DEPTH}", out.getvalue())
+
+                        journal_payload = (deep_obj + "\n").encode("utf-8")
+                        journal.write_bytes(journal_payload)
+                        with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")):
+                            with self.assertRaisesRegex(
+                                SystemExit,
+                                f"Invalid decision journal.*record 1: JSON nesting depth exceeds {compare.MAX_JSON_DEPTH}",
+                            ):
+                                compare.load_decision_journal(
+                                    str(jsonl), {"decisions": {}, "cursor": 0, "generation": "g1"}
+                                )
+                        self.assertEqual(journal_payload, journal.read_bytes())
+                        journal.unlink()
+
+                        log_payload = (deep_obj + "\n").encode("utf-8")
+                        log.write_bytes(log_payload)
+                        with patch.object(compare.json, "loads", side_effect=AssertionError("json.loads must not run")):
+                            self.assertEqual(0, compare.remove_log_entries(log, {0}))
+                        self.assertEqual(log_payload, log.read_bytes())
+        finally:
+            sys.setrecursionlimit(previous_limit)
 
 
 if __name__ == "__main__":
