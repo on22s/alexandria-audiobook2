@@ -10,8 +10,8 @@ const whisperAssets = require("./whisper_assets.json")
 // Without a torch, m.version raises, and the commands after it do not run.
 const get_pin_command = file => "python -c \"import importlib.metadata as m, pathlib; m.version('torch'); wanted={'torch','torchvision','torchaudio','pytorch-triton','pytorch-triton-rocm','triton-rocm'}; rows=[f'{d.metadata[\\\"Name\\\"]}=={d.version}' for d in m.distributions() if d.metadata[\\\"Name\\\"].lower() in wanted]; pathlib.Path('" + file + "').write_text('\\n'.join(rows)+'\\n')\""
 
-// An error ends the install only if errorsStop is true. Otherwise "confirm" or
-// "activate" decides whether the environment is good enough.
+// An error ends the install only if errorsStop is true. Otherwise a later step
+// ("confirm", "activate", or the Whisper notice) handles the outcome.
 const handle_errors = errorsStop => [
   { event: "/error:/i", break: errorsStop },
   { event: "/errno /i", break: errorsStop }
@@ -210,21 +210,23 @@ module.exports = {
       venv: "app/env",
       message: "python tools/build_whisper.py hip",
       // A failed build must reach the notice at the end of this list.
-      on: [{ event: "/error:/i", break: false }, { event: "/errno /i", break: false }]
+      on: handle_errors(false)
     }
   }, {
     when: "{{platform !== 'darwin' && gpu === 'nvidia'}}",
     method: "shell.run",
     params: {
       venv: "app/env",
-      message: "python tools/build_whisper.py cuda"
+      message: "python tools/build_whisper.py cuda",
+      on: handle_errors(false)
     }
   }, {
     when: "{{platform === 'darwin'}}",
     method: "shell.run",
     params: {
       venv: "app/env",
-      message: "python tools/build_whisper.py metal"
+      message: "python tools/build_whisper.py metal",
+      on: handle_errors(false)
     }
   }, {
     // An mlx_env built from Pinokio's default Python 3.10 can never install
@@ -242,17 +244,19 @@ module.exports = {
     params: {
       venv: "mlx_env",
       venv_python: "3.11",
+      // One command: Pinokio runs each entry of a list, even after a failure.
       message: [
         "uv pip install -r requirements-mlx.txt",
         "python -c \"import sys; sys.path.insert(0, 'app'); from model_revisions import download_model_snapshot as s; [s('Qwen/Qwen3-TTS-12Hz-1.7B-' + f) for f in ('CustomVoice', 'Base', 'VoiceDesign')]\""
-      ]
+      ].join(" && ")
     }
   }, {
     when: "{{!(platform === 'linux' && gpu === 'amd') && gpu !== 'nvidia' && platform !== 'darwin'}}",
     method: "shell.run",
     params: {
       venv: "app/env",
-      message: "python tools/build_whisper.py cpu"
+      message: "python tools/build_whisper.py cpu",
+      on: handle_errors(false)
     }
     // If the part of the Preparer stops, the app and its whisper.cpp are complete.
   }, ...get_environment_steps("preparer"), {

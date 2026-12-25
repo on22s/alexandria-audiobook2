@@ -251,7 +251,7 @@ class SilentWorkerTests(BatchCase):
         self.assertIsNone(stopped, log)
 
     @given(pauses=st.lists(st.integers(1, 9 * 60), min_size=1, max_size=8),
-           output=st.sampled_from((b"line\n", b"\r50%", b".", b"\xe2\x96", b"\n")))
+           output=st.sampled_from((b"line\n", b"\r50%", b".", b"\xe2\x96\x88", b"\n")))
     @example(pauses=[60] * 26, output=b"line\n")
     @example(pauses=[119, 119, 239], output=b".")
     def test_only_the_longest_silence_decides(self, pauses, output):
@@ -261,7 +261,7 @@ class SilentWorkerTests(BatchCase):
         elif max(pauses) >= 4 * 60:
             self.assertIsNotNone(stopped, log)
         if stopped is not None:
-            silent_since = max(at for index in range(len(pauses)) if (at := sum(pauses[:index]) / 60) <= stopped)
+            silent_since = max(at for index in range(len(pauses)) if (at := sum(pauses[:index]) / 60) < stopped)
             self.assertTrue(2 <= stopped - silent_since <= 4, (stopped, silent_since))
 
 
