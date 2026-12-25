@@ -25022,6 +25022,7 @@
     , "tests.test_take_code_identity.ReviewTests.test_the_encoder_child_process_runs_covered_code"
     , "tests.test_take_code_identity.ReviewTests.test_the_running_app_changes_no_library_without_a_review"
     , "tests.test_take_code_identity.ReviewTests.test_value_comparison_catches_dynamic_mutations"
+    , "tests.test_take_code_identity.ReviewTests.test_value_snapshot_tracks_descriptors_tuple_keys_and_library_classes"
     , "tests.test_take_code_identity.WalkRuleTests.test_a_class_behind_a_boundary_hides_no_other_class"
     , "tests.test_take_code_identity.WalkRuleTests.test_a_module_that_is_used_is_not_followed_for_its_effect"
     , "tests.test_take_code_identity.WalkRuleTests.test_a_used_boundary_is_recorded_once_it_stops_something"

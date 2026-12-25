@@ -904,6 +904,7 @@ class ReviewTests(unittest.TestCase):
 
     _VALUE_SNAPSHOT_SCRIPT = r"""
 import ast
+import functools
 import hashlib
 import importlib
 import json
@@ -948,6 +949,16 @@ def fingerprint(value, depth=0, seen=frozenset()):
         return f'module:{value.__name__}'
     if isinstance(value, (staticmethod, classmethod)):
         return f'{type(value).__name__}:{fingerprint(value.__func__, depth, seen)}'
+    if isinstance(value, property):
+        payload = repr((
+            fingerprint(value.fget, depth + 1, seen),
+            fingerprint(value.fset, depth + 1, seen),
+            fingerprint(value.fdel, depth + 1, seen),
+        ))
+        return digest_text('property', payload)
+    if isinstance(value, functools.cached_property):
+        payload = repr((value.attrname, fingerprint(value.func, depth + 1, seen)))
+        return digest_text('cached_property', payload)
     if isinstance(value, types.CodeType):
         consts = [fingerprint(item, depth + 1, seen) for item in value.co_consts]
         payload = repr((value.co_code, value.co_names, value.co_varnames, value.co_freevars, consts))
@@ -985,7 +996,7 @@ def fingerprint(value, depth=0, seen=frozenset()):
         if depth >= 5 or id(value) in seen:
             return 'dict-depth'
         next_seen = seen | {id(value)}
-        items = [(fingerprint(k, 5, next_seen), fingerprint(v, depth + 1, next_seen)) for k, v in value.items()]
+        items = [(fingerprint(k, depth + 1, next_seen), fingerprint(v, depth + 1, next_seen)) for k, v in value.items()]
         return digest_text('dict', repr(items))
     if isinstance(value, (list, tuple)):
         if depth >= 5 or id(value) in seen:
@@ -1008,6 +1019,9 @@ def fingerprint(value, depth=0, seen=frozenset()):
         )
     text = re.sub(r' at 0x[0-9a-fA-F]+', '', repr(value))
     return digest_text(f'{type(value).__module__}.{type(value).__qualname__}', text)
+
+
+_SKIP_VOLATILE_ATTR_RE = re.compile(r'(sys|os)\.(modules|environ|argv|path|std\w+)(?:$|\.)')
 
 
 def capture_snapshot():
@@ -1035,7 +1049,7 @@ def capture_snapshot():
             attr_path = ast.unparse(node)
             if not re.fullmatch(r'\w+(\.\w+)+', attr_path):
                 continue
-            if re.match(r'(sys|os)\.(modules|environ|argv|path|std\w+)', attr_path):
+            if _SKIP_VOLATILE_ATTR_RE.match(attr_path):
                 continue
             parts = attr_path.split('.')
             root = getattr(sys.modules[mod_name], parts[0], None)
@@ -1050,7 +1064,7 @@ def capture_snapshot():
                     found_attr = False
                     break
             if found_attr:
-                values[f'lib:{mod_name}:{attr_path}'] = fingerprint(current, 1)
+                values[f'lib:{mod_name}:{attr_path}'] = fingerprint(current, 0 if isinstance(current, type) else 1)
     return {
         'meta': {'loaded_app': 'app' in sys.modules, 'loaded_core': 'core' in sys.modules},
         'values': values,
@@ -1080,6 +1094,7 @@ elif mode == 'self_test':
     orig_max = audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT
     orig_symbols = dict(speech_policy.SPOKEN_SYMBOLS)
     orig_save_wav = tts.TTSEngine.__dict__['_save_wav']
+    orig_mode = tts.TTSEngine.__dict__['mode']
     orig_sf_read = tts.sf.read
 
     def run_case(mutate, restore):
@@ -1099,6 +1114,9 @@ elif mode == 'self_test':
 
     def restore_save_wav():
         tts.TTSEngine._save_wav = orig_save_wav
+
+    def restore_mode():
+        tts.TTSEngine.mode = orig_mode
 
     def restore_sf_read():
         tts.sf.read = orig_sf_read
@@ -1128,6 +1146,9 @@ elif mode == 'self_test':
     def mutate_engine_method():
         tts.TTSEngine._save_wav = staticmethod(str.upper)
 
+    def mutate_property():
+        tts.TTSEngine.mode = property(lambda self: 'hijacked')
+
     def mutate_library_attr():
         tts.sf.read = print
 
@@ -1138,6 +1159,7 @@ elif mode == 'self_test':
         'dict.update()': run_case(mutate_dict_update, restore_symbols),
         'alias_loop': run_case(mutate_alias_loop, restore_symbols),
         'engine_method': run_case(mutate_engine_method, restore_save_wav),
+        'property': run_case(mutate_property, restore_mode),
         'library_attr': run_case(mutate_library_attr, restore_sf_read),
     }
     patcher = mutate_mock_patch()
@@ -1147,6 +1169,83 @@ elif mode == 'self_test':
     finally:
         patcher.stop()
     result = {'cases': cases}
+elif mode == 'descriptor_test':
+    for name in covered:
+        importlib.import_module(name)
+    baseline = capture_snapshot()['values']
+    tts = sys.modules['tts']
+    audio_pcm_producer = sys.modules['audio_pcm_producer']
+    speech_policy = sys.modules['speech_policy']
+    argparse = importlib.import_module('argparse')
+    orig_mode = tts.TTSEngine.__dict__['mode']
+    orig_frame_width = audio_pcm_producer.PCMSourceRange.__dict__['frame_width']
+    orig_symbols = dict(speech_policy.SPOKEN_SYMBOLS)
+    orig_parse_args = argparse.ArgumentParser.__dict__['parse_args']
+
+    def run_diff(mutate, restore):
+        try:
+            mutate()
+            after = capture_snapshot()['values']
+            return sorted(k for k in baseline if baseline[k] != after.get(k))
+        finally:
+            restore()
+
+    def mutate_tts_mode_fget():
+        tts.TTSEngine.mode = property(lambda self: 'hijacked')
+
+    def mutate_tts_mode_fset():
+        tts.TTSEngine.mode = property(orig_mode.fget, lambda self, value: None, orig_mode.fdel)
+
+    def mutate_tts_mode_fdel():
+        tts.TTSEngine.mode = property(orig_mode.fget, orig_mode.fset, lambda self: None)
+
+    def restore_tts_mode():
+        tts.TTSEngine.mode = orig_mode
+
+    def mutate_pcm_frame_width():
+        audio_pcm_producer.PCMSourceRange.frame_width = property(lambda self: 999)
+
+    def restore_pcm_frame_width():
+        audio_pcm_producer.PCMSourceRange.frame_width = orig_frame_width
+
+    def mutate_argparse_method():
+        argparse.ArgumentParser.parse_args = lambda self, *a, **k: None
+
+    def restore_argparse_method():
+        argparse.ArgumentParser.parse_args = orig_parse_args
+
+    try:
+        speech_policy.SPOKEN_SYMBOLS[('a', 'b')] = 'x'
+        tuple_snap_a = capture_snapshot()['values']['speech_policy.SPOKEN_SYMBOLS']
+        del speech_policy.SPOKEN_SYMBOLS[('a', 'b')]
+        speech_policy.SPOKEN_SYMBOLS[('c', 'd')] = 'x'
+        tuple_snap_b = capture_snapshot()['values']['speech_policy.SPOKEN_SYMBOLS']
+    finally:
+        speech_policy.SPOKEN_SYMBOLS.clear()
+        speech_policy.SPOKEN_SYMBOLS.update(orig_symbols)
+
+    result = {
+        'cases': {
+            'tts_property_fget': run_diff(mutate_tts_mode_fget, restore_tts_mode),
+            'tts_property_fset': run_diff(mutate_tts_mode_fset, restore_tts_mode),
+            'tts_property_fdel': run_diff(mutate_tts_mode_fdel, restore_tts_mode),
+            'pcm_property_fget': run_diff(mutate_pcm_frame_width, restore_pcm_frame_width),
+            'library_class_method': run_diff(mutate_argparse_method, restore_argparse_method),
+        },
+        'tuple_dict_keys': {
+            'distinct': tuple_snap_a != tuple_snap_b,
+            'has_tuple_depth': 'tuple-depth' in tuple_snap_a or 'tuple-depth' in tuple_snap_b,
+            'direct_distinct': fingerprint({('a', 'b'): 1}) != fingerprint({('c', 'd'): 1}),
+        },
+        'cached_property_distinct': (
+            fingerprint(functools.cached_property(lambda self: 1))
+            != fingerprint(functools.cached_property(lambda self: 2))
+        ),
+        'skip_regex': {
+            path: bool(_SKIP_VOLATILE_ATTR_RE.match(path))
+            for path in ('os.path', 'os.path.join', 'sys.modules', 'sys.stdout', 'os.pathlike', 'sys.path_hooks')
+        },
+    }
 else:
     raise ValueError(f'unknown mode: {mode}')
 
@@ -1192,9 +1291,14 @@ Path(out_path).write_text(json.dumps(result, sort_keys=True), encoding='utf-8', 
             {'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
              'speech_policy.SPOKEN_SYMBOLS',
              'tts.TTSEngine._save_wav',
-             'lib:tts:sf.read'},
+             'tts.TTSEngine.mode',
+             'audio_pcm_producer.PCMSourceRange.frame_width',
+             'lib:tts:sf.read',
+             'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'},
             set(render_values),
         )
+        opaque_properties = [key for key, val in render_values.items() if '<property object>' in val]
+        self.assertEqual([], opaque_properties)
         diffs = {key: (render_values[key], app_values[key])
                  for key in sorted(render_values) if render_values[key] != app_values[key]}
         self.assertEqual(sorted(self.IMPORT_VALUE_CHANGES), sorted(diffs), diffs)
@@ -1232,11 +1336,43 @@ Path(out_path).write_text(json.dumps(result, sort_keys=True), encoding='utf-8', 
             'dict.update()': 'speech_policy.SPOKEN_SYMBOLS',
             'alias_loop': 'speech_policy.SPOKEN_SYMBOLS',
             'engine_method': 'tts.TTSEngine._save_wav',
+            'property': 'tts.TTSEngine.mode',
             'library_attr': 'lib:tts:sf.read',
         }
         for label, key in expected.items():
             with self.subTest(label):
                 self.assertIn(key, cases[label])
+
+    def test_value_snapshot_tracks_descriptors_tuple_keys_and_library_classes(self):
+        """Regression checks for property descriptors, tuple dict keys, library class methods, and skip regex."""
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_value_snapshot('descriptor_test', tmp)
+        cases = data['cases']
+        for label, key in (
+            ('tts_property_fget', 'tts.TTSEngine.mode'),
+            ('tts_property_fset', 'tts.TTSEngine.mode'),
+            ('tts_property_fdel', 'tts.TTSEngine.mode'),
+            ('pcm_property_fget', 'audio_pcm_producer.PCMSourceRange.frame_width'),
+            ('library_class_method', 'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'),
+        ):
+            with self.subTest(label):
+                self.assertIn(key, cases[label])
+        self.assertEqual(
+            {'distinct': True, 'has_tuple_depth': False, 'direct_distinct': True},
+            data['tuple_dict_keys'],
+        )
+        self.assertTrue(data['cached_property_distinct'])
+        self.assertEqual(
+            {
+                'os.path': True,
+                'os.path.join': True,
+                'sys.modules': True,
+                'sys.stdout': True,
+                'os.pathlike': False,
+                'sys.path_hooks': False,
+            },
+            data['skip_regex'],
+        )
 
     def test_every_way_to_change_a_library_is_seen(self):
         for line, change in (
