@@ -2,8 +2,10 @@ import json
 import asyncio
 import logging
 import os
+from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import uuid
 from typing import List, Optional, Literal
@@ -41,7 +43,8 @@ from preparer_numeric_settings import (validate_preparer_numeric_booleans,
                                        validate_preparer_numeric_settings)
 from preparer_enrichment_settings import validate_preparer_enrichment_settings
 from alexandria_run_manifest import get_file_identity, list_unfinished_work
-from alexandria_zip_publication import (ensure_recovered_zip_folder, ensure_zip_archive_readable, ensure_zip_family_readable,
+from alexandria_zip_publication import (JOURNAL_SUFFIX, MANIFEST_SUFFIX, ensure_recovered_zip_folder,
+                                       ensure_zip_archive_readable, ensure_zip_family_readable,
                                        get_zip_archive_family, ZipPublicationError)
 
 
@@ -388,20 +391,257 @@ def _has_unfinished_work(audio_path: str) -> bool:
     return any(work.is_from(identity) for work in works)
 
 
-def _is_output_name_used(name: str, files: set) -> bool:
-    """Say whether a new dataset must not take this name. files has the comparison key of every name in the folder.
+_MAX_VOLUME_MANIFEST_BYTES = 1024 * 1024
 
-    A dataset of several volumes has no file with its own name, only "book_vol01.zip" and so on. The Preparer would
-    replace them, or refuse the name at the end of its work (see apply_zip_volume_set). A ZIP with a list of its own
-    is another dataset. One without a list can be an old volume, for example "book_SPEAKER_00.zip".
+
+def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Fail closed when a JSON object contains duplicate keys."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite_json_constant(token: str) -> object:
+    """Fail closed on NaN, Infinity, or -Infinity constants in JSON manifests."""
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
+def _is_reparse_point(info: os.stat_result) -> bool:
+    """Return True when lstat reports a Windows symlink, junction, or reparse point."""
+    return bool(
+        getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def _read_regular_file_bounded(
+    path: str, max_bytes: int | None = None
+) -> bytes | None:
+    """Read a regular file without following symlinks or blocking on FIFOs.
+
+    Returns None (fail closed) on symlinks, Windows reparse points, FIFOs,
+    directories, files exceeding max_bytes, or any OS read error.
+    """
+    limit = _MAX_VOLUME_MANIFEST_BYTES if max_bytes is None else max_bytes
+    try:
+        lstat_info = os.lstat(path)
+    except OSError:
+        return None
+    if (
+        stat.S_ISLNK(lstat_info.st_mode)
+        or _is_reparse_point(lstat_info)
+        or not stat.S_ISREG(lstat_info.st_mode)
+        or lstat_info.st_size > limit
+    ):
+        return None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        fstat_info = os.fstat(fd)
+        if not stat.S_ISREG(fstat_info.st_mode) or fstat_info.st_size > limit:
+            return None
+        if not hasattr(os, "O_NOFOLLOW"):
+            after_info = os.lstat(path)
+            if (
+                stat.S_ISLNK(after_info.st_mode)
+                or _is_reparse_point(after_info)
+                or (
+                    lstat_info.st_ino
+                    and (
+                        after_info.st_dev != lstat_info.st_dev
+                        or after_info.st_ino != lstat_info.st_ino
+                    )
+                )
+            ):
+                return None
+        with os.fdopen(fd, "rb") as stream:
+            fd = None
+            raw = stream.read(limit + 1)
+    except OSError:
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if len(raw) > limit:
+        return None
+    return raw
+
+
+def _is_valid_manifest_entry_name(name: str) -> bool:
+    """Match alexandria_zip_publication filename validation without path separators."""
+    if not name or "\0" in name or "/" in name or "\\" in name or name in (".", ".."):
+        return False
+    try:
+        return bool(os.fsencode(name))
+    except UnicodeEncodeError:
+        return False
+
+
+def _read_manifest_volume_keys(
+    manifest_path: str,
+    owner_name: str,
+    *,
+    max_bytes: int | None = None,
+) -> tuple[str, list[str]] | None:
+    """Read and validate one *.volumes.json manifest without following symlinks.
+
+    Returns (owner_key, volume_keys) with keys normalized through
+    _get_preparer_name_key, or None (fail closed) when the file is missing,
+    non-regular, symlinked, unreadable, oversized, corrupt, deeply nested, or
+    schema-invalid.
+    """
+    if not _is_valid_manifest_entry_name(owner_name):
+        return None
+    raw = _read_regular_file_bounded(manifest_path, max_bytes=max_bytes)
+    if raw is None:
+        return None
+    try:
+        text = raw.decode("utf-8")
+        document = json.loads(
+            text,
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_nonfinite_json_constant,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    volumes = document.get("volumes")
+    if not isinstance(volumes, list) or not volumes:
+        return None
+    owner_key = _get_preparer_name_key(owner_name)
+    owner_path = Path(owner_key)
+    owner_stem, owner_suffix = owner_path.stem, owner_path.suffix
+    if not owner_stem:
+        return None
+    volume_keys: list[str] = []
+    seen_keys: set[str] = set()
+    for volume in volumes:
+        if not isinstance(volume, str) or not _is_valid_manifest_entry_name(volume):
+            return None
+        volume_key = _get_preparer_name_key(volume)
+        if (
+            volume_key in seen_keys
+            or not volume_key.endswith(owner_suffix)
+            or not (volume_key == owner_key or volume_key.startswith(owner_stem + "_"))
+        ):
+            return None
+        seen_keys.add(volume_key)
+        volume_keys.append(volume_key)
+    return owner_key, volume_keys
+
+
+def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str, str]]:
+    """Scan output_dir for existing output entries and unambiguous manifest ownership.
+
+    Returns (existing_files, volume_owners) with every key normalized via
+    _get_preparer_name_key. Corrupt, unreadable, symlinked, FIFO, oversized,
+    schema-invalid, or conflicting manifests are omitted from volume_owners so
+    name collision checks fail closed.
+    """
+    existing_files: set[str] = set()
+    if not os.path.isdir(output_dir):
+        return existing_files, {}
+    parsed_manifests: list[tuple[str, list[str]]] = []
+    try:
+        with os.scandir(output_dir) as entries:
+            for e in entries:
+                entry_key = _get_preparer_name_key(e.name)
+                is_manifest = (
+                    len(e.name) > len(MANIFEST_SUFFIX)
+                    and _get_preparer_name_key(e.name[-len(MANIFEST_SUFFIX):]) == MANIFEST_SUFFIX
+                )
+                is_journal = (
+                    len(e.name) > len(JOURNAL_SUFFIX)
+                    and _get_preparer_name_key(e.name[-len(JOURNAL_SUFFIX):]) == JOURNAL_SUFFIX
+                )
+                if is_manifest or is_journal:
+                    existing_files.add(entry_key)
+                else:
+                    try:
+                        if not e.is_dir(follow_symlinks=False):
+                            existing_files.add(entry_key)
+                    except OSError:
+                        existing_files.add(entry_key)
+                if not is_manifest:
+                    continue
+                owner_name = e.name[:-len(MANIFEST_SUFFIX)]
+                parsed = _read_manifest_volume_keys(e.path, owner_name)
+                if parsed is not None:
+                    parsed_manifests.append(parsed)
+    except OSError:
+        return existing_files, {}
+    claims: dict[str, set[str]] = {}
+    for owner_key, volume_keys in parsed_manifests:
+        for volume_key in volume_keys:
+            claims.setdefault(volume_key, set()).add(owner_key)
+    ambiguous_owners = {
+        owner
+        for owners_set in claims.values()
+        if len(owners_set) > 1
+        for owner in owners_set
+    }
+    volume_owners = {
+        volume_key: next(iter(owners_set))
+        for volume_key, owners_set in claims.items()
+        if len(owners_set) == 1 and not (owners_set & ambiguous_owners)
+    }
+    return existing_files, volume_owners
+
+
+def _is_output_name_used(
+    name: str,
+    files: set[str],
+    volume_owners: dict[str, str] | None = None,
+) -> bool:
+    """Say whether a new dataset must not take this name.
+
+    ``files`` has the comparison key of every relevant entry in the folder, and
+    ``volume_owners`` maps each unambiguously manifested volume key to its
+    owning dataset key. A dataset of several volumes has no file with its own
+    name, only "book_vol01.zip" and so on. The Preparer would replace them, or
+    refuse the name at the end of its work (see apply_zip_volume_set). A ZIP
+    listed in another valid dataset's manifest, such as "book_2_vol01.zip",
+    does not block "book.zip" unless a multi-volume "book.zip" could generate
+    that exact volume name ("book_vol01.zip"). Any unmanifested, corrupt, or
+    ambiguously owned file fails closed.
     """
     key = _get_preparer_name_key(name)
     base, suffix = os.path.splitext(key)
-    listed = key + ".volumes.json" in files
-    return key in files or any(
-        other.startswith(base + "_") and other.endswith(suffix) and not other.endswith(".json")
-        and (listed or other + ".volumes.json" not in files or re.search(r"_vol\d+$", os.path.splitext(other)[0]))
-        for other in files)
+    owners = volume_owners or {}
+    if key in files or key + JOURNAL_SUFFIX in files:
+        return True
+    if key + MANIFEST_SUFFIX in files and key not in owners.values():
+        return True
+    owner_of_key = owners.get(key)
+    if owner_of_key is not None and owner_of_key != key:
+        return True
+    suffix_len = len(suffix)
+    return any(
+        other.startswith(base + "_")
+        and other.endswith(suffix)
+        and not other.endswith(".json")
+        and (
+            owners.get(other) is None
+            or owners[other] == key
+            or re.fullmatch(
+                r"_vol\d+",
+                (other[:-suffix_len] if suffix_len else other)[len(base):],
+            )
+            is not None
+        )
+        for other in files
+    )
 
 
 def _get_dataset_file_name(value: str) -> str:
@@ -813,14 +1053,21 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 logger.error("Preparer ZIP recovery failed: %s", error)
 
             # Ensure unique filename across directory and current batch
-            existing_outputs = set(chosen_outputs)
-            if os.path.exists(PREPARER_OUTPUT_DIR):
-                existing_outputs.update(
-                    _get_preparer_name_key(e.name) for e in os.scandir(PREPARER_OUTPUT_DIR) if e.is_file())
+            existing_outputs, volume_owners = _get_preparer_output_inventory(PREPARER_OUTPUT_DIR)
+            for chosen_key in chosen_outputs:
+                if (
+                    chosen_key not in existing_outputs
+                    and chosen_key + MANIFEST_SUFFIX not in existing_outputs
+                ):
+                    existing_outputs.add(chosen_key)
+                    volume_owners.setdefault(chosen_key, chosen_key)
             base, ext = os.path.splitext(safe_output)
             candidate = safe_output
             counter = 1
-            while _is_output_name_used(candidate, existing_outputs):
+            while (
+                _get_preparer_name_key(candidate) in chosen_outputs
+                or _is_output_name_used(candidate, existing_outputs, volume_owners)
+            ):
                 if counter > 1000:
                     state["logs"].append(
                         f"[{i+1}] Skipping — too many filename collisions for: {safe_output_label}")
@@ -831,7 +1078,6 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 counter += 1
             if candidate is None:
                 continue
-            chosen_outputs.add(_get_preparer_name_key(candidate))
             # Keep the original spelling for the actual output path; only the
             # uniqueness bookkeeping is case-folded.
             safe_output = candidate
@@ -858,6 +1104,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 state["tasks"][i]["status"] = "cancelled"
                 break
             elif rc == 0:
+                chosen_outputs.add(_get_preparer_name_key(safe_output))
                 state["tasks"][i]["status"] = "done"
                 state["logs"].append(f"[{i+1}] Done: {safe_audio_label}")
             else:

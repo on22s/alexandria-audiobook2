@@ -16092,9 +16092,14 @@
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_new_setting_of_a_single_start_must_also_reach_a_batch"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_second_tab_cannot_change_a_running_batch"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_stop_while_the_zips_are_published_does_not_lock_the_book"
+    , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_case_insensitive_manifest_ownership_matches_windows_normcase"
+    , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_corrupt_hostile_and_unreadable_manifests_fail_closed"
+    , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_direct_volume_collision_claimed_name_pending_journal_and_ambiguity_block_name"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_every_book_gets_the_complete_command"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_every_book_starts_with_a_settled_folder"
+    , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_failed_task_does_not_leak_output_name_into_subsequent_batch_items"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_file_names_with_spaces_quotes_and_other_alphabets"
+    , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_manifested_sibling_volumes_do_not_block_shorter_dataset_name"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_one_bad_book_does_not_stop_the_others_or_change_their_settings"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_without_a_model_nothing_is_uploaded_or_started"
   ]
@@ -16165,6 +16170,13 @@
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_one_category_is_enough_and_disabled_enrichment_ignores_categories"
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_rule_does_not_mutate_its_input"
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_rule_refuses_enrichment_with_nothing_selected"
+  ]
+  , "test_preparer_free_name_properties": [
+    "tests.test_preparer_free_name_properties.PreparerFreeNamePropertyTests.test_conflicting_manifests_claiming_same_volume_fail_closed_for_both_owners"
+    , "tests.test_preparer_free_name_properties.PreparerFreeNamePropertyTests.test_direct_vol_number_dataset_and_own_manifest_always_block"
+    , "tests.test_preparer_free_name_properties.PreparerFreeNamePropertyTests.test_unmanifested_or_corrupt_sibling_always_fails_closed"
+    , "tests.test_preparer_free_name_properties.PreparerFreeNamePropertyTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_preparer_free_name_properties.PreparerFreeNamePropertyTests.test_valid_sibling_manifest_never_blocks_free_prefix_and_publishes_cleanly"
   ]
   , "test_preparer_gpu_logging": [
     "tests.test_preparer_gpu_logging.PreparerGpuLoggingTests.test_broken_pipe_retry_preserves_the_requested_layers"
