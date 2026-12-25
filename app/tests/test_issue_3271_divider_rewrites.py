@@ -1,0 +1,518 @@
+"""Step 1 scene-divider symbol rewrites and drops (#3271). Synthetic text only."""
+import copy
+import unittest
+
+import pass_quality as pq
+
+
+def _rows(*pairs):
+    return [{"type": kind, "text": text} for kind, text in pairs]
+
+
+class DividerSymbolRewriteTests(unittest.TestCase):
+    def _assert_passes_modes(self, source, plain_rows, system_source, system_rows,
+                             auto_source=None, auto_rows=None):
+        with self.subTest(mode="plain"):
+            report = pq.validate_segment_quality(source, plain_rows)
+            self.assertTrue(report["passed"], report["findings"])
+        with self.subTest(mode="system"):
+            report = pq.validate_segment_quality(system_source, system_rows, model_system=True)
+            self.assertTrue(report["passed"], report["findings"])
+        if auto_source is not None and auto_rows is not None:
+            analysis = pq.analyze_outer_quote_regions(
+                auto_source, auto_quote_roles=True, earlier_reading=False)
+            with self.subTest(mode="auto"):
+                report = pq.validate_segment_quality(
+                    auto_source, auto_rows, quote_analysis=analysis, auto_quote_roles=True)
+                self.assertTrue(report["passed"], report["findings"])
+
+    def test_asterisk_divider_rewritten_as_markdown_underscore_passes(self):
+        source = "Alice walked to the door.\n\n***\n\nBob opened the window."
+        system_source = "Alice walked to the door.\n\n[Quest started.]\n\n***\n\nBob opened the window."
+        auto_source = 'He read “The Book” aloud.\n\n***\n\n“Hello,” Alice said.\n\nBob opened the window.'
+        for rewrite in ("***", "**_", "* * *", "---", r"\*\*\*", r"\* \* \*", "—", "◇", "＊ ＊ ＊"):
+            with self.subTest(rewrite=rewrite):
+                self._assert_passes_modes(
+                    source,
+                    _rows(("NARRATOR", "Alice walked to the door."),
+                          ("NARRATOR", rewrite),
+                          ("NARRATOR", "Bob opened the window.")),
+                    system_source,
+                    _rows(("NARRATOR", "Alice walked to the door."),
+                          ("SYSTEM", "[Quest started.]"),
+                          ("NARRATOR", rewrite),
+                          ("NARRATOR", "Bob opened the window.")),
+                    auto_source,
+                    _rows(("NARRATOR", "He read “The Book” aloud."),
+                          ("NARRATOR", rewrite),
+                          ("SPOKEN", "Hello,"),
+                          ("NARRATOR", "Alice said."),
+                          ("NARRATOR", "Bob opened the window.")),
+                )
+
+    def test_asterisk_divider_dropped_passes_in_all_modes(self):
+        source = "Alice walked to the door.\n\n***\n\nBob opened the window."
+        system_source = "Alice walked to the door.\n\n[Quest started.]\n\n***\n\nBob opened the window."
+        auto_source = 'He read “The Book” aloud.\n\n***\n\n“Hello,” Alice said.\n\nBob opened the window.'
+        self._assert_passes_modes(
+            source,
+            _rows(("NARRATOR", "Alice walked to the door."),
+                  ("NARRATOR", "Bob opened the window.")),
+            system_source,
+            _rows(("NARRATOR", "Alice walked to the door."),
+                  ("SYSTEM", "[Quest started.]"),
+                  ("NARRATOR", "Bob opened the window.")),
+            auto_source,
+            _rows(("NARRATOR", "He read “The Book” aloud."),
+                  ("SPOKEN", "Hello,"),
+                  ("NARRATOR", "Alice said."),
+                  ("NARRATOR", "Bob opened the window.")),
+        )
+
+    def test_underscore_divider_edits_and_drops_pass(self):
+        for source_div in ("_", "__", "___", "_ _ _"):
+            source = f"Alice walked to the door.\n\n{source_div}\n\nBob opened the window."
+            system_source = (
+                f"Alice walked to the door.\n\n[Quest started.]\n\n{source_div}\n\nBob opened the window."
+            )
+            auto_source = (
+                f'He read “The Book” aloud.\n\n{source_div}\n\n“Hello,” Alice said.\n\nBob opened the window.'
+            )
+            edits = (
+                None,  # dropped
+                source_div,
+                source_div + "_",  # lengthened
+                r"\_" if source_div == "_" else r"\_\_",  # escaped
+                "-",
+                "--",
+                "---",
+                "—",
+                "***",
+                "**_",
+            )
+            for edit in edits:
+                mid = () if edit is None else (("NARRATOR", edit),)
+                with self.subTest(source_div=source_div, edit=edit):
+                    self._assert_passes_modes(
+                        source,
+                        _rows(("NARRATOR", "Alice walked to the door."), *mid,
+                              ("NARRATOR", "Bob opened the window.")),
+                        system_source,
+                        _rows(("NARRATOR", "Alice walked to the door."),
+                              ("SYSTEM", "[Quest started.]"), *mid,
+                              ("NARRATOR", "Bob opened the window.")),
+                        auto_source,
+                        _rows(("NARRATOR", "He read “The Book” aloud."), *mid,
+                              ("SPOKEN", "Hello,"),
+                              ("NARRATOR", "Alice said."),
+                              ("NARRATOR", "Bob opened the window.")),
+                    )
+
+    def test_ideographic_zero_divider_edits_and_drops_pass(self):
+        for source_div in ("〇 〇 〇", "〇〇〇", "〇\u3000〇\u3000〇"):
+            source = f"Alice walked to the door.\n\n{source_div}\n\nBob opened the window."
+            system_source = (
+                f"Alice walked to the door.\n\n[Quest started.]\n\n{source_div}\n\nBob opened the window."
+            )
+            auto_source = (
+                f'He read “The Book” aloud.\n\n{source_div}\n\n“Hello,” Alice said.\n\nBob opened the window.'
+            )
+            for edit in (None, "〇〇〇", "〇 〇 〇", "○ ○ ○", "***", "---", "**_"):
+                mid = () if edit is None else (("NARRATOR", edit),)
+                with self.subTest(source_div=source_div, edit=edit):
+                    self._assert_passes_modes(
+                        source,
+                        _rows(("NARRATOR", "Alice walked to the door."), *mid,
+                              ("NARRATOR", "Bob opened the window.")),
+                        system_source,
+                        _rows(("NARRATOR", "Alice walked to the door."),
+                              ("SYSTEM", "[Quest started.]"), *mid,
+                              ("NARRATOR", "Bob opened the window.")),
+                        auto_source,
+                        _rows(("NARRATOR", "He read “The Book” aloud."), *mid,
+                              ("SPOKEN", "Hello,"),
+                              ("NARRATOR", "Alice said."),
+                              ("NARRATOR", "Bob opened the window.")),
+                    )
+
+    def test_divider_positions_start_end_multiple_and_multiline_entry(self):
+        # Start of chunk
+        self.assertTrue(pq.validate_segment_quality(
+            "***\n\nBob opened the window.",
+            _rows(("NARRATOR", "**_"), ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        self.assertTrue(pq.validate_segment_quality(
+            "__\n\nBob opened the window.",
+            _rows(("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        # End of chunk
+        self.assertTrue(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n___",
+            _rows(("NARRATOR", "Alice walked to the door."), ("NARRATOR", "---")),
+        )["passed"])
+        self.assertTrue(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n〇 〇 〇",
+            _rows(("NARRATOR", "Alice walked to the door.")),
+        )["passed"])
+        # Divider-only chunk
+        self.assertTrue(pq.validate_segment_quality(
+            "***", _rows(("NARRATOR", "**_"))
+        )["passed"])
+        # Multiple dividers in one chunk (both consecutive and separated)
+        source_multi = "Alice walked.\n\n***\n\nMiddle line.\n\n__\n\nBob ran."
+        self.assertTrue(pq.validate_segment_quality(
+            source_multi,
+            _rows(("NARRATOR", "Alice walked."), ("NARRATOR", "**_"),
+                  ("NARRATOR", "Middle line."), ("NARRATOR", "---"),
+                  ("NARRATOR", "Bob ran.")),
+        )["passed"])
+        # Consecutive dividers collapsed or dropped
+        source_consec = "Alice walked.\n\n***\n\n__\n\nBob ran."
+        self.assertTrue(pq.validate_segment_quality(
+            source_consec,
+            _rows(("NARRATOR", "Alice walked."), ("NARRATOR", "**_"), ("NARRATOR", "Bob ran.")),
+        )["passed"])
+        # Single multiline NARRATOR entry with rewritten or dropped divider
+        self.assertTrue(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n***\n\nBob opened the window.",
+            _rows(("NARRATOR", "Alice walked to the door.\n\n**_\n\nBob opened the window.")),
+        )["passed"])
+        self.assertTrue(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n__\n\nBob opened the window.",
+            _rows(("NARRATOR", "Alice walked to the door.\n\nBob opened the window.")),
+        )["passed"])
+        self.assertTrue(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n__\n\nBob opened the window.",
+            _rows(("NARRATOR", "Alice walked to the door. Bob opened the window.")),
+        )["passed"])
+
+    def test_system_row_with_stray_quote_after_rewritten_or_dropped_divider(self):
+        for source_div, edit in (("***", "**_"), ("__", None), ("〇 〇 〇", "〇〇〇")):
+            source = (
+                f'Alice walked to the door.\n\n{source_div}\n\n'
+                'HP "+10\n\n“Ready?” Mara asked.'
+            )
+            mid = () if edit is None else (("NARRATOR", edit),)
+            rows = _rows(
+                ("NARRATOR", "Alice walked to the door."),
+                *mid,
+                ("SYSTEM", 'HP "+10'),
+                ("SPOKEN", "Ready?"),
+                ("NARRATOR", "Mara asked."),
+            )
+            for bracket_roles in (None, {"square": "speech"}):
+                for auto_roles in (False, True):
+                    with self.subTest(source_div=source_div, edit=edit,
+                                      bracket_roles=bracket_roles, auto_roles=auto_roles):
+                        report = pq.validate_segment_for_controls(
+                            source, rows,
+                            auto_quote_roles=auto_roles,
+                            bracket_roles=bracket_roles,
+                            model_system=True,
+                        )
+                        self.assertTrue(report["passed"], report["findings"])
+
+    def test_get_book_spelled_rows_restores_rewritten_dividers_without_mutating(self):
+        cases = (
+            ("He read “The Book” aloud.\n\n***\n\n“Hello,” Alice said.",
+             "**_", "***"),
+            ("He read “The Book” aloud.\n\n__\n\n“Hello,” Alice said.",
+             r"\_\_", "__"),
+            ("He read “The Book” aloud.\n\n〇 〇 〇\n\n“Hello,” Alice said.",
+             "〇〇〇", "〇 〇 〇"),
+            ("Alice walked to the door.\n\n***\n\nBob opened the window.",
+             "**_", "***"),
+        )
+        for source, bad_div, expected_div in cases:
+            analysis = pq.analyze_outer_quote_regions(
+                source, auto_quote_roles=True, earlier_reading=False)
+            if "“Hello,”" in source:
+                rows = _rows(("NARRATOR", "He read “The Book” aloud."),
+                             ("NARRATOR", bad_div),
+                             ("SPOKEN", "Hello,"),
+                             ("NARRATOR", "Alice said."))
+            else:
+                rows = _rows(("NARRATOR", "Alice walked to the door."),
+                             ("NARRATOR", bad_div),
+                             ("NARRATOR", "Bob opened the window."))
+            snapshot = copy.deepcopy(rows)
+            with self.subTest(source=source[:40], bad_div=bad_div):
+                spelled = pq.get_book_spelled_rows(source, rows, analysis)
+                self.assertEqual(rows, snapshot)  # Rule 17: inputs untouched
+                self.assertEqual(len(spelled), len(rows))
+                self.assertEqual(spelled[1]["text"], expected_div)
+
+    def test_censored_underscores_inside_quotes_stay_strict(self):
+        for opener, closer in (("“", "”"), ('"', '"'), ("‘", "’"), ("「", "」"), ("«", "»")):
+            source = f"Alice walked to the door.\n\n{opener}______{closer}\n\nBob opened the window."
+            # Verbatim censored word inside quotes still passes.
+            ok_rows = _rows(("NARRATOR", "Alice walked to the door."),
+                            ("SPOKEN", "______"),
+                            ("NARRATOR", "Bob opened the window."))
+            with self.subTest(quotes=opener + closer, kind="verbatim"):
+                self.assertTrue(pq.validate_segment_quality(source, ok_rows)["passed"])
+            # Dropping, escaping, lengthening, or rewriting as dashes MUST fail.
+            bad_variants = (
+                (),
+                (("SPOKEN", "_______"),),
+                (("SPOKEN", r"\_\_\_\_\_\_"),),
+                (("SPOKEN", "---"),),
+                (("NARRATOR", "---"),),
+            )
+            for mid in bad_variants:
+                rows = _rows(("NARRATOR", "Alice walked to the door."), *mid,
+                             ("NARRATOR", "Bob opened the window."))
+                with self.subTest(quotes=opener + closer, bad=mid):
+                    self.assertFalse(pq.validate_segment_quality(source, rows)["passed"])
+                    self.assertFalse(pq.validate_segment_quality(
+                        source + "\n\n[Log entry.]",
+                        [*rows, {"type": "SYSTEM", "text": "[Log entry.]"}],
+                        model_system=True,
+                    )["passed"])
+
+    def test_censored_blank_and_real_divider_in_same_chunk(self):
+        source = "Alice walked to the door.\n\n“______”\n\n___\n\nBob opened the window."
+        # Keeping censored blank + rewriting or dropping real divider passes.
+        for div_mid in ((("NARRATOR", "---"),), ()):
+            rows = _rows(
+                ("NARRATOR", "Alice walked to the door."),
+                ("SPOKEN", "______"),
+                *div_mid,
+                ("NARRATOR", "Bob opened the window."),
+            )
+            with self.subTest(case="keep_censored", div_mid=div_mid):
+                self.assertTrue(pq.validate_segment_quality(source, rows)["passed"])
+        # Altering censored blank while keeping real divider MUST fail.
+        for bad_blank in ("---", "_______", r"\_\_\_\_\_\_"):
+            rows = _rows(
+                ("NARRATOR", "Alice walked to the door."),
+                ("SPOKEN", bad_blank),
+                ("NARRATOR", "___"),
+                ("NARRATOR", "Bob opened the window."),
+            )
+            with self.subTest(case="bad_censored", bad_blank=bad_blank):
+                self.assertFalse(pq.validate_segment_quality(source, rows)["passed"])
+
+    def test_real_word_edits_and_misplaced_or_wrong_role_dividers_stay_rejected(self):
+        # 1. Real word edited alongside divider rewrite
+        source = "Alice walked to the door.\n\n***\n\nBob opened the window."
+        self.assertFalse(pq.validate_segment_quality(
+            source,
+            _rows(("NARRATOR", "Alice walked to the door."),
+                  ("NARRATOR", "**_"),
+                  ("NARRATOR", "Charlie closed the window.")),
+        )["passed"])
+        # 2. Divider replaced with real word
+        for bad in ("Meanwhile.", "Scene break", "**_a", "1", "end"):
+            with self.subTest(replacement=bad):
+                self.assertFalse(pq.validate_segment_quality(
+                    source,
+                    _rows(("NARRATOR", "Alice walked to the door."),
+                          ("NARRATOR", bad),
+                          ("NARRATOR", "Bob opened the window.")),
+                )["passed"])
+        # 3. Hallucinated divider when source has none
+        no_div_source = "Alice walked to the door.\n\nBob opened the window."
+        for hallucinated in ("**_", "___", "〇 〇 〇"):
+            with self.subTest(hallucinated=hallucinated):
+                self.assertFalse(pq.validate_segment_quality(
+                    no_div_source,
+                    _rows(("NARRATOR", "Alice walked to the door."),
+                          ("NARRATOR", hallucinated),
+                          ("NARRATOR", "Bob opened the window.")),
+                )["passed"])
+        # 4. Divider moved to wrong position
+        self.assertFalse(pq.validate_segment_quality(
+            source,
+            _rows(("NARRATOR", "**_"),
+                  ("NARRATOR", "Alice walked to the door."),
+                  ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        # 5. Duplicate divider entry for a single source divider
+        self.assertFalse(pq.validate_segment_quality(
+            source,
+            _rows(("NARRATOR", "Alice walked to the door."),
+                  ("NARRATOR", "**_"),
+                  ("NARRATOR", "**_"),
+                  ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        # 6. Wrong role (SPOKEN or SYSTEM) on narration divider
+        quoted_source = "“Hello,” Alice said.\n\n___\n\nBob opened the window."
+        self.assertFalse(pq.validate_segment_quality(
+            quoted_source,
+            _rows(("SPOKEN", "Hello,"),
+                  ("NARRATOR", "Alice said."),
+                  ("SPOKEN", "---"),
+                  ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        self.assertFalse(pq.validate_segment_quality(
+            source,
+            _rows(("NARRATOR", "Alice walked to the door."),
+                  ("SYSTEM", "**_"),
+                  ("NARRATOR", "Bob opened the window.")),
+            model_system=True,
+        )["passed"])
+        # 7. Single standalone 〇 (numeral zero) is not a divider
+        self.assertFalse(pq.validate_segment_quality(
+            "Count down now.\n\n〇\n\nZero reached.",
+            _rows(("NARRATOR", "Count down now."), ("NARRATOR", "Zero reached.")),
+        )["passed"])
+        # 8. Pause-only line (...) is not a divider
+        self.assertFalse(pq.validate_segment_quality(
+            "Alice waited.\n\n...\n\nBob waited.",
+            _rows(("NARRATOR", "Alice waited."), ("NARRATOR", "**_"), ("NARRATOR", "Bob waited.")),
+        )["passed"])
+        # 9. Divider inside a multiline quotation is not a narration divider
+        inside_quote = "“First line,\n___\nsecond line.”"
+        self.assertFalse(pq.validate_segment_quality(
+            inside_quote,
+            _rows(("SPOKEN", "First line,\n---\nsecond line.")),
+        )["passed"])
+        # 10. Real word with inline underscore or 〇 is still strictly checked
+        self.assertFalse(pq.validate_segment_quality(
+            "The key user_name was accepted.",
+            _rows(("NARRATOR", "The key username was accepted.")),
+        )["passed"])
+        self.assertFalse(pq.validate_segment_quality(
+            "The year 二〇二六 arrived.",
+            _rows(("NARRATOR", "The year 2026 arrived.")),
+        )["passed"])
+        # 11. Empty divider entry still fails empty_text
+        report = pq.validate_segment_quality(
+            source,
+            _rows(("NARRATOR", "Alice walked to the door."),
+                  ("NARRATOR", "   "),
+                  ("NARRATOR", "Bob opened the window.")),
+        )
+        self.assertFalse(report["passed"])
+        self.assertIn("empty_text", [f["code"] for f in report["findings"]])
+
+    def test_failing_chunk_keeps_original_entry_numbers_when_divider_was_dropped(self):
+        # Entry 2 has a quote misclassification; a dropped divider before it must
+        # not shift the reported entry_number from 2 to 3.
+        source = "Alice walked.\n\n__\n\n“Hello,” Bob said."
+        rows = _rows(("NARRATOR", "Alice walked."), ("NARRATOR", "“Hello,” Bob said."))
+        report = pq.validate_segment_quality(source, rows)
+        self.assertFalse(report["passed"])
+        quote_findings = [f for f in report["findings"] if f.get("entry_number") is not None]
+        self.assertTrue(quote_findings)
+        self.assertTrue(all(f["entry_number"] == 2 for f in quote_findings), quote_findings)
+
+    def test_combined_divider_and_book_spelling_difference_in_auto_mode(self):
+        source = "He read “The Book” aloud.\n\n__\n\n“I don’t know,” Alice said.\n\nBob opened the window."
+        analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=True, earlier_reading=False)
+        for div_mid in ((("NARRATOR", "---"),), ()):
+            rows = _rows(
+                ("NARRATOR", "He read “The Book” aloud."),
+                *div_mid,
+                ("SPOKEN", "I don't know,"),
+                ("NARRATOR", "Alice said."),
+                ("NARRATOR", "Bob opened the window."),
+            )
+            with self.subTest(div_mid=div_mid):
+                report = pq.validate_segment_quality(
+                    source, rows, quote_analysis=analysis, auto_quote_roles=True)
+                self.assertTrue(report["passed"], report["findings"])
+
+    def test_neighbor_anchored_fallback_and_cjk_inline_drop(self):
+        # A tolerable single-word spelling variant far from the divider in a
+        # 24-word plain chunk: without reconciling **_, trigram recall drops to
+        # 18/22 = 0.818 (< 0.90); with neighbor-anchored reconciliation it is
+        # 20/22 = 0.909 (>= 0.90) and passes.
+        first = "The grey lantern hung softly beside the quiet garden path for Mara."
+        second = "Later that night Bob crossed the stone bridge beside the east gate."
+        source = f"{first}\n\n***\n\n{second}"
+        rows = _rows(
+            ("NARRATOR", first.replace("grey", "gray")),
+            ("NARRATOR", "**_"),
+            ("NARRATOR", second),
+        )
+        self.assertTrue(pq.validate_segment_quality(source, rows)["passed"])
+        # CJK single NARRATOR entry with dropped 〇 〇 〇 divider exercises CJK token offsets.
+        jp_source = "太郎は静かに戸を閉めた。\n\n〇 〇 〇\n\n花子は窓を開けた。"
+        jp_rows = _rows(("NARRATOR", "太郎は静かに戸を閉めた。花子は窓を開けた。"))
+        self.assertTrue(pq.validate_segment_quality(jp_source, jp_rows)["passed"])
+        # A ___ line inside a multiline quote or carried speech is never a narration divider,
+        # even with unquoted_must_be_narrator=False.
+        inside_quote = "“First line,\n___\nsecond line.”"
+        self.assertFalse(pq.validate_segment_quality(
+            inside_quote,
+            _rows(("SPOKEN", "First line,\n---\nsecond line.")),
+            unquoted_must_be_narrator=False,
+        )["passed"])
+        carried_source = "still talking.\n___\nstill talking.”\n\nNext paragraph."
+        carried_analysis = list(pq.iter_chunk_quote_analyses(["“We began", carried_source]))[1]
+        self.assertFalse(pq.validate_segment_quality(
+            carried_source,
+            _rows(("SPOKEN", "still talking.\n---\nstill talking."), ("NARRATOR", "Next paragraph.")),
+            quote_analysis=carried_analysis,
+            unquoted_must_be_narrator=False,
+        )["passed"])
+        # Wrong role SPOKEN "**_" on an unquoted *** divider MUST stay rejected.
+        self.assertFalse(pq.validate_segment_quality(
+            "“Hello,” Alice said.\n\n***\n\nBob opened the window.",
+            _rows(("SPOKEN", "Hello,"), ("NARRATOR", "Alice said."),
+                  ("SPOKEN", "**_"), ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        # Music cues ♪♫ are never treated as scene dividers.
+        self.assertFalse(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n♪ ♪\n\nBob opened the window.",
+            _rows(("NARRATOR", "Alice walked to the door."), ("NARRATOR", "**_"),
+                  ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        # Dangling or non-divider backslash escapes are rejected.
+        for bad_escape in ("\\", r"\a", r"\\", "***\\"):
+            with self.subTest(bad_escape=bad_escape):
+                self.assertFalse(pq.validate_segment_quality(
+                    "Alice walked to the door.\n\n__\n\nBob opened the window.",
+                    _rows(("NARRATOR", "Alice walked to the door."),
+                          ("NARRATOR", bad_escape),
+                          ("NARRATOR", "Bob opened the window.")),
+                )["passed"])
+        # Emoji ornament runs (>= 2) vs single emoji (not a source divider).
+        self.assertTrue(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n🐉 🐉 🐉\n\nBob opened the window.",
+            _rows(("NARRATOR", "Alice walked to the door."), ("NARRATOR", "**_"),
+                  ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        self.assertFalse(pq.validate_segment_quality(
+            "Alice walked to the door.\n\n🐉\n\nBob opened the window.",
+            _rows(("NARRATOR", "Alice walked to the door."), ("NARRATOR", "**_"),
+                  ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+        # Bracket roles + two SYSTEM rows with stray quotes straddling a rewritten divider
+        # where the second stray quote shares a paragraph with straight-quoted speech.
+        two_sys_source = 'HP "+10\n\n***\n\nMP "+5. "Ready?" Mara asked.'
+        two_sys_rows = _rows(
+            ("SYSTEM", 'HP "+10'),
+            ("NARRATOR", "**_"),
+            ("SYSTEM", 'MP "+5.'),
+            ("SPOKEN", "Ready?"),
+            ("NARRATOR", "Mara asked."),
+        )
+        report = pq.validate_segment_for_controls(
+            two_sys_source, two_sys_rows,
+            bracket_roles={"square": "speech"}, model_system=True,
+        )
+        self.assertTrue(report["passed"], report["findings"])
+
+    def test_valid_flow_exact_divider_and_unquoted_flag_variants(self):
+        # Verify unquoted_must_be_narrator=False allows SPOKEN divider rewrite too,
+        # and exact non-divider underscore token alongside real divider still works.
+        source = "“______”\n\n***\n\nBob opened the window."
+        rows = _rows(("NARRATOR", "______"), ("NARRATOR", "**_"), ("NARRATOR", "Bob opened the window."))
+        report = pq.validate_segment_quality(
+            source, rows, quoted_must_be_spoken=False, unquoted_must_be_narrator=False)
+        self.assertTrue(report["passed"], report["findings"])
+        # Standalone divider with whitespace padding restores cleanly.
+        padded = "Alice walked to the door.\n\n   ***   \n\nBob opened the window."
+        self.assertTrue(pq.validate_segment_quality(
+            padded,
+            _rows(("NARRATOR", "Alice walked to the door."),
+                  ("NARRATOR", " **_ "),
+                  ("NARRATOR", "Bob opened the window.")),
+        )["passed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

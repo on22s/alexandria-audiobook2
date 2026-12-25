@@ -12298,6 +12298,22 @@
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
   ]
+  , "test_issue_3271_divider_rewrites": [
+    "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_asterisk_divider_dropped_passes_in_all_modes"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_asterisk_divider_rewritten_as_markdown_underscore_passes"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_censored_blank_and_real_divider_in_same_chunk"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_censored_underscores_inside_quotes_stay_strict"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_combined_divider_and_book_spelling_difference_in_auto_mode"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_divider_positions_start_end_multiple_and_multiline_entry"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_failing_chunk_keeps_original_entry_numbers_when_divider_was_dropped"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_get_book_spelled_rows_restores_rewritten_dividers_without_mutating"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_ideographic_zero_divider_edits_and_drops_pass"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_neighbor_anchored_fallback_and_cjk_inline_drop"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_real_word_edits_and_misplaced_or_wrong_role_dividers_stay_rejected"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_system_row_with_stray_quote_after_rewritten_or_dropped_divider"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_underscore_divider_edits_and_drops_pass"
+    , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_valid_flow_exact_divider_and_unquoted_flag_variants"
+  ]
   , "test_issue_3278_voice_storage_book_faults": [
     "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_only_admission_maps_generic_storage_errors"
     , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_outcomes_match_the_shared_mapper"
@@ -17659,6 +17675,12 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
+  ]
+  , "test_property_issue_3271_dividers": [
+    "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_any_divider_rewrite_or_drop_at_source_divider_passes_without_mutating"
+    , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_censored_underscore_word_inside_quotes_is_never_treated_as_divider"
+    , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_hallucinated_word_char_divider_without_source_divider_is_rejected"
+    , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_json_depth": [
     "tests.test_property_json_depth.JsonDepthRuleTests.test_scanned_depth_is_the_depth_of_the_parsed_document"
