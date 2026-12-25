@@ -390,6 +390,7 @@ class LocalProbeOutputTests(unittest.TestCase):
 
     def test_missing_or_invalid_probe_payload_fails_with_controlled_diagnostic(self):
         import subprocess
+        import sys
         for stdout in ('', '\n', 'only a warning\n', '[]\n', '{"unrelated": 1}\n',
                        '{"python": "3.11", "torch": "2.10"}\n'):
             with self.subTest(stdout=stdout), \
@@ -397,7 +398,7 @@ class LocalProbeOutputTests(unittest.TestCase):
                  patch.object(benchmark_environment, 'get_gpu_name_and_backend', return_value=('fixture', 'fixture')), \
                  patch.object(benchmark_environment.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout, '')):
                 with self.assertRaisesRegex(ValueError, 'local TTS.*probe.*JSON'):
-                    benchmark_environment.collect_local_tts_environment('/fixture', '/fixture/python')
+                    benchmark_environment.collect_local_tts_environment('/fixture', sys.executable)
 
 
 if __name__ == "__main__":
