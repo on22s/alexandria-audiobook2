@@ -66,11 +66,18 @@ PROPERTIES = set(('b bCs i iCs caps smallCaps strike dstrike outline shadow embo
     'sectPr type pgSz pgMar paperSrc pgBorders top left bottom right '
     'lnNumType pgNumType cols col formProt vAlign noEndnote titlePg '
     'docGrid printerSettings').split()) - {'printerSettings'}
+STYLE_METADATA_TAGS = frozenset(Q + x for x in (
+    'name', 'aliases', 'next', 'link', 'autoRedefine',
+    'hidden', 'uiPriority', 'semiHidden', 'unhideWhenUsed', 'qFormat', 'locked',
+    'personal', 'personalCompose', 'personalReply', 'rsid',
+))
 
 
 def validate_properties(node, check_style):
     require_container(node)
-    for item in node:
+    stack = list(node)[::-1]
+    while stack:
+        item = stack.pop()
         local = item.tag.removeprefix(Q)
         if local in ('pStyle', 'rStyle'):
             require_structure(item, item.tag, (Q + 'val',))
@@ -80,7 +87,9 @@ def validate_properties(node, check_style):
                 raise ValueError('Unsupported DOCX property attributes: ' + item.tag)
         else:
             raise ValueError('Unsupported DOCX property: ' + item.tag)
-        validate_properties(item, check_style)
+        require_container(item)
+        if len(item):
+            stack.extend(list(item)[::-1])
 
 
 def get_style_checker(parts):
@@ -98,26 +107,50 @@ def get_style_checker(parts):
                     raise ValueError('Duplicate DOCX default style')
                 defaults[kind] = identity
 
+    heights: dict[str, int] = {}
+
     def check(identity, kind, chain=()):
-        if identity in chain or len(chain) >= MAX_DEPTH:
-            raise ValueError('DOCX style inheritance cycle or depth limit')
-        if identity not in styles:
-            # Legacy minimal fixtures have only literal heading labels.
-            if root is None and re.fullmatch(r'Heading[1-9]', identity or ''):
-                return
-            raise ValueError('Unresolved DOCX style: ' + str(identity))
-        style = styles[identity]
-        if style.get(Q + 'type') != kind:
-            raise ValueError('DOCX style type mismatch')
-        for child in style:
-            if child.tag == Q + 'basedOn':
-                check(child.get(Q + 'val'), kind, chain + (identity,))
-            elif child.tag in (Q + 'pPr', Q + 'rPr'):
-                validate_properties(child, lambda value, mode: check(value, mode, chain + (identity,)))
-            elif child.tag not in {Q + x for x in ('name', 'aliases', 'next', 'link', 'autoRedefine',
-                    'hidden', 'uiPriority', 'semiHidden', 'unhideWhenUsed', 'qFormat', 'locked',
-                    'personal', 'personalCompose', 'personalReply', 'rsid')}:
-                raise ValueError('Unsupported DOCX used style: ' + child.tag)
+        memo = heights if not chain else {}
+        active = set(chain)
+
+        def resolve(current, expected_kind, depth):
+            if current in active or depth >= MAX_DEPTH:
+                raise ValueError('DOCX style inheritance cycle or depth limit')
+            if current not in styles:
+                # Legacy minimal fixtures have only literal heading labels.
+                if root is None and re.fullmatch(r'Heading[1-9]', current or ''):
+                    return 0
+                raise ValueError('Unresolved DOCX style: ' + str(current))
+            style = styles[current]
+            if style.get(Q + 'type') != expected_kind:
+                raise ValueError('DOCX style type mismatch')
+            cached = memo.get(current)
+            if cached is not None:
+                if depth + cached >= MAX_DEPTH:
+                    raise ValueError('DOCX style inheritance cycle or depth limit')
+                return cached
+            max_child_height = -1
+
+            def check_ref(value, mode):
+                nonlocal max_child_height
+                child_height = resolve(value, mode, depth + 1)
+                if child_height > max_child_height:
+                    max_child_height = child_height
+
+            active.add(current)
+            for child in style:
+                if child.tag == Q + 'basedOn':
+                    check_ref(child.get(Q + 'val'), expected_kind)
+                elif child.tag in (Q + 'pPr', Q + 'rPr'):
+                    validate_properties(child, check_ref)
+                elif child.tag not in STYLE_METADATA_TAGS:
+                    raise ValueError('Unsupported DOCX used style: ' + child.tag)
+            active.remove(current)
+            height = max_child_height + 1
+            memo[current] = height
+            return height
+
+        resolve(identity, kind, len(chain))
     if root is not None:
         for default in root.findall(Q + 'docDefaults'):
             for wrapper in default:
