@@ -633,9 +633,22 @@ class AtomicMasteringWriteTests(unittest.TestCase):
             self.assertEqual(mastering.get_audio_sha256(long_output), report['sha256'])
             self.assertEqual([], list(root.glob('.mastering-*')))
 
-    @unittest.skipIf(os.name == 'nt', 'POSIX permission bits')
     def test_finished_file_follows_umask_and_overwrite_keeps_its_mode(self):
         options = {'loudness': -18, 'true_peak': -2}
+        if os.name == 'nt':
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                raw = root / 'in.pcm'
+                _write_tone_pcm(raw)
+                new_dest = root / 'new.wav'
+                existing = root / 'existing.wav'
+                existing.write_bytes(b'prior')
+                rep_new = mastering.export_mastered_pcm(raw, new_dest, _default_settings('wav'), options)
+                rep_old = mastering.export_mastered_pcm(raw, existing, _default_settings('wav'), options)
+                self.assertEqual(mastering.get_audio_sha256(new_dest), rep_new['sha256'])
+                self.assertEqual(mastering.get_audio_sha256(existing), rep_old['sha256'])
+                self.assertEqual([], list(root.glob('.mastering-*')))
+            return
         for umask, new_mode, old_mode in ((0o022, 0o644, 0o600), (0o027, 0o640, 0o664)):
             with self.subTest(umask=oct(umask)), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -679,7 +692,6 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                 os.umask(previous)
                 os.chmod(ro_dest, 0o644)
 
-    @unittest.skipIf(os.name == 'nt', 'POSIX permission bits')
     def test_mastered_export_has_the_same_mode_as_an_unmastered_export(self):
         from pydub.generators import Sine
         from audio_export import export_audio_segment
@@ -687,15 +699,20 @@ class AtomicMasteringWriteTests(unittest.TestCase):
         for fmt in ('mp3', 'wav'):
             with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as tmp:
                 modes = {}
-                previous = os.umask(0o022)
+                previous = os.umask(0o022) if os.name != 'nt' else None
                 try:
                     for name, mastered in (('plain', None), ('mastered', {'loudness': -18, 'true_peak': -2})):
                         output = Path(tmp) / f'{name}.{fmt}'
                         export_audio_segment(segment, output, fmt, lambda: False, mastering=mastered)
+                        self.assertGreater(output.stat().st_size, 0)
                         modes[name] = oct(stat.S_IMODE(output.stat().st_mode))
                 finally:
-                    os.umask(previous)
-                self.assertEqual({'plain': '0o644', 'mastered': '0o644'}, modes)
+                    if previous is not None:
+                        os.umask(previous)
+                if os.name == 'nt':
+                    self.assertEqual(modes['plain'], modes['mastered'])
+                else:
+                    self.assertEqual({'plain': '0o644', 'mastered': '0o644'}, modes)
 
     def test_staging_never_reuses_an_existing_name_and_fallback_keeps_extension(self):
         self.assertFalse(mastering._supports_dir_fd_ops(None))
