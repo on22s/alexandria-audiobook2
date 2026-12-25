@@ -14,8 +14,10 @@ import unittest
 from unittest.mock import patch
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 
+import app as app_module
 import core
 from project import ProjectManager
 from routers import voices
@@ -283,6 +285,68 @@ class VoiceSuggestionValidationTests(unittest.TestCase):
             self.assertEqual(400, response.status_code, response.text)
             self.assertIn("finite JSON values", response.json()["detail"])
 
+    def test_nonfinite_and_lone_surrogate_validation_errors_return_422_not_500(self):
+        cases = (
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","state_version":NaN}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","gender_fallback":NaN}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","gender_fallback":"\\ud800"}}'),
+            ("bulk", "/api/suggest_voices/apply_bulk",
+             '{"cast":"series","suggestions":{"Hero\\ud800":{"adapter_id":"warm_alto","reason":123}}}'),
+            ("bulk", "/api/suggest_voices/apply_bulk",
+             '{"cast":"series","suggestions":{"Jos\\u00e9\\ud800":{"adapter_id":"warm_alto","reason":123}}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","reason":NaN}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","reason":Infinity}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","reason":-Infinity}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","reason":1e400}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","reason":{"x":NaN}}}'),
+            ("single", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","reason":{"x":"\\ud800"}}}'),
+            ("deep", "/api/suggest_voices/apply",
+             '{"character":"Hero","cast":"series","suggestion":{"adapter_id":"warm_alto","book_id":"active-book","reason":'
+             + '{"x":' * 800 + '1' + '}' * 800 + '}}'),
+        )
+        with _suggestion_fixture() as (root, _bare_client):
+            tracked = (root / "voice_config.json", root / "voice_library.json", root / "chunks.json")
+            before = {path: path.read_bytes() for path in tracked}
+            api = FastAPI()
+            api.add_exception_handler(
+                RequestValidationError,
+                app_module.app.exception_handlers[RequestValidationError],
+            )
+            api.include_router(voices.router)
+            with TestClient(api, raise_server_exceptions=False) as client:
+                for kind, url, raw in cases:
+                    with self.subTest(kind=kind, raw=raw):
+                        response = client.post(
+                            url,
+                            content=raw,
+                            headers={"Content-Type": "application/json"},
+                        )
+                        self.assertEqual(422, response.status_code, response.text)
+                        detail = response.json()["detail"]
+                        self.assertIsInstance(detail, list)
+                        self.assertTrue(detail)
+                        if "Jos\\u00e9" in raw:
+                            self.assertTrue(any("Jos\u00e9" in item["msg"] for item in detail), detail)
+                        if kind == "deep":
+                            self.assertIn("<nested>", json.dumps(detail))
+            self.assertEqual(before, {path: path.read_bytes() for path in tracked})
+        # Also cover bytes, BaseException with surrogate, and list depth cap directly.
+        self.assertEqual(r"\xff\xfe", app_module._sanitize_validation_detail(b"\xff\xfe"))
+        self.assertEqual("bad \\ud800", app_module._sanitize_validation_detail(ValueError("bad \ud800")))
+        deep_list = 1
+        for _ in range(40):
+            deep_list = [deep_list]
+        self.assertIn("<nested>", json.dumps(app_module._sanitize_validation_detail(deep_list)))
+
 
 class GeneratePersonasGpuClaimOrderTests(unittest.TestCase):
     @contextlib.contextmanager
@@ -512,6 +576,85 @@ class GeneratePersonasGpuClaimOrderTests(unittest.TestCase):
             self.assertFalse(cancel_at_run)
             self.assertIsNone(engine_at_run)
             self.assertEqual({}, core._task_claims)
+
+    def test_ref_text_clears_manual_flag_before_gc_and_restores_on_failure(self):
+        with self.persona_fixture(cancel=True, engine=object(), accepts_manual=True) as (
+            root, client, state, manager
+        ):
+            atomic_json_write(
+                {"Hero": {"type": "design", "description": "Calm voice"}},
+                str(root / "voice_config.json"),
+            )
+            seen_during_gc = {}
+
+            def observe_gc():
+                seen_during_gc["running"] = state["persona"]["running"]
+                seen_during_gc["accepts_manual"] = state["persona"]["accepts_manual_requests"]
+                seen_during_gc["engine_is_none"] = manager.engine is None
+
+            with patch.object(voices.gc, "collect", side_effect=observe_gc), \
+                 patch.object(voices, "run_process"):
+                ok = client.post(
+                    "/api/generate_personas",
+                    json={"speaker": "Hero", "ref_text": "Synthetic persona line."},
+                )
+
+            self.assertEqual(200, ok.status_code, ok.text)
+            self.assertEqual(
+                {"running": True, "accepts_manual": False, "engine_is_none": True},
+                seen_during_gc,
+            )
+            self.assertFalse(state["persona"]["accepts_manual_requests"])
+
+            state["persona"]["accepts_manual_requests"] = True
+            manager.engine = object()
+            tasks = BackgroundTasks()
+            with patch.object(voices.gc, "collect", side_effect=RuntimeError("gc failed")), \
+                 patch.object(voices, "run_process"):
+                with self.assertRaisesRegex(RuntimeError, "gc failed"):
+                    asyncio.run(voices.generate_personas(
+                        tasks,
+                        voices.GeneratePersonasRequest(
+                            speaker="Hero", ref_text="Synthetic persona line."
+                        ),
+                    ))
+            self.assertTrue(state["persona"]["accepts_manual_requests"])
+            self.assertFalse(state["persona"]["running"])
+            self.assertNotIn("persona", core._task_claims)
+
+            # When accepts_manual_requests was initially absent, rollback removes it.
+            state["persona"].pop("accepts_manual_requests", None)
+            manager.engine = object()
+            with patch.object(voices.gc, "collect", side_effect=RuntimeError("gc failed")), \
+                 patch.object(voices, "run_process"):
+                with self.assertRaisesRegex(RuntimeError, "gc failed"):
+                    asyncio.run(voices.generate_personas(
+                        BackgroundTasks(),
+                        voices.GeneratePersonasRequest(
+                            speaker="Hero", ref_text="Synthetic persona line."
+                        ),
+                    ))
+            self.assertNotIn("accepts_manual_requests", state["persona"])
+
+            # If another owner already took over (release returns False), rollback must not overwrite its flag.
+            state["persona"]["accepts_manual_requests"] = True
+            manager.engine = object()
+
+            def simulate_replacement_during_gc():
+                state["persona"]["accepts_manual_requests"] = "successor"
+                raise RuntimeError("gc failed")
+
+            with patch.object(voices.gc, "collect", side_effect=simulate_replacement_during_gc), \
+                 patch.object(voices, "release_gpu_task_claim", return_value=False), \
+                 patch.object(voices, "run_process"):
+                with self.assertRaisesRegex(RuntimeError, "gc failed"):
+                    asyncio.run(voices.generate_personas(
+                        BackgroundTasks(),
+                        voices.GeneratePersonasRequest(
+                            speaker="Hero", ref_text="Synthetic persona line."
+                        ),
+                    ))
+            self.assertEqual("successor", state["persona"]["accepts_manual_requests"])
 
 
 if __name__ == "__main__":

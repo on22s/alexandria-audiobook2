@@ -2344,17 +2344,23 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     # Claim the GPU task before unloading the TTS engine; claim_gpu_task
     # resets process_state["persona"]["cancel"] atomically under _gpu_lock (#4082).
     claim_id = schedule_claimed_background_task(background_tasks, "persona", run_process, command, "persona")
+    persona_state = process_state["persona"]
+    had_manual_flag = "accepts_manual_requests" in persona_state
+    prior_manual_flag = persona_state.get("accepts_manual_requests")
     try:
+        # Chosen-line design skips the LLM, including any unrelated manual request.
+        persona_state["accepts_manual_requests"] = request.ref_text is None
         # Unload TTS engine to free GPU for the subprocess
         if project_manager.engine is not None:
             logger.info("Unloading TTS engine for persona generation...")
             project_manager.engine = None
             gc.collect()
-        # Chosen-line design skips the LLM, including any unrelated manual request.
-        process_state["persona"]["accepts_manual_requests"] = request.ref_text is None
     except BaseException:
-        if isinstance(claim_id, str):
-            release_gpu_task_claim("persona", claim_id, pending_only=True)
+        if isinstance(claim_id, str) and release_gpu_task_claim("persona", claim_id, pending_only=True):
+            if had_manual_flag:
+                persona_state["accepts_manual_requests"] = prior_manual_flag
+            else:
+                persona_state.pop("accepts_manual_requests", None)
         raise
     return {"status": "started", "advanced": bool((request.advanced or request.state_version) and request.ref_text is None)}
 
