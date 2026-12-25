@@ -5,6 +5,7 @@ import copy
 import errno
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -39,6 +40,7 @@ LIMITS = {'max_pairs': MAX_PAIRS, 'max_attempts': MAX_ATTEMPTS, 'modes': list(MO
 MAX_INPUT_BYTES = 128 * 1024 * 1024
 _READ_CHUNK_BYTES = 1024 * 1024
 _NAME_SURROGATE_TAG_BIT = 0x20000000
+_LONE_SURROGATE_RE = re.compile(r'[\ud800-\udfff]')
 TOKEN_PATTERN = r'^[0-9a-f]{64}$'
 
 
@@ -107,14 +109,64 @@ def _same_file_identity(before, after):
     )
 
 
+def _reject_non_finite(_token):
+    raise ValueError('Review input JSON must not contain non-finite numbers')
+
+
+def _parse_finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError('Review input JSON must not contain non-finite numbers')
+    return value
+
+
+def _has_lone_surrogate(value):
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if _LONE_SURROGATE_RE.search(current):
+                return True
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                if isinstance(key, str) and _LONE_SURROGATE_RE.search(key):
+                    return True
+                stack.append(item)
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+    return False
+
+
 def _loads_json(raw):
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(raw, parse_constant=_reject_non_finite, parse_float=_parse_finite_float)
     except RecursionError:
         raise ValueError('Review input JSON is too deeply nested') from None
     if is_voice_config_depth_exceeded(parsed):
         raise ValueError('Review input JSON is too deeply nested')
+    if _has_lone_surrogate(parsed):
+        raise ValueError('Review input JSON must not contain lone surrogates')
     return parsed
+
+
+def _require_plain_optional_file(path):
+    info = _lstat_if_exists(path)
+    if info is None:
+        return
+    if _is_symlink_or_reparse(info):
+        raise ValueError('Review inputs must not be symlinks')
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Review inputs must be regular files')
+    if info.st_size > MAX_INPUT_BYTES:
+        raise ValueError('Review input exceeds the bounded 128 MiB size')
+
+
+def _load_review_config():
+    _require_plain_optional_file(core.CONFIG_PATH)
+    try:
+        return load_app_config(core.CONFIG_PATH)
+    except RecursionError:
+        raise ValueError('Review input JSON is too deeply nested') from None
 
 
 def _book_id(state):
@@ -320,7 +372,7 @@ def _capture_locked(selection):
     reference = get_native_entries(_loads_json(reference_raw))
     candidates, skipped, complete = get_candidates(source, prediction, reference,
         selection['allow_partial'], selection['max_pairs'])
-    config = load_app_config(core.CONFIG_PATH)
+    config = _load_review_config()
     profile = copy.deepcopy(get_active_llm_config(config))
     try:
         public_profile, settings = get_profile_settings(config, profile)
@@ -386,14 +438,36 @@ def _read_run(run_id):
     if raw is None:
         raise HTTPException(status_code=404, detail='Speaker-review run not found')
     record = _loads_json(raw)
+    selection = record.get('selection') if isinstance(record, dict) else None
+    alias_review = record.get('alias_identity_review') if isinstance(record, dict) else None
     if (not isinstance(record, dict) or record.get('schema') != SCHEMA
             or record.get('run_id') != run_id or record.get('snapshot') != run_id
+            or not isinstance(record.get('status'), str)
+            or not isinstance(record.get('book_id'), str)
             or type(record.get('attempts')) is not int or not 0 <= record['attempts'] <= MAX_ATTEMPTS
             or not isinstance(record.get('cache'), dict)
             or not isinstance(record.get('reviews'), list)
-            or not isinstance(record.get('selection'), dict)
-            or not isinstance(record['selection'].get('reference_name'), str)
-            or not isinstance(record.get('candidates'), list)):
+            or any(not isinstance(row, dict) or not isinstance(row.get('mode'), str)
+                   for row in record['reviews'])
+            or not isinstance(selection, dict)
+            or selection.get('source') not in ('current', 'checkpoint')
+            or not isinstance(selection.get('reference_name'), str)
+            or type(selection.get('max_pairs')) is not int
+            or type(selection.get('allow_partial')) is not bool
+            or not isinstance(record.get('candidates'), list)
+            or any(not isinstance(item, dict)
+                   or not isinstance(item.get('id'), str)
+                   or not isinstance(item.get('prediction_label'), str)
+                   or not isinstance(item.get('reference_label'), str)
+                   or not isinstance(item.get('labels'), list)
+                   or any(not isinstance(label, str) for label in item['labels'])
+                   for item in record['candidates'])
+            or (alias_review is not None and (
+                not isinstance(alias_review, list)
+                or any(not isinstance(row, dict)
+                       or not isinstance(row.get('variants'), list)
+                       or any(not isinstance(name, str) for name in row['variants'])
+                       for row in alias_review)))):
         raise ValueError('Invalid speaker-review cache; it cannot be resumed or applied')
     for value in record['cache'].values():
         validate_verdict(value)
@@ -495,7 +569,7 @@ def _options():
                 item.update(available=True, entries=len(prediction), total=len(frozen),
                             complete=len(prediction) == len(frozen))
             sources.append(item)
-        config = load_app_config(core.CONFIG_PATH)
+        config = _load_review_config()
         try:
             profile, _settings = get_profile_settings(config, get_active_llm_config(config))
             profile.update(available=True, reason=None)
@@ -578,7 +652,7 @@ def _require_current(record):
         raise ReviewStopped()
     try:
         captured = _capture(record['selection'])
-    except (ValueError, OSError, HTTPException):
+    except (ValueError, OSError, HTTPException, RecursionError):
         raise ReviewStale() from None
     if captured['public']['snapshot'] != record['snapshot']:
         raise ReviewStale()
@@ -655,7 +729,7 @@ def _get_run(run_id):
     try:
         current = _capture(record['selection'])
         stale = current['public']['snapshot'] != record['snapshot']
-    except (ValueError, OSError, HTTPException):
+    except (ValueError, OSError, HTTPException, RecursionError):
         stale = True
     return _public_run(record, stale, current['aliases'] if current is not None else {})
 

@@ -35,6 +35,10 @@ def build_speaker_review(entries):
     return candidates
 
 
+def _entry_label(number):
+    return str(number) if number.bit_length() <= 64 else "number"
+
+
 def apply_speaker_selections(entries, selections):
     if not isinstance(entries, list):
         raise ValueError("Script entries must be a list.")
@@ -52,11 +56,12 @@ def apply_speaker_selections(entries, selections):
         number = selection.get("entry_number")
         if type(number) is not int:
             raise ValueError("Entry number must be an integer.")
+        label = _entry_label(number)
         if number in seen:
-            raise ValueError(f"Entry {number} was selected more than once.")
+            raise ValueError(f"Entry {label} was selected more than once.")
         seen.add(number)
         if number < 1 or number > len(repaired) or not isinstance(repaired[number - 1], dict):
-            raise ValueError(f"Entry {number} does not exist.")
+            raise ValueError(f"Entry {label} does not exist.")
         entry = repaired[number - 1]
         raw_current = entry.get("speaker")
         if raw_current is not None and not isinstance(raw_current, str):
