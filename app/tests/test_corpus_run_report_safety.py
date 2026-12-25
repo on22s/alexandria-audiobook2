@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile
 from tests.test_support import can_symlink
@@ -545,8 +545,11 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         pairs_path.write_text(json.dumps([
             {'audio': str(audio), 'source': str(source), 'output_name': 'rec_out.zip'},
         ]), encoding='utf-8')
-        fake_done = type('Done', (), {'returncode': 0})()
-        with patch.object(self.module.subprocess, 'run', return_value=fake_done), \
+        def fake_worker_run(command, **_kwargs):
+            Path(command[command.index('--summary-output') + 1]).write_text('{}', encoding='utf-8')
+            return type('Done', (), {'returncode': 0})()
+
+        with patch.object(self.module.subprocess, 'run', side_effect=fake_worker_run), \
                 patch.object(self.module, 'get_file_identity', side_effect=[
                     {'path': str(audio), 'sha256': 'a' * 64},
                     {'path': str(source), 'sha256': 'b' * 64},
@@ -630,6 +633,33 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         self.assertIn('1 pair(s) failed; 0 completed; 1 attempted.', report)
         self.assertIn('FAILED:', stderr)
 
+        # Cross-row huge durations (10**308 / 1e308) and 4300-digit integer counters must fail per row
+        # instead of overflowing aggregate formatting in save_corpus_report() / main().
+        good = make_valid_completed_row(self.module, self.output, self.run_dir, 'ok_agg',
+                                        dataset_seconds=10.0)
+        huge_a = make_valid_completed_row(self.module, self.output, self.run_dir, 'huge_a',
+                                          dataset_seconds=10**308)
+        huge_b = make_valid_completed_row(self.module, self.output, self.run_dir, 'huge_b',
+                                          dataset_seconds=1e308)
+        big_count = 6 * (10**4299)
+        huge_segs = make_valid_completed_row(
+            self.module, self.output, self.run_dir, 'huge_segs',
+            segments_total=big_count, segments_this_run=big_count, resumed_segments=0)
+        huge_ctr = make_valid_completed_row(
+            self.module, self.output, self.run_dir, 'huge_ctr', llm_success=big_count)
+        huge_hist = make_valid_completed_row(
+            self.module, self.output, self.run_dir, 'huge_hist',
+            source_action={'replace': big_count})
+        huge_cur = make_valid_completed_row(
+            self.module, self.output, self.run_dir, 'huge_cur',
+            source_cursor={'word': big_count, 'total_words': big_count})
+        code_agg, report_agg, _stderr_agg = self.run_report(
+            self.make_index([good, huge_a, huge_b, huge_segs, huge_ctr, huge_hist, huge_cur]))
+        self.assertEqual(1, code_agg)
+        self.assertIn('6 pair(s) failed; 1 completed; 7 attempted.', report_agg)
+        self.assertIn('Total dataset audio:    **10s**', report_agg)
+        self.assertNotIn('infs', report_agg)
+
     def test_lone_surrogates_and_nul_status_write_utf8_report_safely(self):
         valid = make_valid_completed_row(self.module, self.output, self.run_dir, 'sur_ok')
         rows = [
@@ -673,6 +703,31 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         # Huge non-JSON in-memory integer must not crash stderr formatting on Python 3.10.
         self.assertIsInstance(self.module._format_failed_target({'audio': 10**5000, 'status': 'failed: x'}), str)
 
+        # Lone surrogates in pairs.json passed to run_corpus() must fail per pair instead of crashing save_index().
+        pairs_sur = self.output / 'surrogate_pairs.json'
+        pairs_sur.write_text(
+            '[{"audio": "\\ud800.wav", "source": null},'
+            ' {"audio": "\\ud800.wav"},'
+            ' {"audio": "ok.wav", "source": "\\ud800.txt"},'
+            ' {"audio": "kept.wav", "source": null}]',
+            encoding='utf-8',
+        )
+        stderr_rc = io.StringIO()
+        with redirect_stderr(stderr_rc):
+            rc_sur = self.module.run_corpus(self.output, pairs_sur, self.output, 'model.gguf', None)
+        self.assertEqual(1, rc_sur)
+        stderr_rc.getvalue().encode('utf-8')
+        saved_sur = json.loads((self.output / 'corpus_attempts.json').read_text(encoding='utf-8'))
+        self.assertEqual(4, len(saved_sur['rows']))
+        self.assertEqual('no source match', saved_sur['rows'][3]['status'])
+        sur_report = (self.output / 'aggregated_report.md').read_text(encoding='utf-8')
+        self.assertIn('3 pair(s) failed; 0 completed; 0 attempted.', sur_report)
+        self.assertIn('kept.wav', sur_report)
+        with self.assertRaisesRegex(ValueError, 'invalid --model'):
+            self.module.run_corpus(self.output, pairs_sur, self.output, 'bad\ud800.gguf', None)
+        with self.assertRaisesRegex(ValueError, 'invalid --fallback'):
+            self.module.run_corpus(self.output, pairs_sur, self.output, 'model.gguf', 'bad\ud800.gguf')
+
     def test_options_reject_missing_none_and_nested_bool_or_nan(self):
         valid = make_valid_completed_row(self.module, self.output, self.run_dir, 'opt_edge')
         summary_path = Path(valid['summary_path'])
@@ -706,6 +761,18 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid attempt options'):
             self.module.get_annotation_metrics(row_nested_bad_key)
 
+        row_tuple_nan = with_doc(base_doc)
+        row_tuple_nan['options'] = {**valid['options'], 'extra': (float('nan'),)}
+        with self.assertRaisesRegex(ValueError, 'invalid attempt options'):
+            self.module.get_annotation_metrics(row_tuple_nan)
+
+        nested_dict_doc = json.loads(json.dumps(base_doc))
+        nested_dict_doc['identity']['options']['extra'] = {'a': 1}
+        row_nested_dict = with_doc(nested_dict_doc)
+        row_nested_dict['options'] = {**valid['options'], 'extra': {'a': 1, 'b': 2}}
+        with self.assertRaisesRegex(ValueError, 'another invocation'):
+            self.module.get_annotation_metrics(row_nested_dict)
+
     def test_json_reader_rejects_symlinks_fifos_and_oversize_while_allowing_zero_ino(self):
         real_json = self.output / 'real.json'
         real_json.write_text('{"ok": true}', encoding='utf-8')
@@ -723,10 +790,32 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
                 patch.object(os, 'fstat', side_effect=lambda fd: zero_ino_stat(real_fstat(fd))):
             self.assertEqual({'ok': True}, self.module._load_json_file(real_json))
 
-        # Oversize JSON rejected via lstat/fstat size cap before os.open, and also when growing during read.
-        with patch.object(self.module, 'MAX_JSON_BYTES', 4), \
+        # Exact MAX_JSON_BYTES size is accepted; MAX_JSON_BYTES + 1 is rejected via lstat before os.open.
+        exact_size = len(real_json.read_bytes())
+        with patch.object(self.module, 'MAX_JSON_BYTES', exact_size):
+            self.assertEqual({'ok': True}, self.module._load_json_file(real_json))
+        with patch.object(self.module, 'MAX_JSON_BYTES', exact_size - 1), \
                 patch.object(os, 'open', side_effect=AssertionError('os.open must not run on oversize lstat')):
             with self.assertRaisesRegex(ValueError, 'maximum size'):
+                self.module._load_json_file(real_json)
+
+        # os.open must pass O_NOFOLLOW and O_NONBLOCK when the platform defines them,
+        # and os.fstat(fd) must still reject a TOCTOU swap after os.lstat passes.
+        seen_flags = []
+        real_open = os.open
+
+        def record_open(path, flags, *args, **kwargs):
+            seen_flags.append(flags)
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch.object(os, 'open', side_effect=record_open):
+            self.assertEqual({'ok': True}, self.module._load_json_file(real_json))
+        expected_flags = getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+        self.assertEqual(expected_flags, seen_flags[0] & expected_flags)
+
+        fifo_stat = os.stat_result((stat.S_IFIFO | 0o600, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with patch.object(os, 'fstat', return_value=fifo_stat):
+            with self.assertRaisesRegex(ValueError, 'regular file'):
                 self.module._load_json_file(real_json)
 
         small_stat = os.stat_result((stat.S_IFREG | 0o600, 0, 0, 1, 0, 0, 2, 0, 0, 0))
@@ -745,6 +834,70 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
             with patch.object(sys, 'argv', argv), redirect_stderr(stderr_main):
                 self.assertEqual(1, self.module.main())
             self.assertIn('regular file', stderr_main.getvalue())
+
+            # Broken symlink at corpus_attempts.json is also rejected as non-regular.
+            attempts.unlink()
+            attempts.symlink_to(self.output / 'missing_attempts.json')
+            stderr_broken = io.StringIO()
+            with patch.object(sys, 'argv', argv), redirect_stderr(stderr_broken):
+                self.assertEqual(1, self.module.main())
+            self.assertIn('regular file', stderr_broken.getvalue())
+            attempts.unlink()
+
+            # Cyclic symlink loops must fail cleanly on Python 3.10 and 3.14 without uncaught RuntimeError.
+            good_loop = make_valid_completed_row(self.module, self.output, self.run_dir, 'loop_ok')
+            loop_a = self.run_dir / 'loop_a.summary.json'
+            loop_b = self.run_dir / 'loop_b.summary.json'
+            loop_a.symlink_to(loop_b)
+            loop_b.symlink_to(loop_a)
+            loop_row = dict(good_loop, summary_path=str(loop_a))
+            rc_loop, rep_loop, _err_loop = self.run_report(self.make_index([good_loop, loop_row]))
+            self.assertEqual(1, rc_loop)
+            self.assertIn('1 pair(s) failed; 1 completed; 2 attempted.', rep_loop)
+            self.assertIn('regular file', rep_loop)
+
+            run_loop_a = self.output / 'annotation_reports' / 'run_loop_a'
+            run_loop_b = self.output / 'annotation_reports' / 'run_loop_b'
+            run_loop_a.symlink_to(run_loop_b)
+            run_loop_b.symlink_to(run_loop_a)
+            attempts.write_text(json.dumps({
+                'version': 1, 'run_id': 'run_loop_a', 'run_dir': str(run_loop_a), 'rows': [],
+            }), encoding='utf-8')
+            stderr_run_loop = io.StringIO()
+            with patch.object(sys, 'argv', argv), redirect_stderr(stderr_run_loop):
+                self.assertEqual(1, self.module.main())
+            self.assertIn('Corpus report failed:', stderr_run_loop.getvalue())
+
+            aud_loop_a = self.output / 'aud_loop_a.wav'
+            aud_loop_b = self.output / 'aud_loop_b.wav'
+            aud_loop_a.symlink_to(aud_loop_b)
+            aud_loop_b.symlink_to(aud_loop_a)
+            src_loop = self.output / 'src_loop.txt'
+            src_loop.write_text('src', encoding='utf-8')
+            pairs_loop = self.output / 'pairs_loop.json'
+            pairs_loop.write_text(json.dumps([
+                {'audio': str(aud_loop_a), 'source': str(src_loop), 'output_name': 'loop.zip'},
+                {'audio': 'after_loop.wav', 'source': None},
+            ]), encoding='utf-8')
+            with redirect_stderr(io.StringIO()):
+                rc_pairs_loop = self.module.run_corpus(self.output, pairs_loop, self.output, 'model.gguf', None)
+            self.assertEqual(1, rc_pairs_loop)
+            loop_rows = json.loads((self.output / 'corpus_attempts.json').read_text(encoding='utf-8'))['rows']
+            self.assertEqual(2, len(loop_rows))
+            self.assertTrue(loop_rows[0]['status'].startswith('failed:'))
+            self.assertEqual('no source match', loop_rows[1]['status'])
+
+            # Cyclic symlink at audio or legacy output in a completed row also fails per row on Python 3.10/3.14.
+            aud_row_loop = dict(good_loop, audio=str(aud_loop_a))
+            rc_aud_loop, rep_aud_loop, _ = self.run_report(self.make_index([good_loop, aud_row_loop]))
+            self.assertEqual(1, rc_aud_loop)
+            self.assertIn('1 pair(s) failed; 1 completed; 2 attempted.', rep_aud_loop)
+            zip_loop_a = self.output / 'zip_loop_a.zip'
+            zip_loop_b = self.output / 'zip_loop_b.zip'
+            zip_loop_a.symlink_to(zip_loop_b)
+            zip_loop_b.symlink_to(zip_loop_a)
+            with self.assertRaises(OSError):
+                self.module._get_dataset_identity_locked(zip_loop_a)
 
             out_zip = self.output / 'symvol.zip'
             out_zip.write_bytes(b'zip')
@@ -810,6 +963,9 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         ):
             self.assertFalse(self.module._json_text_nesting_exceeds(payload, 100))
 
+        # Leading closing brackets must not push depth negative to mask subsequent deep nesting.
+        self.assertTrue(self.module._json_text_nesting_exceeds(']' * 10 + make_nested_json(101, 'list'), 100))
+
         # Deep JSON is rejected before json.loads() allocates containers (Python 3.10/3.14 parity).
         deep = self.output / 'deep_prescan.json'
         deep.write_text(make_nested_json(20000, 'list'), encoding='utf-8')
@@ -842,6 +998,7 @@ class CorpusRunReportPropertyTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
+    @example(before=[[1, 2], 123, 'x', None], after=[True])
     @given(
         before=st.lists(_INVALID_ROWS, min_size=1, max_size=4),
         after=st.lists(_INVALID_ROWS, min_size=0, max_size=4),
@@ -870,6 +1027,7 @@ class CorpusRunReportPropertyTests(unittest.TestCase):
             unescaped = line.replace(r'\|', '')
             self.assertEqual(14, unescaped.count('|'), line)
 
+    @example(bad_doc=[1, 2])
     @given(
         bad_doc=st.one_of(
             _NON_DICT_ATOMS,
@@ -892,6 +1050,7 @@ class CorpusRunReportPropertyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.module.get_annotation_metrics(row)
 
+    @example(depth=101, limit=100, kind='list')
     @given(
         depth=st.integers(min_value=0, max_value=12),
         limit=st.integers(min_value=0, max_value=12),

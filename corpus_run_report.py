@@ -1,6 +1,7 @@
 """Run and report only the preparer attempts owned by one corpus output directory."""
 import argparse
 import datetime
+import errno
 import json
 import math
 import os
@@ -19,6 +20,8 @@ from alexandria_zip_publication import ensure_zip_family_readable
 
 MAX_JSON_DEPTH = 100
 MAX_JSON_BYTES = 16 * 1024 * 1024
+MAX_METRIC_INT = 10**18
+MAX_DATASET_SECONDS = 1e100
 _CELL_LINEBREAKS = str.maketrans({ch: ' ' for ch in '\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029'})
 _JSON_STRUCTURAL_TOKEN = re.compile(r'["\[\]{}]')
 
@@ -49,6 +52,21 @@ def _is_finite_number(value):
         return math.isfinite(value)
     except OverflowError:
         return False
+
+
+def _is_bounded_count(value):
+    return type(value) is int and 0 <= value <= MAX_METRIC_INT
+
+
+# AFTER-PY310: use Path(path).resolve(strict=strict) directly (3.13)
+def _resolve_path(path, *, strict=False):
+    """Normalize Python 3.10 symlink-loop RuntimeError to OSError(ELOOP)."""
+    try:
+        return Path(path).resolve(strict=strict)
+    except RuntimeError as error:
+        if 'Symlink loop' in str(error):
+            raise OSError(errno.ELOOP, 'Too many levels of symbolic links', str(path)) from error
+        raise
 
 
 def _has_invalid_option_value(value):
@@ -236,7 +254,7 @@ def _get_dataset_identity_locked(output):
     output = Path(output)
     manifest = Path(str(output) + '.volumes.json')
     if not os.path.lexists(manifest):
-        return get_file_identity(output)
+        return get_file_identity(_resolve_path(output, strict=True))
     _ensure_regular_json_path(manifest)
     before = get_file_identity(manifest)
     document = _load_json_file(manifest)
@@ -253,7 +271,7 @@ def _get_dataset_identity_locked(output):
     identities = {}
     for name in names:
         path = output.parent / name
-        if path.resolve(strict=True).parent != output.parent.resolve(strict=True):
+        if _resolve_path(path, strict=True).parent != _resolve_path(output.parent, strict=True):
             raise ValueError('dataset volume is outside the output directory')
         identities[name] = get_file_identity(path)
     if get_file_identity(manifest) != before:
@@ -297,7 +315,7 @@ def get_annotation_metrics(row):
                 or not isinstance(row_identity, dict)
                 or not isinstance(summary_input, dict)
                 or summary_input != row_identity
-                or get_file_identity(row_input) != summary_input):
+                or get_file_identity(_resolve_path(row_input, strict=True)) != summary_input):
             raise ValueError('annotation summary inputs changed or belong to another pair')
     options = identity.get('options')
     if not isinstance(options, dict):
@@ -314,22 +332,22 @@ def get_annotation_metrics(row):
     if not isinstance(totals, dict):
         raise ValueError('invalid segment counts')
     for key in ('segments_total', 'segments_this_run', 'resumed_segments'):
-        if type(totals.get(key)) is not int or totals[key] < 0:
+        if not _is_bounded_count(totals.get(key)):
             raise ValueError('invalid segment counts')
     if totals['segments_total'] != totals['segments_this_run'] + totals['resumed_segments']:
         raise ValueError('inconsistent resumed segment counts')
     seconds = totals.get('dataset_seconds')
-    if not _is_finite_number(seconds) or seconds < 0:
+    if not _is_finite_number(seconds) or seconds < 0 or seconds > MAX_DATASET_SECONDS:
         raise ValueError('invalid dataset duration')
     counters = document.get('counters')
     if not isinstance(counters, dict):
         raise ValueError('invalid annotation counter')
     for key in ('llm_success', 'llm_fail', 'sanitize_changed', 'realign_events', 'reanchor_events'):
-        if type(counters.get(key)) is not int or counters[key] < 0:
+        if not _is_bounded_count(counters.get(key)):
             raise ValueError('invalid annotation counter')
     for key in ('cut_strategy', 'source_action'):
         histogram = counters.get(key)
-        if not isinstance(histogram, dict) or any(not isinstance(k, str) or type(v) is not int or v < 0
+        if not isinstance(histogram, dict) or any(not isinstance(k, str) or not _is_bounded_count(v)
                                                  for k, v in histogram.items()):
             raise ValueError('invalid annotation histogram')
     if 'source_cursor' not in document:
@@ -337,7 +355,7 @@ def get_annotation_metrics(row):
     cursor = document['source_cursor']
     if cursor is not None:
         if (not isinstance(cursor, dict)
-                or any(type(cursor.get(k)) is not int or cursor[k] < 0
+                or any(not _is_bounded_count(cursor.get(k))
                        for k in ('word', 'total_words'))):
             raise ValueError('invalid source cursor')
     return document
@@ -354,8 +372,8 @@ def save_corpus_report(index, output_dir):
     if not _is_nonempty_path_str(run_id) or not _is_nonempty_path_str(raw_run_dir):
         raise ValueError('unsupported corpus attempt index')
     output_dir = Path(output_dir)
-    run_dir = Path(raw_run_dir).resolve(strict=True)
-    if not run_dir.is_dir() or run_dir.parent != (output_dir / 'annotation_reports').resolve() or run_dir.name != run_id:
+    run_dir = _resolve_path(raw_run_dir, strict=True)
+    if not run_dir.is_dir() or run_dir.parent != _resolve_path(output_dir / 'annotation_reports') or run_dir.name != run_id:
         raise ValueError('attempt index belongs to another corpus')
     def cell(value):
         return _utf8_safe_text(str(value)).replace('|', r'\|').translate(_CELL_LINEBREAKS).replace('\x00', ' ')
@@ -402,7 +420,9 @@ def save_corpus_report(index, output_dir):
                 summary_path = row.get('summary_path')
                 if not _is_nonempty_path_str(summary_path):
                     raise ValueError('invalid summary path')
-                if Path(summary_path).resolve().parent != run_dir:
+                if os.path.islink(summary_path):
+                    raise ValueError(f'JSON input must be a regular file: {summary_path}')
+                if _resolve_path(summary_path).parent != run_dir:
                     raise ValueError('summary is outside the owned run directory')
                 data = get_annotation_metrics(row)
                 totals, counters = data['totals'], data['counters']
@@ -434,7 +454,7 @@ def save_corpus_report(index, output_dir):
         lines.append('| ' + ' | '.join(cell(v) for v in values) + ' |')
     lines += ['', '## Aggregate stats across completed pairs', '',
         f"- Total segments emitted: **{sum(d['totals']['segments_total'] for d in metrics)}**",
-        f"- Total dataset audio:    **{sum(d['totals']['dataset_seconds'] for d in metrics):.0f}s**"]
+        f"- Total dataset audio:    **{sum(float(d['totals']['dataset_seconds']) for d in metrics):.0f}s**"]
     for offset, label in ((0, 'replace'), (1, 'drop')):
         average = sum(rate[offset] for rate in rates) / len(rates) if rates else 0
         lines.append(f'- Avg {label} rate: **{average:.1f}%**')
@@ -486,7 +506,11 @@ def get_worker_command(repo, audio, source, output, summary, model, fallback):
 def run_corpus(repo, pairs_path, output_dir, model, fallback):
     if not isinstance(model, str) or not model.strip():
         raise ValueError('--model is required when running --pairs')
+    if not _is_nonempty_path_str(model):
+        raise ValueError('invalid --model value')
     fallback = fallback or None
+    if fallback is not None and not _is_nonempty_path_str(fallback):
+        raise ValueError('invalid --fallback value')
     pairs = _load_json_file(pairs_path)
     if not isinstance(pairs, list):
         raise ValueError('pairs must be a JSON array')
@@ -502,10 +526,17 @@ def run_corpus(repo, pairs_path, output_dir, model, fallback):
     for pair in pairs:
         try:
             row_audio, source_value = validate_corpus_pair(pair)
+            if not _is_nonempty_path_str(row_audio):
+                raise CorpusPairError('pair audio must be a nonempty path string',
+                                      _utf8_safe_text(row_audio))
+            if source_value is not None and source_value != '' and not _is_nonempty_path_str(source_value):
+                raise CorpusPairError('pair source must be a path string or null', row_audio)
         except CorpusPairError as error:
-            index['rows'].append({'audio': error.audio, 'source': None,
-                                  'status': 'failed: ' + str(error), 'attempted': False})
-            print(f"FAILED: {pair!r}: {error}", file=sys.stderr, flush=True)
+            safe_audio = _utf8_safe_text(error.audio) if isinstance(error.audio, str) else error.audio
+            safe_error = _utf8_safe_text(str(error))
+            index['rows'].append({'audio': safe_audio, 'source': None,
+                                  'status': 'failed: ' + safe_error, 'attempted': False})
+            print(f"FAILED: {pair!r}: {safe_error}", file=sys.stderr, flush=True)
             save_index()
             continue
         row = {'audio': row_audio, 'source': source_value, 'status': 'no source match'}
@@ -516,7 +547,7 @@ def run_corpus(repo, pairs_path, output_dir, model, fallback):
         row['status'] = 'pending'
         save_index()
         try:
-            audio, source = Path(row_audio).resolve(strict=True), Path(source_value).resolve(strict=True)
+            audio, source = _resolve_path(row_audio, strict=True), _resolve_path(source_value, strict=True)
             name = pair['output_name']
             if (not _is_nonempty_path_str(name) or '/' in name or '\\' in name
                     or Path(name).name != name or name in ('.', '..')):
@@ -532,12 +563,13 @@ def run_corpus(repo, pairs_path, output_dir, model, fallback):
             row['worker_exit'] = result.returncode
             if result.returncode:
                 raise ValueError(f'worker exit {result.returncode}')
+            _ensure_regular_json_path(summary)
             row['summary_identity'] = get_file_identity(summary)
             row['dataset_identity'] = get_dataset_identity(output)
             get_annotation_metrics(row)
             row['status'] = 'completed'
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-            row['status'] = 'failed: ' + str(error)
+            row['status'] = 'failed: ' + _utf8_safe_text(str(error))
         save_index()
     return save_corpus_report(index, output_dir)
 
@@ -550,15 +582,15 @@ def main():
     parser.add_argument('--model')
     parser.add_argument('--fallback')
     args = parser.parse_args()
-    output_dir = args.output_dir.resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
     try:
+        output_dir = _resolve_path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
         with (output_dir / '.corpus.lock').open('a') as lock:
             acquire_exclusive_file_lock(lock.fileno())
             if args.pairs:
-                return run_corpus(args.repo.resolve(), args.pairs, output_dir, args.model, args.fallback)
+                return run_corpus(_resolve_path(args.repo), args.pairs, output_dir, args.model, args.fallback)
             path = output_dir / 'corpus_attempts.json'
-            if not path.is_file():
+            if not os.path.lexists(path):
                 raise ValueError('No owned corpus attempt index; run with --pairs and --model first')
             return save_corpus_report(_load_json_file(path), output_dir)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
