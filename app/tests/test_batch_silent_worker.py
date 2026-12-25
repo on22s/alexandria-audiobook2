@@ -2,13 +2,16 @@
 
 The worker of a test moves the clock of the batch, so no result depends on the speed of the computer.
 """
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -145,6 +148,14 @@ class BatchCase(unittest.TestCase):
         path.write_bytes(name.encode())
         return str(path)
 
+    def save_work(self, folder, book):
+        """Leave a finished clip of this book in a run folder, as a stopped Preparer does."""
+        folder = self.root / folder
+        folder.mkdir(exist_ok=True)
+        record = {"identity": {"audio": {"path": book, "sha256": hashlib.sha256(book.encode()).hexdigest()}}, "artifacts": {}}
+        (folder / ".run_manifest.json").write_text(json.dumps(record), encoding="utf-8")
+        (folder / "sample_0000.wav").touch()
+
     def replace_in_batch(self, **names):
         for name, value in names.items():
             replaced = patch.object(batch, name, value)
@@ -184,8 +195,7 @@ class SilentWorkerTests(BatchCase):
         for name, output in (("no output at all", b""), ("a line", b"[INFO] Loading\n"), ("half a line", b"Loading ..."),
                              ("a progress bar", b"\r 10%|#         |")):
             with self.subTest(before=name):
-                (self.root / "dataset_temp").mkdir(exist_ok=True)
-                (self.root / "dataset_temp/metadata.jsonl").touch()
+                self.save_work("dataset_temp", "book.wav")
                 began = 5 if output else 0
                 steps = [("sleep", HOUR, output)] * began
                 stopped, log = self.run_worker(*steps, ("sleep", 20 * HOUR, b""))
@@ -203,6 +213,16 @@ class SilentWorkerTests(BatchCase):
         self.assertIsNotNone(stopped)
         self.assertIn("had not finished a step that can be kept", log)
         self.assertNotIn("is kept in", log)
+
+    def test_the_message_is_about_the_work_of_this_book(self):
+        """A worker that hangs at once has not moved the work of other books aside, and not looked for its own."""
+        self.save_work("dataset_temp", "other.wav")
+        _, log = self.run_worker(("sleep", 20 * HOUR, b""))
+        self.assertIn("had not finished a step that can be kept", log)
+        self.assertNotIn("is kept in", log)
+        self.save_work("dataset_temp_kept_abc", "book.wav")
+        _, log = self.run_worker(("sleep", 20 * HOUR, b""))
+        self.assertIn(f"is kept in {self.root / 'dataset_temp_kept_abc'}. To go on with it, run the same command", log)
 
     def test_a_hanging_child_of_a_worker_that_has_ended_is_stopped_too(self):
         """The child holds the pipe open, so the batch still waits for output."""
@@ -251,6 +271,7 @@ audio, output = (sys.argv[sys.argv.index(name) + 1] for name in ("--audio", "--o
 if "hangs" in audio:
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     print("half a line", child.pid, "hangs now", end="", flush=True)
+    open("the worker hangs", "w").close()
     while not os.path.exists("let the worker end"):
         time.sleep(.05)
     child.kill()
@@ -269,9 +290,12 @@ class RealWorkerTests(BatchCase):
         clock, start, children, helpers = SimulatedTime(), batch.start_owned_subprocess, [], []
 
         def let_hours_pass(process):
-            """Real processes, simulated hours: time passes only when the worker has its child."""
-            while not children and process.poll() is None:
-                children.extend(psutil.Process(process.pid).children(recursive=True)[1:])
+            """Real processes, simulated hours: time passes only when the worker hangs and the watchdog runs."""
+            give_up = time.monotonic() + 60
+            while not (clock.watching and Path("the worker hangs").exists()) and process.poll() is None \
+                    and time.monotonic() < give_up:
+                time.sleep(.01)
+            children.extend(psutil.Process(process.pid).children(recursive=True)[1:])
             clock.sleep(20 * HOUR)
             Path("let the worker end").touch()
 

@@ -180,6 +180,18 @@ class MinSnrDefaultTests(MinSnrCase):
                     self.assertIn("with other settings (min_snr). It has 1 clips.", self.log)
                     self.assertEqual(more, self.get_limit())
 
+    def test_of_two_equal_works_the_new_limit_goes_on(self):
+        for first, second in ((15, 25), (25, 15)):
+            with self.subTest(first=first):
+                self.folder = self.make_folder()
+                for limit in (first, second):
+                    self.stop_book(self.one, f"clip at {limit}", "--min-snr", str(limit))
+                self.stop_book(self.two, "clip of two", "--min-snr", "25")
+                self.assertEqual(1, self.run_alone(self.one, outcome=LATE))
+                self.assertEqual([("annotate", True)], self.phases)
+                self.assertNotIn(GOES_ON, self.log)
+                self.assertEqual(25, self.get_limit())
+
     def test_old_work_that_waits_somewhere_is_found(self):
         """Another book ran in between, or the work is in the start folder of the page."""
         for here in (self.folder, self.project / "app"):

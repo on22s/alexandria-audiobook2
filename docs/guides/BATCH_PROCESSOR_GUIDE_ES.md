@@ -231,7 +231,7 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 ### Cuando el lote detiene un archivo por su cuenta
 
-Un archivo puede tardar todo lo que necesite, incluso varios días. El lote solo lo detiene si el preparer no muestra nada durante 3 horas, porque entonces está bloqueado. El lote conserva el trabajo terminado y empieza el siguiente archivo. Para continuar con el archivo detenido, vuelve a ejecutar el mismo comando, sin `--force`.
+Un archivo puede tardar todo lo que necesite, incluso varios días. El lote lo detiene si el preparer no muestra nada durante 3 horas, porque entonces está bloqueado. El lote conserva el trabajo terminado y empieza el siguiente archivo. Para continuar con el archivo detenido, vuelve a ejecutar el mismo comando, sin `--force`.
 
 ## Salida en tiempo real
 

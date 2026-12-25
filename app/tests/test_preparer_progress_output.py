@@ -141,6 +141,20 @@ class ProgressOutputTests(unittest.TestCase):
                 layer(torch.zeros(1))
                 self.assertFalse(torch.nn.modules.module._global_forward_hooks, "the hook must not outlive the step")
 
+    def test_a_progress_report_leaves_the_model_alone(self):
+        """It does not change what a model returns, and it ends with its step, also after an error or Ctrl+C."""
+        layer, now = torch.nn.Linear(1, 1), [0.0]
+        clock, expected = SimpleNamespace(monotonic=lambda: now[0]), layer(torch.ones(1))
+        for error in (RuntimeError, KeyboardInterrupt):
+            with self.subTest(error=error.__name__), patch.object(preparer, "time", clock):
+                with self.assertRaises(error), self.assertLogs(preparer.logger, "INFO") as logs, \
+                        preparer.report_whisperx_steps("Alignment"):
+                    now[0] += 3600
+                    self.assertEqual(expected, layer(torch.ones(1)))
+                    raise error
+                self.assertIn("still working after", logs.output[0])
+                self.assertFalse(torch.nn.modules.module._global_forward_hooks)
+
     def test_slow_labelling_reports_every_chunk(self):
         """Without a graphics card, ten chunks can take hours. A fast computer still gets one line for ten chunks."""
         words = [{"word": word, "start": index * 1.2, "end": (index + 1) * 1.2, "confidence": 1}

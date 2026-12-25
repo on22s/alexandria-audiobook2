@@ -230,7 +230,7 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 ### When the batch stops a file by itself
 
-A file can take as long as it needs, also several days. The batch stops it only if the preparer prints nothing for 3 hours, because then it hangs. The batch keeps the finished work and starts the next file. To go on with the stopped file, run the same command again, without `--force`.
+A file can take as long as it needs, also several days. The batch stops it if the preparer prints nothing for 3 hours, because then it hangs. The batch keeps the finished work and starts the next file. To go on with the stopped file, run the same command again, without `--force`.
 
 ## Real-Time Output Streaming
 
