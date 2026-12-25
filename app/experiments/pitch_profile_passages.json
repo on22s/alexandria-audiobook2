@@ -1,5 +1,5 @@
 {
-  "selection_rule": "Six ordinary-prose passages selected before Stage 7 generation to span narration, plain dialogue, questions, exclamations, and short/long dialogue; no pitch result was observed during selection.",
+  "selection_rule": "Synthetic narration and dialogue across six pitch categories.",
   "source_artifact": "app/experiments/pitch_profile_source_chunks.json",
   "passages": [
     {
@@ -7,48 +7,49 @@
       "source_path": "app/experiments/pitch_profile_source_chunks.json",
       "source_index": 0,
       "speaker": "NARRATOR",
-      "text": "They had blond hair, red hair, and brown hair…some even had blue or green hair, among others, and they were wearing armor, or black robes, or the kind of costume a dancer might wear…that sort of thing.",
-      "source_sha256": "72cd59af8eca44d6e866c414011f52e5c079ac7127cb743d9a67fb01adc3b462"
+      "text": "The station bell rang twice as the last train crossed the canal. A porter set a wooden crate beside the benches, wiped the rain from his coat, and walked back toward the empty platform.",
+      "source_sha256": "7d8572308cb46e4cf2daf015af5f34ecab3e2bbf452c79b0ec9a24d3209f2efa"
     },
     {
       "category": "plain_dialogue",
       "source_path": "app/experiments/pitch_profile_source_chunks.json",
       "source_index": 1,
-      "speaker": "MAN 1",
-      "text": "I’m going to remember your face, you bitch. The next time we see you it won’t go this well for you.",
-      "source_sha256": "1e0da240eb37f890c789aed9168ba3667adde0290093c08b8516e90463e66afb"
+      "speaker": "S01",
+      "text": "We have two seats by the window and a perfect view of the harbor all the way to the next stop.",
+      "source_sha256": "76f1d3ee31b4522b89b1a3ed4979b7998b80e63c1a3fd59cff6d7442ebc8c643"
     },
     {
       "category": "question_dialogue",
       "source_path": "app/experiments/pitch_profile_source_chunks.json",
       "source_index": 2,
-      "speaker": "Subaru",
-      "text": "Without a little bit more of a welfare safety-net thing going on, a laid-back guy like myself isn’t going to be able to deal, you know?",
-      "source_sha256": "ee117e2c023519180083058e1f775a06589d4439b24725c2c3eb8220d6ebe01b"
+      "speaker": "S02",
+      "text": "If we take the early train instead of the ferry, will we have enough time to visit the clock tower before the museum closes?",
+      "source_sha256": "381dfc8a81354cf6b51ede2182ec093ed6a5d85fdaea64e6f288dda22b3d7a5c"
     },
     {
       "category": "exclamation_dialogue",
       "source_path": "app/experiments/pitch_profile_source_chunks.json",
       "source_index": 3,
-      "speaker": "MAN",
-      "text": "Wait a second! If you’re not after this guy, then we’re not involved! I bet it was that girl from before!",
-      "source_sha256": "8dffc9d4f9811a4c4250a411d8c4e99316cb6069d2dda5910cbf250ccae2b9a8"
+      "speaker": "S03",
+      "text": "Hold the door! The porter left a suitcase and a folded coat on the bench at the far end of the platform!",
+      "source_sha256": "fe58a08d1001719cec15e782808681d508ae4cd08e054b9d1c6ad88a597ab82b"
     },
     {
       "category": "short_dialogue",
       "source_path": "app/experiments/pitch_profile_source_chunks.json",
       "source_index": 4,
-      "speaker": "FELT",
-      "text": "Wait. Our cards have been played, but that doesn’t mean I’m not going to try to sweeten the deal.",
-      "source_sha256": "f0849940c5929f3e75374559e28b8a08ac0c9aca51b8e6ea267e274cb6b47af6"
+      "speaker": "S04",
+      "text": "Please keep this seat open.",
+      "source_sha256": "7885630784c2dae4f5b9466c9e4e1ee7fab27c84fc694894a10b76c1fc464c53"
     },
     {
       "category": "long_dialogue",
       "source_path": "app/experiments/pitch_profile_source_chunks.json",
       "source_index": 5,
-      "speaker": "Emilia",
-      "text": "Wait, Reinhard. I understand that it is hard to let her off without a word, but she didn’t realize how much this badge is worth. Plus, I do not find fault with her. It was my fault that I let it get stolen in the first place.",
-      "source_sha256": "1f0717ab1f682b6fc7d79cc1f7ceba528eee459fb40af3f24243571c47f40c34"
+      "speaker": "S05",
+      "text": "The ticket office opens just before sunrise, so we can leave our bags with the clerk, take a short walk down to the river, and come back for breakfast before the first passengers arrive on the morning ferry.",
+      "source_sha256": "fb884f080a9f5ca01956edcbca66266ef47b39b4aade71b332b5c85646fb1c95"
     }
-  ]
+  ],
+  "synthetic": true
 }

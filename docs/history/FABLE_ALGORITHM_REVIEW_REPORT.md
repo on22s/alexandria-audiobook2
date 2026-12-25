@@ -26,7 +26,7 @@ directly this session (files named per area); no code was changed.
   chars). `SequenceMatcher.ratio()` (line 83) is used only in
   `_uncertain_candidates` to **flag** near-miss labels for human review at
   ratio ≥ 0.90 — it never auto-merges. There's also a hand rule
-  (`_is_extended_person_name`) for "Emilia" vs "Emilia Smith"-style
+  (`_is_extended_person_name`) for "Nelora" vs "Nelora Smith"-style
   extensions, with digit/kinship-word exclusions.
 - `app/review_script.py` — `diff_entries` (line 771) runs a whole-array
   `SequenceMatcher(None, original_texts, corrected_texts, autojunk=False)`

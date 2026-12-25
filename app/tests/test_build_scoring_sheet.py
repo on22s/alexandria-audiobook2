@@ -10,17 +10,17 @@ class BuildSheetTest(unittest.TestCase):
 
     def _runs(self):
         return {
-            "modelA": [{"speaker": "ERIS", "text": "Hello there."},
+            "modelA": [{"speaker": "TEVA", "text": "Hello there."},
                        {"speaker": "NARRATOR", "text": "The wind blew."},
-                       {"speaker": "ROXY", "text": "Good morning."}],
-            "modelB": [{"speaker": "ERIS", "text": "Hello  there."},
+                       {"speaker": "VELA", "text": "Good morning."}],
+            "modelB": [{"speaker": "TEVA", "text": "Hello  there."},
                        {"speaker": "NARRATOR", "text": "The wind blew."},
-                       {"speaker": "SYLPHY", "text": "Good morning."}],
+                       {"speaker": "MELVY", "text": "Good morning."}],
         }
 
     def test_only_shared_lines_are_sampled(self):
         runs = self._runs()
-        runs["modelB"].append({"speaker": "ERIS", "text": "Only in B."})
+        runs["modelB"].append({"speaker": "TEVA", "text": "Only in B."})
         rows = build_sheet(runs, size=10)
         self.assertNotIn("Only in B.", [r["text"] for r in rows])
 
@@ -36,7 +36,7 @@ class BuildSheetTest(unittest.TestCase):
         rows = build_sheet(self._runs(), size=10)
         row = next(r for r in rows if r["text"] == "Good morning.")
         self.assertFalse(row["models_agree"])
-        self.assertEqual(row["answers"], {"modelA": "ROXY", "modelB": "SYLPHY"})
+        self.assertEqual(row["answers"], {"modelA": "VELA", "modelB": "MELVY"})
 
     def test_agreement_is_marked(self):
         rows = build_sheet(self._runs(), size=10)
@@ -66,17 +66,17 @@ class NeighbourContextTest(unittest.TestCase):
     occurrence entirely."""
 
     ENTRIES = [
-        {"speaker": "NARRATOR", "text": "Roxy turned away from the window."},
+        {"speaker": "NARRATOR", "text": "Vela turned away from the window."},
         {"speaker": "NARRATOR", "text": "She had been waiting for hours."},
-        {"speaker": "ROXY", "text": "Huh, what is it?"},
-        {"speaker": "NARRATOR", "text": "Rudeus looked up, startled by her tone."},
-        {"speaker": "RUDEUS", "text": "Nothing important."},
+        {"speaker": "VELA", "text": "Huh, what is it?"},
+        {"speaker": "NARRATOR", "text": "Zavion looked up, startled by her tone."},
+        {"speaker": "ZAVION", "text": "Nothing important."},
     ]
 
     def test_context_surrounds_the_line(self):
         before, after = neighbour_context(self.ENTRIES, 2, window=2)
         self.assertIn("She had been waiting for hours.", before)
-        self.assertIn("Rudeus looked up, startled by her tone.", after)
+        self.assertIn("Zavion looked up, startled by her tone.", after)
 
     def test_window_is_respected(self):
         before, after = neighbour_context(self.ENTRIES, 2, window=1)
@@ -98,14 +98,14 @@ class NeighbourContextTest(unittest.TestCase):
         # judgement being asked for.
         before, after = neighbour_context(self.ENTRIES, 2, window=2)
         self.assertTrue(all(isinstance(item, str) for item in before + after))
-        self.assertNotIn("RUDEUS", " ".join(after))
+        self.assertNotIn("ZAVION", " ".join(after))
 
     def test_rows_carry_context(self):
         runs = {"m": self.ENTRIES}
         rows = build_sheet(runs, size=10, window=2)
         row = next(r for r in rows if r["text"] == "Huh, what is it?")
         self.assertIn("She had been waiting for hours.", row["context_before"])
-        self.assertIn("Rudeus looked up, startled by her tone.", row["context_after"])
+        self.assertIn("Zavion looked up, startled by her tone.", row["context_after"])
 
 
 

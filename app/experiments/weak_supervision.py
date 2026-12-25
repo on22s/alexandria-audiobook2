@@ -31,6 +31,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (
+    PrivateInputUnavailableError, ensure_private_output_path,
+    get_private_output_path,
+)
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
@@ -165,8 +169,10 @@ def fit_label_model(L, iters=60):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--threshold", type=float, default=0.5)
-    ap.add_argument("--out", default=REPO + "/ab_test_runtime/experiments/weak_supervision.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/weak_supervision.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     truth = {}
     for p in glob.glob(REPO + "/ab_test_runtime/fixtures_draft/labelling_bundle__*.json"):
@@ -192,6 +198,11 @@ def main():
                          "truth": truth.get(norm(t))})
             votes.append(v)
 
+    if not rows:
+        raise PrivateInputUnavailableError(
+            f"No local checkpoint inputs found under {M}{INPUT_RUN}; "
+            "weak_supervision requires local private book checkpoints."
+        )
     L = np.array(votes, dtype=float)
     probs, acc = fit_label_model(L)
     print(f"{len(rows)} segments where at least one function fired, "
@@ -226,11 +237,13 @@ def main():
           f"across {len(BOOKS)} books")
     print(f"  against the 46 hand-labelled NOT_DIALOGUE examples that exist today")
 
-    json.dump({"n_scored": len(rows), "lf_accuracy": dict(zip(
-        [f.__name__ for f in LFS], [float(a) for a in acc])),
-        "confident_narration": len(high),
-        "rows": [{**r, "p_narration": float(p)} for r, p in zip(rows, probs)][:4000]},
-        open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"n_scored": len(rows), "lf_accuracy": dict(zip(
+            [f.__name__ for f in LFS], [float(a) for a in acc], strict=True)),
+            "confident_narration": len(high),
+            "rows": [{**r, "p_narration": float(p)} for r, p in zip(rows, probs, strict=True)][:4000]},
+            handle, indent=1)
     print("\nwrote", args.out)
 
 

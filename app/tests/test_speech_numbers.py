@@ -373,7 +373,7 @@ class MoneyPairMagnitudeTests(unittest.TestCase):
 
 class LeftAloneTests(unittest.TestCase):
     def test_codes_scores_fractions_and_plain_amounts_are_untouched(self):
-        for text in ("ISBNs 978-0-316-31530-2 (paperback)", "Build E3-20180216-JV-PC.",
+        for text in ("ISBNs 978-0-000-00000-2 (paperback)", "Build E3-20180216-JV-PC.",
                      "Call 555-1234 tonight.", "They won 5-3.", "Pages 07-09.",
                      "The 1914-18 war.", "pages 1.2-3.4", "about 70/30 odds",
                      "Only 1/3 of the flour.", "On 2/3/90 it rained.", "On 13/13/1900.",

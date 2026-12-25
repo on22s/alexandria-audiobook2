@@ -17,7 +17,7 @@
   "seriesd3": {
    "entries": 3949,
    "gold_rows": 162,
-   "pattern": "^\\[seriesd 3\\] Mayoi Hell \\d{3}",
+   "pattern": "<redacted-private-heading-pattern>",
    "chapter": [
     128
    ],
@@ -35,7 +35,7 @@
   "seriesa16": {
    "entries": 1916,
    "gold_rows": 133,
-   "pattern": "^(\u25a0|-{5,})[ \\t]*(\\n|$)",
+   "pattern": "^(■|-{5,})[ \\t]*(\\n|$)",
    "chapter": [
     104,
     110,
@@ -63,7 +63,7 @@
   "seriesb03": {
    "entries": 2603,
    "gold_rows": 385,
-   "pattern": "^seriesb of Fantasy and Ash: Volume 3\\n+\\d{1,2}\\. [A-Z]",
+   "pattern": "<redacted-private-heading-pattern>",
    "chapter": [
     177,
     874,

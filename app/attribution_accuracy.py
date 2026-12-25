@@ -36,12 +36,8 @@ def normalize_speaker(value):
 def alias_groups(gold):
     """Normalized alias sets declared by a gold fixture.
 
-    A character named two ways is one character. seriesa16 calls the
-    protagonist both RUDEUS and RUDI, and 14 of 147 gold lines were scored
-    wrong purely for picking the other true name - a 9.5-point penalty for
-    being right. Aliases live in the fixture, not in code, because they are
-    facts about one book that a reader can check against the text, and because
-    a scorer that invents equivalences can hide real errors.
+    Require explicit fixture aliases. Inferring equivalence from a spelling
+    alone could hide an attribution error.
     """
     return [{normalize_speaker(name) for name in group}
             for group in gold.get("aliases", [])]
@@ -59,8 +55,8 @@ def same_person(expected, actual, groups):
 def romaji_key(name):
     """Return a candidate romanization key for diagnosis, never proof of identity.
 
-    Medial-vowel removal collapses observed RUDEUS/RUDIUS and
-    ALMANFI/ARUMANFI variants, but also distinct names such as MIKA/MIKO.
+    Medial-vowel removal collapses observed ZAVION/ZAVEON and
+    ALVENDA/ARUVENDA variants, but also distinct names such as MIKA/MIKO.
     Correctness scoring therefore uses fixture-declared phonetic aliases.
     """
     text = re.sub(r"[^A-Z]", "", normalize_speaker(name))

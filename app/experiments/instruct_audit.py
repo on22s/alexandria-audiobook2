@@ -115,6 +115,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--repo", default=REPO, help="checkout whose scripts/ and ab_test_runtime/ to read")
     args = ap.parse_args()
+    from experiments.private_data_guard import ensure_private_output_path
+    ensure_private_output_path(args.out)
     rows, examples = [], {}
     for source, pattern in SOURCES:
         for path in sorted(glob.glob(os.path.join(args.repo, pattern))):

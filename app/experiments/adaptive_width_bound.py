@@ -40,6 +40,7 @@ them - however clairvoyant - can do much.
 import collections
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.private_data_guard import require_private_file, require_private_json
 from experiments.stats import clopper_pearson, exact_mcnemar
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -60,10 +61,15 @@ def norm(t):
     return re.sub(r"\W+", "", t or "").lower()
 
 
-doc = json.load(open(E + ARTIFACT))
+doc = require_private_json(E + ARTIFACT, require_list_key="rows",
+                           label="context width sweep artifact")
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
-cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{BOOK}/result.json.threepass_checkpoint.json")
+cp_path = require_private_file(
+    M + INPUT_RUN + f"/{BOOK}/result.json.threepass_checkpoint.json",
+    label=f"{BOOK} checkpoint",
+)
+cp = load_generation_delta_checkpoint(str(cp_path))
 seg = cp["segmented"]
 pos = {norm(e.get("text")): i for i, e in enumerate(seg)}
 

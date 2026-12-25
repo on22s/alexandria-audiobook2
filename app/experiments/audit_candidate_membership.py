@@ -1,29 +1,9 @@
 #!/usr/bin/env python3
-"""Report whether attribution artifacts can support roster-conditioned claims.
+"""Check whether an attribution run recorded the roster for each line.
 
-An ``available`` summary of zero is ambiguous when every row carries
-``in_candidates=null``: it means the evaluator did not record its roster, not
-that the expected speaker was absent.  This audit separates those states and
-groups them by experiment and producing commit.
-
-IT IS ALSO NOT ENOUGH TO ASK WHETHER THE FIELD WAS RECORDED. A recorded
-``in_candidates`` can be wrong, and 48 committed artifacts carry one that is.
-``ExperimentRecord.add`` tests membership by exact match and asks callers to
-pass the names each roster line stands for; two evaluators passed the display
-roster instead, so a character shown as IZUKO GAEN did not satisfy a gold
-asking for GAEN. Measured over the 57 re-checkable artifacts, 2,797 of 22,926
-rows - 12.2% - are recorded as unavailable when the model was in fact offered
-the character.
-
-That silently biases a REPORTED metric. ``conditional`` is accuracy given the
-answer was available, and the wrongly-excluded rows are ones the model gets
-wrong more often than average, so excluding them flattered it: across those 48
-artifacts the conditional figure moves by a median of -1.72 points and by as
-much as -6.72. Raw accuracy is untouched - ``same_speaker`` was already
-alias-aware - which is exactly why this went unnoticed.
-
-So the recheck lives here, beside the recording-state audit, rather than in
-whatever scratch script next asks the question.
+Distinguish missing membership data from a missing speaker. Compare the
+recorded membership with the aliases represented by the displayed names.
+An omitted alias can bias conditional accuracy even if raw accuracy agrees.
 """
 import argparse
 import collections

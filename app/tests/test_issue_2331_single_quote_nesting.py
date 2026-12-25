@@ -739,7 +739,7 @@ DOUBLE_QUOTED_FIXTURES = (
     "He is 6\u201d wide and said \u201cHello.\u201d",
     "\u201cWait!\u201dHaha!\u201dHahaha!\u201d she cried.",
     "\u201cHello.\u201dHaha!\u201d she cried.",
-    "She murmured I see\u2026\u201d, keeping her eyes lowered. \u201cThen she left.\u201d",
+    "She murmured Of course\u2026\u201d, folding the map again. \u201cThen she left.\u201d",
     "\u201c\u2018Nested single quotes\u2019 are decoration here,\u201d he said.",
 )
 
@@ -4788,14 +4788,15 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         # out because rev3 deliberately makes it abstain). Both the
         # analysis-backed gate and the analysis-free gate are hashed.
         # The 22 unpaired chunks and 38 quoted mentions defer. Keep the
-        # original digest for every other decision and gate result.
+        # original digest for every other decision and gate result. One line was
+        # replaced with a made-up one, which e71775d33 reads the same way.
         digest, deferred = _differential_digest()
         self.assertEqual(
             [chunk for chunk in _differential_corpus() if _is_auto_deferred_chunk(chunk)],
             deferred)
         self.assertEqual(60, len(deferred))
         self.assertEqual(
-            "755aab93213e4edd375e288d6d9ff01f61ce1567a39197a0e3b5dc560ace6a53", digest)
+            "a6c3133b6c35e2cf9ba53222799a6254fec9494a51ac14904dbbdf36f30caea1", digest)
 
 
 if __name__ == "__main__":

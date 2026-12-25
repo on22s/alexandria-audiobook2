@@ -38,6 +38,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path,
+    require_private_file, require_private_json,
+)
 from experiments.scoring import alias_groups, same_speaker
 
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
@@ -55,8 +59,16 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
 def book_context(book):
     """Segment position for every scored line, so adjacency is textual."""
-    gold = json.load(open(APP + f"fixtures/attribution_gold_{book}.json"))
-    seg = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json")["segmented"]
+    gold = require_private_json(
+        APP + f"fixtures/attribution_gold_{book}.json",
+        require_list_key="entries", reject_synthetic=True,
+        label=f"{book} attribution gold",
+    )
+    cp_path = require_private_file(
+        M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json",
+        label=f"{book} checkpoint",
+    )
+    seg = load_generation_delta_checkpoint(str(cp_path))["segmented"]
     occ = collections.Counter(norm(e.get("text")) for e in seg)
     position, by_id = {}, {}
     for index, entry in enumerate(seg):
@@ -86,8 +98,10 @@ def main():
                     help="max segment distance for two scored lines to count "
                          "as adjacent in the text")
     ap.add_argument("--min-pairs", type=int, default=25)
-    ap.add_argument("--out", default=REPO + "/ab_test_runtime/experiments/run_lengths.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/run_lengths.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     context = {b: book_context(b) for b in BOOKS}
 
@@ -173,8 +187,10 @@ def main():
           "floor: the book where\n  the floor is highest is the book where "
           "over-alternation costs the most.")
 
-    json.dump({"per_book": summary, "arms": results,
-               "max_gap": args.max_gap}, open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"per_book": summary, "arms": results,
+                   "max_gap": args.max_gap}, handle, indent=1)
     print("\nwrote", args.out)
 
 

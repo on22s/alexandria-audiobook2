@@ -10,7 +10,7 @@ from experiments.two_stage_attribution import (EXPLICIT_HINT, PROMPT_VARIANTS,
                                                build_prompt)
 
 ENTRY = {"line": "The opposite?", "prev_context": "before", "next_context": "after"}
-ROSTER = ["SUBARU", "SATELLA"]
+ROSTER = ["VUNARO", "LODVERA"]
 
 
 class PromptVariantTest(unittest.TestCase):
@@ -31,9 +31,9 @@ class PromptVariantTest(unittest.TestCase):
 
     def test_the_hint_survives_alongside_the_narrator_prior(self):
         """Both are appended; neither may swallow the other."""
-        both = build_prompt(ENTRY, ROSTER, narrator="SUBARU",
+        both = build_prompt(ENTRY, ROSTER, narrator="VUNARO",
                             variant="explicit_hint")
-        self.assertIn("SUBARU", both)
+        self.assertIn("VUNARO", both)
         self.assertTrue(both.endswith(EXPLICIT_HINT))
 
     def test_the_variant_list_is_what_the_cli_offers(self):
