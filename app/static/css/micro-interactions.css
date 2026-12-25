@@ -1399,6 +1399,12 @@ html[data-theme^="pc98"] .axSegThumb {
     z-index: 1;
 }
 
+.btn-group.axSegHost > .axSegThumb + .btn {
+    margin-left: 0;
+    border-top-left-radius: var(--radius-sm, var(--bs-btn-border-radius));
+    border-bottom-left-radius: var(--radius-sm, var(--bs-btn-border-radius));
+}
+
 /* Subtle active nav underline (non-PC-98 only) */
 html:not([data-theme^="pc98"]) .navbar .nav-link:not(.dropdown-item) {
     position: relative;
@@ -1454,6 +1460,7 @@ html[data-theme^="pc98"] .axThemeMorph {
 .axOdoMirror,
 .axOdoReadout {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: baseline;
     font-variant-numeric: tabular-nums;
     line-height: 1.15;
@@ -1832,6 +1839,10 @@ html[data-theme^="pc98"] .axAstroSvg {
     animation: none !important;
 }
 
+html[data-theme^="pc98"] :is(#voices-tab, #designer-tab, #editor-tab, #audio-tab, #training-tab, #voicelab-tab) .spinner-border {
+    border-radius: 0 !important;
+}
+
 :is(#voices-tab, #designer-tab, #editor-tab, #audio-tab, #training-tab, #voicelab-tab) .spinner-border::before,
 :is(#voices-tab, #designer-tab, #editor-tab, #audio-tab, #training-tab, #voicelab-tab) .spinner-border::after {
     content: "";
@@ -1967,6 +1978,16 @@ html[data-reduced-motion="true"] :is(
 ) {
     animation: none !important;
 }
+
+html[data-reduced-motion="true"] :is(#voices-tab, #designer-tab, #editor-tab, #audio-tab, #training-tab, #voicelab-tab) .spinner-border::before { transform: scaleY(0.55); }
+html[data-reduced-motion="true"] :is(#voices-tab, #designer-tab, #editor-tab, #audio-tab, #training-tab, #voicelab-tab) .spinner-border::after { transform: scaleY(0.8); }
+html[data-reduced-motion="true"] .axVfdCol:nth-child(1) .axVfdBar { transform: scaleY(0.42); }
+html[data-reduced-motion="true"] .axVfdCol:nth-child(2) .axVfdBar { transform: scaleY(0.76); }
+html[data-reduced-motion="true"] .axVfdCol:nth-child(3) .axVfdBar { transform: scaleY(0.58); }
+html[data-reduced-motion="true"] .axVfdCol:nth-child(4) .axVfdBar { transform: scaleY(0.90); }
+html[data-reduced-motion="true"] .axVfdCol:nth-child(5) .axVfdBar { transform: scaleY(0.64); }
+html[data-reduced-motion="true"] .axVfdCol:nth-child(6) .axVfdBar { transform: scaleY(0.38); }
+html[data-reduced-motion="true"] .axLdPress i { opacity: 0.85; }
 
 html[data-reduced-motion="true"] :is(
     .axOdoCol::before,

@@ -292,15 +292,39 @@
         if (direct) {
             return direct;
         }
+        const labelledBy = audioEl.getAttribute('aria-labelledby');
+        if (labelledBy && typeof document.getElementById === 'function') {
+            const parts = [];
+            const ids = labelledBy.trim().split(/\s+/);
+            for (let i = 0; i < ids.length; i++) {
+                const ref = ids[i] ? document.getElementById(ids[i]) : null;
+                if (ref && ref.textContent && ref.textContent.trim()) {
+                    parts.push(ref.textContent.trim());
+                }
+            }
+            if (parts.length > 0) {
+                return parts.join(' ');
+            }
+        }
         const id = audioEl.id;
         if (id) {
             const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
                 ? CSS.escape(id)
                 : id.replace(/["\\]/g, '\\$&');
             const lbl = document.querySelector('[for="' + safeId + '"]');
-            if (lbl && lbl.textContent) {
+            if (lbl && lbl.textContent && lbl.textContent.trim()) {
                 return lbl.textContent.trim();
             }
+        }
+        const prev = audioEl.previousElementSibling;
+        if (prev && prev.nodeType === 1) {
+            const tag = String(prev.tagName || '').toLowerCase();
+            if ((tag === 'label' || /^h[1-6]$/.test(tag)) && prev.textContent && prev.textContent.trim()) {
+                return prev.textContent.trim();
+            }
+        }
+        if (typeof window.t === 'function') {
+            return window.t('home.workspace.stage.audio', 'Audio');
         }
         return '';
     }
@@ -539,6 +563,9 @@
         wrap.appendChild(chassis);
 
         audioEl.classList.add('axAudioNative');
+        audioEl.setAttribute('tabindex', '-1');
+        audioEl.setAttribute('aria-hidden', 'true');
+        audioEl.inert = true;
         audioEl.dataset.axScrubber = 'upgraded';
         audioEl.parentNode.insertBefore(wrap, audioEl.nextSibling);
 
@@ -561,7 +588,9 @@
         }
 
         function syncVisibility() {
-            const isHidden = Boolean(audioEl.hidden) || (audioEl.style && audioEl.style.display === 'none');
+            const isHidden = Boolean(audioEl.hidden)
+                || (audioEl.style && audioEl.style.display === 'none')
+                || Boolean(audioEl.classList && audioEl.classList.contains('d-none'));
             wrap.hidden = isHidden;
         }
 
@@ -1080,7 +1109,7 @@
         }
         const nextState = resolveJobState(barEl);
         const prevState = state.jobStateMap.get(barEl);
-        const host = (barEl.closest && (barEl.closest('.tp-wrap') || barEl.closest('.card'))) || barEl.parentElement;
+        const host = barEl.closest ? barEl.closest('.tp-wrap, [data-ax-job-card]') : null;
 
         if (host && host.classList) {
             addClass(host, 'axJobCard');
@@ -1127,7 +1156,6 @@
         }
         const active = findActiveSegmentedItem(groupEl);
         state.segActiveMap.set(groupEl, active);
-        addClass(groupEl, 'axSegHost');
         let thumb = null;
         for (let i = 0; i < groupEl.children.length; i++) {
             if (groupEl.children[i].classList && groupEl.children[i].classList.contains('axSegThumb')) {
@@ -1135,6 +1163,10 @@
                 break;
             }
         }
+        if (!active && !thumb) {
+            return false;
+        }
+        addClass(groupEl, 'axSegHost');
         if (!thumb) {
             thumb = document.createElement('span');
             thumb.className = 'axSegThumb';
@@ -1423,8 +1455,9 @@
                 state.numberValMap.set(target, cur);
             }
         }
-        if (target.matches('[type="checkbox"]')) {
-            if (target.checked && !target.matches('[role="switch"]')) {
+        if (target.matches('[type="checkbox"]') && event.type === 'change') {
+            const isSwitch = target.matches('[role="switch"]') || Boolean(target.closest && target.closest('.form-switch'));
+            if (target.checked && !isSwitch) {
                 restartAnimClass(target, 'axCheckPop', 280);
             }
         }

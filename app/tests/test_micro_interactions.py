@@ -230,9 +230,17 @@ class AccessibilityPauseAndLoaderCssTests(unittest.TestCase):
         self.assertIn("animation-play-state: paused !important;", css)
         # Inline VFD spinner uses compositor-only transform, never background-size keyframes.
         self.assertNotIn("background-size:", "\n".join(re.findall(r"@keyframes[^{]*\{(.*?)\n\}", css, flags=re.S)))
-        # Phone-layout #casting-summary parity & clean PC-98 DotGothic16 odometer digits.
-        self.assertIn("#casting-summary + .axOdoMirror", css)
+        # Phone-layout #casting-summary parity, flex-wrap odometer mirror, PC-98 sharp corners, and clean DotGothic16 digits.
+        self.assertIn("#casting-summary + .axOdoMirror {\n        display: block;\n        margin-bottom: 0.5rem;\n    }", css)
+        self.assertIn("flex-wrap: wrap;", css)
         self.assertIn('html[data-theme^="pc98"] .axOdoCol::after {\n    display: none;\n}', css)
+        self.assertIn('html[data-theme^="pc98"] .axJobCard.axJobRunning::after {\n    display: none;\n}', css)
+        self.assertIn(
+            'html[data-theme^="pc98"] :is(#voices-tab, #designer-tab, #editor-tab, #audio-tab, #training-tab, #voicelab-tab) .spinner-border {\n    border-radius: 0 !important;\n}',
+            css,
+        )
+        self.assertIn(".btn-group.axSegHost > .axSegThumb + .btn {", css)
+        self.assertIn("margin-left: 0;", css)
 
         rm_block = css[css.index("@media (prefers-reduced-motion: reduce)") :]
         rm_rail = re.search(
@@ -260,6 +268,10 @@ class AccessibilityPauseAndLoaderCssTests(unittest.TestCase):
         self.assertIn("HighlightText !important", fc_block)
         self.assertIn("forced-color-adjust: none;", fc_block)
         self.assertIn(".axOdoCol::before {\n        display: none !important;", fc_block)
+        self.assertIn(
+            ":is(#voices-tab, #designer-tab, #editor-tab, #audio-tab, #training-tab, #voicelab-tab) .spinner-border::after {\n        background: CanvasText !important;\n        forced-color-adjust: none;\n    }",
+            fc_block,
+        )
         for fc_sel in (
             ".axVfdBar",
             ".axVfdDot",
@@ -371,6 +383,14 @@ class FakeNode {
         const idx = this.parentNode.children.indexOf(this);
         return idx >= 0 ? (this.parentNode.children[idx + 1] || null) : null;
     }
+    get previousElementSibling() {
+        if (!this.parentNode) { return null; }
+        const idx = this.parentNode.children.indexOf(this);
+        for (let i = idx - 1; i >= 0; i--) {
+            if (this.parentNode.children[i].nodeType === 1) { return this.parentNode.children[i]; }
+        }
+        return null;
+    }
     get textContent() {
         if (this.children.length === 0) { return this._text; }
         return this.children.map((c) => c.textContent).join('');
@@ -438,6 +458,15 @@ class FakeNode {
             if (p === '.bg-danger' && this.classList.contains('bg-danger')) { return true; }
             if (p === '.bg-warning' && this.classList.contains('bg-warning')) { return true; }
             if (p === '.pa-hidden' && this.classList.contains('pa-hidden')) { return true; }
+            if (p === '[type="checkbox"]' && this.getAttribute('type') === 'checkbox') { return true; }
+            if (p === '[role="switch"]' && this.getAttribute('role') === 'switch') { return true; }
+            if (p === '.form-switch' && this.classList.contains('form-switch')) { return true; }
+            if (p === '.axDropZone' && this.classList.contains('axDropZone')) { return true; }
+            if (p === '[data-ax-job-card]' && this.getAttribute('data-ax-job-card') !== null) { return true; }
+            if (p.startsWith('[for="') && p.endsWith('"]')) {
+                const want = p.slice(6, -2).replace(/\\(["\\])/g, '$1');
+                if (this.getAttribute('for') === want) { return true; }
+            }
             if (p === '[role="tab"]' && this.getAttribute('role') === 'tab') { return true; }
             if (p === 'button' && this.tagName === 'BUTTON') { return true; }
             if (p === 'a' && this.tagName === 'A') { return true; }
@@ -575,8 +604,50 @@ const ctrl2 = api.upgradeAudio(a2);
 assert(ctrl1 && ctrl2);
 assert.strictEqual(api.upgradeAudio(a1), ctrl1, 'upgradeAudio must be idempotent');
 assert.strictEqual(a1.classList.contains('axAudioNative'), true);
+assert.strictEqual(a1.getAttribute('tabindex'), '-1', 'hidden native audio must not trap keyboard focus');
+assert.strictEqual(a1.getAttribute('aria-hidden'), 'true', 'hidden native audio must be hidden from AT');
+assert.strictEqual(a1.inert, true, 'hidden native audio must be inert');
 assert.strictEqual(ctrl1.wrap.hidden, false);
 assert.strictEqual(ctrl2.wrap.hidden, true, 'hidden <audio> keeps scrubber hidden');
+// .d-none class hides scrubber too
+const aDnone = new FakeNode('audio');
+aDnone.classList.add('d-none');
+host.appendChild(aDnone);
+const ctrlDnone = api.upgradeAudio(aDnone);
+assert.strictEqual(ctrlDnone.wrap.hidden, true, 'd-none audio keeps scrubber hidden');
+// Label resolution: <label for> (non-adjacent) with CSS.escape, preceding sibling <label>/<h5>
+const escLblWrap = new FakeNode('div');
+const escLbl = new FakeNode('label');
+escLbl.setAttribute('for', 'aud"x');
+escLbl.textContent = 'Escaped Voice';
+escLblWrap.appendChild(escLbl);
+const escWrap = new FakeNode('div');
+const escAudio = new FakeNode('audio');
+escAudio.id = 'aud"x';
+escWrap.appendChild(escAudio);
+mainEl.appendChild(escLblWrap);
+mainEl.appendChild(escWrap);
+let sawUnescaped = false;
+const origQS = sandbox.document.querySelector;
+sandbox.document.querySelector = (sel) => {
+    if (sel === '[for="aud"x"]') { sawUnescaped = true; throw new Error('Invalid selector'); }
+    return origQS(sel);
+};
+const escCtrl = api.upgradeAudio(escAudio);
+sandbox.document.querySelector = origQS;
+assert.strictEqual(sawUnescaped, false, 'resolveAudioLabel must escape audio id');
+assert.strictEqual(escCtrl.stage.getAttribute('aria-label'), 'Escaped Voice', 'label[for] resolves audio name');
+assert.strictEqual(escCtrl.playBtn.getAttribute('aria-label'), 'Escaped Voice', 'playBtn inherits resolved name');
+const sibWrap = new FakeNode('div');
+const sibHeading = new FakeNode('h5');
+sibHeading.textContent = 'Your Audiobook';
+const sibAudio = new FakeNode('audio');
+sibWrap.appendChild(sibHeading);
+sibWrap.appendChild(sibAudio);
+mainEl.appendChild(sibWrap);
+const sibCtrl = api.upgradeAudio(sibAudio);
+assert.strictEqual(sibCtrl.stage.getAttribute('aria-label'), 'Your Audiobook', 'preceding heading names audio scrubber');
+assert.strictEqual(sibCtrl.playBtn.getAttribute('aria-label'), 'Your Audiobook');
 const clipIds = [ctrl1.wrap, ctrl2.wrap].map((w) => w.querySelector('clipPath').id);
 assert.notStrictEqual(clipIds[0], clipIds[1], 'distinct clipPath IDs per scrubber');
 assert.strictEqual(ctrl1.stage.getAttribute('role'), 'slider');
@@ -589,6 +660,9 @@ let prevented = false;
 ctrl1.stage.dispatch('keydown', { key: 'ArrowRight', preventDefault() { prevented = true; } });
 assert.strictEqual(prevented, true);
 assert(a1.currentTime > 0, 'ArrowRight seeks forward');
+const beforePgUp = a1.currentTime;
+ctrl1.stage.dispatch('keydown', { key: 'PageUp', preventDefault() {} });
+assert(a1.currentTime > beforePgUp, 'PageUp seeks forward by bigStep');
 ctrl1.seekToFraction(1.8);
 assert.strictEqual(a1.currentTime, 42, 'seekToFraction must clamp > 1');
 assert.strictEqual(ctrl1.stage.getAttribute('aria-valuenow'), '100');
@@ -687,6 +761,10 @@ const origRemove = liveCounter.classList.remove.bind(liveCounter.classList);
 liveCounter.classList.remove = (...names) => { redundantRemoveCalls++; return origRemove(...names); };
 api.syncCounterMirror(liveCounter);
 assert.strictEqual(redundantRemoveCalls, 0, 'empty counter must not fire redundant classList.remove mutations');
+// > 12 digits must not create an odometer mirror
+liveCounter.textContent = '1234567890123';
+api.syncCounterMirror(liveCounter);
+assert.strictEqual(mirror.hidden, true, 'more than 12 digits must disable odometer mirror');
 
 // 4. Active-job craft border & 100% completion micro-burst transition guard
 const jobWrap = new FakeNode('div');
@@ -726,10 +804,19 @@ assert.strictEqual(jobWrap.classList.contains('axJobComplete'), true);
 const sparks = jobVal.querySelector('.axSparkLayer');
 assert(sparks && sparks.children.length === 12 && sparks.classList.contains('axBurst'));
 
-// Paused / failed / hidden job has zero running border
+// Paused / failed / hidden job has zero running border, and .bg-danger/.bg-warning override numeric valuenow
 jobBar.dataset.tpState = 'failed';
 assert.strictEqual(api.syncJobState(jobBar), 'failed');
 assert.strictEqual(jobWrap.classList.contains('axJobRunning'), false);
+delete jobBar.dataset.tpState;
+jobBar.setAttribute('aria-valuenow', '55');
+jobFill.classList.add('bg-danger');
+assert.strictEqual(api.syncJobState(jobBar), 'failed', '.bg-danger overrides numeric valuenow');
+jobFill.classList.remove('bg-danger');
+jobFill.classList.add('bg-warning');
+assert.strictEqual(api.syncJobState(jobBar), 'paused', '.bg-warning overrides numeric valuenow');
+jobFill.classList.remove('bg-warning');
+jobBar.setAttribute('aria-valuenow', '100');
 jobBar.dataset.tpState = 'paused';
 assert.strictEqual(api.syncJobState(jobBar), 'paused');
 assert.strictEqual(jobWrap.classList.contains('axJobRunning'), false);
@@ -737,6 +824,19 @@ jobBar.dataset.tpState = 'running';
 jobWrap.hidden = true;
 assert.strictEqual(api.syncJobState(jobBar), 'idle');
 assert.strictEqual(jobWrap.classList.contains('axJobRunning'), false);
+// Non-.tp-wrap bar inside .modal-body must NEVER add .axJobRunning to .modal-body
+const modalBody = new FakeNode('div');
+modalBody.className = 'modal-body';
+const modalBar = new FakeNode('div');
+modalBar.id = 'casting-review-progress';
+modalBar.className = 'tp';
+modalBar.setAttribute('role', 'progressbar');
+modalBar.setAttribute('aria-valuenow', '40');
+modalBody.appendChild(modalBar);
+mainEl.appendChild(modalBody);
+api.syncJobState(modalBar);
+assert.strictEqual(modalBody.classList.contains('axJobRunning'), false, 'modal-body must not get axJobRunning');
+assert.strictEqual(modalBody.classList.contains('axJobCard'), false, 'modal-body must not get axJobCard');
 
 // 5. Reduced motion suppresses burst & shake
 reducedMatches = true;
@@ -815,9 +915,53 @@ assert(thumb && thumb.classList.contains('axSegReady'));
 assert.strictEqual(thumb.style.getPropertyValue('--axsegx'), '98.0px');
 assert.strictEqual(thumb.style.getPropertyValue('--axsegw'), '96.0px');
 
+// Non-segmented action btn-group (no active button) must not inject .axSegThumb
+const actionGrp = new FakeNode('div');
+actionGrp.className = 'btn-group';
+actionGrp.setAttribute('role', 'group');
+actionGrp.appendChild(new FakeNode('button'));
+actionGrp.appendChild(new FakeNode('button'));
+assert.strictEqual(api.syncSegmented(actionGrp), false);
+assert.strictEqual(actionGrp.querySelector('.axSegThumb'), null, 'inactive btn-group must not get axSegThumb');
+
+// Checkbox pop guard on role="switch" and .form-switch + nested drag depth tracking
+const roleSwitch = new FakeNode('input');
+roleSwitch.setAttribute('type', 'checkbox');
+roleSwitch.setAttribute('role', 'switch');
+roleSwitch.checked = true;
+sandbox.document.dispatch('change', { type: 'change', target: roleSwitch });
+assert.strictEqual(roleSwitch.classList.contains('axCheckPop'), false, 'role=switch must not get axCheckPop');
+const bsSwitchWrap = new FakeNode('div');
+bsSwitchWrap.className = 'form-switch';
+const bsSwitch = new FakeNode('input');
+bsSwitch.setAttribute('type', 'checkbox');
+bsSwitch.checked = true;
+bsSwitchWrap.appendChild(bsSwitch);
+sandbox.document.dispatch('change', { type: 'change', target: bsSwitch });
+assert.strictEqual(bsSwitch.classList.contains('axCheckPop'), false, '.form-switch checkbox must not get axCheckPop');
+const plainCheck = new FakeNode('input');
+plainCheck.setAttribute('type', 'checkbox');
+plainCheck.checked = true;
+sandbox.document.dispatch('change', { type: 'change', target: plainCheck });
+assert.strictEqual(plainCheck.classList.contains('axCheckPop'), true, 'regular checkbox gets axCheckPop on change');
+
+const dropZone = new FakeNode('div');
+dropZone.className = 'axDropZone';
+sandbox.document.dispatch('dragenter', { target: dropZone });
+sandbox.document.dispatch('dragenter', { target: dropZone });
+sandbox.document.dispatch('dragleave', { target: dropZone });
+assert.strictEqual(dropZone.classList.contains('axDragOver'), true, 'nested dragleave must keep axDragOver while depth > 0');
+sandbox.document.dispatch('dragleave', { target: dropZone });
+assert.strictEqual(dropZone.classList.contains('axDragOver'), false, 'final dragleave clears axDragOver');
+
 // 9. Visibility pause/resume disconnects main MutationObserver on document.hidden
 const mainObs = observers.find((o) => o.target === mainEl);
 assert(mainObs && mainObs.connected, 'main MutationObserver active while visible');
+// Text-node addition on counter observed by mainObserver must update mirror
+liveCounter.textContent = '42%';
+mainObs.cb([{ type: 'childList', target: liveCounter, addedNodes: [{ nodeType: 3, textContent: '42%' }], removedNodes: [] }]);
+assert.strictEqual(mirror.hidden, false, 'text-node childList mutation must sync counter mirror');
+assert.strictEqual(mirror.textContent, '42%');
 // init() must be idempotent (no duplicate document/window listeners)
 const clickBefore = (docListeners.get('click') || []).length;
 api.init();
