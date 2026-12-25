@@ -1984,6 +1984,222 @@ class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         promote_adapters.revert_manifest({"voice"}, "st")
 
+    def test_adapter_config_and_checkpoint_journal_boundary_wrappers(self):
+        import ast
+        import contextlib
+        import io
+        import shutil as _shutil
+
+        # Structural AST guard: every external JSON-reading helper in promote_adapters.py
+        # must be called only inside its dedicated boundary wrapper.
+        tree = ast.parse(Path(promote_adapters.__file__).read_text(encoding="utf-8"))
+        allowed_callers = {
+            "validate_adapter_artifacts": {"_validate_adapter_artifacts"},
+            "get_adapter_checkpoint_generation_recovery_command": {"_get_checkpoint_generation_recovery_command"},
+            "get_adapter_id_map_locked": {"_get_adapter_id_map_locked"},
+            "get_resolved_adapter_manifest_rows_locked": {"_load_manifest_entries_locked"},
+            "get_campaign_gate_evidence": {"get_gate_evidence"},
+            "get_campaign_gate_evidence_snapshot": {"promote"},
+            "loads": {"_parse_json_bytes"},
+            "load": set(),
+            "copy2": set(),
+        }
+        found_callers = {name: set() for name in allowed_callers}
+        for node in tree.body:
+            scope = node.name if isinstance(node, ast.FunctionDef) else "<module>"
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Call):
+                    func = sub.func
+                    callee = func.id if isinstance(func, ast.Name) else (
+                        func.attr if isinstance(func, ast.Attribute) else None
+                    )
+                    if callee in found_callers:
+                        found_callers[callee].add(scope)
+        for callee, allowed in allowed_callers.items():
+            self.assertTrue(
+                found_callers[callee].issubset(allowed),
+                f"{callee} called outside boundary wrapper: {found_callers[callee]}",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models = root / "models"
+            gates = root / "gates"
+            source = root / "source"
+            backups = root / "backups"
+            gates.mkdir()
+            write_test_adapter(models / "voice", value=1)
+            write_test_adapter(source, value=2)
+            (models / "manifest.json").write_text(
+                json.dumps([{"id": "voice", "gate_ecapa": 0.4}]), encoding="utf-8")
+            (gates / "library_voice_fidelity_n10.json").write_text(
+                json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}), encoding="utf-8")
+            (gates / "gate_promote__voice.json").write_text(
+                json.dumps({"passed": True, "median_ecapa": 0.9, "generation_failures": 0,
+                            "adapter": str(source)}),
+                encoding="utf-8")
+            valid_cfg = (source / "adapter_config.json").read_text(encoding="utf-8")
+            base_cfg = json.loads(valid_cfg)
+            bad_configs = {
+                "depth1200": json.dumps({**base_cfg})[:-1] + ', "junk": ' + "[" * 1200 + "]" * 1200 + "}",
+                "depth65": json.dumps({**base_cfg})[:-1] + ', "junk": ' + "[" * 65 + "]" * 65 + "}",
+                "dup_key": '{"peft_type": "LORA", "r": 2, "r": 8, "lora_alpha": 4}',
+                "nan": '{"peft_type": "LORA", "r": 2, "lora_alpha": 4, "lora_dropout": NaN}',
+                "non_dict": "[]",
+            }
+            for kind, payload in bad_configs.items():
+                with self.subTest(cfg_kind=kind):
+                    (source / "adapter_config.json").write_text(payload, encoding="utf-8")
+                    with patch.object(promote_adapters, "MODELS", str(models)), \
+                         patch.object(promote_adapters, "GATES", str(gates)), \
+                         patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                         patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                         patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         contextlib.redirect_stderr(io.StringIO()):
+                        ok, _score, reason = promote_adapters.check("voice", {"voice": 0.4})
+                        self.assertFalse(ok)
+                        self.assertIn("adapter", reason)
+                        self.assertEqual(1, promote_adapters.promote(["voice"], f"dry-{kind}", True))
+                        self.assertEqual(1, promote_adapters.promote(["voice"], f"real-{kind}", False))
+                    self.assertFalse(backups.exists())
+
+            # Oversized adapter_config.json must fail in check() and --dry-run before reading unboundedly.
+            (source / "adapter_config.json").write_text(valid_cfg + " " * 2048, encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                 patch.object(promote_adapters, "MAX_JSON_BYTES", 1536), \
+                 patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                ok, _score, reason = promote_adapters.check("voice", {"voice": 0.4})
+                self.assertFalse(ok)
+                self.assertIn("size limit", reason)
+                self.assertEqual(1, promote_adapters.promote(["voice"], "dry-big-cfg", True))
+
+            # Symlink adapter_config.json must fail in check() and --dry-run, not only live staging.
+            if hasattr(os, "symlink"):
+                ext_cfg = root / "ext_adapter_config.json"
+                ext_cfg.write_text(valid_cfg, encoding="utf-8")
+                (source / "adapter_config.json").unlink()
+                try:
+                    (source / "adapter_config.json").symlink_to(ext_cfg)
+                except OSError:
+                    (source / "adapter_config.json").write_text(valid_cfg, encoding="utf-8")
+                else:
+                    with patch.object(promote_adapters, "MODELS", str(models)), \
+                         patch.object(promote_adapters, "GATES", str(gates)), \
+                         patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                         patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                         patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         contextlib.redirect_stderr(io.StringIO()):
+                        ok, _score, reason = promote_adapters.check("voice", {"voice": 0.4})
+                        self.assertFalse(ok)
+                        self.assertIn("regular file", reason)
+                        self.assertEqual(1, promote_adapters.promote(["voice"], "dry-link-cfg", True))
+                    (source / "adapter_config.json").unlink()
+                    (source / "adapter_config.json").write_text(valid_cfg, encoding="utf-8")
+
+            # Non-dict adapter_config.json fails before delegating to validate_adapter_artifacts.
+            (source / "adapter_config.json").write_text("[]", encoding="utf-8")
+            with patch.object(promote_adapters, "validate_adapter_artifacts",
+                              side_effect=AssertionError("must fail before validate_adapter_artifacts")):
+                with self.assertRaisesRegex(promote_adapters.AdapterValidationError, "JSON object"):
+                    promote_adapters._validate_adapter_artifacts(str(source))
+            (source / "adapter_config.json").write_text(valid_cfg, encoding="utf-8")
+
+            # Simulated RecursionError inside validate_adapter_artifacts converts to AdapterValidationError,
+            # while AdapterValidationDependencyError propagates unchanged.
+            with patch.object(promote_adapters, "validate_adapter_artifacts",
+                              side_effect=RecursionError("simulated")):
+                with self.assertRaisesRegex(promote_adapters.AdapterValidationError, "adapter"):
+                    promote_adapters._validate_adapter_artifacts(str(source))
+            from adapter_artifacts import AdapterValidationDependencyError
+            with patch.object(promote_adapters, "validate_adapter_artifacts",
+                              side_effect=AdapterValidationDependencyError("missing peft")):
+                with self.assertRaises(AdapterValidationDependencyError):
+                    promote_adapters._validate_adapter_artifacts(str(source))
+
+            # Non-JSON PROMOTE_FILES staging errors say "adapter file", not "JSON file".
+            if hasattr(os, "symlink"):
+                ext_wav = root / "ext.wav"
+                ext_wav.write_bytes(b"RIFF" + b"\x00" * 32)
+                try:
+                    (source / "ref_sample.wav").symlink_to(ext_wav)
+                except OSError:
+                    pass
+                else:
+                    with patch.object(promote_adapters, "MODELS", str(models)), \
+                         patch.object(promote_adapters, "GATES", str(gates)), \
+                         patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                         patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                         patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                         contextlib.redirect_stdout(io.StringIO()) as out:
+                        self.assertEqual(1, promote_adapters.promote(["voice"], "wav-link", False))
+                    self.assertIn("adapter file must be a regular file", out.getvalue())
+                    (source / "ref_sample.wav").unlink()
+
+            # Checkpoint generation journals: FIFO, depth 1200, depth 65, oversized, dup-key, NaN
+            # must raise ValueError immediately without hanging or leaking RecursionError.
+            from adapter_publication import get_adapter_checkpoint_generation_journal
+            ckpt_models = root / "ckpt_models"
+            ckpt_models.mkdir()
+            marker = get_adapter_checkpoint_generation_journal(ckpt_models / "voice")
+            for label, payload in (
+                ("depth1200", '{"adapter": "voice", "x": ' + "[" * 1200 + "]" * 1200 + "}"),
+                ("depth65", '{"adapter": "voice", "x": ' + "[" * 65 + "]" * 65 + "}"),
+                ("dup", '{"adapter": "voice", "adapter": "voice"}'),
+                ("nan", '{"adapter": "voice", "x": NaN}'),
+                ("oversized", '{"adapter": "voice"}' + " " * 128),
+            ):
+                with self.subTest(ckpt_kind=label):
+                    marker.write_text(payload, encoding="utf-8")
+                    cap = 64 if label == "oversized" else promote_adapters.MAX_JSON_BYTES
+                    with patch.object(promote_adapters, "MODELS", str(ckpt_models)), \
+                         patch.object(promote_adapters, "MAX_JSON_BYTES", cap):
+                        for action in (
+                            lambda: promote_adapters.promote(["voice"], "st", True),
+                            lambda: promote_adapters.rollback("st"),
+                            promote_adapters.recover_publication,
+                        ):
+                            with self.assertRaisesRegex(ValueError, "inspect retained checkpoint generation journal") as ctx:
+                                action()
+                            self.assertIn(marker.name, str(ctx.exception))
+                            self.assertNotIn(str(ckpt_models), str(ctx.exception))
+            marker.unlink()
+
+            if hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"):
+                os.mkfifo(marker)
+                with patch.object(promote_adapters, "MODELS", str(ckpt_models)):
+                    for action in (
+                        lambda: promote_adapters.promote(["voice"], "st", True),
+                        lambda: promote_adapters.rollback("st"),
+                        promote_adapters.recover_publication,
+                    ):
+                        with self.assertRaisesRegex(ValueError, "inspect retained checkpoint generation journal") as ctx:
+                            action()
+                        self.assertIn(marker.name, str(ctx.exception))
+                        self.assertNotIn(str(ckpt_models), str(ctx.exception))
+                marker.unlink()
+
+            with patch.object(promote_adapters, "MODELS", str(ckpt_models)), \
+                 patch.object(promote_adapters, "get_adapter_checkpoint_generation_recovery_command",
+                              side_effect=RecursionError("simulated")):
+                with self.assertRaisesRegex(ValueError, "inspect retained checkpoint generation journal") as ctx:
+                    promote_adapters.recover_publication()
+                self.assertNotIn(str(ckpt_models), str(ctx.exception))
+
+            # Valid checkpoint journal preserves the exact --recover-output command.
+            marker.write_text(json.dumps({"adapter": "voice"}), encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(ckpt_models)):
+                with self.assertRaisesRegex(ValueError, "adapter_checkpoint_transaction.py --recover-output"):
+                    promote_adapters.recover_publication()
+            marker.unlink()
+            _shutil.rmtree(ckpt_models)
+
 
 if __name__ == "__main__":
     unittest.main()

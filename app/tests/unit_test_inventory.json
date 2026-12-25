@@ -17354,6 +17354,7 @@
     , "tests.test_promote_adapters.GatedAdapterIdentityTests.test_symlinked_explicit_gate_source_never_falls_back_to_same_name"
     , "tests.test_promote_adapters.GatedAdapterIdentityTests.test_unavailable_gated_weights_cannot_change_production_or_publish_backup"
     , "tests.test_promote_adapters.GatedAdapterIdentityTests.test_unusable_explicit_gate_source_never_falls_back_to_same_name"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_adapter_config_and_checkpoint_journal_boundary_wrappers"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_depth_size_string_braces_and_valid_training_meta_parity"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_gate_evidence_promote_check_and_source_handle_deep_duplicate_and_bad_types"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_recover_publication_locked_rejects_deep_nonfinite_bool_and_unhashable_journals"

@@ -28,6 +28,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -37,6 +38,7 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(REPO, "app"))
 from adapter_artifacts import AdapterValidationError, validate_adapter_artifacts
 from adapter_publication import (
+    CHECKPOINT_GENERATION_PREFIX,
     CLI_PUBLICATION_JOURNAL, is_adapter_naming_recovery_pending,
     is_adapter_checkpoint_recovery_pending, get_adapter_checkpoint_generation_recovery_command,
     get_adapter_bundle_sha256 as _get_bundle_sha256,
@@ -233,13 +235,13 @@ def _is_non_regular_or_link(info):
     )
 
 
-def _open_regular_file(path, *, max_bytes=None):
+def _open_regular_file(path, *, max_bytes=None, label="JSON file"):
     """Open one regular file without following symlinks or blocking on FIFOs."""
     info = os.lstat(path)
     if _is_non_regular_or_link(info):
-        raise ValueError("JSON file must be a regular file")
+        raise ValueError(f"{label} must be a regular file")
     if max_bytes is not None and info.st_size > max_bytes:
-        raise ValueError(f"JSON file exceeds size limit ({max_bytes} bytes)")
+        raise ValueError(f"{label} exceeds size limit ({max_bytes} bytes)")
     before = _json_file_version(info)
     flags = (
         os.O_RDONLY
@@ -256,7 +258,7 @@ def _open_regular_file(path, *, max_bytes=None):
             getattr(errno, "EMLINK", -1),
             getattr(errno, "ENXIO", -1),
         ):
-            raise ValueError("JSON file must be a regular file") from exc
+            raise ValueError(f"{label} must be a regular file") from exc
         raise
     try:
         stream = os.fdopen(descriptor, "rb")
@@ -267,11 +269,11 @@ def _open_regular_file(path, *, max_bytes=None):
     try:
         opened = os.fstat(stream.fileno())
         if _is_non_regular_or_link(opened):
-            raise ValueError("JSON file must be a regular file")
+            raise ValueError(f"{label} must be a regular file")
         if max_bytes is not None and opened.st_size > max_bytes:
-            raise ValueError(f"JSON file exceeds size limit ({max_bytes} bytes)")
+            raise ValueError(f"{label} exceeds size limit ({max_bytes} bytes)")
         if _json_file_version(opened) != before:
-            raise ValueError("JSON file changed while opening")
+            raise ValueError(f"{label} changed while opening")
         return stream, before, opened
     except BaseException:
         stream.close()
@@ -301,9 +303,9 @@ def _read_bounded_json_bytes(path, *, max_bytes=None):
         return b"".join(chunks)
 
 
-def _copy_regular_file(source_path, target_path, *, max_bytes=None):
+def _copy_regular_file(source_path, target_path, *, max_bytes=None, label="file"):
     """Copy one regular file without following symlinks or blocking on FIFOs."""
-    stream, before, opened = _open_regular_file(source_path, max_bytes=max_bytes)
+    stream, before, opened = _open_regular_file(source_path, max_bytes=max_bytes, label=label)
     with stream:
         total = 0
         with open(target_path, "wb") as output:
@@ -314,11 +316,11 @@ def _copy_regular_file(source_path, target_path, *, max_bytes=None):
                     break
                 total += len(chunk)
                 if max_bytes is not None and total > max_bytes:
-                    raise ValueError(f"JSON file exceeds size limit ({max_bytes} bytes)")
+                    raise ValueError(f"{label} exceeds size limit ({max_bytes} bytes)")
                 output.write(chunk)
         after = os.fstat(stream.fileno())
         if total != opened.st_size or _json_file_version(after) != before:
-            raise ValueError("JSON file changed while reading")
+            raise ValueError(f"{label} changed while reading")
     os.utime(target_path, ns=(opened.st_atime_ns, opened.st_mtime_ns))
     os.chmod(target_path, stat.S_IMODE(opened.st_mode))
 
@@ -408,6 +410,52 @@ def _load_manifest_entries_locked(path):
         return get_resolved_adapter_manifest_rows_locked(MODELS, raw_entries)
     except RecursionError as exc:
         raise ValueError("manifest metadata exceeds recursion limit") from exc
+
+
+def _validate_adapter_artifacts(path):
+    """Pre-validate adapter_config.json before calling validate_adapter_artifacts()."""
+    config_path = os.path.join(path, "adapter_config.json")
+    if os.path.lexists(config_path):
+        try:
+            config = _load_json_file(config_path)
+            if not isinstance(config, dict):
+                raise ValueError("adapter_config.json must be a JSON object")
+        except (OSError, ValueError) as error:
+            raise AdapterValidationError(
+                f"Invalid adapter artifact at {path}: {error}"
+            ) from error
+    try:
+        validate_adapter_artifacts(path)
+    except RecursionError as error:
+        raise AdapterValidationError(
+            f"Invalid adapter artifact at {path}: {error}"
+        ) from error
+
+
+def _get_checkpoint_generation_recovery_command():
+    """Pre-validate retained checkpoint journals before delegating to adapter_publication."""
+    first = None
+    if os.path.isdir(MODELS):
+        root = os.path.realpath(MODELS)
+        first = next(
+            (
+                name
+                for name in sorted(os.listdir(root))
+                if name.startswith(CHECKPOINT_GENERATION_PREFIX)
+            ),
+            None,
+        )
+        if first is not None:
+            journal_path = os.path.join(root, first)
+            try:
+                _load_json_file(journal_path)
+            except (OSError, ValueError):
+                return "inspect retained checkpoint generation journal " + shlex.quote(first)
+    try:
+        return get_adapter_checkpoint_generation_recovery_command(MODELS)
+    except RecursionError:
+        label = first if first is not None else CHECKPOINT_GENERATION_PREFIX
+        return "inspect retained checkpoint generation journal " + shlex.quote(label)
 
 
 def _load_training_meta(path):
@@ -657,7 +705,7 @@ def check(name, before, destination=None, gate=None, shipped_gate=None):
     if source is None:
         return False, score, "no retrained adapter on disk"
     try:
-        validate_adapter_artifacts(source)
+        _validate_adapter_artifacts(source)
     except AdapterValidationError as error:
         return False, score, str(error)
     destination = destination or get_publication_adapter_names_locked([name])[name]
@@ -829,12 +877,14 @@ def _apply_publication(names, stamp, operation, publish_metadata, sources=None,
                     for filename in PROMOTE_FILES:
                         source_file = os.path.join(source, filename)
                         if os.path.lexists(source_file):
-                            max_bytes = MAX_JSON_BYTES if filename.endswith(".json") else None
+                            is_json = filename.endswith(".json")
+                            max_bytes = MAX_JSON_BYTES if is_json else None
                             try:
                                 _copy_regular_file(
                                     source_file,
                                     os.path.join(owned, filename),
                                     max_bytes=max_bytes,
+                                    label="JSON file" if is_json else "adapter file",
                                 )
                             except ValueError as error:
                                 raise AdapterValidationError(
@@ -843,7 +893,7 @@ def _apply_publication(names, stamp, operation, publish_metadata, sources=None,
                     identity = os.path.join(source, "identity_check")
                     if os.path.isdir(identity):
                         shutil.copytree(identity, os.path.join(owned, "identity_check"))
-                    validate_adapter_artifacts(owned)
+                    _validate_adapter_artifacts(owned)
                     source_hashes = {filename: get_publication_file_sha256(os.path.join(owned, filename))
                                      for filename in PROMOTE_FILES if os.path.isfile(os.path.join(owned, filename))}
                     for filename in PROMOTE_FILES:
@@ -856,7 +906,7 @@ def _apply_publication(names, stamp, operation, publish_metadata, sources=None,
                         elif os.path.exists(previous):
                             shutil.rmtree(previous)
                         os.replace(os.path.join(owned, "identity_check"), previous)
-                    validate_adapter_artifacts(target)
+                    _validate_adapter_artifacts(target)
                     receipt_rows[name] = {"source": os.path.realpath(source),
                                           "source_file_sha256": source_hashes,
                                           "installed_file_sha256": {
@@ -930,7 +980,7 @@ def promote(names, stamp, dry_run):
     with file_lock(os.path.join(MODELS, "manifest.json")):
         if dry_run and os.path.lexists(os.path.join(MODELS, CLI_PUBLICATION_JOURNAL)):
             raise ValueError("publication recovery is required: run --recover first")
-        checkpoint_recovery = get_adapter_checkpoint_generation_recovery_command(MODELS)
+        checkpoint_recovery = _get_checkpoint_generation_recovery_command()
         if checkpoint_recovery:
             raise ValueError('checkpoint recovery is required: run ' + checkpoint_recovery)
         if is_adapter_naming_recovery_pending(MODELS):
@@ -1098,7 +1148,7 @@ def revert_manifest(names, stamp, backup_names=None):
 
 def rollback(stamp):
     with file_lock(os.path.join(MODELS, "manifest.json")):
-        checkpoint_recovery = get_adapter_checkpoint_generation_recovery_command(MODELS)
+        checkpoint_recovery = _get_checkpoint_generation_recovery_command()
         if checkpoint_recovery:
             raise ValueError('checkpoint recovery is required: run ' + checkpoint_recovery)
         if is_adapter_naming_recovery_pending(MODELS):
@@ -1127,7 +1177,7 @@ def rollback(stamp):
 
 def recover_publication():
     with file_lock(os.path.join(MODELS, "manifest.json")):
-        checkpoint_recovery = get_adapter_checkpoint_generation_recovery_command(MODELS)
+        checkpoint_recovery = _get_checkpoint_generation_recovery_command()
         if checkpoint_recovery:
             raise ValueError('checkpoint recovery is required: run ' + checkpoint_recovery)
         if is_adapter_naming_recovery_pending(MODELS):
