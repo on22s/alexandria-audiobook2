@@ -5,9 +5,13 @@ if __name__ == "__main__":
         print(notice, flush=True)
 
 import asyncio
+import collections.abc
+import decimal
+import io
 import logging
 import math
 import os
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -18,6 +22,7 @@ from fastapi.responses import JSONResponse
 from request_origin import get_request_refusal
 from fastapi.staticfiles import StaticFiles
 from fastapi.exception_handlers import http_exception_handler
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse
 from review_startup import record_failure
@@ -169,7 +174,7 @@ def _recover_startup_state():
         _skip_startup_recovery('voice_deletion_recovery', error)
     try:
         interrupted = mark_interrupted_runs(RUN_HISTORY_DIR)
-    except (TimeoutError, OSError, ValueError) as error:
+    except (TimeoutError, OSError, ValueError, RecursionError, KeyError, AttributeError, TypeError) as error:
         _skip_startup_recovery('run_history_recovery', error)
     else:
         if interrupted:
@@ -282,45 +287,172 @@ async def handle_request_failure(request, error):
 
 
 _MAX_VALIDATION_DETAIL_DEPTH = 32
+_MAX_VALIDATION_BYTES = 65536
+_MAX_VALIDATION_NODES = 20000
+_FALLBACK_SANITIZE_ERRORS = (
+    TypeError,
+    ValueError,
+    UnicodeError,
+    RecursionError,
+    OverflowError,
+    AttributeError,
+    LookupError,
+    OSError,
+    RuntimeError,
+)
 
 
-def _sanitize_validation_detail(value, _depth=0):
-    """Make Pydantic validation errors strict-JSON, UTF-8, and recursion safe (#4077)."""
-    if value is None or isinstance(value, (bool, int)):
-        return value
+def _sanitize_validation_str(text):
+    plain = text if type(text) is str else str.__str__(text)
+    try:
+        plain.encode("utf-8")
+    except UnicodeEncodeError:
+        return plain.encode("utf-8", "backslashreplace").decode("utf-8")
+    return plain
+
+
+def _safe_stringify(value):
+    try:
+        text = str(value)
+    except _FALLBACK_SANITIZE_ERRORS:
+        return f"<{type(value).__name__}>"
+    return _sanitize_validation_str(text)
+
+
+def _sanitize_validation_int(value):
+    plain = value if type(value) is int else int(value)
+    max_digits = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else 4300
+    if max_digits > 0 and plain.bit_length() > int(max_digits * 3.3):
+        try:
+            str(plain)
+        except ValueError:
+            return "<int>"
+    return plain
+
+
+def _sanitize_validation_bytes(raw):
+    if len(raw) > _MAX_VALIDATION_BYTES:
+        return raw[:_MAX_VALIDATION_BYTES].decode("utf-8", "backslashreplace") + "...<truncated>"
+    return raw.decode("utf-8", "backslashreplace")
+
+
+def _sanitize_validation_key(key, depth, seen, budget):
+    if isinstance(key, str):
+        return _sanitize_validation_str(key)
+    sanitized = _sanitize_validation_detail(key, depth, seen, budget)
+    if isinstance(sanitized, str):
+        return sanitized
+    return _safe_stringify(sanitized)
+
+
+def _sanitize_validation_detail(value, _depth=0, _seen=None, _budget=None):
+    """Make Pydantic validation errors strict-JSON, UTF-8, cycle, and recursion safe (#4029, #4077)."""
+    if _budget is None:
+        _budget = [_MAX_VALIDATION_NODES]
+    _budget[0] -= 1
+    if _budget[0] < 0:
+        return "<truncated>"
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, int):
+        return _sanitize_validation_int(value)
     if isinstance(value, float):
-        if math.isnan(value):
+        plain_float = float(value)
+        if math.isnan(plain_float):
             return "NaN"
-        if math.isinf(value):
-            return "Infinity" if value > 0 else "-Infinity"
-        return value
+        if math.isinf(plain_float):
+            return "Infinity" if plain_float > 0 else "-Infinity"
+        return plain_float
+    if isinstance(value, decimal.Decimal):
+        if value.is_nan() or value.is_snan():
+            return "NaN"
+        if value.is_infinite():
+            return "-Infinity" if value.is_signed() else "Infinity"
+        parts = value.as_tuple()
+        exp = parts.exponent
+        if isinstance(exp, int) and 0 <= exp <= 4300 and len(parts.digits) + exp <= 4300:
+            return _sanitize_validation_int(int(value))
+        try:
+            dec_float = float(value)
+        except (OverflowError, ValueError):
+            return "-Infinity" if value.is_signed() else "Infinity"
+        if not math.isfinite(dec_float):
+            return "-Infinity" if value.is_signed() else "Infinity"
+        return dec_float
     if isinstance(value, str):
-        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
-            return value.encode("utf-8", "backslashreplace").decode("utf-8")
-        return value
+        return _sanitize_validation_str(value)
     if isinstance(value, bytes):
-        return value.decode("utf-8", "backslashreplace")
-    if isinstance(value, dict):
+        return _sanitize_validation_bytes(value)
+    if isinstance(value, bytearray):
+        return _sanitize_validation_bytes(bytes(value[:_MAX_VALIDATION_BYTES + 1]))
+    if isinstance(value, memoryview):
+        try:
+            raw = bytes(value.cast("B")[:_MAX_VALIDATION_BYTES + 1])
+        except (TypeError, ValueError):
+            return "<memoryview>"
+        return _sanitize_validation_bytes(raw)
+    if isinstance(value, StarletteUploadFile):
         if _depth >= _MAX_VALIDATION_DETAIL_DEPTH:
             return "<nested>"
         return {
-            _sanitize_validation_detail(k, _depth + 1): _sanitize_validation_detail(v, _depth + 1)
-            for k, v in value.items()
+            "filename": _sanitize_validation_detail(value.filename, _depth + 1, _seen, _budget),
+            "content_type": _sanitize_validation_detail(value.content_type, _depth + 1, _seen, _budget),
+            "size": _sanitize_validation_detail(value.size, _depth + 1, _seen, _budget),
         }
-    if isinstance(value, (list, tuple)):
-        if _depth >= _MAX_VALIDATION_DETAIL_DEPTH:
-            return "<nested>"
-        return [_sanitize_validation_detail(item, _depth + 1) for item in value]
-    if _depth >= _MAX_VALIDATION_DETAIL_DEPTH:
+    if isinstance(value, io.IOBase):
+        return f"<{type(value).__name__}>"
+    if isinstance(value, BaseException):
+        return _safe_stringify(value)
+    if _seen is None:
+        _seen = set()
+    obj_id = id(value)
+    if _depth >= _MAX_VALIDATION_DETAIL_DEPTH or obj_id in _seen:
         return "<nested>"
-    encoded = str(value) if isinstance(value, BaseException) else jsonable_encoder(value)
-    if encoded is value:
-        return _sanitize_validation_detail(str(value), _depth + 1)
-    return _sanitize_validation_detail(encoded, _depth + 1)
+    if isinstance(value, (dict, collections.abc.Mapping)):
+        _seen.add(obj_id)
+        try:
+            result = {}
+            for k, v in value.items():
+                if _budget[0] <= 0:
+                    result["<truncated>"] = "<truncated>"
+                    break
+                result[_sanitize_validation_key(k, _depth + 1, _seen, _budget)] = (
+                    _sanitize_validation_detail(v, _depth + 1, _seen, _budget)
+                )
+            return result
+        except _FALLBACK_SANITIZE_ERRORS:
+            return _safe_stringify(value)
+        finally:
+            _seen.discard(obj_id)
+    if isinstance(value, (list, tuple, set, frozenset)):
+        _seen.add(obj_id)
+        try:
+            items = []
+            for item in value:
+                if _budget[0] <= 0:
+                    items.append("<truncated>")
+                    break
+                items.append(_sanitize_validation_detail(item, _depth + 1, _seen, _budget))
+            return items
+        finally:
+            _seen.discard(obj_id)
+    _seen.add(obj_id)
+    try:
+        try:
+            encoded = jsonable_encoder(value)
+        except _FALLBACK_SANITIZE_ERRORS:
+            return _safe_stringify(value)
+        if encoded is value:
+            return _safe_stringify(value)
+        return _sanitize_validation_detail(encoded, _depth + 1, _seen, _budget)
+    finally:
+        _seen.discard(obj_id)
 
 
 async def handle_validation_failure(_request, error):
-    """Return HTTP 422 even when bad input contains NaN, Infinity, lone surrogates, or deep nesting."""
+    """Return HTTP 422 even when bad input contains NaN, Infinity, lone surrogates, unserializable objects, or deep nesting."""
     detail = _sanitize_validation_detail(error.errors())
     return JSONResponse(status_code=422, content={"detail": detail})
 
