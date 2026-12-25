@@ -9805,6 +9805,12 @@
     , "tests.test_gate_campaign.GateCampaignTests.test_interrupted_campaign_refuses_both_new_and_old_members"
     , "tests.test_gate_campaign.GateCampaignTests.test_measured_rejection_completes_campaign_but_keeps_false_verdict"
     , "tests.test_gate_campaign.GateCampaignTests.test_view_record_cannot_describe_an_incomplete_campaign_as_measured"
+    , "tests.test_gate_campaign.GateCampaignUtf8QueueTests.test_property_save_campaign_start_rejects_invalid_utf8_queues"
+    , "tests.test_gate_campaign.GateCampaignUtf8QueueTests.test_property_save_campaign_start_roundtrips_utf8_queues_under_non_utf8_default_encoding"
+    , "tests.test_gate_campaign.GateCampaignUtf8QueueTests.test_property_tests_use_shared_hypothesis_profile"
+    , "tests.test_gate_campaign.GateCampaignUtf8QueueTests.test_save_campaign_start_avoids_cp1252_mojibake_and_preserves_bom_semantics"
+    , "tests.test_gate_campaign.GateCampaignUtf8QueueTests.test_save_campaign_start_reads_utf8_queue_under_c_locale_subprocess"
+    , "tests.test_gate_campaign.GateCampaignUtf8QueueTests.test_utf8_campaign_lifecycle_preserves_exact_gate_sha256_digests"
   ]
   , "test_gate_provenance": [
     "tests.test_gate_provenance.GateWritesProvenanceTests.test_a_provenance_failure_is_recorded_rather_than_swallowed"
