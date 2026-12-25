@@ -554,6 +554,17 @@
     "tests.test_archive_member_types.ArchiveMemberTypeTests.test_both_extractors_refuse_before_writing_even_earlier_regular_members"
     , "tests.test_archive_member_types.ArchiveMemberTypeTests.test_regular_unspecified_and_dos_types_and_directory_extract_unchanged"
     , "tests.test_archive_member_types.ArchiveMemberTypeTests.test_validator_rejects_every_special_member_type"
+    , "tests.test_archive_member_types.ArchivePathAndSizeValidationTests.test_both_extractors_refuse_backslash_traversal_and_drive_paths_before_writing"
+    , "tests.test_archive_member_types.ArchivePathAndSizeValidationTests.test_legitimate_nested_posix_unicode_and_dot_containing_names_pass_and_extract"
+    , "tests.test_archive_member_types.ArchivePathAndSizeValidationTests.test_validator_accepts_member_when_destination_realpath_ends_with_separator"
+    , "tests.test_archive_member_types.ArchivePathAndSizeValidationTests.test_validator_checks_realpath_containment_for_both_raw_and_normalized_paths"
+    , "tests.test_archive_member_types.ArchivePathAndSizeValidationTests.test_validator_rejects_cross_platform_traversal_drive_unc_and_nul_paths"
+    , "tests.test_archive_member_types.ArchivePathAndSizeValidationTests.test_validator_rejects_negative_and_non_integer_member_sizes"
+    , "tests.test_archive_member_types.ArchiveSafetyPropertyTests.test_accepted_archive_always_satisfies_cross_platform_safety_invariants"
+    , "tests.test_archive_member_types.ArchiveSafetyPropertyTests.test_legitimate_nested_posix_unicode_members_always_pass"
+    , "tests.test_archive_member_types.ArchiveSafetyPropertyTests.test_negative_member_sizes_are_always_rejected"
+    , "tests.test_archive_member_types.ArchiveSafetyPropertyTests.test_property_tests_use_the_bounded_profile"
+    , "tests.test_archive_member_types.ArchiveSafetyPropertyTests.test_unsafe_member_paths_are_always_rejected"
   ]
   , "test_archived_corpus_failures": [
     "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_dataset_ids_restore_exact_inputs_without_changing_the_tag"
