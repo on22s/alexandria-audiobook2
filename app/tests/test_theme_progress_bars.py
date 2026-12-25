@@ -337,6 +337,66 @@ class AccessibilityPreservationAndJsContractTests(unittest.TestCase):
         self.assertIn("overflow: hidden;", frame_rule.group(1))
         self.assertIn("border-radius: 0;", frame_rule.group(1))
         self.assertIn("image-rendering: pixelated;", frame_rule.group(1))
+        self.assertNotIn(
+            "width: 100%;",
+            frame_rule.group(1),
+            "width: 100% forces BFC craft bars to clear below floated q3998 pixel-art scenes",
+        )
+
+        # PC-98 specificity (0,3,1) overrides pc98-theme.css .tp border & background-color (0,2,1)
+        for craft_sel in (
+            ".tp.tp-craft-guilloche",
+            ".tp.tp-craft-playbill",
+            ".tp.tp-craft-risograph",
+            ".tp.tp-craft-atlas",
+            ".tp.tp-craft-blueprint",
+            ".tp.tp-craft-phosphor",
+            ".tp.tp-craft-vfd",
+            ".tp.tp-sm",
+        ):
+            self.assertRegex(
+                css,
+                r'html\[data-theme\^="pc98"\][^{]*' + re.escape(craft_sel) + r'[^{]*\{[^}]*border-color:\s*var\(--tp-',
+                f"PC-98 rule must restore border-color for {craft_sel}",
+            )
+            self.assertRegex(
+                css,
+                r'html\[data-theme\^="pc98"\][^{]*' + re.escape(craft_sel) + r'[^{]*\{[^}]*background-color:\s*var\(--tp-',
+                f"PC-98 rule must restore background-color for {craft_sel}",
+            )
+
+        # Legacy #2042 edge siblings stay hidden on craft bars
+        lead_rule = re.search(
+            r'\.tp\[class\*="tp-craft-"\]\s*>\s*\.tp-lead,\s*\.tp\[class\*="tp-craft-"\]\s*>\s*\.tp-lead2\s*\{([^}]*)\}',
+            css,
+        )
+        self.assertIsNotNone(lead_rule)
+        self.assertIn("display: none;", lead_rule.group(1))
+
+        # At 1.25dppx (--tp-px: 0.8px), vertical mask-size must cover 100% of craft bar height
+        self.assertNotRegex(
+            css,
+            r"\.tp-craft-[^{]*\{[^}]*mask-size:\s*calc\(var\(--tp-px\)\s*\*\s*(?:256|16)\)\s+calc\(var\(--tp-px\)",
+            "scaling vertical mask-size by --tp-px leaves a 20% unmasked bottom slab at 1.25dppx",
+        )
+        sm_shuttle_rule = re.search(r"\.tp\.tp-sm\.tp-indeterminate::after\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(sm_shuttle_rule)
+        self.assertIn("mask-repeat: repeat;", sm_shuttle_rule.group(1))
+
+        # Stopped/failed states halt frontier/peak/shuttle motion; Risograph edge spans all 16px without opacity pulse
+        riso_fr = re.search(r"\.tp-craft-risograph\s+\.tp-frontier\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(riso_fr)
+        self.assertIn("width: calc(var(--tp-px) * 16);", riso_fr.group(1))
+        self.assertNotIn("tp-frontier-pulse", riso_fr.group(1))
+        paused_indet = re.search(
+            r'\.tp\[class\*="tp-craft-"\]\.tp-indeterminate\[data-tp-state="paused"\]\s+\.tp-fill\s*\{([^}]*)\}',
+            css,
+        )
+        self.assertIsNotNone(paused_indet)
+        self.assertIn("animation-play-state: paused;", paused_indet.group(1))
+        self.assertIn('.tp-craft-guilloche[data-tp-state="failed"] .tp-frontier::after', css)
+        self.assertIn('.tp-craft-phosphor:has(.tp-fill.bg-danger) .tp-frontier', css)
+        self.assertIn('.tp-craft-vfd[data-tp-state="failed"] .tp-peak', css)
 
         fill_rule = re.search(
             r'\.tp\[class\*="tp-craft-"\]\s+\.tp-fill,\s*\.tp\.tp-sm\s+\.tp-fill\s*\{([^}]*)\}',

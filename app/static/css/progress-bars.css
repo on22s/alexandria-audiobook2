@@ -487,15 +487,14 @@ html[data-theme="pc98-dark"] .tp:is([data-tp-state="failed"], :has(.tp-fill.bg-d
 .tp.tp-sm {
     box-sizing: border-box;
     position: relative;
-    width: 100%;
     overflow: hidden;
     border-radius: 0;
     image-rendering: pixelated;
     image-rendering: crisp-edges;
 }
 
-/* Remove legacy sunken shadow / background override from pc98-theme.css so
-   each craft bar controls its exact 16-color frame and bed cleanly. */
+/* Remove legacy sunken shadow from pc98-theme.css so each craft bar controls
+   its exact 16-color frame and bed cleanly (border/background restored below). */
 html[data-theme^="pc98"] .tp[class*="tp-craft-"],
 html[data-theme^="pc98"] .tp.tp-sm {
     box-shadow: none;
@@ -558,6 +557,9 @@ html[data-theme^="pc98"] .tp.tp-sm {
     transition: none;
     animation: tp-craft-shuttle 2.4s steps(24) infinite alternate;
     will-change: transform;
+}
+.tp[class*="tp-craft-"].tp-indeterminate[data-tp-state="paused"] .tp-fill {
+    animation-play-state: paused;
 }
 
 @keyframes tp-craft-shuttle {
@@ -642,29 +644,29 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-d-bed);
     -webkit-mask-image: var(--tp-mask-g-bed);
     mask-image: var(--tp-mask-g-bed);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-guilloche .tp-l1 {
     background: var(--tp-d3);
     -webkit-mask-image: var(--tp-mask-g-cross);
     mask-image: var(--tp-mask-g-cross);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-guilloche .tp-l2 {
     background: var(--tp-d1);
     -webkit-mask-image: var(--tp-mask-g-wave-a);
     mask-image: var(--tp-mask-g-wave-a);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-guilloche .tp-l3 {
     background: var(--tp-d2);
     -webkit-mask-image: var(--tp-mask-g-wave-b);
     mask-image: var(--tp-mask-g-wave-b);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-guilloche[data-tp-state="paused"] .tp-l0,
 #script-tab:has(:is(#btn-pause-script, #btn-pause-batch-script, #btn-pause-nick, #btn-pause-review, #btn-pause-batch-review).btn-outline-success:not([style*="none"])) .tp-craft-guilloche .tp-l0 {
@@ -692,7 +694,9 @@ html[data-theme^="pc98"] .tp.tp-sm {
     animation: tp-frontier-pulse 0.8s steps(3) infinite alternate;
 }
 .tp-craft-guilloche[data-tp-state="done"] .tp-frontier::after,
-.tp-craft-guilloche[data-tp-state="paused"] .tp-frontier::after {
+.tp-craft-guilloche[data-tp-state="paused"] .tp-frontier::after,
+.tp-craft-guilloche[data-tp-state="failed"] .tp-frontier::after,
+#script-tab:has(:is(#btn-pause-script, #btn-pause-batch-script, #btn-pause-nick, #btn-pause-review, #btn-pause-batch-review).btn-outline-success:not([style*="none"])) .tp-craft-guilloche .tp-frontier::after {
     animation: none;
 }
 
@@ -754,22 +758,22 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-a0);
     -webkit-mask-image: var(--tp-mask-p-bed);
     mask-image: var(--tp-mask-p-bed);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-playbill .tp-l1 {
     background: var(--tp-a1);
     -webkit-mask-image: var(--tp-mask-p-ribbon);
     mask-image: var(--tp-mask-p-ribbon);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-playbill .tp-l2 {
     background: var(--tp-a3);
     -webkit-mask-image: var(--tp-mask-p-rosette);
     mask-image: var(--tp-mask-p-rosette);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-playbill[data-tp-state="failed"] .tp-l1 {
     -webkit-mask-image: var(--tp-mask-p-fail);
@@ -840,29 +844,29 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-c1);
     -webkit-mask-image: var(--tp-mask-c-1);
     mask-image: var(--tp-mask-c-1);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-atlas .tp-l1 {
     background: var(--tp-c2);
     -webkit-mask-image: var(--tp-mask-c-2);
     mask-image: var(--tp-mask-c-2);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-atlas .tp-l2 {
     background: var(--tp-c3);
     -webkit-mask-image: var(--tp-mask-c-3);
     mask-image: var(--tp-mask-c-3);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-atlas .tp-l3 {
     background: var(--tp-c4);
     -webkit-mask-image: var(--tp-mask-c-iso);
     mask-image: var(--tp-mask-c-iso);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-atlas[data-tp-state="failed"] .tp-l3,
 #preparer-tab:has(#prep-status-msg .text-danger) .tp-craft-atlas .tp-l3 {
@@ -923,22 +927,22 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-c0);
     -webkit-mask-image: var(--tp-mask-bp-grid);
     mask-image: var(--tp-mask-bp-grid);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-blueprint .tp-l1 {
     background: var(--tp-c1);
     -webkit-mask-image: var(--tp-mask-bp-bands);
     mask-image: var(--tp-mask-bp-bands);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-blueprint .tp-l2 {
     background: var(--tp-c3);
     -webkit-mask-image: var(--tp-mask-bp-punch);
     mask-image: var(--tp-mask-bp-punch);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-blueprint[data-tp-state="failed"] .tp-l1 {
     -webkit-mask-image: var(--tp-mask-bp-fail);
@@ -1010,29 +1014,29 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-a0);
     -webkit-mask-image: var(--tp-mask-a-base);
     mask-image: var(--tp-mask-a-base);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-risograph .tp-l1 {
     background: var(--tp-a1);
     -webkit-mask-image: var(--tp-mask-a-d1);
     mask-image: var(--tp-mask-a-d1);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-risograph .tp-l2 {
     background: var(--tp-a2);
     -webkit-mask-image: var(--tp-mask-a-d2);
     mask-image: var(--tp-mask-a-d2);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-risograph .tp-l3 {
     background: var(--tp-a3);
     -webkit-mask-image: var(--tp-mask-a-harm);
     mask-image: var(--tp-mask-a-harm);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 24);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-risograph[data-tp-state="failed"] .tp-l1 {
     -webkit-mask-image: var(--tp-mask-a-fail);
@@ -1040,16 +1044,15 @@ html[data-theme^="pc98"] .tp.tp-sm {
 }
 /* Feathered wet-ink Atkinson roller frontier */
 .tp-craft-risograph .tp-frontier {
-    width: 12px;
+    width: calc(var(--tp-px) * 16);
     background: var(--tp-a-track);
     -webkit-mask-image: var(--tp-mask-a-edge);
     mask-image: var(--tp-mask-a-edge);
-    -webkit-mask-size: calc(var(--tp-px) * 16) calc(var(--tp-px) * 24);
-    mask-size: calc(var(--tp-px) * 16) calc(var(--tp-px) * 24);
-    -webkit-mask-repeat: repeat-y;
-    mask-repeat: repeat-y;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
     border-right: 1px solid var(--tp-a4);
-    animation: tp-frontier-pulse 0.7s steps(3) infinite alternate;
 }
 .tp-craft-risograph[data-tp-state="done"] .tp-frontier {
     display: none;
@@ -1109,22 +1112,22 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-b-cell);
     -webkit-mask-image: var(--tp-mask-ph-bed);
     mask-image: var(--tp-mask-ph-bed);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-phosphor .tp-l1 {
     background: var(--tp-b1);
     -webkit-mask-image: var(--tp-mask-ph-b1);
     mask-image: var(--tp-mask-ph-b1);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-phosphor .tp-l2 {
     background: var(--tp-b2);
     -webkit-mask-image: var(--tp-mask-ph-b2);
     mask-image: var(--tp-mask-ph-b2);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 22);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-phosphor[data-tp-state="failed"] .tp-l1,
 .tp-craft-phosphor:has(.tp-fill.bg-danger) .tp-l1 {
@@ -1139,8 +1142,10 @@ html[data-theme^="pc98"] .tp.tp-sm {
 }
 .tp-craft-phosphor[data-tp-state="done"] .tp-frontier,
 .tp-craft-phosphor[data-tp-state="paused"] .tp-frontier,
+.tp-craft-phosphor[data-tp-state="failed"] .tp-frontier,
 .tp-craft-phosphor:has(.tp-fill.bg-success) .tp-frontier,
-.tp-craft-phosphor:has(.tp-fill.bg-warning) .tp-frontier {
+.tp-craft-phosphor:has(.tp-fill.bg-warning) .tp-frontier,
+.tp-craft-phosphor:has(.tp-fill.bg-danger) .tp-frontier {
     animation: none;
 }
 
@@ -1186,35 +1191,35 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-b-cell);
     -webkit-mask-image: var(--tp-mask-b-cell);
     mask-image: var(--tp-mask-b-cell);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-vfd .tp-l1 {
     background: var(--tp-b1);
     -webkit-mask-image: var(--tp-mask-b-rms);
     mask-image: var(--tp-mask-b-rms);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 .tp-craft-vfd .tp-l2 {
     background: var(--tp-b2);
     -webkit-mask-image: var(--tp-mask-b-peak);
     mask-image: var(--tp-mask-b-peak);
-    -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
-    mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
+    -webkit-mask-size: calc(var(--tp-px) * 256) 100%;
+    mask-size: calc(var(--tp-px) * 256) 100%;
 }
 /* Atkinson phosphor-bloom playhead apron anchored strictly inside fill right edge */
 .tp-craft-vfd .tp-l3 {
     left: auto;
     right: 3px;
-    width: 14px;
+    width: calc(var(--tp-px) * 16);
     background: var(--tp-b3);
     -webkit-mask-image: var(--tp-mask-b-bloom);
     mask-image: var(--tp-mask-b-bloom);
     -webkit-mask-repeat: no-repeat;
     mask-repeat: no-repeat;
-    -webkit-mask-size: calc(var(--tp-px) * 16) calc(var(--tp-px) * 18);
-    mask-size: calc(var(--tp-px) * 16) calc(var(--tp-px) * 18);
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
 }
 .tp-craft-vfd[data-tp-state="done"] .tp-l3 {
     display: none;
@@ -1236,7 +1241,8 @@ html[data-theme^="pc98"] .tp.tp-sm {
     z-index: 3;
 }
 .tp-craft-vfd[data-tp-state="done"] .tp-peak,
-.tp-craft-vfd[data-tp-state="paused"] .tp-peak {
+.tp-craft-vfd[data-tp-state="paused"] .tp-peak,
+.tp-craft-vfd[data-tp-state="failed"] .tp-peak {
     animation: none;
     transform: scaleY(0.5);
 }
@@ -1337,8 +1343,8 @@ html[data-theme^="pc98"] .tp.tp-sm {
     background: var(--tp-b1);
     -webkit-mask-image: var(--tp-mask-b-cell);
     mask-image: var(--tp-mask-b-cell);
-    -webkit-mask-repeat: repeat-x;
-    mask-repeat: repeat-x;
+    -webkit-mask-repeat: repeat;
+    mask-repeat: repeat;
     -webkit-mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
     mask-size: calc(var(--tp-px) * 256) calc(var(--tp-px) * 18);
     border-left: 1px solid var(--tp-b0);
@@ -1380,7 +1386,28 @@ html[data-theme^="pc98"] .tp.tp-sm {
 }
 
 /* Keep micro-labels crisp under PC-98's global 16 px font-size override
+   and restore craft border/background tokens over pc98-theme.css .tp (0,2,1)
    without touching pc98-theme.css or PC-98 Light buttons/selects. */
+html[data-theme^="pc98"] .tp.tp-craft-guilloche {
+    border-color: var(--tp-d-frame);
+    background-color: var(--tp-d-track);
+}
+html[data-theme^="pc98"] :is(.tp.tp-craft-playbill, .tp.tp-craft-risograph) {
+    border-color: var(--tp-a-frame);
+    background-color: var(--tp-a-track);
+}
+html[data-theme^="pc98"] :is(.tp.tp-craft-atlas, .tp.tp-craft-blueprint) {
+    border-color: var(--tp-c-frame);
+    background-color: var(--tp-c-track);
+}
+html[data-theme^="pc98"] :is(.tp.tp-craft-phosphor, .tp.tp-sm) {
+    border-color: var(--tp-b-frame);
+    background-color: var(--tp-b-track);
+}
+html[data-theme^="pc98"] .tp.tp-craft-vfd {
+    border-color: var(--tp-b-frame);
+    background-color: var(--tp-b-ruler-bg);
+}
 html[data-theme^="pc98"] .tp-vfd-ruler,
 html[data-theme^="pc98"] .tp-vfd-ruler span,
 html[data-theme^="pc98"] .tp-vfd-bay,
