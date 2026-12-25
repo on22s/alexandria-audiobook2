@@ -10,8 +10,10 @@ import builtins
 from functools import lru_cache
 import importlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -563,7 +565,7 @@ class LoadedSourceTests(unittest.TestCase):
             self.addCleanup(table.pop, self.NAME, None)
 
     def load(self, source):
-        self.path.write_text(source)
+        self.path.write_text(source, encoding='utf-8', newline='')
         importlib.invalidate_caches()
         return importlib.import_module(self.NAME)
 
@@ -571,7 +573,7 @@ class LoadedSourceTests(unittest.TestCase):
         source = 'LEVEL = 1' + self.STAMP
         module = self.load(source)
         self.assertEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
-        self.path.write_text('LEVEL = 2' + self.STAMP)
+        self.path.write_text('LEVEL = 2' + self.STAMP, encoding='utf-8', newline='')
         self.assertEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
         module._LOADED_RECOVERY_CODE_SHA256 = 'f' * 64
         self.assertIsNone(loaded_module_code.get_loaded_module_source(self.NAME))
@@ -582,6 +584,33 @@ class LoadedSourceTests(unittest.TestCase):
         with patch.object(builtins, 'open', side_effect=AssertionError('file read or write')):
             self.load(source)
         self.assertEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
+
+    def test_loaded_source_writes_preserve_lf_bytes_when_default_newline_is_crlf(self):
+        # Simulate Windows default newline translation (`\n` -> `\r\n` when newline is omitted).
+        real_write_text = Path.write_text
+
+        def windows_write_text(path_self, data, encoding=None, errors=None, newline=None):
+            if newline is None:
+                data = data.replace('\n', '\r\n')
+            return real_write_text(path_self, data, encoding=encoding, errors=errors, newline='')
+
+        with patch.object(Path, 'write_text', windows_write_text):
+            self.test_the_source_of_the_running_code_survives_a_new_file()
+            self.assertEqual(('LEVEL = 2' + self.STAMP).encode(), self.path.read_bytes())
+            for table in (sys.modules, loaded_module_code._LOADED_SOURCES):
+                table.pop(self.NAME, None)
+            self.test_the_stamp_reads_code_and_leaves_open_alone()
+
+        # Genuine CRLF bytes on disk remain exact bytes and are not silently normalized to LF.
+        for table in (sys.modules, loaded_module_code._LOADED_SOURCES):
+            table.pop(self.NAME, None)
+        source = 'LEVEL = 1' + self.STAMP
+        crlf_bytes = source.replace('\n', '\r\n').encode()
+        self.path.write_bytes(crlf_bytes)
+        importlib.invalidate_caches()
+        importlib.import_module(self.NAME)
+        self.assertEqual(crlf_bytes, loaded_module_code.get_loaded_module_source(self.NAME))
+        self.assertNotEqual(source.encode(), loaded_module_code.get_loaded_module_source(self.NAME))
 
     def test_a_module_without_a_stamp_has_no_proven_source(self):
         self.load('LEVEL = 1')
@@ -870,6 +899,630 @@ class ReviewTests(unittest.TestCase):
                  if (library := get_library(module)) and library not in sys.stdlib_module_names}
         self.assertEqual(sorted(self.LIBRARIES), sorted(found))
 
+    # Covered values allowed to differ between importing render modules alone and importing the whole app (#3802).
+    IMPORT_VALUE_CHANGES = {}
+
+    _VALUE_SNAPSHOT_SCRIPT = r"""
+import ast
+import functools
+import hashlib
+import importlib
+import inspect
+import json
+from pathlib import Path
+import re
+import sys
+import types
+from unittest.mock import patch
+
+mode, out_path, app_dir_str, extra_path, extra_module = sys.argv[1:6]
+app_dir = Path(app_dir_str).resolve()
+for entry in (str(app_dir.parent), str(app_dir)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
+if extra_path and extra_path not in sys.path:
+    sys.path.insert(0, extra_path)
+
+import take_code_identity as identity
+
+
+def get_source(name):
+    for folder in (app_dir, app_dir.parent):
+        path = folder / (name + '.py')
+        if path.is_file():
+            return path.read_bytes()
+    return None
+
+
+code = identity._read_take_code(get_source)
+covered = sorted(name for name, mod in code.modules.items() if mod is not None)
+
+
+def digest_text(prefix, text):
+    if len(text) <= 240:
+        return f'{prefix}:{text}'
+    digest = hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
+    return f'{prefix}:len={len(text)}:sha256={digest}:{text[:80]}'
+
+
+def fingerprint(value, depth=0, seen=frozenset()):
+    if isinstance(value, types.ModuleType):
+        return f'module:{value.__name__}'
+    if isinstance(value, (staticmethod, classmethod)):
+        return f'{type(value).__name__}:{fingerprint(value.__func__, depth, seen)}'
+    if isinstance(value, property):
+        next_seen = seen | {id(value)}
+        cls_part = None if type(value) is property else fingerprint(type(value), 0, next_seen)
+        payload = repr((
+            cls_part,
+            fingerprint(value.fget, depth + 1, next_seen),
+            fingerprint(value.fset, depth + 1, next_seen),
+            fingerprint(value.fdel, depth + 1, next_seen),
+        ))
+        return digest_text('property', payload)
+    if isinstance(value, functools.cached_property):
+        next_seen = seen | {id(value)}
+        cls_part = None if type(value) is functools.cached_property else fingerprint(type(value), 0, next_seen)
+        payload = repr((cls_part, value.attrname, fingerprint(value.func, depth + 1, next_seen)))
+        return digest_text('cached_property', payload)
+    if isinstance(value, types.CodeType):
+        consts = [fingerprint(item, depth + 1, seen) for item in value.co_consts]
+        payload = repr((value.co_code, value.co_names, value.co_varnames, value.co_freevars, consts))
+        return digest_text('code', payload)
+    if isinstance(value, types.FunctionType):
+        if id(value) in seen:
+            return f'function-cycle:{value.__module__}.{value.__qualname__}'
+        next_seen = seen | {id(value)}
+        closure = []
+        for cell in value.__closure__ or ():
+            try:
+                closure.append(fingerprint(cell.cell_contents, depth + 1, next_seen))
+            except ValueError:
+                closure.append('<empty-cell>')
+        payload = repr((
+            value.__module__,
+            value.__qualname__,
+            fingerprint(value.__code__, depth + 1, next_seen),
+            fingerprint(value.__defaults__, depth + 1, next_seen),
+            fingerprint(value.__kwdefaults__, depth + 1, next_seen),
+            closure,
+        ))
+        return digest_text('function', payload)
+    if isinstance(value, types.MethodType):
+        if id(value) in seen:
+            return f'method-cycle:{value.__qualname__}'
+        next_seen = seen | {id(value)}
+        payload = repr((
+            fingerprint(value.__func__, depth + 1, next_seen),
+            fingerprint(value.__self__, depth + 1, next_seen),
+        ))
+        return digest_text('method', payload)
+    if isinstance(value, type):
+        if depth >= 1 or id(value) in seen:
+            return f'class:{value.__module__}.{value.__qualname__}'
+        next_seen = seen | {id(value)}
+        members = {
+            name: fingerprint(member, depth + 1, next_seen)
+            for name, member in sorted(vars(value).items())
+            if name not in _SKIP_CLASS_DUNDERS
+        }
+        return digest_text(f'class:{value.__module__}.{value.__qualname__}', json.dumps(members, sort_keys=True))
+    if isinstance(value, dict):
+        if depth >= 5 or id(value) in seen:
+            return 'dict-depth'
+        next_seen = seen | {id(value)}
+        items = [(fingerprint(k, depth + 1, next_seen), fingerprint(v, depth + 1, next_seen)) for k, v in value.items()]
+        return digest_text('dict', repr(items))
+    if isinstance(value, (list, tuple)):
+        if depth >= 5 or id(value) in seen:
+            return f'{type(value).__name__}-depth'
+        next_seen = seen | {id(value)}
+        items = [fingerprint(item, depth + 1, next_seen) for item in value]
+        return digest_text(type(value).__name__, repr(items))
+    if isinstance(value, (set, frozenset)):
+        if depth >= 5 or id(value) in seen:
+            return f'{type(value).__name__}-depth'
+        next_seen = seen | {id(value)}
+        items = sorted(fingerprint(item, depth + 1, next_seen) for item in value)
+        return digest_text(type(value).__name__, repr(items))
+    wrapped = getattr(value, '__wrapped__', None)
+    if wrapped is not None and wrapped is not value and depth < 2 and id(value) not in seen:
+        next_seen = seen | {id(value)}
+        return digest_text(
+            f'wrapped:{type(value).__module__}.{type(value).__qualname__}',
+            fingerprint(wrapped, depth + 1, next_seen),
+        )
+    text = re.sub(r' at 0x[0-9a-fA-F]+', '', repr(value))
+    return digest_text(f'{type(value).__module__}.{type(value).__qualname__}', text)
+
+
+_MISSING = object()
+_SKIP_CLASS_DUNDERS = frozenset((
+    '__annotations__',
+    '__annotate_func__',
+    '__dict__',
+    '__doc__',
+    '__firstlineno__',
+    '__module__',
+    '__orig_bases__',
+    '__parameters__',
+    '__qualname__',
+    '__slots__',
+    '__static_attributes__',
+    '__weakref__',
+))
+_SKIP_VOLATILE_ATTR_RE = re.compile(r'(?:sys\.(?:modules|argv|path|std\w+)|os\.environ)(?:$|\.)')
+
+
+def capture_snapshot():
+    values = {}
+    for key in sorted(code.found):
+        mod_name, _, rest = key.partition('.')
+        if mod_name not in sys.modules or rest == '<import>':
+            continue
+        if '.' not in rest:
+            raw_mod = vars(sys.modules[mod_name]).get(rest, _MISSING)
+            values[key] = '<missing>' if raw_mod is _MISSING else fingerprint(raw_mod)
+        else:
+            cls_name, _, attr_name = rest.partition('.')
+            cls = vars(sys.modules[mod_name]).get(cls_name)
+            if cls is not None:
+                raw = inspect.getattr_static(cls, attr_name, '<missing>')
+                values[key] = fingerprint(raw)
+    for mod_name, mod_info in code.modules.items():
+        if mod_info is None or mod_name not in sys.modules:
+            continue
+        mod_dict = vars(sys.modules[mod_name])
+        used_names = set()
+        attr_nodes = []
+        for key, defs in code.found.items():
+            if not key.startswith(mod_name + '.'):
+                continue
+            for node in defs:
+                for part in ast.walk(node):
+                    if isinstance(part, ast.Name):
+                        used_names.add(part.id)
+                    elif isinstance(part, ast.Attribute):
+                        attr_nodes.append(part)
+        for bound, targets in sorted(mod_info.imports.items()):
+            if bound not in used_names:
+                continue
+            if targets and all(attr is not None and _SKIP_VOLATILE_ATTR_RE.match(f'{mod}.{attr}')
+                               for mod, attr in targets):
+                continue
+            raw_import = mod_dict.get(bound, _MISSING)
+            values[f'import:{mod_name}:{bound}'] = (
+                '<missing>' if raw_import is _MISSING else fingerprint(raw_import, 0)
+            )
+        for node in attr_nodes:
+            attr_path = ast.unparse(node)
+            if not re.fullmatch(r'\w+(\.\w+)+', attr_path):
+                continue
+            if _SKIP_VOLATILE_ATTR_RE.match(attr_path):
+                continue
+            parts = attr_path.split('.')
+            root = mod_dict.get(parts[0])
+            if not isinstance(root, types.ModuleType):
+                continue
+            current = root
+            found_attr = True
+            for part in parts[1:]:
+                if isinstance(current, type):
+                    nxt = inspect.getattr_static(current, part, _MISSING)
+                    if nxt is _MISSING:
+                        found_attr = False
+                        break
+                    current = nxt
+                elif hasattr(current, part):
+                    current = getattr(current, part)
+                else:
+                    found_attr = False
+                    break
+            if found_attr:
+                values[f'lib:{mod_name}:{attr_path}'] = fingerprint(current, 0 if isinstance(current, type) else 1)
+    return {
+        'meta': {'loaded_app': 'app' in sys.modules, 'loaded_core': 'core' in sys.modules},
+        'values': values,
+    }
+
+
+if mode == 'app':
+    importlib.import_module('app')
+    if extra_module:
+        importlib.import_module(extra_module)
+    for name in covered:
+        importlib.import_module(name)
+    result = capture_snapshot()
+elif mode == 'render':
+    for name in covered:
+        importlib.import_module(name)
+    if extra_module:
+        importlib.import_module(extra_module)
+    result = capture_snapshot()
+elif mode == 'self_test':
+    for name in covered:
+        importlib.import_module(name)
+    baseline = capture_snapshot()['values']
+    audio_validation = sys.modules['audio_validation']
+    speech_policy = sys.modules['speech_policy']
+    tts = sys.modules['tts']
+    orig_max = audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT
+    orig_symbols = dict(speech_policy.SPOKEN_SYMBOLS)
+    orig_save_wav = tts.TTSEngine.__dict__['_save_wav']
+    orig_mode = tts.TTSEngine.__dict__['mode']
+    orig_sf_read = tts.sf.read
+
+    def run_case(mutate, restore):
+        try:
+            mutate()
+            after = capture_snapshot()['values']
+            return sorted(k for k in baseline if baseline[k] != after.get(k))
+        finally:
+            restore()
+
+    def restore_max():
+        audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT = orig_max
+
+    def restore_symbols():
+        speech_policy.SPOKEN_SYMBOLS.clear()
+        speech_policy.SPOKEN_SYMBOLS.update(orig_symbols)
+
+    def restore_save_wav():
+        tts.TTSEngine._save_wav = orig_save_wav
+
+    def restore_mode():
+        tts.TTSEngine.mode = orig_mode
+
+    def restore_sf_read():
+        tts.sf.read = orig_sf_read
+
+    def mutate_vars():
+        vars(audio_validation)['MAXIMUM_SECONDS_PER_SPEECH_UNIT'] = 9.0
+
+    def mutate_dunder_dict():
+        audio_validation.__dict__['MAXIMUM_SECONDS_PER_SPEECH_UNIT'] = 9.0
+
+    def mutate_computed_import():
+        mod = importlib.import_module('audio_' + 'validation')
+        mod.MAXIMUM_SECONDS_PER_SPEECH_UNIT = 9.0
+
+    def mutate_dict_update():
+        dict.update(speech_policy.SPOKEN_SYMBOLS, {'&': 'plus'})
+
+    def mutate_alias_loop():
+        for table in (speech_policy.SPOKEN_SYMBOLS,):
+            table['&'] = 'plus'
+
+    def mutate_mock_patch():
+        patcher = patch.object(audio_validation, 'MAXIMUM_SECONDS_PER_SPEECH_UNIT', 9.0)
+        patcher.start()
+        return patcher
+
+    def mutate_engine_method():
+        tts.TTSEngine._save_wav = staticmethod(str.upper)
+
+    def mutate_property():
+        tts.TTSEngine.mode = property(lambda self: 'hijacked')
+
+    def mutate_library_attr():
+        tts.sf.read = print
+
+    cases = {
+        'vars()': run_case(mutate_vars, restore_max),
+        '__dict__': run_case(mutate_dunder_dict, restore_max),
+        'computed_import': run_case(mutate_computed_import, restore_max),
+        'dict.update()': run_case(mutate_dict_update, restore_symbols),
+        'alias_loop': run_case(mutate_alias_loop, restore_symbols),
+        'engine_method': run_case(mutate_engine_method, restore_save_wav),
+        'property': run_case(mutate_property, restore_mode),
+        'library_attr': run_case(mutate_library_attr, restore_sf_read),
+    }
+    patcher = mutate_mock_patch()
+    try:
+        after_patch = capture_snapshot()['values']
+        cases['mock.patch.object'] = sorted(k for k in baseline if baseline[k] != after_patch.get(k))
+    finally:
+        patcher.stop()
+    result = {'cases': cases}
+elif mode == 'descriptor_test':
+    for name in covered:
+        importlib.import_module(name)
+    baseline = capture_snapshot()['values']
+    tts = sys.modules['tts']
+    audio_pcm_producer = sys.modules['audio_pcm_producer']
+    speech_policy = sys.modules['speech_policy']
+    speech_text = sys.modules['speech_text']
+    argparse = importlib.import_module('argparse')
+    os_mod = importlib.import_module('os')
+    pathlib_mod = importlib.import_module('pathlib')
+    orig_mode = tts.TTSEngine.__dict__['mode']
+    orig_seed_step = tts.__dict__['SEED_STEP']
+    orig_scene_break = speech_text.__dict__['get_scene_break_text']
+    orig_frame_width = audio_pcm_producer.PCMSourceRange.__dict__['frame_width']
+    orig_symbols = dict(speech_policy.SPOKEN_SYMBOLS)
+    orig_parse_args = argparse.ArgumentParser.__dict__['parse_args']
+    orig_ap_init = argparse.ArgumentParser.__dict__['__init__']
+    orig_os_path_join = os_mod.path.join
+    orig_path_read_bytes = pathlib_mod.Path.__dict__['read_bytes']
+
+    def run_diff(mutate, restore):
+        try:
+            mutate()
+            after = capture_snapshot()['values']
+            return sorted(k for k in baseline if baseline[k] != after.get(k))
+        finally:
+            restore()
+
+    def mutate_tts_mode_fget():
+        tts.TTSEngine.mode = property(lambda self: 'hijacked')
+
+    def mutate_tts_mode_fset():
+        tts.TTSEngine.mode = property(orig_mode.fget, lambda self, value: None, orig_mode.fdel)
+
+    def mutate_tts_mode_fdel():
+        tts.TTSEngine.mode = property(orig_mode.fget, orig_mode.fset, lambda self: None)
+
+    def restore_tts_mode():
+        tts.TTSEngine.mode = orig_mode
+
+    def mutate_pcm_frame_width():
+        audio_pcm_producer.PCMSourceRange.frame_width = property(lambda self: 999)
+
+    def restore_pcm_frame_width():
+        audio_pcm_producer.PCMSourceRange.frame_width = orig_frame_width
+
+    def mutate_argparse_method():
+        argparse.ArgumentParser.parse_args = lambda self, *a, **k: None
+
+    def restore_argparse_method():
+        argparse.ArgumentParser.parse_args = orig_parse_args
+
+    def mutate_argparse_dunder_init():
+        argparse.ArgumentParser.__init__ = lambda self, *a, **k: None
+
+    def restore_argparse_dunder_init():
+        argparse.ArgumentParser.__init__ = orig_ap_init
+
+    def mutate_imported_binding():
+        vars(tts)['SEED_STEP'] = 999
+
+    def restore_imported_binding():
+        vars(tts)['SEED_STEP'] = orig_seed_step
+
+    def mutate_imported_function():
+        vars(speech_text)['get_scene_break_text'] = lambda *a, **k: 'hijacked'
+
+    def restore_imported_function():
+        vars(speech_text)['get_scene_break_text'] = orig_scene_break
+
+    def mutate_imported_class_method():
+        pathlib_mod.Path.read_bytes = lambda self: b'hijacked'
+
+    def restore_imported_class_method():
+        pathlib_mod.Path.read_bytes = orig_path_read_bytes
+
+    def mutate_os_path_join():
+        os_mod.path.join = lambda *a: 'hijacked'
+
+    def restore_os_path_join():
+        os_mod.path.join = orig_os_path_join
+
+    class _NoGetProperty(property):
+        def __get__(self, obj, objtype=None):
+            raise RuntimeError('__get__ must not be invoked during snapshot')
+
+    class _InheritedBase:
+        guarded = _NoGetProperty(lambda self: 1)
+
+    class _InheritedSub(_InheritedBase):
+        pass
+
+    class _BoundTarget:
+        def first(self):
+            return 1
+
+        def second(self):
+            return 2
+
+    bound_target = _BoundTarget()
+
+    def mutate_tts_mode_subclass():
+        tts.TTSEngine.mode = _NoGetProperty(orig_mode.fget, orig_mode.fset, orig_mode.fdel)
+
+    try:
+        speech_policy.SPOKEN_SYMBOLS[('a', 'b')] = 'x'
+        tuple_snap_a = capture_snapshot()['values']['speech_policy.SPOKEN_SYMBOLS']
+        del speech_policy.SPOKEN_SYMBOLS[('a', 'b')]
+        speech_policy.SPOKEN_SYMBOLS[('c', 'd')] = 'x'
+        tuple_snap_b = capture_snapshot()['values']['speech_policy.SPOKEN_SYMBOLS']
+    finally:
+        speech_policy.SPOKEN_SYMBOLS.clear()
+        speech_policy.SPOKEN_SYMBOLS.update(orig_symbols)
+
+    inherited_desc = inspect.getattr_static(_InheritedSub, 'guarded')
+    result = {
+        'cases': {
+            'tts_property_fget': run_diff(mutate_tts_mode_fget, restore_tts_mode),
+            'tts_property_fset': run_diff(mutate_tts_mode_fset, restore_tts_mode),
+            'tts_property_fdel': run_diff(mutate_tts_mode_fdel, restore_tts_mode),
+            'pcm_property_fget': run_diff(mutate_pcm_frame_width, restore_pcm_frame_width),
+            'descriptor_no_get': run_diff(mutate_tts_mode_subclass, restore_tts_mode),
+            'imported_binding': run_diff(mutate_imported_binding, restore_imported_binding),
+            'imported_function': run_diff(mutate_imported_function, restore_imported_function),
+            'imported_class_method': run_diff(mutate_imported_class_method, restore_imported_class_method),
+            'library_class_method': run_diff(mutate_argparse_method, restore_argparse_method),
+            'library_class_dunder': run_diff(mutate_argparse_dunder_init, restore_argparse_dunder_init),
+            'os_path_attr': run_diff(mutate_os_path_join, restore_os_path_join),
+        },
+        'tuple_dict_keys': {
+            'distinct': tuple_snap_a != tuple_snap_b,
+            'has_tuple_depth': 'tuple-depth' in tuple_snap_a or 'tuple-depth' in tuple_snap_b,
+            'direct_distinct': fingerprint({('a', 'b'): 1}) != fingerprint({('c', 'd'): 1}),
+        },
+        'cached_property_distinct': (
+            fingerprint(functools.cached_property(lambda self: 1))
+            != fingerprint(functools.cached_property(lambda self: 2))
+        ),
+        'inherited_descriptor_distinct': (
+            isinstance(inherited_desc, _NoGetProperty)
+            and fingerprint(inherited_desc) != fingerprint(property(lambda self: 1))
+        ),
+        'bound_method_distinct': (
+            fingerprint(bound_target.first) != fingerprint(bound_target.second)
+        ),
+        'skip_regex': {
+            path: bool(_SKIP_VOLATILE_ATTR_RE.match(path))
+            for path in (
+                'os.path', 'os.path.join', 'os.environ', 'os.environ.get',
+                'sys.path', 'sys.path.append', 'sys.modules', 'sys.stdout',
+                'os.pathlike', 'sys.path_hooks',
+            )
+        },
+    }
+else:
+    raise ValueError(f'unknown mode: {mode}')
+
+Path(out_path).write_text(json.dumps(result, sort_keys=True), encoding='utf-8', newline='')
+"""
+
+    @classmethod
+    def _run_value_snapshot(cls, mode, data_dir, *, extra_path='', extra_module=''):
+        out_path = Path(data_dir) / f'snapshot_{mode}_{extra_module or "clean"}.json'
+        env = dict(os.environ)
+        env.pop('ARGV0', None)
+        env['ALEXANDRIA_DATA_DIR'] = str(data_dir)
+        env['PYTHONHASHSEED'] = '0'
+        env['PYTHONDONTWRITEBYTECODE'] = '1'
+        completed = subprocess.run(
+            [sys.executable, '-c', cls._VALUE_SNAPSHOT_SCRIPT, mode, str(out_path),
+             str(APP), extra_path, extra_module],
+            cwd=str(APP),
+            env=env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=120,
+        )
+        if completed.returncode != 0:
+            raise AssertionError(
+                f'value snapshot subprocess ({mode}) failed with rc={completed.returncode}:\n'
+                f'{completed.stderr[-2000:]}'
+            )
+        return json.loads(out_path.read_text(encoding='utf-8'))
+
+    def test_importing_the_app_changes_no_covered_value(self):
+        """Compare imported values between render-only and full-app processes (#3802)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            render = self._run_value_snapshot('render', tmp)
+            full_app = self._run_value_snapshot('app', tmp)
+        self.assertEqual({'loaded_app': False, 'loaded_core': False}, render['meta'])
+        self.assertEqual({'loaded_app': True, 'loaded_core': True}, full_app['meta'])
+        render_values = render['values']
+        app_values = full_app['values']
+        self.assertEqual(set(render_values), set(app_values))
+        self.assertLessEqual(
+            {'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+             'speech_policy.SPOKEN_SYMBOLS',
+             'tts.TTSEngine._save_wav',
+             'tts.TTSEngine.mode',
+             'audio_pcm_producer.PCMSourceRange.frame_width',
+             'import:tts:SEED_STEP',
+             'import:speech_text:get_scene_break_text',
+             'import:audio_export:Path',
+             'lib:tts:sf.read',
+             'lib:audio_validation:os.path.join',
+             'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'},
+            set(render_values),
+        )
+        opaque_properties = [key for key, val in render_values.items() if '<property object>' in val]
+        self.assertEqual([], opaque_properties)
+        diffs = {key: (render_values[key], app_values[key])
+                 for key in sorted(render_values) if render_values[key] != app_values[key]}
+        self.assertEqual(sorted(self.IMPORT_VALUE_CHANGES), sorted(diffs), diffs)
+
+    def test_value_comparison_catches_dynamic_mutations(self):
+        """Value snapshots detect dynamic mutations that AST spelling checks miss (#3802)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_dir = Path(tmp) / 'extra'
+            mod_dir.mkdir()
+            (mod_dir / 'dynamic_mutation_probe.py').write_text(
+                "import audio_validation, speech_policy\n"
+                "vars(audio_validation)['MAXIMUM_SECONDS_PER_SPEECH_UNIT'] = 9.0\n"
+                "dict.update(speech_policy.SPOKEN_SYMBOLS, {'&': 'plus'})\n",
+                encoding='utf-8',
+                newline='',
+            )
+            clean = self._run_value_snapshot('render', tmp)['values']
+            mutated = self._run_value_snapshot(
+                'render', tmp, extra_path=str(mod_dir), extra_module='dynamic_mutation_probe',
+            )['values']
+            self._assert_dynamic_self_test(tmp)
+        diffs = {key for key in clean if clean[key] != mutated.get(key)}
+        self.assertLessEqual(
+            {'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT', 'speech_policy.SPOKEN_SYMBOLS'},
+            diffs,
+        )
+
+    def _assert_dynamic_self_test(self, data_dir):
+        cases = self._run_value_snapshot('self_test', data_dir)['cases']
+        expected = {
+            'vars()': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            '__dict__': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            'computed_import': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            'mock.patch.object': 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+            'dict.update()': 'speech_policy.SPOKEN_SYMBOLS',
+            'alias_loop': 'speech_policy.SPOKEN_SYMBOLS',
+            'engine_method': 'tts.TTSEngine._save_wav',
+            'property': 'tts.TTSEngine.mode',
+            'library_attr': 'lib:tts:sf.read',
+        }
+        for label, key in expected.items():
+            with self.subTest(label):
+                self.assertIn(key, cases[label])
+
+    def test_value_snapshot_tracks_descriptors_tuple_keys_and_library_classes(self):
+        """Regression checks for property descriptors, tuple dict keys, library class methods, and skip regex."""
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_value_snapshot('descriptor_test', tmp)
+        cases = data['cases']
+        for label, key in (
+            ('tts_property_fget', 'tts.TTSEngine.mode'),
+            ('tts_property_fset', 'tts.TTSEngine.mode'),
+            ('tts_property_fdel', 'tts.TTSEngine.mode'),
+            ('pcm_property_fget', 'audio_pcm_producer.PCMSourceRange.frame_width'),
+            ('descriptor_no_get', 'tts.TTSEngine.mode'),
+            ('imported_binding', 'import:tts:SEED_STEP'),
+            ('imported_function', 'import:speech_text:get_scene_break_text'),
+            ('imported_class_method', 'import:audio_export:Path'),
+            ('library_class_method', 'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'),
+            ('library_class_dunder', 'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'),
+            ('os_path_attr', 'lib:audio_validation:os.path.join'),
+        ):
+            with self.subTest(label):
+                self.assertIn(key, cases[label])
+        self.assertEqual(
+            {'distinct': True, 'has_tuple_depth': False, 'direct_distinct': True},
+            data['tuple_dict_keys'],
+        )
+        self.assertTrue(data['cached_property_distinct'])
+        self.assertTrue(data['inherited_descriptor_distinct'])
+        self.assertTrue(data['bound_method_distinct'])
+        self.assertEqual(
+            {
+                'os.path': False,
+                'os.path.join': False,
+                'os.environ': True,
+                'os.environ.get': True,
+                'sys.path': True,
+                'sys.path.append': True,
+                'sys.modules': True,
+                'sys.stdout': True,
+                'os.pathlike': False,
+                'sys.path_hooks': False,
+            },
+            data['skip_regex'],
+        )
+
     def test_every_way_to_change_a_library_is_seen(self):
         for line, change in (
                 ('import soundfile\nsoundfile.write = quiet', 'soundfile.write'),
@@ -1007,7 +1660,8 @@ class RenderTraceTests(unittest.TestCase):
                 manager._update_chunk_fields_by_uid('line-0', text='One. Two 1999. Three!', instruct='warm')
                 manager._update_chunk_fields_by_uid('line-1', text='Ann Ann', pronunciation_rules=[rule(uid='line-1')])
                 manager.engine = engine
-                (root / 'voice_config.json').write_text(json.dumps({'NARRATOR': self.VOICES[kind]}))
+                (root / 'voice_config.json').write_text(
+                    json.dumps({'NARRATOR': self.VOICES[kind]}), encoding='utf-8', newline='')
                 with trace:
                     asyncio.run(render(mode, indices))
                 rows = manager.load_chunks()

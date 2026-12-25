@@ -101,6 +101,61 @@ class GuessedRoleHintTests(unittest.TestCase):
                 self.assertFalse(validate(text, rows, policy)["passed"])
                 self.assertFalse(pq.is_completed_prefix_matching(rows, [text], 1, auto_quote_roles=policy))
 
+    def test_older_policies_leave_auto_quote_spans_empty_for_hint_only_chunks(self):
+        # #3107: when only a hint makes the current policy keep auto_quote_spans,
+        # older policies must leave auto_quote_spans empty instead of populating it.
+        chunks = (
+            'He beat the boss “Grimfang” at last.',
+            'The words “Life is real” were written for him.',
+            '彼は「出口」を見た。',
+        )
+        older_policies = (
+            pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES,
+            pq.UTTERANCE_AUTO_QUOTE_ROLES,
+            pq.GROUNDED_AUTO_QUOTE_ROLES,
+            pq.LEGACY_AUTO_QUOTE_ROLES,
+        )
+        for text in chunks:
+            self.assertTrue(analyze(text, POLICY).get("auto_quote_spans"), text)
+            for policy in older_policies:
+                with self.subTest(text=text, policy=policy):
+                    self.assertEqual([], analyze(text, policy).get("auto_quote_spans", []))
+
+    def test_pass1_repair_uses_reply_spans_to_preserve_nested_marks_beside_a_hint(self):
+        # #3107: repair() must check matches_auto_quote_roles against
+        # get_auto_quote_reply_spans rather than raw auto_quote_spans so a
+        # narrated hint returns early and preserves inner paired marks in SPOKEN.
+        def make_client(rows):
+            def create(**_kwargs):
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(rows, ensure_ascii=False)),
+                    finish_reason="stop")], usage=None)
+
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+        for inner in ('「青い空」', '«Run.»'):
+            text = f'He beat the boss “Grimfang”. “{inner}” Mara said.'
+            draft = [
+                {"type": "NARRATOR", "text": 'He beat the boss “Grimfang”.'},
+                {"type": "SPOKEN", "text": inner},
+                {"type": "NARRATOR", "text": 'Mara said.'},
+            ]
+            analysis = analyze(text)
+            raw_spans = analysis["auto_quote_spans"]
+            reply_spans = pq.get_auto_quote_reply_spans(text, analysis, POLICY)
+            with self.subTest(inner=inner):
+                self.assertEqual(["SPOKEN", "SPOKEN"], [role for _, _, role in raw_spans])
+                self.assertEqual([None, "SPOKEN"], [role for _, _, role in reply_spans])
+                self.assertFalse(pq.matches_auto_quote_roles(text, draft, raw_spans))
+                self.assertTrue(pq.matches_auto_quote_roles(text, draft, reply_spans))
+
+                client = make_client(draft)
+                params = LLMGenParams(segmentation="auto", quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
+                params.auto_quote_roles = POLICY
+                with redirect_stdout(io.StringIO()):
+                    saved = tp.segment_chunk(client, "stub", text, params, max_retries=0, quote_analysis=analysis)
+                self.assertEqual(draft, saved)
+
 
 class RecoveryPolicyTests(unittest.TestCase):
     """A pasted recovery reply is checked with the policy the run was admitted under (#2791 F4)."""
@@ -366,6 +421,33 @@ class HintShapeTests(unittest.TestCase):
             "“You are tired,” said the clerk: “and the moral of that is plain enough”": False,
             "The clerk wrote under the heading “and the moral of that is plain enough” in pencil.": True,
         })
+
+    def test_written_lead_anchor_does_not_turn_a_later_quote_into_a_hint(self):
+        # #3107: _AUTO_WRITTEN_LEAD's \s*$ anchor limits written-lead hints to
+        # the quote immediately after the lead, not a later punctuated quote in
+        # the same paragraph.
+        for text in (
+            'It was called “Dawn.” Then came “Run!”',
+            'The words “Dawn.” Then came “Run!”',
+            'I saw the title, it was “Dawn.” Then came “Run!”',
+        ):
+            with self.subTest(text=text):
+                analysis = analyze(text)
+                reply_spans = pq.get_auto_quote_reply_spans(text, analysis, POLICY)
+                self.assertEqual([None, "SPOKEN"], [role for _, _, role in reply_spans])
+                self.assertIn((text.index("“Run!"), text.rindex("”"), "SPOKEN"), analysis["auto_quote_defaults"])
+                self.assertTrue(pq._is_auto_quote_hint(text, text.index("“Dawn."), text.index("”")))
+                self.assertFalse(pq._is_auto_quote_hint(text, text.index("“Run!"), text.rindex("”")))
+
+        # With no earlier quote at all, an earlier "called" in the same
+        # paragraph must not turn a later punctuated utterance into a hint.
+        later_only = 'He called the meeting to order. “Run!”'
+        analysis = analyze(later_only)
+        self.assertEqual([], analysis.get("auto_quote_spans", []))
+        self.assertEqual(
+            "auto_quote_roles_skipped_no_auto_quote_spans",
+            tp.quote_regions_decision("auto", later_only, analysis, with_reason=True)[2],
+        )
 
 
 if __name__ == "__main__":

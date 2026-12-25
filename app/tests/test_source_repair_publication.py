@@ -27,7 +27,7 @@ class SourceRepairPublicationTests(unittest.TestCase):
     def cli(self, module, root, source, apply=True):
         source_path = root / 'source.txt'; source_path.write_text(source, encoding='utf-8')
         output = root / 'output.txt'; output.write_text('Previous complete output.', encoding='utf-8')
-        report = root / 'report.json'; (root / 'config.json').write_text('{}')
+        report = root / 'report.json'; (root / 'config.json').write_text('{}', encoding='utf-8')
         args = ['repair.py', str(source_path), '--out', str(output), '--report', str(report)] + (['--apply'] if apply else [])
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(sys, 'argv', args))
@@ -43,10 +43,10 @@ class SourceRepairPublicationTests(unittest.TestCase):
                 before = output.read_bytes()
                 self.assertEqual(1, deterministic.main())
                 self.assertEqual(before, output.read_bytes())
-                data = json.loads(report.read_text())
+                data = json.loads(report.read_text(encoding='utf-8'))
                 self.assertFalse(data['applied'])
                 self.assertTrue(data['apply_requested'])
-                self.assertEqual('“Synthetic sentence—', source.read_text())
+                self.assertEqual('“Synthetic sentence—', source.read_text(encoding='utf-8'))
 
     def test_failed_output_write_or_replace_keeps_complete_output_and_false_report_then_retries(self):
         real_open = open; real_temp = tempfile.NamedTemporaryFile; real_replace = Path.replace
@@ -91,11 +91,11 @@ class SourceRepairPublicationTests(unittest.TestCase):
                                 module.main()
                         self.assertEqual(before, output.read_bytes())
                         self.assertEqual(source_before, source.read_bytes())
-                        self.assertFalse(json.loads(report.read_text())['applied'])
+                        self.assertFalse(json.loads(report.read_text(encoding='utf-8'))['applied'])
                         self.assertEqual([], list(root.glob('.*.tmp')))
                         module.main()
-                        self.assertEqual('Synthetic clean text.', output.read_text())
-                        self.assertTrue(json.loads(report.read_text())['applied'])
+                        self.assertEqual('Synthetic clean text.', output.read_text(encoding='utf-8'))
+                        self.assertTrue(json.loads(report.read_text(encoding='utf-8'))['applied'])
                         self.assertEqual([], list(root.glob('.*.tmp')))
 
     def test_dry_runs_and_successful_apply_have_truthful_reports(self):
@@ -103,17 +103,17 @@ class SourceRepairPublicationTests(unittest.TestCase):
             for apply in (False, True):
                 with self.subTest(module=module.__name__, apply=apply), tempfile.TemporaryDirectory() as tmp:
                     with self.cli(module, Path(tmp), 'Synthetic clean text.', apply) as (source, output, report):
-                        module.main(); data = json.loads(report.read_text())
+                        module.main(); data = json.loads(report.read_text(encoding='utf-8'))
                         self.assertEqual(apply, data['applied'])
                         self.assertEqual(apply, data['apply_requested'])
-                        self.assertEqual('Synthetic clean text.' if apply else 'Previous complete output.', output.read_text())
-                        self.assertEqual('Synthetic clean text.', source.read_text())
+                        self.assertEqual('Synthetic clean text.' if apply else 'Previous complete output.', output.read_text(encoding='utf-8'))
+                        self.assertEqual('Synthetic clean text.', source.read_text(encoding='utf-8'))
 
     def test_llm_review_sample_includes_repair_site_at_start_and_after_expanded_newlines(self):
         for prefix in ('', 'x' * llm.CONTEXT, '\n' * llm.CONTEXT):
             with self.subTest(prefix=repr(prefix)), tempfile.TemporaryDirectory() as tmp:
                 with self.cli(llm, Path(tmp), prefix + '�' + 'x' * 200, False) as (source, output, report):
-                    llm.main(); sample = json.loads(report.read_text())['samples'][0]
+                    llm.main(); sample = json.loads(report.read_text(encoding='utf-8'))['samples'][0]
                     self.assertIn('�', sample['passage'])
                     self.assertEqual(len(prefix), sample['source_offset'])
                     self.assertEqual(1, sample['run_length'])

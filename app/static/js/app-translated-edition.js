@@ -120,8 +120,9 @@ function refreshTranslatedEditionPairs() {
             return null;
         } catch (error) {
             if (epoch === translatedEditionEpoch && selection === window._existingUploadSelectionRequest) {
-                renderUiMessage(translatedEditionElement('feedback'), error.message);
-                return error.message;
+                const detail = describeApiError(error);
+                renderUiMessage(translatedEditionElement('feedback'), detail);
+                return detail;
             }
             return null;
         } finally {
@@ -161,7 +162,7 @@ async function loadTranslatedEditionLatestProposal() {
         }
     } catch (error) {
         if (epoch === translatedEditionEpoch && selection === window._existingUploadSelectionRequest) {
-            renderUiMessage(translatedEditionElement('feedback'), error.message);
+            renderUiMessage(translatedEditionElement('feedback'), describeApiError(error));
         }
     }
 }
@@ -187,7 +188,7 @@ async function refreshTranslatedEditionProposal() {
     } catch (error) {
         if (epoch === translatedEditionEpoch && selection === window._existingUploadSelectionRequest
             && translatedEditionProposal && translatedEditionProposal.proposal_id === known.proposal_id) {
-            renderUiMessage(translatedEditionElement('feedback'), error.message);
+            renderUiMessage(translatedEditionElement('feedback'), describeApiError(error));
         }
     }
 }
@@ -296,7 +297,7 @@ async function createTranslatedEditionProposal() {
         renderTranslatedEditionProposal(proposal);
     } catch (error) {
         if (epoch === translatedEditionEpoch && selection === window._existingUploadSelectionRequest) {
-            renderUiMessage(translatedEditionElement('feedback'), error.message);
+            renderUiMessage(translatedEditionElement('feedback'), describeApiError(error));
         }
     } finally {
         if (busyId === translatedEditionBusyId) {
@@ -327,7 +328,7 @@ async function cancelTranslatedEditionProposal() {
             : uiMessage('translation.cancel.nothing-running', 'No preview was running when the cancel request arrived.'));
     } catch (error) {
         if (epoch === translatedEditionEpoch) {
-            renderUiMessage(translatedEditionElement('feedback'), error.message);
+            renderUiMessage(translatedEditionElement('feedback'), describeApiError(error));
         }
         updateTranslatedEditionControls();
     }

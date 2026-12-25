@@ -145,7 +145,7 @@
                 reportExplanationRunId = runId;
                 started = true;
                 document.getElementById('btn-report-explanation-cancel').style.display = '';
-                _startPolling('report_explanation', () => API.get('/api/status/report_explanation'), {
+                _startPolling('report_explanation', () => API.get('/api/status/report_explanation', {timeoutMs: 10000}), {
                     intervalMs: 1000,
                     doneCheck: data => data.run_id !== runId || !data.running,
                     onDone: async data => {
@@ -373,7 +373,7 @@
             _benchmarkStatusPending = true;
             const revision = _benchmarkRunRevision;
             try {
-                const s = await API.get('/api/benchmark/status');
+                const s = await API.get('/api/benchmark/status', {timeoutMs: 10000});
                 if (revision !== _benchmarkRunRevision) { return; }
                 _benchmarkRunning = !!(s.running || s.ownership_unconfirmed);
                 _applyBenchmarkStartButton();

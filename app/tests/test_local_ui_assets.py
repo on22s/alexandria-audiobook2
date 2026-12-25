@@ -70,6 +70,9 @@ class LocalUiAssetTests(unittest.TestCase):
                           '/static/css/pc98-theme.css?v=__APP_BUILD__',
                           '/static/css/phone-layout.css?v=__APP_BUILD__',
                           '/static/css/pixel-art.css?v=__APP_BUILD__',
+                          '/static/css/progress-bars.css?v=__APP_BUILD__',
+                          '/static/css/micro-interactions.css?v=__APP_BUILD__',
+                          '/static/js/app-micro-interactions.js?v=__APP_BUILD__',
                           '/static/js/app-phone-layout.js?v=__APP_BUILD__',
                           '/static/js/app-publication.js?v=__APP_BUILD__',
                           '/static/js/app-publication-validation.js?v=__APP_BUILD__',
@@ -103,6 +106,9 @@ class LocalUiAssetTests(unittest.TestCase):
         self.assertIn(('/static/js/app-ui-followups.js?v=__APP_BUILD__', None), resources)
         self.assertIn(('/static/css/phone-layout.css?v=__APP_BUILD__', None), resources)
         self.assertIn(('/static/css/pixel-art.css?v=__APP_BUILD__', None), resources)
+        self.assertIn(('/static/css/progress-bars.css?v=__APP_BUILD__', None), resources)
+        self.assertIn(('/static/css/micro-interactions.css?v=__APP_BUILD__', None), resources)
+        self.assertIn(('/static/js/app-micro-interactions.js?v=__APP_BUILD__', None), resources)
         self.assertIn(('/static/js/app-phone-layout.js?v=__APP_BUILD__', None), resources)
         self.assertIn(('/static/js/app-publication.js?v=__APP_BUILD__', None), resources)
         self.assertIn(('/static/js/app-take-history.js?v=__APP_BUILD__', None), resources)
@@ -137,7 +143,7 @@ class LocalUiAssetTests(unittest.TestCase):
     def test_all_referenced_fonts_and_pinned_provenance_files_are_delivered(self):
         vendor = STATIC / 'vendor'
         manifest = json.loads((vendor / 'provenance.json').read_text())['assets']
-        self.assertEqual(42, len(manifest))
+        self.assertEqual(58, len(manifest))
         app = FastAPI()
         app.mount('/static', StaticFiles(directory=STATIC), name='static')
         with TestClient(app) as client:

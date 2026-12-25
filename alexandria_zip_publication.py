@@ -1,5 +1,6 @@
 """Recoverable publication and native reader admission for Preparer ZIP families."""
 from contextlib import contextmanager, ExitStack
+import hashlib
 import json
 import logging
 import os
@@ -10,8 +11,8 @@ import stat
 import tempfile
 
 from alexandria_file_lock import acquire_exclusive_file_lock, release_exclusive_file_lock
-from alexandria_run_manifest import (RunStateError, sync_run_directory, write_json_atomic,
-                                    get_file_identity, is_link_or_junction)
+from alexandria_run_manifest import (RunStateError, ZIP_NAME_MAX_BYTES, sync_run_directory,
+                                    write_json_atomic, get_file_identity, is_link_or_junction)
 
 
 class ZipPublicationError(RunStateError):
@@ -27,8 +28,29 @@ MANIFEST_SUFFIX = '.volumes.json'
 logger = logging.getLogger(__name__)
 
 
+_STAGE_SUFFIX = '.volumes-stage-'
+_STAGE_TEMP_RANDOM_BYTES = 8
+_STAGE_SHORT_HASH_LEN = 16
+
+
+def _get_short_stage_workspace_prefix(output):
+    digest = hashlib.sha256(os.fsencode(output.name)).hexdigest()[:_STAGE_SHORT_HASH_LEN]
+    return f'.{digest}{_STAGE_SUFFIX}'
+
+
+def _get_stage_workspace_prefix(output):
+    legacy = '.' + output.name + _STAGE_SUFFIX
+    if len(os.fsencode(legacy)) + _STAGE_TEMP_RANDOM_BYTES <= ZIP_NAME_MAX_BYTES:
+        return legacy
+    return _get_short_stage_workspace_prefix(output)
+
+
 def _is_stage_workspace_name(output, name):
-    return re.fullmatch(re.escape('.' + output.name + '.volumes-stage-') + r'[a-zA-Z0-9_]+', name) is not None
+    prefixes = ('.' + output.name + _STAGE_SUFFIX, _get_short_stage_workspace_prefix(output))
+    return any(
+        re.fullmatch(re.escape(prefix) + r'[a-zA-Z0-9_]+', name) is not None
+        for prefix in prefixes
+    )
 
 
 def _get_output(path):
@@ -492,7 +514,7 @@ def _get_move_advice(output):
         except ZipPublicationError:
             pass  # Its own run names it.
     stages = sorted(path.name for path in output.parent.glob('.*.volumes-stage-*')
-                    if path.name.startswith('.' + output.name + '.volumes-stage-'))
+                    if _is_stage_workspace_name(output, path.name))
     files = sorted(path.name for path in output.parent.iterdir()
                    if path.name in (output.name, output.name + JOURNAL_SUFFIX, output.name + MANIFEST_SUFFIX)
                    or path.name.startswith(output.stem + '_') and path.suffix == output.suffix and path.name not in others)
@@ -565,7 +587,7 @@ def apply_zip_volume_set(output_path, new_names):
         originals = {name: _get_existing_hash(output.parent / name)
                      for name in dict.fromkeys(old_names + new_names + [manifest_name])}
         _remove_empty_stage_dirs(output)
-        workspace = Path(tempfile.mkdtemp(prefix='.' + output.name + '.volumes-stage-', dir=output.parent))
+        workspace = Path(tempfile.mkdtemp(prefix=_get_stage_workspace_prefix(output), dir=output.parent))
         stage = workspace / 'next'
         stage.mkdir()
         (workspace / 'previous').mkdir()
@@ -574,7 +596,7 @@ def apply_zip_volume_set(output_path, new_names):
             yield stage
             manifest = stage / manifest_name
             with manifest.open('w', encoding='utf-8') as stream:
-                json.dump({'volumes': new_names}, stream)
+                json.dump({'volumes': new_names}, stream, allow_nan=False)
                 stream.flush()
                 os.fsync(stream.fileno())
             replacements = {}

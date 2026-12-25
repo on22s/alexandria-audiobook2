@@ -50,7 +50,7 @@
                 }
             } catch (e) {
                 if (sequence !== dsbProjectListSequence) { return; }
-                document.getElementById('dsb-project-list-status').innerHTML = '<span>' + t('workbench.projects.refresh-failed', 'Dataset project list could not be refreshed. Showing the last available list. Check that Alexandria is running, then ') + '</span><button type="button" class="btn btn-sm btn-outline-secondary" onclick="dsbLoadProjects()">' + t('workbench.projects.retry', 'Retry project list') + '</button>';
+                document.getElementById('dsb-project-list-status').innerHTML = '<span class="me-2">' + t('workbench.projects.refresh-failed', 'Dataset project list could not be refreshed. Showing the last available list. Check that Alexandria is running, then') + '</span> <button type="button" class="btn btn-sm btn-outline-secondary" onclick="dsbLoadProjects()">' + t('workbench.projects.retry', 'Retry project list') + '</button>';
                 console.error('Failed to load projects:', e);
             }
         }
@@ -346,12 +346,12 @@
         // acknowledgement generation it was dispatched against. A superseded
         // read resolves to null so no obsolete text, audio or token can be
         // installed and no terminal decision can be made from it.
-        function datasetFetchStatus(name, { loadSequence = null, attemptId = null } = {}) {
+        function datasetFetchStatus(name, { loadSequence = null, attemptId = null, timeoutMs = null } = {}) {
             const state = ensureDatasetRowSaveState(name);
             const generation = ++dsbSnapshotGeneration;
             const load = loadSequence ?? dsbProjectLoadSequence;
             const attempt = attemptId ?? state.attemptId;
-            return API.get(`/api/dataset_builder/status/${encodeURIComponent(name)}`).then(result => {
+            return API.get(`/api/dataset_builder/status/${encodeURIComponent(name)}`, timeoutMs !== null ? { timeoutMs } : undefined).then(result => {
                 const current = ensureDatasetRowSaveState(name);
                 if (!isDatasetProjectSelected(name)) { return null; }
                 if (load !== dsbProjectLoadSequence || attempt !== current.attemptId) { return null; }
@@ -1302,7 +1302,7 @@
             if (dsbPolling) { dsbPolling(); }
             const logsEl = document.getElementById('dsb-logs');
             const renderLogs = createTaskLogRenderer(logsEl);
-            dsbPolling = _startPolling(`dataset_builder:${name}`, () => datasetFetchStatus(name), {
+            dsbPolling = _startPolling(`dataset_builder:${name}`, () => datasetFetchStatus(name, { timeoutMs: 10000 }), {
                 intervalMs: 2000,
                 doneCheck: result => !!result && !result.running && !result.ownership_unconfirmed,
                 onTick: result => {
@@ -1314,7 +1314,7 @@
                         // A GET sent before a newer own ACK cannot revive its
                         // rows, audio, revisions or metadata. Refresh identity
                         // from a current read instead of installing it.
-                        const refresh = datasetFetchStatus(name).then(fresh => {
+                        const refresh = datasetFetchStatus(name, { timeoutMs: 10000 }).then(fresh => {
                             if (!fresh) { return; }
                             reconcileDatasetRows(name, fresh.samples || [], fresh.row_revisions,
                                                  { own: false, metadata: fresh });
@@ -1742,7 +1742,11 @@
                     ? t('core.lmstudio.enabled', 'LM Studio set to VRAM-safe settings')
                     : t('core.lmstudio.reset', 'LM Studio reset to default settings'), 'success');
             } catch (e) {
-                showActionError('LM Studio settings update is unconfirmed', e, 'Check the refreshed LM Studio status before changing settings again.');
+                showActionError(
+                    t('core.lmstudio.update-unconfirmed', 'LM Studio settings update is unconfirmed'),
+                    e,
+                    t('core.lmstudio.update-unconfirmed-recovery', 'Check the refreshed LM Studio status before changing settings again.'),
+                );
                 toggle.checked = !enable;
             } finally {
                 toggle._optimizePending = false;
@@ -1808,7 +1812,7 @@
                     if (afterDone) { afterDone(); }
                 }, detachObserver);
             }
-            stopPolling = _startPolling(`reattach:${taskName}`, () => API.get(`/api/status/${encodeURIComponent(taskName)}`), {
+            stopPolling = _startPolling(`reattach:${taskName}`, () => API.get(`/api/status/${encodeURIComponent(taskName)}`, {timeoutMs: 10000}), {
                 scriptRunToken,
                 // When Generate is pending, a terminal status can belong to the
                 // observed task that caused the start to be refused.
@@ -1903,7 +1907,12 @@
                 staleDispatch = !dispatchFence();
             } catch (e) {
                 if (!dispatchFence()) { return; }
-                showActionError('Could not restore running task controls', e, 'Check the app connection and reload task status before starting new work; a task may still be running.', 'warning');
+                showActionError(
+                    t('core.task.restore-all-failed', 'Could not restore running task controls'),
+                    e,
+                    t('core.task.restore-all-recovery', 'Check the app connection and reload task status before starting new work; a task may still be running.'),
+                    'warning',
+                );
                 return;
             }
             const snapshot = statuses;
@@ -2073,7 +2082,7 @@
                 dataset_builder: async () => {
                     const state = await API.get('/api/status/dataset_builder');
                     if (!state.running) { return; }
-                    if (!state.dataset_name) { throw new Error('Active Dataset Builder project is unavailable'); }
+                    if (!state.dataset_name) { throw new Error(t('workbench.dataset.active-unavailable', 'Active Dataset Builder project is unavailable')); }
                     await dsbLoadProjects(state.dataset_name);
                 },
                 voices: () => { reattachTaskActivity('voices', ['btn-suggest-voices'], 'suggest-status', loadVoices); },
@@ -2120,7 +2129,12 @@
                         await attach();
                     } catch (e) {
                         if (!dispatchFence()) { return; }
-                        showActionError(`Could not restore ${name.replaceAll('_', ' ')} controls`, e, 'Check the app connection and task status before starting again; the task may still be running.', 'warning');
+                        showActionError(
+                            t('core.task.restore-controls-failed', 'Could not restore {task} controls', {task: name.replaceAll('_', ' ')}),
+                            e,
+                            t('core.task.restore-controls-recovery', 'Check the app connection and task status before starting again; the task may still be running.'),
+                            'warning',
+                        );
                     }
                 }
             }));
@@ -2128,7 +2142,11 @@
 
         // Init
         window._voiceRosterStartupPending = loadConfig().then(() => loadVoices()).catch(e => {
-            showActionError('Could not load voices', e, 'Retry loading Voices after configuration finishes loading.');
+            showActionError(
+                t('core.voices.startup-load-failed', 'Could not load voices'),
+                e,
+                t('core.voices.startup-load-recovery', 'Retry loading Voices after configuration finishes loading.'),
+            );
         }).finally(() => { window._voiceRosterStartupPending = null; });
         loadCastList(false);
         loadSavedScripts();
@@ -2255,7 +2273,13 @@
                 _pollPreparerLogs(taskName);
             } catch (e) {
                 _applyPreparerControls(null);
-                showActionError(taskName === 'batch_preparer' ? 'Batch preparer start is unconfirmed' : 'Preparer start is unconfirmed', e, 'Check preparer task status and output files before starting again. Review any input or configuration refusal below.');
+                showActionError(
+                    taskName === 'batch_preparer'
+                        ? t('preparer.start.batch-unconfirmed', 'Batch preparer start is unconfirmed')
+                        : t('preparer.start.unconfirmed', 'Preparer start is unconfirmed'),
+                    e,
+                    t('preparer.start.unconfirmed-recovery', 'Check preparer task status and output files before starting again. Review any input or configuration refusal below.'),
+                );
                 return false;
             }
             onAccepted?.();
@@ -2272,7 +2296,11 @@
                 return _submitPreparer(taskName, form, onAccepted);
             } catch (error) {
                 _applyPreparerControls(null);
-                showActionError('Could not prepare selected audio', error, 'Your files are retained. Select an expired or changed preview again before starting.');
+                showActionError(
+                    t('preparer.audio.prepare-failed', 'Could not prepare selected audio'),
+                    error,
+                    t('preparer.audio.prepare-failed-recovery', 'Your files are retained. Select an expired or changed preview again before starting.'),
+                );
             }
         }
 
@@ -2359,7 +2387,7 @@
             const logEl = document.getElementById('preparer-logs');
             const renderLogs = createTaskLogRenderer(logEl);
 
-            _startPolling(taskName, () => API.get(`/api/status/${taskName}`), {
+            _startPolling(taskName, () => API.get(`/api/status/${taskName}`, {timeoutMs: 10000}), {
                 doneCheck: state => !state.running,
                 onTick: state => {
                     if (prepActiveTask !== taskName) { return; }
@@ -2371,6 +2399,7 @@
                         fraction: progress && Number.isFinite(progress.fraction) ? progress.fraction : null,
                         label: getTaskLabel(taskName),
                         task: getTaskLabel(taskName),
+                        state: state.paused ? 'paused' : null,
                     });
 
                     // Update batch queue status badges

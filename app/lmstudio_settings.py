@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 from weakref import WeakValueDictionary
 from copy import deepcopy
 from urllib.parse import urlparse
@@ -177,8 +178,18 @@ def is_local_llm_endpoint(base_url):
     if not base_url:
         return True
     try:
-        host = (urlparse(base_url).hostname or "").lower().removesuffix(".")
+        raw_host = (urlparse(base_url).hostname or "").lower()
     except ValueError:
+        return False
+    if not raw_host:
+        return True
+    has_trailing_dot = raw_host.endswith(".")
+    host = raw_host.removesuffix(".")
+    if not host or not host.strip("."):
+        return False
+    if host == "localhost":
+        return True
+    if has_trailing_dot:
         return False
     if host in _LOCAL_HOSTS:
         return True
@@ -190,21 +201,57 @@ def is_local_llm_endpoint(base_url):
     return address.is_loopback or (mapped is not None and mapped.is_loopback)
 
 
-def normalize_llm_endpoint(base_url):
+def _has_url_control_char(text: str) -> bool:
+    return any(
+        ord(ch) < 32
+        or ord(ch) == 127
+        or 0x80 <= ord(ch) <= 0x9F
+        or unicodedata.category(ch) in ("Cf", "Cs")
+        for ch in text
+    )
+
+
+def _has_extra_url_part(base_url):
+    """Whether an address holds more than a scheme, host, port and path (#4033)."""
+    text = base_url.strip(" ")
+    authority = text.partition("://")[2].split("/", 1)[0]
+    return (_has_url_control_char(text) or any(ch.isspace() for ch in text)
+            or any(mark in text for mark in "?#\\;")
+            or "@" in authority or authority.endswith(":"))
+
+
+def normalize_llm_endpoint(base_url, *, strict=False):
     """Trim a saved HTTP endpoint for dialing, or None when it is not dialable.
 
-    One answer for the failover predicate and the runtime client (Rule 15): a
-    padded legacy URL stays usable, a malformed port is refused rather than
-    handed to the client to fail obscurely later.
+    One answer for the failover predicate, the cost warning and the runtime
+    client (Rule 15): a padded legacy URL and a gateway's query stay usable, a
+    malformed host or port is refused rather than handed to the client to fail
+    obscurely later.
+
+    ``strict`` is the rule for an address that Setup accepts (#4033): it also
+    refuses userinfo, queries, fragments, path parameters, empty ports,
+    backslashes and control characters. A saved profile that a run still dials
+    must not be judged by it, or its failover and cost warning disappear.
     """
     if not isinstance(base_url, str) or not base_url.strip():
+        return None
+    if strict and _has_extra_url_part(base_url):
         return None
     candidate = base_url.strip()
     try:
         parsed = urlparse(candidate)
         host = parsed.hostname
-        if parsed.scheme not in ("http", "https") or not host:
+        if parsed.scheme not in ("http", "https") or not host or not host.strip("."):
             return None
+        if host.endswith("."):
+            if host.endswith(".."):
+                return None
+            try:
+                ipaddress.ip_address(host.removesuffix("."))
+            except ValueError:
+                pass
+            else:
+                return None
         # urlparse strips tabs/newlines from the netloc before exposing it, so
         # check the raw authority as written rather than the parsed one.
         scheme_at = candidate.find("://")

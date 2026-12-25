@@ -274,6 +274,16 @@ def get_safe_persona_alias_proposals(
     return safe
 
 
+def _is_card_voice_set(card) -> bool:
+    """Safely check `tts.voice_is_set` on a card that may be missing or damaged."""
+    if not isinstance(card, dict):
+        return False
+    description = card.get("description")
+    if description is not None and not isinstance(description, str):
+        card = {**card, "description": ""}
+    return voice_is_set(card)
+
+
 def has_old_link_to_a_voice(speaker: str, voice_config: dict, speakers: set[str]) -> bool:
     """Whether the card has only the `alias` field of older books, and it leads to someone's voice (#3841).
 
@@ -287,7 +297,7 @@ def has_old_link_to_a_voice(speaker: str, voice_config: dict, speakers: set[str]
     if end in (None, speaker):
         return False
     speaking = voice_config[end]
-    return end in speakers or voice_is_set(speaking) or bool(speaking.get("voice"))
+    return end in speakers or _is_card_voice_set(speaking) or (isinstance(speaking, dict) and bool(speaking.get("voice")))
 
 
 # The voice on a card, and the notes about it. A run writes these, and a link brings those of the other card.
@@ -298,7 +308,7 @@ VOICE_FIELDS = {"type", *USED_BY_CATEGORY, *SUGGESTION_NOTES, "adapter_generatio
 def has_user_settings(card: dict) -> bool:
     """Whether a card has more than a voice. Every other field counts as the user's, so a new one is safe without a change here."""
     saved = card.get("candidates")
-    if isinstance(saved, list) and len(saved) > voice_is_set(card):  # a saved voice beside the one on the card
+    if isinstance(saved, list) and len(saved) > _is_card_voice_set(card):  # a saved voice beside the one on the card
         return True
     return any(value and field not in VOICE_FIELDS and (field != "voice_status" or value not in ("unassigned", "generated")) for field, value in card.items())
 
@@ -312,8 +322,8 @@ def is_link_in_the_way(name: str, speaker: str, voice_config: dict, speakers: se
     """
     speaking = get_speaking_name(name, voice_config)
     end = speaking or name
-    has_voice = speaking is not None and voice_is_set(voice_config[speaking])
-    has_own_voice = get_speaking_name(speaker, voice_config) == speaker and voice_is_set(voice_config[speaker])
+    has_voice = speaking is not None and _is_card_voice_set(voice_config[speaking])
+    has_own_voice = get_speaking_name(speaker, voice_config) == speaker and _is_card_voice_set(voice_config[speaker])
     if keeps_card and (end in speakers or has_voice) or has_own_voice and get_voice_alias(voice_config.get(name)):  # that end can get a voice in this run
         return True
     if not is_requested and (end in speakers or has_voice or has_own_voice and not speaking):  # the save doesn't let an empty card take a voice
@@ -352,7 +362,7 @@ def get_batch_spelling_groups(
             representative = recovered_speaker
         else:
             configured = [name for name in group if name in voice_config]
-            with_voice = [name for name in configured if voice_is_set(voice_config.get(name))]
+            with_voice = [name for name in configured if _is_card_voice_set(voice_config.get(name))]
             with_speaking = [name for name in configured if get_speaking_name(name, voice_config)]
             # The links of the user stay as they are. A link between two spellings of the person lets only its end speak for a
             # third one, and a name that differs only by case from a linked one can't lead to somebody else.
@@ -398,12 +408,12 @@ def get_unique_speakers(selected_speakers, resolved_aliases, voice_config,
         if source is not None:
             card = voice_config.get(speaker)
             has_own_card = isinstance(card, dict)  # the link of another spelling doesn't speak for it
-            is_unset = not card or has_own_card and not voice_is_set(card)
+            is_unset = not card or has_own_card and not _is_card_voice_set(card)
             if speaker not in original_aliases and (
                     has_own_card and (speaker == requested_speaker or is_unset and get_voice_alias(card) in (None, speaker))
                     or is_unset and (_alias_target_reaches_or_fails(source, speaker, voice_config)
                                      or (end := get_speaking_name(speaker, voice_config)) and get_person_key(end) == get_person_key(speaker)
-                                     and not voice_is_set(voice_config[end]))):
+                                     and not _is_card_voice_set(voice_config[end]))):
                 unique.append(speaker)
             continue
         unique.append(speaker)
@@ -1785,17 +1795,24 @@ class StatePublisher:
                                               on_added=self.added.update)
         # Refresh only the completed target's version baseline. A user may
         # have edited/deleted a later target while this one was generating.
-        previous_versions = copy.deepcopy(self.base.get(speaker, {}).get("versions") or {})
-        completed = current.get(speaker, {}).get("versions", {}).get(version_id)
+        base_card = self.base.get(speaker)
+        base_versions = base_card.get("versions") if isinstance(base_card, dict) else None
+        previous_versions = copy.deepcopy(base_versions) if isinstance(base_versions, dict) else {}
+        current_card = current.get(speaker)
+        current_versions = current_card.get("versions") if isinstance(current_card, dict) else None
+        completed = current_versions.get(version_id) if isinstance(current_versions, dict) else None
         if completed is not None and speaker not in self.base:  # a new card: all its states came with this save
-            previous_versions = copy.deepcopy(current[speaker]["versions"])
+            previous_versions = copy.deepcopy(current_versions)
         if completed is not None:
             previous_versions[version_id] = copy.deepcopy(completed)
         else:
             previous_versions.pop(version_id, None)
         refreshed = dict(self.base)
         if speaker in current:
-            refreshed[speaker] = {**copy.deepcopy(current[speaker]), "versions": previous_versions}
+            if isinstance(current_card, dict):
+                refreshed[speaker] = {**copy.deepcopy(current_card), "versions": previous_versions}
+            else:
+                refreshed[speaker] = copy.deepcopy(current_card)
         else:
             refreshed.pop(speaker, None)
         self.base = refreshed
@@ -1833,8 +1850,9 @@ def get_pending_state_targets(script, speaker, voice, new_only=False, version_id
         if not targets:
             raise ValueError("The selected character state is no longer in the script")
     if new_only:
-        saved = (voice or {}).get("versions", {})
-        targets = [target for target in targets if not voice_is_set(saved.get(target["version_id"]))
+        raw_versions = voice.get("versions") if isinstance(voice, dict) else None
+        saved = raw_versions if isinstance(raw_versions, dict) else {}
+        targets = [target for target in targets if not _is_card_voice_set(saved.get(target["version_id"]))
                    or not is_state_version_current(saved.get(target["version_id"]), target)]
     return targets
 
@@ -1851,7 +1869,7 @@ def get_selected_speakers(script, voice_config, options, state_targets):
         cards = {name: get_voice_card_entry(voice_config, name, same_person_only=True)[1] for name in selected}  # as on the Voices tab
         selected = [
             s for s in selected
-            if not voice_is_set(cards[s]) or get_pending_state_targets(script, s, cards[s], True, state_targets=state_targets)
+            if not _is_card_voice_set(cards[s]) or get_pending_state_targets(script, s, cards[s], True, state_targets=state_targets)
         ]
     requested = get_requested_speakers(options)
     if requested is not None:
@@ -1891,18 +1909,26 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
         if speaker not in all_targets or getattr(args, "age_group", ""):
             regular.append(speaker)
             continue
-        has_shared_voice = voice_is_set(get_speaking_card(speaker, saved_voices))
-        voice = get_card_for_new_voice(voice_config, speaker) or {}
-        if speaker not in voice_config and (has_shared_voice or voice_is_set(voice)):
+        has_shared_voice = _is_card_voice_set(get_speaking_card(speaker, saved_voices))
+        voice = get_card_for_new_voice(voice_config, speaker)
+        if voice is None:
+            voice = {}
+        elif not isinstance(voice, dict):
+            print(f"Skipping damaged voice entry for {speaker}: expected object, got {type(voice).__name__}")
+            failures.append(speaker)
+            continue
+        if speaker not in voice_config and (has_shared_voice or _is_card_voice_set(voice)):
             voice = {}  # the save adds the shared voice with all its details, and a damaged one adds nothing
         voice = copy.deepcopy(voice)
         targets = get_pending_state_targets(script, speaker, voice,
                     getattr(args, "new_only", False), getattr(args, "state_version", ""), state_targets=all_targets)
         # Completed states may remain after the user clears only the base.
         first = all_targets[speaker][0]
-        saved_first = voice.get("versions", {}).get(first["version_id"])
-        if (not voice_is_set(voice) and voice_is_set(saved_first)
-                and saved_first.get("persona_state") == first):
+        raw_versions = voice.get("versions")
+        saved_versions = raw_versions if isinstance(raw_versions, dict) else {}
+        saved_first = saved_versions.get(first["version_id"])
+        if (not _is_card_voice_set(voice) and _is_card_voice_set(saved_first)
+                and isinstance(saved_first, dict) and saved_first.get("persona_state") == first):
             voice = get_initialized_state_base_voice(voice, saved_first)
             voice_config[speaker] = copy.deepcopy(voice)
         print(f"State personas for {speaker}: {len(targets)} targets")
@@ -1913,7 +1939,10 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
             state_samples = {speaker: [_entry_text(row) for row in entries
                                       if _entry_speaker(row) == speaker]}
             # Never import another state's compiled observations or preview.
-            state_config = {speaker: copy.deepcopy(voice.get("versions", {}).get(version_id) or {})}
+            raw_versions = voice.get("versions")
+            saved_versions = raw_versions if isinstance(raw_versions, dict) else {}
+            existing_state = saved_versions.get(version_id)
+            state_config = {speaker: copy.deepcopy(existing_state) if isinstance(existing_state, dict) else {}}
             state_args = copy.copy(args)
             state_args.age_group = ""
             state_args.recovered_speaker = (getattr(args, "recovered_speaker", "")
@@ -1939,8 +1968,10 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
             generated.update(get_state_version_identity(target))
             generated["persona_status"] = "generated"
             generated["voice_status"] = "generated"
-            voice.setdefault("versions", {})[version_id] = generated
-            if target["state_number"] == 1 and not has_shared_voice and not voice_is_set(voice):
+            if not isinstance(voice.get("versions"), dict):
+                voice["versions"] = {}
+            voice["versions"][version_id] = generated
+            if target["state_number"] == 1 and not has_shared_voice and not _is_card_voice_set(voice):
                 voice = get_initialized_state_base_voice(voice, generated)
             voice_config[speaker] = copy.deepcopy(voice)
             if publish is not None:
@@ -2020,8 +2051,8 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             before = initial.get(speaker, missing)
             latest = (saved if before is missing else current).get(speaker, missing)
             speaking = get_speaking_card(speaker, voices)
-            if speaker in failed and (get_speaking_name(speaker, voices) or isinstance(latest, dict) and voice_is_set(latest)):
-                if latest is missing or voice_is_set(latest):
+            if speaker in failed and (get_speaking_name(speaker, voices) or isinstance(latest, dict) and _is_card_voice_set(latest)):
+                if latest is missing or _is_card_voice_set(latest):
                     continue
                 # A preset without a persona gets the text of the one that was written for it.
                 value = {**(before if isinstance(before, dict) else {}),
@@ -2060,19 +2091,33 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                         and "alias" in merged[speaker]
                         and latest.get("alias") == before.get("alias")
                         and get_voice_source(value) != get_voice_source(before)
-                        and voice_is_set({k: v for k, v in value.items() if k not in ("alias", "alias_of")})
+                        and _is_card_voice_set({k: v for k, v in value.items() if k not in ("alias", "alias_of")})
                     ):
                         merged[speaker].pop("alias", None)
                     for field in set(before) | set(value):
                         if field == "alias_of" or (speaker in alias_proposals and field == "seed"):
                             continue
                         if field == "versions" and isinstance(value.get(field), dict):
-                            previous = before.get(field) or {}
-                            current_versions = latest.get(field) or {}
+                            raw_before = before.get(field)
+                            raw_latest = latest.get(field)
+                            previous = raw_before if isinstance(raw_before, dict) else {}
+                            if (
+                                raw_latest is not None
+                                and not isinstance(raw_latest, dict)
+                                and (type(raw_latest) is not type(raw_before) or raw_latest != raw_before)
+                            ):
+                                for version_id, version in value[field].items():
+                                    old_version = previous.get(version_id, missing)
+                                    if version != old_version:
+                                        queue_skip(old_version, None, True)
+                                continue
+                            current_versions = raw_latest if isinstance(raw_latest, dict) else {}
                             for version_id, version in value[field].items():
                                 old_version = previous.get(version_id, missing)
                                 if version != old_version and current_versions.get(version_id, missing) == old_version:
-                                    merged[speaker].setdefault(field, {})[version_id] = copy.deepcopy(version)
+                                    if not isinstance(merged[speaker].get(field), dict):
+                                        merged[speaker][field] = {}
+                                    merged[speaker][field][version_id] = copy.deepcopy(version)
                                     changed_versions.append((speaker, version_id))
                                 elif version not in (old_version, current_versions.get(version_id, missing)):
                                     queue_skip(old_version, current_versions.get(version_id), True)
@@ -2141,7 +2186,9 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     if len(changed_versions) == 1 and last.get("stage") == "design_save_new":
                         with suppress(Exception):
                             speaker, version_id = changed_versions[0]
-                            raw_before = ((initial.get(speaker) or {}).get("versions") or {}).get(version_id)
+                            initial_card = initial.get(speaker)
+                            initial_versions = initial_card.get("versions") if isinstance(initial_card, dict) else None
+                            raw_before = initial_versions.get(version_id) if isinstance(initial_versions, dict) else None
                             saved_card = merged[speaker]["versions"][version_id]
                             if isinstance(saved_card, dict):
                                 archived_before = (get_entry_with_current_candidate(raw_before)
@@ -2386,12 +2433,12 @@ def main():
             name in served or get_person_key(get_resolved_speaker(name, voice_config)) == person)}
         same_people = [name for name in samples if name not in {*selected_speakers, *original_aliases} and get_person_key(name) in named_people
                        and isinstance(card := voice_config.get(name, {}), dict) and get_voice_alias(card) is None
-                       and not voice_is_set(get_speaking_card(name, voice_config))]
+                       and not _is_card_voice_set(get_speaking_card(name, voice_config))]
         selected_speakers = selected_speakers + same_people
     damaged = {name for name, card in voice_config.items() if not isinstance(card, dict)}  # the run names such a speaker as failed, and links nobody to it
     exact_aliases = {speaker: None if speaker in damaged else get_exact_alias_proposal(speaker, voice_config) for speaker in selected_speakers}
     designed_here = {None, *selected_speakers} - original_aliases.keys() - damaged  # a name with a saved link gets no voice of its own
-    voices = {name: end for name in selected_speakers if (end := get_speaking_name(name, voice_config)) and voice_is_set(voice_config[end])}
+    voices = {name: end for name in selected_speakers if (end := get_speaking_name(name, voice_config)) and _is_card_voice_set(voice_config[end])}
     own_voices = {name for name, end in voices.items() if name == end}
     # New states go beside the voice that the person has, also if only the card of another spelling has it. A link would leave them out.
     keep_voice = {name for name, end in voices.items() if args.advanced and state_targets.get(name) and get_person_key(name) == get_person_key(end)}
@@ -2525,7 +2572,7 @@ def main():
         # New states go beside the voice that a name has, so they are still made.
         others = samples.keys() - {*unique_speakers, *resolved_aliases, *skipped_protected_duplicates, *unlinkable}
         kept_people = {get_person_key(name) for name in others if (voice := get_speaking_name(name, voice_config)) is not None
-                       and (get_person_key(voice) != get_person_key(name) if voice in unique_speakers else voice_is_set(get_speaking_card(name, voice_config)))}
+                       and (get_person_key(voice) != get_person_key(name) if voice in unique_speakers else _is_card_voice_set(get_speaking_card(name, voice_config)))}
         kept = [name for name in unique_speakers
                 if get_person_key(name) in kept_people and get_speaking_name(name, voice_config) is not None
                 and not (args.advanced and state_targets.get(name))]
@@ -2552,7 +2599,7 @@ def main():
         copies += [(end, name) for name in unique_speakers for link in initial_voice_config.keys() & samples.keys()
                    if link not in {*unique_speakers, *dict(copies)} and (end := get_speaking_name(link, initial_voice_config)) not in (None, *samples)
                    and get_person_key(end) == get_person_key(link) == get_person_key(name)
-                   and not voice_is_set(initial_voice_config[end])]
+                   and not _is_card_voice_set(initial_voice_config[end])]
         for speaker, representative in copies:
             shown, card = ((speaker, voice_config.get(speaker, {})) if speaker in {*voice_config, *unlinkable}
                            else get_voice_card_entry(initial_voice_config, speaker))
@@ -2618,7 +2665,9 @@ def main():
                 snapshot = {k: v for k, v in current.items()
                             if k not in {"versions", "candidates", "active_version", "active_candidate"}}
                 snapshot["age_group"] = args.age_group.strip()
-                current.setdefault("versions", {})[args.age_group.strip()] = snapshot
+                if not isinstance(current.get("versions"), dict):
+                    current["versions"] = {}
+                current["versions"][args.age_group.strip()] = snapshot
         save_config(publisher.base, publisher.added)
         if failures:
             raise RuntimeError("Persona generation failed for: " + ", ".join(get_reported_failures()))
@@ -2704,7 +2753,9 @@ def main():
                 snapshot = {k: v for k, v in current.items()
                             if k not in {"versions", "candidates", "active_version", "active_candidate"}}
                 snapshot["age_group"] = args.age_group.strip()
-                current.setdefault("versions", {})[args.age_group.strip()] = snapshot
+                if not isinstance(current.get("versions"), dict):
+                    current["versions"] = {}
+                current["versions"][args.age_group.strip()] = snapshot
 
         except Exception as e:
             print(f"Unhandled error for {speaker}: {type(e).__name__}")
