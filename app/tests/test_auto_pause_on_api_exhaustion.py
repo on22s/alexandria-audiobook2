@@ -126,7 +126,16 @@ class ReaderMirrorsTheMarkerTests(unittest.TestCase):
     flag - the same flag the UI's Resume button (SIGCONT) already clears."""
 
     def _stream(self, script):
-        state = {"running": True, "logs": [], "cancel": False, "paused": False}
+        class State(dict):
+            """A task's status that remembers each value of `paused`: the flag goes away with the worker (#3943)."""
+            paused_values = []
+
+            def __setitem__(self, key, value):
+                if key == "paused":
+                    self.paused_values = [*self.paused_values, value]
+                super().__setitem__(key, value)
+
+        state = State(running=True, logs=[], cancel=False, paused=False)
         with tempfile.TemporaryDirectory() as tmp:
             rc, lines = core._stream_subprocess_to_logs(
                 [sys.executable, "-u", "-c", script], tmp, state, max_logs=100)
@@ -136,13 +145,15 @@ class ReaderMirrorsTheMarkerTests(unittest.TestCase):
         rc, state = self._stream(
             "print('[AUTO-PAUSE] API retries exhausted (rate_limited, HTTP 429). Paused')")
         self.assertEqual(0, rc)
-        self.assertTrue(state["paused"])
+        self.assertEqual([True, False], state.paused_values)  # Set by the marker, cleared when the worker had ended.
         rc, state = self._stream(
             "print('[AUTO-PAUSE] API retries exhausted'); print('[AUTO-PAUSE] resumed; retrying')")
+        self.assertEqual([True, False], state.paused_values)
         self.assertFalse(state["paused"])
 
     def test_ordinary_output_leaves_paused_alone(self):
         rc, state = self._stream("print('chunk 3/40 ok')")
+        self.assertEqual([], state.paused_values)
         self.assertFalse(state["paused"])
 
 
