@@ -374,6 +374,33 @@ class StatePersonaPipelineTests(unittest.TestCase):
         self.assertTrue(all(target['segment_start'] <= item['entry_index'] < target['segment_end']
                             for item in result[0]['evidence']))
 
+    def test_unselected_similar_speaker_labels_do_not_attach_to_selected_character(self):
+        for raw, selected, line in (
+            ('A MAN IN THE YARD', 'A WOMAN IN THE YARD', 'Hand me the rope.'),
+            ('THE FATHER OF THE BOYS', 'THE MOTHER OF THE BOYS', 'Come inside.'),
+            ('FIRST GUARD', 'THE GUARD', 'Check the latch.'),
+            ('THE OLD MAN IN THE YARD', 'THE OLD MEN IN THE YARD', 'Hold steady.'),
+            ("AN OLD MAN'S VOICE", "AN OLD WOMAN'S VOICE", 'Step back now.'),
+            ('A SERVANT', 'THE SERVANT', 'Dinner is served.'),
+        ):
+            with self.subTest(raw=raw, selected=selected):
+                chars = [{'name': raw, 'sample_lines': [line], 'evidence': [{'entry_index': 0, 'quote': line}]}]
+                batch = [{'speaker': raw, 'text': line}]
+                self.assertEqual([], personas.get_validated_state_discovery(chars, batch, 0, [selected]))
+                with tempfile.TemporaryDirectory() as ref_dir:
+                    personas._write_batch_character_refs(ref_dir, chars, [selected], 1)
+                    self.assertEqual([], list(Path(ref_dir).glob('*.json')))
+        positive = personas.get_validated_state_discovery(
+            [{'name': 'GUARD AT GATE', 'sample_lines': ['Halt there.'],
+              'evidence': [{'entry_index': 0, 'quote': 'Halt there.'}]}],
+            [{'speaker': 'GUARD AT GATE', 'text': 'Halt there.'}],
+            0,
+            ['THE GUARD AT THE GATE'],
+        )
+        self.assertEqual(1, len(positive))
+        self.assertEqual('THE GUARD AT THE GATE', positive[0]['name'])
+        self.assertEqual(['Halt there.'], positive[0]['sample_lines'])
+
 
     def test_book_change_during_preview_refuses_generated_state_publication(self):
         with tempfile.TemporaryDirectory() as directory:

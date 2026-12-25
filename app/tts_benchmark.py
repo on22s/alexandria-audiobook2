@@ -107,10 +107,11 @@ def run_custom_voice_case(engine, fixture, output_path, load_model=False):
     return metrics
 
 
-def run_clone_voice_case(engine, fixture, output_path, root_dir, load_model=False):
+def run_clone_voice_case(engine, fixture, output_path, root_dir, load_model=False, *, allow_absolute=False):
     """Exercise Base-model prompt construction and cached clone generation."""
     ref_path = get_benchmark_verified_file_path(
-        root_dir, fixture["ref_audio"], fixture["ref_audio_sha256"], "clone reference audio")
+        root_dir, fixture["ref_audio"], fixture["ref_audio_sha256"], "clone reference audio",
+        allow_absolute=allow_absolute)
     voice_config = {fixture["speaker"]: {
         "type": "clone", "seed": fixture["seed"], "ref_audio": ref_path,
         "ref_text": fixture["ref_text"],
@@ -135,9 +136,10 @@ def run_clone_voice_case(engine, fixture, output_path, root_dir, load_model=Fals
     return metrics
 
 
-def run_lora_voice_case(engine, fixture, output_path, root_dir, load_model=False):
+def run_lora_voice_case(engine, fixture, output_path, root_dir, load_model=False, *, allow_absolute=False):
     """Exercise adapter loading, prompt construction, and production LoRA generation."""
-    adapter_path = get_benchmark_directory_path(root_dir, fixture["adapter_path"])
+    adapter_path = get_benchmark_directory_path(
+        root_dir, fixture["adapter_path"], allow_absolute=allow_absolute)
     for filename in fixture["adapter_artifact_sha256"]:
         get_adapter_artifact_path(adapter_path, filename)
     with ensure_adapter_generation_snapshot(adapter_path) as (snapshot, generation):
@@ -220,10 +222,12 @@ def execute_payload(payload, output_dir, asset_root=None):
                         engine, fixture, path, load_model=load_model)
                 elif voice_type == "lora":
                     metrics = run_lora_voice_case(
-                        engine, fixture, path, root_dir, load_model=load_model)
+                        engine, fixture, path, root_dir, load_model=load_model,
+                        allow_absolute=asset_root is not None)
                 elif voice_type == "clone":
                     metrics = run_clone_voice_case(
-                        engine, fixture, path, root_dir, load_model=load_model)
+                        engine, fixture, path, root_dir, load_model=load_model,
+                        allow_absolute=asset_root is not None)
                 else:
                     metrics = run_custom_voice_case(
                         engine, fixture, path, load_model=load_model)

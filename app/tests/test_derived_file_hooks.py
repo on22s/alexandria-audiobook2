@@ -1685,6 +1685,10 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             regen = repo / "tools" / "regen_derived.sh"
             regen.write_text(
                 '#!/bin/bash\n'
+                'if [ "${1:-}" = "--paths" ]; then\n'
+                '  printf "%s\\n" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json\n'
+                '  exit 0\n'
+                'fi\n'
                 'if [ "${1:-}" = "--metadata" ]; then\n'
                 '  printf "%s\\n" "$AA2_TEST_FAKE_PY" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json\n'
                 '  exit 0\n'

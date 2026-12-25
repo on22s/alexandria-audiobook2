@@ -132,7 +132,7 @@ lora_datasets/{name}/
 | **Alpha de LoRA** | 128 | un factor de escala; la fuerza efectiva es alpha ÷ rank (128/32 = 4×, 128/64 = 2×) |
 | **Tamaño de lote** | 1 | muestras por paso; mantenlo en 1 |
 | **Pasos de acumulación de gradiente** | 8 | simula un lote mayor sin más memoria |
-| **Idioma** | Inglés | el token de idioma del códec: **debe coincidir con el idioma del conjunto de datos** |
+| **Idioma** | Según el conjunto de datos | el token de idioma del códec: **debe coincidir con el idioma del conjunto de datos** |
 
 ### Elegir el rank
 
