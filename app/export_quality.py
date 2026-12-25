@@ -420,6 +420,18 @@ class _DecodeEvidence:
                     self._finish_silence(value)
 
 
+def _get_media_path(path):
+    try:
+        raw = os.fspath(path)
+    except TypeError as error:
+        raise ValueError('Finished export path must be a non-empty path.') from error
+    if isinstance(raw, bytes):
+        raw = os.fsdecode(raw)
+    if not raw or '\x00' in raw:
+        raise ValueError('Finished export path must be a non-empty path.')
+    return os.path.abspath(raw)
+
+
 def validate_finished_export(path, plan, cancel_check=None, progress_callback=None):
     """Return finite finished-byte evidence, or refuse publication explicitly."""
     started = time.monotonic()
@@ -433,11 +445,12 @@ def validate_finished_export(path, plan, cancel_check=None, progress_callback=No
                   expected_frames=plan['frames'], sample_rate=plan['sample_rate'], channels=plan['channels'],
                   options=plan['options'], diagnostics=[], stage='identity')
     try:
-        report.update(get_export_file_identity(path, cancel_check))
+        media_path = _get_media_path(path)
+        report.update(get_export_file_identity(media_path, cancel_check))
         report['stage'] = 'probe'
         payload = _run_owned_check(['ffprobe', '-v', 'error', '-show_entries',
             'stream=codec_type,codec_name,sample_rate,channels:format=format_name,duration:format_tags=title,artist,album_artist,date,comment,genre:chapter=start_time,end_time:chapter_tags=title',
-            '-of', 'json', str(path)], cancel_check, min(60., timeout), output_limit=MAX_PROBE_BYTES)
+            '-of', 'json', media_path], cancel_check, min(60., timeout), output_limit=MAX_PROBE_BYTES)
         metadata = json.loads(payload)
         audio = [stream for stream in metadata['streams'] if stream.get('codec_type') == 'audio']
         if (len(audio) != 1 or int(audio[0]['sample_rate']) != plan['sample_rate']
@@ -485,7 +498,7 @@ def validate_finished_export(path, plan, cancel_check=None, progress_callback=No
                    'measure_overall=Number_of_samples+Number_of_NaNs+Number_of_Infs,'
                    f"silencedetect=noise={settings['silence_dbfs']}dB:d={settings['max_unexpected_silence_seconds']}")
         _run_owned_check(['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-xerror',
-            '-threads', '1', '-filter_threads', '1', '-i', str(path), '-map', '0:a:0',
+            '-threads', '1', '-filter_threads', '1', '-i', media_path, '-map', '0:a:0',
             '-vn', '-sn', '-dn', '-af', filters, '-f', 'null', '-'], cancel_check,
             timeout, consume_line=evidence.consume, progress_callback=progress_callback)
         if evidence.frames is None or not evidence.nan_records or not evidence.inf_records:
@@ -504,7 +517,7 @@ def validate_finished_export(path, plan, cancel_check=None, progress_callback=No
             diagnostics_abbreviated=evidence.unexpected_count > len(evidence.ranges))
         if not evidence.frames or report['duration_delta_seconds'] > tolerance_seconds:
             raise ValueError('Finished export duration differs from its PCM plan.')
-        ensure_export_stage_current(path, report, cancel_check)
+        ensure_export_stage_current(media_path, report, cancel_check)
         if evidence.unexpected_count and settings['reject_unexpected_silence']:
             raise ValueError('Finished export contains an unexpected long silent interval.')
         report.update(stage='complete', status='review' if evidence.unexpected_count else 'verified')
