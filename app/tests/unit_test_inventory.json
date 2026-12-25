@@ -2597,6 +2597,20 @@
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_the_script_runs_and_exits_with_its_code"
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_wait_takes_the_lock_once_it_is_released"
   ]
+  , "test_book_state_snapshot_safety": [
+    "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_deep_nested_json_raises_value_error_not_recursion_error"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_read_book_placeholder_and_inspect_recovery_reject_malformed_identity"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_boolean_and_non_string_active_book_id"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_non_finite_json_tokens"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_enforces_byte_caps_and_refuses_growth_while_reading"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_fifo_without_hanging_and_refuses_directory"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlink_and_inode_swap_races_at_open"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlinks_for_state_script_and_voices"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_valid_snapshot_and_operation_identity_parity"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_malformed_placeholder_identity_never_raises_type_error"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_non_string_active_book_id_is_always_refused"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_valid_snapshot_inputs_round_trip_and_produce_tokens"
+  ]
   , "test_book_state_streaming": [
     "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_anchors_relative_root_before_finalization"
     , "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_checks_cancellation_after_final_lstat"
@@ -6377,6 +6391,9 @@
   ]
   , "test_dialogue_spans": [
     "tests.test_dialogue_spans.AhoCorasickMatchPositionsTests.test_suffix_failure_links_and_repeated_needles_exact_positions"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_cjk_and_korean_glued_straight_closers_certify_in_auto"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_cjk_korean_glued_closer_property"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_saved_books_keep_the_earlier_reading_and_worker_certifies_later_reading"
     , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_cjk_speech_clauses_and_first_person_are_not_reporting_tags"
     , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_long_chinese_and_japanese_speeches_keep_voice_before_reporting_tags"
     , "tests.test_dialogue_spans.ConventionTest.test_a_script_style_label_is_recognised"
@@ -6939,17 +6956,24 @@
   , "test_docx_preview": [
     "tests.test_docx_preview.DocxPreviewTests.test_ambiguous_body_structures_are_specific_refusals"
     , "tests.test_docx_preview.DocxPreviewTests.test_bounds_and_malformed_zip"
+    , "tests.test_docx_preview.DocxPreviewTests.test_diamond_style_dag_is_linear_and_fast"
     , "tests.test_docx_preview.DocxPreviewTests.test_duplicate_encrypted_symlink_and_unsupported_compression"
     , "tests.test_docx_preview.DocxPreviewTests.test_entities_encoding_and_malformed_xml"
     , "tests.test_docx_preview.DocxPreviewTests.test_exact_text_and_source_binding"
     , "tests.test_docx_preview.DocxPreviewTests.test_hidden_numbering_unknown_attributes_and_empty_text_refuse"
     , "tests.test_docx_preview.DocxPreviewTests.test_known_metadata_requires_correct_root_and_safe_xml"
+    , "tests.test_docx_preview.DocxPreviewTests.test_memoized_style_depth_limit_and_override_precedence"
+    , "tests.test_docx_preview.DocxPreviewTests.test_nested_property_containers_in_deep_style_chain_do_not_recurse_overflow"
     , "tests.test_docx_preview.DocxPreviewTests.test_relationships_do_not_fetch_or_traverse"
+    , "tests.test_docx_preview.DocxPreviewTests.test_style_cycles_and_direct_checker_reuse"
     , "tests.test_docx_preview.DocxPreviewTests.test_synthetic_producer_shaped_package"
     , "tests.test_docx_preview.DocxPreviewTests.test_truncated_member_error_is_a_malformed_input_refusal"
     , "tests.test_docx_preview.DocxPreviewTests.test_unsafe_paths"
     , "tests.test_docx_preview.DocxPreviewTests.test_unsupported_package_parts_are_never_silently_omitted"
     , "tests.test_docx_preview.DocxPreviewTests.test_zip_directory_bounds_precede_library_index_allocation"
+    , "tests.test_docx_preview.DocxStylePropertyTests.test_style_dag_traversal_stays_linear"
+    , "tests.test_docx_preview.DocxStylePropertyTests.test_style_graph_matches_unmemoized_reference"
+    , "tests.test_docx_preview.DocxStylePropertyTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_docx_preview_js": [
     "tests.test_docx_preview_js.DocxPreviewJsTests.test_exact_preview_accept_cancel_and_stale_responses"
