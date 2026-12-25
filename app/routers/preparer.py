@@ -455,10 +455,13 @@ def _read_regular_file_bounded(
             if (
                 stat.S_ISLNK(after_info.st_mode)
                 or _is_reparse_point(after_info)
+                or not stat.S_ISREG(after_info.st_mode)
+                or fstat_info.st_dev != lstat_info.st_dev
+                or after_info.st_dev != lstat_info.st_dev
                 or (
-                    lstat_info.st_ino
+                    (lstat_info.st_ino or fstat_info.st_ino or after_info.st_ino)
                     and (
-                        after_info.st_dev != lstat_info.st_dev
+                        fstat_info.st_ino != lstat_info.st_ino
                         or after_info.st_ino != lstat_info.st_ino
                     )
                 )
@@ -553,6 +556,8 @@ def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str,
     if not os.path.isdir(output_dir):
         return existing_files, {}
     parsed_manifests: list[tuple[str, list[str]]] = []
+    invalid_owners: list[tuple[str, str]] = []
+    journal_owners: list[tuple[str, str]] = []
     try:
         with os.scandir(output_dir) as entries:
             for e in entries:
@@ -573,12 +578,23 @@ def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str,
                             existing_files.add(entry_key)
                     except OSError:
                         existing_files.add(entry_key)
+                if is_journal:
+                    j_owner_key = _get_preparer_name_key(e.name[:-len(JOURNAL_SUFFIX)])
+                    j_owner_stem = Path(j_owner_key).stem
+                    if j_owner_stem:
+                        journal_owners.append((j_owner_key, j_owner_stem))
+                    continue
                 if not is_manifest:
                     continue
                 owner_name = e.name[:-len(MANIFEST_SUFFIX)]
                 parsed = _read_manifest_volume_keys(e.path, owner_name)
                 if parsed is not None:
                     parsed_manifests.append(parsed)
+                else:
+                    inv_owner_key = _get_preparer_name_key(owner_name)
+                    inv_owner_stem = Path(inv_owner_key).stem
+                    if inv_owner_stem:
+                        invalid_owners.append((inv_owner_key, inv_owner_stem))
     except OSError:
         return existing_files, {}
     claims: dict[str, set[str]] = {}
@@ -591,10 +607,24 @@ def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str,
         if len(owners_set) > 1
         for owner in owners_set
     }
+
+    def _matches_owner_prefix(volume_key: str, other_key: str, other_stem: str) -> bool:
+        return volume_key == other_key or Path(volume_key).stem.startswith(other_stem + "_")
+
     volume_owners = {
-        volume_key: next(iter(owners_set))
+        volume_key: owner_key
         for volume_key, owners_set in claims.items()
-        if len(owners_set) == 1 and not (owners_set & ambiguous_owners)
+        if len(owners_set) == 1
+        and not (owners_set & ambiguous_owners)
+        for owner_key in (next(iter(owners_set)),)
+        if not any(
+            _matches_owner_prefix(volume_key, inv_key, inv_stem)
+            for inv_key, inv_stem in invalid_owners
+        )
+        and not any(
+            j_key != owner_key and _matches_owner_prefix(volume_key, j_key, j_stem)
+            for j_key, j_stem in journal_owners
+        )
     }
     return existing_files, volume_owners
 

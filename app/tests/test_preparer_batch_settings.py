@@ -237,14 +237,49 @@ class PreparerBatchRouteTests(RouteCase):
             json.dumps({"volumes": ["three_2.zip"]}), encoding="utf-8"
         )
 
-        # Conflicting manifests claiming four_2_vol01.zip fail closed for both owners regardless of order.
+        # Conflicting manifests claiming four_2_vol01.zip fail closed for both owners
+        # and also drop uncontested volumes listed by an ambiguous owner.
         (outputs / "four_2_vol01.zip").write_bytes(b"dup")
+        (outputs / "four_2_vol02.zip").write_bytes(b"uncontested")
         (outputs / "four.zip.volumes.json").write_text(
             json.dumps({"volumes": ["four_2_vol01.zip"]}), encoding="utf-8"
         )
         (outputs / "four_2.zip.volumes.json").write_text(
-            json.dumps({"volumes": ["four_2_vol01.zip"]}), encoding="utf-8"
+            json.dumps({"volumes": ["four_2_vol01.zip", "four_2_vol02.zip"]}), encoding="utf-8"
         )
+        _, inv_owners = preparer._get_preparer_output_inventory(str(outputs))
+        self.assertNotIn("four_2_vol02.zip", inv_owners)
+
+        # Corrupt prefix manifests and conflicting pending journals must fail closed
+        # to match alexandria_zip_publication.get_zip_archive_family.
+        with tempfile.TemporaryDirectory() as extra_tmp:
+            extra = Path(extra_tmp)
+            (extra / "sib_2_vol01.zip").write_bytes(b"1")
+            (extra / "sib_2.zip.volumes.json").write_text(
+                json.dumps({"volumes": ["sib_2_vol01.zip"]}), encoding="utf-8"
+            )
+            (extra / "sib_2_vol01.zip.volumes.json").write_bytes(b"{bad")
+            ef, eo = preparer._get_preparer_output_inventory(str(extra))
+            self.assertTrue(preparer._is_output_name_used("sib.zip", ef, eo))
+            (extra / "sib_2_vol01.zip.volumes.json").unlink()
+            (extra / "sib_2_vol01.zip.volumes.pending.json").write_bytes(b"{}")
+            ef, eo = preparer._get_preparer_output_inventory(str(extra))
+            self.assertTrue(preparer._is_output_name_used("sib.zip", ef, eo))
+            (extra / "sib_2_vol01.zip.volumes.pending.json").unlink()
+            (extra / "sib_2.zip.volumes.pending.json").write_bytes(b"{}")
+            (extra / "other.zip.volumes.json").write_bytes(b"{bad")
+            ef, eo = preparer._get_preparer_output_inventory(str(extra))
+            self.assertFalse(preparer._is_output_name_used("sib.zip", ef, eo))
+            self.assertTrue(preparer._is_output_name_used("sib_2.zip", ef, eo))
+        with tempfile.TemporaryDirectory() as extra_tmp:
+            extra = Path(extra_tmp)
+            (extra / "nest_2_sub_vol01.zip").write_bytes(b"1")
+            (extra / "nest_2_sub.zip.volumes.json").write_text(
+                json.dumps({"volumes": ["nest_2_sub_vol01.zip"]}), encoding="utf-8"
+            )
+            (extra / "nest_2.zip.volumes.json").write_bytes(b"{bad")
+            ef, eo = preparer._get_preparer_output_inventory(str(extra))
+            self.assertTrue(preparer._is_output_name_used("nest.zip", ef, eo))
 
         # Calling _is_output_name_used without volume_owners fails closed for sibling prefixes.
         self.assertTrue(
@@ -389,6 +424,35 @@ class PreparerBatchRouteTests(RouteCase):
             with patch.object(preparer.stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_flag, create=True), \
                     patch.object(preparer.os, "lstat", return_value=reparse_stat):
                 self.assertIsNone(preparer._read_regular_file_bounded(str(manifest)))
+
+            # Exercise Windows no-O_NOFOLLOW identity checks (st_ino == 0, cross-device,
+            # mixed zero/non-zero, swap-and-swap-back fstat mismatch, and non-regular after_info).
+            payload = manifest.read_bytes()
+            mk_stat = lambda dev, ino, mode=stat.S_IFREG | 0o600: SimpleNamespace(
+                st_mode=mode, st_size=len(payload), st_dev=dev, st_ino=ino, st_file_attributes=0
+            )
+            saved_nofollow = getattr(preparer.os, "O_NOFOLLOW", None)
+            if saved_nofollow is not None:
+                delattr(preparer.os, "O_NOFOLLOW")
+            try:
+                for lseq, fstat_obj, expected in (
+                    ([mk_stat(1, 42), mk_stat(1, 42)], mk_stat(1, 42), payload),
+                    ([mk_stat(1, 0), mk_stat(1, 0)], mk_stat(1, 0), payload),
+                    ([mk_stat(1, 0), mk_stat(2, 0)], mk_stat(1, 0), None),
+                    ([mk_stat(1, 0), mk_stat(1, 0)], mk_stat(2, 0), None),
+                    ([mk_stat(1, 0), mk_stat(1, 42)], mk_stat(1, 0), None),
+                    ([mk_stat(1, 0), mk_stat(1, 0)], mk_stat(1, 42), None),
+                    ([mk_stat(1, 42), mk_stat(1, 0)], mk_stat(1, 42), None),
+                    ([mk_stat(1, 42), mk_stat(1, 42)], mk_stat(1, 99), None),
+                    ([mk_stat(1, 0), mk_stat(1, 0, mode=stat.S_IFIFO | 0o600)], mk_stat(1, 0), None),
+                ):
+                    with patch.object(preparer.os, "lstat", side_effect=lseq), \
+                            patch.object(preparer.os, "fstat", return_value=fstat_obj), \
+                            patch.object(preparer.os, "open", side_effect=lambda p, _f: real_open(p, os.O_RDONLY)):
+                        self.assertEqual(expected, preparer._read_regular_file_bounded(str(manifest)))
+            finally:
+                if saved_nofollow is not None:
+                    setattr(preparer.os, "O_NOFOLLOW", saved_nofollow)
 
         # FIFO manifest fails closed without blocking (real FIFO on POSIX + fstat TOCTOU mock on all platforms).
         with self.subTest(kind="manifest_fifo"):
