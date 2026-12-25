@@ -18958,6 +18958,7 @@
     , "tests.test_replaced_voice_lines.PersonaSaveTests.test_a_voice_edited_during_the_run_keeps_the_lines_rendered_since"
     , "tests.test_replaced_voice_lines.PersonaSaveTests.test_an_adapter_that_was_renamed_is_one_voice"
     , "tests.test_replaced_voice_lines.PersonaSaveTests.test_an_interrupted_save_never_leaves_a_new_voice_with_old_lines"
+    , "tests.test_replaced_voice_lines.PersonaSaveTests.test_an_unreadable_audio_file_does_not_lose_the_run"
     , "tests.test_replaced_voice_lines.PersonaSaveTests.test_damaged_lines_stay_as_they_are_and_the_voice_is_saved"
     , "tests.test_replaced_voice_lines.PersonaSaveTests.test_it_says_how_many_lines_were_reset"
     , "tests.test_replaced_voice_lines.PersonaSaveTests.test_it_takes_the_locks_in_the_order_of_a_page_save"
