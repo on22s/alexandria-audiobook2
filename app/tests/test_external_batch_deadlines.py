@@ -162,17 +162,33 @@ class ExternalBatchDeadlineTests(unittest.TestCase):
             self.assertEqual([],list(root.glob('*.pending.*')))
 
     def test_actual_partial_copy_failure_cleans_all_private_files_and_preserves_published_audio(self):
+        real_fdopen=tts.os.fdopen
+        class _FailingStagingWriter:
+            def __init__(self,handle,recorded):
+                self._handle=handle
+                self._recorded=recorded
+            def __enter__(self):
+                return self
+            def __exit__(self,*args):
+                return self._handle.__exit__(*args)
+            def write(self,chunk):
+                self._recorded.append(len(chunk))
+                self._handle.write(chunk[:16])
+                self._handle.flush()
+                raise OSError('fixture disk full')
         for kind in ('custom','clone'):
             with self.subTest(kind=kind),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);source=root/'source.wav';sf.write(source,np.full(240,.2),24000)
                 engine=self.engine();output=root/'temp_batch_0.wav';output.write_bytes(b'prior output')
                 lock=threading.Lock();provider=SimpleNamespace(predict_compatible=lambda *args,**kwargs:(str(source),))
                 copied=[]
-                def fail_copy(source_path,destination,*args,**kwargs):
-                    copied.append(str(destination));Path(destination).write_bytes(b'partial bytes')
-                    raise OSError('fixture disk full')
+                def fail_staging_open(fd,mode,*args,_recorded=copied,**kwargs):
+                    handle=real_fdopen(fd,mode,*args,**kwargs)
+                    if mode=='wb':
+                        return _FailingStagingWriter(handle,_recorded)
+                    return handle
                 config={'A':{'voice':'Ryan','ref_audio':str(source),'ref_text':'Reference'}}
-                with patch.object(engine,'_external_endpoint',return_value=(provider,lock)),patch.dict('sys.modules',{'gradio_client':SimpleNamespace(handle_file=lambda path:path)}),patch.object(tts.shutil,'copy',side_effect=fail_copy):
+                with patch.object(engine,'_external_endpoint',return_value=(provider,lock)),patch.dict('sys.modules',{'gradio_client':SimpleNamespace(handle_file=lambda path:path)}),patch.object(tts.os,'fdopen',side_effect=fail_staging_open):
                     result=engine._external_batch([{'index':0,'speaker':'A','text':'known'}],config,str(root),kind)
                 self.assertTrue(copied);self.assertEqual([],result['completed']);self.assertEqual([0],[i for i,_ in result['failed']])
                 self.assertEqual(b'prior output',output.read_bytes())

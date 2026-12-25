@@ -12,6 +12,16 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
+# Create a dedicated non-root user (UID/GID 1000 to match common Linux host
+# bind-mount ownership; Ubuntu 24.04 ships a default account at 1000).
+RUN existing_user="$(getent passwd 1000 | cut -d: -f1)" && \
+    if [ -n "$existing_user" ]; then userdel -r "$existing_user" 2>/dev/null || true; fi && \
+    if [ -n "$(getent passwd 1000)" ]; then userdel "$(getent passwd 1000 | cut -d: -f1)"; fi && \
+    existing_group="$(getent group 1000 | cut -d: -f1)" && \
+    if [ -n "$existing_group" ]; then groupdel "$existing_group"; fi && \
+    groupadd --gid 1000 alexandria && \
+    useradd --uid 1000 --gid 1000 --create-home --home-dir /var/lib/alexandria --shell /usr/sbin/nologin alexandria
+
 # Install Python dependencies. The image uses the Python of Ubuntu, and pip
 # changes that one only with this setting. requirements.txt has what qwen-tts
 # needs. Without --no-deps, it brings gradio and an older Pillow.
@@ -31,16 +41,25 @@ COPY tools/prepare_librosa_cache.py /alexandria/tools/prepare_librosa_cache.py
 COPY icon.png /alexandria/
 COPY builtin_lora/ /alexandria/builtin_lora/
 
-# Create directories for runtime data
-RUN mkdir -p /alexandria/scripts \
-    /alexandria/designed_voices \
-    /alexandria/clone_voices \
-    /alexandria/lora_models \
-    /alexandria/lora_datasets \
-    /alexandria/dataset_builder \
-    /alexandria/app/uploads
-
-RUN mkdir -p /alexandria/runtime
+# Create writable runtime data and cache directories for the non-root user.
+# Application code under /alexandria/app stays root-owned and read-only.
+RUN mkdir -p /alexandria/runtime/uploads \
+    /alexandria/runtime/scripts \
+    /alexandria/runtime/designed_voices \
+    /alexandria/runtime/clone_voices \
+    /alexandria/runtime/lora_models \
+    /alexandria/runtime/lora_datasets \
+    /alexandria/runtime/dataset_builder \
+    /alexandria/runtime/preparer_output \
+    /alexandria/runtime/voicelines \
+    /alexandria/runtime/reports \
+    /alexandria/runtime/logs/api \
+    /alexandria/runtime/run_history \
+    /alexandria/runtime/evaluation_reviews \
+    /alexandria/cache/huggingface \
+    /alexandria/cache/numba \
+    /alexandria/cache/torch && \
+    chown -R alexandria:alexandria /alexandria/runtime /alexandria/cache /alexandria/builtin_lora
 
 # Bind to 0.0.0.0 inside the container. This makes the app reachable from
 # outside the container/host — if that network isn't trusted, enable the auth
@@ -49,7 +68,15 @@ RUN mkdir -p /alexandria/runtime
 # the DNS-rebinding check refuses it (IPs and dotless names need nothing).
 ENV ALEXANDRIA_HOST=0.0.0.0
 ENV ALEXANDRIA_DATA_DIR=/alexandria/runtime
+ENV HF_HOME=/alexandria/cache/huggingface
+ENV NUMBA_CACHE_DIR=/alexandria/cache/numba
+ENV TORCH_HOME=/alexandria/cache/torch
 EXPOSE 4200
+
+USER alexandria
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+    CMD ["python", "-c", "import base64, os, sys, urllib.request; port = os.environ.get('ALEXANDRIA_PORT') or '4200'; req = urllib.request.Request(f'http://127.0.0.1:{port}/api/status/version'); pw = os.environ.get('ALEXANDRIA_AUTH_PASSWORD', ''); req.add_header('Authorization', 'Basic ' + base64.b64encode((os.environ.get('ALEXANDRIA_AUTH_USERNAME', 'alexandria') + ':' + pw).encode('utf-8')).decode('ascii')) if pw else None; opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); resp = opener.open(req, timeout=4); code = resp.status; resp.close(); sys.exit(0 if code == 200 else 1)"]
 
 # Prepare librosa's numba cache in one process before the app starts (#3715).
 # Run at container startup rather than during `docker build`, because numba's

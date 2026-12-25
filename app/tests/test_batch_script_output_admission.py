@@ -17,8 +17,8 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
     def fixture(self, policy='cancel', other_outputs=()):
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             root=Path(tmp);data=root/'data';data.mkdir()
-            source=data/'active.json';source.write_text('[{"text":"manual save"}]')
-            (root/'book.txt').write_text('Mira walked. “Hi!” she said.')
+            source=data/'active.json';source.write_text('[{"text":"manual save"}]', encoding='utf-8')
+            (root/'book.txt').write_text('Mira walked. “Hi!” she said.', encoding='utf-8')
             output=root/'book.json'
             for name,value in (('DATA_DIR',str(data)),('SCRIPTS_DIR',tmp),('SCRIPT_PATH',str(source)),
                                ('VOICE_CONFIG_PATH',str(data/'absent-voices.json'))):
@@ -42,7 +42,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
         if '--batch-backup-output' in command and output.exists():
             from utils import backup_file_with_timestamp
             backup_file_with_timestamp(str(output))
-        output.write_text('[{"text":"generated"}]')
+        output.write_text('[{"text":"generated"}]', encoding='utf-8')
         return 0,[]
 
     def test_cancel_rechecks_save_between_planning_and_worker_start(self):
@@ -57,13 +57,13 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
     def test_version_rechecks_disk_and_other_batch_reservations(self):
         with self.fixture('version') as (root,source,output,job,state,client):
             client.post('/api/scripts/save',json={'name':'book'})
-            occupied=root/'book_2.json';occupied.write_text('occupied-version')
+            occupied=root/'book_2.json';occupied.write_text('occupied-version', encoding='utf-8')
             reserved=root/'book_3.json';job={**job,'other_outputs':(str(reserved),)}
             before=output.read_bytes()
             with patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate):
                 script._run_batch_script_job(job,state,None,1)
-            self.assertEqual(before,output.read_bytes());self.assertEqual('occupied-version',occupied.read_text())
-            self.assertFalse(reserved.exists());self.assertEqual('generated',__import__('json').loads((root/'book_4.json').read_text())[0]['text'])
+            self.assertEqual(before,output.read_bytes());self.assertEqual('occupied-version',occupied.read_text(encoding='utf-8'))
+            self.assertFalse(reserved.exists());self.assertEqual('generated',__import__('json').loads((root/'book_4.json').read_text(encoding='utf-8'))[0]['text'])
             self.assertEqual('book_4',state['tasks'][0]['saved_as']);self.assertEqual('book',job['safe_stem'])
 
     def test_replace_backs_up_actual_saved_bytes_before_overwriting(self):
@@ -71,7 +71,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
             client.post('/api/scripts/save',json={'name':'book'});before=output.read_bytes()
             with patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate):
                 script._run_batch_script_job(job,state,None,1)
-            self.assertEqual('[{"text":"generated"}]',output.read_text())
+            self.assertEqual('[{"text":"generated"}]',output.read_text(encoding='utf-8'))
             backups=[p for p in root.iterdir() if p.name.startswith('book.json.bak')]
             self.assertEqual(1,len(backups));self.assertEqual(before,backups[0].read_bytes())
 
@@ -123,7 +123,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
         import core
         from fastapi import BackgroundTasks
         with self.fixture() as (root,source,output,job,state,client),contextlib.ExitStack() as stack:
-            (root/'book.txt').write_text('A short source story.')
+            (root/'book.txt').write_text('A short source story.', encoding='utf-8')
             self.assertEqual(200,client.post('/api/scripts/save',json={'name':'book'}).status_code)
             before=output.read_bytes()
             api_logs=root/'api-logs'
@@ -161,7 +161,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
         import core
         from fastapi import BackgroundTasks
         with self.fixture() as (root,source,output,job,state,client),contextlib.ExitStack() as stack:
-            (root/'book.txt').write_text('A short source story.')
+            (root/'book.txt').write_text('A short source story.', encoding='utf-8')
             api_logs=root/'api-logs'
             api_logs.mkdir()
             states=copy.deepcopy(core.process_state)
