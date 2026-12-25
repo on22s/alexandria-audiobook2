@@ -1,0 +1,109 @@
+"""Property tests for Step 1 scene-divider reconciliation (#3271). Synthetic text only."""
+import copy
+import unittest
+
+from hypothesis import example, given, strategies as st
+
+import pass_quality as pq
+from tests import hypothesis_profile  # noqa: F401 - register and load the bounded CI profile
+
+
+_SAFE_WORDS = st.sampled_from((
+    "Alice", "Bob", "Mara", "walked", "opened", "closed", "quietly",
+    "slowly", "through", "window", "door", "garden", "lantern", "bridge",
+))
+_SENTENCE = st.lists(_SAFE_WORDS, min_size=4, max_size=8).map(lambda ws: " ".join(ws) + ".")
+
+_SOURCE_DIVIDERS = st.sampled_from((
+    "***", "* * *", "＊ ＊ ＊", "_", "__", "___", "_ _ _",
+    "〇 〇 〇", "〇〇〇", "〇\u3000〇\u3000〇", "---", "◇", "◆", "⁂",
+))
+_REWRITE_DIVIDERS = st.sampled_from((
+    None, "***", "**_", "* * *", "_", "__", "___", "____",
+    r"\_", r"\_\_", "-", "--", "---", "—", "〇 〇 〇", "〇〇〇", "○ ○ ○", "◇", "◆",
+))
+_QUOTE_PAIRS = st.sampled_from((("“", "”"), ('"', '"'), ("‘", "’"), ("「", "」"), ("«", "»")))
+_CENSORED_BLANKS = st.sampled_from(("___", "______", "________"))
+_BAD_CENSORED_EDITS = st.sampled_from((None, "---", "_______", r"\_\_\_\_\_\_"))
+
+
+class DividerPropertyTests(unittest.TestCase):
+    def test_uses_shared_hypothesis_profile(self):
+        found = hypothesis_profile.given_test_settings(__import__(__name__, fromlist=["*"]))
+        self.assertTrue(found)
+        for name, configured in found.items():
+            self.assertIs(configured, hypothesis_profile.ACTIVE_SETTINGS, name)
+
+    @given(first=_SENTENCE, second=_SENTENCE, source_div=_SOURCE_DIVIDERS, edit=_REWRITE_DIVIDERS,
+           with_system=st.booleans())
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="***", edit="**_", with_system=False)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="***", edit="**_", with_system=True)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="__", edit=None, with_system=True)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="__", edit=r"\_\_", with_system=True)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="__", edit="___", with_system=False)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="__", edit="---", with_system=True)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="〇 〇 〇", edit=None, with_system=True)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="〇 〇 〇", edit="〇〇〇", with_system=True)
+    def test_any_divider_rewrite_or_drop_at_source_divider_passes_without_mutating(
+            self, first, second, source_div, edit, with_system):
+        if with_system:
+            source = f"{first}\n\n[Quest log updated.]\n\n{source_div}\n\n{second}"
+            prefix = [{"type": "NARRATOR", "text": first},
+                      {"type": "SYSTEM", "text": "[Quest log updated.]"}]
+        else:
+            source = f"{first}\n\n{source_div}\n\n{second}"
+            prefix = [{"type": "NARRATOR", "text": first}]
+        mid = [] if edit is None else [{"type": "NARRATOR", "text": edit}]
+        rows = [*prefix, *mid, {"type": "NARRATOR", "text": second}]
+        snapshot = copy.deepcopy(rows)
+        report = pq.validate_segment_quality(source, rows, model_system=with_system)
+        self.assertEqual(rows, snapshot)
+        self.assertTrue(report["passed"], report["findings"])
+
+    @given(first=_SENTENCE, second=_SENTENCE, quotes=_QUOTE_PAIRS,
+           blank=_CENSORED_BLANKS, bad_edit=_BAD_CENSORED_EDITS)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             quotes=("“", "”"), blank="______", bad_edit=None)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             quotes=("“", "”"), blank="______", bad_edit="---")
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             quotes=("“", "”"), blank="______", bad_edit="_______")
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             quotes=("“", "”"), blank="______", bad_edit=r"\_\_\_\_\_\_")
+    def test_censored_underscore_word_inside_quotes_is_never_treated_as_divider(
+            self, first, second, quotes, blank, bad_edit):
+        opener, closer = quotes
+        source = f"{first}\n\n{opener}{blank}{closer}\n\n{second}"
+        mid = [] if bad_edit is None else [{"type": "SPOKEN", "text": bad_edit}]
+        rows = [{"type": "NARRATOR", "text": first}, *mid, {"type": "NARRATOR", "text": second}]
+        report = pq.validate_segment_quality(source, rows)
+        self.assertFalse(report["passed"])
+
+    @given(first=_SENTENCE, second=_SENTENCE,
+           hallucinated=st.sampled_from(("**_", "_", "__", "___", "〇 〇 〇", "〇〇〇")))
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             hallucinated="**_")
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             hallucinated="___")
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             hallucinated="〇 〇 〇")
+    def test_hallucinated_word_char_divider_without_source_divider_is_rejected(
+            self, first, second, hallucinated):
+        source = f"{first}\n\n{second}"
+        rows = [{"type": "NARRATOR", "text": first},
+                {"type": "NARRATOR", "text": hallucinated},
+                {"type": "NARRATOR", "text": second}]
+        report = pq.validate_segment_quality(source, rows)
+        self.assertFalse(report["passed"])
+
+
+if __name__ == "__main__":
+    unittest.main()
