@@ -15703,6 +15703,7 @@
     , "tests.test_pip_audit.AuditReviewTests.test_only_exact_findings_pass_even_if_aliases_overlap"
     , "tests.test_pip_audit.AuditReviewTests.test_rejects_malformed_and_duplicate_reviews"
     , "tests.test_pip_audit.AuditReviewTests.test_rejects_noncanonical_and_malformed_versions"
+    , "tests.test_pip_audit.PipAuditTests.test_audit_job_declares_20_minute_timeout"
     , "tests.test_pip_audit.PipAuditTests.test_direct_installer_pins_are_audited_or_explicitly_excluded"
     , "tests.test_pip_audit.PipAuditTests.test_workflow_checks_unfiltered_report_and_preserves_audit_status"
   ]
