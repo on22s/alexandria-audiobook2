@@ -24,7 +24,6 @@ which is stale from the moment it lands. That mistake was made twice today and
 caught both times only by checking afterwards.
 """
 import argparse
-import locale
 import os
 from pathlib import Path
 import shutil
@@ -55,15 +54,16 @@ INDEXES = [
 
 def run(script, check, python):
     argv = [python, os.path.join(REPO, script)] + (["--check"] if check else [])
+    # A Windows code page lacks most characters (#3856). A name that UTF-8 can't hold is escaped, not an error.
+    environment = {**os.environ, "PYTHONIOENCODING": "utf-8:backslashreplace"}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        done = subprocess.run(argv, cwd=REPO, stdout=stdout, stderr=stderr)
+        done = subprocess.run(argv, cwd=REPO, stdout=stdout, stderr=stderr, env=environment)
         tails = []
         for stream in (stdout, stderr):
             stream.seek(0, os.SEEK_END)
             stream.seek(max(0, stream.tell() - OUTPUT_TAIL_BYTES))
             # A byte tail can begin within a multibyte character.
-            text = stream.read(OUTPUT_TAIL_BYTES).decode(
-                locale.getpreferredencoding(False), errors="replace")
+            text = stream.read(OUTPUT_TAIL_BYTES).decode("utf-8", errors="replace")
             tails.append(text.replace("\r\n", "\n").replace("\r", "\n"))
         return done.returncode == 0, "".join(tails).strip()
 
