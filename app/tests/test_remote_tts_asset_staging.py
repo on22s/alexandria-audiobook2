@@ -28,14 +28,15 @@ class RemoteTTSAssetStagingTests(unittest.TestCase):
             real_run=subprocess.run;transfers=[]
             def local_transport(argv,**kwargs):
                 if argv[0]=='ssh':
-                    command=' '.join(argv[2:])
+                    self.assertEqual(['ssh','--','fixture-only'],argv[:3])
+                    command=' '.join(argv[3:])
                     command=command.replace('/tmp/',str(remote)+'/')
                     result=real_run(['bash','-c',command],**kwargs)
                     result.stdout='Decorative SSH banner\n'+result.stdout.replace(str(remote)+'/','/tmp/')
                     return result
-                self.assertEqual('scp',argv[0]);destination=argv[2].split(':',1)[1]
+                self.assertEqual(['scp','--'],argv[:2]);destination=argv[3].split(':',1)[1]
                 native=remote/destination.removeprefix('/tmp/')
-                shutil.copy2(argv[1],native);transfers.append(native)
+                shutil.copy2(argv[2],native);transfers.append(native)
                 return SimpleNamespace(returncode=0,stdout='',stderr='')
             with patch.object(runner.subprocess,'run',side_effect=local_transport):
                 first=runner._stage_remote_tts_assets(payload,str(root),'fixture-only')
