@@ -23658,6 +23658,27 @@
     "tests.test_source_normalization_lossy.NeutralizeLossyResidueTest.test_neutralize_is_noop_on_clean_text"
     , "tests.test_source_normalization_lossy.NeutralizeLossyResidueTest.test_residue_no_rule_can_restore_is_neutralized_and_counted"
   ]
+  , "test_source_normalization_redos": [
+    "tests.test_source_normalization_redos.CyrillicWordParityTests.test_all_cyrillic_block_code_points_match_reference"
+    , "tests.test_source_normalization_redos.CyrillicWordParityTests.test_is_predominantly_latin_ascii_fast_path_matches_unicodedata"
+    , "tests.test_source_normalization_redos.CyrillicWordParityTests.test_seeded_random_differential_cyrillic_parity"
+    , "tests.test_source_normalization_redos.CyrillicWordParityTests.test_valid_and_edge_homoglyph_inputs_match_reference"
+    , "tests.test_source_normalization_redos.FrontMatterAnchorParityTests.test_valid_and_edge_front_matter_match_reference"
+    , "tests.test_source_normalization_redos.IllustrationCaptionParityTests.test_recorded_illustration_caption_validation_and_mapping"
+    , "tests.test_source_normalization_redos.IllustrationCaptionParityTests.test_seeded_random_differential_caption_parity"
+    , "tests.test_source_normalization_redos.IllustrationCaptionParityTests.test_valid_and_edge_illustration_captions_match_reference"
+    , "tests.test_source_normalization_redos.SourceNormalizationLinearTimeTests.test_cyrillic_word_issue_4163_repro_and_40k_adversarial_are_fast"
+    , "tests.test_source_normalization_redos.SourceNormalizationLinearTimeTests.test_front_matter_anchor_40k_adversarial_is_fast"
+    , "tests.test_source_normalization_redos.SourceNormalizationLinearTimeTests.test_illustration_caption_40k_matching_variants_are_fast"
+    , "tests.test_source_normalization_redos.SourceNormalizationLinearTimeTests.test_illustration_caption_issue_4163_repro_and_40k_adversarial_are_fast"
+    , "tests.test_source_normalization_redos.SourceNormalizationLinearTimeTests.test_scaling_from_2k_to_40k_stays_subquadratic"
+  ]
+  , "test_source_normalization_redos_properties": [
+    "tests.test_source_normalization_redos_properties.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
+    , "tests.test_source_normalization_redos_properties.SourceNormalizationRegexPropertyTests.test_cyrillic_word_regex_matches_reference"
+    , "tests.test_source_normalization_redos_properties.SourceNormalizationRegexPropertyTests.test_front_matter_anchor_regex_matches_reference"
+    , "tests.test_source_normalization_redos_properties.SourceNormalizationRegexPropertyTests.test_illustration_caption_regex_matches_reference"
+  ]
   , "test_source_phrase_index": [
     "tests.test_source_phrase_index.SourcePhraseIndexTests.test_index_is_lazy_reused_and_bound_to_each_source"
     , "tests.test_source_phrase_index.SourcePhraseIndexTests.test_known_overlap_boundaries_unicode_and_whitespace_cases"
