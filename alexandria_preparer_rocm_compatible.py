@@ -142,13 +142,9 @@ from alexandria_run_manifest import (
     ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
     get_run_identity, get_sample_path, get_saved_work, is_verified_artifact, mark_artifact_complete,
     validate_scratch_path, write_json_atomic, get_file_identity,
-    ZIP_NAME_MAX_BYTES as _ZIP_NAME_MAX_BYTES,
-    ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES as _ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES,
-    ZIP_VOLUME_LOCK_OVERHEAD_BYTES as _ZIP_VOLUME_LOCK_OVERHEAD_BYTES,
     ZIP_MAX_BASENAME_BYTES as _ZIP_MAX_BASENAME_BYTES,
     ZIP_MAX_LOCKED_BASENAME_BYTES as _ZIP_MAX_LOCKED_BASENAME_BYTES,
     ZIP_TRUNCATION_HASH_LEN as _ZIP_TRUNCATION_HASH_LEN,
-    ZIP_TRUNCATED_OUTPUT_TARGET_BYTES as _ZIP_TRUNCATED_OUTPUT_TARGET_BYTES,
     truncate_utf8_bytes as _truncate_utf8_bytes,
     bound_zip_output_path as _bound_zip_output_path,
 )
@@ -3499,7 +3495,7 @@ def _build_zip_volume_basename(
 ) -> str:
     """Build a volume basename that preserves output_stem prefix and fits within 255 UTF-8 bytes.
 
-    Short names that already fit within the byte budget are returned byte-for-byte unchanged.
+    A volume needs room for ".{V}.volumes.lock" only, so every name of up to 241 bytes stays unchanged.
     Overlong names are truncated on a UTF-8 boundary with a deterministic SHA-256 suffix
     computed from the full un-truncated name, keeping any _volNN tag right before the extension.
     """
@@ -3518,35 +3514,29 @@ def _build_zip_volume_basename(
         if reserve_vol_suffix_bytes is None
         else max(vol_suffix_bytes, reserve_vol_suffix_bytes)
     )
-    bare_len = (
-        len(f"{output_stem}_{'0' * _ZIP_TRUNCATION_HASH_LEN}{ext}".encode("utf-8"))
-        + effective_vol_bytes
-    )
-    if bare_len <= _ZIP_MAX_BASENAME_BYTES:
-        budget = _ZIP_MAX_BASENAME_BYTES
-    elif bare_len <= _ZIP_MAX_LOCKED_BASENAME_BYTES:
-        budget = _ZIP_MAX_LOCKED_BASENAME_BYTES
-    else:
+    bare_len = len(os.fsencode(output_basename)) + 1 + _ZIP_TRUNCATION_HASH_LEN + effective_vol_bytes
+    budget = _ZIP_MAX_LOCKED_BASENAME_BYTES
+    if bare_len > budget:
         raise RunStateError(f"ZIP output filename is too long for volume suffix: {output_basename}")
 
     group_max_len = (
-        len(untruncated.encode("utf-8")) - vol_suffix_bytes + effective_vol_bytes
+        len(os.fsencode(untruncated)) - vol_suffix_bytes + effective_vol_bytes
     )
     fits_untruncated = group_max_len <= budget
 
     if disambiguator is None:
         if fits_untruncated:
             return untruncated
-        digest = hashlib.sha256(untruncated_group.encode("utf-8")).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
+        digest = hashlib.sha256(os.fsencode(untruncated_group)).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
     else:
         if fits_untruncated:
             legacy_suffix = hashlib.sha256(disambiguator.encode("utf-8")).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
             untruncated_ref = Path(untruncated)
             legacy_candidate = f"{untruncated_ref.stem}_{legacy_suffix}{untruncated_ref.suffix}"
-            if len(legacy_candidate.encode("utf-8")) - vol_suffix_bytes + effective_vol_bytes <= budget:
+            if len(os.fsencode(legacy_candidate)) - vol_suffix_bytes + effective_vol_bytes <= budget:
                 return legacy_candidate
         digest = hashlib.sha256(
-            f"{untruncated_group}\0{disambiguator}".encode("utf-8")
+            os.fsencode(untruncated_group) + b"\0" + disambiguator.encode("utf-8")
         ).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
 
     meta_stem = "_".join(meta_parts)
@@ -3765,33 +3755,7 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
     logger.info(f"  ├─ Unique speaker/character/style combinations: {len(groups)}")
 
     import random
-    max_num_vols = max(
-        (len(group_metadata) + zip_max_files - 1) // zip_max_files
-        for group_metadata in groups.values()
-    )
-    max_vol_suffix_bytes = len(f"_vol{max_num_vols:02d}") if max_num_vols > 1 else 0
-    has_suffixed_volumes = len(groups) > 1 or max_num_vols > 1 or any(
-        (unique_speakers and len(unique_speakers) > 1)
-        or _sanitize_name_part(char) != "narrator"
-        or _sanitize_name_part(style) != "default"
-        for _speaker, char, style in groups
-    )
-    max_output_bytes = _ZIP_MAX_BASENAME_BYTES
-    truncated_target_bytes = None
-    if has_suffixed_volumes:
-        lock_limit = _ZIP_MAX_LOCKED_BASENAME_BYTES - (
-            1 + _ZIP_TRUNCATION_HASH_LEN + max_vol_suffix_bytes
-        )
-        max_output_bytes = min(_ZIP_MAX_BASENAME_BYTES, lock_limit)
-        truncated_target_bytes = min(
-            max_output_bytes,
-            _ZIP_MAX_BASENAME_BYTES - (1 + _ZIP_TRUNCATION_HASH_LEN + max(max_vol_suffix_bytes, len("_vol999"))),
-        )
-    bounded_output_path = _bound_zip_output_path(
-        output_path,
-        max_basename_bytes=max_output_bytes,
-        truncated_target_bytes=truncated_target_bytes,
-    )
+    bounded_output_path = _bound_zip_output_path(output_path)
     if bounded_output_path != output_path:
         logger.warning(
             f"Truncated overlong ZIP output filename to stay within 255-byte filesystem limit: "

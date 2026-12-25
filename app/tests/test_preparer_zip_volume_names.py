@@ -143,12 +143,14 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
         self.assertEqual("a🎭", preparer._truncate_utf8_bytes("a🎭b", 5))
         # 2-byte accented Latin: 3 bytes fits 1 char (2 bytes).
         self.assertEqual("é", preparer._truncate_utf8_bytes("ééé", 3))
-        # Exact bare_len == 220 boundary (meta_budget == -1) must drop metadata cleanly, not slice backwards.
-        exact_209_out = "a" * 205 + ".zip"
-        bounded_vol = preparer._build_zip_volume_basename(exact_209_out, ["METADATA_TOKEN"], "")
-        self.assertEqual(220, _utf8_len(bounded_vol))
-        self.assertTrue(bounded_vol.startswith("a" * 205 + "_"))
+        # Exact bare_len == 241 boundary (meta_budget == -1) must drop metadata cleanly, not slice backwards.
+        longest_out = "a" * 216 + ".zip"
+        bounded_vol = preparer._build_zip_volume_basename(longest_out, ["METADATA_TOKEN"], "vol100000")
+        self.assertEqual(241, _utf8_len(bounded_vol))
+        self.assertTrue(bounded_vol.startswith("a" * 216 + "_"))
         self.assertNotIn("METADATA", bounded_vol)
+        with self.assertRaises(preparer.RunStateError):
+            preparer._build_zip_volume_basename(longest_out, ["METADATA_TOKEN"], "vol1000000")
 
     def test_distinct_long_names_with_shared_prefix_produce_distinct_names(self):
         # Distinct long metadata tokens sharing the first 258 bytes.
@@ -182,6 +184,8 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
         # 227-byte name whose 226-byte extension leaves no room for the 10-char hash.
         with self.assertRaises(preparer.RunStateError):
             preparer._bound_zip_output_path("a." + "z" * 225)
+        # A 221-byte name is one byte too long: the journal's temporary file would have 256 bytes.
+        self.assertEqual(202, _utf8_len(preparer._bound_zip_output_path("x" * 217 + ".zip")))
         # 232-byte name whose 212-byte extension leaves < 10 bytes inside 220.
         with self.assertRaises(preparer.RunStateError):
             preparer._bound_zip_output_path("x" * 20 + "." + "z" * 211)
@@ -316,10 +320,10 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
                     self.assertLessEqual(_utf8_len(entry.name), 255, entry.name)
 
     def test_sanitized_collision_near_budget_boundary_stays_within_limit(self):
-        # Un-truncated name is 215 bytes (<= 220), so naive +11-byte collision suffix would be 226 (> 220).
+        # Un-truncated name is 236 bytes (<= 241), so naive +11-byte collision suffix would be 247 (> 241).
         rows = self._make_rows([
-            ("A" * 80, "B" * 80, "C" * 41 + "李"),
-            ("A" * 80, "B" * 80, "C" * 41 + "王"),
+            ("A" * 80, "B" * 80, "C" * 62 + "李"),
+            ("A" * 80, "B" * 80, "C" * 62 + "王"),
         ])
         output = self.root / "dataset.zip"
         preparer._create_zip_dataset(rows, str(output), zip_max_files=10, unique_speakers={"A" * 80, "Other"})
@@ -327,11 +331,11 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
         self.assertEqual(2, len(set(volumes)))
         self._assert_all_siblings_within_255(output.name, volumes)
         for name in volumes:
-            self.assertLessEqual(_utf8_len(name), preparer._ZIP_MAX_BASENAME_BYTES)
+            self.assertLessEqual(_utf8_len(name), preparer._ZIP_MAX_LOCKED_BASENAME_BYTES)
 
     def test_colliding_multivolume_group_keeps_consistent_hash_and_vol_suffix_placement(self):
-        # vol01 + legacy _<hash10> is 220 bytes (fits), while vol100 + _<hash10> is 221 (> 220).
-        meta = ["A" * 191]
+        # vol01 + legacy _<hash10> is 241 bytes (fits), while vol100 + _<hash10> is 242 (> 241).
+        meta = ["A" * 212]
         reserve = len("_vol100")
         vol01 = preparer._build_zip_volume_basename(
             "dataset.zip", meta, "vol01", disambiguator="('a',)", reserve_vol_suffix_bytes=reserve
@@ -344,8 +348,8 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
         self.assertEqual(vol01[:-len("_vol01.zip")], vol100[:-len("_vol100.zip")])
         self._assert_all_siblings_within_255("dataset.zip", [vol01, vol100])
 
-        # Non-colliding group where vol01 alone fits (220 bytes) but vol100 exceeds 220 bytes.
-        meta_nc = ["A" * 202]
+        # Non-colliding group where vol01 alone fits (241 bytes) but vol100 exceeds 241 bytes.
+        meta_nc = ["A" * 223]
         nc01 = preparer._build_zip_volume_basename(
             "dataset.zip", meta_nc, "vol01", reserve_vol_suffix_bytes=reserve
         )
@@ -354,6 +358,28 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
         )
         self.assertEqual(nc01[:-len("_vol01.zip")], nc100[:-len("_vol100.zip")])
         self._assert_all_siblings_within_255("dataset.zip", [nc01, nc100])
+
+    def _get_planned_names(self, rows, output, **options):
+        """Return the names that _create_zip_dataset() asks for, without the cost of the ZIP files."""
+        with mock.patch.object(preparer, "apply_zip_volume_set", side_effect=InterruptedError) as publish:
+            with self.assertRaises(InterruptedError):
+                preparer._create_zip_dataset(rows, str(output), **options)
+        return publish.call_args.args[1]
+
+    def test_three_long_groups_that_sanitize_to_one_name_stay_distinct(self):
+        rows = self._make_rows([("A" * 80, "B" * 80, "C" * 70 + letter) for letter in "李王語"])
+        names = self._get_planned_names(rows, self.root / "dataset.zip", unique_speakers={"A" * 80, "Other"})
+        self.assertEqual(3, len(set(names)), names)
+        self._assert_all_siblings_within_255("dataset.zip", names)
+
+    def test_all_volumes_of_a_group_share_one_stem_past_volume_99(self):
+        # vol01 has 241 bytes and fits. vol100 has 242, so the whole group gets the hash.
+        rows = self._make_rows([("A" * 80, "B" * 80, "C" * 61)] * 100)
+        names = self._get_planned_names(
+            rows, self.root / "dataset.zip", zip_max_files=1, unique_speakers={"A" * 80, "Other"})
+        self.assertEqual(100, len(set(names)))
+        self.assertEqual(1, len({name.rpartition("_vol")[0] for name in names}), names[:1] + names[-1:])
+        self._assert_all_siblings_within_255("dataset.zip", names)
 
     def test_batch_get_output_name_matches_preparer_bound_for_long_stems(self):
         first_dir = self.root / "first"
@@ -386,15 +412,58 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "<batch-output-name>", "exec"), ns)
         self.assertEqual(out_first, ns["get_output_name"](str(first)))
 
+    def test_volume_names_that_fit_with_their_lock_stay_unchanged(self):
+        # ".{V}.volumes.lock" is the longest file beside a volume V, so V can have 241 bytes.
+        for style_len, expected_unchanged in ((30, True), (50, True), (51, False)):
+            style = "T" * style_len
+            legacy = [f"alexandria_dataset_{'S' * 80}_{'C' * 80}_{style}_vol{n:02d}.zip" for n in (1, 2)]
+            with self.subTest(volume_bytes=_utf8_len(legacy[0])):
+                rows = self._make_rows([("S" * 80, "C" * 80, style)] * 2)
+                output = self.root / str(style_len) / "alexandria_dataset.zip"
+                output.parent.mkdir()
+                if expected_unchanged:
+                    # Volumes of an older release have no list. The new set must replace them, not refuse them.
+                    for name in legacy:
+                        with zipfile.ZipFile(output.parent / name, "w") as archive:
+                            archive.writestr("metadata.jsonl", "{}\n")
+                preparer._create_zip_dataset(rows, str(output), zip_max_files=1, unique_speakers={"S" * 80, "Other"})
+                volumes = json.loads(Path(str(output) + ".volumes.json").read_text(encoding="utf-8"))["volumes"]
+                self.assertEqual(expected_unchanged, volumes == legacy)
+                self._assert_all_siblings_within_255(output.name, volumes)
+
+    def test_names_that_are_not_utf8_do_not_stop_the_batch(self):
+        # A name from an old ZIP or CD can hold bytes that are not UTF-8. Python reads them as lone surrogates.
+        # No file is made: macOS and Windows refuse such a name.
+        for stem in ("caf\udce9", "caf\udce9" + "b" * 230):
+            with self.subTest(length=len(stem)):
+                name = batch.get_output_name(str(self.root / f"{stem}.wav"))
+                self.assertLessEqual(len(os.fsencode(name)), 220)
+                self.assertEqual(name, preparer._bound_zip_output_path(name))
+                volume = preparer._build_zip_volume_basename(name, ["S" * 80, "C" * 80, "T" * 80], "vol01")
+                self.assertLessEqual(len(os.fsencode(volume)), 241)
+        self.assertTrue(batch.get_output_name("caf\udce9.wav").startswith("alexandria_dataset_caf\udce9_"))
+        if os.name != "nt":  # The limit counts the bytes on disk. Such a character has one there, and three on Windows.
+            fits = "\udce9" * 216 + ".zip"
+            self.assertEqual(fits, preparer._bound_zip_output_path(fits))
+            self.assertEqual("ab", preparer._truncate_utf8_bytes("a\udce9bc", 3))
+
+        batch_run = batch.BatchProcessor(str(self.root / "model.gguf"))
+        (self.root / "model.gguf").write_bytes(b"GGUF")
+        good = self.root / "good.wav"
+        _write_wav(good)
+        with mock.patch.object(Path, "is_file", return_value=True), mock.patch.object(batch, "logger"):
+            valid = batch_run.validate_files([str(self.root / "caf\udce9.wav"), str(good)])
+        self.assertIn(str(good), valid)
+
     def test_truncation_strips_trailing_separators_and_honors_ext_floor(self):
         out = preparer._bound_zip_output_path("a" * 185 + "___" + "b" * 40 + ".zip")
         self.assertNotIn("___", out)
         self.assertNotIn("__", out)
         self.assertLessEqual(_utf8_len(out), preparer._ZIP_MAX_BASENAME_BYTES)
 
-        vol = preparer._build_zip_volume_basename("dataset.zip", ["a" * 190 + "___" + "b" * 40], "vol01")
+        vol = preparer._build_zip_volume_basename("dataset.zip", ["a" * 210 + "___" + "b" * 40], "vol01")
         self.assertNotIn("__", vol)
-        self.assertLessEqual(_utf8_len(vol), preparer._ZIP_MAX_BASENAME_BYTES)
+        self.assertLessEqual(_utf8_len(vol), preparer._ZIP_MAX_LOCKED_BASENAME_BYTES)
 
         # Extension between 193 and 210 bytes requires target_bytes >= ext_bytes + hash_len.
         long_ext_out = preparer._bound_zip_output_path("a" * 30 + "." + "z" * 204)
@@ -507,31 +576,10 @@ class ZipVolumeNamePropertyTests(unittest.TestCase):
 
         vol_tag = f"vol{num_vols:02d}" if num_vols > 1 else ""
         vol_suffix_bytes = len(f"_{vol_tag}") if vol_tag else 0
-        has_suffix = bool(meta_parts) or num_vols > 1
-        max_out = preparer._ZIP_MAX_BASENAME_BYTES
-        target_out = None
-        if has_suffix:
-            lock_limit = preparer._ZIP_MAX_LOCKED_BASENAME_BYTES - (
-                1 + preparer._ZIP_TRUNCATION_HASH_LEN + vol_suffix_bytes
-            )
-            max_out = min(max_out, lock_limit)
-            target_out = min(
-                max_out,
-                preparer._ZIP_MAX_BASENAME_BYTES - (
-                    1 + preparer._ZIP_TRUNCATION_HASH_LEN + max(vol_suffix_bytes, len("_vol999"))
-                ),
-            )
-        bounded_output = preparer._bound_zip_output_path(
-            raw_output, max_basename_bytes=max_out, truncated_target_bytes=target_out
-        )
+        bounded_output = preparer._bound_zip_output_path(raw_output)
         # Valid UTF-8 and idempotent.
         self.assertEqual(bounded_output, bounded_output.encode("utf-8").decode("utf-8"))
-        self.assertEqual(
-            bounded_output,
-            preparer._bound_zip_output_path(
-                bounded_output, max_basename_bytes=max_out, truncated_target_bytes=target_out
-            ),
-        )
+        self.assertEqual(bounded_output, preparer._bound_zip_output_path(bounded_output))
         # All output-level sidecars fit within 255 UTF-8 bytes.
         for sibling in (
             bounded_output,
@@ -553,9 +601,9 @@ class ZipVolumeNamePropertyTests(unittest.TestCase):
         publication._get_names(Path(bounded_output), [vol_name])
         if vol_tag:
             self.assertTrue(vol_name.endswith(f"_{vol_tag}.zip"), vol_name)
-        # Short inputs that already fit stay byte-for-byte identical to the legacy name.
+        # Every name that fits on disk with its sidecars stays byte-for-byte identical to the legacy name.
         legacy = _legacy_volume_basename(raw_output, meta_parts, vol_tag)
-        if _utf8_len(raw_output) <= max_out and _utf8_len(legacy) <= preparer._ZIP_MAX_BASENAME_BYTES:
+        if _utf8_len(raw_output) <= 220 and _utf8_len(legacy) <= 241:
             self.assertEqual(legacy, vol_name)
 
     @example(
@@ -583,8 +631,6 @@ class ZipVolumeNamePropertyTests(unittest.TestCase):
         self.assertNotEqual(name_a, name_b)
         for name in (name_a, name_b):
             self.assertLessEqual(_utf8_len(f".{name}.volumes.lock"), 255)
-            self.assertLessEqual(_utf8_len(f".{name}.volumes-stage-12345678"), 255)
-            self.assertLessEqual(_utf8_len(f".{name}.volumes.pending.json.12345678.tmp"), 255)
             self.assertTrue(name.endswith("_vol01.zip"))
 
     def test_property_tests_use_the_shared_hypothesis_profile(self):

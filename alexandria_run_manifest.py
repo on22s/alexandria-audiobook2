@@ -58,40 +58,33 @@ ZIP_TRUNCATED_OUTPUT_TARGET_BYTES = (
 
 
 def truncate_utf8_bytes(text, max_bytes):
-    """Return the longest UTF-8-valid prefix of text fitting within max_bytes."""
+    """Return the longest UTF-8-valid prefix of text fitting within max_bytes.
+
+    os.fsencode() also accepts a file name that is not valid UTF-8, for example from an old ZIP or CD.
+    """
     if max_bytes <= 0:
         return ""
-    encoded = text.encode("utf-8")
+    encoded = os.fsencode(text)
     if len(encoded) <= max_bytes:
         return text
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def bound_zip_output_path(
-    output_path,
-    *,
-    max_basename_bytes=ZIP_MAX_BASENAME_BYTES,
-    truncated_target_bytes=None,
-):
+def bound_zip_output_path(output_path):
     """Bound an output ZIP basename so its publication sidecars fit within 255 UTF-8 bytes.
 
-    Output paths whose basename already fits within max_basename_bytes are returned unchanged.
+    Output paths whose basename already fits within ZIP_MAX_BASENAME_BYTES are returned unchanged.
     """
     parent, basename = os.path.split(output_path)
-    if len(basename.encode("utf-8")) <= max_basename_bytes:
+    if len(os.fsencode(basename)) <= ZIP_MAX_BASENAME_BYTES:
         return output_path
     output_ref = Path(basename)
     stem, ext = output_ref.stem, output_ref.suffix
-    ext_bytes = len(ext.encode("utf-8"))
-    if max_basename_bytes - ext_bytes < ZIP_TRUNCATION_HASH_LEN:
+    ext_bytes = len(os.fsencode(ext))
+    if ZIP_MAX_BASENAME_BYTES - ext_bytes < ZIP_TRUNCATION_HASH_LEN:
         raise RunStateError(f"ZIP output filename extension is too long: {basename}")
-    target_bytes = (
-        ZIP_TRUNCATED_OUTPUT_TARGET_BYTES
-        if truncated_target_bytes is None
-        else truncated_target_bytes
-    )
-    target_bytes = min(max_basename_bytes, max(target_bytes, ext_bytes + ZIP_TRUNCATION_HASH_LEN))
-    digest = hashlib.sha256(basename.encode("utf-8")).hexdigest()[:ZIP_TRUNCATION_HASH_LEN]
+    target_bytes = max(ZIP_TRUNCATED_OUTPUT_TARGET_BYTES, ext_bytes + ZIP_TRUNCATION_HASH_LEN)
+    digest = hashlib.sha256(os.fsencode(basename)).hexdigest()[:ZIP_TRUNCATION_HASH_LEN]
     prefix_budget = target_bytes - ext_bytes - 1 - ZIP_TRUNCATION_HASH_LEN
     prefix = truncate_utf8_bytes(stem, prefix_budget).rstrip("_-")
     new_basename = f"{prefix}_{digest}{ext}" if prefix else f"{digest}{ext}"
