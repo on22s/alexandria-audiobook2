@@ -118,17 +118,15 @@ _ACRO_ON_ASCII_UPPER = (1, 4, 3, 4, 4)
 
 
 def _get_max_abbreviation_len(additional_abbreviations):
-    if not additional_abbreviations:
-        return _MAX_ABBREVIATION_LEN
-    if isinstance(additional_abbreviations, (tuple, list, set, frozenset, dict)):
-        max_len = _MAX_ABBREVIATION_LEN
-        for item in additional_abbreviations:
-            if not isinstance(item, str):
-                return None
-            if len(item) > max_len:
-                max_len = len(item)
-        return max_len
-    return None
+    if type(additional_abbreviations) not in (tuple, list, set, frozenset, dict):
+        return None
+    max_len = _MAX_ABBREVIATION_LEN
+    for item in additional_abbreviations:
+        if type(item) is not str:
+            return None
+        if len(item) > max_len:
+            max_len = len(item)
+    return max_len
 
 
 class _DotPrefixScanner:

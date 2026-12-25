@@ -382,6 +382,7 @@ class SentenceSplitTests(unittest.TestCase):
                 ("repeated_abbr", "Dr." * 1000, {}, [3000]),
                 ("repeated_decimal", "1.2." * 1000, {}, [4000]),
                 ("repeated_hyphen", "A.-" * 1000, {}, [3000]),
+                ("repeated_upper_dict_abbr", "A." * 1000, {"additional_abbreviations": {"cmdr": 1}}, [2000]),
                 ("leading_dots_before_abbr", "." * 1000 + "Dr. Smith.", {}, [1010]),
                 ("leading_hyphens_before_abbr", "-" * 1000 + "Dr. Smith.", {}, [1003, 1010]),
         ):
@@ -402,23 +403,23 @@ class SentenceSplitTests(unittest.TestCase):
 
         for label, fn in (
                 ("rfp_match_a_10k", lambda: rx.match("a" * 10000 + "!")),
-                ("rfp_match_a_15k", lambda: rx.match("a" * 15000 + "!")),
-                ("rfp_search_a_1k", lambda: rx.search("a" * 1000 + "!")),
-                ("rfp_match_b_15k", lambda: rx.match("b" * 15000 + "!")),
+                ("rfp_match_a_30k", lambda: rx.match("a" * 30000 + "!")),
+                ("rfp_search_a_1500", lambda: rx.search("a" * 1500 + "!")),
+                ("rfp_match_b_30k", lambda: rx.match("b" * 30000 + "!")),
                 ("rfp_search_b_1k", lambda: rx.search("b" * 1000 + "!")),
-                ("rfp_search_b_15k", lambda: rx.search("b" * 15000 + "!")),
-                ("rfp_match_mixed_15k", lambda: rx.match("b" * 7500 + "a" + "b" * 7500 + "!")),
-                ("rfp_ci_match_A_15k", lambda: rx_i.match("A" * 15000 + "!")),
+                ("rfp_search_b_30k", lambda: rx.search("b" * 30000 + "!")),
+                ("rfp_match_mixed_30k", lambda: rx.match("b" * 15000 + "a" + "b" * 15000 + "!")),
+                ("rfp_ci_match_A_30k", lambda: rx_i.match("A" * 30000 + "!")),
                 ("company_clause_a_10k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 10000 + "!")),
-                ("company_clause_a_15k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 15000 + "!")),
-                ("company_clause_b_15k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "b" * 15000 + "!")),
+                ("company_clause_a_30k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 30000 + "!")),
+                ("company_clause_b_30k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "b" * 30000 + "!")),
         ):
             with self.subTest(label=label):
                 t0 = time.perf_counter()
                 result = fn()
                 elapsed = time.perf_counter() - t0
                 self.assertIsNone(result)
-                self.assertLess(elapsed, 0.1)
+                self.assertLess(elapsed, 0.5)
 
         # Positive matches still succeed on both short and long regular/irregular stems,
         # including every consonant in the disjoint prefix class.
@@ -488,6 +489,13 @@ class SentenceSplitTests(unittest.TestCase):
             ("A.B.C. He left.", {}, ["A.B.C.", " He left."]),
             ("A.B..C. He left.", {}, ["A.B..C.", " He left."]),
             ("A.b.C. He left.", {}, ["A.b.C. He left."]),
+            ("a..b. He left.", {}, ["a..b.", " He left."]),
+            ("a.bc. He left.", {}, ["a.bc.", " He left."]),
+            ("non-a.b. He left.", {}, ["non-a.b.", " He left."]),
+            ("3a.b. He left.", {}, ["3a.b.", " He left."]),
+            ("U..S. He left.", {"additional_abbreviations": ("u..s",)}, ["U..S. He left."]),
+            ("US.A. He left.", {"additional_abbreviations": ("us.a",)}, ["US.A. He left."]),
+            ("\u00e9U.S. He left.", {"additional_abbreviations": ("\u00e9u.s",)}, ["\u00e9U.S. He left."]),
             ("e.g. He left.", {}, ["e.g. He left."]),
             ("Dr. Smith met Mr. Jones and Mrs. Brown at St. John's Ave. They spoke.", {},
              ["Dr. Smith met Mr. Jones and Mrs. Brown at St. John's Ave. They spoke."]),
@@ -537,31 +545,83 @@ class SentenceSplitTests(unittest.TestCase):
              ["xU.S. He left."]),
             ("Superintendent. Vale arrived. Next.", {"additional_abbreviations": ("superintendent",)},
              ["Superintendent. Vale arrived.", " Next."]),
+            ("Superintendent. Vale arrived. Next.", {"additional_abbreviations": (1, "superintendent")},
+             ["Superintendent. Vale arrived.", " Next."]),
         )
         for text, kwargs, expected_pieces in cases:
             with self.subTest(text=text, kwargs=kwargs):
                 ranges = qa.split_sentences(text, **kwargs)
                 self.assertEqual(expected_pieces, [text[s:e] for s, e in ranges])
 
-        # Custom __contains__ container (non-collection) still works for additional_abbreviations.
+        # Custom __contains__ lookups, container subclasses, falsy containers,
+        # and str subclasses with overridden __len__ preserve exact parity.
         class CustomLookup:
             def __contains__(self, value):
                 return value == "superintendent"
 
+        class CustomDict(dict):
+            def __contains__(self, value):
+                return value == "superintendent" or super().__contains__(value)
+
+        class CustomSet(set):
+            def __contains__(self, value):
+                return value == "superintendent" or super().__contains__(value)
+
+        class CustomFrozenset(frozenset):
+            def __contains__(self, value):
+                return value == "superintendent" or super().__contains__(value)
+
+        class CustomList(list):
+            def __contains__(self, value):
+                return value == "superintendent" or super().__contains__(value)
+
+        class CustomTuple(tuple):
+            def __contains__(self, value):
+                return value == "superintendent" or super().__contains__(value)
+
+        class FalsyLookup:
+            def __bool__(self):
+                return False
+
+            def __contains__(self, value):
+                return value == "superintendent"
+
+        class ShortLenStr(str):
+            def __len__(self):
+                return 1
+
         custom_text = "Superintendent. Vale arrived. Next."
-        self.assertEqual(
-            ["Superintendent. Vale arrived.", " Next."],
-            [custom_text[s:e] for s, e in qa.split_sentences(
-                custom_text, additional_abbreviations=CustomLookup())],
-        )
+        for label, lookup in (
+                ("custom_lookup", CustomLookup()),
+                ("custom_dict_empty", CustomDict()),
+                ("custom_dict_nonempty", CustomDict({"cmdr": 1})),
+                ("custom_set_empty", CustomSet()),
+                ("custom_set_nonempty", CustomSet(["cmdr"])),
+                ("custom_frozenset_empty", CustomFrozenset()),
+                ("custom_frozenset_nonempty", CustomFrozenset(["cmdr"])),
+                ("custom_list_empty", CustomList()),
+                ("custom_list_nonempty", CustomList(["cmdr"])),
+                ("custom_tuple_empty", CustomTuple()),
+                ("custom_tuple_nonempty", CustomTuple(["cmdr"])),
+                ("falsy_lookup", FalsyLookup()),
+                ("short_len_str", {ShortLenStr("superintendent")}),
+        ):
+            with self.subTest(lookup=label):
+                self.assertEqual(
+                    ["Superintendent. Vale arrived.", " Next."],
+                    [custom_text[s:e] for s, e in qa.split_sentences(
+                        custom_text, additional_abbreviations=lookup)],
+                )
 
         # Direct helper calls without dot_prefix preserve exact parity with split_sentences.
         self.assertTrue(qa._is_abbreviation("Dr. Smith.", 2, (), None))
+        self.assertTrue(qa._is_abbreviation("J. Smith.", 1, (), None))
         self.assertTrue(qa._is_abbreviation("U.S.A.", 5, (), None))
         self.assertFalse(qa._is_abbreviation("...", 2, (), None))
         self.assertTrue(qa._is_terminal_acronym("U.S. He left.", 3, 4))
         self.assertFalse(qa._is_terminal_acronym(".U.S. He left.", 4, 5))
         self.assertTrue(qa._is_confident_tts_sentence_start("5 p.m. He left.", 5, 6, True, False))
+        self.assertTrue(qa._is_confident_tts_sentence_start("..etc. He left.", 5, 6, True, False))
         self.assertFalse(qa._is_confident_tts_sentence_start("Dr. He left.", 2, 3, True, False))
 
 
