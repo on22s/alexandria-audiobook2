@@ -146,11 +146,12 @@ _XML_QUOTED_VALUE_BYTES_RE = re.compile(rb'"([^"]*)"|\'([^\']*)\'')
 _XML_START_TAG_BYTES_RE = re.compile(rb'<([^\s<>/?!][^>\s/]*)')
 _XML_ATTLIST_LITERAL_MIN_BYTES = 64
 _PREDEFINED_XML_ENTITY_BYTES = frozenset(name.encode('ascii') for name in _PREDEFINED_XML_ENTITIES)
-try:
-    from compression.zstd import ZstdError as _ZstdError
-    _EXTRA_CORRUPT_ZIP_ERRORS = (_ZstdError,)
-except ImportError:
-    _EXTRA_CORRUPT_ZIP_ERRORS = ()
+_zstd_error = getattr(getattr(zipfile, 'zstd', None), 'ZstdError', None)
+_EXTRA_CORRUPT_ZIP_ERRORS = (
+    (_zstd_error,)
+    if isinstance(_zstd_error, type) and issubclass(_zstd_error, BaseException)
+    else ()
+)
 _HTML_OR_ENTITY_PROJECTION_RE = re.compile(
     rf'<!ENTITY|{HTML_PROJECTION_RE.pattern}', HTML_PROJECTION_RE.flags)
 XHTML_NS = "http://www.w3.org/1999/xhtml"
