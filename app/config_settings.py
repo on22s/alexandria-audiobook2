@@ -468,7 +468,10 @@ class AppConfig(BaseModel):
                 if not isinstance(parsed, dict):
                     raise ValueError("Raw provider request body must be a JSON object")
                 updated["provider_extra_body"] = parsed
-            _reject_nonfinite(updated.get("provider_extra_body"))
+            _reject_nonfinite(
+                updated.get("provider_extra_body"),
+                max_depth=_MAX_CONFIG_JSON_DEPTH - 2,
+            )
             data = {**data, section: updated}
         return data
 

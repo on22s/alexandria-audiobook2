@@ -8,6 +8,8 @@ import sys
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
+from tests import hypothesis_profile  # noqa: F401
 
 import app as app_module
 import config_settings
@@ -905,3 +907,156 @@ class ConfigEncodingDepthAndFiniteJsonTests(unittest.TestCase):
             validated = config_settings.AppConfig.model_validate(result.data)
             self.assertEqual(nested_body, validated.llm.provider_extra_body)
             self.assertEqual(-2.0, validated.generation.presence_penalty)
+
+    @staticmethod
+    def _nested_value(depth: int, container: str = "dict", *, empty: bool = False, leaf=0):
+        """Build a value nesting exactly ``depth`` containers deep."""
+        if empty:
+            node = {} if container == "dict" else []
+            start = 1
+        else:
+            node = leaf
+            start = 0
+        for _ in range(start, depth):
+            node = {"a": node} if container == "dict" else [node]
+        return node
+
+    def test_depth_250_vs_251_boundary_matches_across_load_restore_and_routes(self):
+        client = TestClient(app_module.app, raise_server_exceptions=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            for container in ("dict", "list"):
+                for empty in (False, True):
+                    with self.subTest(side="file", container=container, empty=empty):
+                        ok_doc = {"unknown": self._nested_value(249, container, empty=empty)}
+                        bad_doc = {"unknown": self._nested_value(250, container, empty=empty)}
+                        path.write_text(json.dumps(ok_doc), encoding="utf-8")
+                        ok_res = config_settings.load_app_config_result(str(path))
+                        self.assertFalse(ok_res.needs_backup)
+                        self.assertEqual((), ok_res.warnings)
+
+                        path.write_text(json.dumps(bad_doc), encoding="utf-8")
+                        bad_res = config_settings.load_app_config_result(str(path))
+                        self.assertEqual({}, bad_res.data)
+                        self.assertTrue(bad_res.needs_backup)
+                        self.assertEqual(("$",), tuple(w.field for w in bad_res.warnings))
+
+            for section in ("llm", "llm_local", "llm_remote"):
+                with self.subTest(side="restore", section=section):
+                    ok_inner = self._nested_value(248, "dict", empty=True)
+                    bad_inner = self._nested_value(249, "dict", empty=True)
+                    config_settings.AppConfig.restore_exact_provider_body({
+                        section: {"provider_extra_body": ok_inner}
+                    })
+                    config_settings.AppConfig.restore_exact_provider_body({
+                        section: {
+                            "provider_extra_body_raw": True,
+                            "provider_extra_body_json": json.dumps(ok_inner),
+                        }
+                    })
+                    with self.assertRaises(ValueError):
+                        config_settings.AppConfig.restore_exact_provider_body({
+                            section: {"provider_extra_body": bad_inner}
+                        })
+                    with self.assertRaises(ValueError):
+                        config_settings.AppConfig.restore_exact_provider_body({
+                            section: {
+                                "provider_extra_body_raw": True,
+                                "provider_extra_body_json": json.dumps(bad_inner),
+                            }
+                        })
+
+            for mode in ("struct", "raw"):
+                for empty in (False, True):
+                    for inner_kind in ("dict", "list"):
+                        with self.subTest(side="routes", mode=mode, empty=empty, inner_kind=inner_kind):
+                            if path.exists():
+                                path.unlink()
+                            ok_payload = json.loads(json.dumps(self.VALID_DOC))
+                            bad_payload = json.loads(json.dumps(self.VALID_DOC))
+                            if inner_kind == "dict":
+                                ok_inner = self._nested_value(248, "dict", empty=empty)
+                                bad_inner = self._nested_value(249, "dict", empty=empty)
+                            else:
+                                ok_inner = {"a": self._nested_value(247, "list", empty=empty)}
+                                bad_inner = {"a": self._nested_value(248, "list", empty=empty)}
+                            if mode == "struct":
+                                ok_payload["llm_local"]["provider_extra_body"] = ok_inner
+                                bad_payload["llm_local"]["provider_extra_body"] = bad_inner
+                            else:
+                                ok_payload["llm_local"]["provider_extra_body_raw"] = True
+                                ok_payload["llm_local"]["provider_extra_body_json"] = json.dumps(ok_inner)
+                                bad_payload["llm_local"]["provider_extra_body_raw"] = True
+                                bad_payload["llm_local"]["provider_extra_body_json"] = json.dumps(bad_inner)
+                            with patch.object(system_module, "CONFIG_PATH", str(path)):
+                                preview_bad = client.post("/api/config/preview", json=bad_payload)
+                                save_bad = client.post("/api/config", json=bad_payload)
+                                self.assertEqual(400, preview_bad.status_code)
+                                self.assertEqual(400, save_bad.status_code)
+                                self.assertFalse(path.exists())
+
+                                save_ok = client.post("/api/config", json=ok_payload)
+                                self.assertEqual(200, save_ok.status_code, save_ok.text)
+                                reloaded = config_settings.load_app_config_result(str(path))
+                                self.assertFalse(reloaded.needs_backup)
+                                self.assertEqual((), reloaded.warnings)
+                                get_ok = client.get("/api/config")
+                                self.assertEqual(200, get_ok.status_code)
+                                self.assertFalse(get_ok.json()["config_needs_backup"])
+
+    def test_utf8_bom_non_dict_roots_and_extreme_finite_floats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            for raw in (b"\xef\xbb\xbf[]", b'\xef\xbb\xbf"x"', b"\xef\xbb\xbf123", b"\xef\xbb\xbfnull"):
+                with self.subTest(raw=raw):
+                    path.write_bytes(raw)
+                    res = config_settings.load_app_config_result(str(path))
+                    self.assertEqual({}, res.data)
+                    self.assertTrue(res.needs_backup)
+                    self.assertEqual(
+                        ("Configuration must be a JSON object",),
+                        tuple(w.message for w in res.warnings),
+                    )
+
+            payload = (
+                '{"unknown":{"max":1.7976931348623157e+308,"neg_max":-1.7976931348623157e+308,'
+                '"big":1e308,"neg_big":-1e308,"zero":0.0,"neg_zero":-0.0,"tiny":1e-308,"under":1e-400}}'
+            )
+            path.write_text(payload, encoding="utf-8")
+            res = config_settings.load_app_config_result(str(path))
+            self.assertFalse(res.needs_backup)
+            self.assertEqual((), res.warnings)
+            self.assertEqual(1e308, res.data["unknown"]["big"])
+            self.assertEqual(-1e308, res.data["unknown"]["neg_big"])
+            self.assertEqual(0.0, res.data["unknown"]["under"])
+
+    @given(
+        depth=st.integers(min_value=1, max_value=260),
+        container=st.sampled_from(["dict", "list"]),
+        empty=st.booleans(),
+        with_bom=st.booleans(),
+        finite_val=st.floats(allow_nan=False, allow_infinity=False),
+    )
+    @example(depth=250, container="dict", empty=True, with_bom=True, finite_val=1e308)
+    @example(depth=251, container="dict", empty=True, with_bom=False, finite_val=0.0)
+    @example(depth=251, container="list", empty=True, with_bom=False, finite_val=-0.0)
+    def test_property_bom_roundtrip_and_depth_limit(self, depth, container, empty, with_bom, finite_val):
+        doc = (
+            {"unknown": self._nested_value(depth - 1, container, empty=empty, leaf=finite_val)}
+            if depth > 1
+            else {"unknown": finite_val}
+        )
+        raw = json.dumps(doc).encode("utf-8")
+        if with_bom:
+            raw = b"\xef\xbb\xbf" + raw
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_bytes(raw)
+            res = config_settings.load_app_config_result(str(path))
+        self.assertEqual(depth > 250, res.needs_backup)
+        try:
+            system_module._validate_settings_json(doc)
+            accepted_by_route = True
+        except Exception:
+            accepted_by_route = False
+        self.assertEqual(depth <= 250, accepted_by_route)

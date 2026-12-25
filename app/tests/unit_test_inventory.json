@@ -5004,10 +5004,13 @@
   , "test_config_regressions": [
     "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_depth_1500_json_in_config_file_is_marked_damaged_without_recursion_error"
     , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_depth_1500_json_in_restore_exact_provider_body_raises_value_error"
+    , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_depth_250_vs_251_boundary_matches_across_load_restore_and_routes"
     , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_invalid_utf8_bytes_return_damaged_result_without_crashing"
     , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_nonfinite_json_constants_and_overflow_floats_are_marked_damaged"
+    , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_property_bom_roundtrip_and_depth_limit"
     , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_restore_exact_provider_body_rejects_nonfinite_structured_and_raw_values"
     , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_utf8_bom_config_loads_normally_without_backup_flag"
+    , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_utf8_bom_non_dict_roots_and_extreme_finite_floats"
     , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_utf8_bom_with_damaged_json_or_double_bom_still_flags_backup"
     , "tests.test_config_regressions.ConfigEncodingDepthAndFiniteJsonTests.test_valid_config_without_bom_and_moderate_nesting_preserve_exact_parity"
     , "tests.test_config_regressions.ConfigTests.test_an_update_never_starts_from_settings_that_could_not_be_read"
