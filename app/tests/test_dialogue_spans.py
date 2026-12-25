@@ -9882,6 +9882,7 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
             ('王明说:"快走吧!"林芳说:"好?"', 9, ["快走吧!", "好?"]),
             ('王明说:"快走吧。"㐀点了点头。', 9, ["快走吧。"]),
             ('王明说:"快走吧。"𠀀点了点头。', 9, ["快走吧。"]),
+            ('王明说:"快走吧。"𰀀点了点头。', 9, ["快走吧。"]),
             ('王明说:"快走吧。"豈点了点头。', 9, ["快走吧。"]),
             ('"すぐ行こう！"と花子が言った。', 7, ["すぐ行こう！"]),
             ('太郎は言った:"すぐ行こう。"花子が答えた:"うん。"', 14, ["すぐ行こう。", "うん。"]),
@@ -9893,6 +9894,7 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
             ('"지금 출발해야 해..."라고 민수가 말했다.', 13, ["지금 출발해야 해..."]),
             (nfd_ko, nfd_ko.index('"', 1), [unicodedata.normalize("NFD", "지금 출발해야 해.")]),
             ('"진짜?"ㅋ 민수가 웃었다.', 4, ["진짜?"]),
+            ('他走了。"快走吧。"林芳说。', 9, ["快走吧。"]),
         ):
             with self.subTest(src=src):
                 self.assertEqual('"', src[close_pos])
@@ -9907,8 +9909,9 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
         # Full-width straight quote also matches _is_closer_shaped.
         self.assertTrue(dialogue_spans._is_closer_shaped('王明说：＂快走吧。＂林芳说。', 9))
 
-        # Opposite cases stay False / deferred: non-CJK scripts, digits, terms without
-        # sentence punctuation, commas, colons, U+2026 ellipsis, spaces, inch marks, contractions.
+        # Opposite cases stay False: non-CJK scripts, digits, Hangul fillers, terms without
+        # sentence punctuation, commas, colons, U+2026 ellipsis, spaces, inch marks, contractions,
+        # non-straight marks, glued openers, unpaired paragraphs, and position 0.
         for src, pos in (
             ('"Wait."said Jim.', 6),
             ('"Stop!"shouted Jim.', 6),
@@ -9926,23 +9929,61 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
             ('王明说:"快走吧。"２林芳说。', 9),
             ('王明说:"快走吧。"Tom说。', 9),
             ('王明说:"快走吧。"Ａ林芳说。', 9),
+            ('"你好。"\u3164他说', 4),
+            ('"你好。"\u115f他说', 4),
+            ('"你好。"\u1160他说', 4),
+            ('"你好。"\uffa0他说', 4),
             ('"猫"が好きだ。', 2),
             ('他写下了"风"字。', 6),
             ('"사과"라고 적혀 있었다.', 3),
             ('"快走吧，"林芳说。', 5),
             ('王明说:"快走吧。"', 4),
+            ('他走了。"快走吧。"林芳说。', 4),
             ('"快走吧…"林芳说。', 5),
             ('"快走吧。 "林芳说。', 6),
             ('木板宽6"左右。', 4),
             ("I don't know.", 5),
+            ('»你好。»林芳说。', 4),
+            ('王明说:"快走吧。"林芳应了一声:"好。', 9),
+            ('王明说:快走吧。"林芳说。', 8),
+            ('지금 출발해야 해."라고 민수가 말했다.', 10),
             ('"林', 0),
+            ('"你好。', 0),
+            ('"...你好。"', 0),
         ):
             with self.subTest(negative=src, pos=pos):
-                self.assertIn(src[pos], ('"', "'"))
+                self.assertIn(src[pos], ('"', "'", "»"))
                 self.assertFalse(dialogue_spans._is_closer_shaped(src, pos))
+
+        # Glued openers after sentence punctuation must not break carried inner terms,
+        # verse reopen, or 3-mark curly-title spans.
+        from pass_quality import _get_carried_paragraph_reading
+        for term_src in ('"사과" ."안녕?"', '"猫"。"犬"と言った。', '"사과" 그가 말했다."안녕?"'):
+            with self.subTest(carried=term_src):
+                ana = {"unverified_carried_ranges": [(0, 0)], "initial_outer_opener": '"'}
+                self.assertTrue(_get_carried_paragraph_reading(term_src, ana).get("regions"))
+        for verse_src, expected in (
+            ('"first\n"second\n"third\nhe said."안녕?"', ['second\n"third\nhe said."안녕?']),
+            ('"first\n"second\n"third\nhe said."안녕?" "x', ['second\n"third\nhe said."안녕?']),
+            ('"first\n"second\n"third".', ['first\n"second\n"third']),
+        ):
+            with self.subTest(verse=verse_src):
+                self.assertEqual(expected, [verse_src[a:b] for a, b in spoken_spans(verse_src, "paired_quotes")])
+        for title_src, kept_spoken in (
+            ('他说:"“书名”他说。"好"她。', ["书名", "好"]),
+            ('그가 말했다:"“제목”그가 말했다."좋아"그녀.', ["제목", "좋아"]),
+        ):
+            with self.subTest(curly_title=title_src):
+                qa = analyze_outer_quote_regions(title_src, auto_quote_roles=True)
+                self.assertTrue(qa.get("auto_quote_unverified"))
+                self.assertEqual(kept_spoken, [r["text"] for r in qa["regions"] if r["type"] == "SPOKEN"])
 
         for damaged in (
             '"Wait."said Jim.',
+            '"你好。"\u3164他说',
+            '"你好。"\u115f他说',
+            '"你好。"\u1160他说',
+            '"你好。"\uffa0他说',
             '"猫"が好きだ。',
             '"사과"라고 적혀 있었다.',
             '王明说:"快走吧。"2林芳说。',
@@ -9966,8 +10007,9 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
         lead=st.sampled_from(["", "王明说:", "王明说：", "太郎は言った:", "민수가 "]),
         body=st.sampled_from(["快走吧", "すぐ行こう", "지금 출발해야 해", "好"]),
         stop=st.sampled_from([".", "!", "?", "。", "！", "？"]),
-        cjk_follow=st.sampled_from(["林", "と", "ケ", "라", "㐀", "𠀀", "豈", "ｶ", "\u1105", "ㅋ"]),
-        non_cjk_follow=st.sampled_from(["s", "T", "d", "с", "ε", "א", "ق", "क", "เ", "2", "２", "Ａ"]),
+        cjk_follow=st.sampled_from(["林", "と", "ケ", "라", "㐀", "𠀀", "𰀀", "豈", "ｶ", "\u1105", "ㅋ"]),
+        non_cjk_follow=st.sampled_from(["s", "T", "d", "с", "ε", "א", "ق", "क", "เ", "2", "２", "Ａ",
+                                        "\u3164", "\u115f", "\u1160", "\uffa0"]),
         non_stop=st.sampled_from(["", ",", "，", ":", "：", "—", "…", " "]),
     )
     @example(lead="王明说:", body="快走吧", stop="。", cjk_follow="林", non_cjk_follow="s", non_stop="，")
