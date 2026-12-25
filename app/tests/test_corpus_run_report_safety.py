@@ -646,6 +646,7 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         self.assertNotIn('\x00', report)
         self.assertIn(r'\ud800', report)
         self.assertIn(r'\ud800', stderr)
+        stderr.encode('utf-8')
         # Ensure real UTF-8 main() path also writes report instead of raising UnicodeEncodeError.
         attempts = self.output / 'corpus_attempts.json'
         attempts.write_text(json.dumps(self.make_index(rows), ensure_ascii=True), encoding='utf-8')
@@ -655,6 +656,14 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
             rc_main = self.module.main()
         self.assertEqual(1, rc_main)
         self.assertNotIn('Corpus report failed:', stderr_main.getvalue())
+        stderr_main.getvalue().encode('utf-8')
+        stderr_err = io.StringIO()
+        with patch.object(sys, 'argv', argv), \
+                patch.object(self.module, 'save_corpus_report', side_effect=ValueError('surrogate \ud800 error')), \
+                redirect_stderr(stderr_err):
+            self.assertEqual(1, self.module.main())
+        stderr_err.getvalue().encode('utf-8')
+        self.assertIn(r'\ud800', stderr_err.getvalue())
         self.assertIn('5 pair(s) failed; 1 completed; 3 attempted.',
                       (self.output / 'aggregated_report.md').read_text(encoding='utf-8'))
         # Only-unattempted report must exit 1 even with 0 failures.
@@ -714,8 +723,9 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
                 patch.object(os, 'fstat', side_effect=lambda fd: zero_ino_stat(real_fstat(fd))):
             self.assertEqual({'ok': True}, self.module._load_json_file(real_json))
 
-        # Oversize JSON rejected via fstat/size cap before decoding, and also when growing during read.
-        with patch.object(self.module, 'MAX_JSON_BYTES', 4):
+        # Oversize JSON rejected via lstat/fstat size cap before os.open, and also when growing during read.
+        with patch.object(self.module, 'MAX_JSON_BYTES', 4), \
+                patch.object(os, 'open', side_effect=AssertionError('os.open must not run on oversize lstat')):
             with self.assertRaisesRegex(ValueError, 'maximum size'):
                 self.module._load_json_file(real_json)
 
@@ -742,6 +752,15 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
             manifest.symlink_to(self.output / 'missing_target.json')
             with self.assertRaisesRegex(ValueError, 'regular file'):
                 self.module._get_dataset_identity_locked(out_zip)
+
+            # Symlinked summary_path inside run_dir is rejected before hashing the target.
+            sym_row = make_valid_completed_row(self.module, self.output, self.run_dir, 'sym_sum_row')
+            sym_summary = self.run_dir / 'sym_regular.summary.json'
+            sym_summary.symlink_to(Path(sym_row['summary_path']))
+            sym_row['summary_path'] = str(sym_summary)
+            with patch.object(self.module, 'get_file_identity', side_effect=AssertionError('must not hash symlink')):
+                with self.assertRaisesRegex(ValueError, 'regular file'):
+                    self.module.get_annotation_metrics(sym_row)
 
         # FIFO rejected without blocking across _load_json_file, run_corpus, and symlinked summary_path.
         if hasattr(os, 'mkfifo'):
@@ -783,6 +802,7 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         for payload in (
             '{"a":"' + '\\u005b' * 500 + '"}',
             '{"a":"' + '\\"' * 500 + '"}',
+            '{"a":"\\"' + '[' * 101 + '"}',
             '{"a":"' + '\\\\' * 500 + '\\[' * 500 + '"}',
             '{"a":"' + '\\\\' * 200000 + '"}',
             '{"a":"\\\\\\""}',
