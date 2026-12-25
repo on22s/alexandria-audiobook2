@@ -1,5 +1,4 @@
 """A ‘…’ speech that is long, that goes on in the next paragraph, or that holds a possessive is no narration (#3784)."""
-import time
 import unittest
 from dataclasses import replace
 from unittest import mock
@@ -9,6 +8,7 @@ import three_pass_generate as worker
 from generate_script import LLMGenParams
 from tests.test_issue_2928_comma_quotes import get_client, get_part_client
 from tests.test_quote_role_parse_gate import CARD, HEARD, UNPARSED
+from tests.test_text_check_growth import count_calls
 
 LIMIT = pq._SINGLE_QUOTE_MAX_SPAN
 WALK = "I walked down to the harbour and counted the boats, and then I walked back again. "
@@ -37,8 +37,9 @@ class Step1TestCase(unittest.TestCase):
     def run_step1(self, chunk, rows, later=()):
         """-> (the saved rows, was the first reply accepted?) for a chunk that the chunks `later` follow"""
         client = get_client(rows)
-        saved = worker.segment_chunk_adaptively(
-            client, "stub", chunk, self.params, quote_analysis=next(pq.iter_chunk_quote_analyses([chunk, *later])))
+        # Without a style, because the chunk is no book. `test_quotation_style` has these shapes in a book with a clear style.
+        analysis = next(pq.iter_chunk_quote_analyses([chunk, *later], style=""))
+        saved = worker.segment_chunk_adaptively(client, "stub", chunk, self.params, quote_analysis=analysis)
         return saved, client.chat.completions.create.call_count == 1
 
     def assert_replies(self, chunk, right, *wrong, later=()):
@@ -181,16 +182,16 @@ class LongSingleQuotesTests(Step1TestCase):
         self.assertEqual([-1, 50, 50, 50, 70], [get_reach(position) for position in (2, 3, 20, 40, 61)])
         self.assertEqual(-1, pq.get_range_reach([])(5))
 
-    def test_a_long_chunk_of_open_speeches_stays_fast(self):
+    def test_a_long_chunk_of_open_speeches_takes_no_square_of_steps(self):
+        # Counted, because a slow computer once failed the same test with a time limit.
         for piece in ("‘ab ", "‘The boys’ boats\n\n", "‘" + WALK, "'tis ‘so ", "‘a “b” c\n\n", "‘a “…” b\n\n", "‘…’ ‘x ",
                       "‘heaps’ of ", "‘The boys’ boats, ‘so.’\n\n"):
-            chunk = (TAG + piece * (30_000 // len(piece)))[:30_000]
-            with self.subTest(piece=piece[:12]):
-                before = time.process_time()
-                next(pq.iter_chunk_quote_analyses([chunk], earlier_reading=True))
-                middle = time.process_time()
-                next(pq.iter_chunk_quote_analyses([chunk]))
-                self.assertLess(time.process_time() - middle, 3 * (middle - before) + 5)
+            for style in ("", "''" if piece.startswith("'") else "‘’"):
+                samples = [(TAG + piece * (size // len(piece)))[:size] for size in (5_000, 10_000)]
+                short, long = (count_calls(lambda text=sample, style=style: next(
+                    pq.iter_chunk_quote_analyses([text], style=style))) for sample in samples)
+                with self.subTest(piece=piece[:12], style=style):
+                    self.assertLess(long, 2.6 * short)
 
 
 class EarlyEndTests(Step1TestCase):
