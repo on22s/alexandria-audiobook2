@@ -47,10 +47,16 @@ _VOICE_DESIGN_SAVE_JSON_RE = re.compile(
     r"/api/voice_design/save\b.*?-d\s+'(\{[^\n']+\})'",
     re.DOTALL,
 )
+_VOICE_DESIGN_PREVIEW_JSON_RE = re.compile(
+    r"/api/voice_design/preview\b.*?-d\s+'(\{[^\n']+\})'",
+    re.DOTALL,
+)
 _PREVIEW_FILE_VALUE_RE = re.compile(r'"preview_file"\s*:\s*"([^"]*)"')
-_PLACEHOLDER_WIN_USER_PATH_RE = re.compile(r"[A-Za-z]:[/\\]Users[/\\]<[^>\s/\\]+>[/\\]")
+_PLACEHOLDER_WIN_USER_PATH_RE = re.compile(
+    r"(?:[A-Z]:[/\\]Users[/\\]<[^>\s/\\]+>|%USERPROFILE%|\$env:USERPROFILE)[/\\]", re.IGNORECASE
+)
 _CONCRETE_USER_PATH_RE = re.compile(
-    r"(?:[A-Za-z]:[/\\]Users|(?:^|[\s'\"(`])/(?:Users|home))[/\\]([^<%\s/\\'\"]+)"
+    r"(?:[A-Z]:|(?<![\w.>-])(?:/[a-z])?)[/\\]+(?:Users|home)[/\\]+([^<%$\s/\\'\"]+)", re.IGNORECASE
 )
 
 
@@ -70,6 +76,9 @@ class DocsWikiAccuracyTests(unittest.TestCase):
                 save_payloads = _VOICE_DESIGN_SAVE_JSON_RE.findall(text)
                 self.assertEqual(1, len(save_payloads), f"Expected 1 save example in {name}")
                 payload = json.loads(save_payloads[0])
+                preview_payloads = _VOICE_DESIGN_PREVIEW_JSON_RE.findall(text)
+                self.assertEqual(1, len(preview_payloads), f"Expected 1 preview example in {name}")
+                preview_payload = json.loads(preview_payloads[0])
 
                 preview_file = payload.get("preview_file")
                 self.assertEqual("preview_123.wav", preview_file)
@@ -86,7 +95,8 @@ class DocsWikiAccuracyTests(unittest.TestCase):
                     designed_dir = os.path.join(tmp, "designed_voices")
                     previews_dir = os.path.join(designed_dir, "previews")
                     os.makedirs(previews_dir, exist_ok=True)
-                    Path(previews_dir, "preview_123.wav").write_bytes(b"RIFFdemo")
+                    preview_path = Path(previews_dir, "preview_123.wav")
+                    preview_path.write_bytes(b"RIFFdemo")
                     manifest_path = os.path.join(designed_dir, "manifest.json")
 
                     with (
@@ -94,6 +104,14 @@ class DocsWikiAccuracyTests(unittest.TestCase):
                         patch.object(voice_design_router, "DESIGNED_VOICES_DIR", designed_dir),
                         patch.object(voice_design_router, "DESIGNED_VOICES_MANIFEST", manifest_path),
                     ):
+                        # Every real preview leaves this receipt, and save refuses other text.
+                        preview_req = voice_design_router.VoiceDesignPreviewRequest(**preview_payload)
+                        voice_design_router._write_preview_receipt(
+                            "preview_123.wav", str(preview_path), seed=preview_req.seed,
+                            language=preview_req.language or "english",
+                            description=preview_req.description,
+                            sample_text=preview_req.sample_text,
+                        )
                         saved = voice_design_router._save_voice_design(
                             voice_design_router.VoiceDesignSaveRequest(**payload)
                         )

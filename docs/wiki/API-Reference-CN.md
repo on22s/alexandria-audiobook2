@@ -211,7 +211,7 @@ curl -X POST http://127.0.0.1:4200/api/voice_design/preview \
 # save a preview as a designed voice
 curl -X POST http://127.0.0.1:4200/api/voice_design/save \
   -H "Content-Type: application/json" \
-  -d '{"name": "warm_narrator", "description": "A warm, deep male voice", "sample_text": "Hello.", "preview_file": "preview_123.wav"}'
+  -d '{"name": "warm_narrator", "description": "A warm, deep male voice with a calm and steady tone", "sample_text": "Hello, how are you?", "preview_file": "preview_123.wav"}'
 
 curl http://127.0.0.1:4200/api/voice_design/list
 curl -X DELETE http://127.0.0.1:4200/api/voice_design/<voice_id>
