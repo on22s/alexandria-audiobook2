@@ -8,6 +8,7 @@ import contextlib
 import errno
 import hashlib
 import json
+import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import re
@@ -163,6 +164,14 @@ def _unique_pairs(pairs):
     return result
 
 
+def _is_reserved_windows_name(part):
+    # AFTER-PY310: use ntpath.isreserved directly (3.13)
+    isreserved = getattr(ntpath, 'isreserved', None)
+    if isreserved is not None:
+        return isreserved(part)
+    return PureWindowsPath(part).is_reserved()
+
+
 def _relative_name(name):
     if (not isinstance(name, str) or not name or len(name) > 4096 or '\\' in name or '\0' in name
             or any(ord(character) < 32 or character in '<>:"|?*' for character in name)
@@ -174,7 +183,7 @@ def _relative_name(name):
     parts = Path(name).parts
     if (len(name.encode('utf-8')) > 4096 or len(parts) > 128
             or any(len(part.encode('utf-8')) > 255 or ':' in part
-                   or part.endswith(('.', ' ')) or PureWindowsPath(part).is_reserved()
+                   or part.endswith(('.', ' ')) or _is_reserved_windows_name(part)
                    for part in parts)):
         raise ValueError('Recovery artifact path is not portable')
     return name

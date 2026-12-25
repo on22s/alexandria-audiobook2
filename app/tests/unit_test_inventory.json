@@ -2299,6 +2299,11 @@
     , "tests.test_book_recovery_archive.BookRecoveryArchiveTests.test_verification_honors_cancel_while_reading_receipt_marker_and_manifest"
     , "tests.test_book_recovery_archive.BookRecoveryArchiveTests.test_verifier_rechecks_earlier_payloads_after_later_reads"
     , "tests.test_book_recovery_archive.BookRecoveryArchiveTests.test_verifier_rechecks_payload_after_receipt_read"
+    , "tests.test_book_recovery_archive.PortableRecoveryNameTests.test_property_reserved_windows_names_rejected_without_warning"
+    , "tests.test_book_recovery_archive.PortableRecoveryNameTests.test_property_safe_non_reserved_names_accepted_without_warning"
+    , "tests.test_book_recovery_archive.PortableRecoveryNameTests.test_reserved_windows_names_rejected_without_deprecation_warning"
+    , "tests.test_book_recovery_archive.PortableRecoveryNameTests.test_safe_non_reserved_names_accepted_without_deprecation_warning"
+    , "tests.test_book_recovery_archive.PortableRecoveryNameTests.test_uses_ntpath_isreserved_when_available_and_falls_back_when_absent"
   ]
   , "test_book_recovery_inventory": [
     "tests.test_book_recovery_inventory.BookRecoveryInventoryTests.test_changed_book_identity_is_refused_during_inventory"
