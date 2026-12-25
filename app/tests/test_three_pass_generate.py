@@ -126,18 +126,18 @@ class PassHelperTests(unittest.TestCase):
                          analysis["repairs"][0]["code"])
 
     def test_nested_curly_quotes_keep_outer_dialogue_boundary(self):
-        source = 'Subaru “My plan to “impress everyone” has failed.” Emilia nodded.'
+        source = 'Vunaro “My plan to “impress everyone” has failed.” Nelora nodded.'
         self.assertEqual(
             [{"type": "SPOKEN", "text": "My plan to impress everyone has failed.",
-              "source_label": "Subaru"},
-             {"type": "NARRATOR", "text": "Emilia nodded."}],
+              "source_label": "Vunaro"},
+             {"type": "NARRATOR", "text": "Nelora nodded."}],
             tp.split_outer_quote_regions(source))
 
     def test_inner_curly_open_can_share_outer_close(self):
-        source = 'Emilia “I have to say this “I will not do that!”\n\nThey left.'
+        source = 'Nelora “I have to say this “I will not do that!”\n\nThey left.'
         self.assertEqual(
             [{"type": "SPOKEN", "text": "I have to say this I will not do that!",
-              "source_label": "Emilia"},
+              "source_label": "Nelora"},
              {"type": "NARRATOR", "text": "They left."}],
             tp.split_outer_quote_regions(source))
 
@@ -226,12 +226,12 @@ class PassHelperTests(unittest.TestCase):
                         self.assertFalse(any("source_label" in row for row in rows))
         for name, gap, quote in (("Coroner", ": ", "Yes"), ("The Judge", ":\n\n", "Yes"),
                                  ("Coroner", "：", "Yes"),
-                                 ("Subaru", " ", "My plan to “impress everyone” has failed."),
+                                 ("Vunaro", " ", "My plan to “impress everyone” has failed."),
                                  ("Beatrice", " ", "Took it? …"), ("Anne", " ", "Go!"),
                                  ("Anne", " ", "Go?"), ("Anne", " ", "Wait—"),
                                  ("Anne", " ", "Wait--")):
             with self.subTest(name=name, quote=quote):
-                rows = tp.split_outer_quote_regions(f"{name}{gap}“{quote}” Emilia nodded.")
+                rows = tp.split_outer_quote_regions(f"{name}{gap}“{quote}” Nelora nodded.")
                 self.assertEqual(name, rows[0].get("source_label"))
 
     def test_corner_labels_include_groups_and_pronouns(self):
@@ -1987,7 +1987,7 @@ class AttributionContextKnobTests(unittest.TestCase):
 
     SEG = [{"type": "NARRATOR", "text": "Earlier that day the party had argued."},
            {"type": "SPOKEN", "text": "We should go back."},
-           {"type": "NARRATOR", "text": "Ranta slurped his soup."},
+           {"type": "NARRATOR", "text": "Tovin slurped his soup."},
            {"type": "SPOKEN", "text": "Tell us already."},
            {"type": "SPOKEN", "text": "Don't underestimate me!"},
            {"type": "NARRATOR", "text": "The fire burned low."},
@@ -2007,12 +2007,12 @@ class AttributionContextKnobTests(unittest.TestCase):
     def test_attribute_request_is_unchanged_without_surround_and_wrapped_with_it(self):
         params = LLMGenParams(structured_output="off")
         batch = [{"type": "SPOKEN", "text": "Tell us already."}]
-        _, plain = tp.build_attribute_request(batch, params, ["RANTA"])
-        _, same = tp.build_attribute_request(batch, params, ["RANTA"],
+        _, plain = tp.build_attribute_request(batch, params, ["TOVIN"])
+        _, same = tp.build_attribute_request(batch, params, ["TOVIN"],
                                              surround={"before": "", "after": ""})
         self.assertEqual(plain, same)
         _, wrapped = tp.build_attribute_request(
-            batch, params, ["RANTA"], surround={"before": "B-text", "after": "A-text"})
+            batch, params, ["TOVIN"], surround={"before": "B-text", "after": "A-text"})
         self.assertTrue(wrapped.startswith(tp.SURROUND_BEFORE_HEADER + "\nB-text\n\n"))
         self.assertTrue(wrapped.endswith("\n\n" + tp.SURROUND_AFTER_HEADER + "\nA-text"))
         self.assertIn(plain, wrapped)          # the measured body is untouched inside

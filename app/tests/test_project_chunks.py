@@ -141,7 +141,7 @@ class UnspeakablePassthroughTest(unittest.TestCase):
     def test_elongation_moves_into_instruct(self):
         from project import get_speakable_entries
         from verbalization import ELONGATION_HINT
-        entries = [{"speaker": "ERIS", "instruct": "Cheerful.", "text": "Yaaay~"}]
+        entries = [{"speaker": "TEVA", "instruct": "Cheerful.", "text": "Yaaay~"}]
         out = get_speakable_entries(entries)
         self.assertEqual(out[0]["text"], "Yaaay")
         self.assertIn("Cheerful.", out[0]["instruct"])
@@ -149,7 +149,7 @@ class UnspeakablePassthroughTest(unittest.TestCase):
 
     def test_clean_entry_is_unchanged(self):
         from project import get_speakable_entries
-        entries = [{"speaker": "ERIS", "instruct": "Flat.", "text": "Nothing odd."}]
+        entries = [{"speaker": "TEVA", "instruct": "Flat.", "text": "Nothing odd."}]
         out = get_speakable_entries(entries)
         self.assertEqual(out[0]["text"], "Nothing odd.")
         self.assertEqual(out[0]["instruct"], "Flat.")
@@ -169,7 +169,7 @@ class ReviewFlagTest(unittest.TestCase):
     def test_pictographic_kana_is_flagged_and_left_alone(self):
         from project import split_on_unspeakable
         entry = {"speaker": "NARRATOR", "instruct": "",
-                 "text": "Eris pouts, her mouth へ."}
+                 "text": "Teva pouts, her mouth へ."}
         parts, review = split_on_unspeakable(entry, 1000)
         self.assertIn("へ", parts[0]["text"])
         self.assertIn("へ", review)

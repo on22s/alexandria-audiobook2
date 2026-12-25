@@ -23,6 +23,7 @@
         "ab_test_runtime/evidence/thunder_20260929/fixtures/attribution_gold_pdnc_theawakening.json",
         "ab_test_runtime/evidence/thunder_20260929/fixtures/attribution_gold_pdnc_thesignofthefour.json",
         "ab_test_runtime/evidence/thunder_20260929/fixtures/attribution_gold_pdnc_thesunalsorises.json",
+        "ab_test_runtime/experiments/addressee_confusion.json",
         "ab_test_runtime/experiments/attribution_hybrid__anne_pilot.json",
         "ab_test_runtime/experiments/attribution_hybrid__evidence_direct_pilot.json",
         "ab_test_runtime/experiments/attribution_hybrid__evidence_joint_pilot.json",
@@ -152,6 +153,7 @@
         "ab_test_runtime/experiments/pdnc_eval_full.json",
         "ab_test_runtime/experiments/pdnc_eval_mixed.json",
         "ab_test_runtime/experiments/pdnc_evidence__pilot__local-llamacpp.json",
+        "ab_test_runtime/experiments/pdnc_failure_telemetry.json",
         "ab_test_runtime/experiments/pdnc_luar_character_selector__pilot.json",
         "ab_test_runtime/experiments/pdnc_narrator_prior__clean-3book.json",
         "ab_test_runtime/experiments/pdnc_narrator_prior__local-llamacpp-generic.json",
@@ -173,6 +175,7 @@
         "ab_test_runtime/experiments/pdnc_sequence__pilot__repeat2.json",
         "ab_test_runtime/experiments/pdnc_targeted_sequence__pilot__local-llamacpp.json",
         "ab_test_runtime/experiments/reasoning_trace_probe__usual_suspects_20260914.json",
+        "ab_test_runtime/experiments/scene_narrowing_w3200.json",
         "ab_test_runtime/experiments/two_stage_attribution__all_rows_hint_20260914.json",
         "ab_test_runtime/experiments/two_stage_attribution__explicit_control.json",
         "ab_test_runtime/experiments/two_stage_attribution__explicit_explicit_hint.json",
@@ -230,6 +233,7 @@
     "riqua": {
       "recorded_status": "public-domain texts; paper availability wording only, no licence file (THIRD_PARTY_NOTICES.md)",
       "files": [
+        "ab_test_runtime/experiments/addressee_confusion_riqua.json",
         "ab_test_runtime/experiments/two_stage_attribution_riqua.json",
         "ab_test_runtime/experiments/xc_riqua__control.json",
         "ab_test_runtime/experiments/xc_riqua__explicit_hint.json",

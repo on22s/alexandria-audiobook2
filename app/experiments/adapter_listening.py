@@ -49,6 +49,9 @@ import wave
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP = os.path.join(REPO, "app")
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path,
+)
 from experiments.provenance import file_sha256, provenance  # noqa: E402
 
 # THE CLIPS LIVE IN THE LIVE CHECKOUT, NOT IN A WORKTREE. Development happens
@@ -137,6 +140,8 @@ def _text(adapter, index):
 
 def build(package_dir, public_path, key_path, seed, lines, data_root=None):
     global HOLDOUT, REBUILD, SHIPPED
+    ensure_private_output_path(public_path)
+    ensure_private_output_path(key_path)
     if data_root:
         HOLDOUT, REBUILD, SHIPPED = _roots(data_root)
     for path in (package_dir, public_path, key_path):
@@ -251,10 +256,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--package-dir", default=os.path.join(
         REPO, "ab_test_runtime", "adapter_listening_package"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "adapter_listening.json"))
-    ap.add_argument("--key", default=os.path.join(
-        REPO, "ab_test_runtime", "adapter_listening_concealed_key.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/adapter_listening.json")))
+    ap.add_argument("--key", default=str(
+        get_private_output_path("adapter_listening_concealed_key.json")))
     ap.add_argument("--data-root", default=REPO,
                     help="checkout holding the generated audio; a worktree has "
                          "none, since ab_test_runtime/ and lora_models/ are "

@@ -46,11 +46,20 @@ def transcript_edges(text):
             "ends_fragment": last.lower() in tail_words}
 
 
-def main():
+def main(argv=None):
+    sys.path.insert(0, os.path.join(REPO, "app"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path,
+        get_private_output_path,
+    )
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--models", default=os.path.join(REPO, "lora_models"))
-    ap.add_argument("--out", required=True)
-    args = ap.parse_args()
+    ap.add_argument(
+        "--out",
+        default=str(get_private_output_path("experiments/ref_clip_edges.json", repo=REPO)),
+    )
+    args = ap.parse_args(argv)
+    out_target = ensure_private_output_path(args.out, repo=REPO)
     rows = []
     for d in sorted(glob.glob(os.path.join(args.models, "*", ""))):
         name = os.path.basename(os.path.normpath(d))
@@ -77,10 +86,11 @@ def main():
                "transcript_ends_fragment": sum(bool(r["transcript"]["ends_fragment"]) for r in ok),
                "threshold": ABRUPT, "edge_seconds": EDGE_S}
     from experiments.provenance import provenance
-    with open(args.out, "w", encoding="utf-8") as fh:
-        json.dump({"experiment": "ref_clip_edges", "finished": time.time(),
-                   "provenance": provenance(__file__, args),
-                   "summary": summary, "rows": rows}, fh, indent=1)
+    from utils import atomic_json_write
+    out_target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json_write({"experiment": "ref_clip_edges", "finished": time.time(),
+                       "provenance": provenance(__file__, args),
+                       "summary": summary, "rows": rows}, str(out_target))
     print(json.dumps(summary, indent=1))
     for r in sorted(ok, key=lambda r: -max(r["head_rms_ratio"], r["tail_rms_ratio"]))[:12]:
         print(f"  {r['adapter']:36} head {r['head_rms_ratio']:.2f} tail {r['tail_rms_ratio']:.2f} "

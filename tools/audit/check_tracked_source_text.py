@@ -145,6 +145,7 @@ ROW_CONTAINER_KEYS = frozenset({
     "chunks",
     "utterances",
     "records",
+    "comparisons",
 })
 
 METADATA_SKIP_KEYS = frozenset({
@@ -167,7 +168,7 @@ METADATA_SKIP_KEYS = frozenset({
 })
 
 LOCAL_HOME_PATH_RE = re.compile(
-    r"(?:/home/(?!ubuntu/)[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\|Desktop[/\\](?:books|gold lns))",
+    r"(?:/home/(?!ubuntu/)[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/run/media/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\|Desktop[/\\](?:books|gold lns))",
     re.IGNORECASE,
 )
 
@@ -353,6 +354,8 @@ def inspect_json_document(
 
     if rel_posix.startswith(("ab_test_runtime/audit/", "app/fixtures/", "app/experiments/", "docs/benchmarks/raw/")):
         problems.extend(_check_local_home_paths(document, rel_posix))
+    elif isinstance(document, dict) and "roots" in document:
+        problems.extend(_check_local_home_paths(document.get("roots"), rel_posix))
 
     if rel_posix.startswith("app/fixtures/") and PurePosixPath(rel_posix).name.startswith("attribution_gold"):
         if not isinstance(document, dict) or document.get("synthetic") is not True:

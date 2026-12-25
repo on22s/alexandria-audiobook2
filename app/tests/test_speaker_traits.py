@@ -88,7 +88,7 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(("child", True), (summary["age_group"], summary["ageless"]))
 
     def test_stray_labels_never_become_a_state(self):
-        """Paul's stray 'infant'/'teen' lines and Roxy's batch-by-batch swings
+        """Paul's stray 'infant'/'teen' lines and Vela's batch-by-batch swings
         (time_skip_traits.json): short runs of a different age must not count."""
         lines = ([_line("male", "adult")] * 10 + [_line("male", "infant")]
                  + [_line("male", "adult")] * 5 + [_line("male", "child")] * 7
@@ -104,15 +104,15 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(2, len(summary["states"]))
 
     def test_established_traits_are_the_settled_current_state(self):
-        named = ([dict(_line("female", "teen"), speaker="ROXY")] * 10
-                 + [dict(_line("female", "adult", ageless=True), speaker="ROXY")] * 3
+        named = ([dict(_line("female", "teen"), speaker="VELA")] * 10
+                 + [dict(_line("female", "adult", ageless=True), speaker="VELA")] * 3
                  + [None, {"speaker": "NARRATOR", "text": "x"}])
-        self.assertEqual({"ROXY": "female, teen, ageless"}, st.get_established_traits(named))
+        self.assertEqual({"VELA": "female, teen, ageless"}, st.get_established_traits(named))
 
     def test_children_get_no_age_anchor_adults_and_teens_do(self):
-        named = ([dict(_line("male", "toddler"), speaker="RUDY")] * 12
+        named = ([dict(_line("male", "toddler"), speaker="ZAVY")] * 12
                  + [dict(_line("male", "adult"), speaker="PAUL")] * 12)
-        self.assertEqual({"RUDY": "male", "PAUL": "male, adult"}, st.get_established_traits(named))
+        self.assertEqual({"ZAVY": "male", "PAUL": "male, adult"}, st.get_established_traits(named))
 
     def test_no_per_line_data_means_no_summary(self):
         self.assertIsNone(st.get_speaker_trait_summary([{"speaker": "X", "text": "hi"}]))
@@ -380,27 +380,27 @@ process.stdout.write(JSON.stringify([
 class StickyRosterTest(unittest.TestCase):
     def test_roster_text_is_unchanged_without_traits(self):
         from attribution_prompt_variants import roster_line
-        self.assertEqual("ROXY (also: MASTER), PAUL", roster_line(["ROXY", "PAUL"], [["ROXY", "MASTER"]]))
-        self.assertEqual("ROXY (also: MASTER) [female, teen, ageless], PAUL",
-                         roster_line(["ROXY", "PAUL"], [["ROXY", "MASTER"]],
-                                     {"ROXY": "female, teen, ageless"}))
+        self.assertEqual("VELA (also: MASTER), PAUL", roster_line(["VELA", "PAUL"], [["VELA", "MASTER"]]))
+        self.assertEqual("VELA (also: MASTER) [female, teen, ageless], PAUL",
+                         roster_line(["VELA", "PAUL"], [["VELA", "MASTER"]],
+                                     {"VELA": "female, teen, ageless"}))
 
     def test_traits_reach_the_provider_only_when_given(self):
         seen = []
 
         def provider(*_args, **kwargs):
             seen.append(kwargs.get("roster_traits"))
-            entries = [{"n": 0, "speaker": "ROXY"}]
+            entries = [{"n": 0, "speaker": "VELA"}]
             kwargs["validate_entries"](entries)
             return entries
         params = LLMGenParams(system_prompt="s", user_prompt_template="{batch}",
                               max_tokens=500, temperature=0.0)
         batch = [{"type": "SPOKEN", "text": "Hello."}]
-        for traits in ({"ROXY": "female, teen"}, None):
+        for traits in ({"VELA": "female, teen"}, None):
             with contextlib.redirect_stdout(io.StringIO()):
-                tp.attribute_batch(SimpleNamespace(), "m", batch, params, roster=["ROXY"],
+                tp.attribute_batch(SimpleNamespace(), "m", batch, params, roster=["VELA"],
                                    max_retries=0, entries_provider=provider, roster_traits=traits)
-        self.assertEqual([{"ROXY": "female, teen"}, None], seen)
+        self.assertEqual([{"VELA": "female, teen"}, None], seen)
 
 
 if __name__ == "__main__":

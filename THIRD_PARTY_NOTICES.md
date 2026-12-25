@@ -251,8 +251,8 @@ Adult women routinely voice boys and young men in Japanese originals - Naruto,
 Edward Elric, Luffy, Ash - because few adult men sound convincingly young and
 child actors bring scheduling and content limits. This matters for a corpus of
 translated light novels: an `_f_` adapter on a teenage boy is CONVENTION, not
-an error. It corrected a conclusion about Subaru, where the real mismatch was
-the `50s` age band rather than the `f` tag.
+an error. It corrected a casting conclusion on a local test book, where the
+real mismatch was the `50s` age band rather than the `f` tag.
 
 ### Voice and perceived sexual orientation
 

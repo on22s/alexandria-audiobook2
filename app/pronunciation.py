@@ -1,9 +1,7 @@
 """A shared pronunciation lexicon for names the TTS cannot guess.
 
-46% of the active book's lines contain a Latinized Japanese proper noun -
-`Subaru` alone in 811 of 2,609 - and an English-trained model has no way to
-know that it is SU-ba-ru rather than soo-BAR-oo. Observed errors already
-include `rom and` heard as `roman` and `OxFern` as `ox fern`.
+Many translated novels contain Latinized foreign proper nouns that an
+English-trained TTS model mispronounces by default.
 
 WHY A LEXICON RATHER THAN BETTER PROMPTING. The pronunciation of a name is a
 fact about the book, not about the model or the sentence. It belongs in data
@@ -11,10 +9,10 @@ that a person can correct once and have applied everywhere, which is the same
 reasoning behind `character_aliases.json` and `voice_config.json`.
 
 ORTHOGRAPHIC, NOT PHONETIC. Qwen3-TTS takes text; there is no phoneme input to
-address. So an entry is a RESPELLING - "Subaru" -> "Soo-bah-roo" - which the
-model reads as ordinary text. That is a real limitation: respelling is a blunt
-instrument compared with IPA, and what respelling actually helps is an
-empirical question per name.
+address. So an entry is a RESPELLING - for example "Kenji" -> "Kehn-jee" -
+which the model reads as ordinary text. That is a real limitation: respelling
+is a blunt instrument compared with IPA, and what respelling actually helps is
+an empirical question per name.
 
 WHICH IS WHY THIS SHIPS EMPTY. The mechanism is here; the entries are not
 guessed. `proper_noun_pronunciation.py` provides the harness to test candidate
@@ -23,11 +21,12 @@ measured to help, not because it looked right.
 
 A TENSION WORTH STATING BEFORE ANYONE MEASURES THIS. WER is the wrong gate for
 a lexicon. Validation scores the transcript against the ORIGINAL text, which is
-correct - "Subaru" is what the book says. But if a respelling makes the model
-say the name properly and the ASR then transcribes it as "Soo bah roo", WER
-gets WORSE while the audio gets BETTER. A lexicon is judged by listening, or by
-an ASR comparison that normalises the name on both sides. Optimising it against
-raw WER would select for names that are easy to transcribe rather than right.
+correct - the original spelling is what the book says. But if a respelling makes
+the model say the name properly and the ASR then transcribes the respelled form,
+WER gets WORSE while the audio gets BETTER. A lexicon is judged by listening, or
+by an ASR comparison that normalises the name on both sides. Optimising it
+against raw WER would select for names that are easy to transcribe rather than
+right.
 
 MATCHING LIMIT IN UNSPACED SCRIPTS. A key written in a script that does not
 separate words with spaces (Han, kana, Thai, Lao, Khmer, Myanmar, Tibetan) has
@@ -313,7 +312,7 @@ class _PronunciationMatcher:
 def _compile(entries, ignore_case=False):
     """One matcher over all keys, longest first.
 
-    Longest-first matters: with both "Natsuki" and "Natsuki Subaru" present,
+    Longest-first matters: with both "Kenji" and "Kenji Sato" present,
     alternation would otherwise match the shorter key inside the longer name
     and leave a half-substituted phrase. Sorting the alternation by length is
     also what keeps a shorter key from firing inside a longer key THAT IS ALSO

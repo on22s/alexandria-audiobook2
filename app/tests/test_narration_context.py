@@ -29,9 +29,9 @@ def _client(responses):
     return client, seen
 
 
-SOURCE = 'Nina said it with a small voice. "Hey, Eris."'
+SOURCE = 'Nina said it with a small voice. "Hey, Teva."'
 SEGMENTED = [{"type": "NARRATOR", "text": "Nina said it with a small voice."},
-             {"type": "SPOKEN", "text": "Hey, Eris."}]
+             {"type": "SPOKEN", "text": "Hey, Teva."}]
 
 
 class NarrationIsSentAsContextTest(unittest.TestCase):
@@ -55,7 +55,7 @@ class NarrationIsSentAsContextTest(unittest.TestCase):
         # validate_attribution rejects the whole batch when it does. This is the
         # price of the context: one retry, then the known speaker stands.
         client, seen = _client([SEGMENTED,
-                                [{"n": 0, "speaker": "ERIS"},
+                                [{"n": 0, "speaker": "TEVA"},
                                  {"n": 1, "speaker": "NINA"}],
                                 [{"n": 0, "speaker": "NARRATOR"},
                                  {"n": 1, "speaker": "NINA"}],

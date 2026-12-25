@@ -50,6 +50,10 @@ import re
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path, require_private_json,
+)
 WORD = re.compile(r"[a-z0-9']+")
 
 
@@ -62,8 +66,7 @@ def _load_states(path):
     reports the coverage it always did, instead of a number that silently
     depends on which version wrote its input.
     """
-    with open(path, encoding="utf-8") as handle:
-        doc = json.load(handle)
+    doc = require_private_json(path, label="lexicon candidates artifact")
     entries = {t.lower() for t in doc.get("entries", {})}
     unfixable = {r["term"].lower() for r in doc.get("could_not_fix", [])
                  if isinstance(r, dict) and r.get("term")}
@@ -142,9 +145,10 @@ def main():
         REPO, "ab_test_runtime", "experiments", "shipped_term_triage.json"),
         help="terms judged out of scope for a loanword lexicon; reported "
              "beside the coverage figure and deliberately NOT counted in it")
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "shipped_book_lexicon_coverage.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/shipped_book_lexicon_coverage.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     entries, unfixable, plain_ok, scripts, per_book, term_books, available = scan(
         args.scripts, args.candidates)

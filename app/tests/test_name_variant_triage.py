@@ -2,7 +2,7 @@
 
 Four variant groups back that goal's 5.07% baseline. Two are not name variants:
 `Knights` is a common noun from a chapter title, and `Ferri's` is the character
-Ferris calling himself Ferri and contracting "is". The other two - `Su-ba-ru`
+Ferris calling himself Ferri and contracting "is". The other two - `Vu-na-ro`
 and `R-e-m` - are the author drawing a name out, six occurrences in total, and
 an engine voicing separate syllables may be doing what the page asks.
 
@@ -13,7 +13,7 @@ built on a silent absence.
   untracked so a worktree has none, and the result looked entirely plausible.
   It is now fatal.
 - The stretch pattern required a single leading character, so it matched
-  `R-e-m` and missed `Su-ba-ru`, splitting a matched pair of identical cases.
+  `R-e-m` and missed `Vu-na-ro`, splitting a matched pair of identical cases.
 - The verdict was called `not_a_character` when the check can only see whether
   a name is in the SUPPLIED cast list. Ferris is a real character absent from
   voice_config. Renamed to say what it knows.
@@ -22,17 +22,17 @@ import unittest
 
 from experiments.name_variant_triage import STRETCHED, classify, load_roster
 
-ROSTER = {"subaru", "rem", "emilia"}
+ROSTER = {"vunaro", "rem", "nelora"}
 
 
 class StretchPatternTest(unittest.TestCase):
     def test_both_real_stretches_match(self):
-        """The bug: `\\w` matched R-e-m and missed Su-ba-ru."""
-        self.assertTrue(STRETCHED.match("Su-ba-ru"))
+        """The bug: `\\w` matched R-e-m and missed Vu-na-ro."""
+        self.assertTrue(STRETCHED.match("Vu-na-ro"))
         self.assertTrue(STRETCHED.match("R-e-m"))
 
     def test_a_plain_name_does_not_match(self):
-        self.assertFalse(STRETCHED.match("Subaru"))
+        self.assertFalse(STRETCHED.match("Vunaro"))
         self.assertFalse(STRETCHED.match("Rem"))
 
     def test_an_apostrophe_form_is_not_a_stretch(self):
@@ -41,7 +41,7 @@ class StretchPatternTest(unittest.TestCase):
 
 class ClassifyTest(unittest.TestCase):
     def test_a_drawn_out_name_is_a_deliberate_stretch(self):
-        verdict, why = classify({"Subaru": 2793, "Su-ba-ru": 3}, ROSTER)
+        verdict, why = classify({"Vunaro": 2793, "Vu-na-ro": 3}, ROSTER)
         self.assertEqual("deliberate_stretch", verdict)
         self.assertIn("may be correct", why)
 
@@ -63,7 +63,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertIn("supplied cast list", why)
 
     def test_an_unexplained_difference_stays_genuine(self):
-        verdict, _ = classify({"Emilia": 500, "Emillia": 4}, ROSTER)
+        verdict, _ = classify({"Nelora": 500, "Emillia": 4}, ROSTER)
         self.assertEqual("genuine_variant", verdict)
 
 
@@ -75,10 +75,10 @@ class RosterTest(unittest.TestCase):
         import json, os, tempfile
         path = os.path.join(tempfile.mkdtemp(), "aliases.json")
         with open(path, "w", encoding="utf-8") as handle:
-            json.dump({"BEATRICE": ["Betty"], "SUBARU": []}, handle)
-        self.assertEqual({"beatrice", "betty", "subaru"}, load_roster([path]))
+            json.dump({"BEATRICE": ["Betty"], "VUNARO": []}, handle)
+        self.assertEqual({"beatrice", "betty", "vunaro"}, load_roster([path]))
 
     def test_an_empty_roster_makes_everything_look_uncast(self):
         """Why main() refuses: this is the wrong answer that looks right."""
-        verdict, _ = classify({"Subaru": 2793, "Su-ba-ru": 3}, set())
+        verdict, _ = classify({"Vunaro": 2793, "Vu-na-ro": 3}, set())
         self.assertEqual("not_in_cast_list", verdict)

@@ -47,26 +47,26 @@ _UNASSIGNED_NASAL_SIGNS_ADDED_IN_UNICODE_15 = {
 
 class SpeakerIdentityTests(unittest.TestCase):
     def test_prose_split_repair_respects_established_roster_spelling(self):
-        entries = [{"speaker": "R UDEUS", "text": "Rudeus returned."}]
+        entries = [{"speaker": "Z AVION", "text": "Zavion returned."}]
         original = copy.deepcopy(entries)
-        result = stabilize_speaker_identities(entries, ["R UDEUS", "UNUSED ROSTER"])
-        self.assertEqual("R UDEUS", result["entries"][0]["speaker"])
-        self.assertEqual(["R UDEUS", "UNUSED ROSTER"], result["speakers"])
+        result = stabilize_speaker_identities(entries, ["Z AVION", "UNUSED ROSTER"])
+        self.assertEqual("Z AVION", result["entries"][0]["speaker"])
+        self.assertEqual(["Z AVION", "UNUSED ROSTER"], result["speakers"])
         self.assertEqual(original, entries)
 
     def test_split_repair_requires_a_complete_name_token_in_prose(self):
-        for text in ("Rudeusson returned.", "Arudeus returned.", "Rudeus_1 returned."):
+        for text in ("Zavionson returned.", "Azavion returned.", "Zavion_1 returned."):
             with self.subTest(text=text):
-                result = stabilize_speaker_identities([{"speaker": "R UDEUS", "text": text}])
-                self.assertEqual("R UDEUS", result["entries"][0]["speaker"])
+                result = stabilize_speaker_identities([{"speaker": "Z AVION", "text": text}])
+                self.assertEqual("Z AVION", result["entries"][0]["speaker"])
 
     def test_split_repair_returns_the_actual_repaired_speaker_and_keeps_roster(self):
         result = stabilize_speaker_identities(
-            [{"speaker": "R UDEUS", "text": "(Rudeus) returned."},
+            [{"speaker": "Z AVION", "text": "(Zavion) returned."},
              {"speaker": "ALICE", "text": "Hello."}], ["UNUSED ROSTER"])
-        self.assertEqual(["RUDEUS", "ALICE"], [e["speaker"] for e in result["entries"]])
-        self.assertEqual({"RUDEUS", "ALICE", "UNUSED ROSTER"}, set(result["speakers"]))
-        self.assertNotIn("R UDEUS", result["speakers"])
+        self.assertEqual(["ZAVION", "ALICE"], [e["speaker"] for e in result["entries"]])
+        self.assertEqual({"ZAVION", "ALICE", "UNUSED ROSTER"}, set(result["speakers"]))
+        self.assertNotIn("Z AVION", result["speakers"])
 
 
     def test_canonically_equivalent_unicode_names_share_existing_identity(self):
@@ -120,8 +120,8 @@ class SpeakerIdentityTests(unittest.TestCase):
 
     def test_distinct_names_are_not_reported(self):
         result = stabilize_speaker_identities(
-            [_entry("EMILIA"), _entry("VILLAGER 2"), _entry("SUBARU'S MOTHER")],
-            ["SUBARU", "VILLAGER 1"])
+            [_entry("NELORA"), _entry("VILLAGER 2"), _entry("VUNARO'S MOTHER")],
+            ["VUNARO", "VILLAGER 1"])
         self.assertEqual([], result["review"])
 
     def test_resolve_speaker_label_matches_punctuation_and_spacing_variants(self):
@@ -571,8 +571,8 @@ class CombiningMarkIdentityTests(unittest.TestCase):
             "MR SMITH": "mrsmith", "MRS SMITH": "mrssmith",
             "김민수": "김민수", "김민소": "김민소",
             "สมชาย": "สมชาย", "สมชย": "สมชย",
-            "R UDEUS": "rudeus", "RuDeUs": "rudeus",
-            "SUBARU'S": "subarus", "MR. SMITH": "mrsmith",
+            "Z AVION": "zavion", "ZaViOn": "zavion",
+            "VUNARO'S": "vunaros", "MR. SMITH": "mrsmith",
             "Má": "ma", "Ma": "ma",
         }
         for name, key in expected.items():
@@ -653,8 +653,8 @@ class CombiningMarkIdentityTests(unittest.TestCase):
 class SplitNameSpellingTest(unittest.TestCase):
     """The best-formed spelling wins, not the first-arrived one.
 
-    THE BUG. Generating seriesa18, the model emitted `R UDEUS` 86 times and
-    `RUDEUS` 16 - the name split after its first letter, which happened to
+    THE BUG. Generating seriesa18, the model emitted `Z AVION` 86 times and
+    `ZAVION` 16 - the name split after its first letter, which happened to
     exactly one character in three books (every other capitalised name came
     through whole). Both spellings normalise to the same identity, so they were
     already being merged; the canonical was simply whichever arrived first, and
@@ -665,13 +665,13 @@ class SplitNameSpellingTest(unittest.TestCase):
 
     def test_the_intact_spelling_wins_even_when_the_split_one_comes_first(self):
         out = stabilize_speaker_identities([
-            {"speaker": "R UDEUS", "text": "first"},
-            {"speaker": "RUDEUS", "text": "second"},
+            {"speaker": "Z AVION", "text": "first"},
+            {"speaker": "ZAVION", "text": "second"},
         ])
-        self.assertEqual(["RUDEUS", "RUDEUS"],
+        self.assertEqual(["ZAVION", "ZAVION"],
                          [e["speaker"] for e in out["entries"]])
-        self.assertIn("RUDEUS", out["speakers"])
-        self.assertNotIn("R UDEUS", out["speakers"])
+        self.assertIn("ZAVION", out["speakers"])
+        self.assertNotIn("Z AVION", out["speakers"])
 
     def test_a_genuinely_multi_word_name_is_left_alone(self):
         """The repair must not glue real names together: these have no
@@ -684,14 +684,14 @@ class SplitNameSpellingTest(unittest.TestCase):
         # An explicit cast list is the caller's own answer and outranks
         # anything inferred from how the model happened to write it.
         out = stabilize_speaker_identities(
-            [{"speaker": "R UDEUS", "text": "a"}, {"speaker": "RUDEUS", "text": "b"}],
-            established_speakers=["Rudeus"])
-        self.assertEqual(["Rudeus", "Rudeus"], [e["speaker"] for e in out["entries"]])
+            [{"speaker": "Z AVION", "text": "a"}, {"speaker": "ZAVION", "text": "b"}],
+            established_speakers=["Zavion"])
+        self.assertEqual(["Zavion", "Zavion"], [e["speaker"] for e in out["entries"]])
 
     def test_the_change_is_recorded_so_it_can_be_audited(self):
         out = stabilize_speaker_identities([
-            {"speaker": "R UDEUS", "text": "first"},
-            {"speaker": "RUDEUS", "text": "second"},
+            {"speaker": "Z AVION", "text": "first"},
+            {"speaker": "ZAVION", "text": "second"},
         ])
         kinds = {c["type"] for c in out["changes"]}
         self.assertIn("speaker_spelling", kinds)
@@ -701,18 +701,18 @@ class FinishedScriptRepairTest(unittest.TestCase):
     """A script already saved with the broken name must still be repairable.
 
     Preferring the better spelling only helps while both exist. In seriesa18's
-    saved script they do not: generation had already collapsed `RUDEUS` onto
-    `R UDEUS` line by line, leaving 67 of the broken form and none of the good
-    one. The book's own prose is the evidence - it says "Rudeus" 123 times and
-    "R udeus" never.
+    saved script they do not: generation had already collapsed `ZAVION` onto
+    `Z AVION` line by line, leaving 67 of the broken form and none of the good
+    one. The book's own prose is the evidence - it says "Zavion" 123 times and
+    "Z avion" never.
     """
 
     def test_a_split_name_is_rejoined_when_the_prose_confirms_it(self):
         out = stabilize_speaker_identities([
-            {"speaker": "R UDEUS", "text": "『Ariel-sama.』"},
-            {"speaker": "NARRATOR", "text": "Rudeus turned to look at her."},
+            {"speaker": "Z AVION", "text": "『Ariel-sama.』"},
+            {"speaker": "NARRATOR", "text": "Zavion turned to look at her."},
         ])
-        self.assertEqual("RUDEUS", out["entries"][0]["speaker"])
+        self.assertEqual("ZAVION", out["entries"][0]["speaker"])
 
     def test_nothing_is_joined_without_that_evidence(self):
         """`J SMITH` is a person, not a typo. Guessing invents a character."""
@@ -729,7 +729,7 @@ class FinishedScriptRepairTest(unittest.TestCase):
 
     def test_the_repair_is_recorded(self):
         out = stabilize_speaker_identities([
-            {"speaker": "R UDEUS", "text": "Rudeus said so himself."},
+            {"speaker": "Z AVION", "text": "Zavion said so himself."},
         ])
         self.assertIn("speaker_split_repair", {c["type"] for c in out["changes"]})
 
@@ -827,42 +827,42 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
         # Spelling pass: non-dict and roster speaker before split/intact pair.
         out_spell = stabilize_speaker_identities(
             ["not-a-dict",
-             {"speaker": "EMILIA", "text": "x"},
-             {"speaker": "R UDEUS", "text": "a"},
-             {"speaker": "RUDEUS", "text": "b"}],
-            established_speakers=["EMILIA"],
+             {"speaker": "NELORA", "text": "x"},
+             {"speaker": "Z AVION", "text": "a"},
+             {"speaker": "ZAVION", "text": "b"}],
+            established_speakers=["NELORA"],
         )
-        self.assertEqual("RUDEUS", out_spell["entries"][2]["speaker"])
-        self.assertEqual("RUDEUS", out_spell["entries"][3]["speaker"])
+        self.assertEqual("ZAVION", out_spell["entries"][2]["speaker"])
+        self.assertEqual("ZAVION", out_spell["entries"][3]["speaker"])
         self.assertIn(
             {"type": "speaker_spelling", "entry_number": 3,
-             "before": "R UDEUS", "after": "RUDEUS"},
+             "before": "Z AVION", "after": "ZAVION"},
             out_spell["changes"],
         )
 
         # Split-repair pass: non-dict and non-split speaker before split name.
         out_split = stabilize_speaker_identities([
             "not-a-dict",
-            {"speaker": "NARRATOR", "text": "Rudeus arrived."},
-            {"speaker": "R UDEUS", "text": "Hello."},
+            {"speaker": "NARRATOR", "text": "Zavion arrived."},
+            {"speaker": "Z AVION", "text": "Hello."},
         ])
-        self.assertEqual("RUDEUS", out_split["entries"][2]["speaker"])
+        self.assertEqual("ZAVION", out_split["entries"][2]["speaker"])
         self.assertEqual(
             [{"type": "speaker_split_repair",
-              "before": "R UDEUS", "after": "RUDEUS"}],
+              "before": "Z AVION", "after": "ZAVION"}],
             out_split["changes"],
         )
 
     def test_audit_records_entry_numbers_and_speaker_list_order(self):
         out = stabilize_speaker_identities([
             {"speaker": "BOB", "text": "hi"},
-            {"speaker": "R UDEUS", "text": "a"},
+            {"speaker": "Z AVION", "text": "a"},
             {"speaker": "ALICE", "text": "b"},
-            {"speaker": "RUDEUS", "text": "c"},
+            {"speaker": "ZAVION", "text": "c"},
             {"speaker": "ROSWAL", "text": "d"},
         ], established_speakers=["ROSWAAL"])
 
-        self.assertEqual(["ROSWAAL", "BOB", "ALICE", "ROSWAL", "RUDEUS"],
+        self.assertEqual(["ROSWAAL", "BOB", "ALICE", "ROSWAL", "ZAVION"],
                          out["speakers"])
         # 0.9231 (and 0.9524/0.90 below) are the review payload's SequenceMatcher
         # similarity values shown by the UI, pinned as a contract, not an internal detail.
@@ -873,17 +873,17 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
         )
         self.assertIn(
             {"type": "speaker_identity", "entry_number": 4,
-             "before": "RUDEUS", "after": "R UDEUS"},
+             "before": "ZAVION", "after": "Z AVION"},
             out["changes"],
         )
         self.assertIn(
             {"type": "speaker_spelling", "entry_number": 2,
-             "before": "R UDEUS", "after": "RUDEUS"},
+             "before": "Z AVION", "after": "ZAVION"},
             out["changes"],
         )
         self.assertIn(
             {"type": "speaker_spelling", "entry_number": 4,
-             "before": "R UDEUS", "after": "RUDEUS"},
+             "before": "Z AVION", "after": "ZAVION"},
             out["changes"],
         )
 
@@ -924,11 +924,11 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
         # The canonicals best-spelling filter and the later final-speaker pass
         # both keep the intact spelling: the split form is never a second speaker.
         out = stabilize_speaker_identities([
-            {"speaker": "R UDEUS", "text": "a"},
-            {"speaker": "RUDEUS", "text": "b"},
+            {"speaker": "Z AVION", "text": "a"},
+            {"speaker": "ZAVION", "text": "b"},
         ])
-        self.assertEqual(["RUDEUS"], out["speakers"])
-        self.assertEqual(["RUDEUS", "RUDEUS"],
+        self.assertEqual(["ZAVION"], out["speakers"])
+        self.assertEqual(["ZAVION", "ZAVION"],
                          [entry["speaker"] for entry in out["entries"]])
 
     def test_whitespace_and_silent_only_speakers_are_excluded_from_speakers_list(self):
@@ -1019,10 +1019,10 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
         # the best-spelling pass (mutation `continue` -> `break` would not).
         later = stabilize_speaker_identities([
             {"speaker": "\u00ad \u00ad", "text": "a"},
-            {"speaker": "R UDEUS", "text": "b"},
-            {"speaker": "RUDEUS", "text": "c"},
+            {"speaker": "Z AVION", "text": "b"},
+            {"speaker": "ZAVION", "text": "c"},
         ])
-        self.assertEqual(["RUDEUS", "RUDEUS"],
+        self.assertEqual(["ZAVION", "ZAVION"],
                          [entry["speaker"] for entry in later["entries"][1:]])
 
     def test_consistency_report_skips_empty_looking_labels_without_merging_spellings(self):
@@ -1139,13 +1139,13 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
     def test_extended_person_name_rejects_all_relation_words_and_digits(self):
         for relation in ("mother", "father", "sister", "brother", "daughter", "son"):
             with self.subTest(relation=relation):
-                self.assertFalse(_is_extended_person_name(f"SUBARU {relation.upper()}", "SUBARU"))
+                self.assertFalse(_is_extended_person_name(f"VUNARO {relation.upper()}", "VUNARO"))
         self.assertFalse(_is_extended_person_name("MAN 2", "MAN"))
-        self.assertTrue(_is_extended_person_name("SUBARU NATSUKI", "SUBARU"))
+        self.assertTrue(_is_extended_person_name("VUNARO VENTARI", "VUNARO"))
 
         out = stabilize_speaker_identities(
-            [_entry("SUBARU MOTHER"), _entry("SUBARU SON"), _entry("MAN 2")],
-            ["SUBARU", "MAN"],
+            [_entry("VUNARO MOTHER"), _entry("VUNARO SON"), _entry("MAN 2")],
+            ["VUNARO", "MAN"],
         )
         self.assertEqual([], out["review"])
 
@@ -1172,7 +1172,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
 
     def test_group_labels_and_protected_narration_merge_rules(self):
         for label in ("ALICE/BOB", "ALICE & BOB", "ALICE + BOB",
-                      "RAM AND REM", "TWINS", "EMILIA (DUAL)", "CROWD"):
+                      "RAM AND REM", "TWINS", "NELORA (DUAL)", "CROWD"):
             with self.subTest(group_label=label):
                 self.assertTrue(is_group_speaker_label(label))
         for label in ("ALICE", "ANDREW", "", None):
@@ -1190,7 +1190,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertFalse(is_speaker_merge_allowed("RAM", "RAM AND REM"))
         self.assertTrue(is_speaker_merge_allowed("RAM  AND  REM", "ram and rem"))
         self.assertTrue(is_speaker_merge_allowed("JOSÉ & ANA", "JOSE\u0301  &  ANA"))
-        self.assertFalse(is_speaker_merge_allowed("RAM AND REM", "EMILIA AND PUCK"))
+        self.assertFalse(is_speaker_merge_allowed("RAM AND REM", "NELORA AND PUCK"))
 
 
 class AliasGraphAndProposalTests(unittest.TestCase):

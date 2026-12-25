@@ -24,7 +24,8 @@ def check(*args):
     if mode=='hold':hold()
 runner.ensure_scene=scene
 runner.ensure_instruction=lambda:None
-runner.ensure_casting=lambda:None
+runner.get_labels=lambda key:["S01","S02"]
+runner.ensure_casting=lambda characters:None
 runner.ensure_package=lambda:None
 runner.run=check
 runner.main()

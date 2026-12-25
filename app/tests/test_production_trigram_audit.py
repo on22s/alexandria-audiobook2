@@ -14,11 +14,11 @@ from experiments.production_trigram_audit import (audit_script, is_spoken,
 
 SOURCE = (
     'The hall was cold.\n\n'
-    '"The opposite?" said Subaru, confused.\n\n'
+    '"The opposite?" said Vunaro, confused.\n\n'
     '"Yes, the opposite," Puck said with a nod.\n'
 )
 START = SOURCE.index("The opposite?")
-ROSTER = ["SUBARU", "PUCK", "SATELLA"]
+ROSTER = ["VUNARO", "PUCK", "LODVERA"]
 
 
 def entry(text, speaker, start, end, spoken=True):
@@ -55,15 +55,15 @@ class AuditTest(unittest.TestCase):
 
     def test_a_disagreement_is_reported_with_the_text_that_caused_it(self):
         counts, rows = self._audit(
-            [entry("The opposite?", "SATELLA", START, START + 13)])
+            [entry("The opposite?", "LODVERA", START, START + 13)])
         self.assertEqual(1, counts["fired"])
         self.assertEqual(1, counts["disagree"])
-        self.assertEqual("SUBARU", rows[0]["rule"])
-        self.assertIn("said Subaru", rows[0]["after"])
+        self.assertEqual("VUNARO", rows[0]["rule"])
+        self.assertIn("said Vunaro", rows[0]["after"])
 
     def test_agreement_is_counted_and_not_listed(self):
         counts, rows = self._audit(
-            [entry("The opposite?", "SUBARU", START, START + 13)])
+            [entry("The opposite?", "VUNARO", START, START + 13)])
         self.assertEqual(1, counts["agree"])
         self.assertEqual(0, counts["disagree"])
         self.assertEqual([], rows)
@@ -77,20 +77,20 @@ class AuditTest(unittest.TestCase):
 
     def test_a_line_that_is_not_spoken_is_never_audited(self):
         counts, _ = self._audit(
-            [entry("The opposite?", "SATELLA", START, START + 13, spoken=False)])
+            [entry("The opposite?", "LODVERA", START, START + 13, spoken=False)])
         self.assertEqual(0, counts["spoken"])
         self.assertEqual(0, counts["fired"])
 
     def test_a_spoken_line_with_no_span_counts_as_spoken_but_not_audited(self):
         """It must not silently vanish from the denominator."""
-        counts, _ = self._audit([{"text": "x", "speaker": "SUBARU",
+        counts, _ = self._audit([{"text": "x", "speaker": "VUNARO",
                                   "spoken": True}])
         self.assertEqual(1, counts["spoken"])
         self.assertEqual(0, counts["with_span"])
 
     def test_an_alias_of_the_assigned_name_is_agreement_not_a_change(self):
-        groups = [{"SUBARU", "SUBARU NATSUKI"}]
+        groups = [{"VUNARO", "VUNARO VENTARI"}]
         counts, _ = audit_script(
-            [entry("The opposite?", "SUBARU NATSUKI", START, START + 13)],
+            [entry("The opposite?", "VUNARO VENTARI", START, START + 13)],
             SOURCE, ROSTER, groups)
         self.assertEqual(1, counts["agree"])

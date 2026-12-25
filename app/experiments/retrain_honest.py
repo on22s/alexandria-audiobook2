@@ -269,8 +269,11 @@ def main():
     ap.add_argument("--reference-rank", type=int, default=0,
                     help="0=best medoid; 1=second-ranked reference candidate")
     ap.add_argument("--eval-lines", type=int, default=8)
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "retrain_honest.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/retrain_honest.json")))
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--check-artifact", help="validate a completed retrain without inference")
     args = ap.parse_args()
@@ -285,6 +288,7 @@ def main():
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
             ap.exit(1, f"REFUSING incomplete or stale retrain result: {error}\n")
         return
+    ensure_private_output_path(args.out)
     py = os.path.join(APP, "env", "bin", "python")
     os.makedirs(args.work, exist_ok=True)
     import importlib.util

@@ -1,9 +1,7 @@
 """A skip must ask whether the artifact is FINISHED, not whether it exists.
 
-`respelling_e_row__ay_n1200.json` sits in this repository at 1129 of 1200
-terms with no `status` field. Terms are ordered by book count, so the missing
-tail is the rarest words: a chain that skips on existence alone would skip
-that arm forever, on a biased subset, and print SKIP as though it were done.
+A partial result can cover the most common terms and omit the rarest.
+The published counts let this test reproduce that split with synthetic terms.
 
 Six chains define `artifact_complete()` for exactly this reason. On 2026-08-19
 one of them - e_row_arms_20260817.sh - defined the helper at line 38 and never
@@ -62,23 +60,22 @@ class ChainSkipGuardTest(unittest.TestCase):
                          "finished:\n  " + "\n  ".join(offenders))
 
     def test_the_known_partial_artifact_would_be_rejected(self):
-        """Rule 21: check the guard against a case whose answer is known.
-
-        respelling_e_row__ay_n1200.json really is short - 1129 of 1200 - so any
-        chain's helper must call it incomplete. If this file is ever completed
-        or removed, this test should be re-pointed, not deleted.
-        """
+        """The real completion guard rejects the partial set and accepts the full set."""
         import json
+        from experiments.respelling_completion import get_respelling_document_completion_error
+
         partial = os.path.join(REPO, "ab_test_runtime", "experiments",
                                "respelling_e_row__ay_n1200.json")
-        if not os.path.exists(partial):
-            self.skipTest("the known-partial artifact is gone")
         with open(partial, encoding="utf-8") as handle:
-            doc = json.load(handle)
-        results, considered = doc.get("results"), doc.get("candidates_considered")
-        self.assertIsInstance(results, list)
-        self.assertLess(len(results), considered,
-                        "this fixture is only useful while it is incomplete")
+            counts = json.load(handle)["counts"]
+        finished, considered = counts["results"], counts["candidates_considered"]
+        self.assertEqual((1129, 1200), (finished, considered))
+        rows = [{"term": f"T{i}"} for i in range(considered)]
+        document = {"results": rows[:finished], "candidates_considered": considered}
+        self.assertEqual("result row count differs from candidates considered",
+                         get_respelling_document_completion_error(document, considered))
+        self.assertIsNone(get_respelling_document_completion_error(
+            {**document, "results": rows}, considered))
 
 
 if __name__ == "__main__":

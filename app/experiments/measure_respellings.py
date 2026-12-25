@@ -429,10 +429,15 @@ def main():
     ap.add_argument("--whisper-cpp-model", default=os.path.join(
         REPO, "whisper.cpp", "models", "ggml-base.bin"))
     ap.add_argument("--work", default=os.path.join(
-        REPO, "ab_test_runtime", "respelling_measure"))
+        REPO, "ab_test_runtime", "local_only", "respelling_measure"))
     ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "respelling_measure.json"))
+        REPO, "ab_test_runtime", "local_only", "experiments", "respelling_measure.json"))
     args = ap.parse_args()
+    from experiments.private_data_guard import (
+        ensure_private_output_path,
+        require_private_json,
+    )
+    ensure_private_output_path(args.out, repo=REPO)
     if args.offset < 0:
         ap.error("--offset must be nonnegative")
     # The loop below records an error per term, so without this check a missing
@@ -441,8 +446,11 @@ def main():
     if to_reading("あ") is None:
         sys.exit(get_install_hint("pykakasi"))
 
-    with open(args.candidates, encoding="utf-8") as handle:
-        candidates = json.load(handle)["candidates"]
+    candidates = require_private_json(
+        args.candidates,
+        require_list_key="candidates",
+        label="attributed lexicon candidates",
+    )["candidates"]
     # Module-level, because respell() is called from several places and
     # threading a separator argument through all of them would leave one of
     # them on the old default - the drift this repo keeps paying for.

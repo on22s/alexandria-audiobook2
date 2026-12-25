@@ -31,7 +31,7 @@ FROZEN_ATTESTATION_CASES = [
     (True, "JOSE", "José spoke. José laughed. José left.", "accent fold"),
     (True, "JOSÉ", "Jose spoke. Jose laughed.", "accent fold reverse"),
     (True, "JOSE LOPEZ", "José Lopez spoke.", "multi-word accent fold"),
-    (True, "BRI-CHAN", "Bri-chan waved. Bri-chan smiled.", "honorific suffix"),
+    (True, "KAI-CHAN", "Kai-chan waved. Kai-chan smiled.", "honorific suffix"),
     (True, "I", "Then I said no, and I left.", "first-person alias"),
     (True, "ALICE", "Alice spoke.", "one capitalised mention"),
     (True, "僕", KAPPA_TEXT, "CJK 1-char with particle"),

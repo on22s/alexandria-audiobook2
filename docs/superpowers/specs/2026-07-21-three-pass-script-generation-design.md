@@ -12,7 +12,7 @@ extract actions from attribution tags, **reproduce the author's text
 near-verbatim** (the trigram gate at 0.90), TTS-normalize, invent a 1–2 sentence
 emotional `instruct` per line, and emit valid JSON. On hard chunks (dense
 stylized dialogue with intentional misspellings, e.g. Roswaal's "Iii"/"buuut" or
-rapid `Subaru "Gu… Gul…"` exchanges) the model collapses or truncates partway,
+rapid `Vunaro "Gu… Gul…"` exchanges) the model collapses or truncates partway,
 failing the whole chunk — and because completion needs a gapless accepted
 prefix, one unrecoverable chunk fails the entire book.
 

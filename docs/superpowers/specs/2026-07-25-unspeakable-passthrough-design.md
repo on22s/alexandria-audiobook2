@@ -9,7 +9,7 @@ Symbols and code-switched text pass every gate in the pipeline and reach TTS as
 literal text. The segment fidelity gate verifies text is **preserved**, never
 that it is **speakable**, so a scene-break glyph or a pictographic kana sails
 through while the run reports success. On `seriesa16`, **57 of 76 `■`
-survived into the final script** alongside `'Eris pouts, her mouth へ.'`, and
+survived into the final script** alongside `'Teva pouts, her mouth へ.'`, and
 the run reported a single failure.
 
 ## What the evidence does and does not support

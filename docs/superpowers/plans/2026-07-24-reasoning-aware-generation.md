@@ -969,7 +969,7 @@ class ReasoningOverflowTest(unittest.TestCase):
     def test_truncated_visible_output_is_not_overflow(self):
         from generate_script import classify_length_finish
         verdict = classify_length_finish(
-            content='[{"n": 0, "speaker": "ARARAGI"}', reasoning_tokens=0,
+            content='[{"n": 0, "speaker": "FENRO"}', reasoning_tokens=0,
             already_escalated=False)
         self.assertEqual(verdict, "truncated_output")
 
@@ -1164,18 +1164,18 @@ from compare_attribution_arms import find_disagreements, sample_disagreements
 class FindDisagreementsTest(unittest.TestCase):
 
     def test_matching_arms_have_no_disagreements(self):
-        arm_a = [{"speaker": "ARARAGI", "text": "Hi"},
-                 {"speaker": "HACHIKUJI", "text": "Bye"}]
+        arm_a = [{"speaker": "FENRO", "text": "Hi"},
+                 {"speaker": "NALLIVOR", "text": "Bye"}]
         self.assertEqual(find_disagreements(arm_a, list(arm_a)), [])
 
     def test_differing_speaker_is_reported(self):
-        arm_a = [{"speaker": "ARARAGI", "text": "Hi"}]
-        arm_b = [{"speaker": "HANEKAWA", "text": "Hi"}]
+        arm_a = [{"speaker": "FENRO", "text": "Hi"}]
+        arm_b = [{"speaker": "TELVAR", "text": "Hi"}]
         found = find_disagreements(arm_a, arm_b)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["index"], 0)
-        self.assertEqual(found[0]["arm_a"], "ARARAGI")
-        self.assertEqual(found[0]["arm_b"], "HANEKAWA")
+        self.assertEqual(found[0]["arm_a"], "FENRO")
+        self.assertEqual(found[0]["arm_b"], "TELVAR")
         self.assertEqual(found[0]["text"], "Hi")
 
     def test_length_mismatch_raises(self):
@@ -1183,8 +1183,8 @@ class FindDisagreementsTest(unittest.TestCase):
             find_disagreements([{"speaker": "A", "text": "x"}], [])
 
     def test_null_entries_are_skipped(self):
-        arm_a = [None, {"speaker": "ARARAGI", "text": "Hi"}]
-        arm_b = [None, {"speaker": "HANEKAWA", "text": "Hi"}]
+        arm_a = [None, {"speaker": "FENRO", "text": "Hi"}]
+        arm_b = [None, {"speaker": "TELVAR", "text": "Hi"}]
         found = find_disagreements(arm_a, arm_b)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["index"], 1)

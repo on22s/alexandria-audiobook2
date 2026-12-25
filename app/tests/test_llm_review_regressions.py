@@ -983,7 +983,7 @@ class ReviewDiffAlignmentTests(unittest.TestCase):
     def test_middle_insertion_does_not_shift_later_comparisons(self):
         original = [self.entry("first"), self.entry("second"), self.entry("third")]
         corrected = [
-            self.entry("first"), self.entry("inserted", "SUBARU", "urgent"),
+            self.entry("first"), self.entry("inserted", "VUNARO", "urgent"),
             self.entry("second"), self.entry("third"),
         ]
 
@@ -1011,7 +1011,7 @@ class ReviewDiffAlignmentTests(unittest.TestCase):
         original = [self.entry("old wording"), self.entry("same text")]
         corrected = [
             self.entry("new wording"),
-            self.entry("same text", speaker="SUBARU", instruct="quietly"),
+            self.entry("same text", speaker="VUNARO", instruct="quietly"),
         ]
         highlights = {"text": [], "speaker": []}
 

@@ -27,7 +27,7 @@ class TestStructuralMarks(unittest.TestCase):
 
     def test_the_measured_defect(self):
         text = ("Contents. • Cover. • Insert. • Title Page. • Copyright. "
-                "• Prologue The Waste Heat of the Beginning.")
+                "• Prologue The Blue Compass.")
         out = normalize_for_speech(text)
         self.assertNotIn("•", out)
         self.assertIn("Contents.", out)
@@ -330,12 +330,12 @@ class TestSpeechEvidence(unittest.TestCase):
 
     def test_classifier_covers_locked_empirical_identifier_and_url_probes(self):
         identifiers = (
-            "Identifiers LCCN 2016031562 ISBN 9780316315302 (v. 1 pbk.).",
-            "978-0-316-39839-8 (ebook).", "E3-20180216-JV-PC.",
-            "Classification LCC PZ7.1.N34 Re 2016 DDC Fic—dc23.",
+            "Identifiers LCCN 2099000001 ISBN 9780000000001 (v. 1 pbk.).",
+            "978-0-000-00000-1 (ebook).", "E3-20990101-ZZ-PC.",
+            "Classification LCC PZ7.1.Z99 Te 2099 DDC Fic—dc23.",
         )
         urls = ("www.yenpress.com/booklink", "yenpress.com",
-                "facebook.com/yenpress", "https//lccn.loc.gov/2016031562")
+                "facebook.com/yenpress", "https//lccn.loc.gov/2099000001")
         for text in identifiers:
             self.assertIn("identifier", get_speech_risks(text), text)
         for text in urls:

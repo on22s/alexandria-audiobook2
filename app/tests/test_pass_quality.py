@@ -295,12 +295,12 @@ class SegmentQualityTests(unittest.TestCase):
                 self.assertEqual("LEXICAL_QUOTE", quoted["quote_role"])
 
     def test_chapter_title_in_source_credit_is_not_dialogue(self):
-        source = ('Light Novel Adaptation found in Volume 9, Interlude '
-                  '“To Each Their Vows”.')
+        source = ('Light Novel Adaptation found in Volume 42, Interlude '
+                  '“The Missing Wheel”.')
         self.assertEqual(
             [{"type": "NARRATOR",
-              "text": "Light Novel Adaptation found in Volume 9, Interlude "
-                      "To Each Their Vows."}],
+              "text": "Light Novel Adaptation found in Volume 42, Interlude "
+                      "The Missing Wheel."}],
             split_outer_quote_regions(source))
 
     def test_quote_free_analysis_does_not_create_nonexistent_boundaries(self):
@@ -1634,8 +1634,8 @@ class AttributionTests(unittest.TestCase):
 
         renamed = validate_attribution(
             [{"type": "NARRATOR", "text": "The door opened."}],
-            [{"n": 0, "head": "The door opened.", "speaker": "ERIS"}])
-        self.assertIn('rejected="ERIS"',
+            [{"n": 0, "head": "The door opened.", "speaker": "TEVA"}])
+        self.assertIn('rejected="TEVA"',
                       format_validation_findings(renamed["findings"]))
 
     def test_attribution_ignores_legacy_head_when_index_is_valid(self):

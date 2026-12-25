@@ -5,7 +5,7 @@ could quietly pick the wrong voice is worth a test. The bug it repairs was
 itself silent: eight characters in the live book cast in two voices, invisible
 because both spellings resolved exactly through `voice_config.get(speaker)`.
 
-  case-insensitive canon    'SUBARU' was in the alias map and resolved; 'Subaru'
+  case-insensitive canon    'VUNARO' was in the alias map and resolved; 'Vunaro'
                             was not. Case-sensitive matching is the whole
                             reason the split existed.
   same-voice not flagged    Two spellings sharing a voice are harmless.
@@ -86,10 +86,10 @@ class EnsembleRepairTests(unittest.TestCase):
 class TestCanonical(unittest.TestCase):
 
     def test_alias_map_is_case_insensitive(self):
-        # The live bug: the map held 'SUBARU' and the script said 'Subaru'.
-        aliases = {"SUBARU": "NATSUKI SUBARU"}
-        self.assertEqual(canonical("Subaru", aliases), "NATSUKI SUBARU")
-        self.assertEqual(canonical("SUBARU", aliases), "NATSUKI SUBARU")
+        # The live bug: the map held 'VUNARO' and the script said 'Vunaro'.
+        aliases = {"VUNARO": "VENTARI VUNARO"}
+        self.assertEqual(canonical("Vunaro", aliases), "VENTARI VUNARO")
+        self.assertEqual(canonical("VUNARO", aliases), "VENTARI VUNARO")
 
     def test_unmapped_name_folds_to_upper(self):
         self.assertEqual(canonical("Anastasia", {}), "ANASTASIA")
@@ -123,9 +123,9 @@ class TestCanonical(unittest.TestCase):
 class TestFindSplits(unittest.TestCase):
 
     def test_same_voice_under_two_spellings_is_not_a_split(self):
-        # Subaru is duplicated but both point at one voice - not a defect.
-        config = {"Subaru": dict(LORA), "NATSUKI SUBARU": dict(LORA)}
-        aliases = {"SUBARU": "NATSUKI SUBARU"}
+        # Vunaro is duplicated but both point at one voice - not a defect.
+        config = {"Vunaro": dict(LORA), "VENTARI VUNARO": dict(LORA)}
+        aliases = {"VUNARO": "VENTARI VUNARO"}
         self.assertEqual(find_splits(config, aliases, {}), [])
 
     def test_legacy_chain_through_the_fold_reports_mains_voice_split(self):
@@ -218,20 +218,20 @@ class TestFindSplits(unittest.TestCase):
 
 class TestAdapterIdIsPartOfIdentity(unittest.TestCase):
     """The field is adapter_id, not adapter. Getting it wrong hid the worst
-    split in the book: NATSUKI SUBARU, 412 lines, a male baritone under one
+    split in the book: VENTARI VUNARO, 412 lines, a male baritone under one
     spelling and a fifty-year-old female alto under the other, reported as
     SAME VOICE because every LoRA entry looks alike on the wrong keys."""
 
     def test_same_type_different_adapter_is_a_split(self):
-        config = {"Subaru": dict(LORA_OTHER), "NATSUKI SUBARU": dict(LORA)}
-        splits = find_splits(config, {"SUBARU": "NATSUKI SUBARU"},
-                             {"Subaru": 244, "NATSUKI SUBARU": 168})
+        config = {"Vunaro": dict(LORA_OTHER), "VENTARI VUNARO": dict(LORA)}
+        splits = find_splits(config, {"VUNARO": "VENTARI VUNARO"},
+                             {"Vunaro": 244, "VENTARI VUNARO": 168})
         self.assertEqual(len(splits), 1)
 
     def test_identical_adapter_is_not_a_split(self):
-        config = {"Subaru": dict(LORA), "NATSUKI SUBARU": dict(LORA)}
+        config = {"Vunaro": dict(LORA), "VENTARI VUNARO": dict(LORA)}
         self.assertEqual(
-            find_splits(config, {"SUBARU": "NATSUKI SUBARU"}, {}), [])
+            find_splits(config, {"VUNARO": "VENTARI VUNARO"}, {}), [])
 
     def test_signature_reads_adapter_id(self):
         self.assertIn("husky_tenor_30s_m_fantasy", voice_signature(LORA))
@@ -239,9 +239,9 @@ class TestAdapterIdIsPartOfIdentity(unittest.TestCase):
     def test_two_deliberate_voices_are_ambiguous(self):
         # No principled winner exists, and line count is a coin flip on the
         # most-heard voice in the book.
-        config = {"Subaru": dict(LORA_OTHER), "NATSUKI SUBARU": dict(LORA)}
-        splits = find_splits(config, {"SUBARU": "NATSUKI SUBARU"},
-                             {"Subaru": 244, "NATSUKI SUBARU": 168})
+        config = {"Vunaro": dict(LORA_OTHER), "VENTARI VUNARO": dict(LORA)}
+        splits = find_splits(config, {"VUNARO": "VENTARI VUNARO"},
+                             {"Vunaro": 244, "VENTARI VUNARO": 168})
         self.assertTrue(splits[0]["ambiguous"])
 
     def test_two_distinct_design_voices_require_explicit_merge_override(self):
@@ -257,19 +257,19 @@ class TestAdapterIdIsPartOfIdentity(unittest.TestCase):
 
 
     def test_ambiguous_splits_are_not_merged_by_default(self):
-        config = {"Subaru": dict(LORA_OTHER), "NATSUKI SUBARU": dict(LORA)}
-        splits = find_splits(config, {"SUBARU": "NATSUKI SUBARU"},
-                             {"Subaru": 244, "NATSUKI SUBARU": 168})
+        config = {"Vunaro": dict(LORA_OTHER), "VENTARI VUNARO": dict(LORA)}
+        splits = find_splits(config, {"VUNARO": "VENTARI VUNARO"},
+                             {"Vunaro": 244, "VENTARI VUNARO": 168})
         merged = apply_merges(config, splits)
-        self.assertEqual(merged["NATSUKI SUBARU"]["adapter_id"],
+        self.assertEqual(merged["VENTARI VUNARO"]["adapter_id"],
                          "husky_tenor_30s_m_fantasy")
 
     def test_force_ambiguous_does_merge(self):
-        config = {"Subaru": dict(LORA_OTHER), "NATSUKI SUBARU": dict(LORA)}
-        splits = find_splits(config, {"SUBARU": "NATSUKI SUBARU"},
-                             {"Subaru": 244, "NATSUKI SUBARU": 168})
+        config = {"Vunaro": dict(LORA_OTHER), "VENTARI VUNARO": dict(LORA)}
+        splits = find_splits(config, {"VUNARO": "VENTARI VUNARO"},
+                             {"Vunaro": 244, "VENTARI VUNARO": 168})
         merged = apply_merges(config, splits, force_ambiguous=True)
-        self.assertEqual(merged["NATSUKI SUBARU"]["adapter_id"],
+        self.assertEqual(merged["VENTARI VUNARO"]["adapter_id"],
                          "breathy_alto_50s_f_fantasy")
 
     def test_lora_versus_custom_is_not_ambiguous(self):
@@ -581,16 +581,16 @@ class SharedRepairIdentityTests(unittest.TestCase):
     def test_generation_equivalent_identities_report_a_split_and_keep_voice_rules(self):
         import copy
         from speaker_identity import resolve_speaker_label
-        for names, aliases in ((['Bri-chan', 'Bri chan'], {}),
+        for names, aliases in ((['Kel-chan', 'Kel chan'], {}),
                                (['José', 'José'], {}),
-                               (['BRI', 'Bri chan'], {'Bri-chan': 'BRI'})):
+                               (['KEL', 'Kel chan'], {'Kel-chan': 'KEL'})):
             with self.subTest(names=names):
                 config = {names[0]: dict(LORA), names[1]: dict(CUSTOM), 'Other': dict(CLONE)}
                 prior = copy.deepcopy((config, aliases))
                 if not aliases:
                     self.assertIsNotNone(resolve_speaker_label(names[1], [names[0]]))
                 else:
-                    self.assertEqual('BRI', canonical(names[1], aliases))
+                    self.assertEqual('KEL', canonical(names[1], aliases))
                 splits = find_splits(config, aliases, {names[0]: 1, names[1]: 4})
                 self.assertEqual(1, len(splits), splits)
                 split = splits[0]
@@ -608,7 +608,7 @@ class SharedRepairIdentityTests(unittest.TestCase):
                 self.assertEqual(config, apply_merges(config, ambiguous))
 
     def test_distinct_and_empty_normalized_identities_do_not_merge(self):
-        for names in (['Alice', 'Bob'], ['Alice', 'Alicia'], ['Bri_chan', 'Bri chan'], ['!', '?']):
+        for names in (['Alice', 'Bob'], ['Alice', 'Alicia'], ['Kel_chan', 'Kel chan'], ['!', '?']):
             with self.subTest(names=names):
                 self.assertEqual([], find_splits({names[0]: dict(LORA), names[1]: dict(CUSTOM)}, {}, {}))
 
@@ -619,10 +619,10 @@ class SharedRepairIdentityTests(unittest.TestCase):
             config = root / 'voices.json'
             aliases = root / 'aliases.json'
             script = root / 'script.json'
-            original = {'Bri-chan': dict(LORA), 'Bri chan': dict(CUSTOM), 'Other': dict(CLONE)}
+            original = {'Kel-chan': dict(LORA), 'Kel chan': dict(CUSTOM), 'Other': dict(CLONE)}
             config.write_text(json.dumps(original))
             aliases.write_text('{}')
-            script.write_text(json.dumps([{'speaker': 'Bri-chan'}, {'speaker': 'Bri chan'}]))
+            script.write_text(json.dumps([{'speaker': 'Kel-chan'}, {'speaker': 'Kel chan'}]))
             before = config.read_bytes()
             args = [sys.executable, repair_voice_config.__file__, '--config', str(config),
                     '--aliases', str(aliases), '--script', str(script)]
@@ -634,7 +634,7 @@ class SharedRepairIdentityTests(unittest.TestCase):
             applied = subprocess.run(args + ['--apply'], capture_output=True, text=True, timeout=10)
             self.assertEqual(0, applied.returncode, applied.stderr)
             updated = json.loads(config.read_text())
-            self.assertEqual({**original, 'Bri chan': dict(LORA)}, updated)
+            self.assertEqual({**original, 'Kel chan': dict(LORA)}, updated)
             backups = list(root.glob('voices.json.bak-*'))
             self.assertEqual(1, len(backups))
             self.assertEqual(before, backups[0].read_bytes())

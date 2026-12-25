@@ -42,6 +42,9 @@ import wave
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path,
+)
 from experiments.provenance import file_sha256, provenance  # noqa: E402
 
 # (adapter, shipped ECAPA, rebuilt ECAPA) from guarded__<name>__{shipped,rebuilt}
@@ -72,6 +75,8 @@ def _ok(path):
 
 
 def build(package_dir, public_path, key_path, seed, lines, data_root):
+    ensure_private_output_path(public_path)
+    ensure_private_output_path(key_path)
     for path in (package_dir, public_path, key_path):
         if os.path.exists(path):
             raise PackageError(f"refusing to overwrite existing {path}")
@@ -186,10 +191,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--package-dir", default=os.path.join(
         REPO, "ab_test_runtime", "second_rater_package"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "second_rater_listening.json"))
-    ap.add_argument("--key", default=os.path.join(
-        REPO, "ab_test_runtime", "second_rater_concealed_key.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/second_rater_listening.json")))
+    ap.add_argument("--key", default=str(
+        get_private_output_path("second_rater_concealed_key.json")))
     ap.add_argument("--data-root", default=REPO,
                     help="checkout holding the generated audio; a worktree has "
                          "none, since those directories are not tracked")

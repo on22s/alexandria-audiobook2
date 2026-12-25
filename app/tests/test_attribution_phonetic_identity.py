@@ -26,18 +26,18 @@ class PhoneticIdentityTests(unittest.TestCase):
     def test_declared_variants_preserve_separate_exact_and_phonetic_metrics(self):
         groups = accuracy.get_phonetic_alias_groups(accuracy.load_gold())
         gold = {'entries': [{'id': 'f', 'entry_index': 0, 'line': 'A line.',
-                             'expected_speaker': 'RUDEUS'}], 'phonetic_aliases': [list(g) for g in groups]}
-        for variant in ('RUDIUS', 'RUDIEUS', 'RUDUEUS'):
+                             'expected_speaker': 'ZAVION'}], 'phonetic_aliases': [list(g) for g in groups]}
+        for variant in ('ZAVEON', 'ZAVIEON', 'ZAVUEON'):
             with self.subTest(variant=variant):
                 rows = accuracy.score_run([{'speaker': variant, 'text': 'A line.'}], gold)
                 stats = accuracy.summarize(rows)
                 self.assertEqual(0, stats['correct'])
                 self.assertEqual(1, stats['correct_phonetic'])
-                self.assertTrue(same_speaker('RUDEUS', variant, phonetic=True, phonetic_groups=groups))
-                self.assertFalse(same_speaker('RUDEUS', variant, phonetic=False, phonetic_groups=groups))
-        self.assertTrue(accuracy.same_person_phonetic('ALMANFI', 'ARUMANFI', [], groups))
-        self.assertFalse(accuracy.same_person_phonetic('RUDEUS', 'RUDIUS', []))
-        self.assertTrue(accuracy.same_person_phonetic('RUDEUS', 'RUDI', [{'RUDEUS', 'RUDI'}]))
+                self.assertTrue(same_speaker('ZAVION', variant, phonetic=True, phonetic_groups=groups))
+                self.assertFalse(same_speaker('ZAVION', variant, phonetic=False, phonetic_groups=groups))
+        self.assertTrue(accuracy.same_person_phonetic('ALVENDA', 'ARUVENDA', [], groups))
+        self.assertFalse(accuracy.same_person_phonetic('ZAVION', 'ZAVEON', []))
+        self.assertTrue(accuracy.same_person_phonetic('ZAVION', 'ZAVI', [{'ZAVION', 'ZAVI'}]))
 
     def test_gold_fixtures_keep_answers_and_aliases_with_consistent_variant_declarations(self):
         root = Path(accuracy.__file__).parent / 'fixtures'
@@ -55,20 +55,14 @@ class PhoneticIdentityTests(unittest.TestCase):
                 raw, _ = read_gold_fixture(str(path), rel)
                 gold = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_keys)
                 self.assertEqual('seriesa16', gold['book'])
-                self.assertTrue(accuracy.same_person_phonetic('RUDEUS', 'RUDIUS', [],
+                self.assertTrue(accuracy.same_person_phonetic('ZAVION', 'ZAVEON', [],
                                                             accuracy.get_phonetic_alias_groups(gold)))
 
-    def test_real_stored_prediction_uses_documented_variant_without_changing_primary_score(self):
-        root = Path(accuracy.__file__).parent.parent
-        artifact = root / 'ab_test_runtime/experiments/closed_set__seriesa16__mistralai__magistral-small__local-llamacpp.json'
-        row = next(r for r in json.loads(artifact.read_text())['rows']
-                   if r['id'] == 'seriesa16-01051' and r['arm'] == 'closed-6')
-        gold = accuracy.load_gold(str(root / 'app/fixtures/attribution_gold_random.json'))
-        item = next(r for r in gold['entries'] if r['id'] == row['id'])
-        self.assertEqual('RUDEUS', item['expected_speaker'])
-        self.assertEqual(item['line'], row['line'])
-        self.assertEqual('RUDIUS', row['predicted'])
-        results = accuracy.score_run([{'text': row['line'], 'speaker': row['predicted']}],
+    def test_stored_variant_changes_only_the_phonetic_score(self):
+        gold = accuracy.load_gold(str(REPO / 'app/fixtures/attribution_gold_random.json'))
+        item = next(r for r in gold['entries'] if r['id'] == 'synthetic-001')
+        self.assertEqual('ZAVION', item['expected_speaker'])
+        results = accuracy.score_run([{'text': item['line'], 'speaker': 'ZAVEON'}],
                                      dict(gold, entries=[item]))
         self.assertEqual((False, True), (results[0]['correct'], results[0]['correct_phonetic']))
 

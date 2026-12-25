@@ -32,11 +32,10 @@ sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 # Verified against the segmented entries on 2026-09-14: setcx18's "Chapter N:"
 # lines survive segmentation only on the copyright page; its real chapter
 # starts are absorbed into narration entries, so it contributes no cut.
+# Book-specific heading regexes for private volumes are passed via --headings-json.
 HEADINGS = {
     "setcx18": r"^Chapter \d+:",
-    "seriesd3": r"^\[seriesd 3\] Mayoi Hell \d{3}",
     "seriesa16": r"^(■|-{5,})[ \t]*(\n|$)",
-    "seriesb03": r"^seriesb of Fantasy and Ash: Volume 3\n+\d{1,2}\. [A-Z]",
 }
 
 
@@ -56,23 +55,32 @@ def control_indices(n, k, exclude, seed):
 
 def main():
     from lora_serving_eval import load_book, make_windows, norm
+    from experiments.private_data_guard import ensure_private_output_path
     from experiments.provenance import provenance
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--books", nargs="+", default=list(HEADINGS))
+    ap.add_argument("--headings-json", help="optional JSON mapping book -> heading regex")
     ap.add_argument("--batch-size", type=int, default=25)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--input-dir", help="as lora_serving_eval: corrected <book>.txt")
     ap.add_argument("--checkpoint-dir", help="as lora_serving_eval: corrected checkpoints")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
+    headings = dict(HEADINGS)
+    if args.headings_json:
+        with open(args.headings_json, encoding="utf-8") as fh:
+            headings.update(json.load(fh))
     doc = {"books": {}, "provenance": provenance(__file__, args)}
     for book in args.books:
+        if book not in headings:
+            ap.error(f"no heading regex configured for {book!r}; pass --headings-json")
         gold, src, seg, roster, want = load_book(book, args.input_dir, args.checkpoint_dir)
-        heads = heading_indices(seg, HEADINGS[book])
+        heads = heading_indices(seg, headings[book])
         control = control_indices(len(seg), len(heads), set(heads), args.seed)
         gold_idx = [i for i, e in enumerate(seg) if norm(e.get("text")) in want]
         fixed = {i: tuple(w) for w in make_windows(len(seg), args.batch_size) for i in w}
-        info = {"entries": len(seg), "gold_rows": len(gold_idx), "pattern": HEADINGS[book],
+        info = {"entries": len(seg), "gold_rows": len(gold_idx), "pattern": headings[book],
                 "chapter": heads, "control": control}
         for arm in ("chapter", "control"):
             wins = {i: tuple(w) for w in make_windows(len(seg), args.batch_size, info[arm]) for i in w}

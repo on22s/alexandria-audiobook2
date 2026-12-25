@@ -24,14 +24,14 @@ def line(speaker, text, gender="male", age="toddler"):
 
 
 def grow_up_script():
-    """RUDY: 12 toddler lines, a stray 3-line 'adult' stretch, then 12 child
-    lines; ROXY one steady state throughout."""
+    """ZAVY: 12 toddler lines, a stray 3-line 'adult' stretch, then 12 child
+    lines; VELA one steady state throughout."""
     script = [{"speaker": "NARRATOR", "text": "Chapter 1: Birth"}]
-    script += [line("RUDY", f"baby line {i}") for i in range(12)]
-    script += [line("RUDY", f"stray line {i}", age="adult") for i in range(3)]
-    script += [line("ROXY", f"roxy line {i}", "female", "young_adult") for i in range(12)]
+    script += [line("ZAVY", f"baby line {i}") for i in range(12)]
+    script += [line("ZAVY", f"stray line {i}", age="adult") for i in range(3)]
+    script += [line("VELA", f"vela line {i}", "female", "young_adult") for i in range(12)]
     script += [{"speaker": "NARRATOR", "text": "Years passed. Chapter 5: The Child"}]
-    script += [line("RUDY", f"child line {i}", age="child") for i in range(12)]
+    script += [line("ZAVY", f"child line {i}", age="child") for i in range(12)]
     return script
 
 
@@ -39,40 +39,40 @@ class StateTimelineTests(unittest.TestCase):
     def test_states_match_the_summary_and_start_at_the_settling_line(self):
         script = grow_up_script()
         timeline = get_state_timeline(script)
-        self.assertNotIn("ROXY", timeline)   # one state -> nothing to switch
-        rudy = timeline["RUDY"]
+        self.assertNotIn("VELA", timeline)   # one state -> nothing to switch
+        zavy = timeline["ZAVY"]
         self.assertEqual([("male", "toddler"), ("male", "child")],
-                         [(s["gender"], s["age_group"]) for s in rudy])
-        summary = get_speaker_trait_summary([e for e in script if e.get("speaker") == "RUDY"])
-        self.assertEqual([{"gender": s["gender"], "age_group": s["age_group"]} for s in rudy],
+                         [(s["gender"], s["age_group"]) for s in zavy])
+        summary = get_speaker_trait_summary([e for e in script if e.get("speaker") == "ZAVY"])
+        self.assertEqual([{"gender": s["gender"], "age_group": s["age_group"]} for s in zavy],
                          summary["states"])
-        self.assertEqual("baby line 0", script[rudy[0]["from_entry"]]["text"])
-        self.assertEqual("child line 0", script[rudy[1]["from_entry"]]["text"])
+        self.assertEqual("baby line 0", script[zavy[0]["from_entry"]]["text"])
+        self.assertEqual("child line 0", script[zavy[1]["from_entry"]]["text"])
 
     def test_a_short_stray_stretch_is_not_a_state(self):
         script = grow_up_script()
         self.assertLess(3, PERSIST_LINES)
-        ages = [s["age_group"] for s in get_state_timeline(script)["RUDY"]]
+        ages = [s["age_group"] for s in get_state_timeline(script)["ZAVY"]]
         self.assertNotIn("adult", ages)
 
 
 class LineToChunkTests(unittest.TestCase):
     chunks = [{"speaker": "NARRATOR", "text": "Chapter 1"},
-              {"speaker": "Rudy", "text": "Hello there.  How are\nyou? I'm fine."},
-              {"speaker": "ROXY", "text": "I'm fine."},
-              {"speaker": "RUDY", "text": "I'm fine. Edited later."}]
+              {"speaker": "Zavy", "text": "Hello there.  How are\nyou? I'm fine."},
+              {"speaker": "VELA", "text": "I'm fine."},
+              {"speaker": "ZAVY", "text": "I'm fine. Edited later."}]
 
     def test_merged_and_reflowed_chunks_still_map_by_content(self):
-        self.assertEqual(1, get_chunk_index_for_entry(self.chunks, "RUDY", "How are you?"))
+        self.assertEqual(1, get_chunk_index_for_entry(self.chunks, "ZAVY", "How are you?"))
 
     def test_the_search_starts_at_start_and_respects_the_speaker(self):
-        self.assertEqual(1, get_chunk_index_for_entry(self.chunks, "RUDY", "I'm fine."))
-        self.assertEqual(3, get_chunk_index_for_entry(self.chunks, "RUDY", "I'm fine.", start=2))
-        self.assertEqual(2, get_chunk_index_for_entry(self.chunks, "ROXY", "I'm fine."))
+        self.assertEqual(1, get_chunk_index_for_entry(self.chunks, "ZAVY", "I'm fine."))
+        self.assertEqual(3, get_chunk_index_for_entry(self.chunks, "ZAVY", "I'm fine.", start=2))
+        self.assertEqual(2, get_chunk_index_for_entry(self.chunks, "VELA", "I'm fine."))
 
     def test_an_unmatched_line_is_none_not_a_guess(self):
-        self.assertIsNone(get_chunk_index_for_entry(self.chunks, "RUDY", "never said"))
-        self.assertIsNone(get_chunk_index_for_entry(self.chunks, "RUDY", ""))
+        self.assertIsNone(get_chunk_index_for_entry(self.chunks, "ZAVY", "never said"))
+        self.assertIsNone(get_chunk_index_for_entry(self.chunks, "ZAVY", ""))
 
 
 class VersionOverlayTests(unittest.TestCase):
@@ -82,33 +82,33 @@ class VersionOverlayTests(unittest.TestCase):
              "version_timeline": [{"from_index": 40, "version_id": "child"}]}
 
     def test_the_version_applies_from_its_chunk_on(self):
-        config = {"RUDY": self.entry}
-        before = tts.voice_config_for_chunk(config, "RUDY", 39)["RUDY"]
-        after = tts.voice_config_for_chunk(config, "RUDY", 40)["RUDY"]
+        config = {"ZAVY": self.entry}
+        before = tts.voice_config_for_chunk(config, "ZAVY", 39)["ZAVY"]
+        after = tts.voice_config_for_chunk(config, "ZAVY", 40)["ZAVY"]
         self.assertEqual(("custom", None), (before["type"], before.get("adapter_id")))
         self.assertEqual(("lora", "kid_a", "lora_models/kid_a"),
                          (after["type"], after["adapter_id"], after["adapter_path"]))
         self.assertEqual("7", after["seed"])                       # untouched fields carry over
         self.assertNotEqual("child", after.get("age_group"))       # the version's label is not
-        self.assertEqual("custom", config["RUDY"]["type"])         # the file is untouched
+        self.assertEqual("custom", config["ZAVY"]["type"])         # the file is untouched
 
     def test_no_timeline_returns_the_same_object(self):
-        config = {"RUDY": {k: v for k, v in self.entry.items() if k != "version_timeline"}}
-        self.assertIs(config, tts.voice_config_for_chunk(config, "RUDY", 500))
+        config = {"ZAVY": {k: v for k, v in self.entry.items() if k != "version_timeline"}}
+        self.assertIs(config, tts.voice_config_for_chunk(config, "ZAVY", 500))
 
     def test_a_missing_version_falls_back_to_the_main_voice(self):
         entry = {**self.entry, "version_timeline": [{"from_index": 0, "version_id": "gone"}]}
-        self.assertEqual("custom", tts.voice_config_for_chunk({"RUDY": entry}, "RUDY", 5)["RUDY"]["type"])
+        self.assertEqual("custom", tts.voice_config_for_chunk({"ZAVY": entry}, "ZAVY", 5)["ZAVY"]["type"])
 
     def test_a_null_point_returns_to_the_main_voice(self):
         entry = {**self.entry, "version_timeline": [{"from_index": 40, "version_id": "child"},
                                                     {"from_index": 90, "version_id": None}]}
-        types = [tts.voice_config_for_chunk({"RUDY": entry}, "RUDY", i)["RUDY"]["type"] for i in (39, 40, 89, 90)]
+        types = [tts.voice_config_for_chunk({"ZAVY": entry}, "ZAVY", i)["ZAVY"]["type"] for i in (39, 40, 89, 90)]
         self.assertEqual(["custom", "lora", "lora", "custom"], types)
 
     def test_style_timeline_still_applies_on_top(self):
         entry = {**self.entry, "style_timeline": [{"from_index": 60, "character_style": "seven, bright"}]}
-        at_70 = tts.voice_config_for_chunk({"RUDY": entry}, "RUDY", 70)["RUDY"]
+        at_70 = tts.voice_config_for_chunk({"ZAVY": entry}, "ZAVY", 70)["ZAVY"]
         self.assertEqual(("lora", "seven, bright"), (at_70["type"], at_70["character_style"]))
 
 
@@ -122,10 +122,10 @@ class VoiceSourceTests(unittest.TestCase):
                   candidate("boy_free", "male", "child", "builtin_lora"),
                   candidate("man_free", "male", "adult"), candidate("boy_unknown_age", "male", "unknown"),
                   candidate("teen_free", "male", "teen")]
-    users = {"boy_used": ["PAUL"], "mine": ["RUDY"]}
+    users = {"boy_used": ["PAUL"], "mine": ["ZAVY"]}
 
     def sources(self, state, entry=None, users=None):
-        return voices_module.get_state_voice_sources(state, "RUDY", entry or {}, self.candidates,
+        return voices_module.get_state_voice_sources(state, "ZAVY", entry or {}, self.candidates,
                                                      self.users if users is None else users)
 
     def test_unused_library_voices_come_before_used_ones_and_gender_is_respected(self):
@@ -163,14 +163,14 @@ class VoiceSourceTests(unittest.TestCase):
                                               got["library_used"], got["offer_generate"]))
 
     def test_a_voice_this_character_already_uses_is_not_suggested(self):
-        got = self.sources({"gender": "male", "age_group": "child"}, users={"boy_free": ["RUDY"]})
+        got = self.sources({"gender": "male", "age_group": "child"}, users={"boy_free": ["ZAVY"]})
         ids = [c["adapter_id"] for c in got["library_unused"] + got["library_used"]]
         self.assertNotIn("boy_free", ids)
 
     def test_users_count_main_voices_and_versions(self):
         config = {"PAUL": {"type": "lora", "adapter_id": "a"},
                   "ZENITH": {"type": "custom", "versions": {"old": {"type": "builtin_lora", "adapter_id": "b"}}},
-                  "LILIA": {"type": "custom", "adapter_id": "stale_custom_field"}}
+                  "NIVEL": {"type": "custom", "adapter_id": "stale_custom_field"}}
         self.assertEqual({"a": ["PAUL"], "b": ["ZENITH"]}, voices_module.get_adapter_users(config))
 
 
@@ -186,9 +186,9 @@ class RouteTests(unittest.TestCase):
         chunks = [{"speaker": e["speaker"], "text": e["text"]} for e in script]
         Path(self.chunks_path).write_text(json.dumps(chunks), encoding="utf-8")
         Path(self.voice_path).write_text(json.dumps({
-            "RUDY": {"type": "custom", "voice": "Ryan",
+            "ZAVY": {"type": "custom", "voice": "Ryan",
                      "versions": {"child": {"type": "lora", "adapter_id": "kid", "age_group": "child"}}},
-            "ROXY": {"type": "lora", "adapter_id": "boy_used"}}), encoding="utf-8")
+            "VELA": {"type": "lora", "adapter_id": "boy_used"}}), encoding="utf-8")
         self.patches = [patch.object(voices_module, "SCRIPT_PATH", self.script_path),
                         patch.object(voices_module, "VOICE_CONFIG_PATH", self.voice_path),
                         patch.object(voices_module, "CHUNKS_PATH", self.chunks_path),
@@ -206,14 +206,14 @@ class RouteTests(unittest.TestCase):
         return json.loads(Path(self.voice_path).read_text(encoding="utf-8"))
 
     def test_the_suggestion_maps_states_to_chunks_and_ranks_sources(self):
-        got = asyncio.run(voices_module.get_voice_state_timeline("RUDY"))
+        got = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))
         self.assertEqual([1, 29], [s["from_index"] for s in got["states"]])
         self.assertEqual(["Chapter 1", "Chapter 5"], [s["chapter"] for s in got["states"]])
         child = got["states"][1]["sources"]
         self.assertEqual(["child"], [v["version_id"] for v in child["versions"]])
         self.assertEqual("boy_free", child["library_unused"][0]["adapter_id"])
-        self.assertEqual(["ROXY"], child["library_used"][0]["used_by"])
-        self.assertEqual([], asyncio.run(voices_module.get_voice_state_timeline("ROXY"))["states"])
+        self.assertEqual(["VELA"], child["library_used"][0]["used_by"])
+        self.assertEqual([], asyncio.run(voices_module.get_voice_state_timeline("VELA"))["states"])
 
     def test_a_line_said_twice_maps_to_its_own_place(self):
         script = grow_up_script()
@@ -221,41 +221,41 @@ class RouteTests(unittest.TestCase):
         Path(self.script_path).write_text(json.dumps(script), encoding="utf-8")
         chunks = [{"speaker": e["speaker"], "text": e["text"]} for e in script]
         Path(self.chunks_path).write_text(json.dumps(chunks), encoding="utf-8")
-        got = asyncio.run(voices_module.get_voice_state_timeline("RUDY"))
+        got = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))
         self.assertEqual([1, 29], [s["from_index"] for s in got["states"]])
 
     def test_without_chunks_the_states_are_still_listed(self):
         os.remove(self.chunks_path)
-        got = asyncio.run(voices_module.get_voice_state_timeline("RUDY"))
+        got = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))
         self.assertEqual([None, None], [s["from_index"] for s in got["states"]])
         self.assertFalse(got["chunks_built"])
 
     def test_apply_saves_sorted_points_and_clear_removes_them(self):
         request = voices_module.VersionTimelineRequest(points=[
             {"from_index": 29, "version_id": "child"}, {"from_index": 1, "version_id": "child"}])
-        res = asyncio.run(voices_module.save_version_timeline("RUDY", request))
+        res = asyncio.run(voices_module.save_version_timeline("ZAVY", request))
         self.assertEqual([1, 29], [p["from_index"] for p in res["version_timeline"]])
-        self.assertEqual(res["version_timeline"], self.saved()["RUDY"]["version_timeline"])
-        view = asyncio.run(voices_module.get_voice_state_timeline("RUDY"))
+        self.assertEqual(res["version_timeline"], self.saved()["ZAVY"]["version_timeline"])
+        view = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))
         asyncio.run(voices_module.clear_version_timeline(
-            "RUDY", expected_timeline_revision=view["timeline_revision"]))
-        self.assertNotIn("version_timeline", self.saved()["RUDY"])
-        self.assertEqual("custom", self.saved()["RUDY"]["type"])
+            "ZAVY", expected_timeline_revision=view["timeline_revision"]))
+        self.assertNotIn("version_timeline", self.saved()["ZAVY"])
+        self.assertEqual("custom", self.saved()["ZAVY"]["type"])
 
     def test_an_unknown_version_is_refused_and_nothing_is_written(self):
         before = Path(self.voice_path).read_bytes()
         request = voices_module.VersionTimelineRequest(points=[
             {"from_index": 1, "version_id": "child"}, {"from_index": 29, "version_id": "nope"}])
         with self.assertRaises(HTTPException) as caught:
-            asyncio.run(voices_module.save_version_timeline("RUDY", request))
+            asyncio.run(voices_module.save_version_timeline("ZAVY", request))
         self.assertEqual(400, caught.exception.status_code)
         self.assertEqual(before, Path(self.voice_path).read_bytes())
 
     def test_a_return_to_the_main_voice_is_saved(self):
         request = voices_module.VersionTimelineRequest(points=[
             {"from_index": 1, "version_id": "child"}, {"from_index": 29, "version_id": None}])
-        asyncio.run(voices_module.save_version_timeline("RUDY", request))
-        self.assertEqual([None], [p["version_id"] for p in self.saved()["RUDY"]["version_timeline"]][1:])
+        asyncio.run(voices_module.save_version_timeline("ZAVY", request))
+        self.assertEqual([None], [p["version_id"] for p in self.saved()["ZAVY"]["version_timeline"]][1:])
 
     def test_a_negative_index_is_refused_by_the_model(self):
         with self.assertRaises(ValueError):

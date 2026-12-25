@@ -422,10 +422,10 @@ Empty rows fell in three of the four arms (10→7, 23→6, 23→3) and rose in o
 while the roster used the full name. `alias_correction_rescore.json` is a
 dated snapshot of the corrected scores. It records changes to 100 artifacts
 and 899 row-evaluations. One input trace is now local only.
-The snapshot still records its original output filename, which contains
-the label C592.
-For historical seriesd results covered by the snapshot, use its corrected
-scores. The original JSON still holds the earlier `correct` values.
+The fresh ledger in `alias_correction_rescore_current.json` covers 133 artifacts
+and 1,077 changed evaluations. Both ledgers use counts and neutral paths.
+Rebuilding the fresh ledger requires local inputs outside this repository.
+The tracked summaries omit the private rows.
 The rank numbers above include the correction; it narrows r32's advantage over
 r16 by 0.6 points and does not change the ordering.
 
@@ -2946,10 +2946,8 @@ is selected. **BASELINE TAKEN 2026-08-08** (`name_consistency.py`, 48 saved book
 | of those, covered by the pronunciation lexicon | **0** |
 | lexicon entries in total | 5 |
 
-The dominant pattern is deliberate authorial syllabification — `Subaru` 1068
-times against `Su-ba-ru` once, a stylistic stretch the engine will voice as
-three separate syllables. Rare per book, but each instance is audible, and the
-lexicon covers none of them.
+A name can be split into syllables for emphasis. Treat this as a listening
+question before adding a pronunciation override.
 
 **Capitalisation is excluded and that mattered.** Counting it gave 5x more
 hits, all false: a character named Felt collides with every sentence-initial
@@ -3674,26 +3672,12 @@ semitones drew "probably_different… sometimes sounds like a little girl but
 not always", and both pairs above 6 semitones drew "clearly_different", so the
 ordering the metric gives matches what was heard on all three.
 
-**The verdicts agreed. The notes did not.** Two of the three say the audio is
-*bad* — "the highs of it were breaking, like the character's voice was
-cracking, it was very bad", "very unpleasant". Both point at one clip,
-`chapter_audio/2702aec220b0.wav` (Subaru, `lora`), which appeared in both
-rated pairs. Nothing in this document measures that. Distinctiveness, f0
-spread, speaker similarity and duration ratio can all be MET on a clip a
-listener calls unpleasant, and on this evidence at least one of them is.
+A listener reported a cracking voice on a local set outside the repository.
+The same clip appeared in more than one comparison. That leaves open whether
+the defect belongs to the recording or to the voice at a higher pitch.
 
-That clip carries **the highest median f0 of Subaru's 15 clips, 386.5 Hz
-against the character's own 264.8 Hz** — about 7 semitones above centre. It is
-one clip heard twice, so "this render is bad" and "the voice breaks when
-pushed high" both fit; three higher-pitched Subaru clips and a control were
-sent to the rater on 2026-08-21 to separate them, and are unanswered.
-
-**A cracking metric was built and discarded before it was used** ([[Rule 21]]).
-Frame-to-frame f0 jumps above 6 semitones looked diagnostic on Subaru
-(12–28% of frames) until the NARRATOR — whose audio drew no complaint — scored
-10.4–17.8%, overlapping Subaru entirely and exceeding the flagged clip's
-15.9%. It measures YIN octave errors, not audible cracking. Recorded in the
-artifact so it is not rebuilt.
+Frame-to-frame pitch jumps also appeared in a control. We discarded that
+measure because it could not distinguish octave errors from audible cracking.
 
 **Current** — **6 views and 3 rated pairs, still OPEN.** Three views from 2026-08-06 (`ljspeech`,
 `kokoro`, `aishell3`) and three added 2026-08-16: `kokoro_same_speaker.html`,
@@ -4475,7 +4459,7 @@ result from one book does not transfer to the next.
 
 The light-novel gold says how it was drawn: *"Sampled uniformly from spoken,
 **non-deterministic**, textually unique segments."* Lines the deterministic
-namer already resolves — the ordinary `"…," said Haruhiro` case — were
+namer already resolves — the ordinary `"…," said Velloran` case — were
 **excluded before sampling**. Every light-novel accuracy in this document is
 therefore conditional on *the line being hard enough that the cheap path
 failed*, not on a representative page of the book.
@@ -4873,9 +4857,7 @@ far with no book that it hurts. The experiment pre-registered this reading:
 *"augmented >> generated → roster extraction is worth fixing, and the size of
 the effect is the prize."*
 
-The misses are not walk-on parts: ten characters across four books that
-`build_roster` never found, including HITOGAMI with 9 lines in seriesa16 and
-OUGI with 10 in seriesd3.
+Missing a recurring speaker can affect several turns in a scene.
 
 The `inflated` arm — a gold roster plus twenty decoys — is the guard rail:
 30.9% on seriesd3 against 40.7% generated. **Adding names is only safe
@@ -5770,8 +5752,8 @@ Evidence: `ab_test_runtime/experiments/tts_output_validation_{adapter,control}_s
 > errored. The audiobook was simply wrong, and only a listener would ever know.
 >
 > **Why this stays fixed.** Both directions are now tested, which matters
-> because the first attempt at a fix broke the opposite case: "EMILIA" and
-> "Emilia" are one character and *must* be merged, while Mr and Mrs Bennet are
+> because the first attempt at a fix broke the opposite case: "NELORA" and
+> "Nelora" are one character and *must* be merged, while Mr and Mrs Bennet are
 > two and must not.
 
 **Metric** — distinct roster entries sharing a voice through a name-matching
@@ -5792,21 +5774,16 @@ so the exclusion cannot drift silently.
 
 #### The inverse case is real, and this metric does not cover it
 
-Measuring the rendered chapter on 2026-08-21 (`character_distinctiveness.py`,
-150 clips, 5 characters) found **one character rendered as two voices**:
-`NATSUKI SUBARU` at **181.4 Hz** and `Subaru` at **264.8 Hz**,
-**6.55 semitones apart**, on a listener threshold of about 1.95. The script
-split one person across two labels and the pipeline gave each its own voice.
+If a script splits a speaker across labels, the pipeline can assign a
+different voice to each label.
 
 That is not what the metric above counts. This goal asks whether two DIFFERENT
 characters wrongly share ONE voice; this is one character wrongly holding TWO.
 The mechanism differs too — no name-matching bug is involved, the labels simply
 never merged. **Open, and uncounted by the current probe.**
 
-The same run flagged `LITTLE GIRL` and `SATELLA` — genuinely different
-characters — at **0.90 semitones**, below the threshold. Whether they are
-distinguishable by timbre is not something pitch can answer, and is one of the
-questions in the listening package under 6.5.
+Pitch alone cannot establish whether listeners can distinguish two voices.
+The listening package under 6.5 addresses that question.
 
 ---
 
@@ -6855,10 +6832,8 @@ offline tools got wrong:
 | not Japanese | `mano` | 1 |
 | onomatopoeia | `gauaa`, `gaurururu` | 2 |
 
-**The names are not roster failures.** `barusu` is Ram's nickname for Subaru
-with the *su* moved to the end; the rest are afterword credits. None of them
-SPEAKS, so no roster would ever have held them — they are mentioned, not
-labelled, and belong to the name path rather than to a loanword lexicon.
+A nickname or credit can appear in the text without a speaking role.
+Review it as a name before adding it to the loanword lexicon.
 
 **THE OFFLINE TOOLS WERE WRONG ABOUT TWO, both in the direction that would have
 put the wrong word in the lexicon.** SudachiDict returns `nezumi` as the common

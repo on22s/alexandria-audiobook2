@@ -29,7 +29,7 @@ reclaim_vram() {
 }
 
 start_server() {
-    LLAMA_MODEL="${ALEXANDRIA_QWEN3_MODEL:-/home/fakemitch/.lmstudio/models/lmstudio-community/Qwen3-14B-GGUF/Qwen3-14B-Q4_K_M.gguf}" \
+    LLAMA_MODEL="${ALEXANDRIA_QWEN3_MODEL:-$HOME/.lmstudio/models/lmstudio-community/Qwen3-14B-GGUF/Qwen3-14B-Q4_K_M.gguf}" \
         "$REPO/ensure_llama_server.sh" > "$STAGE_LOG_DIR/server.log" 2>&1 \
         && stage_note "llama-server up" || stage_note "llama-server FAILED to start"
 }
@@ -55,11 +55,15 @@ stage_commit_artifacts two_stage_attribution "$REPO" "$runtime/experiments/two_s
 # seriesa18 is first person, its narrator speaks aloud, and 51% of its spoken
 # lines stayed with NARRATOR. Same book, same settings, one variable.
 if [ "$(left)" -gt 7200 ]; then
+    if [ -z "${EXPERIMENT_NARRATOR:-}" ]; then
+        stage_note "REFUSING: set EXPERIMENT_NARRATOR locally for the private-book narrator stage"
+        exit 1
+    fi
     run_stage seriesa18_narrator 5h -- \
         env REQUIRE_LLM=1 REQUIRE_VRAM_GB=0 \
         "$REPO/gpu_job.sh" seriesa18_narrator \
         "$python" -u "$REPO/app/generate_script.py" "$inputs/seriesa18.txt" \
-        --narrator RUDEUS \
+        --narrator "$EXPERIMENT_NARRATOR" \
         --output "$runtime/unseen_books/seriesa18_narrator.json"
     # This generator writes under unseen_books, outside the experiment commit scope.
 fi
@@ -91,8 +95,7 @@ if [ "$(left)" -gt 3600 ]; then
         "$python" -u "$REPO/app/experiments/measure_respellings.py" \
         --min-books 5 --only-e-row --e-spelling ay --limit 200 \
         --work "$runtime/respelling_voice2" \
-        --out "$runtime/experiments/respelling_e_row__ay_voice2.json"
-    stage_commit_artifacts e_row_second_voice "$REPO" "$runtime/experiments/respelling_e_row__ay_voice2.json"
+        --out "$runtime/local_only/experiments/respelling_e_row__ay_voice2.json"
 fi
 
 # ---- 7. Whatever the night has left ----------------------------------------

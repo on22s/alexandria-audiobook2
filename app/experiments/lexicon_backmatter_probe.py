@@ -3,9 +3,8 @@
 THE OBSERVATION THAT PROMPTED THIS. `lexicon_attributed.json` reports
 `resolved_by_back_matter: {}` - the fallback resolved ZERO books - and the term
 verdicts came out `ja: 7775, unattributed: 1606` with **no Chinese verdicts at
-all**. A corpus that contains "The Husky and His White Cat Shizun" and "Silent
-Reading (Mo Du)" cannot honestly have zero Chinese terms, so something in the
-attribution is not doing its job.
+all**. A corpus that includes Chinese-source novels cannot honestly have zero
+Chinese terms, so something in the attribution is not doing its job.
 
 TWO CANDIDATE EXPLANATIONS, AND THEY NEED SEPARATING.
 
@@ -54,6 +53,9 @@ sys.path.insert(0, os.path.join(REPO, "app"))
 
 from experiments.lexicon_language_attribution import (  # noqa: E402
     LANGUAGE_MARKERS, PUBLISHER_LANGUAGE, book_metadata)
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path, require_private_json,
+)
 
 # Publishers whose catalogue is one tradition only. These are the control: the
 # marker test is scored against them, never used to overrule them.
@@ -85,14 +87,16 @@ def main():
     ap.add_argument("--tails", type=int, nargs="+", default=[20000, 60000, 200000],
                     help="tail sizes in characters to sweep")
     ap.add_argument("--limit", type=int, default=0, help="0 = every book")
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "lexicon_backmatter_probe.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/lexicon_backmatter_probe.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     from routers.script import extract_epub_text
 
-    with open(args.checkpoint, encoding="utf-8") as handle:
-        done = json.load(handle).get("done", {})
+    done = require_private_json(
+        args.checkpoint, required_keys=("done",), label="lexicon scan checkpoint",
+    ).get("done", {})
     books = [path for path, record in done.items() if "terms" in record]
     if args.limit:
         books = books[:args.limit]

@@ -36,18 +36,18 @@ class TestSeedDerivation(unittest.TestCase):
     def test_different_characters_get_different_seeds(self):
         """A single global seed would be reproducible AND wrong - every
         character would share one draw of the voice."""
-        names = ["NARRATOR", "EMILIA", "SUBARU", "REINHARD", "FELT", "ROM"]
+        names = ["NARRATOR", "NELORA", "VUNARO", "TERVALIN", "FELT", "ROM"]
         self.assertEqual(len({character_voice_seed(n) for n in names}),
                          len(names))
 
     def test_spelling_case_does_not_change_the_voice(self):
         """voice_config keys arrive in inconsistent case from different
-        writers; 'Subaru' and 'SUBARU' are one character and must not get two
+        writers; 'Vunaro' and 'VUNARO' are one character and must not get two
         different voices."""
-        self.assertEqual(character_voice_seed("Subaru"),
-                         character_voice_seed("SUBARU"))
-        self.assertEqual(character_voice_seed(" Subaru "),
-                         character_voice_seed("Subaru"))
+        self.assertEqual(character_voice_seed("Vunaro"),
+                         character_voice_seed("VUNARO"))
+        self.assertEqual(character_voice_seed(" Vunaro "),
+                         character_voice_seed("Vunaro"))
 
     def test_the_seed_is_never_negative(self):
         """-1 is the sentinel for 'draw randomly' and seeds are tested with
@@ -62,7 +62,7 @@ class TestSeedDerivation(unittest.TestCase):
             self.assertEqual(character_voice_seed(n), 0)
 
     def test_the_seed_fits_what_torch_accepts(self):
-        for n in ["NARRATOR", "EMILIA", "x" * 50]:
+        for n in ["NARRATOR", "NELORA", "x" * 50]:
             self.assertLess(character_voice_seed(n), 2 ** 31)
 
 
