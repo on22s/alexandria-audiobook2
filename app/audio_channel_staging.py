@@ -42,12 +42,20 @@ def _reject_json_constant(value):
     raise ValueError(f'Unsupported JSON constant: {value}')
 
 
+def _ensure_valid_utf8_str(value, message):
+    try:
+        value.encode('utf-8')
+    except UnicodeEncodeError as error:
+        raise ValueError(message) from error
+
+
 def _validate_stage_filename(filename):
     if not isinstance(filename, (str, os.PathLike)):
         raise ValueError('Invalid audio filename.')
     raw_name = os.fspath(filename)
     if not isinstance(raw_name, str) or '\x00' in raw_name:
         raise ValueError('Invalid audio filename.')
+    _ensure_valid_utf8_str(raw_name, 'Invalid audio filename.')
     clean_name = Path(raw_name).name
     if (not clean_name or not clean_name.strip() or clean_name in ('.', '..')
             or '/' in clean_name or '\\' in clean_name):
@@ -69,6 +77,7 @@ def _parse_metadata_bytes(raw):
             or '\x00' in filename or '/' in filename or '\\' in filename
             or filename in ('.', '..')):
         raise ValueError(_CORRUPT_METADATA_ERROR)
+    _ensure_valid_utf8_str(filename, _CORRUPT_METADATA_ERROR)
     if not isinstance(purpose, str) or purpose not in VALID_PURPOSES:
         raise ValueError(_CORRUPT_METADATA_ERROR)
     if isinstance(created, bool) or not isinstance(created, (int, float)):
@@ -77,7 +86,7 @@ def _parse_metadata_bytes(raw):
         created_float = float(created)
     except OverflowError as error:
         raise ValueError(_CORRUPT_METADATA_ERROR) from error
-    if not math.isfinite(created_float):
+    if not math.isfinite(created_float) or created_float < 0:
         raise ValueError(_CORRUPT_METADATA_ERROR)
     return {'filename': filename, 'purpose': purpose, 'created': created_float}
 
@@ -178,7 +187,7 @@ class AudioChannelStaging:
             metadata, _, _ = self._read_stage(directory)
         except ValueError:
             metadata = None
-        if metadata is not None:
+        if metadata is not None and metadata['created'] <= now + STAGE_SECONDS:
             return now - metadata['created'] > STAGE_SECONDS
         return now - dir_info.st_mtime > STAGE_SECONDS
 
@@ -199,6 +208,11 @@ class AudioChannelStaging:
         if purpose not in VALID_PURPOSES:
             raise ValueError('Unknown audio preview purpose.')
         clean_name, suffix = _validate_stage_filename(filename)
+        metadata = {'filename': clean_name, 'purpose': purpose, 'created': time.time()}
+        encoded_size = len(json.dumps(metadata, indent=2, ensure_ascii=False).encode('utf-8'))
+        # Allow a few bytes for platform line endings (CRLF on Windows).
+        if encoded_size + 8 > MAX_METADATA_BYTES:
+            raise ValueError('Invalid audio filename.')
         self.remove_expired()
         with file_lock(str(self.root / '.create')):
             if sum(p.is_dir() for p in self.root.iterdir()) >= MAX_STAGES:
@@ -207,7 +221,6 @@ class AudioChannelStaging:
             directory = self.root / token
             directory.mkdir(mode=0o700)
             try:
-                metadata = {'filename': clean_name, 'purpose': purpose, 'created': time.time()}
                 atomic_json_write(metadata, str(directory / 'metadata.json'), allow_nonatomic_fallback=False)
             except BaseException:
                 shutil.rmtree(directory, ignore_errors=True)
@@ -221,7 +234,10 @@ class AudioChannelStaging:
             raise ValueError(_EXPIRED_OR_REMOVED_ERROR)
         with file_lock(str(self.root / ('channel-' + directory.name[0])), timeout=100):
             metadata, path, source_state = self._read_stage(directory)
-            if time.time() - metadata['created'] > STAGE_SECONDS:
+            now = time.time()
+            if metadata['created'] > now + STAGE_SECONDS:
+                raise ValueError(_CORRUPT_METADATA_ERROR)
+            if now - metadata['created'] > STAGE_SECONDS:
                 shutil.rmtree(directory, ignore_errors=True)
                 raise ValueError('Audio preview expired. Select the file again.')
             if purpose is not None and metadata['purpose'] != purpose:
