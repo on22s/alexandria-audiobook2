@@ -222,10 +222,17 @@ class AccessibilityPauseAndLoaderCssTests(unittest.TestCase):
             "html.pa-hidden .axAstroHand",
             "html.pa-hidden .axSparkLayer.axBurst .axSpark",
             "html.pa-hidden .spinner-border",
+            "html.pa-hidden .spinner-border::before",
+            "html.pa-hidden .spinner-border::after",
             "html.pa-hidden .fa-spinner.fa-spin",
         ):
             self.assertIn(selector, css)
         self.assertIn("animation-play-state: paused !important;", css)
+        # Inline VFD spinner uses compositor-only transform, never background-size keyframes.
+        self.assertNotIn("background-size:", "\n".join(re.findall(r"@keyframes[^{]*\{(.*?)\n\}", css, flags=re.S)))
+        # Phone-layout #casting-summary parity & clean PC-98 DotGothic16 odometer digits.
+        self.assertIn("#casting-summary + .axOdoMirror", css)
+        self.assertIn('html[data-theme^="pc98"] .axOdoCol::after {\n    display: none;\n}', css)
 
         rm_block = css[css.index("@media (prefers-reduced-motion: reduce)") :]
         rm_rail = re.search(
@@ -236,13 +243,34 @@ class AccessibilityPauseAndLoaderCssTests(unittest.TestCase):
         self.assertIn("animation: none !important;", rm_rail.group(1))
         self.assertIn("transition-duration: 0.01ms !important;", rm_block)
         self.assertIn('html[data-reduced-motion="true"]', rm_block)
+        dm_rail = re.search(
+            r'html\[data-reduced-motion="true"\]\s+\.axJobCard\.axJobRunning::before\s*\{([^}]*)\}',
+            rm_block,
+        )
+        self.assertIsNotNone(dm_rail)
+        self.assertIn("animation: none !important;", dm_rail.group(1))
+
+        # Active job border sits outside .tp-wrap contents so PC-98 outline and kento marks never overlap text.
+        self.assertIn("outline-offset: 4px;", css)
+        self.assertIn("top: -5px;", css)
 
         fc_block = css[css.index("@media (forced-colors: active)") :]
         self.assertIn("1px solid CanvasText !important", fc_block)
-        self.assertIn("Highlight !important", fc_block)
+        self.assertIn("background-color: Highlight !important;", fc_block)
         self.assertIn("HighlightText !important", fc_block)
         self.assertIn("forced-color-adjust: none;", fc_block)
         self.assertIn(".axOdoCol::before {\n        display: none !important;", fc_block)
+        for fc_sel in (
+            ".axVfdBar",
+            ".axVfdDot",
+            ".axLdPress i",
+            ".axPressHead",
+            ".axAuditionEq i",
+            ".axBayLed",
+            ".axJobCard.axJobRunning::before",
+            ".spinner-border",
+        ):
+            self.assertIn(fc_sel, fc_block)
 
         # Three pure-CSS mini-instrument loaders + preserved .spinner-border selector.
         for cls in (".axLoaderStage", ".axLdVfd", ".axLdPress", ".axAstroSvg", ".spinner-border"):
@@ -400,6 +428,11 @@ class FakeNode {
             if (p === '[aria-current="true"]' && this.getAttribute('aria-current') === 'true') { return true; }
             if (p === '[aria-invalid="true"]' && this.getAttribute('aria-invalid') === 'true') { return true; }
             if (p === '[data-ax-scrubber="true"]' && this.dataset.axScrubber === 'true') { return true; }
+            if (p === '[data-ax-confirm="copy"]' && this.getAttribute('data-ax-confirm') === 'copy') { return true; }
+            if (p === '[data-ax-confirm="download"]' && this.getAttribute('data-ax-confirm') === 'download') { return true; }
+            if (p === '[data-ax-confirm="save"]' && this.getAttribute('data-ax-confirm') === 'save') { return true; }
+            if (p === '[data-ax-segmented]' && this.getAttribute('data-ax-segmented') !== null) { return true; }
+            if (p === '[data-config-save-action]' && this.getAttribute('data-config-save-action') !== null) { return true; }
             if (p === '.tp-indeterminate' && this.classList.contains('tp-indeterminate')) { return true; }
             if (p === '.bg-success' && this.classList.contains('bg-success')) { return true; }
             if (p === '.bg-danger' && this.classList.contains('bg-danger')) { return true; }
@@ -495,6 +528,12 @@ const sandbox = {
             if (!winListeners.has(type)) { winListeners.set(type, []); }
             winListeners.get(type).push(fn);
         },
+        removeEventListener(type, fn) {
+            const list = winListeners.get(type);
+            if (!list) { return; }
+            const idx = list.indexOf(fn);
+            if (idx >= 0) { list.splice(idx, 1); }
+        },
     },
 };
 sandbox.window.document = sandbox.document;
@@ -545,11 +584,19 @@ assert.strictEqual(ctrl1.stage.getAttribute('aria-valuemin'), '0');
 assert.strictEqual(ctrl1.stage.getAttribute('aria-valuemax'), '100');
 assert.strictEqual(ctrl1.stage.getAttribute('aria-label'), 'Voice preview');
 
-// Keyboard seeking & clamping
+// Keyboard seeking, upper clamping, activeElement guard, & NaN duration safety
 let prevented = false;
 ctrl1.stage.dispatch('keydown', { key: 'ArrowRight', preventDefault() { prevented = true; } });
 assert.strictEqual(prevented, true);
 assert(a1.currentTime > 0, 'ArrowRight seeks forward');
+ctrl1.seekToFraction(1.8);
+assert.strictEqual(a1.currentTime, 42, 'seekToFraction must clamp > 1');
+assert.strictEqual(ctrl1.stage.getAttribute('aria-valuenow'), '100');
+sandbox.document.activeElement = ctrl1.stage;
+a1.currentTime = 0;
+ctrl1.updateUI();
+assert.strictEqual(ctrl1.stage.getAttribute('aria-valuenow'), '100', 'activeElement guard keeps keyboard slider value');
+sandbox.document.activeElement = null;
 ctrl1.stage.dispatch('keydown', { key: 'End', preventDefault() {} });
 assert.strictEqual(a1.currentTime, 42);
 assert.strictEqual(ctrl1.stage.getAttribute('aria-valuenow'), '100');
@@ -557,6 +604,22 @@ ctrl1.stage.dispatch('keydown', { key: 'Home', preventDefault() {} });
 assert.strictEqual(a1.currentTime, 0);
 assert.strictEqual(ctrl1.stage.getAttribute('aria-valuenow'), '0');
 assert(!ctrl2.wrap.querySelector('.axBayCur').textContent.includes('NaN'), 'NaN duration must not render NaN');
+assert(!api.formatTimecode(5, NaN).includes('NaN'), 'formatTimecode must guard NaN duration');
+
+// Window drag listeners attach only on pointerdown and detach on pointerup and pointercancel
+const pmCount = () => (winListeners.get('pointermove') || []).length;
+const puCount = () => (winListeners.get('pointerup') || []).length;
+const pcCount = () => (winListeners.get('pointercancel') || []).length;
+assert.strictEqual(pmCount(), 0, 'upgradeAudio must not leak window pointermove listeners');
+assert.strictEqual(puCount(), 0, 'upgradeAudio must not leak window pointerup listeners');
+ctrl1.stage.dispatch('pointerdown', { clientX: 20 });
+assert.strictEqual(pmCount(), 1);
+assert.strictEqual(puCount(), 1);
+assert.strictEqual(pcCount(), 1);
+for (const fn of [...(winListeners.get('pointercancel') || [])]) { fn({}); }
+assert.strictEqual(pmCount(), 0, 'pointercancel must clean up window pointermove listener');
+assert.strictEqual(puCount(), 0, 'pointercancel must clean up window pointerup listener');
+assert.strictEqual(pcCount(), 0, 'pointercancel must clean up window pointercancel listener');
 
 // Play/Pause & Volume cycle
 ctrl1.playBtn.dispatch('click');
@@ -663,7 +726,10 @@ assert.strictEqual(jobWrap.classList.contains('axJobComplete'), true);
 const sparks = jobVal.querySelector('.axSparkLayer');
 assert(sparks && sparks.children.length === 12 && sparks.classList.contains('axBurst'));
 
-// Paused / hidden job has zero running border
+// Paused / failed / hidden job has zero running border
+jobBar.dataset.tpState = 'failed';
+assert.strictEqual(api.syncJobState(jobBar), 'failed');
+assert.strictEqual(jobWrap.classList.contains('axJobRunning'), false);
 jobBar.dataset.tpState = 'paused';
 assert.strictEqual(api.syncJobState(jobBar), 'paused');
 assert.strictEqual(jobWrap.classList.contains('axJobRunning'), false);
@@ -702,6 +768,25 @@ api.confirmAction(dlBtn, 'download');
 assert.strictEqual(dlBtn.textContent, 'Download WAV');
 assert.strictEqual(dlBtn.classList.contains('axDlDrop'), true);
 
+// Auto-wired delegated Save / Copy clicks use neutral ack/busy without false green .axMorphDone
+const autoSaveBtn = new FakeNode('button');
+autoSaveBtn.id = 'btn-design-save';
+autoSaveBtn.textContent = 'Save Voice';
+sandbox.document.dispatch('click', { target: autoSaveBtn });
+assert.strictEqual(autoSaveBtn.classList.contains('axMorphBusy'), true);
+assert.strictEqual(autoSaveBtn.classList.contains('axMorphDone'), false, 'auto-wired save must not flash false green done');
+const autoCopyBtn = new FakeNode('button');
+const autoCopyIco = new FakeNode('i');
+autoCopyIco.className = 'fas fa-copy';
+autoCopyBtn.appendChild(autoCopyIco);
+sandbox.document.dispatch('click', { target: autoCopyBtn });
+assert.strictEqual(autoCopyBtn.classList.contains('axMorphAck'), true);
+assert.strictEqual(autoCopyBtn.classList.contains('axMorphDone'), false, 'auto-wired copy must use neutral ack');
+const optInCopyBtn = new FakeNode('button');
+optInCopyBtn.setAttribute('data-ax-confirm', 'copy');
+sandbox.document.dispatch('click', { target: optInCopyBtn });
+assert.strictEqual(optInCopyBtn.classList.contains('axMorphDone'), true, 'explicit data-ax-confirm opt-in sets axMorphDone');
+
 // 7. Three pure-CSS mini-instrument loaders
 const vfd = api.createLoader('vfd');
 assert.strictEqual(vfd.querySelectorAll('.axVfdCol').length, 6);
@@ -711,8 +796,9 @@ assert.strictEqual(press.querySelector('.axLdPress').children.length, 16, '15 do
 const astro = api.createLoader('astrolabe');
 assert(astro.querySelector('.axAstroSvg') && astro.querySelector('.axAstroHand'));
 
-// 8. Segmented highlight thumb positioning
+// 8. Segmented highlight thumb positioning & no-layout-read guard on unrelated class mutations
 const seg = new FakeNode('div');
+seg.setAttribute('data-ax-segmented', '1');
 seg.rect = { left: 10, top: 20, width: 200, height: 34 };
 const b1 = new FakeNode('button');
 b1.className = 'btn';
@@ -722,6 +808,7 @@ b2.className = 'btn active';
 b2.rect = { left: 108, top: 22, width: 96, height: 30 };
 seg.appendChild(b1);
 seg.appendChild(b2);
+mainEl.appendChild(seg);
 assert.strictEqual(api.syncSegmented(seg), true);
 const thumb = seg.querySelector('.axSegThumb');
 assert(thumb && thumb.classList.contains('axSegReady'));
@@ -731,7 +818,12 @@ assert.strictEqual(thumb.style.getPropertyValue('--axsegw'), '96.0px');
 // 9. Visibility pause/resume disconnects main MutationObserver on document.hidden
 const mainObs = observers.find((o) => o.target === mainEl);
 assert(mainObs && mainObs.connected, 'main MutationObserver active while visible');
-// Self-mutation guard: observer ignores .axSegThumb / .axOdoMirror mutations & refresh() drains takeRecords()
+// init() must be idempotent (no duplicate document/window listeners)
+const clickBefore = (docListeners.get('click') || []).length;
+api.init();
+assert.strictEqual((docListeners.get('click') || []).length, clickBefore, 'init must not attach duplicate listeners');
+
+// Self-mutation guard: observer ignores .axSegThumb / .axOdoMirror mutations & both refresh() and cb drain takeRecords()
 const beforeTake = mainObs.takeCount;
 api.refresh();
 assert(mainObs.takeCount > beforeTake, 'refresh must drain MutationObserver queue via takeRecords()');
@@ -741,13 +833,34 @@ const origSetProp = thumb.style.setProperty;
 thumb.style.setProperty = (k, v) => { setCount++; return origSetProp.call(thumb.style, k, v); };
 api.syncSegmented(seg);
 assert.strictEqual(setCount, 0, 'syncSegmented must not rewrite unchanged thumb geometry');
+const beforeCbTake = mainObs.takeCount;
 mainObs.cb([{ type: 'attributes', target: thumb }, { type: 'attributes', target: mirror.firstElementChild || mirror }]);
 assert.strictEqual(setCount, 0, 'mainObserver must ignore internal micro-interaction nodes');
+assert(mainObs.takeCount > beforeCbTake, 'observer callback must drain MutationObserver queue via takeRecords()');
+
+// Unrelated class mutation inside segmented group must not trigger getBoundingClientRect()
+let segRectReads = 0;
+const origSegRect = seg.getBoundingClientRect.bind(seg);
+seg.getBoundingClientRect = () => { segRectReads++; return origSegRect(); };
+b2.classList.add('axStamping');
+mainObs.cb([{ type: 'attributes', attributeName: 'class', target: b2 }]);
+assert.strictEqual(segRectReads, 0, 'unrelated class mutation inside segmented group must skip layout read');
+b2.classList.remove('active');
+b1.classList.add('active');
+mainObs.cb([{ type: 'attributes', attributeName: 'class', target: b1 }]);
+assert.strictEqual(segRectReads, 1, 'active tab change inside segmented group must reposition thumb');
 
 sandbox.document.hidden = true;
 sandbox.document.dispatch('visibilitychange');
 assert.strictEqual(api.isPaused(), true);
 assert.strictEqual(mainObs.connected, false, 'observer paused when tab hidden');
+const obsCountBeforeHidden = observers.length;
+api.pause();
+sandbox.document.hidden = true;
+api.init();
+// Calling refresh/startObservers while hidden must not attach a new active mainObserver
+assert.strictEqual(observers.filter((o) => o.target === mainEl && o.connected).length, 0, 'hidden page must not connect mainObserver');
+assert(observers.length >= obsCountBeforeHidden);
 sandbox.document.hidden = false;
 sandbox.document.dispatch('visibilitychange');
 assert.strictEqual(api.isPaused(), false);

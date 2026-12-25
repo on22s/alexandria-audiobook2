@@ -96,6 +96,7 @@
         scrubberMap: new WeakMap(),
         odoMirrorMap: new WeakMap(),
         jobStateMap: new WeakMap(),
+        segActiveMap: new WeakMap(),
         numberValMap: new WeakMap(),
         dragDepthMap: new WeakMap(),
         confirmTimerMap: new WeakMap(),
@@ -293,7 +294,10 @@
         }
         const id = audioEl.id;
         if (id) {
-            const lbl = document.querySelector('[for="' + id + '"]');
+            const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+                ? CSS.escape(id)
+                : id.replace(/["\\]/g, '\\$&');
+            const lbl = document.querySelector('[for="' + safeId + '"]');
             if (lbl && lbl.textContent) {
                 return lbl.textContent.trim();
             }
@@ -669,7 +673,33 @@
             }
         });
 
+        const onDragMove = (event) => {
+            if (!dragging) {
+                return;
+            }
+            const f = fracFromClientX(event.clientX);
+            seekToFraction(f);
+            setHoverFraction(f);
+        };
+
+        const onDragEnd = () => {
+            if (!dragging) {
+                return;
+            }
+            dragging = false;
+            if (typeof window.removeEventListener === 'function') {
+                window.removeEventListener('pointermove', onDragMove);
+                window.removeEventListener('pointerup', onDragEnd);
+                window.removeEventListener('pointercancel', onDragEnd);
+            }
+        };
+
         stage.addEventListener('pointerdown', (event) => {
+            if (!dragging && typeof window.addEventListener === 'function') {
+                window.addEventListener('pointermove', onDragMove);
+                window.addEventListener('pointerup', onDragEnd);
+                window.addEventListener('pointercancel', onDragEnd);
+            }
             dragging = true;
             const f = fracFromClientX(event.clientX);
             seekToFraction(f);
@@ -688,18 +718,6 @@
             if (!dragging) {
                 setHoverFraction(null);
             }
-        });
-
-        window.addEventListener('pointermove', (event) => {
-            if (dragging) {
-                const f = fracFromClientX(event.clientX);
-                seekToFraction(f);
-                setHoverFraction(f);
-            }
-        });
-
-        window.addEventListener('pointerup', () => {
-            dragging = false;
         });
 
         stage.addEventListener('keydown', (event) => {
@@ -1079,6 +1097,26 @@
         return nextState;
     }
 
+    function findActiveSegmentedItem(groupEl) {
+        if (!groupEl || groupEl.nodeType !== 1) {
+            return null;
+        }
+        const items = groupEl.querySelectorAll('.btn, [role="tab"], button, a');
+        if (items.length < 2) {
+            return null;
+        }
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (
+                item.classList.contains('active')
+                || item.matches('[aria-pressed="true"], [aria-selected="true"], [aria-current="true"]')
+            ) {
+                return item;
+            }
+        }
+        return null;
+    }
+
     function syncSegmented(groupEl) {
         if (!groupEl || groupEl.nodeType !== 1) {
             return false;
@@ -1087,17 +1125,8 @@
         if (items.length < 2) {
             return false;
         }
-        let active = null;
-        for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            if (
-                item.classList.contains('active')
-                || item.matches('[aria-pressed="true"], [aria-selected="true"], [aria-current="true"]')
-            ) {
-                active = item;
-                break;
-            }
-        }
+        const active = findActiveSegmentedItem(groupEl);
+        state.segActiveMap.set(groupEl, active);
         addClass(groupEl, 'axSegHost');
         let thumb = null;
         for (let i = 0; i < groupEl.children.length; i++) {
@@ -1151,7 +1180,7 @@
             clearTimeout(prev.t2);
         }
         const reduced = isReducedMotion();
-        btnEl.classList.remove('axMorphBusy', 'axMorphDone', 'axDlDrop');
+        btnEl.classList.remove('axMorphBusy', 'axMorphDone', 'axMorphAck', 'axDlDrop');
         btnEl.dataset.axState = mode === 'copy' ? 'done' : 'busy';
 
         if (mode === 'copy') {
@@ -1184,6 +1213,45 @@
             state.confirmTimerMap.set(btnEl, { t1: 0, t2 });
         }, busyMs);
         state.confirmTimerMap.set(btnEl, { t1, t2: 0 });
+        return true;
+    }
+
+    function acknowledgeAction(btnEl, kind) {
+        if (!btnEl || btnEl.nodeType !== 1) {
+            return false;
+        }
+        const mode = (kind === 'copy' || kind === 'download') ? kind : 'save';
+        btnEl.classList.add('axMorphHost');
+        const prev = state.confirmTimerMap.get(btnEl);
+        if (prev) {
+            clearTimeout(prev.t1);
+            clearTimeout(prev.t2);
+        }
+        btnEl.classList.remove('axMorphBusy', 'axMorphDone', 'axMorphAck', 'axDlDrop');
+        const reduced = isReducedMotion();
+
+        if (mode === 'copy') {
+            btnEl.classList.add('axMorphAck');
+            btnEl.dataset.axState = 'ack';
+            const t2 = setTimeout(() => {
+                btnEl.classList.remove('axMorphAck');
+                btnEl.dataset.axState = 'idle';
+                state.confirmTimerMap.delete(btnEl);
+            }, reduced ? 20 : 420);
+            state.confirmTimerMap.set(btnEl, { t1: 0, t2 });
+            return true;
+        }
+
+        const cls = mode === 'download' ? 'axDlDrop' : 'axMorphBusy';
+        btnEl.classList.add(cls);
+        btnEl.dataset.axState = 'busy';
+        const durMs = reduced ? 20 : (mode === 'download' ? 360 : 420);
+        const t2 = setTimeout(() => {
+            btnEl.classList.remove(cls);
+            btnEl.dataset.axState = 'idle';
+            state.confirmTimerMap.delete(btnEl);
+        }, durMs);
+        state.confirmTimerMap.set(btnEl, { t1: 0, t2 });
         return true;
     }
 
@@ -1315,15 +1383,21 @@
             }
         }
 
-        if (target.querySelector('.fa-copy') || target.matches('[data-ax-confirm="copy"]')) {
+        if (target.matches('[data-ax-confirm="copy"]')) {
             confirmAction(target, 'copy');
-        } else if (target.querySelector('.fa-download') || target.matches('[data-ax-confirm="download"]')) {
+        } else if (target.matches('[data-ax-confirm="download"]')) {
             confirmAction(target, 'download');
+        } else if (target.matches('[data-ax-confirm="save"]')) {
+            confirmAction(target, 'save');
+        } else if (target.querySelector('.fa-copy')) {
+            acknowledgeAction(target, 'copy');
+        } else if (target.querySelector('.fa-download')) {
+            acknowledgeAction(target, 'download');
         } else if (
-            target.matches('[data-config-save-action], [data-ax-confirm="save"], #btn-design-save, #dsb-btn-save, #manual-llm-submit')
+            target.matches('[data-config-save-action], #btn-design-save, #dsb-btn-save, #manual-llm-submit')
             || target.querySelector('.fa-save, .fa-paper-plane, .fa-file-export')
         ) {
-            confirmAction(target, 'save');
+            acknowledgeAction(target, 'save');
         }
 
         const segGroup = target.closest(SEGMENTED_SELECTOR);
@@ -1466,7 +1540,7 @@
                         const added = rec.addedNodes || [];
                         for (let j = 0; j < added.length; j++) {
                             const child = added[j];
-                            if (child.nodeType === 1 && !isInternalMicroNode(child)) {
+                            if (child.nodeType !== 1 || !isInternalMicroNode(child)) {
                                 onlyInternal = false;
                                 break;
                             }
@@ -1497,7 +1571,14 @@
                         } else if (el.matches && el.matches(COUNTER_SELECTOR)) {
                             syncCounterMirror(el);
                         } else if (el.closest && el.closest(SEGMENTED_SELECTOR)) {
-                            syncSegmented(el.closest(SEGMENTED_SELECTOR));
+                            const seg = el.closest(SEGMENTED_SELECTOR);
+                            if (
+                                rec.attributeName === 'hidden'
+                                || rec.attributeName === 'style'
+                                || findActiveSegmentedItem(seg) !== state.segActiveMap.get(seg)
+                            ) {
+                                syncSegmented(seg);
+                            }
                         }
                         continue;
                     }
@@ -1608,6 +1689,7 @@
         syncCounterMirror,
         triggerBurst,
         confirmAction,
+        acknowledgeAction,
         shakeInvalid,
         triggerStamp,
         triggerLatch,
