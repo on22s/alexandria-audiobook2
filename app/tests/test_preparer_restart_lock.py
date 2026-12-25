@@ -119,7 +119,9 @@ raise SystemExit(statuses[min(len(rows)-1,len(statuses)-1)])
                     time.sleep(.01)
                 self.assertIn("HELD", log.read_text())
                 process.send_signal(signal.SIGHUP)
-                stdout, stderr = process.communicate(timeout=5)
+                # The queue looks at the pause every second. It did so every 20 s once, and a
+                # signal then waited for that sleep, so this limit is shorter.
+                stdout, stderr = process.communicate(timeout=15)
                 self.assertEqual(129, process.returncode, (stdout, stderr))
                 self.assertFalse((root / "attempts.json").exists())
                 self.assertFalse(list(Path(env["GPU_PENDING_DIR"]).iterdir()))

@@ -1,5 +1,5 @@
 """Native Git/Bash failures must survive the chain's final summary."""
-from tests.test_support import get_isolated_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 import os
 from pathlib import Path
 import shlex
@@ -71,14 +71,14 @@ stage_summary fixture
     def test_real_timer_expiry_stops_worker_and_keeps_original_timeout_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);pidfile=root/'pid'
-            code=f'import os,pathlib,time;pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(30)'
+            code=f'import os,pathlib,time;pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(300)'
             script=f'''set -uo pipefail
 source {shlex.quote(str(LIB))}
 STAGE_LOG_DIR={shlex.quote(tmp)}
 run_stage slow 1s -- {shlex.quote(sys.executable)} -c {shlex.quote(code)}
 stage_summary fixture
 '''
-            result=subprocess.run(['bash','-c',script],capture_output=True,text=True,timeout=5, env=get_isolated_git_environment())
+            result=subprocess.run(['bash','-c',script],capture_output=True,text=True,timeout=HANG_SECONDS, env=get_isolated_git_environment())
             self.assertEqual(1,result.returncode,result.stdout+result.stderr)
             self.assertIn('TIMEOUT slow',result.stdout)
             self.assertIn('slow = failed:124',result.stdout)

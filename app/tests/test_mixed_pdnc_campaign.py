@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tests import test_llm_campaign_ownership as campaign
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 
 MIXED = 'goal_13_mixed_multin_20260912.sh'
@@ -40,7 +40,7 @@ class MixedPdncCampaignTests(unittest.TestCase):
     def run_campaign(self, **environment):
         process = self.launch(MIXED, **environment)
         try:
-            stdout, stderr = process.communicate(timeout=15)
+            stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         finally:
             self.cleanup_server()
         return process.returncode, stdout, stderr

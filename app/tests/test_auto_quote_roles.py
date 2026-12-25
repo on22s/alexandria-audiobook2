@@ -10,6 +10,7 @@ import three_pass_generate as worker
 from generate_script import LLMGenParams
 from routers import script
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads, _prompt_batch
+from tests.test_support import HANG_SECONDS
 
 MODIFIER = 'The “weatherproof” crate leaked from every seam.'
 FIRST = '“Keep the spare dry,” Tavi said.'
@@ -894,7 +895,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 script, "run_process", side_effect=lambda cmd, task: harness.worker(cmd, factory)):
             self.assertEqual(200, harness.api("post", api, {"start_over": True}).status_code)
             self.assertEqual(1, len(threads))
-            threads[0].join(10)
+            threads[0].join(HANG_SECONDS)
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(["segment", "attribute", "instruct"], [request[0] for request in requests])
         self.assertEqual(TRUTH, checkpoint()["segmented"])

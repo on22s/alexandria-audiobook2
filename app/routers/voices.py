@@ -73,8 +73,9 @@ from lmstudio_settings import get_active_llm_config, get_current_status, get_eff
 from voice_storage import _lock_voice_library, translate_book_storage_errors, translate_voice_storage_errors
 from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
-                 get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
-                 validate_ensemble_members, voice_category, voice_is_set)
+                 get_voice_alias, get_voice_config_for_version,
+                 resolve_narrator_voice_config, validate_ensemble_members, voice_category, voice_is_set)
+from replaced_voice_lines import get_speaking_card, get_speaking_name, get_voice_card_entry, is_same_person_card
 from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, DeliveryClipRecordError,
                             get_delivery_clip_record, get_delivery_line_index,
                             get_validated_delivery_lines, is_delivery_version_id, is_orphaned_delivery_line)
@@ -103,7 +104,7 @@ from utils import (
 from generate_personas import get_selected_speakers
 from persona_validation import DESIGN_COUNT_MAX, get_design_text_range, get_selectable_design_texts, validate_persona_payload
 from repair_voice_config import get_unseeded_voice_seed_changes, apply_unseeded_voice_seeds
-from voice_collisions import get_timed_voices, require_one_voice_per_person
+from voice_collisions import get_person_key, get_timed_voices, require_one_voice_per_person
 from voice_candidates import (
     CANDIDATE_CONTROL,
     get_card_with_seeds,
@@ -414,12 +415,20 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
                         key="error.voice.timeline_backup_failed",
                     ) from exc
                 backup_holder["path"] = backup_path
-            before_for_invalidation = current
+            # A new card for another spelling starts as a copy of the card that speaks for the name.
+            # The lines keep their audio unless the copy sounds different.
+            copies = {name: card for name in updated if name not in current
+                      and isinstance((card := get_voice_card_entry(current, name)[1]), dict)}
+            before_for_invalidation = {**copies, **current}
+            for name, card in current.items():
+                # A saved link to the new card led to no voice until now, so the lines with that link sound different.
+                if isinstance(card, dict) and get_voice_alias(card) in copies and get_speaking_name(name, current) is None:
+                    before_for_invalidation[name] = {**card, "alias_of": "(no card)"}
             if damaged_clear and isinstance(current.get(clear_damaged_speaker), dict):
                 # Damaged version_timeline entries (e.g. non-integer from_index) raise
                 # ValueError inside active_version_id during invalidation; replace with a
                 # sentinel so chunks voiced by this speaker (and aliases/ensembles) reset safely.
-                before_for_invalidation = copy.deepcopy(current)
+                before_for_invalidation = copy.deepcopy(before_for_invalidation)
                 before_for_invalidation[clear_damaged_speaker].pop("version_timeline", None)
                 before_for_invalidation[clear_damaged_speaker]["seed"] = f"__damaged_timeline_cleared_{time.time_ns()}__"
             if not timeline_edit:
@@ -487,7 +496,9 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
             # clearly (422) instead of crashing on None or fabricating
             # defaults. Absent keys keep the existing create-{} behavior;
             # explicit ordinary/bulk assignment never reaches this seam.
-            _stored_entry = _get_timeline_voice_entry(config, speaker) if timeline_edit else config.get(speaker)
+            _stored_key, _stored_entry = get_voice_card_entry(config, speaker)
+            if timeline_edit and _stored_entry is not None and not isinstance(_stored_entry, dict):
+                _refuse_invalid_timeline_voice_document()
             if speaker in config and _stored_entry is None:
                 if timeline_edit and mutator.replay_unconfigured:
                     # An empty State replay checks its fences but cannot initialize a voice.
@@ -500,7 +511,9 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
                 raise HTTPException(status_code=422, detail=(
                     f"Speaker '{speaker}' has a malformed voice entry (not an object). "
                     "Restore the saved voice configuration before continuing."))
-            mutator(config.setdefault(speaker, {}), *args)
+            if speaker not in config:
+                config[speaker] = copy.deepcopy(_stored_entry) if isinstance(_stored_entry, dict) else {}
+            mutator(config[speaker], *args)
             return config
         clear_damaged_speaker = speaker if (timeline_edit and mutator.clear_damaged_version_timeline) else None
         config = _apply_book_voice_update(
@@ -835,18 +848,22 @@ def get_voice_rows(script_data, voice_config):
     # here, and are never touched by this read. Domain ValueError (not
     # HTTPException) so compound callers can map it to their
     # unavailable/partial contract; HTTP facades map it to 400.
+    resolved = {name: get_voice_card_entry(voice_config, name) for name in roster}
     for name in roster:
-        if name in voice_config and voice_config[name] is not None and not isinstance(voice_config[name], dict):
+        active_key, active_entry = resolved[name]
+        if active_key == name and active_entry is not None and not isinstance(active_entry, dict):
             raise ValueError(
                 f"Speaker '{name}' has a malformed voice entry (not an object); "
                 "restore the saved voice configuration before continuing.")
-        if name in voice_config and isinstance(voice_config[name], dict):
-            _validate_consumed_description(name, voice_config[name])
+        if isinstance(active_entry, dict):
+            _validate_consumed_description(name, active_entry)
     rows = []
     for name in roster:
-        entry = voice_config.get(name, {})
+        active_key, active_entry = resolved[name]
+        entry = active_entry if active_key == name else (active_entry if isinstance(active_entry, dict) else {})
         row = {"name": name, "config": entry, "line_count": line_counts.get(name, 0),
-               "persona_pending": not voice_is_set(entry)}
+               # ANN ABELL speaks with the card of ANNA BELL until she has one, and still needs a voice (#3699).
+               "persona_pending": not voice_is_set(entry) or (active_key is not None and not is_same_person_card(name, active_key))}
         # A speaker voicing the book's System bracket paragraphs (#2838). The
         # page shows it as a label; the voice resolves like any character.
         if name == SYSTEM_SPEAKER and any(is_bracket_system_row(line) for line in lines[name]):
@@ -1190,7 +1207,8 @@ async def save_narrator_strategy(request: NarratorStrategyRequest):
 async def preview_narrator(request: NarratorPreviewRequest):
     speaker = await asyncio.to_thread(get_script_narrator_speaker)
     config = await asyncio.to_thread(_get_voice_json_or_default, VOICE_CONFIG_PATH, {})
-    narrator = dict(config.get(speaker) or {})
+    _, narrator_entry = get_voice_card_entry(config, speaker)
+    narrator = dict(narrator_entry) if isinstance(narrator_entry, dict) else {}
     narrator["narrator_strategy"] = request.strategy
     config["NARRATOR"] = narrator
     resolved = resolve_narrator_voice_config("NARRATOR", config, {
@@ -1425,7 +1443,8 @@ def require_chosen_design_line(request):
         raise HTTPException(status_code=422, detail="Designing from a chosen line needs one character and no other options")
     if request.ref_text not in get_speaker_design_texts(request.speaker, request.state_version, request.book_token):
         raise HTTPException(status_code=422, detail="The chosen line is not one of this character's lines; reload Voices")
-    entry = _get_voice_json_or_default(VOICE_CONFIG_PATH, {}).get(request.speaker)
+    _, entry = get_voice_card_entry(
+        _get_voice_json_or_default(VOICE_CONFIG_PATH, {}), request.speaker, same_person_only=True)
     if request.state_version and isinstance(entry, dict):
         entry = (entry.get("versions") or {}).get(request.state_version)
     if not isinstance(entry, dict) or not str(entry.get("description") or "").strip():
@@ -1871,7 +1890,7 @@ def _get_delivery_design(speaker, clip, request):
         if speaker == "NARRATOR":
             speaker = get_script_narrator_speaker()
         _require_script_speaker(speaker)
-        entry = read_voice_config(VOICE_CONFIG_PATH).get(speaker)
+        _, entry = get_voice_card_entry(read_voice_config(VOICE_CONFIG_PATH), speaker, same_person_only=True)
     target, voice = _get_delivery_clip_target(speaker, entry if isinstance(entry, dict) else {},
                                               request.version_id)
     row = get_designed_row(voice, _load_manifest(DESIGNED_VOICES_MANIFEST), get_clone_reference_path)
@@ -2361,7 +2380,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                 # Same canonical-null/malformed-entry seam as the shared
                 # mutator: explicit null is unconfigured (clear 422, no
                 # crash/fabrication); absent keys keep create-{} behavior.
-                _stored_base = config.get(request.speaker)
+                _stored_key, _stored_base = get_voice_card_entry(config, request.speaker)
                 if request.speaker in config and _stored_base is None:
                     raise HTTPException(status_code=422, detail=(
                         f"Speaker '{request.speaker}' has no voice configured; "
@@ -2370,7 +2389,10 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                     raise HTTPException(status_code=422, detail=(
                         f"Speaker '{request.speaker}' has a malformed voice entry (not an object). "
                         "Restore the saved voice configuration before continuing."))
-                base = config.get(request.speaker, {})
+                if request.speaker in config:
+                    base = config[request.speaker]
+                else:
+                    base = copy.deepcopy(get_speaking_card(_stored_key, config)) if _stored_key is not None else {}
                 _require_versions_dict(request.speaker, base)
                 before = copy.deepcopy(base)
                 if request.state_version:
@@ -2536,7 +2558,7 @@ def _is_damaged_version_timeline(entry):
 
 
 def _get_timeline_voice_entry(data, speaker):
-    entry = data.get(speaker)
+    _, entry = get_voice_card_entry(data, speaker)
     if entry is not None and not isinstance(entry, dict):
         _refuse_invalid_timeline_voice_document()
     return entry
@@ -2790,6 +2812,29 @@ def _has_damaged_candidates(entry):
     return isinstance(entry, dict) and not isinstance(entry.get("candidates") or [], list)
 
 
+def _is_unchanged_voice_echo(metadata: dict, fields: dict) -> bool:
+    """True when a save payload for an alternate spelling echoes its resolved card unchanged."""
+    for key, value in fields.items():
+        match key:
+            case "alias_of":
+                if value != get_voice_alias(metadata):
+                    return False
+            case "ready":
+                if bool(value) != bool(metadata.get("ready")):
+                    return False
+            case "voice_presentation" | "character_style" | "default_style" | "description":
+                if (value or "") != (metadata.get(key) or ""):
+                    return False
+            case "seed":
+                saved_seed = metadata.get("seed")
+                if str(-1 if saved_seed is None else saved_seed) != str(-1 if value is None else value):
+                    return False
+            case _:
+                if value != metadata.get(key):
+                    return False
+    return True
+
+
 def _apply_voice_save(config_data, expected_revision=None, book_token=None):
     with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         if book_token is not None:
@@ -2807,7 +2852,8 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
                         raise AppError(400, 'Only an already unconfigured speaker can be saved as null.',
                                        key='error.voice.timeline_null_speaker')
                     continue
-                existing = current_config.get(voice_name)
+                resolved_key, existing = get_voice_card_entry(current_config, voice_name)
+                resolved_alternate = resolved_key is not None and resolved_key != voice_name
                 # A present-but-non-object saved entry is malformed data:
                 # refuse instead of silently replacing it with {}. The
                 # canonical null (unconfigured) entry is the exception:
@@ -2842,6 +2888,8 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
                             [point.model_dump(exclude_unset=True) if point is not None else None
                              for point in points] if points is not None else None,
                             key, metadata.get(key), chunks, uid_index, ambiguous)
+                if resolved_alternate and _is_unchanged_voice_echo(metadata, fields):
+                    continue  # after the timelines, because the page sends them in its own form
                 candidate = {**metadata, **fields}
                 # One canonical seam for the legacy alias key (#1724 C020):
                 # whenever alias_of is explicitly provided (set or cleared),
@@ -3298,7 +3346,7 @@ def build_single_voice_proposal(voices, script, source_speaker):
     names = [row["name"] for row in rows]
     if source_speaker not in names:
         raise HTTPException(status_code=404, detail=f"Speaker '{source_speaker}' is not in the active script.")
-    source_config = voices.get(source_speaker)
+    _, source_config = get_voice_card_entry(voices, source_speaker)
     if source_config is None:
         source_config = {}
     asset = _direct_source_asset(source_speaker, source_config)
@@ -3343,7 +3391,7 @@ def build_single_voice_proposal(voices, script, source_speaker):
     after_summary = _voice_asset_summary(patch_template)
     for row in rows:
         name = row["name"]
-        before = voices.get(name)
+        _, before = get_voice_card_entry(voices, name)
         patch = dict(patch_template)
         changes = []
         before_summary = _voice_asset_summary(before)
@@ -3833,7 +3881,8 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             speaker = request.characters[0]
             target = require_current_state_target(speaker, request.state_version, request.book_token,
                                                   script=script, snapshot_token=book_token)
-            version = voice_config.get(speaker, {}).get("versions", {}).get(request.state_version)
+            _, speaker_entry = get_voice_card_entry(voice_config, speaker, same_person_only=True)
+            version = (speaker_entry if isinstance(speaker_entry, dict) else {}).get("versions", {}).get(request.state_version)
             if not is_state_version_current(version, target):
                 raise HTTPException(status_code=409, detail="Generate the current state persona before suggesting voices")
             script = get_persona_state_entries(script, target)
@@ -3895,11 +3944,12 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
         {name: len(lines) for name, lines in samples.items()})
     for speaker in ordered_names:
         lines = samples[speaker]
+        resolved_key, resolved_cfg = get_voice_card_entry(voice_config, speaker, same_person_only=True)
         if request.only_unset:
-            existing = voice_config.get(speaker, {})
+            existing = get_speaking_card(resolved_key, voice_config) if resolved_key is not None else {}
             if voice_category(existing) == "lora" and existing.get("adapter_id"):
                 continue
-        cfg = voice_config.get(speaker, {})
+        cfg = resolved_cfg if isinstance(resolved_cfg, dict) else {}
         persona_bits = [cfg.get("description") or "", cfg.get("character_style") or "", cfg.get("default_style") or ""]
         profile = " ".join(b for b in persona_bits if b)
         traits = _infer_character_traits(speaker, profile, lines)
@@ -4113,6 +4163,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
 
     # Fill missing rankings/styles deterministically, then allocate in priority
     # order while updating reuse counts after every new distinct character.
+    person_adapters: dict[tuple, str] = {}
     for name, info in characters.items():
         profile_text = " ".join([name, info["profile"]] + info["lines"])
         if not rankings.get(name):
@@ -4131,10 +4182,15 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
         existing_adapter = ((existing_member or {}).get("config") or {}).get("adapter_id")
         if existing_adapter:
             existing_adapter = identities.get(os.path.normcase(existing_adapter), existing_adapter)
+        person_key = get_person_key(name)
+        if not existing_adapter and person_key and person_key in person_adapters:
+            existing_adapter = person_adapters[person_key]
         (chosen_id, ranked, is_new_identity, gender_fallback,
          existing_trait_mismatch) = get_voice_allocation(
             profile_text, candidates, rankings[name], info, existing_adapter,
             usage, info["priority"])
+        if person_key:
+            person_adapters.setdefault(person_key, chosen_id)
         before = usage.get(chosen_id, {}).get("character_count", 0)
         if is_new_identity:
             usage.setdefault(chosen_id, {"character_count": 0, "total_lines": 0, "characters": []})
@@ -4219,7 +4275,8 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     if not candidate:
                         raise HTTPException(status_code=400, detail=f"Unknown or unavailable LoRA adapter: {adapter_id}")
                     style = (suggestion.get("character_style") or "").strip()[:500]
-                    cfg = dict(voice_config.get(character) or {})
+                    _, existing_cfg = get_voice_card_entry(voice_config, character, same_person_only=True)
+                    cfg = copy.deepcopy(existing_cfg) if isinstance(existing_cfg, dict) else {}
                     override = get_masking_voice_overrides(character, cfg)
                     if override and not clear_overrides:
                         blocked.append(override)

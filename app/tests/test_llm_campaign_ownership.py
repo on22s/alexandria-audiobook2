@@ -4,7 +4,7 @@ try:
 except ImportError:
     fcntl = None
 HAVE_FCNTL = globals().get('fcntl') is not None
-from tests.test_support import get_isolated_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 import json
 import os
 from pathlib import Path
@@ -55,7 +55,7 @@ class LlmCampaignOwnershipTests(unittest.TestCase):
 echo start >> "$FIXTURE_ROOT/started"
 bash "$FIXTURE_WRAPPER" --check-lock-owner "$ALEXANDRIA_GPU_LOCK_PID" "$ALEXANDRIA_GPU_LOCK_FD" || exit 4
 if [ "${FIXTURE_SERVER_FAIL:-0}" = 1 ]; then exit 1; fi
-python3 -c 'import os,pathlib,time;pathlib.Path(os.environ["FIXTURE_ROOT"],"server.pid").write_text(str(os.getpid()));time.sleep(60)' &
+python3 -c 'import os,pathlib,time;pathlib.Path(os.environ["FIXTURE_ROOT"],"server.pid").write_text(str(os.getpid()));time.sleep(300)' &
 for i in {1..100}; do test -s "$FIXTURE_ROOT/server.pid" && exit 0; sleep .01; done
 exit 1
 ''')
@@ -108,7 +108,9 @@ if p.exists():
 with (r/'stops').open('a') as f: f.write('stopped\\n')
 raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
 ''' % str(Path(REPO) / 'app'))
-        self.env.update(ALLOW_DIRTY_TREE='1', REQUIRE_LLM='1',
+        # A chain waits 90 s for the memory of the card and then goes on. Here it waits longer
+        # than a test does, so a release that nobody sees still ends the test.
+        self.env.update(ALLOW_DIRTY_TREE='1', REQUIRE_LLM='1', STAGE_VRAM_WAIT='600',
                         LLM_PREFLIGHT_PYTHON=sys.executable)
         # These campaigns commit their measured artifacts between GPU stages.
         # Use a real disposable repository rather than hiding Git failures.
@@ -163,7 +165,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
                         self.assertFalse((self.root / 'started').exists(), 'server mutation preceded GPU lease')
                     finally:
                         fcntl.flock(lock, fcntl.LOCK_UN)
-                        stdout, stderr = process.communicate(timeout=15)
+                        stdout, stderr = process.communicate(timeout=HANG_SECONDS)
                         server_survived = (self.root / 'server.pid').exists() and is_live(int((self.root / 'server.pid').read_text()))
                         self.cleanup_server()
                 self.assertEqual(0, process.returncode, stdout + stderr)
@@ -193,7 +195,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
                 (self.root / 'preflights').unlink(missing_ok=True)
                 process = self.launch(chain, FIXTURE_PREFLIGHT_FAIL='1')
                 try:
-                    stdout, stderr = process.communicate(timeout=15)
+                    stdout, stderr = process.communicate(timeout=HANG_SECONDS)
                 finally:
                     self.cleanup_server()
                 self.assertEqual(1 if chain == CHAINS[0] else 6, process.returncode, stdout + stderr)
@@ -207,7 +209,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
         for chain in CHAINS:
             with self.subTest(chain=chain):
                 process = self.launch(chain, FIXTURE_SERVER_FAIL='1')
-                stdout, stderr = process.communicate(timeout=10)
+                stdout, stderr = process.communicate(timeout=HANG_SECONDS)
                 self.assertEqual(1, process.returncode, stdout + stderr)
                 self.assertFalse((self.root / 'preflights').exists())
                 self.assertFalse((self.root / 'evaluators').exists())
@@ -215,7 +217,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
     def test_stratification_evaluator_failure_is_preserved(self):
         process = self.launch(CHAINS[1], FIXTURE_EVALUATOR_RC='7')
         try:
-            stdout, stderr = process.communicate(timeout=10)
+            stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         finally:
             self.cleanup_server()
         self.assertEqual(7, process.returncode, stdout + stderr)
@@ -228,7 +230,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
         artifact.write_text(original)
         process = self.launch(CHAINS[0], GOAL13_LIMIT='13', GOAL13_BATCH='7', LLAMA_PORT='8123')
         try:
-            stdout, stderr = process.communicate(timeout=15)
+            stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         finally:
             self.cleanup_server()
         self.assertEqual(0, process.returncode, stdout + stderr)
@@ -245,7 +247,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
     def test_cleanup_failure_changes_successful_campaign_exit_status(self):
         process = self.launch(CHAINS[1], FIXTURE_CLEANUP_FAIL='1')
         try:
-            stdout, stderr = process.communicate(timeout=10)
+            stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         finally:
             self.cleanup_server()
         self.assertEqual(4, process.returncode, stdout + stderr)

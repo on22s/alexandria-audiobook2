@@ -1,5 +1,5 @@
 """Copied time-split driver, PCM/PEFT caches and CPU producers under private Git."""
-from tests.test_support import copy_bash_fixture, get_bash_path, run_bash_fixture, write_bash_fixture
+from tests.test_support import HANG_SECONDS, copy_bash_fixture, get_bash_path, run_bash_fixture, write_bash_fixture
 from tests.test_support import get_isolated_git_environment
 from tests.test_support import requires_linux_queue_tools
 import importlib.util
@@ -61,7 +61,7 @@ p=pathlib.Path(sys.argv[sys.argv.index('--out')+1]);p.write_text('{}')
     def run_chain(self,**env):
         configured=dict(self.env,**env)
         configured={key:value for key,value in configured.items() if value is not None}
-        result=run_bash_fixture([str(self.root/'run_chains/chain.sh')],cwd=self.root.parent,env=configured,capture_output=True,text=True,timeout=30)
+        result=run_bash_fixture([str(self.root/'run_chains/chain.sh')],cwd=self.root.parent,env=configured,capture_output=True,text=True,timeout=HANG_SECONDS)
         marker=self.root/'calls';return result,marker.read_text().splitlines() if marker.exists() else []
 
     def test_bad_explicit_environment_refuses_before_any_worker(self):

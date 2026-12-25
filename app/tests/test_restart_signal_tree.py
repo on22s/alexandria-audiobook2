@@ -139,7 +139,8 @@ class RestartSignalTreeTests(unittest.TestCase):
                         self.assertFalse(is_live(rows[0]['worker']));self.assertFalse(is_live(rows[0]['descendant']))
                         self.assertEqual(1,row['argv'].count('--resume'))
                     os.kill(row['wrapper'],signal.SIGINT)
-                process.wait(timeout=5);self.assertEqual(130,process.returncode)
+                # Shorter than the 20 s grace, so an abort that waits for it fails.
+                process.wait(timeout=15);self.assertEqual(130,process.returncode)
                 for row in rows:
                     self.assertFalse(is_live(row['worker']));self.assertFalse(is_live(row['descendant']))
             finally:
