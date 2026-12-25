@@ -58,6 +58,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             get_guillemet_direction as _get_guillemet_direction,
                             has_strong_dash_line as _has_strong_dash_line,
                             is_quote_reporting_tag as _is_quote_reporting_tag,
+                            is_glued_cjk_closer as _is_glued_cjk_closer,
                             is_inch_mark as _is_inch_mark,
                             is_measurement_continuation as _is_measurement_continuation,
                             is_number_char as _is_number_char,
@@ -5386,7 +5387,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
             return {"auto_quote_unverified": True}
         if not spans or soft_hints:
             literal = _get_literal_quote_reading(
-                text, paired, auto_quote_roles is True and straight_roles and not continuations and not single_spans)
+                text, paired, auto_quote_roles is True and straight_roles and not continuations and not single_spans,
+                reads_glued_cjk=soft_marks)
             if not spans or literal.get("auto_quote_unverified"):
                 return literal
         reading = {"auto_quote_spans": spans}
@@ -5407,14 +5409,18 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
 
 
-def _get_literal_quote_reading(text, paired, checks_straight):
-    """-> the analysis keys of a chunk where every quote keeps the ordinary role of its mark."""
+def _get_literal_quote_reading(text, paired, checks_straight, *, reads_glued_cjk):
+    """-> the analysis keys of a chunk where every quote keeps the ordinary role of its mark.
+
+    `reads_glued_cjk` is off for the earlier reading, so a saved cut and a saved row keep theirs (#3052).
+    """
     # Check an unambiguous literal split in Auto even when every
     # role was the ordinary paired-quote default (#2745).
     if not checks_straight:
         return {}
     straight = [(a, b) for a, b in paired if text[a] == '"']
-    if any(not (_is_straight_opener_shaped(text, a) and _is_straight_closer_shaped(text, b))
+    if any(not (_is_straight_opener_shaped(text, a) and (
+               _is_straight_closer_shaped(text, b) or (reads_glued_cjk and _is_glued_cjk_closer(text, b))))
            for a, b in straight):
         return {"auto_quote_unverified": True}
     if not straight or any(_contains_paired_quote(text, a + 1, b) for a, b in straight):
