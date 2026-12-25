@@ -563,9 +563,9 @@ def build_risograph_masks(
     # Deliberate +1px Risograph overprint registration shift
     drum2 = [[1 if (base[y][x] and d2_raw[y][(x - 1) % w]) else 0 for x in range(w)] for y in range(h)]
 
-    # 16x24 feathered Atkinson wet-ink roller frontier (solid left -> airy nib right)
+    # 16x24 feathered Atkinson wet-ink roller frontier (airy left -> solid track paper right)
     edge_field = [
-        [0.95 - (0.81 * x / 15.0) for x in range(16)]
+        [0.14 + (0.81 * x / 15.0) for x in range(16)]
         for _ in range(h)
     ]
     edge = atkinson_dither_2d(edge_field)

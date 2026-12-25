@@ -1150,7 +1150,7 @@ html[data-theme^="pc98"] .tp.tp-sm {
 .tp-craft-vfd {
     display: grid;
     grid-template-columns: 1fr 44px;
-    grid-template-rows: 20px 10px;
+    grid-template-rows: 19px 11px;
     height: 32px;
     border: 1px solid var(--tp-b-frame);
     background: var(--tp-b-ruler-bg);
@@ -1170,7 +1170,7 @@ html[data-theme^="pc98"] .tp.tp-sm {
     grid-column: 1;
     grid-row: 1;
     position: relative;
-    height: 20px;
+    height: 19px;
     overflow: hidden;
     border-bottom: 1px solid var(--tp-b-frame);
     background:
@@ -1323,6 +1323,9 @@ html[data-theme^="pc98"] .tp.tp-sm {
     mask: none;
     pointer-events: none;
 }
+.tp.tp-sm .tp-fill {
+    --tp-fill-base: var(--tp-b-cell);
+}
 /* Crisp matte mastering-tape / VFD indeterminate shuttle (zero extra DOM needed) */
 .tp.tp-sm.tp-indeterminate::after {
     content: "";
@@ -1449,9 +1452,11 @@ html.pa-hidden .tp.tp-sm.tp-indeterminate::after {
         forced-color-adjust: none;
     }
     .tp[class*="tp-craft-"] .tp-fill,
+    .tp[class*="tp-craft-"] .tp-fill:is(.bg-info, .bg-success, .bg-warning, .bg-danger),
     .tp.tp-sm .tp-fill,
     .tp.tp-sm.tp-indeterminate::after {
         background: Highlight !important;
+        border-color: Highlight !important;
         -webkit-mask-image: none !important;
         mask-image: none !important;
         forced-color-adjust: none;
