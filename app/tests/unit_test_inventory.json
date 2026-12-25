@@ -260,6 +260,25 @@
     , "tests.test_advanced_tool_intros_js.AdvancedToolIntrosTests.test_persistence_and_storage_failure"
     , "tests.test_advanced_tool_intros_js.AdvancedToolIntrosTests.test_taxonomy_display_only_and_unknown_fallback"
   ]
+  , "test_alexandria_compare": [
+    "tests.test_alexandria_compare.CompareCheckpointValidationTests.test_load_checkpoint_accepts_valid_canonical_decisions_and_defaults_missing_fields"
+    , "tests.test_alexandria_compare.CompareCheckpointValidationTests.test_load_checkpoint_rejects_bool_negative_and_non_int_cursors"
+    , "tests.test_alexandria_compare.CompareCheckpointValidationTests.test_load_checkpoint_rejects_malformed_decision_keys_and_never_crashes_undo"
+    , "tests.test_alexandria_compare.CompareCheckpointValidationTests.test_load_checkpoint_rejects_malformed_decision_shapes"
+    , "tests.test_alexandria_compare.CompareCheckpointValidationTests.test_load_decision_journal_rejects_noncanonical_keys_and_bad_shapes"
+    , "tests.test_alexandria_compare.CompareLoadJsonlTests.test_load_jsonl_preserves_valid_objects_and_skips_blank_lines"
+    , "tests.test_alexandria_compare.CompareLoadJsonlTests.test_load_jsonl_rejects_non_object_json_lines_with_line_number"
+    , "tests.test_alexandria_compare.CompareLoadJsonlTests.test_load_jsonl_reports_corrupt_json_with_line_number_without_leaking_content"
+    , "tests.test_alexandria_compare.CompareLoadJsonlTests.test_load_jsonl_reports_invalid_utf8_and_missing_file_cleanly"
+    , "tests.test_alexandria_compare.ComparePropertyTests.test_property_load_checkpoint_always_yields_valid_state_and_safe_undo"
+    , "tests.test_alexandria_compare.ComparePropertyTests.test_property_load_jsonl_round_trips_objects_and_rejects_non_dicts_with_line_number"
+    , "tests.test_alexandria_compare.ComparePropertyTests.test_property_parse_reset_range_clamps_to_valid_bounds"
+    , "tests.test_alexandria_compare.ComparePropertyTests.test_property_remove_log_entries_removes_only_exact_int_dict_matches"
+    , "tests.test_alexandria_compare.CompareRemoveLogEntriesTests.test_remove_log_entries_preserves_non_object_unhashable_and_bool_lines"
+    , "tests.test_alexandria_compare.CompareResetRangeTests.test_main_reset_range_clamped_and_past_end_paths"
+    , "tests.test_alexandria_compare.CompareResetRangeTests.test_reset_range_clamps_hi_to_last_entry_including_huge_bounds"
+    , "tests.test_alexandria_compare.CompareResetRangeTests.test_reset_range_rejects_negative_inverted_empty_past_end_and_malformed_specs"
+  ]
   , "test_alias_correction_rescore": [
     "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_records_changed_score_without_mutating_artifact"
     , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_unrelated_rows_produce_no_ledger_entry"

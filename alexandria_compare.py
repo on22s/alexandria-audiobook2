@@ -63,11 +63,34 @@ SEP    = "─" * 72
 # ── JSONL loader ──────────────────────────────────────────────────────────────
 def load_jsonl(path: str) -> list:
     entries = []
-    with open(path, encoding='utf-8') as f:
-        for line in f:
-            s = line.strip()
-            if s:
-                entries.append(json.loads(s))
+    try:
+        with open(path, 'rb') as f:
+            for line_no, raw in enumerate(f, 1):
+                try:
+                    line = raw.decode('utf-8')
+                except UnicodeDecodeError as e:
+                    sys.exit(
+                        f"Invalid UTF-8 in JSONL {get_terminal_text(path)} at line {line_no}: "
+                        f"{get_terminal_text(e.reason)}."
+                    )
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    entry = json.loads(s)
+                except json.JSONDecodeError as e:
+                    sys.exit(
+                        f"Invalid JSONL in {get_terminal_text(path)} at line {line_no}: "
+                        f"{get_terminal_text(e.msg)} (column {e.colno})."
+                    )
+                if not isinstance(entry, dict):
+                    sys.exit(
+                        f"Invalid JSONL in {get_terminal_text(path)} at line {line_no}: "
+                        f"expected a JSON object, got {type(entry).__name__}."
+                    )
+                entries.append(entry)
+    except OSError as e:
+        sys.exit(f"Cannot read JSONL {get_terminal_text(path)}: {get_terminal_text(e)}.")
     return entries
 
 
@@ -133,19 +156,64 @@ def get_word_list_identity(words: list) -> dict:
             'words_sha256': hashlib.sha256(json.dumps(words).encode('ascii')).hexdigest()}
 
 
+VALID_DECISION_ACTIONS = frozenset(('keep', 'accept', 'merge', 'edit', 'skip'))
+TEXT_REQUIRED_ACTIONS = frozenset(('accept', 'merge', 'edit'))
+
+
+def is_nonneg_int(value) -> bool:
+    """Return True for a non-negative plain int (rejecting bools)."""
+    return type(value) is int and value >= 0
+
+
+def is_valid_decision_key(key) -> bool:
+    """Return True for a canonical non-negative ASCII decimal entry key."""
+    return (isinstance(key, str)
+            and key.isascii()
+            and key.isdecimal()
+            and (key == '0' or not key.startswith('0')))
+
+
+def is_valid_decision_entry(decision, *, require_text: bool = False) -> bool:
+    """Return True if a stored decision dict has the shape compare expects."""
+    if not isinstance(decision, dict):
+        return False
+    action = decision.get('action')
+    if action not in VALID_DECISION_ACTIONS:
+        return False
+    if require_text and action in TEXT_REQUIRED_ACTIONS and 'text' not in decision:
+        return False
+    if 'text' in decision and not isinstance(decision['text'], str):
+        return False
+    for field in ('cursor_after', 'cursor_before'):
+        if field in decision and not is_nonneg_int(decision[field]):
+            return False
+    for flag in ('auto', 'pre_anchor'):
+        if flag in decision and not isinstance(decision[flag], bool):
+            return False
+    return True
+
+
 def load_checkpoint(jsonl_path: str, identity: dict | None = None) -> dict:
     cp = checkpoint_path(jsonl_path)
     if cp.exists():
         try:
             saved = json.loads(cp.read_text(encoding='utf-8'))
-            if (not isinstance(saved, dict)
-                    or not isinstance(saved.get('decisions', {}), dict)
-                    or not isinstance(saved.get('cursor', 0), int)):
+            if not isinstance(saved, dict):
+                raise ValueError('invalid checkpoint structure')
+            decisions = saved.get('decisions', {})
+            cursor = saved.get('cursor', 0)
+            if (not isinstance(decisions, dict)
+                    or not is_nonneg_int(cursor)
+                    or any(not is_valid_decision_key(k) or not is_valid_decision_entry(v)
+                           for k, v in decisions.items())):
                 raise ValueError('invalid checkpoint structure')
             if identity is not None and saved.get('identity') != identity:
                 sys.exit(f"Checkpoint {get_terminal_text(cp)} belongs to different or older inputs. "
                          "Use --reset to start a new review, or restore the original inputs.")
-            return load_decision_journal(jsonl_path, saved)
+            if any(not is_valid_decision_entry(v, require_text=True) for v in decisions.values()):
+                raise ValueError('invalid checkpoint structure')
+            normalized = dict(saved, decisions=decisions, cursor=cursor)
+            return load_decision_journal(jsonl_path, normalized)
         except (json.JSONDecodeError, ValueError, OSError) as e:
             if checkpoint_journal_path(jsonl_path).exists():
                 sys.exit(f"Cannot recover checkpoint {get_terminal_text(cp)} with its journal: {get_terminal_text(e)}. Files preserved.")
@@ -168,7 +236,7 @@ def load_decision_journal(jsonl_path, saved):
     generation = saved.get('generation')
     if not isinstance(generation, str) or not generation:
         sys.exit(f"Checkpoint {get_terminal_text(journal)} has no journal generation. Files preserved.")
-    recovered = dict(saved, decisions=dict(saved['decisions']))
+    recovered = dict(saved, decisions=dict(saved.get('decisions', {})))
     with journal.open('rb') as stream:
         for number, line in enumerate(stream, 1):
             if not line.endswith(b'\n'):
@@ -181,10 +249,9 @@ def load_decision_journal(jsonl_path, saved):
                 if record['generation'] != generation:
                     continue
                 key, decision, cursor = record.get('key'), record.get('decision'), record.get('cursor')
-                if (not isinstance(key, str) or not key.isdecimal()
-                        or not isinstance(decision, dict)
-                        or decision.get('action') not in ('keep', 'accept', 'merge', 'edit', 'skip')
-                        or type(cursor) is not int or cursor < 0):
+                if (not is_valid_decision_key(key)
+                        or not is_valid_decision_entry(decision, require_text=True)
+                        or not is_nonneg_int(cursor)):
                     raise ValueError('invalid decision record')
             except (ValueError, UnicodeDecodeError) as exc:
                 sys.exit(f"Invalid decision journal {get_terminal_text(journal)} record {number}: {get_terminal_text(exc)}. Files preserved.")
@@ -267,9 +334,11 @@ def remove_log_entries(log_path: Path, indices: set) -> int:
                 continue
             try:
                 rec = json.loads(line)
-                if rec.get('entry_idx') in indices:
-                    removed += 1
-                    continue
+                if isinstance(rec, dict):
+                    entry_idx = rec.get('entry_idx')
+                    if type(entry_idx) is int and entry_idx in indices:
+                        removed += 1
+                        continue
             except json.JSONDecodeError:
                 pass
             kept.append(line)
@@ -329,9 +398,17 @@ def parse_reset_spec(reset_entry: str, reset_from: int, reset_range: str,
             lo_s, hi_s = reset_range.split(':', 1)
             lo, hi = int(lo_s), int(hi_s)
         except ValueError:
-            sys.exit(f"--reset-range: expected N:M, got {reset_range!r}")
+            sys.exit(f"--reset-range: expected N:M, got {get_terminal_text(repr(reset_range))}")
+        if lo < 0:
+            sys.exit(f"--reset-range: start index must be ≥ 0, got {lo}")
         if lo > hi:
             sys.exit(f"--reset-range: lo > hi ({lo} > {hi})")
+        if total_entries <= 0:
+            sys.exit("--reset-range: JSONL has no entries; nothing to reset")
+        if lo >= total_entries:
+            sys.exit(f"--reset-range: start index {lo} is past the last entry "
+                     f"({total_entries - 1}); nothing to reset")
+        hi = min(hi, total_entries - 1)
         for i in range(lo, hi + 1):
             indices.add(i)
     return indices
