@@ -6,15 +6,24 @@ history is bounded/append-only, and feedback structurally cannot promote.
 """
 
 import ast
+import datetime
+import errno
 import inspect
 import json
 import os
+from pathlib import Path
+import stat
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
 import evaluation_reviews as er
+from tests import hypothesis_profile as _hypothesis_profile
+
+assert _hypothesis_profile.ACTIVE_SETTINGS is not None
 
 PROD = {"evidence": {"evaluation_spec_sha256": "ps", "checkpoint_sha256": "pc", "adapter_generation_sha256": "pg"}}
 CAND = {"evidence": {"evaluation_spec_sha256": "cs", "checkpoint_sha256": "cc", "adapter_generation_sha256": "cg"}}
@@ -444,6 +453,612 @@ class ReviewConsumptionFailureTests(unittest.TestCase):
                     duplicate = client.post(endpoint, json={"choice": "tie", "rating": 4})
                     self.assertEqual(409, duplicate.status_code)
                     self.assertEqual(committed, store.read_bytes())
+
+
+def _valid_journal_document(session_id="review_1", adapter_id="voice_x", version=1):
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    session = {
+        "session_id": session_id,
+        "adapter_id": adapter_id,
+        "candidate_id": "cand1",
+        "created_at": now,
+        "blind": True,
+        "labels": {"A": "production", "B": "candidate"},
+        "audio": {"A": {"p1": "/models/voice/p1.wav"}, "B": {"p1": "/models/voice/candidates/c1/p1.wav"}},
+        "fingerprint": _fp(),
+        "build": {"short_revision": "abc1234"},
+        "automated": {"recommended_candidate": "cand1"},
+    }
+    record = {
+        "id": "hr_" + session_id,
+        "created_at": now,
+        "adapter_id": adapter_id,
+        "candidate_id": "cand1",
+        "blind": True,
+        "evidence": _fp(),
+        "build": {"short_revision": "abc1234"},
+        "automated": {"recommended_candidate": "cand1"},
+        "human": {"choice_role": "tie", "rating": 3, "notes": "ok"},
+    }
+    return {"version": version, "session": session, "record": record}
+
+
+_JSON_PRIMITIVES = st.one_of(
+    st.none(),
+    st.booleans(),
+    st.integers(-10, 10),
+    st.floats(min_value=-100.0, max_value=100.0, allow_nan=False, allow_infinity=False),
+    st.text(max_size=12),
+)
+_JSON_VALUES = st.recursive(
+    _JSON_PRIMITIVES,
+    lambda children: st.one_of(
+        st.lists(children, max_size=4),
+        st.dictionaries(st.text(max_size=8), children, max_size=4),
+    ),
+    max_leaves=12,
+)
+
+
+class ReviewJsonAndShapeSafetyTests(unittest.TestCase):
+    def test_depth_1500_json_is_rejected_without_recursion_error(self):
+        deep_obj = '{"a":' * 1500 + '1' + '}' * 1500
+        with tempfile.TemporaryDirectory() as directory:
+            pending_dir = Path(directory) / "_pending_decisions"
+            sessions_dir = Path(er._sessions_dir(directory))
+            pending_dir.mkdir(parents=True)
+            sessions_dir.mkdir(parents=True)
+
+            deep_journal = pending_dir / "review_deep.json"
+            deep_journal.write_text(deep_obj, encoding="utf-8")
+            with self.assertRaises(er.ReviewError):
+                er._get_decision_journal(str(deep_journal))
+            with self.assertRaises(er.ReviewError):
+                er.list_reviews(directory, "voice_x")
+            deep_journal.unlink()
+
+            # Deep session file during pending-decision recovery must raise ReviewError,
+            # never silently treat the session as missing/consumed.
+            valid_doc = _valid_journal_document("review_rec", "voice_x")
+            rec_journal = pending_dir / "review_rec.json"
+            rec_journal.write_text(json.dumps(valid_doc), encoding="utf-8")
+            rec_session = sessions_dir / "review_rec.json"
+            rec_session.write_text(deep_obj, encoding="utf-8")
+            with self.assertRaisesRegex(er.ReviewError, "verify pending review decision session"):
+                er.list_reviews(directory, "voice_x")
+            self.assertFalse(Path(er._store_path(directory, "voice_x")).exists())
+            rec_journal.unlink()
+
+            # Deep session file on playback, submit, and prune.
+            with self.assertRaises(er.ReviewError):
+                er.get_session_audio_path(directory, "review_rec", "A", "p1")
+            with self.assertRaises(er.ReviewError):
+                er.submit(directory, "voice_x", "review_rec", "A", _fp())
+            with patch("review_startup.record_failure") as diagnostic:
+                self.assertEqual([], er.prune_sessions(directory, max_age_seconds=0))
+            self.assertTrue(rec_session.exists())
+            self.assertTrue(any(call.args and call.args[0] == "review_session_prune_failed"
+                                for call in diagnostic.call_args_list))
+            rec_session.unlink()
+
+            # Deep store file falls back to empty without crashing or mutating disk.
+            store_path = Path(er._store_path(directory, "voice_x"))
+            store_path.write_text(deep_obj, encoding="utf-8")
+            self.assertEqual([], er.list_reviews(directory, "voice_x"))
+            self.assertEqual(deep_obj, store_path.read_text(encoding="utf-8"))
+
+    def test_explicit_recursion_error_from_json_loads_is_converted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pending_dir = Path(directory) / "_pending_decisions"
+            sessions_dir = Path(er._sessions_dir(directory))
+            pending_dir.mkdir(parents=True)
+            sessions_dir.mkdir(parents=True)
+
+            journal_path = pending_dir / "review_1.json"
+            journal_path.write_text("{}", encoding="utf-8")
+            with patch.object(er.json, "loads", side_effect=RecursionError("synthetic depth")):
+                with self.assertRaises(er.ReviewError):
+                    er._get_decision_journal(str(journal_path))
+
+            doc = _valid_journal_document("review_1", "voice_x")
+            journal_path.write_text(json.dumps(doc), encoding="utf-8")
+            session_path = sessions_dir / "review_1.json"
+            session_path.write_text("{}", encoding="utf-8")
+            real_loads = er.json.loads
+            calls = []
+
+            def fail_on_session(text, *args, **kwargs):
+                calls.append(text)
+                if text == "{}":
+                    raise RecursionError("synthetic session depth")
+                return real_loads(text, *args, **kwargs)
+
+            with patch.object(er.json, "loads", side_effect=fail_on_session):
+                with self.assertRaisesRegex(er.ReviewError, "verify pending review decision session"):
+                    er.list_reviews(directory, "voice_x")
+            self.assertGreaterEqual(len(calls), 2)
+
+            journal_path.unlink()
+            with patch.object(er.json, "loads", side_effect=RecursionError("synthetic access depth")):
+                with self.assertRaisesRegex(er.ReviewError, "unknown or has expired"):
+                    er.get_session_audio_path(directory, "review_1", "A", "p1")
+                with self.assertRaisesRegex(er.ReviewError, "unknown or has expired"):
+                    er.submit(directory, "voice_x", "review_1", "A", _fp())
+            with patch.object(er.json, "loads", side_effect=RecursionError("synthetic prune depth")), \
+                    patch("review_startup.record_failure") as diagnostic:
+                self.assertEqual([], er.prune_sessions(directory, max_age_seconds=0))
+            self.assertTrue(session_path.exists())
+            self.assertTrue(any(call.args and call.args[0] == "review_session_prune_failed"
+                                for call in diagnostic.call_args_list))
+
+            store_path = Path(er._store_path(directory, "voice_x"))
+            store_path.write_text('{"version": 1, "reviews": []}', encoding="utf-8")
+            with patch.object(er.json, "loads", side_effect=RecursionError("synthetic store depth")):
+                self.assertEqual([], er.list_reviews(directory, "voice_x"))
+
+    def test_depth_boundary_and_brackets_inside_strings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "nested.json"
+
+            def nested_payload(depth):
+                return '{"a":' * depth + '1' + '}' * depth
+
+            target.write_text(nested_payload(er.MAX_JSON_DEPTH), encoding="utf-8")
+            parsed = er._read_json_file(str(target))
+            self.assertIsInstance(parsed, dict)
+
+            target.write_text(nested_payload(er.MAX_JSON_DEPTH + 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "depth"):
+                er._read_json_file(str(target))
+
+            # Array nesting obeys the exact same boundary, and many sibling arrays stay flat.
+            target.write_text("[" * er.MAX_JSON_DEPTH + "1" + "]" * er.MAX_JSON_DEPTH, encoding="utf-8")
+            self.assertIsInstance(er._read_json_file(str(target)), list)
+            target.write_text("[" * (er.MAX_JSON_DEPTH + 1) + "1" + "]" * (er.MAX_JSON_DEPTH + 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "depth"):
+                er._read_json_file(str(target))
+            sibling_arrays = "[" + ",".join("[]" for _ in range(er.MAX_JSON_DEPTH + 10)) + "]"
+            target.write_text(sibling_arrays, encoding="utf-8")
+            self.assertEqual(er.MAX_JSON_DEPTH + 10, len(er._read_json_file(str(target))))
+
+            # Escaped backslashes, escaped quotes, and many brackets inside strings
+            # must not trigger false depth rejections.
+            string_payload = json.dumps({
+                "note": '\\"' + "[" * (er.MAX_JSON_DEPTH * 3) + "{" * (er.MAX_JSON_DEPTH * 3) + "\\\\",
+                "other": 'a"b\\c',
+            })
+            target.write_text(string_payload, encoding="utf-8")
+            self.assertEqual(json.loads(string_payload), er._read_json_file(str(target)))
+
+            # Extra closing bracket is rejected.
+            target.write_text("}", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                er._read_json_file(str(target))
+
+    def test_decision_journal_rejects_boolean_and_non_int_version_and_strict_types(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pending_dir = Path(directory) / "_pending_decisions"
+            pending_dir.mkdir(parents=True)
+            path = pending_dir / "review_1.json"
+
+            # Valid int version passes.
+            valid = _valid_journal_document("review_1", "voice_x", version=er.STORE_VERSION)
+            path.write_text(json.dumps(valid), encoding="utf-8")
+            loaded = er._get_decision_journal(str(path))
+            self.assertEqual(er.STORE_VERSION, loaded["version"])
+            self.assertIs(type(loaded["version"]), int)
+
+            # Boolean True (True == 1), False, float 1.0, string "1", and wrong int are rejected.
+            for bad_version in (True, False, 1.0, "1", 0, 2, None, [1]):
+                with self.subTest(version=bad_version):
+                    doc = _valid_journal_document("review_1", "voice_x", version=bad_version)
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    with self.assertRaisesRegex(er.ReviewError, "Pending review decision is invalid"):
+                        er._get_decision_journal(str(path))
+
+            # Non-bool record.blind (e.g. int 1 == True) is rejected.
+            doc = _valid_journal_document("review_1", "voice_x")
+            doc["record"]["blind"] = 1
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            with self.assertRaisesRegex(er.ReviewError, "record is invalid"):
+                er._get_decision_journal(str(path))
+
+            # Float rating 3.0 in journal is rejected while _clean_rating(3.0) stays 3.
+            doc = _valid_journal_document("review_1", "voice_x")
+            doc["record"]["human"]["rating"] = 3.0
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            with self.assertRaisesRegex(er.ReviewError, "rating is invalid"):
+                er._get_decision_journal(str(path))
+            self.assertEqual(3, er._clean_rating(3.0))
+
+            # Out-of-range integer ratings in a journal are also rejected.
+            for bad_int_rating in (0, 6, -1):
+                with self.subTest(bad_int_rating=bad_int_rating):
+                    doc = _valid_journal_document("review_1", "voice_x")
+                    doc["record"]["human"]["rating"] = bad_int_rating
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    with self.assertRaisesRegex(er.ReviewError, "between 1 and 5"):
+                        er._get_decision_journal(str(path))
+
+            # None rating in journal stays valid.
+            doc = _valid_journal_document("review_1", "voice_x")
+            doc["record"]["human"]["rating"] = None
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            self.assertIsNone(er._get_decision_journal(str(path))["record"]["human"]["rating"])
+
+            # Non-dict session/record build or automated are rejected.
+            for field in ("build", "automated"):
+                with self.subTest(field=field):
+                    doc = _valid_journal_document("review_1", "voice_x")
+                    doc["session"][field] = ["bad"]
+                    doc["record"][field] = ["bad"]
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    with self.assertRaisesRegex(er.ReviewError, "record is invalid"):
+                        er._get_decision_journal(str(path))
+
+    def test_non_dict_audio_labels_metadata_and_review_fields_do_not_crash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sessions_dir = Path(er._sessions_dir(directory))
+            sessions_dir.mkdir(parents=True)
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+            def write_session(session_id, **overrides):
+                doc = {
+                    "session_id": session_id,
+                    "adapter_id": "voice_x",
+                    "candidate_id": "cand1",
+                    "created_at": now,
+                    "blind": True,
+                    "labels": {"A": "production", "B": "candidate"},
+                    "audio": {"A": {"p1": "/models/voice/p1.wav"}},
+                    "fingerprint": _fp(),
+                    "build": {},
+                    "automated": {},
+                }
+                doc.update(overrides)
+                (sessions_dir / f"{session_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+            # Non-dict audio, non-dict audio[label], non-str path, non-str label/probe_id.
+            for case, audio_val in (
+                ("list_audio", ["bad"]),
+                ("int_audio", 123),
+                ("list_label_map", {"A": ["bad"]}),
+                ("int_path", {"A": {"p1": 123}}),
+                ("empty_path", {"A": {"p1": ""}}),
+            ):
+                with self.subTest(audio_case=case):
+                    write_session("review_audio", audio=audio_val)
+                    with self.assertRaisesRegex(er.ReviewError, "Unknown review audio"):
+                        er.get_session_audio_path(directory, "review_audio", "A", "p1")
+
+            write_session("review_audio_ok")
+            with self.assertRaisesRegex(er.ReviewError, "Unknown review audio"):
+                er.get_session_audio_path(directory, "review_audio_ok", ["A"], "p1")
+            with self.assertRaisesRegex(er.ReviewError, "Unknown review audio"):
+                er.get_session_audio_path(directory, "review_audio_ok", "A", ["p1"])
+            with self.assertRaisesRegex(er.ReviewError, "Invalid session id"):
+                er.get_session_audio_path(directory, 123, "A", "p1")
+
+            # Non-dict labels in submit (both "A" and "tie").
+            for bad_labels in ("bad", ["bad"], 123, None):
+                with self.subTest(bad_labels=bad_labels):
+                    write_session("review_labels", labels=bad_labels)
+                    for choice in ("A", "tie"):
+                        with self.assertRaisesRegex(er.ReviewError, "labels are invalid"):
+                            er.submit(directory, "voice_x", "review_labels", choice, _fp())
+
+            # Non-dict build / automated in submit.
+            for field in ("build", "automated"):
+                with self.subTest(bad_meta=field):
+                    write_session("review_meta", **{field: ["bad"]})
+                    with self.assertRaisesRegex(er.ReviewError, "metadata is invalid"):
+                        er.submit(directory, "voice_x", "review_meta", "A", _fp())
+
+            # Non-dict human, unhashable choice_role, non-dict review rows, non-str created_at.
+            self.assertEqual(
+                {"count": 1, "preferred_production": 0, "preferred_candidate": 0, "tie": 0, "latest_at": None},
+                er.get_review_summary([{"human": 123}]),
+            )
+            self.assertEqual(
+                {"count": 1, "preferred_production": 0, "preferred_candidate": 0, "tie": 0, "latest_at": None},
+                er.get_review_summary([{"human": {"choice_role": ["production"]}, "created_at": 999}]),
+            )
+            self.assertEqual(
+                {"count": 1, "preferred_production": 1, "preferred_candidate": 0, "tie": 0, "latest_at": now},
+                er.get_review_summary([123, "bad", {"created_at": now, "human": {"choice_role": "production"}}]),
+            )
+            self.assertEqual(
+                {"count": 0, "preferred_production": 0, "preferred_candidate": 0, "tie": 0, "latest_at": None},
+                er.get_review_summary("not-a-list"),
+            )
+
+            # Store containing non-dict rows or non-list reviews in list_reviews, submit & cleanup.
+            store_path = Path(er._store_path(directory, "voice_x"))
+            store_path.write_text(json.dumps({
+                "version": 1,
+                "reviews": [123, "bad", {"id": "hr_1", "created_at": now, "human": {"choice_role": "tie"}}],
+            }), encoding="utf-8")
+            listed = er.list_reviews(directory, "voice_x")
+            self.assertEqual(1, len(listed))
+            self.assertEqual("hr_1", listed[0]["id"])
+            extra_sess = _mk(directory, blind=False)
+            er.submit(directory, "voice_x", extra_sess["session_id"], "A", _fp())
+            raw_after_submit = json.loads(store_path.read_text(encoding="utf-8"))
+            self.assertEqual(2, len(raw_after_submit["reviews"]))
+            self.assertTrue(all(isinstance(item, dict) for item in raw_after_submit["reviews"]))
+            cleaned = er.cleanup(directory, "voice_x")
+            self.assertEqual(2, cleaned["removed_count"])
+
+            # cleanup directly on a store with mixed non-dict rows counts only dict reviews.
+            store_path.write_text(json.dumps({
+                "version": 1,
+                "reviews": [123, "bad", {"id": "hr_only", "created_at": now, "human": {"choice_role": "tie"}}],
+            }), encoding="utf-8")
+            self.assertEqual(1, er.cleanup(directory, "voice_x")["removed_count"])
+
+            for bad_reviews in (123, "hello", {"nested": True}):
+                with self.subTest(bad_reviews=bad_reviews):
+                    store_path.write_text(json.dumps({"version": 1, "reviews": bad_reviews}), encoding="utf-8")
+                    self.assertEqual([], er.list_reviews(directory, "voice_x"))
+                    result = er.cleanup(directory, "voice_x")
+                    self.assertEqual(0, result["removed_count"])
+                    self.assertGreater(result["freed_bytes"], 0)
+
+            # evidence_fingerprint and create_session tolerate non-dict subfields cleanly.
+            fp_bad = er.evidence_fingerprint(["bad"], {"evidence": 123})
+            self.assertTrue(all(value is None for value in fp_bad.values()))
+            sess = er.create_session(directory, "voice_x", "cand1", _fp(), [123, {"id": "p1", "text": "ok"}],
+                                     {"production": ["bad"], "candidate": 42}, build="bad", blind=False)
+            self.assertEqual([{"id": "p1", "text": "ok"}], sess["pairs"])
+
+    def test_file_safety_symlinks_fifos_byte_cap_nonfinite_and_duplicate_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reviews = root / "reviews"
+            pending_dir = reviews / "_pending_decisions"
+            sessions_dir = Path(er._sessions_dir(str(reviews)))
+            pending_dir.mkdir(parents=True)
+            sessions_dir.mkdir(parents=True)
+
+            # 1. Directory at journal, session, and store paths (runs on every OS).
+            dir_journal = pending_dir / "review_dir.json"
+            dir_journal.mkdir()
+            with self.assertRaises(er.ReviewError):
+                er._get_decision_journal(str(dir_journal))
+            dir_journal.rmdir()
+
+            dir_session = sessions_dir / "review_dir.json"
+            dir_session.mkdir()
+            with self.assertRaises(er.ReviewError):
+                er.get_session_audio_path(str(reviews), "review_dir", "A", "p1")
+            with patch("review_startup.record_failure") as diagnostic:
+                self.assertEqual([], er.prune_sessions(str(reviews), max_age_seconds=0))
+            self.assertTrue(dir_session.is_dir())
+            self.assertTrue(any(call.args and call.args[0] == "review_session_prune_failed"
+                                for call in diagnostic.call_args_list))
+            dir_session.rmdir()
+
+            dir_store = Path(er._store_path(str(reviews), "voice_dir"))
+            dir_store.mkdir()
+            with self.assertRaises(er.ReviewError):
+                er.list_reviews(str(reviews), "voice_dir")
+            with self.assertRaises(er.ReviewError):
+                er.cleanup(str(reviews), "voice_dir")
+            # Even if the path becomes non-regular after pending-decision recovery, cleanup refuses it.
+            with patch.object(er, "_apply_pending_decisions", return_value={"version": 1, "reviews": []}):
+                with self.assertRaisesRegex(er.ReviewError, "regular file"):
+                    er.cleanup(str(reviews), "voice_dir")
+            self.assertTrue(dir_store.is_dir())
+            dir_store.rmdir()
+
+            # TOCTOU ELOOP from open on a store path still raises ReviewError instead of falling back.
+            eloop_store = Path(er._store_path(str(reviews), "voice_eloop"))
+            eloop_store.write_text('{"version": 1, "reviews": []}', encoding="utf-8")
+            with patch.object(er.os, "open", side_effect=OSError(errno.ELOOP, "Too many levels of symbolic links")):
+                with self.assertRaisesRegex(er.ReviewError, "regular file"):
+                    er.list_reviews(str(reviews), "voice_eloop")
+            eloop_store.unlink()
+
+            # 2. Leaf symlinks (valid target and broken target) when platform allows symlinks.
+            outside = root / "outside.json"
+            outside.write_text(json.dumps(_valid_journal_document("review_link", "voice_x")), encoding="utf-8")
+            link_journal = pending_dir / "review_link.json"
+            symlink_supported = False
+            try:
+                os.symlink(outside, link_journal)
+                symlink_supported = True
+            except OSError:
+                symlink_supported = False
+            if symlink_supported:
+                with self.assertRaises(er.ReviewError):
+                    er._get_decision_journal(str(link_journal))
+                link_journal.unlink()
+
+                broken_journal = pending_dir / "review_broken.json"
+                os.symlink(root / "does_not_exist.json", broken_journal)
+                with self.assertRaises(er.ReviewError):
+                    er._get_decision_journal(str(broken_journal))
+                broken_journal.unlink()
+
+                link_store = Path(er._store_path(str(reviews), "voice_link"))
+                os.symlink(outside, link_store)
+                with self.assertRaises(er.ReviewError):
+                    er.list_reviews(str(reviews), "voice_link")
+                with self.assertRaises(er.ReviewError):
+                    er.cleanup(str(reviews), "voice_link")
+                self.assertTrue(link_store.is_symlink())
+                link_store.unlink()
+
+                link_session = sessions_dir / "review_link.json"
+                os.symlink(outside, link_session)
+                with self.assertRaises(er.ReviewError):
+                    er.get_session_audio_path(str(reviews), "review_link", "A", "p1")
+                with patch("review_startup.record_failure") as diagnostic:
+                    self.assertEqual([], er.prune_sessions(str(reviews), max_age_seconds=0))
+                self.assertTrue(link_session.is_symlink())
+                self.assertTrue(any(call.args and call.args[0] == "review_session_prune_failed"
+                                    for call in diagnostic.call_args_list))
+                link_session.unlink()
+
+            # 3. Real FIFO on POSIX plus cross-platform lstat/fstat non-regular + O_NOFOLLOW/O_NONBLOCK checks.
+            if hasattr(os, "mkfifo"):
+                fifo_journal = pending_dir / "review_fifo.json"
+                os.mkfifo(fifo_journal)
+                with self.assertRaises(er.ReviewError):
+                    er._get_decision_journal(str(fifo_journal))
+                fifo_journal.unlink()
+
+                fifo_session = sessions_dir / "review_fifo.json"
+                os.mkfifo(fifo_session)
+                with self.assertRaises(er.ReviewError):
+                    er.get_session_audio_path(str(reviews), "review_fifo", "A", "p1")
+                with patch("review_startup.record_failure"):
+                    self.assertEqual([], er.prune_sessions(str(reviews), max_age_seconds=0))
+                self.assertTrue(fifo_session.exists())
+                fifo_session.unlink()
+
+                fifo_store = Path(er._store_path(str(reviews), "voice_fifo"))
+                os.mkfifo(fifo_store)
+                with self.assertRaises(er.ReviewError):
+                    er.list_reviews(str(reviews), "voice_fifo")
+                fifo_store.unlink()
+
+            sample = pending_dir / "review_1.json"
+            sample.write_text(json.dumps(_valid_journal_document("review_1", "voice_x")), encoding="utf-8")
+            fake_fifo = os.stat_result((stat.S_IFIFO | 0o600, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+            with patch.object(er.os, "lstat", return_value=fake_fifo), \
+                    patch("builtins.open", side_effect=AssertionError("must not open non-regular file")):
+                with self.assertRaises(er.ReviewError):
+                    er._get_decision_journal(str(sample))
+            with patch.object(er.os, "fstat", return_value=fake_fifo):
+                with self.assertRaises(er.ReviewError):
+                    er._get_decision_journal(str(sample))
+
+            seen_flags = []
+            real_os_open = os.open
+
+            def record_open(target, flags, *args, **kwargs):
+                seen_flags.append(flags)
+                return real_os_open(target, flags, *args, **kwargs)
+
+            with patch.object(er.os, "open", side_effect=record_open):
+                self.assertIsNotNone(er._get_decision_journal(str(sample)))
+            self.assertEqual(1, len(seen_flags))
+            if hasattr(os, "O_NOFOLLOW"):
+                self.assertTrue(seen_flags[0] & os.O_NOFOLLOW)
+            if hasattr(os, "O_NONBLOCK"):
+                self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+            sample.unlink()
+
+            # 4. Byte cap exact boundary vs +1 byte.
+            cap_file = root / "cap.json"
+            exact_text = '{"a":"' + ("x" * 100) + '"}'
+            cap_file.write_text(exact_text, encoding="utf-8")
+            self.assertEqual({"a": "x" * 100}, er._read_json_file(str(cap_file), max_bytes=len(exact_text)))
+            with self.assertRaisesRegex(ValueError, "byte limit"):
+                er._read_json_file(str(cap_file), max_bytes=len(exact_text) - 1)
+
+            # 5. Non-finite JSON constants, float overflow (1e309), and duplicate keys
+            # embedded inside an otherwise valid journal so rejection is proven by the parser.
+            valid_base = _valid_journal_document("review_bad", "voice_x")
+            valid_json = json.dumps(valid_base)
+            for label, payload in (
+                ("nan", valid_json.replace('"abc1234"', "NaN")),
+                ("inf", valid_json.replace('"abc1234"', "Infinity")),
+                ("neg_inf", valid_json.replace('"abc1234"', "-Infinity")),
+                ("overflow_float", valid_json.replace('"abc1234"', "1e309")),
+                ("neg_overflow_float", valid_json.replace('"abc1234"', "-1e309")),
+                ("duplicate_keys", valid_json.replace('"version": 1', '"version": 2, "version": 1', 1)),
+            ):
+                with self.subTest(payload_case=label):
+                    bad = pending_dir / "review_bad.json"
+                    bad.write_text(payload, encoding="utf-8")
+                    with self.assertRaisesRegex(er.ReviewError, "Could not read pending review decision"):
+                        er._get_decision_journal(str(bad))
+                    with self.assertRaises(ValueError):
+                        er._read_json_file(str(bad))
+                    bad.unlink()
+
+            # Finite float remains accepted by _read_json_file.
+            finite_file = root / "finite.json"
+            finite_file.write_text('{"score": 0.75}', encoding="utf-8")
+            self.assertEqual({"score": 0.75}, er._read_json_file(str(finite_file)))
+
+    def test_prune_sessions_preserves_falsy_invalid_adapter_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sessions_dir = Path(er._sessions_dir(directory))
+            sessions_dir.mkdir(parents=True)
+            old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=8)).isoformat()
+            for name, bad_adapter in (("empty.json", ""), ("bool_false.json", False), ("int_adapter.json", 123)):
+                with self.subTest(name=name):
+                    target = sessions_dir / name
+                    target.write_text(json.dumps({"created_at": old, "adapter_id": bad_adapter}), encoding="utf-8")
+                    preserved = target.read_bytes()
+                    with patch("review_startup.record_failure") as diagnostic:
+                        self.assertEqual([], er.prune_sessions(directory))
+                    self.assertEqual(preserved, target.read_bytes())
+                    self.assertEqual(1, sum(1 for call in diagnostic.call_args_list
+                                            if call.args and call.args[0] == "review_session_prune_failed"))
+                    target.unlink()
+
+
+class ReviewPropertyTests(unittest.TestCase):
+    @given(reviews=st.one_of(st.lists(_JSON_VALUES, max_size=8), _JSON_PRIMITIVES))
+    @example([{"human": 123}])
+    @example([{"human": {"choice_role": ["production"]}}])
+    @example([123, "bad"])
+    def test_get_review_summary_never_crashes_on_arbitrary_shapes(self, reviews):
+        summary = er.get_review_summary(reviews)
+        self.assertEqual(
+            {"count", "preferred_production", "preferred_candidate", "tie", "latest_at"},
+            set(summary.keys()),
+        )
+        expected_count = sum(1 for item in reviews if isinstance(item, dict)) if isinstance(reviews, (list, tuple)) else 0
+        self.assertEqual(expected_count, summary["count"])
+        total_tallied = summary["preferred_production"] + summary["preferred_candidate"] + summary["tie"]
+        self.assertLessEqual(total_tallied, summary["count"])
+        self.assertTrue(summary["latest_at"] is None or isinstance(summary["latest_at"], str))
+
+    @given(version=_JSON_VALUES.filter(lambda value: type(value) is not int or value != er.STORE_VERSION))
+    @example(True)
+    @example(False)
+    @example(1.0)
+    def test_decision_journal_always_rejects_non_exact_store_version(self, version):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "_pending_decisions" / "review_1.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(_valid_journal_document("review_1", "voice_x", version=version)), encoding="utf-8")
+            with self.assertRaises(er.ReviewError):
+                er._get_decision_journal(str(path))
+
+    @given(audio=_JSON_VALUES)
+    @example(["bad"])
+    @example({"A": ["bad"]})
+    @example({"A": {"p1": 123}})
+    def test_get_session_audio_path_only_returns_nonempty_str_or_review_error(self, audio):
+        with tempfile.TemporaryDirectory() as directory:
+            sessions_dir = Path(er._sessions_dir(directory))
+            sessions_dir.mkdir(parents=True)
+            doc = {
+                "session_id": "review_prop",
+                "adapter_id": "voice_x",
+                "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "audio": audio,
+            }
+            (sessions_dir / "review_prop.json").write_text(json.dumps(doc), encoding="utf-8")
+            expected = (
+                audio["A"]["p1"]
+                if isinstance(audio, dict)
+                and isinstance(audio.get("A"), dict)
+                and isinstance(audio["A"].get("p1"), str)
+                and audio["A"]["p1"]
+                else None
+            )
+            if expected is not None:
+                self.assertEqual(expected, er.get_session_audio_path(directory, "review_prop", "A", "p1"))
+            else:
+                with self.assertRaises(er.ReviewError):
+                    er.get_session_audio_path(directory, "review_prop", "A", "p1")
 
 
 if __name__ == "__main__":
