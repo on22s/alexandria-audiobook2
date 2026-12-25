@@ -265,6 +265,19 @@ class BenchmarkEnvironmentIdentitySafetyTests(unittest.TestCase):
                 self.assertTrue(opened_flags[0] & getattr(os, "O_NONBLOCK", 0))
                 self.assertTrue(opened_flags[0] & getattr(os, "O_NOFOLLOW", 0))
                 self.assertGreaterEqual(len(closed_fds), 1)
+
+                # Intermediate FIFO segment must fail fast via O_DIRECTORY without blocking.
+                fifo_dir = repo / "app" / "pipe_dir"
+                os.mkfifo(fifo_dir)
+                started = time.monotonic()
+                with patch.object(
+                    identity.subprocess, "run",
+                    side_effect=_mock_untracked_run(["app/pipe_dir/child.py"]),
+                ):
+                    with self.assertRaisesRegex(ValueError, "traversed safely"):
+                        identity._get_local_worktree_identity(str(repo))
+                self.assertLess(time.monotonic() - started, 5.0)
+                fifo_dir.unlink()
             else:
                 real_stat_no_follow = identity._stat_no_follow
                 fake_fifo = types.SimpleNamespace(st_mode=stat.S_IFIFO | 0o644, st_size=0, st_ino=0, st_dev=0)
@@ -313,8 +326,18 @@ class BenchmarkEnvironmentIdentitySafetyTests(unittest.TestCase):
             # Sparse file exceeding default MAX_UNTRACKED_FILE_BYTES without allocating real RAM.
             with open(huge, "wb") as handle:
                 handle.truncate(identity.MAX_UNTRACKED_FILE_BYTES + 1)
-            with self.assertRaisesRegex(ValueError, "byte limit"):
-                identity._get_local_worktree_identity(str(repo))
+            opened_huge = []
+            real_open = os.open
+
+            def spy_huge_open(path, flags, *args, **kwargs):
+                if path == b"huge.bin" or str(path).endswith("huge.bin"):
+                    opened_huge.append(path)
+                return real_open(path, flags, *args, **kwargs)
+
+            with patch.object(os, "open", side_effect=spy_huge_open):
+                with self.assertRaisesRegex(ValueError, "byte limit"):
+                    identity._get_local_worktree_identity(str(repo))
+            self.assertEqual([], opened_huge)
             huge.unlink()
 
             # Exact boundary check under a small patched cap.
@@ -341,8 +364,28 @@ class BenchmarkEnvironmentIdentitySafetyTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "byte limit"):
                         identity._get_local_worktree_identity(str(repo))
 
+                # File growing between lstat and fstat is stopped by fstat before reading.
+                def grown_fstat(fd, size):
+                    st = real_fstat(fd)
+                    return types.SimpleNamespace(
+                        st_mode=st.st_mode, st_size=size, st_ino=st.st_ino, st_dev=st.st_dev
+                    )
+
+                with patch.object(identity, "_stat_no_follow", side_effect=lambda *a, **kw: zero_size(real_stat_no_follow(*a, **kw))), \
+                     patch.object(os, "fstat", side_effect=lambda fd: grown_fstat(fd, 1025)), \
+                     patch.object(os, "fdopen", side_effect=AssertionError("must not read grown file")):
+                    with self.assertRaisesRegex(ValueError, "byte limit"):
+                        identity._get_local_worktree_identity(str(repo))
+
             # Cumulative total cap across multiple individually allowed files
-            # rejects before opening the overflowing file and also inside the read loop.
+            # accepts exact equality, rejects before opening the overflowing file,
+            # rejects fstat growth before reading, and catches lying st_size in the read loop.
+            bounded.write_bytes(b"a" * 750)
+            (repo / "app" / "second.py").write_bytes(b"b" * 750)
+            with patch.object(identity, "MAX_UNTRACKED_FILE_BYTES", 1024), \
+                 patch.object(identity, "MAX_UNTRACKED_TOTAL_BYTES", 1500):
+                self.assertTrue(identity._get_local_worktree_identity(str(repo))["dirty"])
+
             bounded.write_bytes(b"a" * 900)
             (repo / "app" / "second.py").write_bytes(b"b" * 900)
             opened_second = []
@@ -367,6 +410,30 @@ class BenchmarkEnvironmentIdentitySafetyTests(unittest.TestCase):
                 return types.SimpleNamespace(
                     st_mode=st.st_mode, st_size=0, st_ino=st.st_ino, st_dev=st.st_dev
                 )
+
+            def grown_total_fstat(fd):
+                st = real_fstat(fd)
+                return types.SimpleNamespace(
+                    st_mode=st.st_mode, st_size=900, st_ino=st.st_ino, st_dev=st.st_dev
+                )
+
+            real_fdopen = os.fdopen
+            fdopen_count = [0]
+
+            def counting_fdopen(fd, mode="rb", *args, **kwargs):
+                fdopen_count[0] += 1
+                if fdopen_count[0] > 1:
+                    raise AssertionError("must not read overflowing file")
+                return real_fdopen(fd, mode, *args, **kwargs)
+
+            with patch.object(identity, "MAX_UNTRACKED_FILE_BYTES", 1024), \
+                 patch.object(identity, "MAX_UNTRACKED_TOTAL_BYTES", 1500), \
+                 patch.object(identity, "_stat_no_follow", side_effect=lambda *a, **kw: zero_size_second(real_stat_no_follow(*a, **kw))), \
+                 patch.object(os, "fstat", side_effect=grown_total_fstat), \
+                 patch.object(os, "fdopen", side_effect=counting_fdopen):
+                with self.assertRaisesRegex(ValueError, "total size limit"):
+                    identity._get_local_worktree_identity(str(repo))
+            self.assertEqual(1, fdopen_count[0])
 
             with patch.object(identity, "MAX_UNTRACKED_FILE_BYTES", 1024), \
                  patch.object(identity, "MAX_UNTRACKED_TOTAL_BYTES", 1500), \
@@ -595,12 +662,60 @@ class BenchmarkEnvironmentIdentitySafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "traversed safely"):
                     identity._get_local_worktree_identity(str(repo))
 
+            # Regular file with trailing slash must be refused.
+            with patch.object(identity.subprocess, "run", side_effect=_mock_untracked_run(["app/extra.py/"])):
+                with self.assertRaisesRegex(ValueError, "not a regular file"):
+                    identity._get_local_worktree_identity(str(repo))
+
+            # Device or inode mismatch between pre-open stat and fstat must be refused.
+            real_fstat = os.fstat
+            for changed_field in ("st_ino", "st_dev"):
+                def mismatched_fstat(fd, field=changed_field):
+                    st = real_fstat(fd)
+                    return types.SimpleNamespace(
+                        st_mode=st.st_mode,
+                        st_size=st.st_size,
+                        st_ino=st.st_ino + (1 if field == "st_ino" else 0),
+                        st_dev=st.st_dev + (1 if field == "st_dev" else 0),
+                    )
+
+                with self.subTest(changed_field=changed_field), \
+                     patch.object(identity.subprocess, "run", side_effect=_mock_untracked_run(["app/extra.py"])), \
+                     patch.object(os, "fstat", side_effect=mismatched_fstat):
+                    with self.assertRaisesRegex(ValueError, "changed during identity scan"):
+                        identity._get_local_worktree_identity(str(repo))
+
+            # Fallback path must refuse replacement between os.open and post-open lstat.
+            extra_path = repo / "app" / "extra.py"
+            real_open = os.open
+            swapped_after_open = [False]
+
+            def replace_after_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if not swapped_after_open[0] and str(path).endswith("extra.py"):
+                    swapped_after_open[0] = True
+                    replacement = repo / "app" / "extra_new.py"
+                    replacement.write_bytes(b"swapped-after-open")
+                    os.replace(replacement, extra_path)
+                return fd
+
+            with patch.object(identity, "_SUPPORTS_DIR_FD", False), \
+                 patch.object(identity.subprocess, "run", side_effect=_mock_untracked_run(["app/extra.py"])), \
+                 patch.object(os, "open", side_effect=replace_after_open):
+                with self.assertRaisesRegex(ValueError, "changed during identity scan"):
+                    identity._get_local_worktree_identity(str(repo))
+
             # Path traversal or absolute paths from ls-files are refused.
-            for bad_path in ("../escape.py", "app/../escape.py", "/etc/passwd", "app//dup.py"):
+            for bad_path in ("../escape.py", "app/../escape.py", "./escape.py", "app/./x.py", "/etc/passwd", "app//dup.py"):
                 with self.subTest(bad_path=bad_path), \
                      patch.object(identity.subprocess, "run", side_effect=_mock_untracked_run([bad_path])):
                     with self.assertRaisesRegex(ValueError, "invalid untracked benchmark path"):
                         identity._get_local_worktree_identity(str(repo))
+
+            with patch.object(identity.os, "name", "nt"):
+                for nt_bad in (b"app\\x.py", b"C:x.py", b"C:/x.py"):
+                    with self.subTest(nt_bad=nt_bad), self.assertRaisesRegex(ValueError, "invalid untracked benchmark path"):
+                        identity._split_relative_parts(nt_bad)
 
 
 class BenchmarkEnvironmentIdentityPropertyTests(unittest.TestCase):
