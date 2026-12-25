@@ -4,9 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import json
 import os
+from pathlib import Path
 import posixpath
 import platform
+import re
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -18,11 +21,306 @@ from lmstudio_settings import (_ssh_run, get_gpu_name_and_backend,
                                get_remote_lmstudio_status)
 from runtime_info import get_runtime_info, RUNTIME_PACKAGES
 from benchmark_environment_identity import _get_local_worktree_identity
-from utils import atomic_json_write, safe_load_json, file_lock
+from utils import (atomic_json_write, file_lock, get_app_storage_path,
+                   get_runtime_data_dir, is_path_inside, safe_load_json)
+from voicelab_settings import get_voicelab_python
 
 BASELINE_STALE_SECONDS = 24 * 60 * 60
 REMOTE_STATUS_BEGIN = "ALEXANDRIA_BENCHMARK_GIT_STATUS_BEGIN"
 REMOTE_STATUS_END = "ALEXANDRIA_BENCHMARK_GIT_STATUS_END"
+
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+_APP_ROOT_DIR = os.path.dirname(_APP_DIR)
+_PYTHON_BINARY_NAME_RE = re.compile(
+    r"python(?:\d+(?:\.\d+)*t?)?\.exe\Z" if os.name == "nt"
+    else r"python(?:\d+(?:\.\d+)*t?)?\Z",
+    re.IGNORECASE,
+)
+_MACHO_MAGIC_HEADERS = frozenset((
+    b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
+    b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+))
+_FORBIDDEN_DATA_SUBDIRS = (
+    "uploads",
+    "lora_datasets",
+    "lora_models",
+    "builtin_lora",
+    "dataset_builder",
+    "designed_voices",
+    "clone_voices",
+    "voicelines",
+    "preparer_output",
+    "scripts",
+    "reports",
+    os.path.join("logs", "api"),
+    "run_history",
+    "evaluation_reviews",
+)
+_LOCAL_PYTHON_ENV_VARS = (
+    "ALEXANDRIA_ROCM_PYTHON",
+    "ALEXANDRIA_PREPARER_PYTHON",
+    "ALEXANDRIA_QWEN_PYTHON",
+    "ALEXANDRIA_SIBLING_PYTHON",
+)
+_PROJECT_VENV_RELPATHS = (
+    os.path.join("app", "env"),
+    "preparer_env",
+    "qwen-env",
+)
+
+
+def _has_control_or_nul(value):
+    return any(ord(char) < 32 or ord(char) == 127 for char in value)
+
+
+def _is_path_lexically_inside(path, base_dir):
+    """Check path containment without following symlinks on the leaf."""
+    norm_base = os.path.normcase(os.path.abspath(base_dir))
+    norm_path = os.path.normcase(os.path.abspath(path))
+    prefix = norm_base if norm_base.endswith(os.sep) else norm_base + os.sep
+    return norm_path == norm_base or norm_path.startswith(prefix)
+
+
+def _is_in_forbidden_dir(path, forbidden_dirs):
+    """Reject paths inside forbidden roots both lexically and after symlink resolution."""
+    parent_real = os.path.realpath(os.path.dirname(path))
+    for forbidden in forbidden_dirs:
+        if not isinstance(forbidden, str) or not forbidden or _has_control_or_nul(forbidden):
+            continue
+        if (is_path_inside(path, forbidden)
+                or _is_path_lexically_inside(path, forbidden)
+                or _is_path_lexically_inside(path, os.path.realpath(forbidden))
+                or is_path_inside(parent_real, forbidden)):
+            return True
+    return False
+
+
+def _is_python_binary_name(path):
+    name = os.path.basename(path)
+    return bool(name) and _PYTHON_BINARY_NAME_RE.fullmatch(name) is not None
+
+
+def _is_native_executable_binary(resolved_path):
+    """Confirm the target starts with a native binary header, never a script."""
+    try:
+        info = os.stat(resolved_path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    try:
+        with open(resolved_path, "rb") as handle:
+            header = handle.read(4)
+    except OSError:
+        return False
+    if sys.platform == "win32":
+        return header[:2] == b"MZ"
+    if sys.platform == "darwin":
+        return header in _MACHO_MAGIC_HEADERS
+    return header == b"\x7fELF"
+
+
+def _get_voicelab_config_snapshot():
+    """Read Voice Lab config without triggering core import side effects."""
+    core_mod = sys.modules.get("core")
+    if core_mod is not None:
+        loader = getattr(core_mod, "_load_voicelab_config", None)
+        if callable(loader):
+            try:
+                loaded = loader()
+                if isinstance(loaded, dict):
+                    return loaded
+            except (OSError, ValueError):
+                return {}
+    data_dir = get_runtime_data_dir(_APP_ROOT_DIR)
+    config_path = os.path.join(data_dir, "voicelab_config.json")
+    raw = safe_load_json(config_path, default={})
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        "rocm_python": get_voicelab_python(raw),
+        "zips_dir": raw.get("zips_dir") if isinstance(raw.get("zips_dir"), str) else "",
+        "epub_dirs": [p for p in raw.get("epub_dirs", []) if isinstance(p, str)]
+        if isinstance(raw.get("epub_dirs"), list) else [],
+    }
+
+
+def _get_forbidden_local_python_dirs(root_dir=None):
+    """Collect directories that hold uploaded, generated, or book content."""
+    dirs = []
+    core_mod = sys.modules.get("core")
+    if core_mod is not None:
+        dirs.extend(getattr(core_mod, "_VOICELAB_FORBIDDEN_DIRS", ()))
+        for attr in ("SCRIPTS_DIR", "REPORTS_DIR", "API_LOG_DIR",
+                     "RUN_HISTORY_DIR", "EVALUATION_REVIEWS_DIR"):
+            value = getattr(core_mod, attr, None)
+            if isinstance(value, str) and value:
+                dirs.append(value)
+
+    data_dir = get_runtime_data_dir(_APP_ROOT_DIR)
+    dirs.append(get_app_storage_path(data_dir, _APP_ROOT_DIR, _APP_DIR, "uploads"))
+    for subdir in _FORBIDDEN_DATA_SUBDIRS:
+        dirs.append(os.path.join(data_dir, subdir))
+    dirs.append(os.path.join(_APP_ROOT_DIR, "builtin_lora"))
+
+    if isinstance(root_dir, (str, os.PathLike)):
+        root_str = os.fspath(root_dir)
+        if root_str and not _has_control_or_nul(root_str):
+            root_abs = os.path.abspath(root_str)
+            dirs.append(os.path.join(root_abs, "app", "uploads"))
+            for subdir in _FORBIDDEN_DATA_SUBDIRS:
+                dirs.append(os.path.join(root_abs, subdir))
+
+    protected_roots = {
+        os.path.normcase(os.path.realpath(_APP_ROOT_DIR)),
+        os.path.normcase(os.path.realpath(data_dir)),
+    }
+    if isinstance(root_dir, (str, os.PathLike)):
+        root_str = os.fspath(root_dir)
+        if root_str and not _has_control_or_nul(root_str):
+            protected_roots.add(os.path.normcase(os.path.realpath(root_str)))
+
+    voicelab_cfg = _get_voicelab_config_snapshot()
+    book_candidates = []
+    zips_dir = voicelab_cfg.get("zips_dir") or os.environ.get("ALEXANDRIA_ZIPS_DIR", "")
+    if isinstance(zips_dir, str) and zips_dir.strip():
+        book_candidates.append(zips_dir.strip())
+    epub_dirs = voicelab_cfg.get("epub_dirs")
+    if isinstance(epub_dirs, list):
+        book_candidates.extend(p.strip() for p in epub_dirs if isinstance(p, str) and p.strip())
+    env_epubs = os.environ.get("ALEXANDRIA_EPUB_DIRS", "")
+    if env_epubs:
+        book_candidates.extend(p.strip() for p in env_epubs.split(os.pathsep) if p.strip())
+    for candidate in book_candidates:
+        if _has_control_or_nul(candidate):
+            continue
+        resolved_candidate = (
+            os.path.abspath(candidate) if os.path.isabs(candidate)
+            else os.path.abspath(os.path.join(data_dir, candidate))
+        )
+        if os.path.normcase(os.path.realpath(resolved_candidate)) not in protected_roots:
+            dirs.append(resolved_candidate)
+
+    return dirs
+
+
+def _get_allowed_local_python_targets(root_dir=None):
+    """Return allowed (dir, basename) pairs and project virtualenv bin dirs."""
+    allowed_exact = set()
+    allowed_venv_bins = set()
+
+    def _add_exact(candidate):
+        if not isinstance(candidate, str):
+            return
+        candidate = candidate.strip()
+        if not candidate or _has_control_or_nul(candidate) or not os.path.isabs(candidate):
+            return
+        parent = os.path.dirname(os.path.abspath(candidate))
+        name = os.path.normcase(os.path.basename(candidate))
+        if not name:
+            return
+        allowed_exact.add((os.path.normcase(os.path.abspath(parent)), name))
+        allowed_exact.add((os.path.normcase(os.path.realpath(parent)), name))
+
+    def _add_venv_dir(venv_root):
+        bin_name = "Scripts" if os.name == "nt" else "bin"
+        bin_dir = os.path.join(venv_root, bin_name)
+        allowed_venv_bins.add(os.path.normcase(os.path.abspath(bin_dir)))
+        allowed_venv_bins.add(os.path.normcase(os.path.realpath(bin_dir)))
+
+    _add_exact(sys.executable)
+
+    voicelab_cfg = _get_voicelab_config_snapshot()
+    _add_exact(voicelab_cfg.get("rocm_python"))
+    for env_var in _LOCAL_PYTHON_ENV_VARS:
+        _add_exact(os.environ.get(env_var, ""))
+
+    roots = [_APP_ROOT_DIR]
+    core_mod = sys.modules.get("core")
+    if core_mod is not None:
+        core_root = getattr(core_mod, "ROOT_DIR", None)
+        if isinstance(core_root, str) and core_root and not _has_control_or_nul(core_root):
+            roots.append(core_root)
+    if isinstance(root_dir, (str, os.PathLike)):
+        root_str = os.fspath(root_dir)
+        if root_str and not _has_control_or_nul(root_str):
+            roots.append(root_str)
+
+    for repo in roots:
+        repo_abs = os.path.abspath(repo)
+        for rel in _PROJECT_VENV_RELPATHS:
+            _add_venv_dir(os.path.join(repo_abs, rel))
+        sibling_repo = os.path.join(os.path.dirname(repo_abs), "alexandria-audiobook.git")
+        _add_venv_dir(os.path.join(sibling_repo, "app", "env"))
+
+    return allowed_exact, allowed_venv_bins
+
+
+def validate_local_python(python_executable, root_dir=None, *, required=False,
+                          missing_message=None):
+    """Validate a local Python interpreter path before any subprocess launch.
+
+    Raises ValueError with a static, path-free message on any untrusted,
+    missing, non-executable, symlink-escaping, or non-Python target.
+    """
+    if python_executable is None or python_executable == "":
+        if required:
+            raise ValueError(missing_message or "local_python is required")
+        candidate = sys.executable
+    elif not isinstance(python_executable, str):
+        raise ValueError("local_python must be a path string")
+    else:
+        candidate = python_executable
+
+    if not candidate or not candidate.strip():
+        raise ValueError("local_python must be a non-empty absolute path")
+    if candidate != candidate.strip():
+        raise ValueError("local_python must not have leading or trailing whitespace")
+    if _has_control_or_nul(candidate):
+        raise ValueError("local_python contains invalid control characters")
+    if os.name == "nt":
+        if candidate.startswith("\\\\") or not os.path.splitdrive(candidate)[0]:
+            raise ValueError("local_python must be a local absolute path")
+    elif candidate.startswith("//"):
+        raise ValueError("local_python must be a local absolute path")
+    if not os.path.isabs(candidate):
+        raise ValueError("local_python must be an absolute path")
+    if candidate.endswith(("/", "\\")):
+        raise ValueError("local_python must refer to a Python interpreter executable")
+
+    raw_parts = candidate.replace("\\", "/").split("/")
+    if any(part in (".", "..") for part in raw_parts) or ".." in Path(candidate).parts:
+        raise ValueError("local_python must not contain path traversal segments")
+
+    normalized = os.path.abspath(candidate)
+    forbidden_dirs = _get_forbidden_local_python_dirs(root_dir)
+    if _is_in_forbidden_dir(normalized, forbidden_dirs):
+        raise ValueError(
+            "local_python cannot reside inside an uploaded, generated, or book directory"
+        )
+
+    resolved = os.path.realpath(normalized)
+    if _is_in_forbidden_dir(resolved, forbidden_dirs):
+        raise ValueError(
+            "local_python cannot reside inside an uploaded, generated, or book directory"
+        )
+
+    if not (_is_python_binary_name(normalized) and _is_python_binary_name(resolved)):
+        raise ValueError("local_python must refer to a Python interpreter executable")
+    if not (os.path.isfile(normalized) and os.access(normalized, os.X_OK)
+            and os.access(resolved, os.X_OK)
+            and _is_native_executable_binary(resolved)):
+        raise ValueError("local_python must be an existing executable Python binary")
+
+    allowed_exact, allowed_venv_bins = _get_allowed_local_python_targets(root_dir)
+    cand_dir = os.path.normcase(os.path.dirname(normalized))
+    cand_name = os.path.normcase(os.path.basename(normalized))
+    if (cand_dir, cand_name) not in allowed_exact and cand_dir not in allowed_venv_bins:
+        raise ValueError("local_python must be a configured local Python interpreter")
+
+    return normalized
 
 
 
@@ -191,9 +489,9 @@ def _get_qwen_import_code(app_dir):
 
 def collect_local_tts_environment(root_dir, python_executable=None):
     """Fingerprint the Python environment that will execute local TTS."""
+    python_executable = validate_local_python(python_executable, root_dir=root_dir)
     runtime = get_runtime_info(root_dir)
     gpu_name, backend = get_gpu_name_and_backend()
-    python_executable = python_executable or sys.executable
     probe = subprocess.run([python_executable, "-c",
                             _get_qwen_import_code(os.path.dirname(os.path.abspath(__file__))) +
                             "import json,platform,torch,qwen_tts; print(json.dumps({'python':platform.python_version(),'torch':torch.__version__,'qwen_tts':getattr(qwen_tts,'__version__','unknown')}))"],
@@ -329,9 +627,9 @@ def is_baseline_stale(baseline_entry, now=None):
 def collect_cpu_environment(root_dir, target, ssh_alias=None, remote_root=None,
                             remote_python="python3", local_python=None):
     """Fingerprint a standard-library-only local or remote benchmark runtime."""
-    runtime = get_runtime_info(root_dir)
     if target == "local":
-        local_python = local_python or sys.executable
+        local_python = validate_local_python(local_python, root_dir=root_dir)
+        runtime = get_runtime_info(root_dir)
         probe_code = (f"import json,sys; sys.path.insert(0,{os.path.join(root_dir, 'app')!r}); "
                       "from benchmark_environment_identity import get_benchmark_runtime_observations; "
                       f"print(json.dumps(get_benchmark_runtime_observations({str(root_dir)!r})))")
@@ -347,6 +645,7 @@ def collect_cpu_environment(root_dir, target, ssh_alias=None, remote_root=None,
         except (ValueError, IndexError, KeyError, TypeError) as exc:
             raise ValueError("local CPU runtime probe returned invalid JSON") from exc
     elif target == "thunder":
+        runtime = get_runtime_info(root_dir)
         if not ssh_alias:
             raise ValueError("Thunder SSH alias is required")
         if not remote_root:
