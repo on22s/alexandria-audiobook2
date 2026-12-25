@@ -103,9 +103,27 @@ job_pids() {
 
 case "${1:-status}" in
   on)
-    mkdir -p "$(dirname "$FLAG")"
-    date -u +%FT%TZ > "$FLAG"
-    append_queue_log "$(stamp) PAUSED   queue held by gpu_pause" || exit 8
+    flag_dir=$(dirname -- "$FLAG") || {
+        echo "gpu_pause: cannot resolve pause flag directory for '$FLAG'" >&2
+        exit 1
+    }
+    if ! mkdir -p -- "$flag_dir"; then
+        echo "gpu_pause: cannot create pause flag directory '$flag_dir'" >&2
+        exit 1
+    fi
+    if [ -e "$FLAG" ] && [ ! -f "$FLAG" ]; then
+        echo "gpu_pause: cannot write pause flag '$FLAG' (not a regular file)" >&2
+        exit 1
+    fi
+    pause_stamp=$(stamp) || {
+        echo "gpu_pause: cannot determine pause timestamp" >&2
+        exit 1
+    }
+    if ! printf '%s\n' "$pause_stamp" > "$FLAG" || [ ! -f "$FLAG" ]; then
+        echo "gpu_pause: cannot write pause flag '$FLAG'" >&2
+        exit 1
+    fi
+    append_queue_log "$pause_stamp PAUSED   queue held by gpu_pause" || exit 8
     echo "queue paused: no further job will START until 'gpu_pause.sh off'."
     job=$(running_job)
     if [ -n "$job" ]; then
@@ -152,8 +170,15 @@ case "${1:-status}" in
     fi
     ;;
   off)
-    rm -f "$FLAG"
-    append_queue_log "$(stamp) RESUMED  queue released by gpu_pause" || exit 8
+    if ! rm -f -- "$FLAG"; then
+        echo "gpu_pause: cannot remove pause flag '$FLAG'" >&2
+        exit 1
+    fi
+    resume_stamp=$(stamp) || {
+        echo "gpu_pause: cannot determine resume timestamp" >&2
+        exit 1
+    }
+    append_queue_log "$resume_stamp RESUMED  queue released by gpu_pause" || exit 8
     echo "queue released; waiting jobs will start on their next check."
     ;;
   status)

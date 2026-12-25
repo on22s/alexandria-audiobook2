@@ -144,3 +144,197 @@ class QueueRotationTests(unittest.TestCase):
             result = self.run_shell(root, 'append_queue_log "stamp QUEUED   next"')
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("next", qlog.read_text())
+
+    def _run_gpu_pause(self, root, qlog, flag, *args, stub_smi=False):
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("GPU_")
+        }
+        env.update(
+            GPU_QLOG=str(qlog),
+            GPU_PAUSE_FLAG=str(flag),
+            GPU_PENDING_DIR=str(root / "pending"),
+            GPU_PROGRESS_DIR=str(root / "progress"),
+        )
+        if stub_smi:
+            bin_dir = root / "bin"
+            bin_dir.mkdir(exist_ok=True)
+            for name in ("rocm-smi", "nvidia-smi"):
+                stub = bin_dir / name
+                if not stub.exists():
+                    stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+                    stub.chmod(0o755)
+            env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        return subprocess.run(
+            ["bash", str(REPO / "gpu_pause.sh"), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_pause_resume_and_status_happy_path_and_idempotent_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            qlog = root / "q.log"
+            flag = root / "nested" / "flags" / "gpu_paused"
+
+            before = self._run_gpu_pause(root, qlog, flag, "status", stub_smi=True)
+            self.assertEqual(0, before.returncode, before.stderr)
+            self.assertIn("queue: running", before.stdout)
+
+            paused = self._run_gpu_pause(root, qlog, flag, "on")
+            self.assertEqual(0, paused.returncode, paused.stderr)
+            self.assertIn("queue paused", paused.stdout)
+            self.assertTrue(flag.is_file())
+            stamp = flag.read_text(encoding="utf-8").strip()
+            self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+            self.assertIn("PAUSED   queue held by gpu_pause", qlog.read_text(encoding="utf-8"))
+
+            while_paused = self._run_gpu_pause(root, qlog, flag, "status", stub_smi=True)
+            self.assertEqual(0, while_paused.returncode, while_paused.stderr)
+            self.assertIn(f"queue: PAUSED since {stamp}", while_paused.stdout)
+
+            resumed = self._run_gpu_pause(root, qlog, flag, "off")
+            self.assertEqual(0, resumed.returncode, resumed.stderr)
+            self.assertIn("queue released", resumed.stdout)
+            self.assertFalse(flag.exists())
+            self.assertIn("RESUMED  queue released by gpu_pause", qlog.read_text(encoding="utf-8"))
+
+            after = self._run_gpu_pause(root, qlog, flag, "status", stub_smi=True)
+            self.assertEqual(0, after.returncode, after.stderr)
+            self.assertIn("queue: running", after.stdout)
+
+            # Removing an already-absent flag stays a clean idempotent resume.
+            again = self._run_gpu_pause(root, qlog, flag, "off")
+            self.assertEqual(0, again.returncode, again.stderr)
+            self.assertIn("queue released", again.stdout)
+            self.assertEqual(2, qlog.read_text(encoding="utf-8").count("RESUMED  queue released by gpu_pause"))
+
+    def test_pause_on_fails_without_logging_when_flag_dir_or_file_cannot_be_written(self):
+        sentinel = "2026-10-01T00:00:00Z QUEUED   sentinel\n"
+        cases = (
+            "parent_is_file",
+            "readonly_dir_mkdir",
+            "readonly_dir_write",
+            "readonly_flag_file",
+            "flag_is_directory",
+            "flag_is_dev_null",
+        )
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                qlog = root / "q.log"
+                qlog.write_text(sentinel, encoding="utf-8")
+                restore_modes = []
+                try:
+                    if case == "parent_is_file":
+                        blocker = root / "notadir"
+                        blocker.write_text("x", encoding="utf-8")
+                        flag = blocker / "gpu_paused"
+                    elif case == "readonly_dir_mkdir":
+                        ro_dir = root / "ro_mkdir"
+                        ro_dir.mkdir()
+                        ro_dir.chmod(0o555)
+                        restore_modes.append((ro_dir, 0o755))
+                        flag = ro_dir / "sub" / "gpu_paused"
+                    elif case == "readonly_dir_write":
+                        ro_dir = root / "ro_write"
+                        ro_dir.mkdir()
+                        ro_dir.chmod(0o555)
+                        restore_modes.append((ro_dir, 0o755))
+                        flag = ro_dir / "gpu_paused"
+                    elif case == "readonly_flag_file":
+                        flag = root / "ro_paused"
+                        flag.write_text("original\n", encoding="utf-8")
+                        flag.chmod(0o444)
+                        restore_modes.append((flag, 0o644))
+                    elif case == "flag_is_directory":
+                        flag = root / "flag_dir"
+                        flag.mkdir()
+                    elif case == "flag_is_dev_null":
+                        flag = Path("/dev/null")
+
+                    result = self._run_gpu_pause(root, qlog, flag, "on")
+                    self.assertNotEqual(0, result.returncode, f"expected failure for {case}: stdout={result.stdout!r}")
+                    self.assertTrue(result.stderr.strip(), f"expected stderr diagnostic for {case}")
+                    if case in ("parent_is_file", "readonly_dir_mkdir"):
+                        self.assertIn("cannot create pause flag directory", result.stderr)
+                    else:
+                        self.assertIn("cannot write pause flag", result.stderr)
+                    self.assertNotIn("queue paused", result.stdout)
+                    self.assertEqual(sentinel, qlog.read_text(encoding="utf-8"))
+                    if case in ("parent_is_file", "readonly_dir_mkdir", "readonly_dir_write"):
+                        self.assertFalse(flag.exists())
+                    elif case == "readonly_flag_file":
+                        self.assertEqual("original\n", flag.read_text(encoding="utf-8"))
+                    elif case == "flag_is_directory":
+                        self.assertTrue(flag.is_dir())
+                    absent_qlog = root / "absent.log"
+                    absent_result = self._run_gpu_pause(root, absent_qlog, flag, "on")
+                    self.assertNotEqual(0, absent_result.returncode)
+                    self.assertFalse(absent_qlog.exists())
+                finally:
+                    for path, mode in reversed(restore_modes):
+                        path.chmod(mode)
+
+    def test_pause_off_fails_without_logging_when_flag_cannot_be_removed(self):
+        sentinel = "2026-10-01T00:00:00Z PAUSED   queue held by gpu_pause\n"
+        for case in ("flag_is_directory", "readonly_dir_existing_flag", "unsearchable_parent_dir"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                qlog = root / "q.log"
+                qlog.write_text(sentinel, encoding="utf-8")
+                restore_modes = []
+                try:
+                    if case == "flag_is_directory":
+                        flag = root / "flag_dir"
+                        flag.mkdir()
+                    elif case == "readonly_dir_existing_flag":
+                        ro_dir = root / "ro_dir"
+                        ro_dir.mkdir()
+                        flag = ro_dir / "gpu_paused"
+                        flag.write_text("2026-10-01T00:00:00Z\n", encoding="utf-8")
+                        ro_dir.chmod(0o555)
+                        restore_modes.append((ro_dir, 0o755))
+                    elif case == "unsearchable_parent_dir":
+                        locked_dir = root / "no_access"
+                        locked_dir.mkdir()
+                        flag = locked_dir / "gpu_paused"
+                        flag.write_text("2026-10-01T00:00:00Z\n", encoding="utf-8")
+                        locked_dir.chmod(0o000)
+                        restore_modes.append((locked_dir, 0o755))
+
+                    result = self._run_gpu_pause(root, qlog, flag, "off")
+                    self.assertNotEqual(0, result.returncode, f"expected failure for {case}: stdout={result.stdout!r}")
+                    self.assertTrue(result.stderr.strip(), f"expected stderr diagnostic for {case}")
+                    self.assertIn("cannot remove pause flag", result.stderr)
+                    self.assertNotIn("queue released", result.stdout)
+                    self.assertEqual(sentinel, qlog.read_text(encoding="utf-8"))
+                    absent_qlog = root / "absent.log"
+                    absent_result = self._run_gpu_pause(root, absent_qlog, flag, "off")
+                    self.assertNotEqual(0, absent_result.returncode)
+                    self.assertFalse(absent_qlog.exists())
+                finally:
+                    for path, mode in reversed(restore_modes):
+                        path.chmod(mode)
+                if case == "flag_is_directory":
+                    self.assertTrue(flag.is_dir())
+                else:
+                    self.assertTrue(flag.is_file())
+
+    def test_pause_off_with_absent_flag_in_readonly_dir_succeeds_idempotently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            qlog = root / "q.log"
+            ro_dir = root / "ro_empty"
+            ro_dir.mkdir()
+            ro_dir.chmod(0o555)
+            try:
+                result = self._run_gpu_pause(root, qlog, ro_dir / "gpu_paused", "off")
+            finally:
+                ro_dir.chmod(0o755)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("queue released", result.stdout)
+            self.assertIn("RESUMED  queue released by gpu_pause", qlog.read_text(encoding="utf-8"))
