@@ -178,7 +178,9 @@ DOCX preview, and an unconfirmed book switch).
 | `error.book.switch_tasks_running` | Cannot {operation} while tasks are running: {tasks}. Wait for them to finish or cancel them. |
 | `error.book.switch_other_process` | Cannot {operation} while another process owns a task. Wait for it to finish or cancel it. |
 | `error.book.owned_by_batch_review` | This saved book is owned by batch review. Wait for it to finish or cancel it. |
-| `error.book.owned_or_saving` | This saved book is owned by batch review or another save. Wait for it to finish or cancel it. |
+| `error.book.save_running` | Another save of this book is still running. Wait for it to finish, then try again. |
+| `error.task.admission_busy` | Alexandria is still busy with another step, such as opening a book. Nothing was changed. Try again in a moment. |
+| `error.dataset.change_running` | Another change of this dataset is still running. Try again in a moment. |
 | `error.book.busy_preview` | Book state is busy; retry the preview shortly. |
 | `error.book.snapshot_busy` | Book or saved snapshot is busy; retry shortly. |
 | `error.upload.no_input_active` | No input file selected for the active book. |

@@ -49,6 +49,13 @@ FILE_MESSAGES = {
                                 'with a shorter path.',
     'error.file.path_too_long_unnamed': 'A file name or folder path is too long for this system. Use a shorter '
                                         'name, or move the app to a folder with a shorter path.',
+    'error.file.take_copy': 'Alexandria could not copy the finished recording {name}, so it stopped before it '
+                            'changed the book. Nothing was lost. Check the disk and its free space, then try '
+                            'again. If the same recording fails again, move that file out of the Alexandria '
+                            'folder, then try again.',
+    'error.file.takes_copy': 'Alexandria could not copy the finished recordings of the open book, so it stopped '
+                             'before it changed the book. Nothing was lost. Check the disk and its free space, '
+                             'then try again.',
 }
 
 
@@ -70,6 +77,18 @@ class FileRefusal:
     message: str
     key: str
     values: dict = field(default_factory=dict)
+
+
+class TakeCopyError(OSError):
+    """A finished take could not be copied, so the book must not change (#3956). `take` is its file, if known."""
+
+    def __init__(self, error, take=None):
+        self.take = os.path.basename(take) if take else None
+        super().__init__(getattr(error, 'errno', None) or errno.EIO, _get_take_copy_refusal(self.take).message)
+
+
+def _get_take_copy_refusal(name):
+    return _get_refusal('error.file.take_copy', name=name) if name else _get_refusal('error.file.takes_copy')
 
 
 def _get_refusal(key, **values):
@@ -226,6 +245,10 @@ def get_file_refusal(error, *paths):
     Linux and macOS have no read-only or in-use refusal, so a denied file there
     keeps the answer of the caller.
     """
+    if isinstance(error, TakeCopyError):
+        # Windows can name the program's file; any other reason means the copy failed.
+        cause = get_file_refusal(error.__cause__, *paths) if isinstance(error.__cause__, OSError) else None
+        return cause or _get_take_copy_refusal(error.take)
     problem = get_file_problem(error, *paths)
     if problem is None or problem.kind == DENIED and os.name != 'nt':
         return None

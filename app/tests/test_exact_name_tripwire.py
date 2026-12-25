@@ -42,7 +42,6 @@ KNOWN_PLACES = {
     ("generate_personas.py", "publish"): (2, "a new card has no states from before this run"),
     ("generate_personas.py", "run_advanced_persona_generation"): (1, "asks whether the card that the shared lookup found is that of the name"),
     ("generate_personas.py", "save_generated_voice_config"): (1, "compares one card before, during and after the run"),
-    ("tts.py", "resolve_narrator_voice_config"): (1, "asks for both usual spellings of the narrator"),
     ("voice_library.py", "_require_undamaged_voices"): (1, "a damaged card of another spelling does not stop a cast"),
     ("voices.py", "build_single_voice_proposal"): (1, "refuses a damaged card that has the exact name"),
     ("voices.py", "apply_updates"): (1, "asks whether the card that the shared lookup found is that of the name"),
@@ -150,7 +149,7 @@ class ExactNameTripwireTests(unittest.TestCase):
                                  (gp, "get_book_snapshot", get_watched_snapshot)):
             real = getattr(home, name)
             for module in [gp, rv] if home is gp else list(sys.modules.values()):
-                if getattr(module, name, None) is real:
+                if (getattr(module, "__dict__", None) or {}).get(name) is real:
                     watched = patch.object(module, name, wrap(real))
                     watched.start()
                     self.addCleanup(watched.stop)

@@ -192,6 +192,7 @@ jobs:
           # The external TTS tests start a real gradio server. With its dependencies,
           # gradio would replace the Pillow that the app uses with an older one.
           python -m pip install --no-deps -r requirements-test-gradio.txt
+          python -m pip install --no-deps qwen-tts==0.1.1
           python -c "import torch, torchaudio, peft; from safetensors import safe_open; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')"
 
       - name: Check Python types with ty

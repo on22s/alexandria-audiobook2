@@ -58,16 +58,14 @@ class BatchReviewPassStatusTests(unittest.TestCase):
 
                 app = FastAPI()
                 app.include_router(script.router)
-                with patch.object(script,'SCRIPTS_DIR',str(scripts)), \
-                     patch.object(script,'CHARACTER_ALIASES_PATH',str(root/'aliases.json')), \
-                     patch.object(script,'REPORTS_DIR',str(reports)), \
-                     patch.object(script,'ROOT_DIR',str(root)), \
-                     patch.object(script,'process_state',state), \
+                with patch.multiple(script, SCRIPTS_DIR=str(scripts),
+                                    CHARACTER_ALIASES_PATH=str(root/'aliases.json'),
+                                    REPORTS_DIR=str(reports), ROOT_DIR=str(root),
+                                    process_state=state), \
                      patch.object(script,'check_global_gpu_lock') as check, \
                      patch.object(core,'claim_gpu_task',wraps=core.claim_gpu_task) as claim, \
-                     patch.object(core,'process_state',state), \
-                     patch.object(core,'_task_claims',{}), \
-                     patch.object(core,'_gpu_leases',{}), \
+                     patch.multiple(core, DATA_DIR=str(root), process_state=state,
+                                    _task_claims={}, _gpu_leases={}), \
                      patch.object(core,'acquire_gpu_lock',return_value=None), \
                      patch.object(core,'llm_is_on_this_gpu',return_value=True), \
                      patch.object(script,'_init_task_log',return_value=str(root/'task.log')), \

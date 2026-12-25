@@ -1000,7 +1000,8 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                 scripts_dir, changes, entries)
             # Reordered keys are a real rewrite with unchanged spoken content.
             repaired = [dict(reversed(list(row.items()))) for row in entries]
-            with patch.object(scripts_library, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)):
                 scripts_library._publish_saved_repair(str(script_path), repaired)
                 self.assertEqual(
@@ -1076,7 +1077,8 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
             # ``saved_bytes``, so restoring ``saved_bytes`` at the end is a real
             # rewrite rather than a no-op.
             repaired = [dict(reversed(list(row.items()))) for row in entries]
-            with patch.object(scripts_library, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                  self.assertLogs("readalong_export", level="WARNING") as captured:
                 scripts_library._publish_saved_repair(str(script_path), repaired)
@@ -1129,7 +1131,8 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                          + ', "legacy_counter": 1' + "1" * 4400 + "}")
             meta_path.write_text(oversized, encoding="utf-8")
             repaired = [dict(reversed(list(row.items()))) for row in entries]
-            with patch.object(scripts_library, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                  self.assertLogs("readalong_export", level="WARNING") as captured:
                 scripts_library._publish_saved_repair(str(script_path), repaired)
@@ -1273,7 +1276,8 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                       + "[" * 1000000 + "]" * 1000000 + "}")
             meta_path.write_text(nested, encoding="utf-8")
             repaired = [dict(reversed(list(row.items()))) for row in entries]
-            with patch.object(scripts_library, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                  self.assertLogs("readalong_export", level="WARNING") as captured:
                 scripts_library._publish_saved_repair(str(script_path), repaired)
@@ -1310,7 +1314,8 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                 script_path, _old_bytes = _write_saved_book_with_records(
                     scripts_dir, [forged], entries)
                 repaired = [dict(reversed(list(row.items()))) for row in entries]
-                with patch.object(scripts_library, "DATA_DIR", str(root)), \
+                with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                      patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)):
                     scripts_library._publish_saved_repair(str(script_path), repaired)
                     # The repaired companion still binds the malformed record.
@@ -1355,7 +1360,8 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
             request = SimpleNamespace(
                 expected_sha256=hashlib.sha256(old_bytes).hexdigest(),
                 selections=[SimpleNamespace(model_dump=lambda: {"index": 0})])
-            with patch.object(scripts_library, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                  patch.object(scripts_library, "_saved_mutation_admission",
                               lambda: contextlib.nullcontext()), \
@@ -1425,7 +1431,8 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                     meta["source_normalizations_script_sha256"] = "0" * 64
                 meta["title"] = "A\ud800B"
                 meta_path.write_text(json.dumps(meta), encoding="utf-8")
-                with patch.object(scripts_library, "DATA_DIR", str(root)), \
+                with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                      patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)):
                     scripts_library._publish_saved_repair(str(script_path), repaired)
                 self.assertEqual(
@@ -1832,7 +1839,8 @@ class ReadaloudNormalizationPersistenceTests(unittest.TestCase):
                 encoding="utf-8",
             )
             req = SimpleNamespace(name="normalized_book", expected_book_token=None)
-            with patch.object(scripts_library, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                  patch.object(scripts_library, "SCRIPT_PATH", str(script_path)), \
                  patch.object(scripts_library, "VOICE_CONFIG_PATH", str(root / "voice_config.json")):
@@ -1886,7 +1894,8 @@ class ReadaloudNormalizationPersistenceTests(unittest.TestCase):
                 return original(*args, **kwargs)
 
             req = SimpleNamespace(name="policy_book", expected_book_token=None)
-            with patch.object(scripts_library, "DATA_DIR", str(root)), \
+            with patch("core.DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                  patch.object(scripts_library, "SCRIPT_PATH", str(script_path)), \
                  patch.object(scripts_library, "VOICE_CONFIG_PATH",

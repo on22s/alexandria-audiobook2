@@ -138,15 +138,20 @@ def get_voice_card_entry(
     return None, None
 
 
-def get_card_for_new_voice(voices, speaker):
+def get_card_for_new_voice(voices, speaker, *, with_unused_strategy=False):
     """The saved card that a new voice of `speaker` goes on. A name without a card goes on with the versions, timelines and
-    saved voices of another spelling of the person. A link stays on the card that has it."""
+    saved voices of another spelling of the person. A link stays on the card that has it.
+
+    A narrator strategy runs on two spellings only, so a copy from another one could start it. A cast asks for it too
+    (`with_unused_strategy`): it sets the strategy to global itself, and tells the user, whose page showed it."""
     found, card = get_voice_card_entry(voices, speaker)
     if found in (None, speaker):
         return card
     if get_person_key(found) != get_person_key(speaker):
         return None
-    return {field: value for field, value in card.items() if field not in ("alias", "alias_of")}
+    keeps_strategy = with_unused_strategy or found in NARRATOR_SPELLINGS
+    skip = ("alias", "alias_of") if keeps_strategy else ("alias", "alias_of", "narrator_strategy")
+    return {field: value for field, value in card.items() if field not in skip}
 
 
 def get_speaking_name(name, voices):

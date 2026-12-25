@@ -64,7 +64,7 @@ from core import (
     get_library_pool,
     get_stored_member_key,
     get_trait_assignment_metadata,
-    process_state,
+    process_state, set_running_task_flag,
     project_manager,
     require_readable_cast,
     run_process,
@@ -983,7 +983,8 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
     def save_version(current):
         _versions = _require_versions_dict(speaker, current)
         config = dict(request.config or {key: value for key, value in current.items()
-                                         if key not in VERSION_OVERLAY_EXCLUDED and key != "delivery_lines"})
+                                         if key not in VERSION_OVERLAY_EXCLUDED
+                                         and key not in ("delivery_lines", "alias_of", "alias")})
         if config.get("type") not in {None, "custom", "clone", "design", "lora", "builtin_lora", "ensemble"}:
             raise HTTPException(status_code=422, detail="Unsupported voice version type")
         previous = _versions.get(request.version_id) or {}
@@ -2307,7 +2308,8 @@ async def cancel_persona():
     if not process_state["persona"]["running"]:
         return {"status": "idle"}
 
-    process_state["persona"]["cancel"] = True
+    if not set_running_task_flag(process_state["persona"], "cancel"):
+        return {"status": "idle"}
     process_state["persona"]["logs"].append("[CANCEL] Cancellation requested")
 
     proc = process_state["persona"].get("process")

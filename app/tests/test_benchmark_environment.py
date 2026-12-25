@@ -379,7 +379,8 @@ class LocalProbeOutputTests(unittest.TestCase):
             with patch.dict(os.environ, {'PYTHONPATH': path}), \
                  patch.object(benchmark_environment, 'get_runtime_info', return_value={'revision': 'fixture-revision'}), \
                  patch.object(benchmark_environment, 'get_gpu_name_and_backend', return_value=('fixture GPU', 'fixture backend')), \
-                 patch.object(benchmark_environment, '_get_local_worktree_identity', return_value={'dirty': False, 'sha256': 'fixture'}):
+                 patch.object(benchmark_environment, '_get_local_worktree_identity', return_value={'dirty': False, 'sha256': 'fixture'}), \
+                 patch.object(benchmark_environment, '_get_qwen_import_code', return_value=''):
                 fingerprint = benchmark_environment.collect_local_tts_environment('/fixture', sys.executable)
             details = fingerprint['details']
             self.assertEqual({'torch': '2.10.0+fixture', 'qwen_tts': 'fixture-version'}, details['packages'])
@@ -388,6 +389,7 @@ class LocalProbeOutputTests(unittest.TestCase):
 
     def test_missing_or_invalid_probe_payload_fails_with_controlled_diagnostic(self):
         import subprocess
+        import sys
         for stdout in ('', '\n', 'only a warning\n', '[]\n', '{"unrelated": 1}\n',
                        '{"python": "3.11", "torch": "2.10"}\n'):
             with self.subTest(stdout=stdout), \
@@ -395,7 +397,7 @@ class LocalProbeOutputTests(unittest.TestCase):
                  patch.object(benchmark_environment, 'get_gpu_name_and_backend', return_value=('fixture', 'fixture')), \
                  patch.object(benchmark_environment.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout, '')):
                 with self.assertRaisesRegex(ValueError, 'local TTS.*probe.*JSON'):
-                    benchmark_environment.collect_local_tts_environment('/fixture', '/fixture/python')
+                    benchmark_environment.collect_local_tts_environment('/fixture', sys.executable)
 
 
 if __name__ == "__main__":
