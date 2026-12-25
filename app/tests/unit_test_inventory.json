@@ -15851,6 +15851,28 @@
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_row_validation_rejects_duplicates_and_recomputes_measurement"
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_summary_reports_dispersion_and_threshold_disagreement"
   ]
+  , "test_pixel_art": [
+    "tests.test_pixel_art.PictureFileTests.test_all_pictures_stay_small"
+    , "tests.test_pixel_art.PictureFileTests.test_every_sheet_holds_the_number_of_frames_in_the_stylesheet"
+    , "tests.test_pixel_art.PictureFileTests.test_nothing_comes_from_the_internet"
+    , "tests.test_pixel_art.PictureFileTests.test_sheets_come_from_the_pinned_commit"
+    , "tests.test_pixel_art.RenderedPictureTests.test_a_picture_shows_one_sharp_frame_and_pushes_nothing_aside"
+    , "tests.test_pixel_art.RenderedPictureTests.test_a_place_keeps_its_size_when_its_picture_changes"
+    , "tests.test_pixel_art.RenderedPictureTests.test_all_eight_themes_show_the_pictures"
+    , "tests.test_pixel_art.RenderedPictureTests.test_each_state_of_the_page_has_its_picture"
+    , "tests.test_pixel_art.RenderedPictureTests.test_one_picture_at_a_time"
+    , "tests.test_pixel_art.RenderedPictureTests.test_reduced_motion_keeps_the_pictures_still"
+    , "tests.test_pixel_art.RenderedPictureTests.test_the_strip_moves_by_whole_frames_and_starts_again"
+    , "tests.test_pixel_art.RenderedPictureTests.test_without_the_stylesheet_the_page_is_as_before"
+    , "tests.test_pixel_art.SheetToolTests.test_a_sheet_covers_one_whole_loop"
+    , "tests.test_pixel_art.SheetToolTests.test_all_frames_move_by_the_same_offset"
+    , "tests.test_pixel_art.SheetToolTests.test_only_the_named_function_is_cut_out"
+    , "tests.test_pixel_art.SheetToolTests.test_png_keeps_every_pixel"
+    , "tests.test_pixel_art.SlotTests.test_slots_are_empty_decoration"
+    , "tests.test_pixel_art.SlotTests.test_the_app_still_writes_the_signals"
+    , "tests.test_pixel_art.SlotTests.test_the_artist_is_credited"
+    , "tests.test_pixel_art.SlotTests.test_the_page_still_has_every_part_that_the_rules_look_at"
+  ]
   , "test_playback_sequence_epochs_js": [
     "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_active_run_error_and_rejection_skip_once_and_complete_normally"
     , "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_an_explicit_empty_trim_plan_fails_closed"
