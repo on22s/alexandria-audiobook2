@@ -1,5 +1,7 @@
 """Nonblocking exclusive kernel locks shared by app and preparer callers."""
+import errno
 import os
+import stat
 
 
 def get_default_gpu_lock_path(repo_dir):
@@ -21,6 +23,57 @@ def get_default_gpu_lock_path(repo_dir):
             root = os.path.dirname(os.path.realpath(os.path.join(git_dir, common)))
     return os.path.join(root, 'ab_test_runtime', 'logs',
                         'alexandria_gpu.lock')
+
+
+def check_lock_directory(directory):
+    """Check the named lock directory before resolving it or creating missing folders."""
+    try:
+        info = os.lstat(directory)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_reparse_tag', 0) & 0x20000000:
+        raise OSError(errno.ELOOP, 'Lock directory must not be a symlink or junction', directory)
+
+
+def is_regular_lock_file(info):
+    # Windows fstat can report a reparse point as a regular file.
+    return (stat.S_ISREG(info.st_mode)
+            and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _open_windows_lock_file(path):
+    import _winapi
+    import msvcrt
+
+    # OPEN_ALWAYS creates a missing lock. FILE_FLAG_OPEN_REPARSE_POINT opens
+    # a link itself so the descriptor check can refuse it before any write.
+    handle = _winapi.CreateFile(os.fspath(path), _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+                                1 | 2, _winapi.NULL, 4, 0x00200000, _winapi.NULL)
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY | os.O_NOINHERIT)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
+
+
+def open_lock_file(path, mode=0o600):
+    """Return an owned descriptor. Never follow a link or wait on a pipe."""
+    if os.name == 'nt':
+        fd = _open_windows_lock_file(path)
+    else:
+        nofollow = getattr(os, 'O_NOFOLLOW', 0)
+        if not nofollow:
+            raise OSError(errno.ENOTSUP, 'Cannot safely open lock files on this platform', path)
+        flags = (os.O_CREAT | os.O_RDWR | nofollow | getattr(os, 'O_NONBLOCK', 0)
+                 | getattr(os, 'O_CLOEXEC', 0))
+        fd = os.open(path, flags, mode)
+    try:
+        if not is_regular_lock_file(os.fstat(fd)):
+            raise OSError(errno.EINVAL, 'Lock must be a regular file without links', path)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def acquire_exclusive_file_lock(descriptor):
