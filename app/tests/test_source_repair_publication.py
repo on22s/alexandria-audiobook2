@@ -677,6 +677,139 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                 self.assertEqual(b'keep me', backups[0].read_bytes())
                 backups[0].unlink()
 
+    def test_interrupt_during_directory_sync_keeps_report_and_output_in_agreement(self):
+        for existing in (True, False):
+            for interrupt_at in range(1, 5):
+                with self.subTest(existing=existing, interrupt_at=interrupt_at), \
+                     tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    output, report = root / 'output.txt', root / 'report.json'
+                    if existing:
+                        output.write_text('prior', encoding='utf-8')
+                    real_sync = sr._sync_parent_directory
+                    calls = []
+                    def interrupt_sync(path, _calls=calls, _at=interrupt_at, _sync=real_sync):
+                        _calls.append(Path(path).name)
+                        _sync(path)
+                        if len(_calls) == _at:
+                            raise KeyboardInterrupt()
+                    with patch.object(sr, '_sync_parent_directory', side_effect=interrupt_sync):
+                        try:
+                            sr.save_source_repair_result(report, {}, output, 'repaired')
+                        except KeyboardInterrupt:
+                            pass
+                    applied = json.loads(report.read_text(encoding='utf-8'))['applied']
+                    if applied:
+                        self.assertEqual('repaired', output.read_text(encoding='utf-8'))
+                    elif existing:
+                        self.assertEqual('prior', output.read_text(encoding='utf-8'))
+                    else:
+                        self.assertFalse(output.exists())
+                    self.assertEqual([], list(root.glob('.*.tmp')))
+
+    def test_unusable_targets_are_refused_before_the_repair_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _extended_root(tmp)
+            folder = root / 'folder'
+            folder.mkdir()
+            source, output, report = root / 'source.txt', root / 'out.txt', root / 'report.json'
+            for bad in (folder, root / ('n' * 256)):
+                with self.subTest(bad=bad.name[:8]):
+                    with self.assertRaisesRegex(ValueError, 'output cannot be saved'):
+                        sr.validate_repair_paths(source, bad, report)
+                    with self.assertRaisesRegex(ValueError, 'report cannot be saved'):
+                        sr.validate_repair_paths(source, output, bad)
+            win206 = FileNotFoundError(errno.ENOENT, 'The filename or extension is too long')
+            win206.winerror = 206
+            real_lstat = os.lstat
+            def raise_win206(path):
+                if Path(path) == output:
+                    raise win206
+                return real_lstat(path)
+            with patch.object(os, 'lstat', side_effect=raise_win206), \
+                 self.assertRaisesRegex(ValueError, 'output cannot be saved'):
+                sr.validate_repair_paths(source, output, report)
+
+            target = root / 'target.txt'
+            target.write_text('keep', encoding='utf-8')
+            link = root / 'link.txt'
+            create_test_symlink_or_skip(link, target)
+            with self.assertRaisesRegex(ValueError, 'output cannot be saved'):
+                sr.validate_repair_paths(source, link, report)
+            with self.assertRaisesRegex(ValueError, 'report cannot be saved'):
+                sr.validate_repair_paths(source, output, link)
+            sr.validate_repair_paths(link, output, report)
+            sr.validate_repair_paths(source, link, report, writes_output=False)
+
+    def test_both_clis_refuse_symlink_targets_before_llm_calls_and_allow_dry_run_output_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'source.txt'
+            source.write_text('caf', encoding='utf-8')
+            (root / 'config.json').write_text('{}', encoding='utf-8')
+            outside = root / 'outside.txt'
+            outside.write_text('precious outside', encoding='utf-8')
+            link = root / 'link.txt'
+            create_test_symlink_or_skip(link, outside)
+            normal_out = root / 'out.txt'
+            normal_report = root / 'report.json'
+
+            for module in (deterministic, llm):
+                for out_arg, report_arg, apply in (
+                    (link, normal_report, True),
+                    (normal_out, link, True),
+                    (normal_out, link, False),
+                ):
+                    with self.subTest(module=module.__name__, out=out_arg.name, report=report_arg.name, apply=apply):
+                        argv = ['repair.py', str(source), '--out', str(out_arg), '--report', str(report_arg)]
+                        if apply:
+                            argv.append('--apply')
+                        with patch.object(sys, 'argv', argv), \
+                             patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}), \
+                             patch('lmstudio_settings.get_active_llm_config', return_value={'model_name': 'fixture'}), \
+                             patch('llm_provider.make_llm_client', return_value=_Client()) as make_client, \
+                             contextlib.redirect_stdout(io.StringIO()), \
+                             contextlib.redirect_stderr(io.StringIO()), \
+                             self.assertRaises(SystemExit) as raised:
+                            module.main()
+                        self.assertEqual(2, raised.exception.code)
+                        self.assertEqual(0, make_client.call_count)
+                        self.assertTrue(link.is_symlink())
+                        self.assertEqual('precious outside', outside.read_text(encoding='utf-8'))
+                        self.assertFalse(normal_report.exists())
+
+            for module, expected_llm_calls in ((deterministic, 0), (llm, 1)):
+                with self.subTest(dry_run_module=module.__name__):
+                    normal_report.unlink(missing_ok=True)
+                    dry_argv = ['repair.py', str(source), '--out', str(link), '--report', str(normal_report)]
+                    with patch.object(sys, 'argv', dry_argv), \
+                         patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}), \
+                         patch('lmstudio_settings.get_active_llm_config', return_value={'model_name': 'fixture'}), \
+                         patch('llm_provider.make_llm_client', return_value=_Client()) as make_client, \
+                         contextlib.redirect_stdout(io.StringIO()):
+                        module.main()
+                    self.assertEqual(expected_llm_calls, make_client.call_count)
+                    self.assertFalse(json.loads(normal_report.read_text(encoding='utf-8'))['applied'])
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual('precious outside', outside.read_text(encoding='utf-8'))
+
+    def test_uncheckable_output_preserves_unapplied_report_and_helpers_handle_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _extended_root(tmp)
+            report = root / 'report.json'
+            overlong = root / ('n' * 256)
+            with self.assertRaises(OSError):
+                sr.save_source_repair_result(report, {'runs': 1}, overlong, 'repaired')
+            data = json.loads(report.read_text(encoding='utf-8'))
+            self.assertEqual({'runs': 1, 'applied': False}, data)
+            self.assertEqual([], list(root.glob('.*.tmp')))
+
+            bad_utf8 = root / 'invalid_utf8.json'
+            bad_utf8.write_bytes(b'\xff\xfe')
+            self.assertFalse(sr._is_published(bad_utf8, '{"applied": true}'))
+            self.assertFalse(sr._is_published(root / 'missing.json', '{"applied": true}'))
+            self.assertIsNone(sr._file_identity(root / 'missing.json'))
+
     def test_symlink_targets_are_rejected_without_touching_target_or_leaking_temps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -701,11 +834,11 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                 self.assertEqual('precious outside content', outside.read_text(encoding='utf-8'))
                 self.assertEqual([], list(root.glob('.*.tmp')))
 
-            with self.subTest(case='save_source_repair_result_refuses_symlink_output_before_report'):
+            with self.subTest(case='save_source_repair_result_refuses_symlink_output_and_keeps_report'):
                 for link in (live_link, broken_link):
                     with self.assertRaisesRegex(OSError, 'symlink'):
                         sr.save_source_repair_result(report, {'runs': 1}, link, 'overwrite attempt')
-                self.assertFalse(report.exists())
+                self.assertFalse(json.loads(report.read_text(encoding='utf-8'))['applied'])
                 self.assertTrue(live_link.is_symlink())
                 self.assertTrue(broken_link.is_symlink())
                 self.assertEqual('precious outside content', outside.read_text(encoding='utf-8'))
@@ -738,7 +871,7 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                     sr.save_repair_text(subdir, 'nope')
                 with self.assertRaisesRegex(OSError, 'non-regular'):
                     sr.save_source_repair_result(report, {}, subdir, 'nope')
-                self.assertFalse(report.exists())
+                self.assertFalse(json.loads(report.read_text(encoding='utf-8'))['applied'])
                 self.assertTrue(subdir.is_dir())
                 self.assertEqual([], list(root.glob('.*.tmp')))
 
