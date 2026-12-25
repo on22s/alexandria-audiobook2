@@ -21809,6 +21809,19 @@
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_parallel_admissions_cannot_both_consume_the_same_free_bytes"
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_unsupported_extensions_store_no_files"
   ]
+  , "test_scripts_library_preflight_safety": [
+    "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_deterministic_repair_preview_refuses_dangling_symlinks_and_deep_json"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_load_script_refuses_unsafe_saved_metadata_without_hanging_or_mutating"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_preflight_refuses_source_directory_oversized_and_unreadable"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_preflight_refuses_source_fifo_without_blocking_saved_book_lock"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_preflight_refuses_source_hardlink"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_preflight_refuses_source_symlink_outside_inside_and_dangling"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_preflight_refuses_unsafe_saved_script_files_and_deep_json"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_preflight_source_invalid_utf8_missing_and_symlinked_uploads_dir"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_preflight_valid_parity_across_txt_md_empty_crlf_and_none"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_property_source_symlink_never_leaks_outside_content"
+    , "tests.test_scripts_library_preflight_safety.ScriptsLibraryPreflightSafetyTests.test_property_valid_utf8_source_matches_audit_script_without_mutation"
+  ]
   , "test_sec_editor_med": [
     "tests.test_sec_editor_med.SecEditorMedTests.test_3411_api_runs_rejects_non_positive_limit_with_422"
     , "tests.test_sec_editor_med.SecEditorMedTests.test_3506_zh_cn_setup_messages_match_check_saved_server_button_label"

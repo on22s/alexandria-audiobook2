@@ -64,6 +64,7 @@ from utils import (atomic_json_write, backup_file_with_timestamp, file_lock,
                    get_timestamped_backup_path, is_generic_speaker, safe_load_json)
 from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
+from direct_path_admission import is_plain_path
 from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES
 from collection_overview import MAX_OVERVIEW_BOOKS
 from voice_storage import raise_book_fault, raise_book_record_fault, translate_voice_storage_errors
@@ -870,20 +871,23 @@ def _load_script_sync(request: ScriptLoadRequest):
         state.pop('script_binding_required', None)
         state.pop('_source_scope', None)
         state['_source_scope_exports'] = get_scope_export_inventory(DATA_DIR)
-        # The book's date order travels with it (#1546); absent means auto.
-        saved_order = safe_load_json(_saved_book_meta_path(safe_name), default={})
-        saved_order = saved_order.get(DATE_ORDER_KEY) if isinstance(saved_order, dict) else None
+        # The book's date order (#1546) and bracket choice (#2808) travel with it.
+        meta_path = _saved_book_meta_path(safe_name)
+        try:
+            _, meta_raw = capture_scope_file(
+                os.path.dirname(meta_path), os.path.basename(meta_path),
+                limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True,
+            )
+            metadata = safe_load_json(meta_path, default={}, content=meta_raw) if meta_raw is not None else {}
+            bracket_roles = get_book_bracket_roles(metadata)
+            model_system = is_model_system_allowed(metadata)
+        except (OSError, ValueError, RecursionError):
+            _refuse_inspection('The saved book metadata requires inspection; existing files were preserved.')
+        saved_order = metadata.get(DATE_ORDER_KEY) if isinstance(metadata, dict) else None
         if saved_order in DATE_ORDER_CHOICES:
             state[DATE_ORDER_KEY] = saved_order
         else:
             state.pop(DATE_ORDER_KEY, None)
-        # So does its bracket choice (#2808); absent means narration.
-        try:
-            metadata = safe_load_json(_saved_book_meta_path(safe_name), default={})
-            bracket_roles = get_book_bracket_roles(metadata)
-            model_system = is_model_system_allowed(metadata)
-        except ValueError:
-            _refuse_inspection('The saved book metadata requires inspection; existing files were preserved.')
         if bracket_roles:
             state[BRACKET_ROLES_KEY] = bracket_roles
         else:
@@ -972,6 +976,49 @@ class ScriptPreflightRequest(BaseModel):
     source_filename: str | None = None
 
 
+def _capture_saved_script_bytes(filename: str, *, name: str | None = None) -> bytes:
+    """Capture one confined saved script file without following links or blocking on FIFOs."""
+    try:
+        _, script_bytes = capture_scope_file(
+            SCRIPTS_DIR, filename, limit=MAX_SCRIPT_BYTES, include_bytes=True,
+        )
+        if script_bytes is None:
+            if name is not None:
+                raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
+            raise ValueError('Saved script disappeared')
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409,
+                            detail='Saved script identity requires inspection.') from exc
+    return script_bytes
+
+
+def _validate_uploaded_source_name(source_filename: str) -> str:
+    safe_source = _require_safe_filename(source_filename, "Invalid source filename.")
+    if not safe_source.lower().endswith((".txt", ".md")):
+        raise HTTPException(status_code=400, detail="Source must be a TXT or Markdown file.")
+    return safe_source
+
+
+def _capture_uploaded_source(safe_source: str) -> tuple[bytes, str]:
+    """Capture and strictly UTF-8 decode one confined uploaded TXT/MD source."""
+    try:
+        if not os.path.lexists(UPLOADS_DIR) and is_plain_path(UPLOADS_DIR):
+            source_bytes = None
+        else:
+            _, source_bytes = capture_scope_file(
+                UPLOADS_DIR, safe_source, limit=MAX_SCRIPT_BYTES, include_bytes=True,
+            )
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail='Source file identity requires inspection.') from exc
+    if source_bytes is None:
+        raise HTTPException(status_code=404, detail=f"Uploaded source '{safe_source}' not found.")
+    try:
+        source_text = source_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="Source file is not valid UTF-8.") from exc
+    return source_bytes, source_text
+
+
 @router.post("/api/scripts/{name}/preflight")
 async def preflight_saved_script(name: str, request: ScriptPreflightRequest):
     'Audit a saved script and optional uploaded source without changing either.'
@@ -982,29 +1029,18 @@ def _preflight_saved_script_sync(name: str, request: ScriptPreflightRequest):
     with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
         """Audit a saved script and optional uploaded source without changing either."""
         safe_name = _require_saved_book_name(name)
-        script_path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-        if not os.path.exists(script_path):
-            raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
-
-        entries = safe_load_json(script_path, None)
-        if entries is None:
-            raise HTTPException(status_code=422, detail=f"Saved script '{name}' is not valid JSON.")
+        script_bytes = _capture_saved_script_bytes(f"{safe_name}.json", name=name)
+        try:
+            entries = json.loads(script_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise HTTPException(status_code=422, detail=f"Saved script '{name}' is not valid JSON.") from exc
         if not isinstance(entries, list):
             raise HTTPException(status_code=422, detail=f"Saved script '{name}' must contain a list of entries.")
 
         source_text = None
         if request.source_filename:
-            safe_source = _require_safe_filename(request.source_filename, "Invalid source filename.")
-            if not safe_source.lower().endswith((".txt", ".md")):
-                raise HTTPException(status_code=400, detail="Source must be a TXT or Markdown file.")
-            source_path = os.path.join(UPLOADS_DIR, safe_source)
-            if not os.path.exists(source_path):
-                raise HTTPException(status_code=404, detail=f"Uploaded source '{safe_source}' not found.")
-            try:
-                with open(source_path, "r", encoding="utf-8") as source_file:
-                    source_text = source_file.read()
-            except UnicodeDecodeError as exc:
-                raise HTTPException(status_code=422, detail="Source file is not valid UTF-8.") from exc
+            safe_source = _validate_uploaded_source_name(request.source_filename)
+            _, source_text = _capture_uploaded_source(safe_source)
 
         return audit_script(entries, source_text, is_generic_speaker)
 
@@ -1044,17 +1080,10 @@ class ContentRepairRequest(BaseModel):
 
 def get_repair_script_snapshot(path):
     """Parse and hash the same captured script bytes for preview and apply."""
-    try:
-        _, script_bytes = capture_scope_file(SCRIPTS_DIR, os.path.basename(path),
-                                             limit=MAX_SCRIPT_BYTES, include_bytes=True)
-        if script_bytes is None:
-            raise ValueError('Saved script disappeared')
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=409,
-                            detail='Saved script identity requires inspection.') from exc
+    script_bytes = _capture_saved_script_bytes(os.path.basename(path))
     try:
         entries = json.loads(script_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise HTTPException(status_code=422, detail="Saved script must contain a JSON array.") from exc
     if not isinstance(entries, list):
         raise HTTPException(status_code=422, detail="Saved script must contain a JSON array.")
@@ -1063,26 +1092,12 @@ def get_repair_script_snapshot(path):
 
 def _load_repair_inputs(name, source_filename):
     safe_name = _require_saved_book_name(name)
-    safe_source = _require_safe_filename(source_filename, "Invalid source filename.")
-    if not safe_source.lower().endswith((".txt", ".md")):
-        raise HTTPException(status_code=400, detail="Source must be a TXT or Markdown file.")
+    safe_source = _validate_uploaded_source_name(source_filename)
     script_path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-    source_path = os.path.join(UPLOADS_DIR, safe_source)
-    if not os.path.exists(script_path):
+    if not os.path.lexists(script_path):
         raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
-    if not os.path.exists(source_path):
-        raise HTTPException(status_code=404, detail=f"Uploaded source '{safe_source}' not found.")
-    try:
-        script_bytes, _script_sha256, entries = get_repair_script_snapshot(script_path)
-        _, source_bytes = capture_scope_file(UPLOADS_DIR, os.path.basename(source_path),
-                                             limit=MAX_SCRIPT_BYTES, include_bytes=True)
-        if source_bytes is None:
-            raise ValueError('Uploaded source disappeared')
-        source_text = source_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(status_code=422, detail="Source file is not valid UTF-8.") from exc
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail='Source file identity requires inspection.') from exc
+    script_bytes, _script_sha256, entries = get_repair_script_snapshot(script_path)
+    source_bytes, source_text = _capture_uploaded_source(safe_source)
     if not isinstance(entries, list):
         raise HTTPException(status_code=422, detail="Saved script must contain a JSON array.")
     combined_sha256 = hashlib.sha256(
@@ -1146,7 +1161,7 @@ def _preview_speaker_repair_sync(name: str):
     with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
         safe_name = _require_saved_book_name(name)
         path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-        if not os.path.exists(path):
+        if not os.path.lexists(path):
             raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
         _script_bytes, sha256, entries = get_repair_script_snapshot(path)
         return {"sha256": sha256, "candidates": build_speaker_review(entries)}
@@ -1168,7 +1183,7 @@ def _apply_speaker_repair_sync(name: str, request: SpeakerRepairRequest):
             with file_lock(path, timeout=0.25), contextlib.ExitStack() as locks:
                 for companion in _get_saved_book_companions(path):
                     locks.enter_context(file_lock(companion, timeout=0.25))
-                if not os.path.exists(path):
+                if not os.path.lexists(path):
                     raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
                 active_source = saved_script_is_active_source(DATA_DIR, path)
                 if active_source:
@@ -1237,7 +1252,7 @@ def _preview_content_repair_sync(name: str):
     with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
         safe_name = _require_saved_book_name(name)
         path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-        if not os.path.exists(path):
+        if not os.path.lexists(path):
             raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
         _script_bytes, sha256, entries = get_repair_script_snapshot(path)
         return {"sha256": sha256, **build_content_review(entries)}
@@ -1255,7 +1270,7 @@ def _apply_content_repair_sync(name: str, request: ContentRepairRequest):
         path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
         try:
             with file_lock(path, timeout=CONTENT_REPAIR_LOCK_TIMEOUT):
-                if not os.path.exists(path):
+                if not os.path.lexists(path):
                     raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
                 _script_bytes, sha256, entries = get_repair_script_snapshot(path)
                 if sha256 != request.expected_sha256:
