@@ -889,11 +889,14 @@ def check_windows_finalization(platform, restart=False):
 
 def _git_state():
     try:
-        head = subprocess.check_output(['git', '-C', str(REPO), 'rev-parse', 'HEAD'],
-                                       text=True, stderr=subprocess.DEVNULL).strip()
+        head = subprocess.check_output(
+            ['git', '-C', str(REPO), 'rev-parse', 'HEAD'],
+            text=True, encoding='utf-8', errors='replace',
+            stderr=subprocess.DEVNULL).strip()
         dirty = bool(subprocess.check_output(
             ['git', '-C', str(REPO), 'status', '--porcelain', '--untracked-files=all'],
-            text=True, stderr=subprocess.DEVNULL).strip())
+            text=True, encoding='utf-8', errors='replace',
+            stderr=subprocess.DEVNULL).strip())
         return {'head': head, 'dirty': dirty}
     except (OSError, subprocess.SubprocessError):
         return {'head': None, 'dirty': None}
