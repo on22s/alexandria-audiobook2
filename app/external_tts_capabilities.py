@@ -25,8 +25,15 @@ MALFORMED_ERROR = "External TTS metadata is malformed; check that the server exp
 LIMIT_ERROR = 'External TTS schema exceeds the inspection limits (128 KiB, 64 endpoints, 32 parameters).'
 UNAVAILABLE_ERROR = "External TTS capabilities are unavailable; check that the server is running and exposes a Gradio schema."
 _NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_FILE_URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 _MISSING = object()
 _VALUE_ERROR = 'External TTS submitted value has an incompatible type for a required parameter.'
+
+
+def _enum_contains(enum_values, value):
+    if isinstance(value, bool):
+        return any(isinstance(option, bool) and option is value for option in enum_values)
+    return any(not isinstance(option, bool) and option == value for option in enum_values)
 
 
 def _fingerprint(url, metadata_bytes):
@@ -275,11 +282,16 @@ def _validate_value(value, parameter):
     if kind == "number" and (not isinstance(value, (int, float)) or isinstance(value, bool)):
         raise ValueError(_VALUE_ERROR)
     if kind in ('file', 'dict'):
-        if not isinstance(value, dict) or not isinstance(value.get('path'), str) or not value['path'] or value['path'].lower().startswith(('http://', 'https://')) or not isinstance(value.get('meta'), dict) or value['meta'].get('_type') != 'gradio.FileData':
+        path = value.get('path') if isinstance(value, dict) else None
+        if (not isinstance(value, dict) or not isinstance(path, str)
+                or not path.strip() or "\x00" in path
+                or _FILE_URL_SCHEME_RE.match(path.strip()) is not None
+                or not isinstance(value.get('meta'), dict)
+                or value['meta'].get('_type') != 'gradio.FileData'):
             raise ValueError(_VALUE_ERROR)
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError(_VALUE_ERROR)
-    if parameter["enum"] is not None and value not in parameter["enum"]:
+    if parameter["enum"] is not None and not _enum_contains(parameter["enum"], value):
         raise ValueError('External TTS parameter ' + parameter['name'] + ' is not an allowed value for the declared schema.')
 
 
@@ -560,7 +572,7 @@ def _design_validate_value(value, parameter):
     if value is None:
         if not parameter.get("nullable"):
             raise ValueError(_VALUE_ERROR)
-        if parameter["enum"] is not None and None not in parameter["enum"]:
+        if parameter["enum"] is not None and not _enum_contains(parameter["enum"], None):
             raise ValueError('External TTS parameter ' + parameter['name'] + ' is not an allowed value for the declared schema.')
         return
     _validate_value(value, parameter)
