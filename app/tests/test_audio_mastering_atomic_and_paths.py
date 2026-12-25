@@ -488,8 +488,11 @@ class AtomicMasteringWriteTests(unittest.TestCase):
 
             def mutate_staged(staged_path, *args, **kwargs):
                 res = real_report(staged_path, *args, **kwargs)
+                before_stat = os.lstat(staged_path)
                 with open(staged_path, 'ab') as handle:
                     handle.write(b'TAMPERED')
+                # Restore original mtime so size-only tampering is independently caught (M15).
+                os.utime(staged_path, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
                 return res
 
             with patch.object(mastering, 'get_mastering_report', side_effect=mutate_staged):
@@ -667,6 +670,33 @@ class AtomicMasteringWriteTests(unittest.TestCase):
             if (os.name == 'nt' or not hasattr(os, 'O_DIRECTORY') or not hasattr(os, 'O_NOFOLLOW')
                     or not mastering._supports_dir_fd_ops(0)):
                 return
+
+            # 0. _create_staged_file and _fsync_staged_regular_file stay anchored to dir_fd
+            # even when parent is renamed away immediately after opening dir_fd (R08, R14).
+            dir_a = root / 'dirfd_a'
+            dir_b = root / 'dirfd_b'
+            dir_a.mkdir()
+            dir_b.mkdir()
+            dir_a_info = mastering._check_output_parent(dir_a)
+            dir_a_fd = mastering._open_pinned_parent_dir(dir_a, dir_a_info)
+            try:
+                dir_a.rename(root / 'dirfd_a_moved')
+                dir_b.rename(dir_a)
+                staged_p, staged_f = mastering._create_staged_file(dir_a, 'wav', dir_fd=dir_a_fd)
+                try:
+                    os.write(staged_f, b'PINNED_STAGE_BYTES')
+                    created_info = os.fstat(staged_f)
+                finally:
+                    os.close(staged_f)
+                self.assertEqual([], list(dir_a.glob('.mastering-*')))
+                self.assertTrue((root / 'dirfd_a_moved' / staged_p.name).is_file())
+                synced_info = mastering._fsync_staged_regular_file(staged_p, created_info, dir_fd=dir_a_fd)
+                self.assertEqual(created_info.st_ino, synced_info.st_ino)
+                self.assertEqual(len(b'PINNED_STAGE_BYTES'), synced_info.st_size)
+                mastering._unlink_staged_if_owned(staged_p, created_info, dir_a, dir_a_info, dir_fd=dir_a_fd)
+                self.assertEqual([], list((root / 'dirfd_a_moved').glob('.mastering-*')))
+            finally:
+                os.close(dir_a_fd)
 
             # 1. Parent swapped immediately after _open_pinned_parent_dir:
             # pre-staging check refuses before creating any temp file or invoking ffmpeg.

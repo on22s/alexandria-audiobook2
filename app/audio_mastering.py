@@ -25,6 +25,17 @@ _UNSUPPORTED_DIR_FSYNC_ERRNOS = frozenset(
     code for name in ('EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP')
     if (code := getattr(errno, name, None)) is not None
 )
+# CPython registers renameat support under os.rename in os.supports_dir_fd;
+# os.replace uses the same renameat implementation and accepts src_dir_fd/dst_dir_fd.
+# Capture once after ensure_windows_file_identity() so test patches on os.open/os.stat
+# do not disable dir_fd anchoring.
+_DIR_FD_OPS_SUPPORTED = (
+    os.open in os.supports_dir_fd
+    and os.stat in os.supports_dir_fd
+    and os.stat in os.supports_follow_symlinks
+    and os.rename in os.supports_dir_fd
+    and os.unlink in os.supports_dir_fd
+)
 
 
 def _get_media_path(path):
@@ -91,16 +102,7 @@ def _is_same_file_identity(first, second):
 
 
 def _supports_dir_fd_ops(parent_fd):
-    # CPython registers renameat support under os.rename in os.supports_dir_fd;
-    # os.replace uses the same renameat implementation and accepts src_dir_fd/dst_dir_fd.
-    return (
-        parent_fd is not None
-        and os.open in os.supports_dir_fd
-        and os.stat in os.supports_dir_fd
-        and os.stat in os.supports_follow_symlinks
-        and os.rename in os.supports_dir_fd
-        and os.unlink in os.supports_dir_fd
-    )
+    return parent_fd is not None and _DIR_FD_OPS_SUPPORTED
 
 
 def _stat_entry(path, *, dir_fd=None):
