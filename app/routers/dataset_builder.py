@@ -1247,7 +1247,13 @@ def _dataset_builder_delete_sync(name: str):
     """Discard a dataset builder working project."""
     work_dir, project_name = _get_builder_delete_target(name)
     with ensure_builder_project_mutation(project_name, "Stop dataset generation before deleting its project"):
-        if os.path.islink(work_dir) or is_link_or_junction(work_dir):
+        norm_work_dir = os.path.normpath(work_dir)
+        if (
+            os.path.normcase(os.path.realpath(DATASET_BUILDER_DIR)) != os.path.normcase(os.path.dirname(norm_work_dir))
+            or os.path.islink(work_dir)
+            or is_link_or_junction(work_dir)
+            or os.path.normcase(os.path.realpath(work_dir)) != os.path.normcase(norm_work_dir)
+        ):
             _require_safe_filename("", "Invalid dataset name")
         if not os.path.isdir(work_dir):
             raise HTTPException(status_code=404, detail="Dataset builder project not found")

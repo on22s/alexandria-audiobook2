@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 from weakref import WeakValueDictionary
 from copy import deepcopy
 from urllib.parse import urlparse
@@ -191,7 +192,13 @@ def is_local_llm_endpoint(base_url):
 
 
 def _has_url_control_char(text: str) -> bool:
-    return any(ord(ch) < 32 or ord(ch) == 127 or 0x80 <= ord(ch) <= 0x9F for ch in text)
+    return any(
+        ord(ch) < 32
+        or ord(ch) == 127
+        or 0x80 <= ord(ch) <= 0x9F
+        or unicodedata.category(ch) in ("Cf", "Cs")
+        for ch in text
+    )
 
 
 def normalize_llm_endpoint(base_url):
@@ -199,8 +206,8 @@ def normalize_llm_endpoint(base_url):
 
     One answer for the failover predicate and the runtime client (Rule 15): a
     padded legacy URL stays usable; userinfo, query strings, fragments, raw
-    control characters, backslashes, or malformed ports are refused rather than
-    handed to the client to fail obscurely later.
+    control characters, backslashes, semicolons, or malformed ports are refused
+    rather than handed to the client to fail obscurely later.
     """
     if not isinstance(base_url, str) or _has_url_control_char(base_url):
         return None
@@ -209,7 +216,7 @@ def normalize_llm_endpoint(base_url):
         return None
     if any(character.isspace() or ord(character) < 33 for character in candidate):
         return None
-    if "?" in candidate or "#" in candidate or "\\" in candidate:
+    if "?" in candidate or "#" in candidate or "\\" in candidate or ";" in candidate:
         return None
     try:
         parsed = urlparse(candidate)
@@ -218,6 +225,12 @@ def normalize_llm_endpoint(base_url):
         if parsed.scheme not in ("http", "https") or not host or scheme_at < 0:
             return None
         authority = candidate[scheme_at + 3:].split("/", 1)[0]
+        if authority.startswith("["):
+            close_bracket = authority.find("]")
+            if close_bracket >= 0 and authority[close_bracket + 1:] == ":":
+                return None
+        elif authority.endswith(":"):
+            return None
         if (
             parsed.username is not None
             or parsed.password is not None

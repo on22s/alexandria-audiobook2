@@ -315,6 +315,8 @@
     "'Invalid source filename'",
     "'Invalid speaker-review run'",
     "'Invalid voice asset filename'",
+    "'Invalid voice asset filename'",
+    "'Invalid voice asset filename'",
     "'Invalid voice id'",
     "'Its file name has characters that a cast cannot use. Rename its files in the scripts folder.'",
     "'LLM base_url is required'",

@@ -5,6 +5,7 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from types import MappingProxyType
 import unittest
 from unittest.mock import patch
 
@@ -255,6 +256,41 @@ class AppError409PreservationTests(unittest.TestCase):
                     self.assertEqual("error.task.already_running", body.get("message_key"), body)
                     self.assertEqual({"task": "Audio"}, body.get("message_values"), body)
                     self.assertEqual("Audio is already running.", body.get("detail"), body)
+
+    def test_get_app_error_with_status_deep_copies_values_data_and_handles_mapping_headers(self):
+        # Kills P30 (shallow data) and P31 (shallow message_values), and tests Mapping/non-Mapping headers.
+        source = core.AppError(
+            400,
+            "Busy.",
+            key="error.task.gpu_busy",
+            values={"task": "lora training", "nested_vals": ["audio"]},
+            headers=MappingProxyType({"X-Proxy-Header": "ok"}),
+            data={"blocking": ["audio"], "nested": {"count": 2}},
+        )
+        rewritten = core.get_app_error_with_status(source, 409)
+        self.assertEqual(409, rewritten.status_code)
+        self.assertEqual(400, source.status_code)
+        self.assertEqual({"X-Proxy-Header": "ok"}, rewritten.headers)
+
+        # Mutate nested structures in rewritten; source must remain untouched.
+        rewritten.data["blocking"].append("mutated")
+        rewritten.data["nested"]["count"] = 999
+        rewritten.message_values["task"] = "mutated"
+        rewritten.message_values["nested_vals"].append("mutated")
+        rewritten.headers["X-Proxy-Header"] = "mutated"
+
+        self.assertEqual({"blocking": ["audio"], "nested": {"count": 2}}, source.data)
+        self.assertEqual({"task": "lora training", "nested_vals": ["audio"]}, source.message_values)
+        self.assertEqual("ok", source.headers["X-Proxy-Header"])
+
+        # Non-Mapping headers mutated onto an AppError do not crash status rewriting.
+        for bad_headers in ("bad", 123, ["a", "b"]):
+            with self.subTest(bad_headers=bad_headers):
+                malformed = core.AppError(400, "Busy.", key="error.task.already_running")
+                malformed.headers = bad_headers
+                safe_copy = core.get_app_error_with_status(malformed, 409)
+                self.assertEqual(409, safe_copy.status_code)
+                self.assertIsNone(safe_copy.headers)
 
 
 if __name__ == "__main__":

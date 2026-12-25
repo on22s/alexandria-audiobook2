@@ -4,6 +4,7 @@ import asyncio
 from contextlib import ExitStack
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 import core
 from routers import voice_design as vd
 from tests import test_voice_reference_import as fixtures
+from tests.test_support import can_symlink
 from utils import file_lock
 
 
@@ -286,6 +288,269 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
                 self.assertEqual(409, raised.exception.status_code)
                 self._assert_no_path_leak(str(raised.exception.detail))
                 self.assertEqual(raw, self.clones_manifest.read_bytes())
+
+    def test_edit_mode_rejects_bad_traversal_or_subdir_filenames_without_500_or_leak(self):
+        outside_target = self.secret_dir / "secret.wav"
+        outside_target.write_bytes(b"RIFFoutside")
+        preview_before = self.preview_wav.read_bytes()
+        bad_rows = (
+            ("non_string_int", [{"id": "v1", "filename": 123}], "v1"),
+            ("traversal_filename", [{"id": "v1", "filename": "../secret.wav"}], "v1"),
+            ("subdir_filename", [{"id": "v1", "filename": "previews/preview.wav"}], "v1"),
+            ("whitespace_filename", [{"id": "v1", "filename": "   "}], "v1"),
+            ("whitespace_voice_id", [{"id": "   ", "filename": "v1.wav"}], "   "),
+            ("traversal_voice_id_empty_filename", [{"id": "../secret", "filename": ""}], "../secret"),
+        )
+        with TestClient(self.app, raise_server_exceptions=False) as client:
+            for label, rows, voice_id in bad_rows:
+                with self.subTest(case=label):
+                    raw = json.dumps(rows).encode("utf-8")
+                    self.designs_manifest.write_bytes(raw)
+                    resp = client.post(
+                        "/api/voice_design/save",
+                        json={
+                            "voice_id": voice_id,
+                            "name": "Updated Voice",
+                            "description": "Warm narrator.",
+                            "sample_text": "Synthetic sample line.",
+                            "preview_file": "preview.wav",
+                        },
+                    )
+                    self.assertEqual(400, resp.status_code, f"{label}: {resp.text}")
+                    self._assert_no_path_leak(resp.text)
+                    self.assertEqual(raw, self.designs_manifest.read_bytes())
+                    self.assertEqual(b"RIFFoutside", outside_target.read_bytes())
+                    self.assertEqual(preview_before, self.preview_wav.read_bytes())
+
+            # Valid edit with omitted filename still falls back safely to <voice_id>.wav.
+            self.designs_manifest.write_text(json.dumps([{"id": "v1"}]), encoding="utf-8")
+            ok_resp = client.post(
+                "/api/voice_design/save",
+                json={
+                    "voice_id": "v1",
+                    "name": "Updated Voice",
+                    "description": "Warm narrator.",
+                    "sample_text": "Synthetic sample line.",
+                    "preview_file": "preview.wav",
+                },
+            )
+            self.assertEqual(200, ok_resp.status_code, ok_resp.text)
+            self.assertEqual("v1.wav", json.loads(self.designs_manifest.read_text(encoding="utf-8"))[0]["filename"])
+
+    def test_nonfinite_floats_and_lone_surrogates_in_manifests_never_500(self):
+        payloads = (
+            ("nan", b'[{"id":"v1","filename":"v1.wav","duration_s":NaN}]'),
+            ("pos_inf", b'[{"id":"v1","filename":"v1.wav","duration_s":Infinity}]'),
+            ("neg_inf", b'[{"id":"v1","filename":"v1.wav","duration_s":-Infinity}]'),
+            ("overflow_pos", b'[{"id":"v1","filename":"v1.wav","duration_s":1e400}]'),
+            ("overflow_neg", b'[{"id":"v1","filename":"v1.wav","duration_s":-1e400}]'),
+            ("surrogate_value", b'[{"id":"v1","filename":"v1.wav","name":"\\ud800"}]'),
+            ("surrogate_id", b'[{"id":"\\ud800","filename":"v1.wav"}]'),
+            ("surrogate_key", b'[{"\\ud800":"bad","id":"v1","filename":"v1.wav"}]'),
+            ("surrogate_nested_list", b'[{"id":"v1","filename":"v1.wav","tags":["\\udfff"]}]'),
+        )
+        save_payload = {
+            "name": "Safe Voice",
+            "description": "Warm narrator.",
+            "sample_text": "Synthetic sample line.",
+            "preview_file": "preview.wav",
+        }
+        with TestClient(self.app, raise_server_exceptions=False) as client:
+            for label, raw in payloads:
+                with self.subTest(case=label):
+                    self.designs_manifest.write_bytes(raw)
+                    self.clones_manifest.write_bytes(raw)
+
+                    for route in ("/api/voice_design/list", "/api/clone_voices/list"):
+                        listed = client.get(route)
+                        self.assertEqual(200, listed.status_code, f"{label} {route}: {listed.text}")
+                        self.assertEqual([], listed.json())
+                        self._assert_no_path_leak(listed.text)
+
+                    saved = client.post("/api/voice_design/save", json=save_payload)
+                    self.assertEqual(409, saved.status_code, f"{label} save: {saved.text}")
+                    self._assert_no_path_leak(saved.text)
+                    self.assertEqual(raw, self.designs_manifest.read_bytes())
+
+                    for route in ("/api/voice_design/v1", "/api/clone_voices/v1"):
+                        deleted = client.delete(route)
+                        self.assertEqual(409, deleted.status_code, f"{label} delete {route}: {deleted.text}")
+                        self._assert_no_path_leak(deleted.text)
+
+    def test_fifo_and_symlink_manifests_are_refused_without_hang_or_escape(self):
+        save_payload = {
+            "name": "Safe Voice",
+            "description": "Warm narrator.",
+            "sample_text": "Synthetic sample line.",
+            "preview_file": "preview.wav",
+        }
+        with TestClient(self.app, raise_server_exceptions=False) as client:
+            if hasattr(os, "mkfifo"):
+                self.designs_manifest.unlink(missing_ok=True)
+                os.mkfifo(self.designs_manifest)
+                self.assertEqual([], core._load_manifest(str(self.designs_manifest)))
+                with self.assertRaises(core.ManifestStorageError) as raised:
+                    core._load_manifest(str(self.designs_manifest), for_update=True)
+                self._assert_no_path_leak(str(raised.exception))
+                self.assertEqual([], client.get("/api/voice_design/list").json())
+                self.assertEqual(409, client.delete("/api/voice_design/v1").status_code)
+                self.assertEqual(409, client.post("/api/voice_design/save", json=save_payload).status_code)
+                self.designs_manifest.unlink()
+
+            if can_symlink():
+                outside_manifest = self.secret_dir / "outside_manifest.json"
+                outside_raw = json.dumps([{"id": "ext", "filename": "ext.wav"}]).encode("utf-8")
+                outside_manifest.write_bytes(outside_raw)
+                self.designs_manifest.unlink(missing_ok=True)
+                self.designs_manifest.symlink_to(outside_manifest)
+
+                listed = client.get("/api/voice_design/list")
+                self.assertEqual(200, listed.status_code, listed.text)
+                self.assertEqual([], listed.json())
+                self.assertNotIn("ext", listed.text)
+
+                del_resp = client.delete("/api/voice_design/ext")
+                self.assertEqual(409, del_resp.status_code, del_resp.text)
+                self._assert_no_path_leak(del_resp.text)
+                self.assertEqual(outside_raw, outside_manifest.read_bytes())
+
+                save_resp = client.post("/api/voice_design/save", json=save_payload)
+                self.assertEqual(409, save_resp.status_code, save_resp.text)
+                self.assertEqual(outside_raw, outside_manifest.read_bytes())
+                self.designs_manifest.unlink()
+
+                # Broken symlink must refuse with 409, not treat as an empty manifest.
+                self.designs_manifest.symlink_to(self.secret_dir / "does_not_exist.json")
+                self.assertEqual([], client.get("/api/voice_design/list").json())
+                self.assertEqual(409, client.delete("/api/voice_design/v1").status_code)
+                self.assertEqual(409, client.post("/api/voice_design/save", json=save_payload).status_code)
+                self.designs_manifest.unlink()
+
+        # Platform-independent S_ISREG and link refusal checks.
+        self.designs_manifest.write_text("[]", encoding="utf-8")
+        fake_fifo = os.stat_result((0o010600, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        with patch.object(core.os, "fstat", return_value=fake_fifo):
+            with self.assertRaises(core.ManifestStorageError):
+                core._load_manifest(str(self.designs_manifest), for_update=True)
+            self.assertEqual([], core._load_manifest(str(self.designs_manifest)))
+        with patch.object(core, "is_link_or_junction", return_value=True):
+            with self.assertRaises(core.ManifestStorageError):
+                core._load_manifest(str(self.designs_manifest), for_update=True)
+            self.assertEqual([], core._load_manifest(str(self.designs_manifest)))
+
+    def test_finish_interrupted_voice_deletions_ignores_non_string_and_unhashable_ids(self):
+        # Kills P11: non-string and unhashable IDs must neither crash nor match numeric .del-123.
+        self.clones_manifest.write_text(
+            json.dumps([
+                {"id": 123, "filename": "ok.wav"},
+                {"id": ["unhashable"], "filename": "ok2.wav"},
+                {"id": {"nested": 1}, "filename": "ok3.wav"},
+                {"id": "kept", "filename": "kept.wav"},
+            ]),
+            encoding="utf-8",
+        )
+        for name in ("ok.wav", "kept.wav"):
+            (self.clones_dir / name).unlink(missing_ok=True)
+        (self.clones_dir / ".del-ok.wav").write_bytes(b"RIFFok")
+        (self.clones_dir / ".del-kept.wav").write_bytes(b"RIFFkept")
+        (self.clones_dir / ".del-gone.wav").write_bytes(b"RIFFgone")
+        lineage_root = self.uploads_dir / ".reference-cleanup-lineage"
+        lineage_root.mkdir(parents=True, exist_ok=True)
+        (lineage_root / ".del-123").mkdir()
+        (lineage_root / ".del-123" / "source.wav").write_bytes(b"RIFFnum")
+        (lineage_root / ".del-kept").mkdir()
+        (lineage_root / ".del-kept" / "source.wav").write_bytes(b"RIFFkeptsrc")
+
+        vd.finish_interrupted_voice_deletions()
+
+        self.assertEqual(b"RIFFok", (self.clones_dir / "ok.wav").read_bytes())
+        self.assertEqual(b"RIFFkept", (self.clones_dir / "kept.wav").read_bytes())
+        self.assertFalse((self.clones_dir / ".del-gone.wav").exists())
+        self.assertTrue((lineage_root / "kept" / "source.wav").is_file())
+        self.assertFalse((lineage_root / "123").exists())
+        self.assertFalse((lineage_root / ".del-123").exists())
+
+    def test_cleanup_accept_rollback_preserves_lineage_when_manifest_corrupts_mid_publish(self):
+        # Kills P10: if the manifest becomes unreadable during accept publication after lineage
+        # is created, rollback must preserve lineage rather than blindly deleting it.
+        import hashlib
+        import threading
+        import time
+
+        token = "a" * 32
+        cleanup_dir = self.uploads_dir / ".reference-cleanup" / token
+        cleanup_dir.mkdir(parents=True)
+        wav_bytes = fixtures._wav_bytes(fixtures._tone(5.0))
+        wav_sha = hashlib.sha256(wav_bytes).hexdigest()
+        for fname in ("source.wav", "original.wav", "candidate.wav"):
+            (cleanup_dir / fname).write_bytes(wav_bytes)
+        plan = vd.validate_cleanup_plan(1.0, False)
+        provenance = {
+            "ref_text": "Synthetic sentence.",
+            "source_title": "",
+            "source_url": "",
+            "rights_basis": "",
+            "rights_confirmed": True,
+        }
+        plan_dig = vd.plan_digest(plan)
+        prov_dig = vd.provenance_digest(provenance)
+        measures = {
+            "duration_s": 5.0,
+            "sample_rate": 24000,
+            "peak": 0.5,
+            "silence_ratio": 0.05,
+            "clipping_ratio": 0.0,
+            "sha256": wav_sha,
+        }
+        session = {
+            "token": token,
+            "created": time.time(),
+            "consumed": False,
+            "plan": plan,
+            "plan_digest": plan_dig,
+            "audio_channel": "mix",
+            "publication_id": "b" * 32,
+            "provenance": provenance,
+            "provenance_digest": prov_dig,
+            "source_filename": "sample.wav",
+            "source_channels": 1,
+            "raw_source_sha256": wav_sha,
+            "normalized_original_sha256": wav_sha,
+            "candidate_sha256": wav_sha,
+            "original_measures": measures,
+            "candidate_measures": measures,
+            "verification": {},
+        }
+        (cleanup_dir / "session.json").write_text(json.dumps(session), encoding="utf-8")
+        self.clones_manifest.write_text("[]", encoding="utf-8")
+
+        real_loader = vd._load_voice_manifest_for_update
+        calls = {"n": 0}
+
+        def corrupt_on_publish(path):
+            calls["n"] += 1
+            if calls["n"] >= 2:
+                self.clones_manifest.write_bytes(b"[123]")
+            return real_loader(path)
+
+        with patch.object(vd, "_load_voice_manifest_for_update", side_effect=corrupt_on_publish), \
+                patch.object(vd, "check_disk_space", return_value=(True, 10.0)), \
+                patch.object(vd, "measure_reference_audio", return_value=measures), \
+                patch.object(vd, "verify_affine_candidate", return_value=(True, [], {})), \
+                patch.object(vd, "check_reference_audio", return_value=[]), \
+                patch.object(vd, "get_unique_id", return_value="cleaned_voice_p10"):
+            with self.assertRaises(vd.HTTPException) as raised:
+                vd._accept_cleanup_sync(
+                    token,
+                    provenance,
+                    prov_dig,
+                    (wav_sha, wav_sha, wav_sha, plan_dig, prov_dig, "mix"),
+                    threading.Event(),
+                )
+        self.assertEqual(409, raised.exception.status_code)
+        self._assert_no_path_leak(str(raised.exception.detail))
+        lineage_root = self.uploads_dir / ".reference-cleanup-lineage" / "cleaned_voice_p10"
+        self.assertTrue(lineage_root.is_dir(), "rollback must keep lineage when manifest is unreadable")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ _CONTROL_CHARS = st.one_of(
     st.integers(min_value=0, max_value=31).map(chr),
     st.just("\x7f"),
     st.integers(min_value=0x80, max_value=0x9F).map(chr),
+    st.sampled_from(["\u200b", "\ufeff", "\u00ad", "\u202e", "\u2060", "\ud800"]),
 )
 _SAFE_LABEL = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789", min_size=1, max_size=10)
 _SAFE_PATH_SEGMENT = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=10)
@@ -34,6 +35,8 @@ class LlmUrlPropertyTests(unittest.TestCase):
     @example("http", "127.0.0.1", 8080, "v1", "", "x=1", "", "")
     @example("http", "127.0.0.1", 8080, "v1", "", "", "frag", "")
     @example("http", "127.0.0.1", 8080, "v1", "", "a=b", "", "\t")
+    @example("http", "127.0.0.1", 8080, "v1", "", "", "", "\x80")
+    @example("http", "127.0.0.1", 8080, "v1", "", "", "", "\u200b")
     @given(
         scheme=st.sampled_from(["http", "https"]),
         host=_LOCAL_OR_THUNDER_HOST,
@@ -70,6 +73,8 @@ class VoiceManifestPropertyTests(unittest.TestCase):
     @example(b"[123]")
     @example(b"\xff\xfe\x80")
     @example(b"{}")
+    @example(b'[{"id":"v1","filename":"v1.wav","duration_s":NaN}]')
+    @example(b'[{"id":"v1","filename":"v1.wav","name":"\\ud800"}]')
     @given(
         payload=st.one_of(
             # Non-dict JSON list entries

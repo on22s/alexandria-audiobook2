@@ -411,11 +411,20 @@ def _save_voice_design(request):
             if existing is None:
                 raise HTTPException(status_code=404, detail="Designed voice to update not found")
             voice_id = existing["id"]
-            dest_filename = existing.get("filename") or f"{voice_id}.wav"
+            if not isinstance(voice_id, str) or not voice_id.strip():
+                raise HTTPException(status_code=400, detail="Invalid voice asset filename")
+            raw_filename = existing.get("filename")
+            if raw_filename is None or raw_filename == "":
+                dest_path = _safe_subpath(DESIGNED_VOICES_DIR, f"{voice_id}.wav")
+            else:
+                dest_path = get_voice_asset_path(DESIGNED_VOICES_DIR, existing)
+            if os.path.normcase(os.path.dirname(dest_path)) != os.path.normcase(os.path.realpath(DESIGNED_VOICES_DIR)):
+                raise HTTPException(status_code=400, detail="Invalid voice asset filename")
+            dest_filename = os.path.basename(dest_path)
         else:
             voice_id = get_unique_id(safe_name)
             dest_filename = f"{voice_id}.wav"
-        dest_path = os.path.join(DESIGNED_VOICES_DIR, dest_filename)
+            dest_path = os.path.join(DESIGNED_VOICES_DIR, dest_filename)
         staging_path = os.path.join(DESIGNED_VOICES_DIR,
                                     f".{dest_filename}.{get_unique_id('stage')}.tmp")
         backup_path = staging_path + ".backup"

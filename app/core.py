@@ -1,8 +1,10 @@
 import json
 import asyncio
+from collections.abc import Mapping
 import contextvars
 from contextlib import contextmanager, ExitStack, nullcontext
 import copy
+import errno
 import functools
 import logging
 import math
@@ -12,6 +14,7 @@ import queue
 import re
 import signal
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -39,6 +42,7 @@ from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationC
 from project import ProjectManager
 from config_settings import load_app_config
 from diagnostics import redact_text
+from link_check import is_link_or_junction
 from utils import (atomic_json_write, get_app_config_path, get_app_storage_path, get_runtime_data_dir,
                    is_generic_speaker, is_path_inside, safe_load_json,
                    secure_filename)
@@ -88,12 +92,13 @@ async def handle_app_error(_request, exc: AppError):
 
 def get_app_error_with_status(exc: AppError, status_code: int) -> AppError:
     """Return a copy of an AppError with a new HTTP status code and all metadata intact."""
+    headers = dict(exc.headers) if isinstance(exc.headers, Mapping) and exc.headers else None
     return AppError(
         status_code,
         exc.detail,
         key=exc.message_key,
         values=copy.deepcopy(exc.message_values) if exc.message_values else None,
-        headers=dict(exc.headers) if exc.headers else None,
+        headers=headers,
         data=copy.deepcopy(exc.data) if exc.data else None,
     )
 
@@ -122,22 +127,72 @@ class ManifestStorageError(ValueError):
     """Raised when a voice manifest cannot be read or validated for an update."""
 
 
-def _has_excessive_json_nesting(value, max_depth: int = 128) -> bool:
+def _reject_json_constant(token: str):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _open_regular_manifest_bytes(path) -> bytes:
+    """Read a regular non-link manifest file without blocking on FIFOs."""
+    if is_link_or_junction(path):
+        raise OSError(errno.ELOOP, "Manifest must not be a symlink or junction", path)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "Manifest must be a regular file", path)
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _is_invalid_manifest_string(text: str) -> bool:
+    if text.isascii():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def _has_invalid_manifest_json(value, max_depth: int = 128) -> bool:
     stack = [(value, 0)]
     while stack:
         current, depth = stack.pop()
         if isinstance(current, dict):
             if depth >= max_depth:
                 return True
-            for child in current.values():
+            for key, child in current.items():
+                if isinstance(key, str) and _is_invalid_manifest_string(key):
+                    return True
                 if isinstance(child, (dict, list)):
                     stack.append((child, depth + 1))
+                elif isinstance(child, float) and not math.isfinite(child):
+                    return True
+                elif isinstance(child, str) and _is_invalid_manifest_string(child):
+                    return True
         elif isinstance(current, list):
             if depth >= max_depth:
                 return True
             for child in current:
                 if isinstance(child, (dict, list)):
                     stack.append((child, depth + 1))
+                elif isinstance(child, float) and not math.isfinite(child):
+                    return True
+                elif isinstance(child, str) and _is_invalid_manifest_string(child):
+                    return True
+        elif isinstance(current, float) and not math.isfinite(current):
+            return True
+        elif isinstance(current, str) and _is_invalid_manifest_string(current):
+            return True
     return False
 
 
@@ -145,8 +200,8 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
     """Allow read-only fallback, but never replace an unreadable roster."""
     if for_update:
         try:
-            with open(path, "r", encoding="utf-8") as handle:
-                entries = json.load(handle)
+            raw = _open_regular_manifest_bytes(path)
+            entries = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
         except FileNotFoundError:
             entries = []
         except (OSError, ValueError, RecursionError) as error:
@@ -157,7 +212,7 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
         if (
             not isinstance(entries, list)
             or any(not isinstance(entry, dict) for entry in entries)
-            or _has_excessive_json_nesting(entries)
+            or _has_invalid_manifest_json(entries)
         ):
             logger.warning("Refusing update on malformed voice manifest %s", get_safe_file_name(path))
             raise ManifestStorageError(
@@ -165,12 +220,20 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
             )
     else:
         try:
-            entries = safe_load_json(path, default=[], record_diagnostics=record_diagnostics)
-        except RecursionError as error:
+            raw = _open_regular_manifest_bytes(path)
+        except FileNotFoundError:
+            entries = []
+        except (OSError, ValueError) as error:
             _warn_corrupted_json("voice manifest", path, "using empty list", error)
             entries = []
-        if _has_excessive_json_nesting(entries):
-            logger.warning("Ignoring deeply nested manifest %s", get_safe_file_name(path))
+        else:
+            try:
+                entries = safe_load_json(path, default=[], content=raw, record_diagnostics=record_diagnostics)
+            except RecursionError as error:
+                _warn_corrupted_json("voice manifest", path, "using empty list", error)
+                entries = []
+        if _has_invalid_manifest_json(entries):
+            logger.warning("Ignoring malformed voice manifest %s", get_safe_file_name(path))
             entries = []
     valid = [entry for entry in entries if isinstance(entry, dict)]
     if len(valid) != len(entries):
@@ -3065,6 +3128,9 @@ class LLMConfigError(ValueError):
     """
 
 
+_THUNDER_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
 def _validate_local_llm_base_url(base_url: str) -> None:
     """Raise LLMConfigError if base_url is set but doesn't point to a local/trusted host.
 
@@ -3106,8 +3172,10 @@ def _validate_local_llm_base_url(base_url: str) -> None:
         thunder_host == "thundercompute.net"
         or (
             thunder_host.endswith(".thundercompute.net")
+            and len(thunder_host) <= 253
             and not thunder_host.startswith(".")
             and ".." not in thunder_host
+            and all(_THUNDER_LABEL_RE.fullmatch(label) for label in thunder_host.split("."))
         )
     ):
         return

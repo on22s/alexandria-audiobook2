@@ -1115,7 +1115,13 @@ async def lora_delete_dataset(dataset_id: str):
             raise HTTPException(status_code=409, detail=exc.detail) from exc
         raise
     try:
-        if os.path.islink(dataset_dir) or is_link_or_junction(dataset_dir):
+        norm_dataset_dir = os.path.normpath(dataset_dir)
+        if (
+            os.path.normcase(os.path.realpath(LORA_DATASETS_DIR)) != os.path.normcase(os.path.dirname(norm_dataset_dir))
+            or os.path.islink(dataset_dir)
+            or is_link_or_junction(dataset_dir)
+            or os.path.normcase(os.path.realpath(dataset_dir)) != os.path.normcase(norm_dataset_dir)
+        ):
             _require_safe_filename("", "Invalid dataset name")
         if not os.path.isdir(dataset_dir):
             raise HTTPException(status_code=404, detail="Dataset not found")

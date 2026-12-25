@@ -579,6 +579,7 @@
   ]
   , "test_apperror_409_preservation": [
     "tests.test_apperror_409_preservation.AppError409PreservationTests.test_dispatch_sound_candidate_preserves_apperror_on_busy_conflicts"
+    , "tests.test_apperror_409_preservation.AppError409PreservationTests.test_get_app_error_with_status_deep_copies_values_data_and_handles_mapping_headers"
     , "tests.test_apperror_409_preservation.AppError409PreservationTests.test_lora_delete_dataset_preserves_apperror_when_same_task_or_other_gpu_task_runs"
     , "tests.test_apperror_409_preservation.AppError409PreservationTests.test_lora_delete_dataset_preserves_data_headers_and_handles_plain_httpexception"
     , "tests.test_apperror_409_preservation.AppError409PreservationTests.test_sound_design_http_routes_return_localized_409_when_audio_is_busy"
@@ -12855,6 +12856,7 @@
     , "tests.test_junction_guards.BookFolderTests.test_loading_another_book_removes_only_the_junction_of_the_proposals"
     , "tests.test_junction_guards.DatasetDeleteJunctionTests.test_dataset_builder_delete_keeps_target_behind_junction"
     , "tests.test_junction_guards.DatasetDeleteJunctionTests.test_lora_delete_dataset_keeps_target_behind_junction_and_symlink"
+    , "tests.test_junction_guards.DatasetDeleteJunctionTests.test_parent_directory_toctou_swap_and_drive_or_alias_redirection_refused"
     , "tests.test_junction_guards.LinkCheckTests.test_a_onedrive_folder_is_still_a_real_folder"
     , "tests.test_junction_guards.LinkCheckTests.test_the_check_sees_a_junction_and_a_symlink_and_nothing_else"
     , "tests.test_junction_guards.NativeRunnerTests.test_ci_runs_the_junction_checks_on_windows_and_other_systems_are_refused"
@@ -28271,12 +28273,17 @@
   ]
   , "test_voice_manifest_route_safety": [
     "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_cleanup_accept_and_design_edit_handle_corrupt_and_missing_id_manifests"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_cleanup_accept_rollback_preserves_lineage_when_manifest_corrupts_mid_publish"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_clone_delete_translates_lock_timeout_and_enospc"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_clone_upload_on_corrupt_manifest_returns_409_and_leaves_no_orphan_wav"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_corrupt_manifests_return_409_without_path_leak_on_save_and_delete"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_delete_routes_handle_missing_id_rows_without_keyerror_500"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_edit_mode_rejects_bad_traversal_or_subdir_filenames_without_500_or_leak"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_fifo_and_symlink_manifests_are_refused_without_hang_or_escape"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_finish_interrupted_voice_deletions_ignores_non_string_and_unhashable_ids"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_finish_interrupted_voice_deletions_survives_corrupt_manifest_and_recovers_sibling"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_load_manifest_for_update_is_path_free_on_corruption_and_oserror"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_nonfinite_floats_and_lone_surrogates_in_manifests_never_500"
   ]
   , "test_voice_manifest_shape": [
     "tests.test_voice_manifest_shape.VoiceManifestShapeTests.test_batch_cli_bad_initial_manifest_fails_before_training_with_diagnostic"

@@ -37,13 +37,24 @@ class LlmUrlValidationTests(unittest.TestCase):
         ("local_root_fragment", "http://127.0.0.1:8080#frag"),
         ("thunder_fragment", "https://sub.thundercompute.net:8000/v1#frag"),
         ("thunder_empty_fragment", "https://sub.thundercompute.net:8000/v1#"),
-        # Path params and backslashes
+        # Path params (final, non-final, trailing semicolon) and backslashes
         ("local_params", "http://127.0.0.1:8080/v1;a=b"),
+        ("local_params_nonfinal", "http://127.0.0.1:8080/v1;a=b/chat"),
+        ("local_params_trailing_semi", "http://127.0.0.1:8080/v1;"),
         ("thunder_params", "https://sub.thundercompute.net:8000/v1;a=b"),
+        ("thunder_params_nonfinal", "https://sub.thundercompute.net:8000/v1;a=b/chat"),
+        ("thunder_params_trailing_semi", "https://sub.thundercompute.net:8000/v1;"),
         ("local_backslash_authority", "http://evil.com\\@127.0.0.1:8080/v1"),
         ("local_backslash_path", "http://127.0.0.1:8080\\v1"),
         ("thunder_backslash", "https://sub.thundercompute.net\\v1"),
-        # Control characters anywhere in URL (before '/', after '/', in query, leading/trailing)
+        # Empty explicit ports
+        ("local_empty_port_ipv4", "http://127.0.0.1:/v1"),
+        ("local_empty_port_localhost", "http://localhost:/v1"),
+        ("local_empty_port_ipv6", "http://[::1]:/v1"),
+        ("local_empty_port_bare", "http://127.0.0.1:"),
+        ("local_empty_port_ipv6_bare", "http://[::1]:"),
+        ("thunder_empty_port", "https://sub.thundercompute.net:/v1"),
+        # Control characters anywhere in URL (C0, DEL, non-space C1, Cf format, Cs surrogate, ws)
         ("local_tab_after_query", "http://127.0.0.1:8080/v1?a=b\t"),
         ("local_tab_in_path", "http://127.0.0.1:8080/v1/\tfoo"),
         ("local_trailing_tab", "http://127.0.0.1:8080/v1\t"),
@@ -54,15 +65,31 @@ class LlmUrlValidationTests(unittest.TestCase):
         ("local_nul_in_path", "http://127.0.0.1:8080/v1\x00"),
         ("local_del_in_path", "http://127.0.0.1:8080/v1\x7f"),
         ("local_c1_nel_in_path", "http://127.0.0.1:8080/v1\x85"),
+        ("local_c1_nonspace_80", "http://127.0.0.1:8080/v1\x80"),
+        ("local_c1_nonspace_9f", "http://127.0.0.1:8080/v1\x9f"),
+        ("local_cf_zwsp", "http://127.0.0.1:8080/v1\u200b"),
+        ("local_cf_bom", "http://127.0.0.1:8080/v1\ufeff"),
+        ("local_cf_shy", "http://127.0.0.1:8080/v1\u00ad"),
+        ("local_cf_rlo", "http://127.0.0.1:8080/v1\u202e"),
+        ("local_cf_wj", "http://127.0.0.1:8080/v1\u2060"),
+        ("local_surrogate", "http://127.0.0.1:8080/v1\ud800"),
         ("local_space_in_path", "http://127.0.0.1:8080/v1/my path"),
         ("local_unicode_ws", "\u2028http://127.0.0.1:8080/v1"),
         ("thunder_tab_in_path", "https://sub.thundercompute.net:8000/v1\t"),
         ("thunder_crlf_in_path", "https://sub.thundercompute.net:8000/v1\r\n"),
         ("thunder_nul_in_path", "https://sub.thundercompute.net:8000/v1\x00"),
+        ("thunder_c1_nonspace_80", "https://sub.thundercompute.net:8000/v1\x80"),
+        ("thunder_cf_zwsp", "https://sub.thundercompute.net:8000/v1\u200b"),
         ("thunder_space_in_path", "https://sub.thundercompute.net:8000/v1/bad path"),
-        # Malformed thundercompute labels
+        # Malformed thundercompute DNS labels
         ("thunder_leading_dot", "https://.thundercompute.net/v1"),
         ("thunder_double_dot", "https://a..b.thundercompute.net/v1"),
+        ("thunder_leading_hyphen", "https://-foo.thundercompute.net/v1"),
+        ("thunder_trailing_hyphen", "https://foo-.thundercompute.net/v1"),
+        ("thunder_underscore", "https://foo_bar.thundercompute.net/v1"),
+        ("thunder_percent_label", "https://foo%2ebar.thundercompute.net/v1"),
+        ("thunder_label_64_chars", "https://" + ("a" * 64) + ".thundercompute.net/v1"),
+        ("thunder_fqdn_over_253", "https://" + ("a" * 60 + ".") * 4 + "thundercompute.net/v1"),
         # Schemes and ports
         ("local_port_zero", "http://127.0.0.1:0/v1"),
         ("thunder_port_zero", "https://sub.thundercompute.net:0/v1"),
@@ -78,10 +105,13 @@ class LlmUrlValidationTests(unittest.TestCase):
         ("loopback_ipv4_no_path", "http://127.0.0.1:8080"),
         ("loopback_ipv4_https", "https://127.0.0.1:8443/v1"),
         ("loopback_ipv6", "http://[::1]:1234/v1"),
+        ("loopback_ipv6_default_port", "http://[::1]/v1"),
         ("loopback_ipv4_mapped_ipv6", "http://[::ffff:127.0.0.1]:1234/v1"),
         ("padded_spaces_local", "  http://127.0.0.1:1234/v1  "),
         ("padded_spaces_ipv6", "  http://[::1]:1234/v1 "),
         ("thunder_subdomain", "https://abc-8000.thundercompute.net/v1"),
+        ("thunder_single_char_label", "https://a.thundercompute.net/v1"),
+        ("thunder_http_subdomain", "http://sub.thundercompute.net:8000/v1"),
         ("thunder_subdomain_port", "https://instance.thundercompute.net:1234/v1"),
         ("thunder_subdomain_port_no_path", "https://instance.thundercompute.net:1234"),
         ("thunder_nested_subdomain", "https://a.b.thundercompute.net:8000/v1"),
@@ -94,9 +124,19 @@ class LlmUrlValidationTests(unittest.TestCase):
     )
 
     def test_rejected_urls_fail_normalize_and_validator(self):
+        host_policy_only = {
+            "thunder_leading_dot",
+            "thunder_double_dot",
+            "thunder_leading_hyphen",
+            "thunder_trailing_hyphen",
+            "thunder_underscore",
+            "thunder_percent_label",
+            "thunder_label_64_chars",
+            "thunder_fqdn_over_253",
+        }
         for label, url in self.REJECTED_LOCAL_AND_THUNDER_URLS:
             with self.subTest(case=label, url=url):
-                if label not in ("thunder_leading_dot", "thunder_double_dot"):
+                if label not in host_policy_only:
                     self.assertIsNone(settings.normalize_llm_endpoint(url))
                     self.assertFalse(settings.is_usable_llm_endpoint(url))
                 with self.assertRaises(core.LLMConfigError):
