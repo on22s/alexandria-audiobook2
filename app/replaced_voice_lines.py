@@ -146,7 +146,8 @@ def get_card_for_new_voice(voices, speaker):
         return card
     if get_person_key(found) != get_person_key(speaker):
         return None
-    return {field: value for field, value in card.items() if field not in ("alias", "alias_of")}
+    skip = ("alias", "alias_of") if found in NARRATOR_SPELLINGS else ("alias", "alias_of", "narrator_strategy")
+    return {field: value for field, value in card.items() if field not in skip}
 
 
 def get_speaking_name(name, voices):
