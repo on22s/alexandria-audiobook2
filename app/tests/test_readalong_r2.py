@@ -575,6 +575,7 @@ class ReadalongR2JsTests(unittest.TestCase):
             ok(polls >= 13, 'late done was not polled, polls=' + polls);
             ok(document.getElementById('readalong-status').textContent.indexOf('ready') !== -1,
               'late done not surfaced: ' + document.getElementById('readalong-status').textContent);
+            ok(document.getElementById('readalong-status').dataset.build === 'done', 'a finished build is not marked as done');
             ok(_clicks.length === 1, 'expected exactly one download, got ' + _clicks.length);
             ok(_clicks[0].href === '/api/readalong/sidecar', 'wrong download href');
             console.log('r2-js-late-done-ok');
@@ -593,6 +594,7 @@ class ReadalongR2JsTests(unittest.TestCase):
             await _drain();
             ok(document.getElementById('readalong-status').textContent.indexOf('No usable result') !== -1,
               'malformed terminal never surfaced a bounded stop');
+            ok(document.getElementById('readalong-status').dataset.build === 'stopped', 'a stopped build is not marked');
             ok(document.getElementById('readalong-build-btn').disabled === false,
               'build control stayed disabled after bounded stop');
             console.log('r2-js-malformed-ok');
@@ -672,14 +674,16 @@ class ReadalongR2JsTests(unittest.TestCase):
                         var before = starts;
                         ok(before === (phase === 'polling' ? 1 : 0), 'fenced old approval posted a start after reset');
                         ok(document.getElementById('%(btn)s').disabled === false, 'build control not re-enabled by reset');
+                        ok(document.getElementById('%(status)s').dataset.build === 'idle', 'the old build is still marked');
                         window.ensureReadalongIntegrityApproval = function () { return Promise.resolve('a'.repeat(64)); };
                         window.%(build)s();
                         await _waitMicro(); await _waitMicro();
                         ok(starts === before + 1, 'Build after reset issued no start request');
                         ok(document.getElementById('%(btn)s').disabled === true, 'new build not marked busy');
+                        ok(document.getElementById('%(status)s').dataset.build === 'running', 'the new build is not marked');
                         console.log('r2-js-post-reset-build-ok');
                     """ % {"start_url": start_url, "build": build, "btn": btn,
-                           "phase": phase})
+                           "status": btn.replace("build-btn", "status"), "phase": phase})
 
     def test_cancel_sends_exact_owner(self):
         self._run_node(r"""
@@ -754,7 +758,7 @@ var _createdCounter = 0;
 function _el(id) {
   if (_els[id]) { return _els[id]; }
   var el = { id: id, children: [], style: {}, disabled: false, textContent: '',
-    innerHTML: '', checked: false, href: '',
+    innerHTML: '', checked: false, href: '', dataset: {},
     classList: { toggle: function(){}, add: function(){}, remove: function(){} },
     setAttribute: function(){}, appendChild: function (c) { this.children.push(c); },
     addEventListener: function(){}, querySelectorAll: function () { return []; } };
