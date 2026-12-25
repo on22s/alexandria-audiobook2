@@ -60,6 +60,10 @@ RESET  = "\033[0m"
 SEP    = "─" * 72
 
 
+def _reject_json_constant(token: str):
+    raise ValueError(f"invalid JSON constant {token}")
+
+
 # ── JSONL loader ──────────────────────────────────────────────────────────────
 def load_jsonl(path: str) -> list:
     entries = []
@@ -77,11 +81,13 @@ def load_jsonl(path: str) -> list:
                 if not s:
                     continue
                 try:
-                    entry = json.loads(s)
-                except json.JSONDecodeError as e:
+                    entry = json.loads(s, parse_constant=_reject_json_constant)
+                except (json.JSONDecodeError, RecursionError, ValueError) as e:
+                    detail = (f"{e.msg} (column {e.colno})"
+                              if isinstance(e, json.JSONDecodeError) else str(e))
                     sys.exit(
                         f"Invalid JSONL in {get_terminal_text(path)} at line {line_no}: "
-                        f"{get_terminal_text(e.msg)} (column {e.colno})."
+                        f"{get_terminal_text(detail)}."
                     )
                 if not isinstance(entry, dict):
                     sys.exit(
@@ -167,10 +173,16 @@ def is_nonneg_int(value) -> bool:
 
 def is_valid_decision_key(key) -> bool:
     """Return True for a canonical non-negative ASCII decimal entry key."""
-    return (isinstance(key, str)
+    if not (isinstance(key, str)
             and key.isascii()
             and key.isdecimal()
-            and (key == '0' or not key.startswith('0')))
+            and (key == '0' or not key.startswith('0'))):
+        return False
+    try:
+        int(key)
+    except ValueError:
+        return False
+    return True
 
 
 def is_valid_decision_entry(decision, *, require_text: bool = False) -> bool:
@@ -214,7 +226,7 @@ def load_checkpoint(jsonl_path: str, identity: dict | None = None) -> dict:
                 raise ValueError('invalid checkpoint structure')
             normalized = dict(saved, decisions=decisions, cursor=cursor)
             return load_decision_journal(jsonl_path, normalized)
-        except (json.JSONDecodeError, ValueError, OSError) as e:
+        except (json.JSONDecodeError, ValueError, RecursionError, OSError) as e:
             if checkpoint_journal_path(jsonl_path).exists():
                 sys.exit(f"Cannot recover checkpoint {get_terminal_text(cp)} with its journal: {get_terminal_text(e)}. Files preserved.")
             # Don't let a truncated/corrupt checkpoint crash the whole session
@@ -253,7 +265,7 @@ def load_decision_journal(jsonl_path, saved):
                         or not is_valid_decision_entry(decision, require_text=True)
                         or not is_nonneg_int(cursor)):
                     raise ValueError('invalid decision record')
-            except (ValueError, UnicodeDecodeError) as exc:
+            except (ValueError, UnicodeDecodeError, RecursionError) as exc:
                 sys.exit(f"Invalid decision journal {get_terminal_text(journal)} record {number}: {get_terminal_text(exc)}. Files preserved.")
             recovered['decisions'][key] = decision
             recovered['cursor'] = cursor
@@ -327,28 +339,28 @@ def remove_log_entries(log_path: Path, indices: set) -> int:
     if not log_path.exists():
         return 0
     kept, removed = [], 0
-    with open(log_path, encoding='utf-8') as f:
-        for line in f:
-            line = line.rstrip('\n')
+    with open(log_path, 'rb') as f:
+        for raw_line in f:
+            line = raw_line.rstrip(b'\n')
             if not line:
                 continue
             try:
-                rec = json.loads(line)
+                rec = json.loads(line.decode('utf-8'))
                 if isinstance(rec, dict):
                     entry_idx = rec.get('entry_idx')
                     if type(entry_idx) is int and entry_idx in indices:
                         removed += 1
                         continue
-            except json.JSONDecodeError:
+            except (UnicodeDecodeError, ValueError, RecursionError):
                 pass
             kept.append(line)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=log_path.parent,
+        with tempfile.NamedTemporaryFile('wb', dir=log_path.parent,
                                          prefix=f'.{log_path.name}.', suffix='.tmp', delete=False) as f:
             temporary = Path(f.name)
             for line in kept:
-                f.write(line + '\n')
+                f.write(line + b'\n')
             f.flush()
             os.fsync(f.fileno())
         temporary.replace(log_path)

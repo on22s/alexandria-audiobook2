@@ -85,9 +85,9 @@ class CompareCheckpointValidationTests(unittest.TestCase):
                 journal.unlink()
 
     def test_load_checkpoint_rejects_malformed_decision_keys_and_never_crashes_undo(self):
-        bad_keys = ("bad_key", "-1", "01", "00", "\u0662", "", " 0", "0 ", "1.0", "1_0")
+        bad_keys = ("bad_key", "abc", "1a", "-1", "01", "00", "\u0662", "", " 0", "0 ", "1.0", "1_0", "9" * 5000)
         for key in bad_keys:
-            with self.subTest(key=key):
+            with self.subTest(key=key[:20]):
                 self._write_cp({"decisions": {key: {"action": "keep"}}, "cursor": 0})
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
@@ -95,6 +95,20 @@ class CompareCheckpointValidationTests(unittest.TestCase):
                 self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
                 self.assertIn("WARNING: checkpoint", out.getvalue())
                 self.assertIsNone(compare.find_last_manual_idx(loaded["decisions"]))
+        cp = compare.checkpoint_path(self.jsonl)
+        cp.write_text('{"decisions":{},"cursor":0}', encoding="utf-8")
+        with patch.object(compare.json, "loads", side_effect=RecursionError("too deep")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                loaded = compare.load_checkpoint(self.jsonl)
+            self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
+            self.assertIn("WARNING: checkpoint", out.getvalue())
+        if sys.version_info < (3, 14):
+            cp.write_text('{"a":' * 2000 + '1' + '}' * 2000, encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                loaded = compare.load_checkpoint(self.jsonl)
+            self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
 
     def test_load_checkpoint_rejects_malformed_decision_shapes(self):
         bad_decisions = (
@@ -155,6 +169,10 @@ class CompareCheckpointValidationTests(unittest.TestCase):
         bad_overrides = (
             {"key": "01"},
             {"key": "\u0662"},
+            {"key": "9" * 5000},
+            {"cursor": True},
+            {"cursor": False},
+            {"cursor": -1},
             {"decision": {"action": "edit"}},
             {"decision": {"action": "keep", "cursor_after": True}},
             {"decision": {"action": "keep", "text": 99}},
@@ -162,7 +180,7 @@ class CompareCheckpointValidationTests(unittest.TestCase):
             {"decision": {"action": "keep", "auto": 1}},
         )
         for overrides in bad_overrides:
-            with self.subTest(overrides=overrides):
+            with self.subTest(overrides=list(overrides)):
                 generation = compare.save_checkpoint(self.jsonl, {}, 0)
                 record = {
                     "generation": generation,
@@ -177,6 +195,19 @@ class CompareCheckpointValidationTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Invalid decision journal"):
                     compare.load_checkpoint(self.jsonl)
                 self.assertEqual(payload, journal.read_bytes())
+        generation = compare.save_checkpoint(self.jsonl, {}, 0)
+        journal = compare.checkpoint_journal_path(self.jsonl)
+        nested = (b'{"generation":"' + generation.encode("ascii") + b'","x":'
+                  + b'[' * 2000 + b'1' + b']' * 2000 + b'}\n')
+        journal.write_bytes(nested)
+        with self.assertRaisesRegex(SystemExit, "Invalid decision journal"):
+            compare.load_checkpoint(self.jsonl)
+        self.assertEqual(nested, journal.read_bytes())
+        journal.write_bytes(b'{"generation":"' + generation.encode("ascii") + b'"}\n')
+        saved = {"decisions": {}, "cursor": 0, "generation": generation}
+        with patch.object(compare.json, "loads", side_effect=RecursionError("too deep")):
+            with self.assertRaisesRegex(SystemExit, "Invalid decision journal"):
+                compare.load_decision_journal(self.jsonl, saved)
 
 
 class CompareRemoveLogEntriesTests(unittest.TestCase):
@@ -212,6 +243,19 @@ class CompareRemoveLogEntriesTests(unittest.TestCase):
             removed = compare.remove_log_entries(log, {0, 1})
             self.assertEqual(2, removed)
             self.assertEqual(kept_expected, log.read_text(encoding="utf-8").splitlines())
+
+            raw_kept = [
+                b"\xff\xfe",
+                b'{"a":' * 2000 + b"1" + b"}" * 2000,
+                b'{"entry_idx":1' + b"0" * 4300 + b"}",
+            ]
+            log.write_bytes(b"\n".join(raw_kept + [b'{"entry_idx":0}']) + b"\n")
+            self.assertEqual(1, compare.remove_log_entries(log, {0}))
+            self.assertEqual(b"\n".join(raw_kept) + b"\n", log.read_bytes())
+
+            with patch.object(compare.json, "loads", side_effect=RecursionError("too deep")):
+                self.assertEqual(0, compare.remove_log_entries(log, {0}))
+                self.assertEqual(b"\n".join(raw_kept) + b"\n", log.read_bytes())
 
 
 class CompareLoadJsonlTests(unittest.TestCase):
@@ -265,6 +309,26 @@ class CompareLoadJsonlTests(unittest.TestCase):
             missing = Path(tmp) / "does_not_exist.jsonl"
             with self.assertRaisesRegex(SystemExit, "Cannot read JSONL"):
                 compare.load_jsonl(str(missing))
+
+            payloads = [
+                b'{"x":' + b"9" * 4301 + b"}\n",
+                b'{"text":"ok","start":NaN}\n',
+                b'{"text":"ok","start":Infinity}\n',
+                b'{"text":"ok","start":-Infinity}\n',
+            ]
+            if sys.version_info < (3, 14):
+                payloads.insert(0, b'{"a":' * 2000 + b"1" + b"}" * 2000 + b"\n")
+            for payload in payloads:
+                with self.subTest(payload=payload[:30]):
+                    edge = Path(tmp) / "edge.jsonl"
+                    edge.write_bytes(payload)
+                    with self.assertRaisesRegex(SystemExit, "Invalid JSONL.*line 1"):
+                        compare.load_jsonl(str(edge))
+            edge = Path(tmp) / "edge_rec.jsonl"
+            edge.write_bytes(b'{"text":"ok"}\n')
+            with patch.object(compare.json, "loads", side_effect=RecursionError("too deep")):
+                with self.assertRaisesRegex(SystemExit, "Invalid JSONL.*line 1"):
+                    compare.load_jsonl(str(edge))
 
     def test_load_jsonl_preserves_valid_objects_and_skips_blank_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
