@@ -13,6 +13,7 @@ from hypothesis import example, given, settings, strategies as st
 from alexandria_alignment import HtmlFlowParser, _extract_bs4_visible_text, _parse_html_soup, load_epub
 from routers import script
 from routers.script import extract_epub_text
+import tests.hypothesis_profile  # noqa: F401
 from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import (
     _aligned_rows, _build, _chapter, _clips, _make_epub, _script_entries)
@@ -780,13 +781,14 @@ class ScanEdgeTests(unittest.TestCase):
         spoken = ['beta'] * 60 + ['same'] * 200
         self.assertGreater(reader.get_word_alignment_score(source, spoken), 0.5)
 
-    def test_load_epub_keeps_body_tail_out_of_item_content(self):
-        # M08: _get_epub_item_content passes with_tail=False for EpubHtml,
-        # matching main's EpubHtml.get_content() contract for text after </body>.
+    def test_load_epub_keeps_body_tail_in_item_content(self):
+        # #3952: _get_epub_item_content keeps visible text after </body>
+        # so load_epub matches extract_epub_text in order.
         x = reader.XHTML_NS
         doc = f'<html xmlns="{x}"><body><p>One.</p></body>Trailing</html>'.encode()
         raw = make_epub('', media_type=XHTML, raw_document=doc, toc_links=[])
-        self.assertEqual('One.', ' '.join(_load_bytes(raw).split()))
+        self.assertEqual('One. Trailing', ' '.join(extract_epub_text('t.epub', archive_bytes=raw).split()))
+        self.assertEqual('One. Trailing', ' '.join(_load_bytes(raw).split()))
 
     def test_malformed_xhtml_with_valid_doctype_subset_drops_prolog_in_load_epub(self):
         # M13: malformed XHTML with a complete DOCTYPE internal subset must not
@@ -834,6 +836,99 @@ class ScanEdgeTests(unittest.TestCase):
         doc = b'<html><body><p><ruby>Base<rt>note &am'
         raw = make_epub('', media_type=HTML, raw_document=doc, toc_links=[])
         self.assertEqual('Base', extract_epub_text('t.epub', archive_bytes=raw))
+
+
+class XhtmlAfterBodyAndHeadingParityTests(unittest.TestCase):
+    """#3952: load_epub keeps post-body XHTML text and closes mismatched headings."""
+
+    def test_post_body_and_mismatched_heading_variants_match_importer(self):
+        x = reader.XHTML_NS
+        svg = 'http://www.w3.org/2000/svg'
+        cases = (
+            # Both snippets from issue #3952.
+            ('issue_trailing', f'<html xmlns="{x}"><body><p>One.</p></body>Trailing</html>', 'One. Trailing'),
+            ('issue_heading', f'<html xmlns="{x}"><body><h1>One</h2>Two<br></body></html>', 'One Two'),
+            # Comments, scripts, styles, PIs, CDATA, templates, titles, SVG after </body>.
+            ('comment_tail', f'<html xmlns="{x}"><body><p>One.</p></body><!-- c -->Trailing</html>', 'One. Trailing'),
+            ('short_comment', f'<html xmlns="{x}"><body><p>One.</p></body><!-->Hidden--></html>', 'One.'),
+            ('short_comment_vis', f'<html xmlns="{x}"><body><p>One.</p></body><!-->Hidden-->Visible</html>', 'One. Visible'),
+            ('script_tail', f'<html xmlns="{x}"><body><p>One.</p></body><script>var a="&lt;/script&gt;";</script>Trailing</html>', 'One. Trailing'),
+            ('p_script_tail', f'<html xmlns="{x}"><body><p>One.</p></body><p><script>var a=1;</script>After</p></html>', 'One. After'),
+            ('style_tail', f'<html xmlns="{x}"><body><p>One.</p></body><style>p{{color:red}}</style>Trailing</html>', 'One. Trailing'),
+            ('mixed_trailers', f'<html xmlns="{x}"><body><p>One.</p></body>A<!-- c -->B<script>x</script>C<style>y</style>D</html>', 'One. ABCD'),
+            ('pi_tail', f'<html xmlns="{x}"><body><p>One.</p></body><?pi data?>Trailing</html>', 'One. Trailing'),
+            ('cdata_tail', f'<html xmlns="{x}"><body><p>One.</p></body><![CDATA[Tail <x>]]></html>', 'One. Tail <x>'),
+            ('entities_tail', f'<html xmlns="{x}"><body><p>One.</p></body>a &lt; b &amp; c</html>', 'One. a < b & c'),
+            ('template_tail', f'<html xmlns="{x}"><body><p>One.</p></body><template><p>No</p></template>After</html>', 'One. After'),
+            ('title_tail', f'<html xmlns="{x}"><body><p>One.</p></body><title>No</title>After</html>', 'One. After'),
+            ('svg_tail', f'<html xmlns="{x}"><body><p>One.</p></body><svg xmlns="{svg}"><title>Fig</title><text>Cap</text></svg></html>', 'One. Cap'),
+            # Nested body tail, multiple bodies, empty body, bare body text, inline spans.
+            ('nested_body_tail', f'<html xmlns="{x}"><body><div><body><p>In</p></body>InnerTail</div></body>OuterTail</html>', 'In InnerTail OuterTail'),
+            ('two_bodies', f'<html xmlns="{x}"><body><p>One.</p></body>Mid<body><p>Two.</p></body>End</html>', 'One. Mid Two. End'),
+            ('body_no_p_tail', f'<html xmlns="{x}"><body>One.</body>Trailing</html>', 'One. Trailing'),
+            ('empty_body_tail', f'<html xmlns="{x}"><body/>Trailing</html>', 'Trailing'),
+            ('adj_spans_after', f'<html xmlns="{x}"><body><p>One.</p></body><span>A</span><span>B</span></html>', 'One. AB'),
+            ('spaced_spans_after', f'<html xmlns="{x}"><body><p>One.</p></body><span>A</span> <span>B</span></html>', 'One. A B'),
+            # Whitespace-only trailers and CJK (Chinese, Japanese, ruby).
+            ('ws_only_tail', f'<html xmlns="{x}"><body><p>One.</p></body> \n\t </html>', 'One.'),
+            ('zh_tail', f'<html xmlns="{x}"><body><p>第一段。</p></body>尾随文字</html>', '第一段。 尾随文字'),
+            ('ja_tail', f'<html xmlns="{x}"><body><p>最初の文。</p></body>続きの文</html>', '最初の文。 続きの文'),
+            ('ja_ruby_after', f'<html xmlns="{x}"><body><p>前。</p></body><ruby>漢字<rt>かんじ</rt></ruby>後</html>', '前。 かんじ後'),
+            # Hidden attributes, <head> exclusion, namespace prefixes.
+            ('hidden_body_tail', f'<html xmlns="{x}"><head><title>T</title></head><body><p hidden="">SEC</p></body>VIS</html>', 'VIS'),
+            ('hidden_after_body', f'<html xmlns="{x}"><head><title>T</title></head><body><p>One.</p></body><p hidden="">SEC</p>VIS</html>', 'One. VIS'),
+            ('aria_after_body', f'<html xmlns="{x}"><body><p>One.</p></body><div aria-hidden="true"><p>SEC</p></div>VIS</html>', 'One. VIS'),
+            ('head_title_excluded', f'<html xmlns="{x}"><head><title>Secret</title></head><body><p>One.</p></body>Trailing</html>', 'One. Trailing'),
+            ('head_stray_excluded', f'<html xmlns="{x}"><head><title>T</title><p>HeadStray</p></head><body><p>One.</p></body>Trailing</html>', 'One. Trailing'),
+            ('head_after_body', f'<html xmlns="{x}"><body><p>One.</p></body><head><title>Secret</title><p>No</p></head>Trailing</html>', 'One. Trailing'),
+            ('ns_prefix_tail', f'<x:html xmlns:x="{x}"><x:head><x:title>T</x:title></x:head><x:body><x:p>One.</x:p></x:body>Trailing</x:html>', 'One. Trailing'),
+            ('ns_prefix_p_after', f'<x:html xmlns:x="{x}"><x:head><x:title>T</x:title></x:head><x:body><x:p>One.</x:p></x:body><x:p>After</x:p></x:html>', 'One. After'),
+            # Malformed XHTML mismatched headings (with omit_hidden=False preserved).
+            ('malf_heading_no_br', f'<html xmlns="{x}"><body><h1>One</h2>Two</body></html>', 'One Two'),
+            ('malf_heading_hidden', f'<html xmlns="{x}"><body><h1>One</h2><p hidden="">Keep</p>Two<br></body></html>', 'One Keep Two'),
+            ('malf_heading_aria', f'<html xmlns="{x}"><body><h1>One</h2><p aria-hidden="true">Drop</p>Two<br></body></html>', 'One Two'),
+            ('malf_heading_inline', f'<html xmlns="{x}"><body><h1><span>One</h2>Two</body></html>', 'One Two'),
+            ('malf_heading_in_td', f'<html xmlns="{x}"><body><table><tr><td><h1>One</h2>Two</td></tr></table></body></html>', 'One Two'),
+            ('malf_heading_upper', f'<html xmlns="{x}"><body><H1>One</H2>Two<br></body></html>', 'One Two'),
+            ('malf_heading_template', f'<html xmlns="{x}"><body><h1>One</h2><template><p>Drop</p></template>Two<br></body></html>', 'One Two'),
+            ('malf_heading_cjk', f'<html xmlns="{x}"><body><h1>第一章</h2>続き<br></body></html>', '第一章 続き'),
+            ('malf_heading_and_tail', f'<html xmlns="{x}"><body><h1>One</h2>Two<br></body>Trailing</html>', 'One Two Trailing'),
+            ('malf_matched_cut_ent', f'<html xmlns="{x}"><body><h1>One</h1>Two &am', 'One Two &am'),
+        )
+        for name, doc, expected in cases:
+            with self.subTest(case=name):
+                raw = make_epub('', media_type=XHTML, raw_document=doc.encode('utf-8'), toc_links=[])
+                imp = ' '.join(extract_epub_text('t.epub', archive_bytes=raw).split())
+                aln = ' '.join(_load_bytes(raw).split())
+                self.assertEqual(expected, imp)
+                self.assertEqual(imp, aln)
+
+    def test_well_formed_non_visible_trailers_stay_byte_identical(self):
+        x = reader.XHTML_NS
+        base_doc = f'<html xmlns="{x}"><head><title>Secret</title></head><body><p>One.</p></body></html>'
+        base_text = _load_bytes(make_epub('', media_type=XHTML, raw_document=base_doc.encode('utf-8'), toc_links=[]))
+        for trailer in (
+            '\n',
+            '   \n\t  ',
+            '\n<!-- generated comment -->\n',
+            '\n<script>var x = 1;</script>\n',
+            '\n<style>p { color: black; }</style>\n',
+            '\n<template><p>No</p></template>\n',
+            '\n<div hidden=""><p>Sec</p></div>\n',
+        ):
+            with self.subTest(trailer=trailer):
+                doc = f'<html xmlns="{x}"><head><title>Secret</title></head><body><p>One.</p></body>{trailer}</html>'
+                raw = make_epub('', media_type=XHTML, raw_document=doc.encode('utf-8'), toc_links=[])
+                self.assertEqual(base_text, _load_bytes(raw))
+
+    def test_all_hidden_chapter_with_non_visible_trailer_still_refuses(self):
+        x = reader.XHTML_NS
+        for trailer in ('', '\n  ', '<!-- comment -->', '<script>var x = 1;</script>'):
+            with self.subTest(trailer=trailer):
+                doc = f'<html xmlns="{x}"><body><p hidden="">SEC</p></body>{trailer}</html>'
+                raw = make_epub('', media_type=XHTML, raw_document=doc.encode('utf-8'), toc_links=[])
+                with self.assertRaisesRegex(ValueError, r'no readable text after omitting HTML hidden elements'):
+                    _load_bytes(raw)
 
 
 class EpubReadersPropertyTests(unittest.TestCase):
@@ -955,6 +1050,89 @@ class EpubReadersPropertyTests(unittest.TestCase):
             self.assertEqual(expected_words, ra_words)
             for hid in hidden_tokens:
                 self.assertNotIn(hid, ra_words)
+
+    @given(
+        head_title=st.booleans(),
+        prefixed=st.booleans(),
+        body_kind=st.sampled_from([
+            'p', 'bare', 'mismatched_h1_h2', 'mismatched_h2_h4_br',
+            'mismatched_hidden', 'hidden_body_p',
+        ]),
+        trailers=st.lists(
+            st.sampled_from([
+                'text', 'ws', 'comment', 'script', 'style', 'p', 'span',
+                'hidden_p', 'cjk', 'template',
+            ]),
+            min_size=0,
+            max_size=4,
+        ),
+    )
+    @example(head_title=False, prefixed=False, body_kind='p', trailers=['text'])
+    @example(head_title=False, prefixed=False, body_kind='mismatched_h2_h4_br', trailers=[])
+    @example(head_title=True, prefixed=False, body_kind='hidden_body_p', trailers=['p'])
+    @example(head_title=True, prefixed=True, body_kind='p', trailers=['comment', 'text'])
+    @example(head_title=False, prefixed=False, body_kind='mismatched_hidden', trailers=['text'])
+    def test_xhtml_post_body_and_mismatched_heading_parity(
+        self, head_title, prefixed, body_kind, trailers
+    ):
+        x = reader.XHTML_NS
+        malformed = body_kind.startswith('mismatched_')
+        use_prefix = prefixed and not malformed
+        p = 'x:' if use_prefix else ''
+        ns = f'xmlns:x="{x}"' if use_prefix else f'xmlns="{x}"'
+        head = f'<{p}head><{p}title>HeadSecret</{p}title></{p}head>' if (head_title and not malformed) else ''
+
+        if body_kind == 'p':
+            body = f'<{p}p>BodyOne.</{p}p>'
+        elif body_kind == 'bare':
+            body = 'BodyBare.'
+        elif body_kind == 'mismatched_h1_h2':
+            body = '<h1>HeadOne</h2>AfterTwo'
+        elif body_kind == 'mismatched_h2_h4_br':
+            body = '<h1>One</h2>Two<br>'
+        elif body_kind == 'mismatched_hidden':
+            body = '<h1>One</h2><p hidden="">KeepHidden</p>Two<br>'
+        else:
+            body = f'<{p}p hidden="">SecretBody</{p}p>'
+
+        after = []
+        has_visible_after = False
+        for i, kind in enumerate(trailers):
+            if kind == 'text':
+                after.append(f'Trail{i}')
+                has_visible_after = True
+            elif kind == 'ws':
+                after.append('\n  ')
+            elif kind == 'comment':
+                after.append(f'<!-- note {i} -->')
+            elif kind == 'script' and not malformed:
+                after.append(f'<{p}script>var s{i}=1;</{p}script>')
+            elif kind == 'style' and not malformed:
+                after.append(f'<{p}style>.c{i}{{}}</{p}style>')
+            elif kind == 'p':
+                after.append(f'<{p}p>Para{i}.</{p}p>')
+                has_visible_after = True
+            elif kind == 'span':
+                after.append(f'<{p}span>Span{i}</{p}span>')
+                has_visible_after = True
+            elif kind == 'hidden_p' and not malformed:
+                after.append(f'<{p}p hidden="">Hid{i}</{p}p>')
+            elif kind == 'cjk':
+                after.append(f'続き{i}')
+                has_visible_after = True
+            elif kind == 'template':
+                after.append(f'<{p}template><{p}p>Tmpl{i}</{p}p></{p}template>')
+
+        if body_kind == 'hidden_body_p' and not has_visible_after:
+            after.append('VisFallback')
+        doc = f'<{p}html {ns}>{head}<{p}body>{body}</{p}body>{"".join(after)}</{p}html>'
+        raw = make_epub('', media_type=XHTML, raw_document=doc.encode('utf-8'), toc_links=[])
+        imp_words = reader.get_normalized_words(extract_epub_text('t.epub', archive_bytes=raw))
+        aln_words = reader.get_normalized_words(_load_bytes(raw))
+        self.assertEqual(imp_words, aln_words)
+        self.assertNotIn('headsecret', aln_words)
+        if not malformed:
+            self.assertNotIn('secretbody', aln_words)
 
 
 if __name__ == '__main__':

@@ -2184,6 +2184,34 @@ def _parse_html_soup(markup):
 _HTML5_SHORT_COMMENT_RE = re.compile(rb'<!--(-?)>')
 
 
+def _element_has_visible_text(element) -> bool:
+    """Return whether an lxml subtree holds non-whitespace text outside skipped tags."""
+    stack = [element]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node.tag, str) or node.tag.lower() in HTML_SKIPPED_TAGS:
+            continue
+        if node.text and node.text.strip():
+            return True
+        for child in node:
+            if child.tail and child.tail.strip():
+                return True
+            stack.append(child)
+    return False
+
+
+def _has_visible_after_body(body, siblings) -> bool:
+    """Return whether ``body.tail`` or any post-body sibling carries visible text."""
+    if body.tail and body.tail.strip():
+        return True
+    for sibling in siblings:
+        if sibling.tail and sibling.tail.strip():
+            return True
+        if _element_has_visible_text(sibling):
+            return True
+    return False
+
+
 def _get_epub_item_content(item):
     """Return what ``load_epub`` hands ``html.parser`` for one spine item.
 
@@ -2193,10 +2221,12 @@ def _get_epub_item_content(item):
     the comment (#2707). A space after ``<!--`` keeps such a comment whole;
     elsewhere (CDATA, a PI or a DOCTYPE) lxml still ends the construct at
     the same ``>`` and reads the same text after it.
-    Serialize ``body`` directly with ``pretty_print=False`` and
-    ``with_tail=False`` instead of calling ``EpubHtml.get_content()``:
-    EbookLib's method drops ``body.text`` (#3704) and inserts pretty-print
-    newlines between adjacent inline tags (#3705).
+    Serialize ``body`` directly with ``pretty_print=False`` instead of calling
+    ``EpubHtml.get_content()``: EbookLib's method drops ``body.text`` (#3704)
+    and inserts pretty-print newlines between adjacent inline tags (#3705).
+    Keep ``body.tail`` and post-``body`` siblings when they hold visible text
+    (#3952), while omitting whitespace-only or non-visible trailers so
+    well-formed chapters stay byte-identical.
     """
     if isinstance(item, epub.EpubHtml) and isinstance(item.content, bytes):
         from ebooklib.utils import parse_html_string
@@ -2209,10 +2239,24 @@ def _get_epub_item_content(item):
         body = html_tree.find('body')
         if body is None:
             return b''
-        return etree.tostring(
+        siblings = list(body.itersiblings())
+        if not _has_visible_after_body(body, siblings):
+            return etree.tostring(
+                body, pretty_print=False, encoding='utf-8',
+                xml_declaration=True, with_tail=False,
+            )
+        parts = [etree.tostring(
             body, pretty_print=False, encoding='utf-8',
-            xml_declaration=True, with_tail=False,
+            xml_declaration=True, with_tail=True,
+        )]
+        parts.extend(
+            etree.tostring(
+                sibling, pretty_print=False, encoding='utf-8',
+                xml_declaration=False, with_tail=True,
+            )
+            for sibling in siblings
         )
+        return b''.join(parts)
     return item.get_content()
 
 
@@ -5025,17 +5069,18 @@ def _load_epub(path, html5_reader):
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
                          or html and '<![CDATA[' in decoded_text)
-            if projected or html and (
-                    'hidden' in folded or '<ruby' in folded or '</h' in folded or '<template' in folded
+            if projected or '</h' in folded or html and (
+                    'hidden' in folded or '<ruby' in folded or '<template' in folded
                     or _HTML_CUT_ENTITY_RE.search(decoded_text)):
                 chapter = HtmlFlowParser.read_chapter(decoded_text, omit_hidden=html)
                 # A chapter that only mentions the word keeps EbookLib's own
                 # reading. EbookLib's parser would nest the next part of a ruby
                 # in the one before it, and drop it with a reading, and would
-                # leave a mismatched heading open (#3707).
-                if (projected or chapter.has_hidden or chapter.ruby_part_ended
-                        or chapter.heading_mismatched or chapter.has_template
-                        or _HTML_CUT_ENTITY_RE.search(decoded_text)):
+                # leave a mismatched heading open (#3707, #3952).
+                if (projected or chapter.heading_mismatched or html and (
+                        chapter.has_hidden or chapter.ruby_part_ended
+                        or chapter.has_template
+                        or _HTML_CUT_ENTITY_RE.search(decoded_text))):
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
         item.content = _utf8_markup(decoded_text)
@@ -5105,7 +5150,7 @@ def _load_epub(path, html5_reader):
             # removed non-whitespace text and no visible text remains after the
             # cut. "Visible" is the shared walker's answer on the substituted
             # XML, not ebooklib's body-only text: flow content outside <body>
-            # is visible (origin/main's load just cannot narrate it) and a
+            # is visible (load_epub keeps post-body content too, #3952) and a
             # head <title> is not. An empty visible chapter, a hidden body
             # beside visible siblings, or a document with only hidden void
             # elements (<br hidden/>, <img hidden/>) keeps origin/main's
