@@ -6,13 +6,15 @@ The routes do this in `routers.voices._apply_book_voice_update`.
 from contextlib import ExitStack, contextmanager, suppress
 import json
 import os
+from typing import Any
 
 from project import ProjectManager
 from review_startup import get_safe_error
-from speaker_identity import get_validated_alias_graph
+from speaker_identity import get_person_key, get_validated_alias_graph
 from take_retention import admit_take_history_edit
-from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_resolved_speaker, get_row_narrator_selection,
-                 get_voice_config_key, resolve_flat_ensemble_members, voice_category)
+from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_configured_narrator_spelling, get_effective_saved_alias,
+                 get_resolved_speaker, get_row_narrator_selection, get_voice_alias, get_voice_config_key,
+                 resolve_flat_ensemble_members, voice_category)
 from utils import file_lock
 from voice_candidates import USED_BY_CATEGORY, get_voice_identity
 from voice_manifest import get_resolved_adapter_path
@@ -94,6 +96,59 @@ class _BookLines(ProjectManager):
         )
 
 
+def get_person_words(name: str) -> tuple[str, ...]:
+    """Word tokens of `get_person_key(name)`: punctuation variants (`Pip.`/`pip`, `Mr. Smith`/`Mr Smith`)
+    share words while space-split people (`ANNA BELL`/`ANN ABELL`) differ (#3699)."""
+    return tuple(part for part in get_person_key(name) if any(ch.isalnum() for ch in part))
+
+
+def is_same_person_card(name: str, card_name: str) -> bool:
+    """Whether a card found by its spelling belongs to the person, and not to one whose name has the space elsewhere."""
+    return name == card_name or bool(words := get_person_words(name)) and words == get_person_words(card_name)
+
+
+def get_voice_card_entry(
+    voices: dict | None,
+    speaker: str,
+    *,
+    same_person_only: bool = False,
+) -> tuple[str | None, Any]:
+    """The single shared lookup of a saved voice card by speaker name (Rule 15).
+
+    Returns ``(stored_key, entry)``. Exact keys are returned verbatim (including
+    canonical ``None`` and malformed non-dict entries so exact-key validators
+    keep failing loudly). When ``speaker`` is absent, resolves through
+    ``tts.get_voice_config_key`` and returns only a valid dict card (so a
+    damaged card under another spelling never closes or breaks ``speaker``).
+    With ``same_person_only=True``, ignores a cross-person space-split match
+    such as ``ANNA BELL`` for ``ANN ABELL``.
+    """
+    if not isinstance(voices, dict):
+        return None, None
+    if speaker in voices:
+        return speaker, voices[speaker]
+    key = get_voice_config_key(speaker, voices)
+    if key not in voices and key in NARRATOR_SPELLINGS:  # the link of one spelling speaks for the other one too
+        linked = get_configured_narrator_spelling(voices)
+        key = linked if linked and get_effective_saved_alias(voices, linked, 0) else key
+    if key in voices and isinstance(voices[key], dict):
+        if same_person_only and not is_same_person_card(speaker, key):
+            return None, None
+        return key, voices[key]
+    return None, None
+
+
+def get_card_for_new_voice(voices, speaker):
+    """The saved card that a new voice of `speaker` goes on. A name without a card goes on with the versions, timelines and
+    saved voices of another spelling of the person. A link stays on the card that has it."""
+    found, card = get_voice_card_entry(voices, speaker)
+    if found in (None, speaker):
+        return card
+    if get_person_key(found) != get_person_key(speaker):
+        return None
+    return {field: value for field, value in card.items() if field not in ("alias", "alias_of")}
+
+
 def get_speaking_name(name, voices):
     """The name whose card the renderer speaks a name with: its own, another spelling's or a linked one. None: no voice."""
     try:
@@ -151,9 +206,11 @@ def get_voices_with_kept_names(before, after, names, failed=()):
             after = {name: card for name, card in after.items() if name != speaker}
             after.update({speaker: before[speaker]} if speaker in before else {})
     links = get_spelling_links(before, spoken)
+    linked = {name for name in spoken for key, card in [get_voice_card_entry(before, name)]
+              if isinstance(card, dict) and get_voice_alias(card) and after.get(key) == card}  # they follow the link, like the name on the card
     kept = {name: links.get(name) or before[name] for name in spoken
             if not (speaker := get_speaking_name(name, after))
-            or name not in after and (speaker != get_speaking_name(name, before)
+            or name not in after and (speaker != get_speaking_name(name, before) and name not in linked
                                       or is_card_shared_by_chance(name, after) and not is_card_shared_by_chance(name, before))}
     after = {**after, **kept}
     for link in links.values():  # two spellings of one name must not link to two names: the save refuses that
@@ -161,8 +218,24 @@ def get_voices_with_kept_names(before, after, names, failed=()):
         if isinstance(card, dict) and card.get("alias_of"):
             link["alias_of"] = card["alias_of"]
     try:
-        get_validated_alias_graph({name: card["alias_of"] for name, card in after.items() if isinstance(card, dict) and card.get("alias_of")})
-    except ValueError:  # another spelling links to someone else. A copy of the shared card needs no link
+        get_validated_alias_graph({name: card["alias_of"] for name, card in after.items()
+                                   if isinstance(card, dict) and card.get("alias_of")})
+        for name in kept:
+            if name not in links:
+                continue
+            current, seen = name, set()
+            for _ in range(16):
+                if current in seen:
+                    raise ValueError(f"alias cycle reached from {name}")
+                seen.add(current)
+                card = after.get(current)
+                alias = get_voice_alias(card) if isinstance(card, dict) else None
+                if alias is None:
+                    break
+                current = alias
+            else:
+                raise ValueError(f"alias chain exceeded 16 hops from {name}")
+    except ValueError:  # another spelling links to someone else or closes a legacy loop. A copy needs no link
         after.update({name: get_speaking_card(name, before) for name in kept if name in links})
     return after
 
