@@ -98,9 +98,12 @@ _EMBEDDING_MODEL_ID = "speechbrain/spkrec-ecapa-voxceleb"
 def load_model(savedir, device):
     print("Loading SpeechBrain ECAPA-TDNN speaker embedding model...")
     from speechbrain.inference.speaker import EncoderClassifier
+    from speechbrain.utils.fetching import FetchConfig
+    from model_revisions import get_model_revision
     model = EncoderClassifier.from_hparams(
         source=_EMBEDDING_MODEL_ID,
         savedir=str(savedir),
+        fetch_config=FetchConfig(revision=get_model_revision(_EMBEDDING_MODEL_ID)),
         run_opts={"device": device},
     )
     model.eval()
