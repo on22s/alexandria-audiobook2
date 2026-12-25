@@ -5,6 +5,7 @@ crash-recovery rollback, old saved layouts/cards, and the real `/api/review_scri
 with a stand-in model and real audio files on disk. All text and voices are synthetic.
 """
 import contextlib
+import copy
 from functools import partial
 import hashlib
 import io
@@ -29,6 +30,7 @@ import review_script
 from timeline_anchors import resolve_timeline_anchors
 from routers import script as script_routes
 import script_selection_binding as binding
+from speech_policy import SIGNS_OF_3768
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from take_retention import make_retained_take
 from tests.test_generation_model_binding import config as gen_config
@@ -713,6 +715,24 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
         rows_p = self.publish_review(book_p, self.after, {"Al": "Alice"})
         self.assert_kept(book_p, rows_p[0], book_p.rows[0], "Alice")
         self.assert_reset(rows_p[2], book_p.rows)
+
+        # So must a line that was cut before #3831, whose rule is bound to the words of that time ("1️⃣" is "1" today).
+        for speaker, keeps in (("Al", False), (None, True)):
+            with self.subTest(rule_for=speaker):
+                def add_former_rule(_root, rows, _token, speaker=speaker):
+                    add_scoped_rule(_root, rows, _token)
+                    rows[2]["pronunciation_rules"][0]["restrictions"] = {"speaker": speaker} if speaker else {}
+
+                before, after = copy.deepcopy((self.before, self.after))
+                before[2]["text"] = after[2]["text"] = "Press 1️⃣ when the train arrives."
+                book_f = self.seed_book(
+                    before, {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)},
+                    layout={"contextual_breaks": SIGNS_OF_3768}, modify_rows=add_former_rule)
+                rows_f = self.publish_review(book_f, after, {"Al": "Alice"})
+                if keeps:
+                    self.assert_kept(book_f, rows_f[2], book_f.rows[2], "Alice")
+                else:
+                    self.assert_reset(rows_f[2], book_f.rows)
 
     def test_crash_recovery_rolls_back_audio_and_voices_together(self):
         book = self.seed_book(

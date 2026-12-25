@@ -15,6 +15,8 @@ from unittest.mock import patch
 import generate_script as single
 from project import ProjectManager, group_into_chunks
 import script_selection_binding as binding
+from speech_policy import SIGNS_OF_3768
+from speech_text import get_speech_normalization
 from take_retention import make_retained_take
 from tests.test_generation_model_binding import config
 from tests.test_support import write_three_pass_completion_manifest
@@ -184,6 +186,23 @@ class PublicationTests(unittest.TestCase):
                         self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
                     if mode == 'app':
                         self.assertEqual(2 if contextual else 3, grouping.call_count)
+
+    def test_a_line_cut_before_the_newer_sign_rules_keeps_its_cuts_and_its_audio(self):
+        """The rules of #3831 and later issues are for new books. A saved one is still cut the way it was."""
+        # Its pronunciation rules are bound to the words of that time as well: "1️⃣" is "1" today.
+        script = [dict(LINES[0], text='He left.\n♥ ◆ ♥\nPress 1️⃣ now.'), LINES[1],
+                  dict(LINES[0], text='Ann closed the gate.')]
+        for mode in ('app', 'review'):
+            with self.subTest(mode=mode):
+                old = self.seed(script, contextual_breaks=SIGNS_OF_3768)
+                kept = ['He left. heart', 'heart Press 1️⃣ now.', LINES[1]['text']]
+                self.assertEqual([*kept, 'Ann closed the gate.'], [row['text'] for row in old])
+                new = self.publish(mode, [*script[:2], dict(script[2], text='Ann opened the gate.')])
+                self.assertEqual(old[:-1], new[:-1])
+                self.assertEqual('Ann opened the gate.', new[-1]['text'])
+                self.assert_fresh(new[-1], old)
+                for row in old[:-1]:
+                    self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
 
     def test_a_book_that_both_layouts_explain_gets_todays_cuts(self):
         """It has no cut inside a quotation, so a new line can follow today's rule at no loss."""
@@ -1090,6 +1109,23 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([{**old[1], 'id': 0, 'source_entry_indices': [0]}], self.publish('review', [LINES[1]]))
 
     def test_real_take_proof_survives_only_with_matching_dependencies(self):
+        self.check_real_take_proof()
+
+    def test_a_take_with_the_words_from_before_the_newer_sign_rules_survives(self):
+        """Its proof holds the words that it says: nothing for "❤️", which says "heart" today."""
+        def get_saved_reading(text, *_):
+            return get_speech_normalization(text, SIGNS_OF_3768)
+        text = 'She wrote that I ❤️ you, and I waited by the gate.'
+        self.assertNotEqual(get_saved_reading(text), get_speech_normalization(text))
+
+        @contextlib.contextmanager
+        def render_as_saved():
+            with patch('project.get_speech_normalization', get_saved_reading), \
+                 patch('take_history_fixture.get_speech_normalization', get_saved_reading):
+                yield
+        self.check_real_take_proof(text, render_as_saved)
+
+    def check_real_take_proof(self, text=None, rendering=contextlib.nullcontext):
         from tests.test_take_publication import TakePublicationTests
         fixture = TakePublicationTests()
         with fixture.fixture() as (root, manager, _, _), fixture.owner():
@@ -1098,6 +1134,9 @@ class PublicationTests(unittest.TestCase):
                 {'NARRATOR': dict(type='custom', voice='Ryan', seed=42)}))
             Path(manager.config_path).write_bytes(encode({'tts': engine.get_model_settings()}))
             row = manager.load_chunks()[0]
+            if text:
+                manager.save_chunks([{**row, 'text': text}])
+                row = manager.load_chunks()[0]
             source = root / 'source.txt'
             source.write_bytes(row['text'].encode())
             state = root / 'state.json'
@@ -1107,11 +1146,12 @@ class PublicationTests(unittest.TestCase):
             Path(manager.script_path).write_bytes(script)
             (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
                 selection['book_token'], selection['source_sha256'], script, source_path=str(source))))
-            parent, admission = fixture.admission(manager, engine, row)
-            pcm, _, synthesis, observed = fixture.render(root, engine, parent, row)
-            manager._publish_generated_chunk_audio({**row, '_synthesis_receipt': synthesis,
-                '_speech_input': observed}, str(pcm), 'NARRATOR',
-                recovery_parent=parent, publication_admission=admission)
+            with rendering():
+                parent, admission = fixture.admission(manager, engine, row)
+                pcm, _, synthesis, observed = fixture.render(root, engine, parent, row)
+                manager._publish_generated_chunk_audio({**row, '_synthesis_receipt': synthesis,
+                    '_speech_input': observed}, str(pcm), 'NARRATOR',
+                    recovery_parent=parent, publication_admission=admission)
             origin = manager.load_chunks()[0]
             proof = origin['take_publication']
             self.assertEqual(3, proof['version'])

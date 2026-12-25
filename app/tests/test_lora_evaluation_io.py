@@ -1,5 +1,5 @@
 """CPU PCM evaluation preserves evidence while avoiding repeated production I/O."""
-from tests.test_support import SyntheticEvaluationEngine
+from tests.test_support import SyntheticEvaluationEngine, get_speechbrain_fetching_modules
 import contextlib
 import io
 import json
@@ -28,7 +28,7 @@ class EvaluationIoTests(unittest.TestCase):
             manifest=root/'manifest.json';manifest.write_text(json.dumps(entries));before=(adapter/'adapter_model.safetensors').read_bytes()
             classifier=SimpleNamespace(from_hparams=lambda **kwargs:SimpleNamespace(eval=lambda:None))
             argv=['evaluate_lora.py','--manifest',str(manifest),'--models-dir',tmp,'--config',str(root/'missing-config.json'),'--device','cpu']
-            with patch.dict(sys.modules,{'torch':ModuleType('torch'),'speechbrain':ModuleType('speechbrain'),'speechbrain.inference':ModuleType('speechbrain.inference'),'speechbrain.inference.speaker':SimpleNamespace(EncoderClassifier=classifier)}),patch.object(sys,'argv',argv),patch.object(evaluation,'resolve_device',return_value='cpu'),patch.object(evaluation,'TTSEngine',engine_type),patch.object(evaluation,'get_speaker_similarity',return_value=.9),patch.object(evaluation,'apply_evaluation_seed'),patch.object(evaluation,'get_checkpoint_sha256',wraps=evaluation.get_checkpoint_sha256) as hash_file,patch.object(evaluation,'atomic_json_write',wraps=evaluation.atomic_json_write) as write,contextlib.redirect_stdout(io.StringIO()):
+            with patch.dict(sys.modules,{**get_speechbrain_fetching_modules(),'torch':ModuleType('torch'),'speechbrain':ModuleType('speechbrain'),'speechbrain.inference':ModuleType('speechbrain.inference'),'speechbrain.inference.speaker':SimpleNamespace(EncoderClassifier=classifier)}),patch.object(sys,'argv',argv),patch.object(evaluation,'resolve_device',return_value='cpu'),patch.object(evaluation,'TTSEngine',engine_type),patch.object(evaluation,'get_speaker_similarity',return_value=.9),patch.object(evaluation,'apply_evaluation_seed'),patch.object(evaluation,'get_checkpoint_sha256',wraps=evaluation.get_checkpoint_sha256) as hash_file,patch.object(evaluation,'atomic_json_write',wraps=evaluation.atomic_json_write) as write,contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0,evaluation.main())
             writes=[call for call in write.call_args_list if str(call.args[1])==str(manifest)]
             with self.subTest(kind="manifest_writes"):self.assertEqual(2 if cached_tail else 1,len(writes))

@@ -6,7 +6,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import socket
@@ -43,29 +42,20 @@ def get_default_workers():
 UNIT_TEST_REQUIREMENTS = (('requirements-test.txt', ''), ('requirements-test-gradio.txt', '--no-deps '))
 
 
-def _test_requirement_marker_matches(marker):
-    match = re.fullmatch(r'python_version\s*(==|!=|<=|>=|<|>)\s*["\'](\d+\.\d+)["\']', marker.strip())
-    if not match:
-        raise ValueError(f'Unsupported unit test dependency marker: {marker}')
-    op, raw = match.groups()
-    target = tuple(int(part) for part in raw.split('.'))
-    current = sys.version_info[:len(target)]
-    return {'==': current == target, '!=': current != target, '<=': current <= target,
-            '>=': current >= target, '<': current < target, '>': current > target}[op]
-
-
 def get_unit_test_dependency_errors():
+    from packaging.markers import Marker
+
+    environment = {
+        'python_version': f'{sys.version_info[0]}.{sys.version_info[1]}',
+        'python_full_version': f'{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}',
+    }
     errors = []
     for line in [line for name, _ in UNIT_TEST_REQUIREMENTS
                  for line in Path(__file__).with_name(name).read_text(encoding='utf-8').splitlines()]:
-        requirement = line.partition('#')[0].strip()
-        if not requirement:
+        requirement, _, marker = (part.strip() for part in line.partition('#')[0].partition(';'))
+        if not requirement or (marker and not Marker(marker).evaluate(environment)):
             continue
-        spec, has_marker, marker = requirement.partition(';')
-        if has_marker and not _test_requirement_marker_matches(marker):
-            continue
-        spec = spec.strip()
-        name, separator, expected = spec.partition('==')
+        name, separator, expected = requirement.partition('==')
         if not separator or not name or not expected:
             raise ValueError(f'Unit test dependency must be version-pinned: {requirement}')
         try:
@@ -73,7 +63,7 @@ def get_unit_test_dependency_errors():
         except metadata.PackageNotFoundError:
             installed = 'missing'
         if installed != expected:
-            errors.append(f'{spec} (installed: {installed})')
+            errors.append(f'{requirement} (installed: {installed})')
     return errors
 
 
