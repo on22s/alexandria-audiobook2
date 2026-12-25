@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 from editor_poll_snapshot import get_snapshot_digest
 import os
 import re
@@ -37,6 +38,9 @@ _BOOK_METADATA_NAMES = {
     name.casefold() for name in (JOURNAL, JOURNAL + '.lock', *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL)
 }
 MAX_BOOK_JOURNAL_BYTES = 32 * 1024**2
+MAX_BOOK_SNAPSHOT_STATE_BYTES = 4 * 1024**2
+MAX_BOOK_SNAPSHOT_VOICE_BYTES = 64 * 1024**2
+MAX_BOOK_SNAPSHOT_SCRIPT_BYTES = 512 * 1024**2
 MAX_LEGACY_CLEANUP_ENTRIES = 65536
 _held_books = ContextVar('held_book_state_scopes', default=())
 # True while a request only reads: a damaged export record stops changes, not readers.
@@ -2793,9 +2797,14 @@ def _read_book_placeholder(evidence, *, path=None, dir_fd=None, name=None):
         return None
     if stat.S_ISLNK(info.st_mode) or stat.S_IMODE(info.st_mode) != _PLACEHOLDER_MODE[kind]:
         return None
-    if expected is not None and [info.st_dev, info.st_ino] != list(expected):
-        return None
+    if expected is not None:
+        if (not isinstance(expected, (list, tuple)) or len(expected) != 2
+                or not all(type(item) is int and item >= 0 for item in expected)
+                or [info.st_dev, info.st_ino] != list(expected)):
+            return None
     if evidence.get('generation') is not None:
+        if not _valid_book_file_generation(evidence['generation']):
+            return None
         try:
             generation = get_book_file_generation(
                 str(path) if path is not None else name, dir_fd=None if path is not None else dir_fd)
@@ -6560,17 +6569,121 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
 
 
 
+def _reject_snapshot_json_constant(_token):
+    raise ValueError("Book snapshot JSON contains a non-finite number")
+
+
+def _parse_finite_snapshot_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Book snapshot JSON contains a non-finite number")
+    return value
+
+
+def _loads_snapshot_json(raw, *, label):
+    """Parse one snapshot JSON document with finite-number and depth bounds."""
+    from voice_config_store import is_voice_config_depth_exceeded
+    def _unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{label} JSON contains duplicate keys")
+            result[key] = value
+        return result
+    try:
+        parsed = json.loads(
+            raw,
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_snapshot_json_constant,
+            parse_float=_parse_finite_snapshot_float,
+        )
+    except RecursionError as error:
+        raise ValueError(f"{label} JSON is too deeply nested") from error
+    if is_voice_config_depth_exceeded(parsed):
+        raise ValueError(f"{label} JSON is too deeply nested")
+    return parsed
+
+
+def _read_book_snapshot_bytes(path, *, limit, required=False, label="Book snapshot file"):
+    """Read one bounded regular snapshot file without following symlinks."""
+    info = _get_book_path_info(path, follow_symlinks=False)
+    if info is None:
+        if required:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+        return None
+    reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+    if (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode)
+            or (reparse and getattr(info, 'st_file_attributes', 0) & reparse)):
+        raise ValueError(f"{label} must be a regular file")
+    if info.st_size > limit:
+        raise ValueError(f"{label} exceeds its size limit")
+    before = _book_info_version(info)
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+             | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.EISDIR,
+                           getattr(errno, 'EMLINK', -1), getattr(errno, 'ENXIO', -1)):
+            raise ValueError(f"{label} must be a regular file") from error
+        if error.errno == errno.ENOENT and not required:
+            return None
+        raise
+    try:
+        stream = os.fdopen(descriptor, 'rb')
+        descriptor = None
+        with stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                raise ValueError(f"{label} must be a regular file")
+            if opened.st_size > limit:
+                raise ValueError(f"{label} exceeds its size limit")
+            if _book_info_version(opened) != before:
+                raise ValueError(f"{label} changed while opening")
+            chunks = []
+            remaining = limit + 1
+            while remaining > 0:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            raw = b''.join(chunks)
+            if len(raw) > limit:
+                raise ValueError(f"{label} exceeds its size limit")
+            after = os.fstat(stream.fileno())
+            if len(raw) != opened.st_size or _book_info_version(after) != before:
+                raise ValueError(f"{label} changed while reading")
+            return raw
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _validate_book_identity_fields(state):
+    """Validate consumed book-identity fields on read without coercing types."""
+    active_book_id = state.get("active_book_id")
+    if active_book_id is not None and not isinstance(active_book_id, str):
+        raise ValueError("Book state active_book_id must be a string")
+    book_generation = state.get("book_generation")
+    if type(book_generation) is bool or (
+            isinstance(book_generation, float) and not math.isfinite(book_generation)):
+        raise ValueError("Book state book_generation must be valid")
+    return active_book_id, book_generation
+
+
 def get_book_operation_identity(data_dir, *, state=None):
     """Read the selected book generation independently of edits within the book."""
     root, _identity = _direct_book_root(data_dir)
     if state is None:
         from project_scope_files import capture_scope_file
         proof, raw = capture_scope_file(root, 'state.json',
-            limit=4 * 1024**2, include_bytes=True)
-        state = json.loads(raw) if proof['exists'] else {}
+            limit=MAX_BOOK_SNAPSHOT_STATE_BYTES, include_bytes=True)
+        state = _loads_snapshot_json(raw, label="Book state") if proof['exists'] else {}
     if not isinstance(state, dict):
         raise ValueError("Invalid book identity")
-    return [str(root), state.get("active_book_id"), state.get("book_generation")]
+    active_book_id, book_generation = _validate_book_identity_fields(state)
+    return [str(root), active_book_id, book_generation]
 
 
 def get_book_operation_token(data_dir, *, state=None):
@@ -6588,33 +6701,35 @@ def get_book_snapshot(data_dir, allow_missing_script=False, include_voices=True,
     ``None`` would mean a genuinely missing Script.
     """
     root = Path(data_dir)
-    state_path = root / "state.json"
-    # Deep already-stored JSON must be a clear corrupt-data refusal,
-    # never an unhandled RecursionError 500: convert only this
-    # data-read parse boundary to ValueError.
-    try:
-        state = json.loads(state_path.read_bytes()) if _get_book_path_info(state_path, follow_symlinks=True) else {}
-    except RecursionError as error:
-        raise ValueError("Book state JSON is too deeply nested") from error
-    script_path = root / "annotated_script.json"
-    script_bytes = script_path.read_bytes() if (include_script and (not allow_missing_script or _get_book_path_info(script_path, follow_symlinks=True))) else None
-    voice_path = root / "voice_config.json"
-    try:
-        voices = json.loads(voice_path.read_bytes()) if include_voices and _get_book_path_info(voice_path, follow_symlinks=True) else {}
-    except RecursionError as error:
-        raise ValueError("Voice configuration JSON is too deeply nested") from error
+    state_raw = _read_book_snapshot_bytes(
+        root / "state.json",
+        limit=MAX_BOOK_SNAPSHOT_STATE_BYTES,
+        required=False,
+        label="Book state",
+    )
+    state = _loads_snapshot_json(state_raw, label="Book state") if state_raw is not None else {}
+    script_bytes = (
+        _read_book_snapshot_bytes(
+            root / "annotated_script.json",
+            limit=MAX_BOOK_SNAPSHOT_SCRIPT_BYTES,
+            required=not allow_missing_script,
+            label="Active script",
+        )
+        if include_script else None
+    )
+    voice_raw = (
+        _read_book_snapshot_bytes(
+            root / "voice_config.json",
+            limit=MAX_BOOK_SNAPSHOT_VOICE_BYTES,
+            required=False,
+            label="Voice configuration",
+        )
+        if include_voices else None
+    )
+    voices = _loads_snapshot_json(voice_raw, label="Voice configuration") if voice_raw is not None else {}
     if not isinstance(state, dict) or not isinstance(voices, dict):
         raise ValueError("Book state and voices must be objects")
-    # Structured read boundary (portable #11078): some runtimes parse
-    # deep voice JSON successfully where others raise RecursionError in
-    # json.loads above, leaving the response encoder to fail outside the
-    # route's ValueError mapping. Enforce the ONE shared 100-depth bound
-    # (iterative, no serialization) on every read, independent of the
-    # decoder runtime. No coercion/drop; programmer failures stay visible
-    # (this check itself only raises the corrupt-data ValueError).
-    from voice_config_store import is_voice_config_depth_exceeded
-    if is_voice_config_depth_exceeded(voices):
-        raise ValueError("Voice configuration JSON is too deeply nested")
+    _active_book_id, _ = _validate_book_identity_fields(state)
     identity = {key:state.get(key) for key in ("active_book_id", "input_file_path", "book_generation")}
     # Narrow consumed-path validation only: the Path fallback below
     # consumes input_file_path solely when no active_book_id is present.
@@ -6622,9 +6737,9 @@ def get_book_snapshot(data_dir, allow_missing_script=False, include_voices=True,
     # (clear ValueError), never an unmapped TypeError; str/None/missing
     # fallbacks and all other state metadata are preserved untouched.
     _input_file_path = state.get("input_file_path")
-    if not state.get("active_book_id") and _input_file_path is not None and not isinstance(_input_file_path, str):
+    if not _active_book_id and _input_file_path is not None and not isinstance(_input_file_path, str):
         raise ValueError("Book state input_file_path must be a string")
-    book_id = state.get("active_book_id") or Path(_input_file_path or "").stem or "active_book"
+    book_id = _active_book_id or Path(_input_file_path or "").stem or "active_book"
     return {"identity":identity, "book_id":book_id, "script_bytes":script_bytes,
             "script_sha256":hashlib.sha256(script_bytes).hexdigest() if script_bytes is not None else None, "voices":voices}
 
