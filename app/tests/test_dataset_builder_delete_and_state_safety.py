@@ -97,20 +97,31 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
         hidden_file = self.builder_dir / ".hidden_file"
         hidden_file.write_bytes(b"hidden file must survive")
 
+        lead_space_hidden = self.builder_dir / " .hidden"
+        lead_space_hidden.mkdir()
+        (lead_space_hidden / "state.json").write_text(
+            json.dumps({"description": "hidden", "global_seed": "", "samples": []}),
+            encoding="utf-8",
+        )
+        drive_dir = self.builder_dir / "C:foo"
+        drive_dir.mkdir()
+
         with TestClient(self.app) as client:
-            for target in (".hidden_meta", ".hidden_file", ".missing_hidden", "..hidden"):
+            for target in (".hidden_meta", ".hidden_file", ".missing_hidden", "..hidden", " .hidden", "%20.hidden", "C:foo"):
                 with self.subTest(target=target):
                     response = client.delete(f"/api/dataset_builder/{target}")
                     self.assertEqual(400, response.status_code, response.text)
                     self._assert_no_local_path_leaked(response)
 
-            for direct in (".hidden_meta", "alias/../.hidden_meta", "healthy/.hidden", "healthy/sub", "healthy\\sub", "a\x00b"):
+            for direct in (".hidden_meta", " .hidden", "\t.hidden", "C:foo", "alias/../.hidden_meta", "healthy/.hidden", "healthy/sub", "healthy\\sub", "a\x00b"):
                 with self.subTest(direct=direct):
                     with self.assertRaises(HTTPException) as raised:
                         asyncio.run(dataset_builder.dataset_builder_delete(direct))
                     self.assertEqual(400, raised.exception.status_code)
 
         self.assertTrue(hidden_dir.is_dir())
+        self.assertTrue(lead_space_hidden.is_dir())
+        self.assertTrue(drive_dir.is_dir())
         self.assertEqual(b"must survive", hidden_marker.read_bytes())
         self.assertEqual(b"hidden file must survive", hidden_file.read_bytes())
 
@@ -118,6 +129,12 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
         hidden_dir = self.builder_dir / ".hidden_meta"
         hidden_dir.mkdir()
         (hidden_dir / "state.json").write_text(
+            json.dumps({"description": "secret", "global_seed": "", "samples": []}),
+            encoding="utf-8",
+        )
+        lead_space_hidden = self.builder_dir / " .hidden"
+        lead_space_hidden.mkdir()
+        (lead_space_hidden / "state.json").write_text(
             json.dumps({"description": "secret", "global_seed": "", "samples": []}),
             encoding="utf-8",
         )
@@ -129,6 +146,7 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
         names = [item["name"] for item in response.json()]
         self.assertEqual(["healthy", "voice.v2"], names)
         self.assertNotIn(".hidden_meta", names)
+        self.assertNotIn(" .hidden", names)
 
     def test_sibling_routes_reject_dot_prefixed_names_without_targeting_non_dot_project(self):
         # Create both `.hidden` and `hidden` so a sanitizer stripping leading dots
@@ -358,7 +376,23 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
         self.assertEqual(wav_bytes, (self.datasets_dir / "mixed_rows" / "ref.wav").read_bytes())
         self.assertEqual("Clean sample line.", (self.datasets_dir / "mixed_rows" / "ref_text.txt").read_text(encoding="utf-8"))
 
-    # ── #4078: Corrupt state.json (null/int samples, non-dict, invalid UTF-8, depth-1500 JSON) ──
+        bad_text_proj = self.builder_dir / "non_str_ref_text"
+        bad_text_proj.mkdir()
+        _write_synthetic_wav(bad_text_proj / "sample_000.wav")
+        (bad_text_proj / "state.json").write_text(
+            json.dumps({"description": "warm", "global_seed": "", "samples": [{"text": 123, "status": "done"}]}),
+            encoding="utf-8",
+        )
+        with TestClient(self.app) as client:
+            bad_save = client.post("/api/dataset_builder/save", json={"name": "non_str_ref_text"})
+        self.assertEqual(200, bad_save.status_code, bad_save.text)
+        self.assertEqual("", (self.datasets_dir / "non_str_ref_text" / "ref_text.txt").read_text(encoding="utf-8"))
+        saved_meta = json.loads(
+            (self.datasets_dir / "non_str_ref_text" / "metadata.jsonl").read_text(encoding="utf-8").strip()
+        )
+        self.assertEqual("", saved_meta["text"])
+
+    # ── #4078: Corrupt state.json (null/int samples, non-dict, invalid UTF-8, non-finite JSON, depth-101/1500) ──
 
     def test_corrupt_and_deep_state_json_handled_consistently_without_unhandled_exceptions(self):
         payloads = [
@@ -368,6 +402,13 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
             ("non_dict_list", b"[1, 2, 3]"),
             ("non_dict_null", b"null"),
             ("invalid_utf8", b"\xff\xfe\x80\x81"),
+            ("nonfinite_nan", b'{"description":NaN,"global_seed":"","samples":[]}'),
+            ("nonfinite_pos_inf", b'{"description":Infinity,"global_seed":"","samples":[]}'),
+            ("nonfinite_neg_inf", b'{"description":-Infinity,"global_seed":"","samples":[]}'),
+            ("nonfinite_overflow", b'{"description":"v","global_seed":"","samples":[{"text":"ok","seed":1e309}]}'),
+            ("nonfinite_neg_overflow", b'{"description":"v","global_seed":"","samples":[{"text":"ok","seed":-1e309}]}'),
+            ("depth_101_obj", _deep_json_object(101).encode("utf-8")),
+            ("depth_101_arr", ("[" * 101 + "1" + "]" * 101).encode("utf-8")),
             ("depth_1500_root", _deep_json_object(1500).encode("utf-8")),
             ("depth_1500_sample", _deep_samples_json(1500).encode("utf-8")),
         ]
@@ -394,12 +435,15 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
                     )
                     self.assertEqual(1, by_name["healthy"]["done_count"])
 
-                    # Direct project routes return structured AppError (never raw RecursionError/TypeError).
+                    # Direct project routes return structured AppError (never raw RecursionError/TypeError/ValueError).
                     for route_name, resp in (
                         ("status", client.get("/api/dataset_builder/status/damaged")),
                         ("save", client.post("/api/dataset_builder/save", json={"name": "damaged"})),
                         ("update_meta", client.post("/api/dataset_builder/update_meta", json={
                             "name": "damaged", "description": "x", "global_seed": "1",
+                        })),
+                        ("update_rows", client.post("/api/dataset_builder/update_rows", json={
+                            "name": "damaged", "rows": [{"text": "ok", "emotion": "", "seed": ""}],
                         })),
                         ("generate_sample", client.post("/api/dataset_builder/generate_sample", json={
                             "dataset_name": "damaged", "sample_index": 0, "description": "x", "text": "hi",
@@ -415,7 +459,86 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
                     # Preserves damaged file bytes without silent overwrite.
                     self.assertEqual(raw, state_path.read_bytes())
 
+            # Valid finite floats in state.json continue to load cleanly.
+            state_path.write_text(
+                json.dumps({"description": "finite", "global_seed": "", "samples": [
+                    {"text": "Finite float.", "emotion": "calm", "seed": "", "duration": 1.5, "status": "pending"},
+                ]}),
+                encoding="utf-8",
+            )
+            finite_status = client.get("/api/dataset_builder/status/damaged")
+            self.assertEqual(200, finite_status.status_code, finite_status.text)
+            self.assertEqual(1.5, finite_status.json()["samples"][0]["duration"])
+
             claim.assert_not_called()
+
+    def test_symlinked_and_fifo_state_and_dir_refused_without_secret_leak_or_block(self):
+        if can_symlink():
+            outside = self.root / "outside_proj"
+            outside.mkdir()
+            outside_state = outside / "state.json"
+            outside_state.write_text(
+                json.dumps({"description": "OUTSIDE_SECRET", "global_seed": "", "samples": []}),
+                encoding="utf-8",
+            )
+            (self.builder_dir / "sym_dir").symlink_to(outside, target_is_directory=True)
+            sym_state_dir = self.builder_dir / "sym_state"
+            sym_state_dir.mkdir()
+            (sym_state_dir / "state.json").symlink_to(outside_state)
+
+            with TestClient(self.app) as client:
+                listed = client.get("/api/dataset_builder/list")
+                self.assertEqual(200, listed.status_code, listed.text)
+                names = [item["name"] for item in listed.json()]
+                self.assertNotIn("sym_dir", names)
+                self.assertNotIn("sym_state", names)
+                self.assertNotIn("OUTSIDE_SECRET", listed.text)
+
+                for proj_name in ("sym_dir", "sym_state"):
+                    with self.subTest(proj=proj_name):
+                        status = client.get(f"/api/dataset_builder/status/{proj_name}")
+                        self.assertEqual(500, status.status_code, status.text)
+                        self.assertEqual("error.dataset.state_unreadable", status.json()["message_key"])
+                        self.assertNotIn("OUTSIDE_SECRET", status.text)
+                        self._assert_no_local_path_leaked(status)
+
+                        saved = client.post("/api/dataset_builder/save", json={"name": proj_name})
+                        self.assertEqual(500, saved.status_code, saved.text)
+                        self.assertEqual("error.dataset.state_unreadable", saved.json()["message_key"])
+
+                        meta = client.post("/api/dataset_builder/update_meta", json={
+                            "name": proj_name, "description": "x", "global_seed": "",
+                        })
+                        self.assertEqual(500, meta.status_code, meta.text)
+                        self.assertEqual("error.dataset.state_unreadable", meta.json()["message_key"])
+
+                        fallback = dataset_builder._load_builder_state(proj_name)
+                        self.assertEqual({"description": "", "global_seed": "", "samples": []}, fallback)
+
+        if hasattr(os, "mkfifo"):
+            fifo_dir = self.builder_dir / "fifo_state"
+            fifo_dir.mkdir()
+            os.mkfifo(fifo_dir / "state.json")
+            with TestClient(self.app) as client:
+                listed = client.get("/api/dataset_builder/list")
+                self.assertEqual(200, listed.status_code, listed.text)
+                self.assertNotIn("fifo_state", [item["name"] for item in listed.json()])
+
+                status = client.get("/api/dataset_builder/status/fifo_state")
+                self.assertEqual(500, status.status_code, status.text)
+                self.assertEqual("error.dataset.state_unreadable", status.json()["message_key"])
+
+            self.assertEqual(
+                {"description": "", "global_seed": "", "samples": []},
+                dataset_builder._load_builder_state("fifo_state"),
+            )
+
+        # Platform-independent check for post-open fstat non-regular refusal.
+        fake_nonreg = os.stat_result((0o010600, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        with patch.object(dataset_builder.os, "fstat", return_value=fake_nonreg):
+            with self.assertRaises(AppError) as raised:
+                dataset_builder._load_builder_state_for_generation("healthy")
+            self.assertEqual("error.dataset.state_unreadable", raised.exception.message_key)
 
     def test_unit_helpers_handle_malformed_row_and_depth_limits(self):
         merged_from_int = dataset_builder.get_merged_dataset_sample(
@@ -439,10 +562,37 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
 
         shallow = {"a": {"b": [1, 2]}}
         self.assertFalse(dataset_builder._is_builder_state_depth_exceeded(shallow, limit=5))
-        nested = 1
-        for _ in range(105):
-            nested = {"a": nested}
-        self.assertTrue(dataset_builder._is_builder_state_depth_exceeded(nested, limit=100))
+        nested_dict = 1
+        for _ in range(101):
+            nested_dict = {"a": nested_dict}
+        self.assertTrue(dataset_builder._is_builder_state_depth_exceeded(nested_dict, limit=100))
+        nested_list = 1
+        for _ in range(101):
+            nested_list = [nested_list]
+        self.assertTrue(dataset_builder._is_builder_state_depth_exceeded(nested_list, limit=100))
+
+        # Defense-in-depth non-list samples guard when state loader is mocked.
+        with patch.object(
+            dataset_builder,
+            "_require_existing_builder_state",
+            side_effect=lambda _name: {"description": "warm", "global_seed": "", "samples": None},
+        ):
+            updated = dataset_builder._dataset_builder_update_rows_sync(
+                dataset_builder.DatasetBuilderUpdateRowsRequest(
+                    name="healthy",
+                    rows=[{"text": "Replacement.", "emotion": "calm", "seed": ""}],
+                )
+            )
+            self.assertEqual(1, updated["sample_count"])
+            meta = dataset_builder._dataset_builder_update_meta_sync(
+                dataset_builder.DatasetBuilderUpdateMetaRequest(
+                    name="healthy", description="bright", global_seed="5",
+                )
+            )
+            self.assertEqual([], meta["samples"])
+            with self.assertRaises(HTTPException) as save_err:
+                dataset_builder._dataset_builder_save_sync(dataset_builder.DatasetSaveRequest(name="healthy"))
+            self.assertEqual(400, save_err.exception.status_code)
 
 
 if __name__ == "__main__":

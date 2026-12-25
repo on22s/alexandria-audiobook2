@@ -4,6 +4,7 @@ import hashlib
 import asyncio
 import math
 import logging
+import ntpath
 import os
 import shutil
 import stat
@@ -266,11 +267,50 @@ def _require_builder_project_name(raw_name: str) -> str:
     return _require_safe_filename(raw_name, "Invalid dataset name")
 
 
+def _reject_nonfinite_builder_json(constant):
+    raise ValueError(f"Non-finite JSON constant: {constant}")
+
+
+def _parse_finite_builder_float(value_str):
+    value = float(value_str)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON float")
+    return value
+
+
+def _open_regular_builder_state(state_path):
+    """Open a regular state.json without following symlinks or blocking on FIFOs."""
+    project_dir = os.path.dirname(state_path)
+    dir_info = os.lstat(project_dir)
+    if not stat.S_ISDIR(dir_info.st_mode):
+        raise OSError("Project path is not a directory")
+    info = os.lstat(state_path)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("State path is not a regular file")
+
+    def _opener(path, flags):
+        safe_flags = (
+            flags
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        fd = os.open(path, safe_flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("State path is not a regular file")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    return open(state_path, "r", encoding="utf-8", opener=_opener)
+
+
 def _load_builder_state_for_generation(name):
     """Verified absence is first-run; nonregular or unreadable state is a failure."""
     state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
     try:
-        os.lstat(state_path)
+        source = _open_regular_builder_state(state_path)
     except FileNotFoundError:
         return _MISSING_BUILDER_STATE
     except OSError as error:
@@ -278,10 +318,12 @@ def _load_builder_state_for_generation(name):
         raise AppError(500, "Dataset project state could not be read",
                        key='error.dataset.state_unreadable') from error
     try:
-        if not stat.S_ISREG(os.stat(state_path).st_mode):
-            raise OSError("State path is not a regular file")
-        with open(state_path, "r", encoding="utf-8") as source:
-            state = json.load(source)
+        with source:
+            state = json.load(
+                source,
+                parse_constant=_reject_nonfinite_builder_json,
+                parse_float=_parse_finite_builder_float,
+            )
         if _is_builder_state_depth_exceeded(state):
             raise ValueError("Builder state JSON is too deeply nested")
         if not isinstance(state, dict) or not isinstance(state.get("samples", []), list):
@@ -532,23 +574,28 @@ def _browser_safe_dataset_row(row):
 def _load_builder_state(name):
     """Load project state from dataset builder working directory."""
     state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
-    if os.path.exists(state_path):
-        try:
-            with open(state_path, "r", encoding="utf-8") as f:
-                state = json.load(f)
-            if _is_builder_state_depth_exceeded(state):
-                raise ValueError("Builder state JSON is too deeply nested")
-            if not isinstance(state, dict):
-                raise ValueError(f"Expected a JSON object, got {type(state).__name__}")
-            if not isinstance(state.get("samples", []), list):
-                raise ValueError(f"Expected a samples list, got {type(state.get('samples')).__name__}")
-            # Ensure new fields exist for backward compat
-            state.setdefault("description", "")
-            state.setdefault("global_seed", "")
-            state.setdefault("samples", [])
-            return state
-        except (OSError, json.JSONDecodeError, ValueError, RecursionError) as e:
-            logger.warning(f"Failed to load builder state '{name}': {get_safe_error(e)}")
+    try:
+        with _open_regular_builder_state(state_path) as f:
+            state = json.load(
+                f,
+                parse_constant=_reject_nonfinite_builder_json,
+                parse_float=_parse_finite_builder_float,
+            )
+        if _is_builder_state_depth_exceeded(state):
+            raise ValueError("Builder state JSON is too deeply nested")
+        if not isinstance(state, dict):
+            raise ValueError(f"Expected a JSON object, got {type(state).__name__}")
+        if not isinstance(state.get("samples", []), list):
+            raise ValueError(f"Expected a samples list, got {type(state.get('samples')).__name__}")
+        # Ensure new fields exist for backward compat
+        state.setdefault("description", "")
+        state.setdefault("global_seed", "")
+        state.setdefault("samples", [])
+        return state
+    except FileNotFoundError:
+        pass
+    except (OSError, json.JSONDecodeError, ValueError, RecursionError) as e:
+        logger.warning(f"Failed to load builder state '{name}': {get_safe_error(e)}")
     return {"description": "", "global_seed": "", "samples": []}
 
 def _save_builder_state(name, state):
@@ -563,10 +610,21 @@ async def dataset_builder_list():
     projects = []
     if os.path.isdir(DATASET_BUILDER_DIR):
         for name in sorted(os.listdir(DATASET_BUILDER_DIR)):
-            if name.startswith("."):
+            if name.lstrip().startswith("."):
                 continue
-            state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
-            if os.path.isfile(state_path):
+            project_dir = os.path.join(DATASET_BUILDER_DIR, name)
+            try:
+                dir_info = os.lstat(project_dir)
+            except OSError:
+                continue
+            if not stat.S_ISDIR(dir_info.st_mode):
+                continue
+            state_path = os.path.join(project_dir, "state.json")
+            try:
+                state_info = os.lstat(state_path)
+            except OSError:
+                continue
+            if stat.S_ISREG(state_info.st_mode):
                 state = _load_builder_state(name)
                 raw_samples = state.get("samples", [])
                 samples = raw_samples if isinstance(raw_samples, list) else []
@@ -586,7 +644,7 @@ async def dataset_builder_create(request: DatasetBuilderCreateRequest):
     work_dir = os.path.join(DATASET_BUILDER_DIR, safe_name)
     def create():
         with ensure_builder_project_mutation(safe_name, "Wait for dataset generation before creating its project"):
-            if os.path.exists(work_dir):
+            if os.path.lexists(work_dir):
                 raise HTTPException(status_code=400, detail=f"Project '{safe_name}' already exists")
             _save_builder_state(safe_name, {"description": "", "global_seed": "", "samples": []})
     await asyncio.to_thread(create)
@@ -1163,35 +1221,28 @@ def _get_builder_delete_target(name: str):
         or "\x00" in name
         or "/" in name
         or "\\" in name
-        or os.path.splitdrive(name)[0]
+        or name.lstrip().startswith(".")
+        or os.path.isabs(name)
+        or ntpath.splitdrive(name)[0]
     ):
         _require_safe_filename("", "Invalid dataset name")
     base_real = os.path.realpath(DATASET_BUILDER_DIR)
     raw_dir = os.path.normpath(os.path.join(base_real, name))
-    raw_rel = os.path.relpath(raw_dir, base_real)
-    raw_parts = raw_rel.split(os.sep)
-    if (
-        raw_dir == base_real
-        or os.path.isabs(name)
-        or len(raw_parts) != 1
-        or raw_parts[0] in ("", ".", "..")
-        or raw_parts[0].startswith(".")
-        or os.path.islink(raw_dir)
-    ):
+    if raw_dir == base_real or os.path.islink(raw_dir):
         _require_safe_filename("", "Invalid dataset name")
     work_dir = _safe_subpath(DATASET_BUILDER_DIR, name)
     relative = os.path.relpath(work_dir, base_real)
     parts = relative.split(os.sep)
-    if len(parts) != 1 or parts[0].startswith("."):
+    if len(parts) != 1 or parts[0].lstrip().startswith("."):
         _require_safe_filename("", "Invalid dataset name")
-    return work_dir, raw_dir, parts[0]
+    return work_dir, parts[0]
 
 
 def _dataset_builder_delete_sync(name: str):
     """Discard a dataset builder working project."""
-    work_dir, raw_dir, project_name = _get_builder_delete_target(name)
+    work_dir, project_name = _get_builder_delete_target(name)
     with ensure_builder_project_mutation(project_name, "Stop dataset generation before deleting its project"):
-        if os.path.islink(raw_dir) or os.path.islink(work_dir):
+        if os.path.islink(work_dir):
             _require_safe_filename("", "Invalid dataset name")
         if not os.path.isdir(work_dir):
             raise HTTPException(status_code=404, detail="Dataset builder project not found")
