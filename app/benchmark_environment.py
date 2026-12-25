@@ -173,14 +173,18 @@ def _get_forbidden_local_python_dirs(root_dir=None):
             for subdir in _FORBIDDEN_DATA_SUBDIRS:
                 dirs.append(os.path.join(root_abs, subdir))
 
-    protected_roots = {
-        os.path.normcase(os.path.realpath(_APP_ROOT_DIR)),
-        os.path.normcase(os.path.realpath(data_dir)),
-    }
+    roots_for_protection = [_APP_ROOT_DIR, data_dir]
     if isinstance(root_dir, (str, os.PathLike)):
         root_str = os.fspath(root_dir)
         if root_str and not _has_control_or_nul(root_str):
-            protected_roots.add(os.path.normcase(os.path.realpath(root_str)))
+            roots_for_protection.append(root_str)
+    protected_targets = set()
+    for protected in roots_for_protection:
+        protected_targets.add(os.path.normcase(os.path.realpath(protected)))
+        for rel in _PROJECT_VENV_RELPATHS:
+            venv_path = os.path.join(os.path.abspath(protected), rel)
+            protected_targets.add(os.path.normcase(venv_path))
+            protected_targets.add(os.path.normcase(os.path.realpath(venv_path)))
 
     voicelab_cfg = _get_voicelab_config_snapshot()
     book_candidates = []
@@ -200,7 +204,10 @@ def _get_forbidden_local_python_dirs(root_dir=None):
             os.path.abspath(candidate) if os.path.isabs(candidate)
             else os.path.abspath(os.path.join(data_dir, candidate))
         )
-        if os.path.normcase(os.path.realpath(resolved_candidate)) not in protected_roots:
+        cand_real = os.path.normcase(os.path.realpath(resolved_candidate))
+        cand_prefix = cand_real if cand_real.endswith(os.sep) else cand_real + os.sep
+        if not any(target == cand_real or target.startswith(cand_prefix)
+                   for target in protected_targets):
             dirs.append(resolved_candidate)
 
     return dirs
@@ -281,7 +288,9 @@ def validate_local_python(python_executable, root_dir=None, *, required=False,
     if _has_control_or_nul(candidate):
         raise ValueError("local_python contains invalid control characters")
     if os.name == "nt":
-        if candidate.startswith("\\\\") or not os.path.splitdrive(candidate)[0]:
+        drive, _ = os.path.splitdrive(candidate)
+        if (candidate[:2] in ("\\\\", "//", "\\/", "/\\")
+                or re.fullmatch(r"[A-Za-z]:", drive) is None):
             raise ValueError("local_python must be a local absolute path")
     elif candidate.startswith("//"):
         raise ValueError("local_python must be a local absolute path")
@@ -295,6 +304,15 @@ def validate_local_python(python_executable, root_dir=None, *, required=False,
         raise ValueError("local_python must not contain path traversal segments")
 
     normalized = os.path.abspath(candidate)
+    if not _is_python_binary_name(normalized):
+        raise ValueError("local_python must refer to a Python interpreter executable")
+
+    allowed_exact, allowed_venv_bins = _get_allowed_local_python_targets(root_dir)
+    cand_dir = os.path.normcase(os.path.dirname(normalized))
+    cand_name = os.path.normcase(os.path.basename(normalized))
+    if (cand_dir, cand_name) not in allowed_exact and cand_dir not in allowed_venv_bins:
+        raise ValueError("local_python must be a configured local Python interpreter")
+
     forbidden_dirs = _get_forbidden_local_python_dirs(root_dir)
     if _is_in_forbidden_dir(normalized, forbidden_dirs):
         raise ValueError(
@@ -307,18 +325,12 @@ def validate_local_python(python_executable, root_dir=None, *, required=False,
             "local_python cannot reside inside an uploaded, generated, or book directory"
         )
 
-    if not (_is_python_binary_name(normalized) and _is_python_binary_name(resolved)):
+    if not _is_python_binary_name(resolved):
         raise ValueError("local_python must refer to a Python interpreter executable")
     if not (os.path.isfile(normalized) and os.access(normalized, os.X_OK)
             and os.access(resolved, os.X_OK)
             and _is_native_executable_binary(resolved)):
         raise ValueError("local_python must be an existing executable Python binary")
-
-    allowed_exact, allowed_venv_bins = _get_allowed_local_python_targets(root_dir)
-    cand_dir = os.path.normcase(os.path.dirname(normalized))
-    cand_name = os.path.normcase(os.path.basename(normalized))
-    if (cand_dir, cand_name) not in allowed_exact and cand_dir not in allowed_venv_bins:
-        raise ValueError("local_python must be a configured local Python interpreter")
 
     return normalized
 

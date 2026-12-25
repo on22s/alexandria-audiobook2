@@ -2,7 +2,9 @@
 
 from contextlib import ExitStack
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import ntpath
+import re
 import shutil
 import stat
 import sys
@@ -339,6 +341,80 @@ class BenchmarkLocalPythonUnitTests(unittest.TestCase):
                 runner._run_naming_worker(naming_fixture, "local", {"local_python": str(target_py)}, str(self.tmp), None)
         self.assertNotIn(str(self.uploads), str(raised.exception))
         self.assertFalse(self.marker.exists())
+
+    def test_windows_unc_and_device_paths_are_rejected_before_fs_calls(self):
+        win_re = re.compile(r"python(?:\d+(?:\.\d+)*t?)?\.exe\Z", re.IGNORECASE)
+        with patch.object(env.os, "name", "nt"), \
+             patch.object(env.os, "sep", "\\"), \
+             patch.object(env.os, "path", ntpath), \
+             patch.object(env, "Path", PureWindowsPath), \
+             patch.object(env, "_PYTHON_BINARY_NAME_RE", win_re), \
+             patch.object(env, "_get_allowed_local_python_targets", side_effect=AssertionError("allowlist called")), \
+             patch.object(env, "_get_forbidden_local_python_dirs", side_effect=AssertionError("forbidden called")):
+            for bad in (
+                r"\\evil\share\python.exe",
+                "//evil/share/python.exe",
+                r"\/evil\share\python.exe",
+                r"/\evil\share\python.exe",
+                "//?/C:/Windows/python.exe",
+                "//./C:/Windows/python.exe",
+                r"\\?\C:\Windows\python.exe",
+                r"\\.\C:\Windows\python.exe",
+                r"\\?\UNC\evil\share\python.exe",
+                "//?/UNC/evil/share/python.exe",
+                r"\Windows\python.exe",
+            ):
+                with self.subTest(bad=bad):
+                    with self.assertRaisesRegex(ValueError, "local absolute path"):
+                        env.validate_local_python(bad, root_dir=r"C:\repo")
+
+    def test_unlisted_python_path_is_rejected_before_open_or_existence_oracle(self):
+        unlisted_dir = self.tmp / "unlisted"
+        unlisted_dir.mkdir()
+        existing_py = unlisted_dir / ("python.exe" if os.name == "nt" else "python")
+        shutil.copyfile(os.path.realpath(sys.executable), existing_py)
+        existing_py.chmod(0o755)
+        missing_py = unlisted_dir / "missing" / existing_py.name
+        real_realpath = os.path.realpath
+        real_stat = os.stat
+        unlisted_prefix = str(unlisted_dir)
+
+        def guarded_realpath(path, *args, **kwargs):
+            if str(path).startswith(unlisted_prefix):
+                raise AssertionError(f"realpath called on unlisted path: {path}")
+            return real_realpath(path, *args, **kwargs)
+
+        def guarded_stat(path, *args, **kwargs):
+            if str(path).startswith(unlisted_prefix):
+                raise AssertionError(f"stat called on unlisted path: {path}")
+            return real_stat(path, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=AssertionError("open called")), \
+             patch.object(env.os.path, "realpath", side_effect=guarded_realpath), \
+             patch.object(env.os, "stat", side_effect=guarded_stat), \
+             patch.object(env.os.path, "isfile", side_effect=AssertionError("isfile called")), \
+             patch.object(env.os, "access", side_effect=AssertionError("access called")):
+            with self.assertRaises(ValueError) as existing_exc:
+                env.validate_local_python(str(existing_py), root_dir=str(self.tmp))
+            with self.assertRaises(ValueError) as missing_exc:
+                env.validate_local_python(str(missing_py), root_dir=str(self.tmp))
+        self.assertEqual(str(existing_exc.exception), str(missing_exc.exception))
+        self.assertNotIn(str(self.tmp), str(existing_exc.exception))
+
+    def test_book_dir_containing_app_env_does_not_block_project_venv(self):
+        venv_py = _create_venv_python(self.tmp / "app" / "env")
+        for zips_dir in (str(self.tmp / "app"), "app", str(self.tmp.parent)):
+            with self.subTest(zips_dir=zips_dir), \
+                 patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.tmp)}), \
+                 patch.object(
+                     core,
+                     "_load_voicelab_config",
+                     return_value={"rocm_python": "", "zips_dir": zips_dir, "epub_dirs": []},
+                 ):
+                self.assertEqual(
+                    os.path.abspath(str(venv_py)),
+                    env.validate_local_python(str(venv_py), root_dir=str(self.tmp)),
+                )
 
 
 class BenchmarkLocalPythonHttpTests(unittest.TestCase):
