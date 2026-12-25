@@ -65,7 +65,8 @@ def execute_fixture(fixture, python_executable, train_script, output_root):
                    "--gradient_accumulation_steps", str(fixture["grad_accum"]),
                    "--language", fixture["language"], "--seed", str(fixture["seed"])]
         started = time.monotonic()
-        result = subprocess.run(command, capture_output=True, text=True, timeout=7200, check=False)
+        result = subprocess.run(command, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=7200, check=False)
         elapsed = time.monotonic() - started
         if result.returncode:
             raise RuntimeError((result.stdout + "\n" + result.stderr)[-4000:])

@@ -27,6 +27,7 @@ COPY alexandria_alignment.py alexandria_file_lock.py alexandria_preparer_rocm_co
      alexandria_run_manifest.py alexandria_zip_publication.py app_venv.py epub_html5.py epub_html5_helper.py gpu_stats.py llm_enricher.py \
      /alexandria/
 COPY tools/voice_lab/ /alexandria/tools/voice_lab/
+COPY tools/prepare_librosa_cache.py /alexandria/tools/prepare_librosa_cache.py
 COPY icon.png /alexandria/
 COPY builtin_lora/ /alexandria/builtin_lora/
 
@@ -50,4 +51,9 @@ ENV ALEXANDRIA_HOST=0.0.0.0
 ENV ALEXANDRIA_DATA_DIR=/alexandria/runtime
 EXPOSE 4200
 
-CMD ["python", "app/app.py"]
+# Prepare librosa's numba cache in one process before the app starts (#3715).
+# Run at container startup rather than during `docker build`, because numba's
+# .nbc cache files are CPU-specific. Forward SIGTERM/SIGINT during preparation
+# (sending SIGTERM on SIGINT too, since POSIX `&` ignores SIGINT), ignore
+# preparation failures, and `exec` the app so Python stays PID 1.
+CMD ["sh", "-c", "p=; trap '[ -n \"$p\" ] && kill -TERM \"$p\" 2>/dev/null; [ -n \"$p\" ] && wait \"$p\" 2>/dev/null; exit 143' TERM; trap '[ -n \"$p\" ] && kill -TERM \"$p\" 2>/dev/null; [ -n \"$p\" ] && wait \"$p\" 2>/dev/null; exit 130' INT; python tools/prepare_librosa_cache.py & p=$!; wait \"$p\" || true; trap - TERM INT; exec python app/app.py"]

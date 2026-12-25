@@ -16,14 +16,18 @@ from core import AppError, DESIGNED_VOICES_DIR, VOICE_LIBRARY_PATH
 router = APIRouter()
 logger = logging.getLogger("AlexandriaUI")
 CASTING_MARKS_PATH = get_casting_marks_path(VOICE_LIBRARY_PATH)
-VOICE_ID_PATTERN = r"^(persona/[^/\\]+/[^/\\]+|designer/[A-Za-z0-9_.-]+)$"
+_VOICE_ID_BODY = r"(persona/[^/\\\r\n]+/[^/\\\r\n]+|designer/[A-Za-z0-9_.-]+)"
+# Pydantic's Rust regex engine and OpenAPI JSON Schema reject \Z and treat ^...$ as strict end-of-string.
+_VOICE_ID_SCHEMA_PATTERN = rf"^{_VOICE_ID_BODY}$"
+VOICE_ID_PATTERN = rf"\A{_VOICE_ID_BODY}\Z"
+_VOICE_ID_RE = re.compile(VOICE_ID_PATTERN)
 MAX_BATCH_VOICES = 1000
 MAX_ACTION_LENGTH = 100
 CastingLifecycle = Literal['active', 'trashed', 'deleted']
 
 
 class CastingMarkRequest(BaseModel):
-    voice_id: str = Field(min_length=1, max_length=400, pattern=VOICE_ID_PATTERN)
+    voice_id: str = Field(min_length=1, max_length=400, pattern=_VOICE_ID_SCHEMA_PATTERN)
     expected_lifecycle: CastingLifecycle = "active"
     status: Optional[str] = None
     priority: Optional[str] = None
@@ -36,7 +40,7 @@ class CastingMarkRequest(BaseModel):
 
 
 class CastingMarkChange(BaseModel):
-    voice_id: str = Field(min_length=1, max_length=400, pattern=VOICE_ID_PATTERN)
+    voice_id: str = Field(min_length=1, max_length=400, pattern=_VOICE_ID_SCHEMA_PATTERN)
     expected_lifecycle: CastingLifecycle = "active"
     patch: Dict[str, Any]
     expected: Dict[str, Any]
@@ -48,7 +52,7 @@ class CastingMarkBatchRequest(BaseModel):
 
 
 class CastingLifecycleChange(BaseModel):
-    voice_id: str = Field(min_length=1, max_length=400, pattern=VOICE_ID_PATTERN)
+    voice_id: str = Field(min_length=1, max_length=400, pattern=_VOICE_ID_SCHEMA_PATTERN)
     to: CastingLifecycle
     expected_lifecycle: CastingLifecycle
 
@@ -138,7 +142,7 @@ def apply_casting_lifecycle_batch(request):
 
 
 def get_casting_clone_config(voice_id, speaker):
-    if not re.match(VOICE_ID_PATTERN, voice_id):
+    if not isinstance(voice_id, str) or _VOICE_ID_RE.fullmatch(voice_id) is None:
         raise HTTPException(status_code=400, detail="Invalid voice id")
     voice = get_catalog_voice(DESIGNED_VOICES_DIR, voice_id)
     if voice is None:

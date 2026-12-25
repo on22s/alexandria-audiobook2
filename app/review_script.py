@@ -29,6 +29,7 @@ import difflib
 import copy
 import subprocess
 import argparse
+import tempfile
 import threading
 import unicodedata
 from dataclasses import fields, replace
@@ -67,6 +68,7 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
 from lmstudio_settings import get_failover_llm_config
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
 from generation_checkpoint_shards import remove_generation_shard_checkpoint, get_generation_checkpoint_artifacts
+from voice_config_store import _MAX_VOICE_CONFIG_DEPTH, _json_nesting_exceeds, is_voice_config_depth_exceeded
 from utils import file_lock, atomic_json_write, safe_load_json, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
 from speaker_identity import (get_case_folded,
                               get_normalized_speaker_label,
@@ -92,6 +94,39 @@ VRAM_WARN_THRESHOLD = 0.90  # pause once VRAM usage crosses this fraction
 VRAM_MAX_WAIT = 180         # seconds to wait for headroom before giving up
 VRAM_POLL_INTERVAL = 15     # seconds between checks while waiting
 MAX_REVIEW_SCRIPT_BYTES = 512 * 1024**2
+MAX_REVIEW_JSON_DEPTH = 100
+# A checkpoint holds the script rows one level deeper than the script itself.
+MAX_REVIEW_CHECKPOINT_DEPTH = MAX_REVIEW_JSON_DEPTH + 1
+
+
+def _loads_bounded_json(raw, *, limit=MAX_REVIEW_JSON_DEPTH):
+    """Decode JSON and reject container nesting deeper than `limit`."""
+    try:
+        parsed = json.loads(raw)
+    except RecursionError as error:
+        raise ValueError(
+            f"JSON nesting exceeds maximum supported depth ({limit})"
+        ) from error
+    if _json_nesting_exceeds(parsed, limit):
+        raise ValueError(
+            f"JSON nesting exceeds maximum supported depth ({limit})"
+        )
+    return parsed
+
+
+def _load_bounded_checkpoint_document(path, *, limit=MAX_REVIEW_CHECKPOINT_DEPTH):
+    """Load a checkpoint document and reject container nesting deeper than `limit`."""
+    try:
+        data = load_generation_checkpoint_document(path)
+    except RecursionError as error:
+        raise ValueError(
+            f"JSON nesting exceeds maximum supported depth ({limit})"
+        ) from error
+    if _json_nesting_exceeds(data, limit):
+        raise ValueError(
+            f"JSON nesting exceeds maximum supported depth ({limit})"
+        )
+    return data
 
 
 def _read_review_script_bytes(path):
@@ -256,7 +291,7 @@ def get_verified_checkpoint(output_path, execution_sha256, input_sha256, output_
     if not os.path.exists(path):
         return None
     try:
-        data = load_generation_checkpoint_document(path)
+        data = _load_bounded_checkpoint_document(path)
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
@@ -617,12 +652,12 @@ def get_coherent_output_snapshot(output_path, expected_sha256=None):
     try:
         with open(output_path, 'rb') as stream:
             raw = stream.read()
-        published = json.loads(raw.decode('utf-8'))
-    except (OSError, ValueError, TypeError, UnicodeError):
+        published = _loads_bounded_json(raw.decode('utf-8'))
+        if not isinstance(published, list) or not published:
+            return None
+        digest = get_review_entries_fingerprint(published)
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         return None
-    if not isinstance(published, list) or not published:
-        return None
-    digest = get_review_entries_fingerprint(published)
     if expected_sha256 is not None and digest != expected_sha256:
         return None
     return digest, len(published), raw
@@ -651,7 +686,7 @@ def get_reusable_review_completion(input_path, output_path, input_sha256, output
         # Canonical replay: an indexed delta checkpoint stores its current state
         # in shards, so a raw read of the header cannot authenticate a run.
         try:
-            return load_generation_checkpoint_document(checkpoint_path)
+            return _load_bounded_checkpoint_document(checkpoint_path)
         except (OSError, ValueError, TypeError):
             return None
 
@@ -1100,7 +1135,7 @@ def load_checkpoint(output_path, total_batches, batch_size, context_window, entr
     if not os.path.exists(path):
         return None
     try:
-        data = load_generation_checkpoint_document(path)
+        data = _load_bounded_checkpoint_document(path)
     except (ValueError, OSError):
         return None
     if not isinstance(data, dict):
@@ -1138,7 +1173,7 @@ def load_checkpoint(output_path, total_batches, batch_size, context_window, entr
     if published is None:
         try:
             with open(output_path, encoding='utf-8') as stream:
-                published = json.load(stream)
+                published = _loads_bounded_json(stream.read())
         except (OSError, ValueError, TypeError):
             published = None
     lengths_are_cursor = entries_sha256 != data.get("source_sha256")
@@ -1493,14 +1528,53 @@ def _collect_speaker_samples(entries, max_per_speaker=4):
     return samples
 
 
+def _fsync_directory(directory):
+    """Best-effort durability sync on a POSIX parent directory."""
+    if os.name == "nt":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        dir_fd = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        try:
+            os.close(dir_fd)
+        except OSError:
+            pass
+
+
 def _atomic_write_bytes(path, payload):
     """Write exact bytes atomically beside the destination."""
-    temporary = f"{path}.tmp-{os.getpid()}"
-    with open(temporary, 'wb') as stream:
-        stream.write(payload)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, path)
+    target = os.fspath(path)
+    directory = os.path.dirname(target) or "."
+    fd, temporary = tempfile.mkstemp(prefix=".tmp-", suffix=".tmp", dir=directory)
+    stream = None
+    replaced = False
+    try:
+        stream = os.fdopen(fd, "wb")
+        with stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+        replaced = True
+    finally:
+        if stream is None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if not replaced:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+    _fsync_directory(directory)
 
 
 def publish_standalone_review(script_path, output_path, output_entries, companions, *,
@@ -1676,8 +1750,8 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         if not registry_path or not os.path.exists(registry_path):
             return {}
         try:
-            with open(registry_path, "r", encoding="utf-8") as f:
-                current = json.load(f)
+            with open(registry_path, "r", encoding="utf-8-sig") as f:
+                current = _loads_bounded_json(f.read())
             get_validated_alias_graph(current)
             return current
         except (ValueError, OSError) as e:
@@ -1796,7 +1870,12 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
                                              limit=4 * 1024**2, include_bytes=True)
                 # Tie the decisions above to the exact bytes that will be
                 # compared again under the publication lock.
-                captured = json.loads(raw) if raw is not None else {}
+                try:
+                    captured = _loads_bounded_json(raw.decode('utf-8-sig')) if raw is not None else {}
+                except (ValueError, UnicodeError) as e:
+                    raise ValueError(
+                        f"Invalid alias registry at {get_safe_file_name(registry_path)}: {e}"
+                    ) from e
                 if captured != current_registry:
                     raise ValueError('Alias registry changed during review')
                 registry_staging.update(path=os.path.abspath(registry_path), before=raw,
@@ -1966,6 +2045,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
                      get_voice_change_lines, resolve_flat_ensemble_members, voice_category)
     from voice_candidates import get_refused_fields
 
+    if is_voice_config_depth_exceeded(cfg):
+        raise ValueError("Voice configuration nesting exceeds maximum supported depth")
     joined = {name: root for name, root in get_joined_names(mapping).items() if name in cfg}
     gone = {name: root for name, root in joined.items() if name not in (keep_sources or ())}
 
@@ -2090,7 +2171,10 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
                                     for version, state in card["versions"].items()}
     moved = len(gone) + sum(root not in cfg or result[root] != cfg[root]
                             for name, root in joined.items() if name not in gone)
-    return copy.deepcopy(result), moved
+    try:
+        return copy.deepcopy(result), moved
+    except RecursionError as error:
+        raise ValueError("Voice configuration nesting exceeds maximum supported depth") from error
 
 
 def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, strict=False,
@@ -2119,11 +2203,23 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                         f"Review stopped: the required voice config {get_safe_file_name(voice_config_path)} "
                         "disappeared before remapping. The old script was kept; retry.")
                 with open(voice_config_path, 'rb') as stream:
-                    cfg = json.loads(stream.read())
+                    raw = stream.read()
+                try:
+                    cfg = _loads_bounded_json(raw, limit=_MAX_VOICE_CONFIG_DEPTH)
+                except (ValueError, UnicodeError) as error:
+                    raise ValueError(
+                        f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}: "
+                        f"{get_safe_error(error)}"
+                    ) from error
                 if not isinstance(cfg, dict):
                     raise ValueError(f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}")
             else:
-                cfg = safe_load_json(voice_config_path)
+                try:
+                    cfg = safe_load_json(voice_config_path)
+                except RecursionError:
+                    cfg = None
+                if cfg is not None and (not isinstance(cfg, dict) or is_voice_config_depth_exceeded(cfg)):
+                    cfg = None
             if cfg is None:
                 return result(0, get_review_sidecar_identity(voice_config_path))
             cfg, moved = _remapped_voice_config(cfg, mapping, keep_sources=keep_sources, is_usable=is_usable)
@@ -2897,7 +2993,7 @@ def ensure_reused_review_output_key_order(input_path, output_path, source_entrie
             raise ValueError('The completed review receipt changed during reuse.')
         if os.path.exists(checkpoint_path):
             try:
-                checkpoint = load_generation_checkpoint_document(checkpoint_path)
+                checkpoint = _load_bounded_checkpoint_document(checkpoint_path)
             except (OSError, ValueError, TypeError) as error:
                 raise ValueError(
                     'A review checkpoint changed during completion reuse.') from error
@@ -2912,7 +3008,7 @@ def ensure_reused_review_output_key_order(input_path, output_path, source_entrie
         if output_bytes != observed_output_bytes:
             raise ValueError('The reviewed output changed after it was observed for reuse.')
         try:
-            published = json.loads(output_bytes.decode('utf-8'))
+            published = _loads_bounded_json(output_bytes.decode('utf-8'))
         except (ValueError, UnicodeError) as error:
             raise ValueError('The reviewed output is unreadable during reuse.') from error
         if not isinstance(published, list) or not published:
@@ -4391,7 +4487,12 @@ def main():
         sys.exit(1)
 
     original_script_bytes = _read_review_script_bytes(script_path)
-    entries = json.loads(original_script_bytes.decode('utf-8'))
+    try:
+        entries = _loads_bounded_json(original_script_bytes.decode('utf-8'))
+    except ValueError as error:
+        # A ValueError, not sys.exit: the UI shows the first line of an
+        # exception, but only an exit code for SystemExit.
+        raise ValueError(f"Invalid script JSON: {get_safe_error(error)}") from error
     if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
         print("Error: script JSON must contain a list of entry objects.")
         sys.exit(1)

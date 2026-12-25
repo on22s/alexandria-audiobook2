@@ -87,12 +87,14 @@ def get_code_lineage():
     try:
         repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         commit = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=10)
         if commit.returncode != 0:
             return {"code_commit": None, "code_dirty": None}
         dirty = subprocess.run(
             ["git", "-C", repo, "status", "--porcelain", "--untracked-files=no"],
-            capture_output=True, text=True, timeout=10)
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=10)
         return {"code_commit": commit.stdout.strip() or None,
                 "code_dirty": bool(dirty.stdout.strip())
                 if dirty.returncode == 0 else None}
@@ -368,7 +370,8 @@ def get_training_audio_duration(path):
     except sf.SoundFileError:
         duration = float(subprocess.run([
             'ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path,
-        ], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=60).stdout)
+        ], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding='utf-8', errors='replace', check=True, timeout=60).stdout)
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError('Training audio duration must be a finite positive number')
     return duration

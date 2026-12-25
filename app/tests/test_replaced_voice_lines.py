@@ -437,10 +437,30 @@ class PersonaSaveTests(FinishedBookCase):
         self.assertEqual((DESIGNED, before), (self.get_card(), self.lines.read_bytes()))
 
     def test_a_missing_audio_file_does_not_lose_the_run(self):
-        """The history of takes reads the audio of every line that is reset."""
+        """Automatic take history skips a missing audio file so the run saves and resets the line (#3733)."""
         (self.root / ".take_history_policy.json").write_text('{"enabled":true,"version":1}')
         (self.root / "voicelines" / "0.mp3").unlink()  # a line of ALICE
-        self.assertIn("WARNING: The rendered lines could not be checked", self.save_run())
+        output = self.save_run()
+        self.assertNotIn("WARNING", output)
+        self.assertEqual("1 lines have a new voice. Render them again.\n", output)
+        self.assertEqual((self.voice, {"ALICE"}), (self.get_card(), self.get_reset_speakers()))
+
+    def test_an_unreadable_audio_file_does_not_lose_the_run(self):
+        """A take-retention permission failure keeps the saved voice, warns, and leaves lines intact."""
+        import take_retention
+        (self.root / ".take_history_policy.json").write_text('{"enabled":true,"version":1}')
+        real_open = take_retention._open_regular
+
+        def deny_audio(path, *args, **kwargs):
+            if Path(path).name == "0.mp3":
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(take_retention, "_open_regular", side_effect=deny_audio):
+            output = self.save_run()
+        self.assertIn("WARNING: The rendered lines could not be checked", output)
+        self.assertIn("0.mp3", output)
+        self.assertNotIn(str(self.root), output)
         self.assertEqual((self.voice, set()), (self.get_card(), self.get_reset_speakers()))
 
     def test_a_damaged_card_of_another_character_does_not_lose_the_run(self):

@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.test_support import run_bash_fixture, write_bash_fixture
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 spec = importlib.util.spec_from_file_location('build_whisper_under_test', ROOT / 'tools/build_whisper.py')
@@ -227,15 +229,155 @@ class LauncherRepairMenuTests(unittest.TestCase):
                 selected = json.loads(subprocess.check_output(['node', '-e', script, str(ROOT/'install.js'), platform, gpu], text=True))
                 self.assertEqual([f'python tools/build_whisper.py {backend}'], selected)
 
-    def test_only_the_amd_build_goes_on_to_the_failure_notice(self):
+    RUN_WHISPER_TO_NOTICE = r"""
+const d = require(process.argv[1]);
+const [,, platform, gpu, arch, printed, succeededFlag] = process.argv;
+const succeeded = succeededFlag === '1';
+const regex = e => {
+  const m = /^\/(.+)\/([a-z]*)$/s.exec(e);
+  return new RegExp(m[1], m[2] + 'g');
+};
+const files = new Set(['app/.whisper-install-pending']);
+const exists = p => files.has(p);
+const local = { venv: '../preparer_env', python: '3.14', torch: 'rocm', fallback: false, again: false };
+const start = d.run.findIndex(s => String(s.params?.message || '').includes('tools/build_whisper.py'));
+const ran = [], notices = [];
+let input = null, stopped = false;
+for (let i = start; i < d.run.length; i++) {
+  const s = d.run[i];
+  if ('when' in s && !eval(s.when.slice(2, -2))) {
+    input = null;
+    continue;
+  }
+  if (s.method === 'shell.run') {
+    const isWhisperBuild = String(s.params?.message || '').includes('tools/build_whisper.py');
+    ran.push(s.params);
+    const out = isWhisperBuild ? printed : '';
+    const on = (s.params.on || []).concat([
+      { event: '/error:/i', break: true },
+      { event: '/errno /i', break: true },
+    ]);
+    let text = out;
+    for (const h of on) {
+      if (h.break === false) {
+        text = text.replaceAll(regex(h.event), '');
+      }
+    }
+    if (on.some(h => h.break === true && regex(h.event).test(text))) {
+      stopped = true;
+      break;
+    }
+    if (isWhisperBuild && succeeded) {
+      files.add('app/.whisper-install-ok');
+      files.delete('app/.whisper-install-pending');
+    }
+    input = null;
+  } else if (s.method === 'notify') {
+    notices.push(s.params.html);
+  } else if (s.uri === 'python_environment.js') {
+    input = { ...local, again: false };
+  } else if (s.method === 'local.set') {
+    for (const [k, v] of Object.entries(s.params || {})) {
+      local[k] = typeof v === 'string' && v.startsWith('{{') && v.endsWith('}}') ? eval(v.slice(2, -2)) : v;
+    }
+  }
+}
+process.stdout.write(JSON.stringify({ ran, notices, stopped }));
+"""
+
+    def test_all_whisper_builds_go_on_to_the_failure_notice(self):
         steps = json.loads(subprocess.check_output(
             ['node', '-p', 'JSON.stringify(require(process.argv[1]).run)', str(ROOT / 'install.js')], text=True))
         builds = {step['params']['message'].split()[-1]: step['params'] for step in steps
                   if 'tools/build_whisper.py' in str(step.get('params', {}).get('message', ''))}
-        # Pinokio ends the script at these two texts unless a step says otherwise.
-        self.assertEqual([{'event': '/error:/i', 'break': False}, {'event': '/errno /i', 'break': False}], builds.pop('hip').get('on'))
-        self.assertEqual({name: {'venv': 'app/env', 'message': 'python tools/build_whisper.py ' + name}
-                          for name in ('cuda', 'metal', 'cpu')}, builds)
+        expected_on = [{'event': '/error:/i', 'break': False}, {'event': '/errno /i', 'break': False}]
+        self.assertEqual(
+            {name: {'venv': 'app/env', 'message': 'python tools/build_whisper.py ' + name, 'on': expected_on}
+             for name in ('hip', 'cuda', 'metal', 'cpu')},
+            builds,
+        )
+        cases = (
+            ('linux', 'amd', 'x64', 'hip'),
+            ('linux', 'nvidia', 'x64', 'cuda'),
+            ('win32', 'nvidia', 'x64', 'cuda'),
+            ('darwin', 'apple', 'arm64', 'metal'),
+            ('darwin', 'intel', 'x64', 'metal'),
+            ('linux', 'cpu', 'x64', 'cpu'),
+            ('win32', 'amd', 'x64', 'cpu'),
+        )
+        for platform, gpu, arch, backend in cases:
+            for printed in ('CMake Error: build failed\n', '[Errno 2] No such file or directory\n'):
+                with self.subTest(platform=platform, gpu=gpu, arch=arch, backend=backend, printed=printed):
+                    result = json.loads(subprocess.check_output(
+                        ['node', '-e', self.RUN_WHISPER_TO_NOTICE, str(ROOT / 'install.js'),
+                         platform, gpu, arch, printed, '0'],
+                        text=True,
+                    ))
+                    self.assertFalse(result['stopped'])
+                    self.assertIn(f'python tools/build_whisper.py {backend}',
+                                  [step['message'] for step in result['ran']])
+                    self.assertEqual(
+                        ['Whisper installation did not complete. Check the installer log and retry Install.'],
+                        result['notices'],
+                    )
+            with self.subTest(platform=platform, gpu=gpu, arch=arch, backend=backend, succeeded=True):
+                result = json.loads(subprocess.check_output(
+                    ['node', '-e', self.RUN_WHISPER_TO_NOTICE, str(ROOT / 'install.js'),
+                     platform, gpu, arch, '', '1'],
+                    text=True,
+                ))
+                self.assertFalse(result['stopped'])
+                self.assertEqual(
+                    ['Whisper build completed. Check the installer log for any earlier errors, then click Start.'],
+                    result['notices'],
+                )
+
+    def test_install_js_has_no_multi_entry_shell_message_arrays_and_mlx_env_fails_fast(self):
+        steps = json.loads(subprocess.check_output(
+            ['node', '-p', 'JSON.stringify(require(process.argv[1]).run)', str(ROOT / 'install.js')], text=True))
+        array_messages = [
+            (index, step.get('params', {}).get('venv'), step['params']['message'])
+            for index, step in enumerate(steps)
+            if step.get('method') == 'shell.run' and isinstance(step.get('params', {}).get('message'), list)
+        ]
+        self.assertEqual([], array_messages, 'shell.run steps must chain commands with && instead of a message array')
+
+        mlx_steps = [step for step in steps if step.get('params', {}).get('venv') == 'mlx_env']
+        self.assertEqual(1, len(mlx_steps))
+        message = mlx_steps[0]['params']['message']
+        self.assertIsInstance(message, str)
+        parts = message.split(' && ')
+        self.assertEqual(2, len(parts))
+        self.assertEqual('uv pip install -r requirements-mlx.txt', parts[0])
+        self.assertIn('download_model_snapshot', parts[1])
+
+        syntax = run_bash_fixture(['-n', '-c', message], capture_output=True, text=True)
+        self.assertEqual(0, syntax.returncode, syntax.stderr)
+
+        for uv_exit, expect_download in ((1, False), (0, True)):
+            with self.subTest(uv_exit=uv_exit), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                bin_dir = root / 'bin'
+                bin_dir.mkdir()
+                log = root / 'calls.log'
+                write_bash_fixture(
+                    bin_dir / 'uv',
+                    f'#!/bin/bash\nprintf "uv %s\\n" "$*" >> "$CALLS_LOG"\nexit {uv_exit}\n',
+                )
+                write_bash_fixture(
+                    bin_dir / 'python',
+                    '#!/bin/bash\nprintf "python %s\\n" "$*" >> "$CALLS_LOG"\nexit 0\n',
+                )
+                env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'], CALLS_LOG=str(log))
+                result = run_bash_fixture(['-c', message], cwd=root, env=env, capture_output=True, text=True)
+                calls = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
+                self.assertEqual(uv_exit, result.returncode, result.stderr)
+                self.assertEqual('uv pip install -r requirements-mlx.txt', calls[0])
+                if expect_download:
+                    self.assertEqual(2, len(calls))
+                    self.assertTrue(calls[1].startswith('python -c '), calls)
+                else:
+                    self.assertEqual(1, len(calls), 'model download must not run when uv pip install fails')
 
 
 if __name__ == '__main__':
