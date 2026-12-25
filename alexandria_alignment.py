@@ -1728,10 +1728,17 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             return
         # In HTML5 any heading's end tag ends the innermost open heading (#3707),
         # but not one outside the table cell or caption that holds the tag.
+        # In malformed XHTML (omit_hidden=False), an open <ruby> also shields
+        # the outer heading so a mismatched </hN> never splits the ruby (#3952).
         depth = self._get_open_depth({tag})
         if tag in HTML_HEADINGS:
             heading = self._get_open_depth(HTML_HEADINGS)
-            if heading > self._get_open_depth({'table', 'td', 'th', 'caption'}):
+            scopes = (
+                {'table', 'td', 'th', 'caption'}
+                if self._omit_hidden
+                else {'table', 'td', 'th', 'caption', 'ruby'}
+            )
+            if heading > self._get_open_depth(scopes):
                 depth = heading
         if depth >= 0:
             if tag in HTML_HEADINGS and self._open[depth] != tag:
@@ -4189,7 +4196,14 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             name, namespace, xhtml_root=xhtml_root, in_body=bool(body_depth))
         if local in _NONSPOKEN_TAGS and skipped_name:
             non_spoken.add(len(ns_stack))
-        is_skip = local in skip_set and (skipped_name or local not in HTML_SKIPPED_TAGS)
+        # In alignment's foreign-projection pass, prefixed skipped names outside
+        # <body> (e.g. <f:template> after </body> under an XHTML root) must be
+        # cut here because BeautifulSoup's HTML_SKIPPED_TAGS only matches
+        # unprefixed local names (#3952).
+        is_skip = (
+            local in skip_set and (skipped_name or local not in HTML_SKIPPED_TAGS)
+            or project_foreign and not body_depth and bool(prefix) and skipped_name
+        )
         if keep_depth:
             keep_depth += 1
         elif keep_subtree_at is not None and start == keep_subtree_at:
@@ -5081,6 +5095,16 @@ def _load_epub(path, html5_reader):
                         chapter.has_hidden or chapter.ruby_part_ended
                         or chapter.has_template
                         or _HTML_CUT_ENTITY_RE.search(decoded_text))):
+                    if not html and chapter.heading_mismatched:
+                        # Flush pure trailing text held back by a cut entity at
+                        # EOF (#3759, #3952), matching _HTMLTextExtractor
+                        # without flushing open <textarea>, incomplete tags, or
+                        # comments.
+                        buffered = getattr(chapter, '_pending', None)
+                        if chapter.cdata_elem is None and (chapter.rawdata or buffered):
+                            pending = chapter.rawdata + (''.join(buffered) if buffered else '')
+                            if '&' in pending and '<' not in pending:
+                                chapter.close()
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
         item.content = _utf8_markup(decoded_text)

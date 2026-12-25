@@ -894,6 +894,28 @@ class XhtmlAfterBodyAndHeadingParityTests(unittest.TestCase):
             ('malf_heading_cjk', f'<html xmlns="{x}"><body><h1>第一章</h2>続き<br></body></html>', '第一章 続き'),
             ('malf_heading_and_tail', f'<html xmlns="{x}"><body><h1>One</h2>Two<br></body>Trailing</html>', 'One Two Trailing'),
             ('malf_matched_cut_ent', f'<html xmlns="{x}"><body><h1>One</h1>Two &am', 'One Two &am'),
+            # Prefixed foreign skipped elements after </body> vs inside second <body>.
+            ('foreign_ns_template_after', f'<html xmlns="{x}"><body><p>One.</p></body><f:template xmlns:f="urn:example:other">No</f:template></html>', 'One.'),
+            ('foreign_ns_script_tail', f'<html xmlns="{x}"><body><p>One.</p></body>Vis<f:script xmlns:f="urn:example:other">No</f:script>After</html>', 'One. VisAfter'),
+            ('foreign_ns_style_after', f'<html xmlns="{x}"><body><p>One.</p></body><f:style xmlns:f="urn:example:other">No</f:style></html>', 'One.'),
+            ('foreign_ns_nested_title', f'<html xmlns="{x}"><body><p>One.</p></body><p><f:title xmlns:f="urn:example:other">No</f:title>Yes</p></html>', 'One. Yes'),
+            ('foreign_ns_hidden_body_tail', f'<html xmlns="{x}"><body><p hidden="">S</p></body><f:template xmlns:f="urn:example:other">No</f:template>Vis</html>', 'Vis'),
+            ('x_html_foreign_template_after', f'<x:html xmlns:x="{x}"><x:body><x:p>One.</x:p></x:body><f:template xmlns:f="urn:example:other">No</f:template></x:html>', 'One.'),
+            ('second_body_foreign_template', f'<html xmlns="{x}"><body><p>One.</p></body><body><f:template xmlns:f="urn:example:other">Keep</f:template></body></html>', 'One. Keep'),
+            ('malf_foreign_ns_template_after', f'<html xmlns="{x}"><body><h1>One</h2>Two</body><f:template xmlns:f="urn:example:other">Keep</f:template></html>', 'One Two Keep'),
+            # Malformed XHTML mismatched heading + cut entity / textarea / incomplete markup at EOF.
+            ('malf_heading_cut_amp', f'<html xmlns="{x}"><body><h1>One</h2>Two &amp', 'One Two &'),
+            ('malf_heading_cut_num', f'<html xmlns="{x}"><body><h1>One</h2>Two &#65', 'One Two A'),
+            ('malf_heading_cut_am', f'<html xmlns="{x}"><body><h1>One</h2>Two &am', 'One Two &am'),
+            ('malf_heading_cut_tag_ent', f'<html xmlns="{x}"><body><h1>One</h2>Two <b attr=&am', 'One Two'),
+            ('malf_heading_cut_comment_ent', f'<html xmlns="{x}"><body><h1>One</h2>Two <!-- sec &am', 'One Two'),
+            ('malf_heading_cut_textarea_ent', f'<html xmlns="{x}"><body><h1>One</h2><textarea>TA &am', 'One'),
+            # Malformed XHTML mismatched heading interacting with <ruby>.
+            ('malf_heading_open_ruby', f'<html xmlns="{x}"><body><h1><ruby>漢<rt>かん</h2>Two<br></body></html>', '漢'),
+            ('malf_heading_open_ruby_no_rt', f'<html xmlns="{x}"><body><h1><ruby>漢</h2>Two<br></body></html>', '漢Two'),
+            ('malf_heading_open_ruby_later_h3', f'<html xmlns="{x}"><body><h1><ruby>漢<rt>かん</h2>Two</ruby><h3>Three</h4>Four<br></body></html>', '漢 Three Four'),
+            ('malf_heading_open_ruby_aria', f'<html xmlns="{x}"><body><p aria-hidden="true">S</p><h1><ruby>漢<rt>かん</h2>Two<br></body></html>', '漢'),
+            ('malf_heading_closed_ruby', f'<html xmlns="{x}"><body><h1><ruby>漢<rt>かん</rt></ruby></h2>Two<br></body></html>', 'かん Two'),
         )
         for name, doc, expected in cases:
             with self.subTest(case=name):
@@ -915,6 +937,8 @@ class XhtmlAfterBodyAndHeadingParityTests(unittest.TestCase):
             '\n<style>p { color: black; }</style>\n',
             '\n<template><p>No</p></template>\n',
             '\n<div hidden=""><p>Sec</p></div>\n',
+            '\n<p>   </p>\n',
+            '\n<f:template xmlns:f="urn:example:other">No</f:template>\n',
         ):
             with self.subTest(trailer=trailer):
                 doc = f'<html xmlns="{x}"><head><title>Secret</title></head><body><p>One.</p></body>{trailer}</html>'
