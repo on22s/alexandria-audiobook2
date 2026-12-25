@@ -570,8 +570,10 @@ class AtomicWriteAndSeqRecoveryTests(unittest.TestCase):
                 return real_replace(src, dst)
 
             with patch.object(os, "fsync", side_effect=tracked_fsync), \
-                 patch.object(os, "replace", side_effect=tracked_replace):
+                 patch.object(os, "replace", side_effect=tracked_replace), \
+                 patch.object(os, "unlink") as unlink_mock:
                 voice_candidates._atomic_write_bytes(root, target, payload)
+            unlink_mock.assert_not_called()
 
             expected = ["file_fsync", "replace"] if os.name == "nt" else ["file_fsync", "replace", "dir_fsync"]
             self.assertEqual(expected, steps)
@@ -636,6 +638,23 @@ class AtomicWriteAndSeqRecoveryTests(unittest.TestCase):
             self.assertEqual(b"5\n", target.read_bytes())
             self.assertEqual([target], list(root.iterdir()))
 
+            # Cleanup failure during temp unlink must not mask the primary replace error.
+            with tempfile.TemporaryDirectory() as locked_tmp, \
+                 patch.object(os, "replace", side_effect=OSError("replace failed")), \
+                 patch.object(os, "unlink", side_effect=PermissionError("locked")):
+                with self.assertRaisesRegex(OSError, "replace failed"):
+                    voice_candidates._atomic_write_bytes(Path(locked_tmp), Path(locked_tmp) / "seq", b"6\n")
+
+            # Fault during directory sync must not attempt to unlink the already-replaced temp path.
+            with patch.object(voice_candidates, "sync_adapter_directory", side_effect=OSError("dirsync failed")), \
+                 patch.object(os, "unlink") as unlink_mock:
+                with self.assertRaisesRegex(OSError, "dirsync failed"):
+                    voice_candidates._atomic_write_bytes(root, target, b"6\n")
+            unlink_mock.assert_not_called()
+            self.assertEqual(b"6\n", target.read_bytes())
+            self.assertEqual([target], list(root.iterdir()))
+            target.write_bytes(b"5\n")
+
             # Fault during write must close and remove the temp file without touching target.
             real_ntf = tempfile.NamedTemporaryFile
 
@@ -682,7 +701,15 @@ class AtomicWriteAndSeqRecoveryTests(unittest.TestCase):
                     voice_candidates._atomic_write_bytes(root, dangling, b"overwrite\n")
                 self.assertTrue(dangling.is_symlink())
                 self.assertFalse((root / "missing_target").exists())
-                self.assertEqual({subdir, real_target, link, dangling}, set(root.iterdir()))
+                expected_entries = {subdir, real_target, link, dangling}
+                if hasattr(os, "mkfifo"):
+                    fifo = root / "fifo_target"
+                    os.mkfifo(fifo)
+                    with self.assertRaisesRegex(OSError, "Expected a regular file"):
+                        voice_candidates._atomic_write_bytes(root, fifo, b"overwrite\n")
+                    self.assertTrue(stat.S_ISFIFO(os.lstat(fifo).st_mode))
+                    expected_entries.add(fifo)
+                self.assertEqual(expected_entries, set(root.iterdir()))
 
     def test_empty_seq_file_recovers_from_valid_hwm_and_fails_closed_otherwise(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -742,7 +769,7 @@ class AtomicWriteAndSeqRecoveryTests(unittest.TestCase):
                     self.assertEqual(bad_hwm, hwm_path.read_bytes())
 
         # Whitespace-only or malformed seq stays fail-closed even beside a valid hwm.
-        for bad_seq in (b" ", b"\n", b"  \r\n", b"\t", b"\x00", b"abc\n", b"-5\n", b"\xff\n",
+        for bad_seq in (b" ", b"\n", b"  \r\n", b"\t", b"\x00", b"abc\n", b"10_20\n", b"-5\n", b"\xff\n",
                         b"1" * (voice_candidates._SEQ_BYTES + 1)):
             with self.subTest(bad_seq=bad_seq), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
