@@ -79,7 +79,7 @@ números, los fallos y las recetas están todos en este repositorio.
 
   [Modelos de LLM recomendados](#modelos-de-llm-recomendados) lista lo que aporta cada tamaño de modelo.
 - **Una GPU para la generación de voz**: 8 GB de VRAM como mínimo, 16 GB recomendados.
-  - Cada modelo Qwen3-TTS ocupa unos 4.2-4.3 GB de VRAM en `bfloat16` al cargarse (medido en una NVIDIA L4: 4.18 GB asignados por PyTorch, 4.31 GB reservados por PyTorch y 4,277 MiB en `nvidia-smi`; `#1133` midió 4.17-4.20 GB de pesos). El resto de la memoria decide el tamaño de lote.
+  - Cada modelo Qwen3-TTS ocupa unos 4.2-4.3 GB de VRAM en `bfloat16` al cargarse (medido en una NVIDIA L4: 4.18 GB asignados por PyTorch, 4.31 GB reservados por PyTorch y un aumento de 4,277 MiB en `nvidia-smi`; `#1133` midió 4.17-4.20 GB de pesos). El resto de la memoria decide el tamaño de lote.
   - El LLM necesita su propia memoria. Una tarjeta de 16 GB puede alojar un modelo de lenguaje de 9-13 GB
     *o* renderizar audio. El bloqueo de GPU de la app impide que los dos choquen, salvo que
     le digas que el LLM se ejecuta en otro sitio.

@@ -76,8 +76,8 @@ Disabling length-ratio splitting still honors memory/manual item caps and seed b
 **Click Auto-Configure first.** It reads your GPU memory and sets the batch settings from
 `app/tts_vram_benchmark.py` on an RX 9070 XT (16 GB, ROCm, mixed-length 40–500 character chunks,
 codec not compiled, measured with `torch.cuda.max_memory_allocated()`). Loaded in `bfloat16`,
-the model takes about 4.2–4.3 GB (4.18 GB PyTorch allocated and 4.31 GB reserved; 4,277 MiB in
-`nvidia-smi` on an NVIDIA L4), and 4-, 8-, and 16-line batches peak at about **7.3, 9.6, and
+the model takes about 4.2–4.3 GB (measured on an NVIDIA L4: 4.18 GB PyTorch allocated, 4.31 GB
+PyTorch reserved, and a 4,277 MiB increase in `nvidia-smi`), and 4-, 8-, and 16-line batches peak at about **7.3, 9.6, and
 11.8 GB** allocated. Shorter samples peak lower (the 48-line CustomVoice throughput run in
 `README.md` measured 5.9, 5.7, and 6.8 GB allocated at 4, 8, and 16 workers, and 4 lines on an
 NVIDIA L4 reached 5.08 GB), while PyTorch reserved memory and driver totals (`nvidia-smi` or

@@ -57,7 +57,7 @@
 
 ## 調整
 
-**まず自動設定をクリックしてください。** GPU メモリーを読み取り、RX 9070 XT（16 GB、ROCm、コーデック未コンパイル）上の `app/tts_vram_benchmark.py`（40–500 文字の混在チャンク、`torch.cuda.max_memory_allocated()`）での実測値を基にバッチ設定を入れます。`bfloat16` 読み込み時のモデル本体は約 4.2–4.3 GB（PyTorch 割り当て 4.18 GB・予約 4.31 GB、NVIDIA L4 の `nvidia-smi` 増加 4,277 MiB）、4・8・16 行バッチのピークは約 **7.3・9.6・11.8 GB** です。短い文のサンプルでは低く出ます（英語版 `README.md` の 48 行 CustomVoice 計測では 4・8・16 ワーカーで 5.9・5.7・6.8 GB、NVIDIA L4 の 4 行バッチでは 5.08 GB）。PyTorch の予約メモリーやドライバー表示（`nvidia-smi` / `rocm-smi`）はさらに高くなります。
+**まず自動設定をクリックしてください。** GPU メモリーを読み取り、RX 9070 XT（16 GB、ROCm、コーデック未コンパイル）上の `app/tts_vram_benchmark.py`（40–500 文字の混在チャンク、`torch.cuda.max_memory_allocated()`）での実測値を基にバッチ設定を入れます。`bfloat16` 読み込み時のモデル本体は約 4.2–4.3 GB（NVIDIA L4 での実測：PyTorch 割り当て 4.18 GB、予約 4.31 GB、`nvidia-smi` 増加 4,277 MiB）、4・8・16 行バッチのピークは約 **7.3・9.6・11.8 GB** です。短い文のサンプルでは低く出ます（英語版 `README.md` の 48 行 CustomVoice 計測では 4・8・16 ワーカーで 5.9・5.7・6.8 GB、NVIDIA L4 の 4 行バッチでは 5.08 GB）。PyTorch の予約メモリーやドライバー表示（`nvidia-smi` / `rocm-smi`）はさらに高くなります。
 
 | 設定 | 働き |
 |---|---|

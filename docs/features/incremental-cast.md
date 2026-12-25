@@ -21,11 +21,12 @@ the strict character cap, and all whitespace is preserved.
 
 If a paragraph plus its separator is longer than the cap, the builder closes any
 current window and splits that paragraph into contiguous chunks within the cap
-instead of refusing the build. For each chunk, it chooses the cut point in this
-order without splitting a CRLF pair: the last line break (`\r\n`, `\r`, `\n`,
-U+2028, or U+2029), the last sentence-ending punctuation (`.`, `!`, or `?`, with
-any closing quote or bracket) followed by whitespace, the last run of whitespace,
-or a hard cut at the cap (one character earlier when the cap is above 1 and would
+instead of refusing the build. For each chunk, when the cap is above 1, the builder avoids splitting a CRLF
+pair. It chooses the cut point in this order: after the last line break
+(`\r\n`, `\r`, `\n`, U+2028, or U+2029), after the last sentence-ending
+punctuation (`.`, `!`, or `?`, with any trailing `"`, `'`, U+201D, U+2019,
+`)`, or `]`) followed by whitespace, after the last run of whitespace, or as
+a hard cut at the cap (one character earlier when the cap is above 1 and would
 split `\r\n`). Oversized whitespace-only blocks split the same way, and each
 whitespace-only chunk is skipped with no model request. You can raise **Cast
 source characters per request** to avoid splitting a long paragraph, or add
