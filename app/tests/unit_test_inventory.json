@@ -14077,6 +14077,7 @@
     , "tests.test_manual_llm.ManualQueueJsonSafetyTests.test_deeply_nested_and_nonfinite_responses_are_discarded_until_valid_reply"
     , "tests.test_manual_llm.ManualQueueJsonSafetyTests.test_deeply_nested_pending_during_cleanup_preserves_primary_failure"
     , "tests.test_manual_llm.ManualQueueJsonSafetyTests.test_deeply_nested_pending_is_corrupt_on_direct_read_and_routes"
+    , "tests.test_manual_llm.ManualQueueJsonSafetyTests.test_depth_scanner_memory_does_not_grow_with_escapes"
     , "tests.test_manual_llm.ManualQueueJsonSafetyTests.test_json_loads_recursion_error_fallback_is_handled_for_pending_and_response"
     , "tests.test_manual_llm.ManualQueueJsonSafetyTests.test_manual_queue_refuses_leaf_symlinks_fifos_and_directories_without_blocking"
     , "tests.test_manual_llm.ManualQueueJsonSafetyTests.test_nonfinite_and_oversized_manual_files_are_rejected"
@@ -17196,6 +17197,10 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
+  ]
+  , "test_property_json_depth": [
+    "tests.test_property_json_depth.JsonDepthRuleTests.test_scanned_depth_is_the_depth_of_the_parsed_document"
+    , "tests.test_property_json_depth.JsonDepthRuleTests.test_uses_the_shared_profile"
   ]
   , "test_property_log_redaction": [
     "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_every_secret_hidden_by_origin_main_stays_hidden_on_head"

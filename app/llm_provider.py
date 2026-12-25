@@ -35,7 +35,8 @@ from manual_llm_context import (ManualRequestCancelled, apply_manual_cancellatio
 _ENV_REF = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _OPENAI_API_HOST = "api.openai.com"
 _MAX_JSON_DEPTH = 100
-_JSON_DEPTH_TOKEN_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\\?\Z)|[\[\]{}]', re.DOTALL)
+# No escapes in here: a repeated group costs about 77 bytes of memory for each one.
+_JSON_DEPTH_TOKEN_RE = re.compile(r'"[^"]*(?:"|\Z)|[\[\]{}]')
 
 
 def _is_json_nesting_deeper_than(text, limit=None):
@@ -43,6 +44,8 @@ def _is_json_nesting_deeper_than(text, limit=None):
     if limit is None:
         limit = _MAX_JSON_DEPTH
     depth = 0
+    # Escaped backslashes go first, so that every \" left is an escaped quote.
+    text = text.replace("\\\\", "").replace('\\"', "")
     for match in _JSON_DEPTH_TOKEN_RE.finditer(text):
         token = match.group(0)[0]
         if token in "[{":
@@ -1304,6 +1307,10 @@ class _RejectedManualJsonError(ValueError):
     """Manual queue JSON exceeded depth, size, or finite-number bounds."""
 
 
+class _IrregularManualFileError(OSError):
+    """A link, pipe or folder stands where a manual queue file belongs."""
+
+
 def _reject_manual_json_constant(value):
     raise _RejectedManualJsonError(f"Non-finite JSON constant is not allowed: {value}")
 
@@ -1313,6 +1320,13 @@ def _parse_manual_json_float(value):
     if not math.isfinite(parsed):
         raise _RejectedManualJsonError(f"Non-finite JSON float is not allowed: {value}")
     return parsed
+
+
+def _parse_manual_json_int(value):
+    try:
+        return int(value)
+    except ValueError as error:
+        raise _RejectedManualJsonError("JSON integer has too many digits") from error
 
 
 def _parse_manual_json_object(pairs):
@@ -1329,18 +1343,22 @@ def _open_manual_json_nofollow(path, flags):
     if not nofollow:
         before = os.lstat(path)
         if not stat.S_ISREG(before.st_mode):
-            raise OSError(errno.EINVAL, "Manual LLM queue file must be a regular file")
+            raise _IrregularManualFileError(errno.EINVAL, "Manual LLM queue file must be a regular file")
     open_flags = flags | nofollow | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(path, open_flags)
+    try:
+        fd = os.open(path, open_flags)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise _IrregularManualFileError(errno.ELOOP, "Manual LLM queue file must be a regular file") from error
+        raise
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            raise OSError(errno.EINVAL, "Manual LLM queue file must be a regular file")
-        if before is not None and (
-            not before.st_ino
-            or (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino)
-        ):
-            raise OSError(errno.EINVAL, "Manual LLM queue file changed while opening")
+            raise _IrregularManualFileError(errno.EINVAL, "Manual LLM queue file must be a regular file")
+        # Cloud, WebDAV and FUSE drives report no file IDs (0): both calls then agree,
+        # and the two regular-file checks are what is left.
+        if before is not None and (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino):
+            raise BlockingIOError(errno.EAGAIN, "Manual LLM queue file changed while opening")
         if info.st_size > _MAX_MANUAL_JSON_BYTES:
             raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
     except BaseException:
@@ -1369,6 +1387,7 @@ def _read_manual_json_locked(path):
             raw,
             object_pairs_hook=_parse_manual_json_object,
             parse_float=_parse_manual_json_float,
+            parse_int=_parse_manual_json_int,
             parse_constant=_reject_manual_json_constant,
         )
     except RecursionError as error:
@@ -1562,11 +1581,11 @@ class ManualClient:
                 with file_lock(self.pending_path):
                     try:
                         response = _read_manual_json_locked(self.response_path)
-                    except _RejectedManualJsonError:
+                    except (_RejectedManualJsonError, _IrregularManualFileError):
                         print("Warning: manual LLM response is invalid or exceeds limits; waiting for a valid reply.")
                         with suppress(FileNotFoundError):
                             os.remove(self.response_path)
-                    except (FileNotFoundError, ValueError):
+                    except (FileNotFoundError, BlockingIOError, ValueError):
                         pass
                     else:
                         if not isinstance(response, dict):

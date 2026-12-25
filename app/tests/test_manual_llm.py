@@ -1098,7 +1098,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
             def publish_response(_seconds):
                 nonlocal pending_id, polls, bad_payloads
                 polls += 1
-                self.assertLessEqual(polls, 13, "client never accepted the valid response")
+                self.assertLessEqual(polls, 14, "client never accepted the valid response")
                 self.assertFalse(os.path.exists(client.response_path), f"bad response not discarded before poll {polls}")
                 with open(client.pending_path, encoding="utf-8") as handle:
                     pending = json.load(handle)
@@ -1116,6 +1116,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                         '{"id":"' + pending_id + '","content":"ovf","received":1e309}',
                         '{"id":"' + pending_id + '","content":"novf","received":-1e309}',
                         '{"id":"wrong","id":"' + pending_id + '","content":"dup"}',
+                        '{"id":"' + pending_id + '","content":"digits","received":' + "9" * 5000 + "}",
                     ]
                 self.assertEqual(pending_id, pending["id"])
                 if bad_payloads:
@@ -1129,7 +1130,8 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                  redirect_stdout(output):
                 response = client.create(model="test", messages=[])
             self.assertEqual(valid_content, response.choices[0].message.content)
-            self.assertEqual(12, polls)
+            self.assertEqual(13, polls)
+            self.assertEqual(12, output.getvalue().count("Warning: manual LLM response is invalid"))
             self.assertFalse(os.path.exists(client.pending_path))
             self.assertFalse(os.path.exists(client.response_path))
 
@@ -1227,10 +1229,11 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                     self.assertEqual("error.manual_llm.pending_corrupt", raised.exception.message_key)
                     self.assertEqual(payload, pending_file.read_bytes())
 
-            # Finite floats and multibyte UTF-8 strings stay preserved verbatim.
-            finite_payload = '{"id":"float-ok","created":1234.5,"note":"あ"}'
+            # Finite floats, integers, and multibyte UTF-8 strings stay preserved verbatim.
+            finite_payload = '{"id":"float-ok","sequence":7,"created":1234.5,"note":"あ"}'
             pending_file.write_text(finite_payload, encoding="utf-8")
             parsed_finite = llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(7, parsed_finite["sequence"])
             self.assertEqual(1234.5, parsed_finite["created"])
             self.assertEqual("あ", parsed_finite["note"])
 
@@ -1498,7 +1501,6 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 ("swapped_dev", (1, 10), (2, 10)),
                 ("half_zero_before", (1, 0), (1, 10)),
                 ("half_zero_after", (1, 10), (1, 0)),
-                ("both_zero_ino", (1, 0), (1, 0)),
             ):
                 fake_before = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=before_id[0], st_ino=before_id[1], st_size=16)
                 fake_after = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=after_id[0], st_ino=after_id[1], st_size=16)
@@ -1526,35 +1528,72 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 self.assertEqual("error.manual_llm.pending_read_failed", win_id_err.exception.message_key)
                 self.assertEqual(1, len(opened_win_fds))
                 self.assertIn(opened_win_fds[0], closed_win_fds)
-            fake_match = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=10, st_size=16)
-            with patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
-                 patch.object(llm_provider.os, "lstat", return_value=fake_match), \
-                 patch.object(llm_provider.os, "fstat", return_value=fake_match):
-                self.assertEqual("regular", llm_provider.read_manual_pending_locked(client.pending_path)["id"])
+            # Google Drive, WebDAV and other FUSE drives on Windows report 0 for every file ID.
+            for label, device, inode in (("file_id", 1, 10), ("no_file_id", 1, 0), ("no_ids_at_all", 0, 0)):
+                fake_match = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=device, st_ino=inode, st_size=16)
+                with self.subTest(win_match=label), \
+                     patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                     patch.object(llm_provider.os, "lstat", return_value=fake_match), \
+                     patch.object(llm_provider.os, "fstat", return_value=fake_match):
+                    self.assertEqual("regular", llm_provider.read_manual_pending_locked(client.pending_path)["id"])
             os.unlink(client.pending_path)
 
-            # ManualClient.create response.json refuses FIFO and leaf symlink without hanging or leaking target.
-            if hasattr(os, "mkfifo"):
-                def plant_fifo(_seconds):
-                    os.mkfifo(client.response_path)
-                with patch.object(llm_provider.time, "sleep", side_effect=plant_fifo):
-                    with self.assertRaises(OSError):
-                        client.create(model="test", messages=[])
-                self.assertFalse(os.path.exists(client.pending_path))
-                self.assertFalse(os.path.lexists(client.response_path))
+            # A pipe or link at response.json is thrown away unread, and the run waits for the real reply.
+            def reply(content, path=None):
+                with open(client.pending_path, encoding="utf-8") as handle:
+                    pending = json.load(handle)
+                Path(path or client.response_path).write_text(
+                    json.dumps({"id": pending["id"], "content": content}), encoding="utf-8")
 
+            def plant_live_link():
+                reply("leaked", outside)
+                os.symlink(outside, client.response_path)
+
+            plants = {}
+            if hasattr(os, "mkfifo"):
+                plants["fifo"] = lambda: os.mkfifo(client.response_path)
             if symlink_supported:
-                def plant_symlink(_seconds):
-                    with open(client.pending_path, encoding="utf-8") as handle:
-                        pending = json.load(handle)
-                    outside.write_text(json.dumps({"id": pending["id"], "content": "leaked"}), encoding="utf-8")
-                    os.symlink(outside, client.response_path)
-                with patch.object(llm_provider.time, "sleep", side_effect=plant_symlink):
-                    with self.assertRaises(OSError):
-                        client.create(model="test", messages=[])
-                self.assertTrue(outside.exists())
+                plants["live_link"] = plant_live_link
+                plants["dangling_link"] = lambda: os.symlink(Path(tmp, "missing.json"), client.response_path)
+            for label, plant in plants.items():
+                steps = [plant, lambda: self.assertFalse(os.path.lexists(client.response_path)) or reply("real")]
+                with self.subTest(irregular_reply=label), \
+                     patch.object(llm_provider.time, "sleep", side_effect=lambda _s, _steps=steps: _steps.pop(0)()):
+                    answer = client.create(model="test", messages=[])
+                self.assertEqual("real", answer.choices[0].message.content)
                 self.assertFalse(os.path.exists(client.pending_path))
-                self.assertFalse(os.path.lexists(client.response_path))
+            self.assertTrue(outside.exists())
+
+            # A reply that another program replaces during the open is read at the next poll, not deleted.
+            opens = []
+
+            def swapped_once(path, flags, _real=llm_provider._open_manual_json_nofollow):
+                if os.fspath(path) == client.response_path and os.path.exists(path):
+                    opens.append(path)
+                    if len(opens) == 1:
+                        fake = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=1, st_size=16)
+                        with patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                             patch.object(llm_provider.os, "lstat", return_value=fake):
+                            return _real(path, flags)
+                return _real(path, flags)
+
+            steps = [lambda: reply("kept"), lambda: self.assertTrue(os.path.exists(client.response_path))]
+            with patch.object(llm_provider, "_open_manual_json_nofollow", side_effect=swapped_once), \
+                 patch.object(llm_provider.time, "sleep", side_effect=lambda _s: steps.pop(0)()):
+                answer = client.create(model="test", messages=[])
+            self.assertEqual("kept", answer.choices[0].message.content)
+            self.assertEqual(2, len(opens))
+
+    def test_depth_scanner_memory_does_not_grow_with_escapes(self):
+        import tracemalloc
+        text = '{"a":"' + '\\n\\"\\\\' * 200_000 + '"}'
+        tracemalloc.start()
+        try:
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than(text))
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 4 * len(text))
 
     def test_sibling_llm_provider_json_readers_reject_deep_payloads_safely(self):
         import httpx2
