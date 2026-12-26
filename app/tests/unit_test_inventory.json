@@ -15831,6 +15831,8 @@
     , "tests.test_normalize_for_speech.TestSpeechEvidence.test_result_reports_transformations_without_mutating_input"
     , "tests.test_normalize_for_speech.TestSpeechEvidence.test_risk_classifier_is_selective"
     , "tests.test_normalize_for_speech.TestSpeechEvidence.test_the_time_for_a_long_identifier_does_not_grow_with_its_square"
+    , "tests.test_normalize_for_speech.TestSpeechEvidence.test_url_risk_agrees_with_the_original_search"
+    , "tests.test_normalize_for_speech.TestSpeechEvidence.test_url_search_does_not_retry_each_hyphen_or_dot"
     , "tests.test_normalize_for_speech.TestSpokenSymbols.test_already_spelled_word_is_not_doubled"
     , "tests.test_normalize_for_speech.TestSpokenSymbols.test_ampersand_is_spoken"
     , "tests.test_normalize_for_speech.TestSpokenSymbols.test_copyright_sign_is_spoken"
