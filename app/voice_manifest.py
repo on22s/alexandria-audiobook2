@@ -1,5 +1,5 @@
 """Strict, dependency-free reads for standalone Voice Lab manifest writers."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import copy
 import hashlib
 import io
@@ -288,11 +288,9 @@ def _read_asset_file(path, consume, *, recording):
         os.close(fd)
 
 
-@contextmanager
-def _ensure_adapter_asset_path(asset_path):
-    """Resolve the asset while holding any adapter family lock."""
+def get_adapter_asset_family(asset_path):
+    """Find the folder whose adapter list governs this recording, including nested references."""
     from pathlib import Path
-    from adapter_checkpoint_transaction import ensure_adapter_checkpoint
     from adapter_publication import get_adapter_publication_owner
     absolute = Path(os.path.abspath(asset_path))
     family = next((parent for parent in absolute.parents
@@ -302,11 +300,31 @@ def _ensure_adapter_asset_path(asset_path):
         direct = absolute.parents[1]
         if (direct / 'manifest.json').is_file():
             family = direct
+    return family
+
+
+@contextmanager
+def _ensure_adapter_asset_path(asset_path, *, for_join=False):
+    """Resolve the asset while holding any adapter family lock."""
+    from pathlib import Path
+    from adapter_checkpoint_transaction import UnsafeAdapterDirectoryError, ensure_adapter_checkpoint
+    family = get_adapter_asset_family(asset_path)
     if family is not None:
-        relative = absolute.relative_to(family)
+        relative = Path(os.path.abspath(asset_path)).relative_to(family)
         if len(relative.parts) < 2:
             raise ValueError('Adapter reference must name an asset inside a bundle')
-        with ensure_adapter_checkpoint(family / relative.parts[0]) as current:
+        with ExitStack() as stack:
+            try:
+                current = stack.enter_context(ensure_adapter_checkpoint(family / relative.parts[0]))
+            except (UnsafeAdapterDirectoryError, TimeoutError):
+                raise
+            except (ValueError, RecursionError, OSError):
+                # A damaged list or pending publication says nothing about the saved recording.
+                # Only a speaker join may inspect its metadata. Playback still requires recovery.
+                if not for_join:
+                    raise
+                validate_adapter_name(relative.parts[0])
+                current = family.resolve() / relative.parts[0]
             resolved = current.joinpath(*relative.parts[1:])
             parent = os.path.realpath(resolved.parent)
             if (os.path.commonpath([str(current), parent]) != str(current)
@@ -317,9 +335,9 @@ def _ensure_adapter_asset_path(asset_path):
         yield asset_path
 
 
-def ensure_adapter_asset_file_info(asset_path, *, recording=False):
-    """Recover the adapter checkpoint if needed and check the resolved file."""
-    with _ensure_adapter_asset_path(asset_path) as resolved:
+def ensure_adapter_asset_file_info(asset_path, *, recording=False, for_join=False):
+    """Check the resolved file, or the saved file for a join if the adapter list is unavailable."""
+    with _ensure_adapter_asset_path(asset_path, for_join=for_join) as resolved:
         return get_bounded_asset_file_info(resolved, recording=recording)
 
 
