@@ -6781,7 +6781,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 # inside a quotation is read with that depth, as generation
                 # reads it; any other chunk is read alone, as before (#2700).
                 marks = (chunk_analysis if chunk_analysis and (
-                            chunk_analysis["initial_depth"] or chunk_analysis.get("html_lines") or "marks" in chunk_analysis)
+                            chunk_analysis["initial_depth"] or chunk_analysis.get("html_lines") or "marks" in chunk_analysis
+                            or chunk_analysis.get("tagged_single_speech"))
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]

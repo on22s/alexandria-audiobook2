@@ -3889,7 +3889,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                  "ooo/ooo", ((2, "ooX/ooo", *said, "-Come in.", "-The gulls cried."),
                              (2, "ooX/XXX", "-at the gate!", "-Idris said.", "+Come in.", "-The gulls cried."))),
                 ([(f"at the gate!{right} Idris said. ‘Come in,’ he added.", *said, "+‘Come in,’", "-he added.")], "ooX/ooo", (
-                    (2, "ooX/XXX", *said, "-‘Come in,’ he added."),
+                    (2, "ooX/ooo", *said, "-‘Come in,’ he added."),
                     (2, "ooX/XXX", "-at the gate!", "-Idris said.", "+‘Come in,’", "-he added."))),
                 *(([(f"at the gate!{right} Idris said. {half}", *said, "+" + half), (f"{rest} The gulls cried.", "+" + rest, "-The gulls cried.")],
                    "oooo/ooo", ((2, "ooXo/XXX", "+at the gate!", "+Idris said.", "+" + half),

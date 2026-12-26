@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import core
+import pass_quality
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from routers import script
@@ -910,9 +911,18 @@ class AutoQuoteRoleTests(unittest.TestCase):
 
     def test_sealed_predecessor_keeps_its_resolved_rows(self):
         source = ' '.join((FIRST, SECOND, LAST)).replace('Tavi', 'MIRA')
-        # Auto without the quote classifier reads tagged single quotes like the other region modes (#3215).
-        old_rows = worker.analyze_outer_quote_regions(
-            source, auto_quote_roles=False, earlier_reading=False)["regions"]
+        split = pass_quality._iter_single_quote_regions
+
+        def keep(text, regions, in_speech=None):
+            return enumerate(regions) if in_speech is None else split(text, regions, in_speech)
+
+        # Auto without the quote classifier splits a tagged single quotation off (#3215). An earlier version left it in the
+        # narrator's row, and a run that it saved has to go on too.
+        for reading, options in ((split, dict(auto_quote_roles=False, earlier_reading=False)), (keep, {})):
+            with self.subTest(saved_by_an_earlier_version=reading is keep):
+                self.check_sealed_predecessor(source, worker.analyze_outer_quote_regions(source, **options)["regions"], reading)
+
+    def check_sealed_predecessor(self, source, old_rows, reading):
         harness = _Harness({}, config=_config(custom_prompts=True), source_text=source)
         self.addCleanup(harness.close)
         canonical = script.three_pass_run_spec.canonical_spec
@@ -925,8 +935,9 @@ class AutoQuoteRoleTests(unittest.TestCase):
         self.assertEqual([source], worker.get_three_pass_planning_entries(
             source, dict(settings, relocate_source_cuts=True), params)[2])
         calls = []
-        self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("attribute",), calls=calls),
-                                           policy="fail"))
+        with patch.object(pass_quality, "_iter_single_quote_regions", reading):
+            self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("attribute",), calls=calls),
+                                               policy="fail"))
         self.assertNotIn("segment", calls)
         checkpoint_path = harness.artifact_paths()["checkpoint"]
         self.assertEqual(old_rows, worker.load_generation_delta_checkpoint(checkpoint_path)["segmented"])

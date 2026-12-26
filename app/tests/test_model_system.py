@@ -1969,7 +1969,9 @@ class ModelSystemTests(unittest.TestCase):
             ("alone", "Quest ‘Find the ring’ for the Knights’ guild", [set()], free),
             ("inline", "Skill ‘Hunter’s Eye’ acquired, goin’ strong", [set()], free),
             ("tail", "Notice: the ‘Old Mill’ is closed till mornin’", [set()], free),
-            ("single_turn", "Title ‘Wolf Friend’ granted by the players’ vote", [set()], turn_single),
+            # Single quotes are the only marks here, so outside Auto just the tagged turn is settled (#3215).
+            ("single_turn", "Title ‘Wolf Friend’ granted by the players’ vote", [set()],
+             {"llm": (True, True, False), "lexical": (True, True, False), "auto": (True, False, False)}),
             # Only `「` is unpaired; `‘ring’` keeps its marks, so Auto refuses flip A.
             ("inline", "「Notice ‘ring’ go— mornin’", [{0}], free),
             # Score14 finding 3: in the whole text `‘n’ x’` is one span (`rock

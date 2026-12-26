@@ -1,4 +1,7 @@
 """Step 1 reads quotations after a carried speech in their own context (#3787, #3215)."""
+import contextlib
+import io
+import itertools
 import unittest
 
 from hypothesis import example, given, strategies as st
@@ -30,6 +33,15 @@ RESTART = f"“Come,” {MIDDLE} "
 STOP = "‘Stop!’ Bob said."
 SIGN = "The sign read ‘Closed’."
 MODES = ("auto", "llm", "lexical", "quotes")
+POLICIES = sorted({value for name, value in vars(pq).items()
+                   if name.endswith("_AUTO_QUOTE_ROLES") and isinstance(value, str)})
+# A single-quoted part, its rows, and whether its marks or its tag settle it.
+SINGLE_PARTS = (
+    ("‘Come here.’", ["+Come here."]), ("‘Where are you going?’", ["+Where are you going?"]),
+    ("Bob turned.", ["-Bob turned."]), ("The boys’ dog ran.", ["-The boys’ dog ran."]),
+    ("‘Stop!’ Bob said.", ["+Stop!", "-Bob said."]), ("‘Don’t run,’ she said.", ["+Don’t run,", "-she said."]))
+CARRIED_PARTS = (("‘Stop!’", "Bob said."), ("Idris hummed", "“The Old Grey Mare”", "to the horse."),
+                 ("“Go now,”", "he said."), ("The sign read ‘Closed’.",))
 
 
 def get_book(pair):
@@ -167,7 +179,7 @@ class PostCarryQuoteTests(unittest.TestCase):
         for mode in ("llm", "lexical", "quotes"):
             with self.subTest(mode=mode):
                 params, analysis = get_run(["‘Stay out", chunk], mode, style="‘’")
-                self.assertNotIn("narrated_single_quote_ranges", analysis)
+                self.assertNotIn("single_quote_roles", analysis)
                 report = worker.validate_segment_for_params(chunk, right, params, analysis)
                 self.assertTrue(report["passed"], report["findings"])
                 controls = worker.validate_segment_for_controls(
@@ -232,10 +244,14 @@ class PostCarryQuoteTests(unittest.TestCase):
     def test_earlier_reading_keeps_the_plain_single_quote_rows(self):
         text = "‘Stop!’ Bob said."
         now = pq.analyze_outer_quote_regions(text, auto_quote_roles=False, earlier_reading=False)
-        before = pq.analyze_outer_quote_regions(text, auto_quote_roles=False, earlier_reading=True)
-        self.assertTrue(now.get("tagged_single_speech"))
-        self.assertFalse(before.get("tagged_single_speech"))
-        self.assertFalse(before.get("regions"))
+        self.assertEqual([(1, 6, "SPOKEN")], now.get("single_quote_roles"))
+        self.assertEqual(read_rows("+Stop!", "-Bob said."), now.get("tagged_single_regions"))
+        for options in (dict(earlier_reading=True), dict(earlier_reading=False, before_post_carry=True)):
+            with self.subTest(options=options):
+                before = pq.analyze_outer_quote_regions(text, auto_quote_roles=False, **options)
+                self.assertNotIn("single_quote_roles", before)
+                self.assertNotIn("reads_post_carry", before)
+                self.assertFalse(before.get("regions"))
 
     def test_post_carry_fields_stay_in_chunk_offsets(self):
         boundary = len("there.” ")
@@ -280,17 +296,19 @@ class PostCarryQuoteTests(unittest.TestCase):
         rows = read_rows("+«…", "+—»", "-Then", "+Stay quiet.", "+Meet me",
                          "+at the gate!", "-Idris said.", "+‘Come in,’", "-he added.")
         self.assertTrue(pq.is_completed_prefix_matching(rows, chunks, 3, auto_quote_roles=True))
-        wrong = read_rows("+«…", "+—»", "-Then", "+Stay quiet.", "+Meet me",
-                          "+at the gate!", "-Idris said.", "-‘Come in,’ he added.")
+        # The check of an earlier version accepted these rows too, so a saved run goes on with them.
+        merged = rows[:5] + read_rows("+at the gate!", "-Idris said.", "-‘Come in,’ he added.")
+        self.assertTrue(pq.is_completed_prefix_matching(merged, chunks, 3, auto_quote_roles=True))
+        wrong = rows[:5] + read_rows("-at the gate!", "-Idris said.", "-‘Come in,’ he added.")
         self.assertFalse(pq.is_completed_prefix_matching(wrong, chunks, 3, auto_quote_roles=True))
         params, analysis = get_run(chunks)
-        self.assertFalse(worker.validate_segment_for_params(
-            chunks[-1], rows[5:], params, analysis)["passed"])
+        for old in (rows, merged):
+            self.assertFalse(worker.validate_segment_for_params(chunks[-1], old[5:], params, analysis)["passed"])
         bare = read_rows("+at the gate!", "-Idris said.", "+Come in,", "-he added.")
         self.assertTrue(worker.validate_segment_for_params(
             chunks[-1], bare, params, analysis)["passed"])
 
-    def test_resume_checks_the_tag_even_when_the_older_reading_would_lose_it(self):
+    def test_resume_takes_the_new_split_and_the_rows_that_an_earlier_version_saved(self):
         for lead in (DOOR + " ", ""):
             chunks = [FIRST, lead + RESTART + STOP]
             _, analysis = get_run(chunks)
@@ -299,35 +317,281 @@ class PostCarryQuoteTests(unittest.TestCase):
             for mode in MODES:
                 params, _ = get_run(chunks, mode)
                 marks = worker.get_step1_quote_resolutions(chunks, params)
-                for suffix, accepted in ((["-" + MIDDLE, "+Stop!", "-Bob said."], True),
-                                         (["-" + MIDDLE + " " + STOP], False),
-                                         (["-" + MIDDLE, "-Stop!", "-Bob said."], False)):
+                # Marks-only rows have to be the marks' own rows. The marks alone read the door as speech.
+                forced = mode == "quotes" and bool(lead)
+                for suffix, saved, bare in ((["-" + MIDDLE, "+Stop!", "-Bob said."], True, True),
+                                            (["-" + MIDDLE + " " + STOP], not forced, mode == "auto" or not lead),
+                                            (["-" + MIDDLE, "-Stop!", "-Bob said."], mode in ("auto", "llm") or (
+                                                mode == "lexical" and bool(lead)), False)):
                     rows = read_rows(*prefix, *suffix)
-                    for options in ({}, dict(segment_controls=params, quote_resolutions=marks,
-                                             resolutions=worker.get_missing_resolutions(marks),
-                                             segment_chunk_counts=[1, len(rows) - 1])):
+                    controls = dict(segment_controls=params, quote_resolutions=marks,
+                                    resolutions=worker.get_missing_resolutions(marks),
+                                    segment_chunk_counts=[1, len(rows) - 1])
+                    for options, accepted in ((controls, saved), ({}, bare)):
                         with self.subTest(mode=mode, lead=lead, suffix=suffix, controls=bool(options)):
                             self.assertEqual(accepted, pq.is_completed_prefix_matching(
                                 rows, chunks, 2, auto_quote_roles=mode == "auto", **options))
+                rows = read_rows("+Go home.", *(["+" + DOOR] if lead else []), "-Come,", "-" + MIDDLE, "+Stop!", "-Bob said.")
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    rows, chunks, 2, auto_quote_roles=mode == "auto", segment_controls=params, quote_resolutions=marks,
+                    resolutions=worker.get_missing_resolutions(marks), segment_chunk_counts=[1, len(rows) - 1]))
 
     def test_resume_keeps_both_old_and_new_title_rows(self):
         chunks = ["“Stay out", "there.” " + SONG]
         _, analysis = get_run(chunks)
         self.assertNotIn("auto_quote_spans", pq.get_earlier_quote_analysis(chunks[-1], analysis))
-        for rows in (read_rows("+Stay out", "+there.", "-" + SONG),
+        # An earlier version did not check the carried words here. Its saved rows go on, but no new reply can narrate them.
+        old = read_rows("+Stay out", "-there.", "-" + SONG)
+        for rows in (read_rows("+Stay out", "+there.", "-" + SONG), old,
                      read_rows("+Stay out", "+there.", "-Idris hummed", "+The Old Grey Mare", "-to the horse.")):
             self.assertTrue(pq.is_completed_prefix_matching(rows, chunks, 2, auto_quote_roles=True))
         self.assertFalse(pq.is_completed_prefix_matching(
-            read_rows("+Stay out", "-there.", "-" + SONG), chunks, 2, auto_quote_roles=True))
+            read_rows("+Stay out", "+there.", "-" + SONG.replace("Old ", "")), chunks, 2, auto_quote_roles=True))
+        params, analysis = get_run(chunks)
+        self.assertFalse(worker.validate_segment_for_params(chunks[1], old[1:], params, analysis)["passed"])
 
-    def test_resume_checks_straight_quote_titles_without_carrying_narration(self):
+    def test_resume_keeps_saved_straight_quote_titles_and_the_gate_checks_the_carried_words(self):
         chunks = ['"Stay out', 'there." Idris hummed "Great Expectations" to the horse.']
-        for rows in (read_rows("+Stay out", "+there.", '-Idris hummed "Great Expectations" to the horse.'),
+        old = read_rows("+Stay out", "-there.", '-Idris hummed "Great Expectations" to the horse.')
+        for rows in (read_rows("+Stay out", "+there.", '-Idris hummed "Great Expectations" to the horse.'), old,
                      read_rows("+Stay out", "+there.", "-Idris hummed", "+Great Expectations", "-to the horse.")):
             self.assertTrue(pq.is_completed_prefix_matching(rows, chunks, 2, auto_quote_roles=True))
-        self.assertFalse(pq.is_completed_prefix_matching(
-            read_rows("+Stay out", "-there.", '-Idris hummed "Great Expectations" to the horse.'),
-            chunks, 2, auto_quote_roles=True))
+        params, analysis = get_run(chunks)
+        self.assertFalse(worker.validate_segment_for_params(chunks[1], old[1:], params, analysis)["passed"])
+
+    def assert_answer_kept(self, chunk, truth, mode):
+        params, analysis = get_run([chunk], mode)
+        client = get_client(truth)
+        with contextlib.redirect_stdout(io.StringIO()):
+            saved = worker.segment_chunk_adaptively(client, "stub", chunk, params, quote_analysis=analysis)
+        self.assertEqual(truth, saved)
+        self.assertEqual(1, client.chat.completions.create.call_count)
+
+    def test_untagged_speech_in_a_british_book_stays_with_the_model(self):
+        for mode in ("llm", "lexical"):
+            for chunk, truth in (
+                    ("‘Come here.’", ["+Come here."]),
+                    ("Bob turned. ‘Come here.’ The dog ran.", ["-Bob turned.", "+Come here.", "-The dog ran."]),
+                    ("‘Stop!’ Bob said. ‘Come here.’", ["+Stop!", "-Bob said.", "+Come here."]),
+                    ("‘Where are you going?’ she asked.\n\n‘Out,’ he said.\n\n‘Where?’\n\n‘Just out.’",
+                     ["+Where are you going?", "-she asked.", "+Out,", "-he said.", "+Where?", "+Just out."])):
+                with self.subTest(mode=mode, chunk=chunk):
+                    self.assert_answer_kept(chunk, read_rows(*truth), mode)
+
+    @given(parts=st.lists(st.sampled_from(SINGLE_PARTS), min_size=1, max_size=6),
+           gap=st.sampled_from((" ", "\n\n")), mode=st.sampled_from(("llm", "lexical")))
+    @example(parts=[SINGLE_PARTS[4], SINGLE_PARTS[0]], gap=" ", mode="lexical")
+    def test_no_true_reply_in_single_quotes_is_refused_and_no_untagged_speech_is_certified(self, parts, gap, mode):
+        chunk = gap.join(text for text, _ in parts)
+        truth = read_rows(*(row for _, rows in parts for row in rows))
+        params, analysis = get_run([chunk], mode)
+        report = worker.validate_segment_for_params(chunk, truth, params, analysis)
+        self.assertTrue(report["passed"], report["findings"])
+        self.assertIsNone(worker.quote_regions_decision(mode, chunk, analysis)[0])
+        for number, row in enumerate(truth):
+            if row["text"] in ("Stop!", "Don’t run,"):
+                wrong = [*truth[:number], dict(row, type="NARRATOR"), *truth[number + 1:]]
+                self.assertFalse(worker.validate_segment_for_params(chunk, wrong, params, analysis)["passed"])
+
+    def test_a_narrated_term_is_found_by_its_place_and_not_by_its_words(self):
+        chunk = "‘Closed!’ Bob said. The sign read ‘Closed’."
+        for mode in ("llm", "lexical"):
+            with self.subTest(mode=mode):
+                params, analysis = get_run([chunk], mode)
+                self.assert_roles(chunk, params, analysis, read_rows("+Closed!", "-Bob said. The sign read ‘Closed’."),
+                                  read_rows("+Closed!", "-Bob said. The sign read", "+Closed", "-."))
+                self.assert_answer_kept(chunk, read_rows("+Closed!", "-Bob said. The sign read ‘Closed’."), mode)
+
+    @given(parts=st.lists(st.sampled_from(CARRIED_PARTS), min_size=1, max_size=3),
+           mode=st.sampled_from(("auto", "llm", "lexical")), door=st.booleans())
+    @example(parts=[CARRIED_PARTS[0]], mode="auto", door=False)
+    @example(parts=[CARRIED_PARTS[0], CARRIED_PARTS[1]], mode="llm", door=True)
+    def test_a_run_goes_on_with_every_row_that_this_check_or_the_one_before_it_accepted(self, parts, mode, door):
+        first, lead = (FIRST, [DOOR, "“Come,”", "she said."]) if door else ("“Stay out", ["there.”"])
+        pieces = lead + [piece for part in parts for piece in part]
+        chunks = [first, " ".join(pieces)]
+        params, analysis = get_run(chunks, mode)
+        policy = worker.get_segment_auto_quote_policy(params)
+        before = pq._get_pre_carry_analysis(chunks[1], analysis, policy) or analysis
+        marks = worker.get_step1_quote_resolutions(chunks, params)
+        quoted = [number for number, piece in enumerate(pieces) if piece[0] in "“‘" or piece == "there.”"]
+        accepted = 0
+        # Each quotation is a speech or stays in the narrator's row.
+        for spoken in itertools.product((True, False), repeat=len(quoted)):
+            voiced = {number for number, is_speech in zip(quoted, spoken, strict=True) if is_speech}
+            rows = []
+            for number, piece in enumerate(pieces):
+                if number in voiced or piece == "there.”":
+                    rows.append(("+" if number in voiced else "-") + piece.strip("“”‘’"))
+                elif rows and number - 1 not in voiced and pieces[number - 1] != "there.”":
+                    rows[-1] += " " + piece
+                else:
+                    rows.append("-" + piece)
+            rows = read_rows(*rows)
+            if any(worker.validate_segment_for_params(chunks[1], rows, params, reading)["passed"]
+                   for reading in (analysis, before)):
+                accepted += 1
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    read_rows("+" + first[1:]) + rows, chunks, 2, auto_quote_roles=policy, segment_controls=params,
+                    quote_resolutions=marks, resolutions=worker.get_missing_resolutions(marks),
+                    segment_chunk_counts=[1, len(rows)]), rows)
+        self.assertTrue(accepted)
+
+    def test_a_longer_row_and_a_control_that_is_off_stay_with_the_model(self):
+        sign, stop = "The sign read ‘Closed’.", "‘Stop!’ Bob said."
+        for chunk, rows, off in ((sign, read_rows("+" + sign), {}),
+                                 (sign, read_rows("-The sign read", "+Closed", "-."), {"unquoted_must_be_narrator": False}),
+                                 (stop, read_rows("-" + stop), {"quoted_must_be_spoken": False})):
+            with self.subTest(chunk=chunk, off=off):
+                params = LLMGenParams(segmentation="llm", **off)
+                analysis = get_run([chunk], "llm")[1]
+                self.assertTrue(worker.validate_segment_for_params(chunk, rows, params, analysis)["passed"])
+                if off:
+                    self.assertFalse(worker.validate_segment_for_params(
+                        chunk, rows, LLMGenParams(segmentation="llm"), analysis)["passed"])
+
+    def test_a_marks_only_run_resumes_with_its_own_split(self):
+        chunk = "‘Stop!’ Bob said. She ran."
+        params, analysis = get_run([chunk], "quotes")
+        rows, resolution = worker.quote_regions_decision("quotes", chunk, analysis)
+        self.assertEqual(read_rows("+Stop!", "-Bob said. She ran."), rows)
+        marks = worker.get_step1_quote_resolutions([chunk], params)
+        self.assertEqual([resolution], list(marks))
+        for saved in (rows, read_rows("-" + chunk)):
+            self.assertTrue(pq.is_completed_prefix_matching(
+                saved, [chunk], 1, segment_controls=params, quote_resolutions=marks,
+                resolutions=worker.get_missing_resolutions(marks), segment_chunk_counts=[len(saved)]))
+
+    def test_marks_that_do_not_settle_after_a_carry_give_no_new_reading(self):
+        for chunks in (['"…', 'The door shut. "Come," she said.\n\nthe "Mill"?'],
+                       ["“Go home.", "“Wait.\n\n“And go.” — It was 6” long. Bye.” The sign read ‘Closed’."],
+                       ["“Go home.", "The door shut. “Come,” she said. He left. “Go now"],
+                       ['"Go home.', 'there"s "Go home," he said.']):
+            with self.subTest(chunks=chunks):
+                analysis = get_run(chunks)[1]
+                for key in ("reads_post_carry", "auto_quote_spans", "auto_quote_unpaired_ranges"):
+                    self.assertFalse(analysis.get(key), key)
+
+    def test_a_title_after_a_paragraph_break_stays_a_hint_in_a_french_copy(self):
+        chunk = "there,» she said.\n\nIdris hummed «The Old Mill» and sighed.\n\n‘Stop!’ Bob said."
+        analysis = get_run(["«Stay out", chunk], style="«»")[1]
+        self.assertIn((chunk.index("«"), chunk.rindex("»"), None), analysis["auto_quote_spans"])
+
+    def test_a_single_speech_after_a_carry_can_go_on_in_the_next_chunk(self):
+        chunks = ["“Stay out", "there.” The sign read ‘Closed’. ‘Stop!’ Bob said. ‘Then he left. —", "and away.” He left."]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[1]
+        self.assertTrue(analysis["auto_quote_spans"][-1][2].runs_on)
+        chunks[1:] = ["there.” ‘Then he left. “Go home,” he said. The sign read ‘Closed’.", "He left."]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[1]
+        self.assertTrue(analysis["auto_quote_spans"])
+        self.assertTrue(analysis["auto_quote_unverified"])
+
+    def test_an_older_policy_keeps_the_reading_that_it_had(self):
+        self.assertEqual(26, len(POLICIES))
+        cases = (
+            ([FIRST, DOOR + " " + RESTART + STOP], ["-" + DOOR, "+Come,"],
+             [(["-" + MIDDLE + " " + STOP], True), (["-" + MIDDLE, "+Stop!", "-Bob said."], False)], True),
+            (["“Go home", "at the gate!” Idris said. ‘Come in,’ he added."], [],
+             [(["+at the gate!", "-Idris said. ‘Come in,’ he added."], True),
+              (["+at the gate!", "-Idris said.", "+Come in,", "-he added."], False)], True),
+            (["“Stay out", "there.” " + SONG], [],
+             [(["+there.", "-" + SONG], True),
+              (["+there.", "-Idris hummed", "+The Old Grey Mare", "-to the horse."], True)], False),
+        )
+        for policy in POLICIES:
+            for chunks, prefix, checks, gate_matches in cases:
+                with self.subTest(policy=policy, chunk=chunks[-1]):
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy, style=""))[-1]
+                    self.assertNotIn("reads_post_carry", analysis)
+                    for suffix, accepted in checks:
+                        rows = read_rows(*prefix, *suffix)
+                        if gate_matches:
+                            self.assertEqual(accepted, pq.validate_segment_for_controls(
+                                chunks[-1], rows, quote_analysis=analysis, auto_quote_roles=policy)["passed"])
+                        self.assertEqual(accepted, pq.is_completed_prefix_matching(
+                            read_rows("+" + chunks[0][1:]) + rows, chunks, 2, auto_quote_roles=policy))
+
+    def test_ambiguous_or_thought_single_quotes_stay_open_outside_auto(self):
+        long_gap = "and then the wind blew across the wide plain until " * 10
+        for chunk, right, wrong in (
+                ("She thought, ‘I am doomed!’", ["-She thought,", "+I am doomed!"], ["-She thought, ‘I am doomed!’"]),
+                ("She thought, 'I am doomed!'", ["-She thought,", "+I am doomed!"], ["-She thought, 'I am doomed!'"]),
+                ("He heard ‘Go!’", ["-He heard", "+Go!"], ["-He heard ‘Go!’"]),
+                ("He heard 'Go!'", ["-He heard", "+Go!"], ["-He heard 'Go!'"]),
+                ("He read ‘Wait.’ aloud.", ["-He read", "+Wait.", "-aloud."], ["-He read ‘Wait.’ aloud."]),
+                ("He wrote ‘Go!’ on the note.", ["-He wrote", "+Go!", "-on the note."], ["-He wrote ‘Go!’ on the note."]),
+                ("‘Stop!’ — he waited.", ["+Stop!", "-— he waited."], ["-‘Stop!’ — he waited."]),
+                ("He remembered ‘Wait for me’ and ran.",
+                 ["-He remembered ‘Wait for me’ and ran."], ["-He remembered", "+Wait for me", "-and ran."]),
+                (f"‘Stop!’ {long_gap}Bob said.", ["+Stop!", f"-{long_gap}Bob said."], [f"-‘Stop!’ {long_gap}Bob said."]),
+                ("‘Hello,’ she said to ‘Bob’, waving.",
+                 ["+Hello,", "-she said to ‘Bob’, waving."], ["-‘Hello,’ she said to ‘Bob’, waving."]),
+                ("‘Stop!’ and ‘Run!’ she yelled.",
+                 ["+Stop!", "-and", "+Run!", "-she yelled."], ["-‘Stop!’ and ‘Run!’ she yelled."]),
+        ):
+            for mode in ("llm", "lexical", "quotes"):
+                with self.subTest(mode=mode, chunk=chunk):
+                    params, analysis = get_run([chunk], mode)
+                    self.assertTrue(worker.validate_segment_for_params(
+                        chunk, read_rows(*right), params, analysis)["passed"], chunk)
+                    self.assertTrue(worker.validate_segment_for_params(
+                        chunk, read_rows(*wrong), params, analysis)["passed"], chunk)
+        thought = "‘I am doomed!’ she thought."
+        for mode in ("llm", "lexical", "quotes"):
+            with self.subTest(mode=mode, chunk=thought):
+                params, analysis = get_run([thought], mode)
+                self.assert_roles(thought, params, analysis, read_rows("+I am doomed!", "-she thought."),
+                                  read_rows("-" + thought))
+
+    def test_narrated_single_term_matches_positionally_and_leaves_later_speech_open(self):
+        for chunk, right, wrong in (
+                ("The sign read ‘No Entry’. He screamed, ‘Entry!’",
+                 ["-The sign read ‘No Entry’. He screamed,", "+Entry!"],
+                 ["-The sign read", "+No Entry", "-. He screamed,", "+Entry!"]),
+                ("The sign read 'No Entry'. He screamed, 'Entry!'",
+                 ["-The sign read 'No Entry'. He screamed,", "+Entry!"],
+                 ["-The sign read", "+No Entry", "-. He screamed,", "+Entry!"]),
+                ("The sign read ‘No Entry’. He screamed, ‘Wait!’",
+                 ["-The sign read ‘No Entry’. He screamed,", "+Wait!"],
+                 ["-The sign read", "+No Entry", "-. He screamed,", "+Wait!"]),
+                ("The sign read 'No Entry'. He screamed, 'Wait!'",
+                 ["-The sign read 'No Entry'. He screamed,", "+Wait!"],
+                 ["-The sign read", "+No Entry", "-. He screamed,", "+Wait!"]),
+                ("The sign read ‘Open’. Bob said ‘Open!’",
+                 ["-The sign read ‘Open’. Bob said", "+Open!"],
+                 ["-The sign read", "+Open", "-. Bob said", "+Open!"]),
+        ):
+            for mode in ("llm", "lexical", "quotes"):
+                with self.subTest(mode=mode, chunk=chunk):
+                    params, analysis = get_run([chunk], mode)
+                    self.assert_roles(chunk, params, analysis, read_rows(*right), read_rows(*wrong))
+
+    def test_multi_paragraph_lead_before_restart_allows_tagged_single_speech_in_auto(self):
+        chunk = "The door shut.\n\nHe sighed. “Come,” she said.\n\n‘Stop!’ Bob said."
+        params, analysis = get_run([FIRST, chunk], "auto")
+        right = read_rows("-The door shut.", "-He sighed.", "+Come,", "-she said.", "+Stop!", "-Bob said.")
+        wrong = read_rows("-The door shut.", "-He sighed.", "+Come,", "-she said.\n\n‘Stop!’ Bob said.")
+        self.assert_roles(chunk, params, analysis, right, wrong)
+
+    def test_standalone_kept_single_marks_stay_refused_on_resume(self):
+        for chunk, rows in (
+                ("‘Come in,’ he added.", read_rows("+‘Come in,’", "-he added.")),
+                ("'Come in,' he added.", read_rows("+'Come in,'", "-he added.")),
+                ("He said, “hi.” ‘Come in,’ he added.", read_rows("-He said,", "+hi.", "+‘Come in,’", "-he added.")),
+        ):
+            with self.subTest(chunk=chunk):
+                self.assertFalse(pq.is_completed_prefix_matching(rows, [chunk], 1, auto_quote_roles=True))
+
+    def test_corrupted_system_row_after_carry_is_refused(self):
+        chunk = "there.” " + SONG + " Skill Dash acquired."
+        params, analysis = get_run([FIRST, chunk], "auto", system=True)
+        self.assertTrue(analysis.get("post_carry_start"))
+        right = read_rows("+there.", "-" + SONG) + [{"type": "SYSTEM", "text": "Skill Dash acquired."}]
+        corrupted = read_rows("+there.", "-" + SONG) + [{"type": "SYSTEM", "text": "Dash Skill acquired."}]
+        self.assertTrue(worker.validate_segment_for_params(chunk, right, params, analysis)["passed"])
+        report = worker.validate_segment_for_params(chunk, corrupted, params, analysis)
+        self.assertFalse(report["passed"], report)
+        self.assertIn("segment_text_mismatch", {f["code"] for f in report["findings"]})
 
     def test_resume_uses_quote_style_controls_on_a_british_book(self):
         book = get_book("‘’")
@@ -349,7 +613,10 @@ class PostCarryQuoteTests(unittest.TestCase):
                                resolutions=worker.get_missing_resolutions(marks))
                 right = book_rows + right_tail
                 wrong = book_rows + wrong_tail
-                for rows, accepted in ((right, True), (wrong, False)):
+                # The check of an earlier version left the carried words beside a title to the model, so those saved rows go on.
+                for rows, accepted in ((right, True), (wrong, "hummed" in second)):
                     counts = [2] * 15 + [1, len(rows) - 31]
                     self.assertEqual(accepted, pq.is_completed_prefix_matching(
                         rows, chunks, 17, auto_quote_roles=True, segment_chunk_counts=counts, **options))
+                _, analysis = get_run(chunks, style="‘’")
+                self.assertFalse(worker.validate_segment_for_params(second, wrong[31:], params, analysis)["passed"])

@@ -2355,7 +2355,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         reason = "no_quote_boundaries"
     if mode != "quotes":
         return None, None, reason
-    if regions:
+    if regions := regions or analysis.get("tagged_single_regions"):
         return regions, QUOTE_FORCED, reason
     return [{"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR",
              "text": chunk.strip()}], QUOTE_FORCED, reason

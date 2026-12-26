@@ -415,6 +415,11 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
             with self.subTest(source=label):
                 self._assert_saved(*self._failed_segment(source), rows)
 
+    def test_skip_saves_a_tagged_single_speech_beside_a_double_one(self):
+        # The gate of the same run asks for this split (#3215), so Skip has to save it.
+        self._assert_saved(*self._failed_segment("“Go,” he said. ‘Stop!’ Bob said."),
+                           [("SPOKEN", "Go,"), ("NARRATOR", "he said."), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said.")])
+
     def test_skip_saves_what_quotes_mode_certifies(self):
         # Where "quotes" mode certifies the marks' split, Skip saves it, and
         # where it does not, Skip refuses, so a fix to the analysis fixes both.
