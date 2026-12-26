@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.test_pinokio_menu_default import PinokioMenuFixture
 from tests.test_support import run_bash_fixture, write_bash_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -149,8 +150,8 @@ class BuildWhisperTests(unittest.TestCase):
             self.assertFalse(self.marker.exists())
 
 
-class LauncherRepairMenuTests(unittest.TestCase):
-    def menu(self, paths, non_executable=None, empty=None):
+class LauncherRepairMenuTests(PinokioMenuFixture):
+    def menu(self, paths, non_executable=None, empty=None, *, working_app=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copy2(ROOT / 'pinokio.js', root / 'pinokio.js')
@@ -162,8 +163,10 @@ class LauncherRepairMenuTests(unittest.TestCase):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text('' if name == empty else 'fixture')
                     target.chmod(0o600 if name == non_executable else 0o700)
-            script = """const fs=require('fs'),path=require('path'),root=process.argv[1],d=require(path.join(root,'pinokio.js'));let info={exists:x=>fs.existsSync(path.join(root,x)),running:()=>false,local:()=>null};d.menu({},info).then(v=>console.log(JSON.stringify(v)))"""
-            return json.loads(subprocess.check_output(['node', '-e', script, str(root)], text=True))
+            if working_app:
+                self._write_file(root / 'app' / 'app.py', "print('placeholder app')\n")
+                self._make_venv(root=root)
+            return self._run_menu(root=root)
 
     def test_partial_install_offers_repair_and_retains_start(self):
         menu = self.menu(['app/env'])
@@ -173,7 +176,7 @@ class LauncherRepairMenuTests(unittest.TestCase):
 
     def test_existing_complete_install_keeps_start_default(self):
         for binary in ('whisper.cpp/build/bin/whisper-cli', 'whisper.cpp/build/bin/Release/whisper-cli.exe', 'whisper.cpp/build/Release/whisper-cli.exe'):
-            menu = self.menu(['app/env', 'models/whisper.cpp/ggml-small.en.bin', binary])
+            menu = self.menu(['app/env', 'models/whisper.cpp/ggml-small.en.bin', binary], working_app=True)
             self.assertEqual('start.js', next(item['href'] for item in menu if item.get('default')))
 
     def test_failed_retry_offers_repair_even_when_old_files_exist(self):
@@ -183,18 +186,22 @@ class LauncherRepairMenuTests(unittest.TestCase):
         self.assertFalse(any(item.get('default') for item in menu))
 
     def test_unfinished_python_move_starts_as_usual_and_offers_to_finish(self):
-        menu = self.menu(['app/env', 'app/.env-next/pyvenv.cfg', 'app/.whisper-install-pending'])
+        paths = ['app/env', 'app/.env-next/pyvenv.cfg', 'app/.whisper-install-pending']
+        menu = self.menu(paths, working_app=True)
         self.assertEqual(['start.js', 'install.js'], [item['href'] for item in menu[:2]])
         self.assertTrue(menu[0]['default'])
         self.assertIn('Python', menu[1]['text'])
+        broken = self.menu(paths)
+        self.assertEqual('Finish the Python update', broken[0]['text'])
+        self.assertTrue(broken[0]['default'])
         self.assertIn('Whisper', self.menu(['app/env', 'app/.whisper-install-pending'])[0]['text'])
 
     def test_unfinished_preparer_offers_to_finish_and_hides_no_whisper_repair(self):
         whisper = ['models/whisper.cpp/ggml-small.en.bin', 'whisper.cpp/build/bin/whisper-cli']
-        menu = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg', *whisper])
+        menu = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg', *whisper], working_app=True)
         self.assertEqual(['start.js', 'install.js'], [item['href'] for item in menu[:2]])
         self.assertEqual('Finish installing the Preparer', menu[1]['text'])
-        both = self.menu(['app/env', 'app/.env-next/pyvenv.cfg', '.preparer_env-next/pyvenv.cfg', *whisper])
+        both = self.menu(['app/env', 'app/.env-next/pyvenv.cfg', '.preparer_env-next/pyvenv.cfg', *whisper], working_app=True)
         self.assertEqual('Finish the Python update', both[1]['text'])
         broken = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg'])
         self.assertEqual('install.js', broken[0]['href'])

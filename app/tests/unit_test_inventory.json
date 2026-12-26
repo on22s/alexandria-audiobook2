@@ -374,6 +374,24 @@
     , "tests.test_alignment_diagnosis_language.AlignmentDiagnosisLanguageTests.test_japanese_requested_as_chinese_refuses_before_measurement"
     , "tests.test_alignment_diagnosis_language.AlignmentDiagnosisLanguageTests.test_missing_language_cannot_claim_chinese"
   ]
+  , "test_alignment_dos_safety": [
+    "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_cyclic_entity_graph_bounded_and_small_cycles_exact"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_deep_exponential_dag_within_depth_cap_resolves_fast"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_chain_1200_does_not_raise_recursion_error"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_declared_after_a_parameter_reference_is_counted"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_depth_boundary_at_limit"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_unspoken_preserves_cdata_and_strips_comments_and_pis"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_exponential_entity_chain_is_memoized_and_linear"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_repeated_unclosed_comment_and_pi_in_entity_are_linear"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_two_child_entity_graph_resolves_exactly"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_wrong_declaration_is_refused_past_the_depth_limit"
+    , "tests.test_alignment_dos_safety.NamespaceStackDosTests.test_4000_nested_xmlns_uses_linear_memory"
+    , "tests.test_alignment_dos_safety.NamespaceStackDosTests.test_namespace_shadowing_rebinding_and_unbinding_parity"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_deep_windows_1251_navigation_xml_does_not_raise_recursion_error"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_iterative_navigation_helpers_match_visibility_and_tail_rules"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_label_limit_stops_both_readings_before_building_a_tree"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_nested_labels_are_refused_before_they_are_read_again"
+  ]
   , "test_alignment_regressions": [
     "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_auto_anchor_keeps_earliest_high_confidence_prose"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_auto_anchor_prefers_strong_prose_over_weak_intro_match"
@@ -3780,6 +3798,7 @@
   ]
   , "test_cast_bulk_outcome_js": [
     "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_all_failed_partial_success_and_empty_results_have_honest_headings"
+    , "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_bulk_match_and_apply_keep_the_reviewed_cast_and_books"
     , "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_bulk_match_reviews_saved_books_without_current_book_context"
   ]
   , "test_cast_chance_joins": [
@@ -5767,6 +5786,7 @@
   ]
   , "test_corpus_dispatch_identity": [
     "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_apostrophes_in_repository_and_output_survive_plan_run_and_aggregate"
+    , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_linked_output_rebuilds_the_saved_report_but_never_follows_a_lock_link"
     , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_python_source_in_repository_path_is_inert_data"
     , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_same_stem_audio_dispatches_distinct_datasets_and_repeats_stably"
   ]
@@ -7480,7 +7500,7 @@
     "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_late_or_missing_copy_is_reported"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_root_module_without_a_copy_is_reported"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_wildcard_copy_is_understood"
-    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_apt_installs_only_ffmpeg_without_redundant_compiler_or_libsndfile"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_apt_installs_ffmpeg_and_setpriv_without_redundant_compiler_or_libsndfile"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_container_startup_runs_sequentially_and_execs_app_to_receive_sigterm"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_container_startup_starts_app_even_if_prepare_script_exits_nonzero"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_container_startup_warms_reuses_and_tolerates_readonly_librosa_cache"
@@ -7488,6 +7508,7 @@
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_dockerfile_healthcheck_probes_exposed_port_with_and_without_auth"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_dockerfile_runs_as_non_root_user_with_writable_runtime_and_cache_dirs"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_dockerignore_excludes_tests_env_scripts_and_nested_pycache_while_preserving_runtime_assets"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_entrypoint_repairs_mounts_only_as_root_and_preserves_the_command"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_every_requirement_file_is_copied_before_the_install"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_pip_may_change_the_python_of_the_image"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_copies_librosa_cache_preparation_and_runs_it_at_startup_not_build"
@@ -12944,6 +12965,25 @@
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_marks_of_a_pause_stay_with_it"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_run_records_the_marks_it_removes"
   ]
+  , "test_issue_3790_german_cut_closing_mark": [
+    "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_book_spelling_that_restores_the_german_closer_still_leaves_it_out_of_speech"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_changed_punctuation_before_the_closer_stops_alignment"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_cut_closer_with_optional_inner_marks_omitted"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_cut_opener_after_speech_with_a_different_closer"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_cut_opener_does_not_remove_the_opener_of_an_earlier_complete_quote"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_english_and_non_german_opening_mark_never_treated_as_closer"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_closing_mark_accepted_across_auto_llm_lexical_and_direct_gate"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_closing_mark_variants_split_trailing_comma_reopened_system_and_multiline"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_opening_mark_at_chunk_end_is_stripped_and_accepted"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_inch_mark_inside_carried_speech_is_preserved_not_stripped"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_issue_3790_repro_all_five_conventions_accept_in_one_request"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_negative_cases_mixed_narration_wrong_role_later_quote_mid_speech_and_empty_body"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_punctuation_variant_in_the_marked_row_still_binds_the_right_repeat"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_repeated_narration_cannot_undo_an_earlier_verified_closer"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_spelling_differences_in_preceding_rows_keep_the_cut_closer_in_place"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_verified_closer_does_not_excuse_a_wrong_role_earlier_in_the_speech"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_wrapped_row_before_exact_repeat_keeps_both_rows_in_order"
+  ]
   , "test_issue_3803_turn_after_a_pause": [
     "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_book_that_stopped_before_this_change_resumes"
     , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_double_quoted_speech_after_the_pause_ends_the_search"
@@ -13020,6 +13060,18 @@
     , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_two_owners_never_share_a_book"
     , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_two_saves_of_different_books_at_the_same_moment_both_work"
     , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_without_a_limit_a_step_still_refuses_at_once"
+  ]
+  , "test_issue_3914_accented_name_period": [
+    "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_accent_match_requires_the_resolved_speaker_to_be_a_direct_cast_name"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_combining_stress_mark_alias_source_matches_main_key_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_continuation_tag_with_accented_name_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_cyrillic_greek_turkish_and_punctuated_accented_names_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_folded_initial_or_abbreviation_does_not_overrule_a_valid_reply"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_issue_3914_reproducer_jose_matches_ascii_cast_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_period_guard_still_blocks_initials_aliases_partials_abbreviations_and_distinct_letters"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_period_needs_a_complete_tag_before_using_the_accent_match"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_quoted_nickname_then_surname_with_verblike_word_keeps_speaker_open"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_reverse_direction_plain_tag_matches_accented_cast_before_period"
   ]
   , "test_issue_3942_editor_idle_cancel": [
     "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_keeps_only_a_take_that_would_be_made_again"
@@ -16719,16 +16771,18 @@
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_uses_handle_and_records_verified_identity"
   ]
   , "test_pinokio_menu_default": [
-    "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_broken_or_incomplete_app_env_does_not_default_to_start"
+    "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_broken_live_python_defaults_to_finish_only_during_a_move"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_broken_or_incomplete_app_env_does_not_default_to_start"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_empty_namespace_dir_rejects_start_default"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_exec_file_options_and_win32_python_path"
-    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_fast_paths_skip_python_probe_when_already_ready_or_running"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_fresh_install_without_app_env_defaults_to_install"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_installed_menu_checks_live_python_even_with_whisper_or_an_unfinished_move"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_variants_with_working_app_env_keep_start_default"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_with_real_installed_site_packages_keeps_start_default"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_with_working_app_env_keeps_start_default_and_repair_second"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_missing_any_required_package_or_broken_import_or_entry_rejects_start_default"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_running_state_menus_are_preserved"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_timed_out_import_keeps_start_default"
   ]
   , "test_pip_audit": [
     "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_package_names_and_rejects_noncanonical_names"
@@ -17018,6 +17072,17 @@
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_one_category_is_enough_and_disabled_enrichment_ignores_categories"
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_rule_does_not_mutate_its_input"
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_rule_refuses_enrichment_with_nothing_selected"
+  ]
+  , "test_preparer_file_locks": [
+    "tests.test_preparer_file_locks.PreparerFileLockTests.test_corpus_reuses_a_write_only_lock"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_invalid_descriptor_and_stat_error_close_the_file"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_invalid_volume_releases_the_family_lock"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_link_swap_at_open_and_inherited_alias_are_refused"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_linked_directory_policy_matches_each_client"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_lock_links_never_create_or_lock_the_target"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_nonregular_files_are_refused_before_locking"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_regular_file_excludes_contenders_and_releases_on_exit"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_windows_opens_the_link_itself_and_closes_an_unconverted_handle"
   ]
   , "test_preparer_free_name_properties": [
     "tests.test_preparer_free_name_properties.PreparerFreeNamePropertyTests.test_conflicting_manifests_claiming_same_volume_fail_closed_for_both_owners"
@@ -18087,6 +18152,14 @@
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_multiline_native_value_normalization_preserves_unedited_raw_rules"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_replacement_audition_sends_original_and_draft_rule_together"
   ]
+  , "test_property_alignment_dos": [
+    "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_bounded_entity_damage_matches_recursive_reference"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_iterative_navigation_helpers_match_recursive_reference"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_linear_unspoken_scanner_matches_reference_regex"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_navigation_limits_labels_per_branch"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_undo_delta_namespaces_match_reference_hidden_cut"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_uses_the_shared_profile"
+  ]
   , "test_property_british_replies": [
     "tests.test_property_british_replies.BritishReplyPropertyTests.test_a_sign_behind_the_closing_mark_may_be_left_out_or_moved_into_the_speech"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_kept_marks_are_taken_off_and_no_apostrophe_is"
@@ -18146,6 +18219,22 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
+  ]
+  , "test_property_issue_3790_german_cut": [
+    "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_cut_english_speech_never_accepts_opening_mark_as_closer"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_cut_german_closing_mark_kept_on_spoken_row_passes_and_restores_clean_text"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_cut_german_opening_mark_kept_on_spoken_row_passes_and_restores_clean_text"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_cut_opener_is_independent_of_the_previous_closer"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_omitted_inner_marks_and_different_dashes_keep_the_closer_on_the_last_repeat"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_wrapped_repeat_strips_only_the_final_closer"
+  ]
+  , "test_property_issue_3914_accented_name": [
+    "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_non_accent_distinct_characters_never_fold_before_period"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_partial_multiword_cast_name_still_blocked_before_period"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_period_tag_matches_non_period_tag_for_accent_variant_cast_names"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_title_abbreviations_never_fold_onto_accented_cast_names"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_uses_the_shared_profile"
   ]
   , "test_property_json_depth": [
     "tests.test_property_json_depth.JsonDepthRuleTests.test_scanned_depth_is_the_depth_of_the_parsed_document"

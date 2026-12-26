@@ -163,6 +163,9 @@ docker compose up --build
 - La interfaz está en `http://localhost:4200`.
 - Los pesos TTS se descargan en un volumen la primera vez que renderizas.
 - Las subidas, los ajustes de voz, los adaptadores y el audio se guardan en disco mediante un bind mount.
+- Al arrancar, el contenedor usa la cuenta root para asignar a `alexandria` la propiedad de las carpetas montadas en `./data/` y de la caché de modelos.
+  La aplicación se ejecuta después como `alexandria`, con UID y GID 1000. Si las carpetas son grandes, el primer arranque tras una actualización puede tardar más.
+  En Linux, si tu UID en el equipo anfitrión es distinto de 1000, puede que necesites `sudo` para editar esos archivos.
 
 > **Seguridad:** Compose publica el puerto solo en `127.0.0.1`. El contenedor en sí
 > enlaza `0.0.0.0`, porque Docker lo necesita para el reenvío. Si publicas el puerto del host
