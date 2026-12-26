@@ -1127,7 +1127,13 @@ class RenderRecoveryTests(unittest.TestCase):
                 self.start()
                 marker.write_text("{}")
                 self.assertEqual("pending", self.restart()["status"])
+
+                # Finishing the publication later cannot prove what was in
+                # the adapter when the render began.
+                self.manager.save_chunks([self.row])
+                self.start(True)
                 marker.unlink()
+                self.assertEqual("pending", self.restart()["status"])
 
         # Even without a manifest, a promotion journal identifies a clone as a bundle asset.
         ref = folder / "ref_sample.wav"
