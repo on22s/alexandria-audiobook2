@@ -170,10 +170,12 @@ class PronunciationPanelTests(unittest.TestCase):
             with self.subTest(document=document):
                 data = json.dumps(document).encode()
                 self.path.write_bytes(data)
-                self.assertEqual(422, self.client.get('/api/pronunciation').status_code)
-                result = self.client.post('/api/pronunciation/save', json={
+                loaded = self.client.get('/api/pronunciation')
+                saved = self.client.post('/api/pronunciation/save', json={
                     'names': {}, 'revision': hashlib.sha256(data).hexdigest()})
-                self.assertEqual(422, result.status_code)
+                for result in (loaded, saved):
+                    self.assertEqual(422, result.status_code)
+                    self.assertEqual('Pronunciation entries must map spellings to strings.', result.json()['detail'])
                 self.assertEqual(data, self.path.read_bytes())
 
     def test_save_byte_limit_uses_the_written_line_endings(self):
