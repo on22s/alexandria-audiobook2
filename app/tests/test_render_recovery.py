@@ -1,5 +1,6 @@
 """A stopped render can keep only the finished take it started with."""
 from contextlib import ExitStack
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -54,9 +55,10 @@ class RenderRecoveryTests(unittest.TestCase):
 
     @given(prior=st.sampled_from(["done", "pending", "failed", "error"]),
            journal=st.booleans(), change=st.sampled_from(
-               ["none", "missing", "replace", "truncate", "text", "revision", "voice", "unrelated_voice", "reference"]))
+               ["none", "missing", "copy", "replace", "truncate", "text", "revision", "voice", "unrelated_voice", "reference"]))
     @example(prior="done", journal=True, change="none")
     @example(prior="done", journal=False, change="none")
+    @example(prior="done", journal=True, change="copy")
     @example(prior="done", journal=True, change="voice")
     @example(prior="done", journal=False, change="unrelated_voice")
     @example(prior="done", journal=True, change="reference")
@@ -73,6 +75,10 @@ class RenderRecoveryTests(unittest.TestCase):
         self.start(journal)
         if change == "missing":
             self.path.unlink()
+        elif change == "copy":
+            copy = self.path.with_name("copy.wav")
+            copy.write_bytes(self.original)
+            copy.replace(self.path)
         elif change == "replace":
             self.path.write_bytes(self.original[:-2] + b"xx")
         elif change == "truncate":
@@ -87,7 +93,7 @@ class RenderRecoveryTests(unittest.TestCase):
             voice_path.write_text(json.dumps({**original_voices, "Other": {"type": "custom", "voice": "Eric"}}))
         elif change == "reference":
             write_tiny_wav(reference, frames=1200)
-        expected = "done" if prior == "done" and change in ("none", "unrelated_voice") else "pending"
+        expected = "done" if prior == "done" and change in ("none", "copy", "unrelated_voice") else "pending"
         after = self.restart()
         self.assertEqual(expected, after["status"])
         self.assertNotIn("_prior_done", after)
@@ -348,11 +354,20 @@ class RenderRecoveryTests(unittest.TestCase):
                         self.manager._restore_cancelled_generation(prior)
                     self.assertEqual(self.row, self.manager.load_chunks()[0] if live else self.restart())
 
-        self.start()
-        replacement = self.path.with_name("copy.wav")
-        replacement.write_bytes(self.original)
-        replacement.replace(self.path)
-        self.assertEqual("pending", self.restart()["status"])
+    def test_new_file_numbers_with_the_same_content_keep_the_recording(self):
+        """Copy each file to simulate a disk that assigns new numbers on remount."""
+        for kind in ("custom", "clone", "lora"):
+            for live in (False, True):
+                with self.subTest(kind=kind, live=live):
+                    files = [self.path, *self.write_voice(kind)]
+                    prior = self.start()
+                    for file in files:
+                        copy = file.with_name("copy.tmp")
+                        copy.write_bytes(file.read_bytes())
+                        copy.replace(file)
+                    if live:
+                        self.manager._restore_cancelled_generation(prior)
+                    self.assertEqual(self.row, self.manager.load_chunks()[0] if live else self.restart())
 
     def test_a_voice_file_missing_at_both_ends_keeps_the_recording(self):
         for kind in ("clone", "lora"):
@@ -377,6 +392,83 @@ class RenderRecoveryTests(unittest.TestCase):
             self.start()
             self.assertLess(time.monotonic() - begin, 5)
         self.assertEqual(self.row, self.restart())
+
+    def test_a_busy_list_does_not_lose_a_line_whose_adapter_has_its_current_name(self):
+        files = self.write_voice("lora")
+        manifest = files[0].parents[1] / "manifest.json"
+        manifest.write_text(json.dumps([{"id": "adapter", "previous_ids": ["old"]}]))
+        for name, expected in (("adapter", "done"), ("old", "pending")):
+            with self.subTest(name=name):
+                Path(self.manager.voice_config_path).write_text(json.dumps(
+                    {"NARRATOR": {"type": "lora", "adapter_path": str(manifest.parent / name)}}))
+                with file_lock(str(manifest)):
+                    self.start()
+                self.assertEqual(expected, self.restart()["status"])
+                self.manager.save_chunks([self.row])
+
+    def test_a_voice_card_that_names_no_file_keeps_the_recording(self):
+        for card in ({"type": "clone", "ref_text": "A reference."}, {"type": "clone", "ref_audio": "", "ref_text": "A."},
+                     {"type": "lora", "adapter_id": "adapter"}):
+            with self.subTest(card=card):
+                Path(self.manager.voice_config_path).write_text(json.dumps({"NARRATOR": card}))
+                self.manager._restore_cancelled_generation(self.start())
+                self.assertEqual(self.row, self.manager.load_chunks()[0])
+
+    def test_cancel_or_restart_keeps_a_native_take_only_with_unchanged_inputs(self):
+        """A batch seed can already differ from the seed that made the take."""
+        def set_tts(manager, **changes):
+            path = Path(manager.config_path)
+            config = json.loads(path.read_text())
+            config["tts"].update(changes)
+            path.write_text(json.dumps(config))
+            manager.invalidate_config_cache()
+
+        def set_voice_seed(manager, files):
+            voices = json.loads(Path(manager.voice_config_path).read_text())
+            voices["NARRATOR"]["seed"] = 7
+            Path(manager.voice_config_path).write_text(json.dumps(voices))
+
+        changes = {
+            "none": lambda manager, files: None,
+            "other_file": lambda manager, files: files[-1].write_bytes(b"another voice"),
+            "voice_seed": set_voice_seed,
+            "batch_seed": lambda manager, files: set_tts(manager, batch_seed=7),
+            "language": lambda manager, files: set_tts(manager, language="Japanese"),
+        }
+        for kind, settings in (("custom", {}), ("clone", {}), ("lora", {}), ("custom", {"batch_seed": 9}),
+                               ("custom", {"reproducible_takes": True})):
+            for change, apply in changes.items():
+                if settings and change not in ("none", "batch_seed"):
+                    continue
+                if change == "other_file" and kind == "custom":
+                    continue
+                for route in ("restart", "live"):
+                    if route == "restart" and change not in ("none", "other_file"):
+                        continue
+                    with self.subTest(kind=kind, settings=settings, change=change, route=route), \
+                            _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+                        files, voice = [], {"type": "custom", "voice": "Ryan", "seed": 42}
+                        if kind == "clone":
+                            files = [root / "reference.wav"]
+                            voice = {"type": "clone", "ref_audio": str(files[0]), "ref_text": "Hello there.", "seed": 42}
+                        elif kind == "lora":
+                            files = [root / "adapter" / name for name in GENERATION_FILES]
+                            voice = {"type": "lora", "adapter_path": str(root / "adapter"), "seed": 42}
+                        for file in files:
+                            file.parent.mkdir(exist_ok=True)
+                            write_tiny_wav(file)
+                        published, _ = _publish_proven_row(root, manager, voice=voice, category=kind, tts_settings=settings)
+                        self.assertIsNotNone(published["take_publication"])
+                        manager._update_generation_fields(published, status="generating", error=None)
+                        apply(manager, files)
+                        if route == "live":
+                            manager._restore_cancelled_generation(published)
+                        else:
+                            with patch.object(app, "project_manager", manager):
+                                self.assertEqual(1, app.reset_stuck_chunks())
+                        after = manager.load_chunks()[0]
+                        self.assertEqual("done" if change == "none" else "pending", after["status"])
+                        self.assertEqual(published["audio_path"], after["audio_path"])
 
     def test_a_voice_file_that_cannot_be_read_never_finishes_a_line(self):
         for journal in (False, True):
@@ -541,3 +633,81 @@ class RenderRecoveryTests(unittest.TestCase):
                             stack.enter_context(patch.object(editor, key, value))
                         self.assertEqual(1, editor._apply_audio_cancel()["reset_chunks"])
                     self.assertEqual("pending", ProjectManager(str(self.root)).load_chunks()[0]["status"])
+
+    def test_native_clone_and_lora_take_keeps_its_new_reservation_evidence(self):
+        for kind in ("clone", "lora"):
+            for changed in (False, True):
+                with self.subTest(kind=kind, changed=changed), \
+                        _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+                    asset = self.write_voice(kind)[0]
+                    voice = json.loads(Path(self.manager.voice_config_path).read_text(encoding="utf-8"))["NARRATOR"]
+                    published, _ = _publish_proven_row(root, manager, category=kind,
+                                                       voice={**voice, "seed": 42, "adapter_id": "owl"})
+                    audio = (root / published["audio_path"]).read_bytes()
+                    manager._update_generation_fields(published, status="generating", error=None)
+                    if changed:
+                        asset.write_bytes(asset.read_bytes() + b"changed")
+                    manager._restore_cancelled_generation(published)
+                    row = manager.load_chunks()[0]
+                    self.assertEqual("pending" if changed else "done", row["status"])
+                    self.assertEqual(published["audio_revision"], row["audio_revision"])
+                    self.assertEqual(audio, (root / row["audio_path"]).read_bytes())
+
+    def test_first_reference_changes_during_second_reference_check_at_commit(self):
+        early = self.root / "early.wav"
+        late = self.root / "late.wav"
+        other = {**self.row, "id": 1, "uid": "other", "speaker": "Other", "audio_path": "other.wav"}
+        write_tiny_wav(self.root / other["audio_path"])
+        config = {name: {"type": "clone", "ref_audio": str(ref), "ref_text": "A reference."}
+                  for name, ref in (("NARRATOR", early), ("Other", late))}
+        voice_path = Path(self.manager.voice_config_path)
+        for journal, change in product((False, True), ("reference", "card", "recording")):
+            with self.subTest(journal=journal, change=change):
+                voice_path.write_text(json.dumps(config), encoding="utf-8")
+                write_tiny_wav(self.path)
+                write_tiny_wav(early, frames=1231)
+                write_tiny_wav(late, frames=1233)
+                self.manager.save_chunks([self.row, other])
+                if journal:
+                    self.manager._get_status_journal_locked().ensure_writable()
+                for row in (self.row, other):
+                    self.manager._update_generation_fields(row, status="generating")
+
+                observe = publication_chunks._get_voice_file_identity
+                reads = 0
+
+                def change_earlier_reference(path, *, observe=observe, journal=journal, change=change, **options):
+                    nonlocal reads
+                    if path == late:
+                        reads += 1
+                        if reads == (3 if journal else 2):
+                            if change == "card":
+                                edited = {**config["NARRATOR"], "ref_text": "Changed."}
+                                voice_path.write_text(json.dumps({**config, "NARRATOR": edited}), encoding="utf-8")
+                            else:
+                                write_tiny_wav(early if change == "reference" else self.path, frames=1873)
+                    return observe(path, **options)
+
+                with patch.object(publication_chunks, "_get_voice_file_identity", change_earlier_reference), \
+                        patch.object(app, "project_manager", self.manager):
+                    self.assertEqual(2, app.reset_stuck_chunks())
+                self.assertEqual(
+                    ["pending", "done"], [row["status"] for row in self.manager.load_chunks()])
+
+    def test_a_busy_adapter_family_has_one_wait_budget_for_an_ensemble(self):
+        members = [f"Voice {index}" for index in range(42)]
+        voices = {"NARRATOR": {"type": "ensemble", "members": members}}
+        family = self.root / "models"
+        for index, name in enumerate(members):
+            adapter = family / f"adapter-{index}"
+            adapter.mkdir(parents=True)
+            for filename in GENERATION_FILES:
+                (adapter / filename).write_bytes(filename.encode())
+            voices[name] = {"type": "lora", "adapter_path": str(adapter)}
+        Path(self.manager.voice_config_path).write_text(json.dumps(voices), encoding="utf-8")
+        with file_lock(family / "manifest.json"):
+            start = time.monotonic()
+            self.start()
+            elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 4)
+        self.assertEqual(self.row, self.restart())
