@@ -6760,16 +6760,25 @@ def _get_reopened_letter_ranges(source_text):
 
 
 _NON_SPACE = re.compile(r"\S+")
+_ROW_BREAKS = re.escape("".join(sorted(_ROW_END_PUNCTUATION - {"."})))
+# A normalized match must not split a decimal or a sequence of initials.
+_GLUED_ROW_BREAK = re.compile(rf"(?<=[{_ROW_BREAKS}])(?=\w)|(?<=\w\w\.)(?=[^\W\d_])")
+_ROW_FRAGMENTS = re.compile(rf"\S+?(?:{_GLUED_ROW_BREAK.pattern}|(?=\s|$))")
+
+
+class _RegionTokens(NamedTuple):
+    words: list
+    spans: list
+    span_starts: tuple
+    word_index: dict
 
 
 class _RegionRun(NamedTuple):
     first_region: int
     last_region: int
     raw: str
-    words: list
-    spans: list
-    span_starts: tuple
-    word_index: dict
+    tokens: _RegionTokens
+    fragments: _RegionTokens | None
     offsets: tuple
     offset_regions: tuple
     offset_ends: tuple
@@ -6823,6 +6832,19 @@ def _get_narrator_outside_with_letters(source_text, source_regions, letter_range
     return merged
 
 
+def _index_region_tokens(text, pattern):
+    words = []
+    spans = []
+    word_index = {}
+    for match in pattern.finditer(text):
+        word = normalize_text(match.group())
+        if word:
+            word_index.setdefault(word, []).append(len(words))
+            words.append(word)
+            spans.append(match.span())
+    return _RegionTokens(words, spans, tuple(start for start, _ in spans), word_index)
+
+
 def _build_region_run(region_indices, raw_texts):
     """Build a searchable token/char run over ordered `region_indices`, or None if empty."""
     parts = []
@@ -6841,23 +6863,12 @@ def _build_region_run(region_indices, raw_texts):
     if not offsets:
         return None
     run_raw = " ".join(parts)
-    words = []
-    spans = []
-    word_index = {}
-    for match in _NON_SPACE.finditer(run_raw):
-        word = normalize_text(match.group())
-        if word:
-            word_index.setdefault(word, []).append(len(words))
-            words.append(word)
-            spans.append((match.start(), match.end()))
     return _RegionRun(
         offsets[0][2],
         offsets[-1][2],
         run_raw,
-        words,
-        spans,
-        tuple(span[0] for span in spans),
-        word_index,
+        _index_region_tokens(run_raw, _NON_SPACE),
+        _index_region_tokens(run_raw, _ROW_FRAGMENTS) if _GLUED_ROW_BREAK.search(run_raw) else None,
         tuple(offsets),
         tuple(item[2] for item in offsets),
         tuple(item[1] for item in offsets),
@@ -6892,27 +6903,38 @@ def _run_char_to_pos(run, char_at, *, is_end=False):
     return r_idx, char_at - base
 
 
+def _find_earliest_token_span(tokens, needle, min_char):
+    positions = tokens.word_index.get(needle[0])
+    if positions:
+        k = len(needle)
+        lo = bisect.bisect_left(tokens.span_starts, min_char)
+        p_idx = bisect.bisect_left(positions, lo)
+        limit = len(tokens.words) - k
+        while p_idx < len(positions):
+            idx = positions[p_idx]
+            if idx > limit:
+                break
+            if tokens.words[idx:idx + k] == needle:
+                return tokens.spans[idx][0], tokens.spans[idx + k - 1][1]
+            p_idx += 1
+    return None
+
+
 def _find_earliest_run_match(run, needle, part, min_pos):
     """-> earliest-ending `(start_pos, end_pos)` match in `run` with `start_pos >= min_pos`, or None."""
     min_char = _run_min_char(run, min_pos)
     if min_char is None:
         return None
-    best_start = best_end = None
-    positions = run.word_index.get(needle[0])
-    if positions:
-        k = len(needle)
-        lo = bisect.bisect_left(run.span_starts, min_char)
-        p_idx = bisect.bisect_left(positions, lo)
-        limit = len(run.words) - k
-        while p_idx < len(positions):
-            idx = positions[p_idx]
-            if idx > limit:
-                break
-            if run.words[idx:idx + k] == needle:
-                best_start = run.spans[idx][0]
-                best_end = run.spans[idx + k - 1][1]
-                break
-            p_idx += 1
+    found = _find_earliest_token_span(run.tokens, needle, min_char)
+    if run.fragments is not None:
+        # A sentence break can have no following space. Keep its source
+        # offset so normalized rows can take this copy before a later one.
+        fragments = normalize_text(_GLUED_ROW_BREAK.sub(" ", part)).split()
+        if fragments:
+            alternate = _find_earliest_token_span(run.fragments, fragments, min_char)
+            if alternate is not None and (found is None or alternate[1] < found[1]):
+                found = alternate
+    best_start, best_end = found if found is not None else (None, None)
     # A row can end at punctuation without a space (#2991).
     if part:
         raw = run.raw
