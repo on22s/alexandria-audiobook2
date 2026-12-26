@@ -120,7 +120,9 @@ class TestSaveWavIsTheOnlyFunnel(unittest.TestCase):
             original = Path(path).read_bytes()
 
             def malformed(output, values, rate, **kwargs):
-                if hasattr(output, "write"):
+                if isinstance(output, int):
+                    os.write(output, b"invalid fresh audio")
+                elif hasattr(output, "write"):
                     output.write(b"invalid fresh audio")
                 else:
                     Path(output).write_bytes(b"invalid fresh audio")

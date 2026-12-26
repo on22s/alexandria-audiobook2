@@ -103,6 +103,9 @@ def save_generated_wav(values, sample_rate, path, context="audio generation"):
         validate_finite_audio_values(values, context)
     except ValueError as error:
         raise GeneratedAudioError(str(error)) from error
+    # Floating samples use normalized PCM. Integer PCM has its own range.
+    if values.dtype.kind == "f" and (values.min() < -1.0 or values.max() > 1.0):
+        raise GeneratedAudioError(f"{context} contains samples outside the PCM range [-1, 1]")
 
     with ensure_audio_output(path):
         # Project roots can be aliases. Resolve the directory once, never the output itself.
@@ -118,14 +121,19 @@ def save_generated_wav(values, sample_rate, path, context="audio generation"):
         created = None
         try:
             with stream:
-                created = os.fstat(stream.fileno())
+                descriptor = stream.fileno()
+                created = os.fstat(descriptor)
                 if prior is not None and hasattr(os, "fchmod"):
                     mode = stat.S_IMODE(prior.st_mode) & 0o777
                     if mode != stat.S_IMODE(created.st_mode):
-                        os.fchmod(stream.fileno(), mode)
-                sf.write(stream, values, sample_rate, format="WAV")
-                stream.flush()
-                os.fsync(stream.fileno())
+                        os.fchmod(descriptor, mode)
+                if os.name == "nt":
+                    # libsndfile and Python can use different Windows C runtimes.
+                    sf.write(stream, values, sample_rate, format="WAV")
+                    stream.flush()
+                else:
+                    sf.write(descriptor, values, sample_rate, format="WAV", closefd=False)
+                os.fsync(descriptor)
             written = staged.lstat()
             if not os.path.samestat(created, written):
                 raise GeneratedAudioError(f"{context} staged WAV changed before validation")

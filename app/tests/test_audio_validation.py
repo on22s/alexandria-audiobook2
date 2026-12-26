@@ -30,6 +30,10 @@ class GeneratedWavTests(unittest.TestCase):
             def interrupted(file, data, rate, **kwargs):
                 write(file, data[:frames], rate, **kwargs)
                 self.assertEqual(before.get(output), output.read_bytes() if output.exists() else None)
+                if os.name == 'posix':
+                    # SoundFile's file-object callbacks can swallow kernel write errors.
+                    self.assertIsInstance(file, int)
+                    os.fstat(file)  # The writer must leave the descriptor open for fsync.
                 raise OSError('disk full')
 
             with patch.object(sf, 'write', side_effect=interrupted), self.assertRaisesRegex(OSError, 'disk full'):
@@ -41,7 +45,11 @@ class GeneratedWavTests(unittest.TestCase):
             output = Path(tmp) / 'prior.wav'
             sf.write(output, np.ones(32), 24000)
             before = output.read_bytes()
-            for invalid in (np.nan, [np.nan, 0.], np.zeros((4, 3)), np.zeros((0, 2)), ['bad']):
+            invalid_samples = (
+                np.nan, [np.nan, 0.], np.zeros((4, 3)), np.zeros((0, 2)), ['bad'],
+                np.array([0, 1.25], dtype=np.float32), np.array([[-1.25, 0]], dtype=np.float64),
+            )
+            for invalid in invalid_samples:
                 with self.subTest(invalid=invalid), patch.object(audio, 'ensure_audio_output') as admission:
                     with self.assertRaises(audio.GeneratedAudioError):
                         audio.save_generated_wav(invalid, 24000, output)
@@ -94,20 +102,25 @@ class GeneratedWavTests(unittest.TestCase):
                              [p.read_bytes() for p in output.parent.iterdir() if p != output])
 
     def test_success_syncs_complete_pcm_closes_and_replaces_once(self):
-        for channels in (None, 1, 2):
-            with self.subTest(channels=channels):
-                self._check_publication(channels)
+        for dtype in (np.float32, np.float64, np.int16, np.int32):
+            for channels in (None, 1, 2):
+                with self.subTest(dtype=dtype, channels=channels):
+                    self._check_publication(dtype, channels)
 
-    def _check_publication(self, channels):
+    def _check_publication(self, dtype, channels):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             output, reference = root / 'window-0.wav', root / 'reference.wav'
-            samples = np.linspace(-1, 1, 200, dtype=np.float32)
+            if np.issubdtype(dtype, np.integer):
+                bounds = np.iinfo(dtype)
+                samples = np.linspace(bounds.min, bounds.max, 200, dtype=dtype)
+            else:
+                samples = np.linspace(-1, 1, 200, dtype=dtype)
             if channels:
                 samples = samples.reshape(-1, channels)
             sf.write(reference, samples, 44100)
             expected = reference.read_bytes()
-            sf.write(output, -samples, 44100)
+            sf.write(output, samples[::-1], 44100)
             if os.name != 'nt':
                 output.chmod(0o640)
             before, mode = output.read_bytes(), stat.S_IMODE(output.stat().st_mode)
