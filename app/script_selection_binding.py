@@ -859,8 +859,8 @@ def binding_for_controlled_edit(data_dir, old_script, new_script):
         return _binding_for_controlled_edit_locked(data_dir, old_script, new_script)
 
 
-def _voice_remap_bytes(root, name, mapping, remap, expected_sha256=None):
-    """Return (exact committed bytes, moved) for the voice companion.
+def _get_voice_remap(root, name, mapping, remap, expected_sha256):
+    """Capture once, even if a take reset makes us reconsider a scheduled voice.
 
     An unchanged voice config is committed as the bytes read here under the
     publication lock, so an external edit cannot lend its identity to a fact.
@@ -871,7 +871,7 @@ def _voice_remap_bytes(root, name, mapping, remap, expected_sha256=None):
     _, raw = capture_scope_file(root, name, limit=16 * 1024**2, include_bytes=True)
     if raw is None:
         if not mapping and expected_sha256 is None:
-            return None, 0
+            return lambda: (None, 0)
         raise ValueError('Voice configuration disappeared during review; edits were preserved')
     def reject_constant(value):
         raise ValueError('Nonfinite value in voice configuration')
@@ -882,11 +882,18 @@ def _voice_remap_bytes(root, name, mapping, remap, expected_sha256=None):
         raise ValueError('Invalid voice configuration; review was not published') from error
     if not isinstance(config, dict):
         raise ValueError('Invalid voice configuration; review was not published')
-    if not mapping or not callable(remap):
-        return raw, 0
-    config, moved = remap(config, mapping)
-    return (json.dumps(config, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
-            if moved else raw), moved
+
+    def get_bytes():
+        if not mapping or not callable(remap):
+            return raw, 0
+        updated, moved = remap(config, mapping)
+        return (json.dumps(updated, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+                if moved else raw), moved
+    return get_bytes
+
+
+def _voice_remap_bytes(root, name, mapping, remap, expected_sha256=None):
+    return _get_voice_remap(root, name, mapping, remap, expected_sha256)()
 
 
 def _staged_registry_path(data_dir, staging):
@@ -1111,7 +1118,7 @@ def _get_retired_publication_rows(rows, planned):
 
 def _apply_active_publication_locked(data_dir, replacements, old_script, *,
                                      before_replace=None, extra_removals=None,
-                                     speaker_mapping=None, same_book=None):
+                                     speaker_mapping=None, same_book=None, stage_review_voices=None):
     """Publish a script and its planned snapshot in one recoverable book transaction.
 
     `same_book` is for a review of a book without a script binding: it has no
@@ -1134,7 +1141,10 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
         book_label = ''
     losses = []
     retired_rows = []
-    if chunks.exists() or journal.exists():
+    has_chunks = chunks.exists() or journal.exists()
+    if stage_review_voices is not None and (old_script is None or not has_chunks):
+        stage_review_voices(())
+    if has_chunks:
         from project import ProjectManager
         from publication_chunks import get_publication_plan
         manager = ProjectManager(str(data_dir), create_audio_dir=False)
@@ -1152,7 +1162,7 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
                 manager, rows, _validated_script_entries(old_script),
                 _validated_script_entries(replacements['annotated_script.json']),
                 token, json.loads(voices) if voices is not None else None,
-                speaker_mapping=speaker_mapping)
+                speaker_mapping=speaker_mapping, stage_review_voices=stage_review_voices)
             retired_rows = _get_retired_publication_rows(rows, planned)
             if planned is not None:
                 replacements = {**replacements, chunks.name: json.dumps(
@@ -1272,13 +1282,26 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
         moved = 0
         voice_committed = None
         if capture_voice:
-            voice_committed, moved = _voice_remap_bytes(data_dir, voice.name, voice_mapping,
-                                                         remap_voice_config, expected_voice_sha256)
+            get_voice_bytes = _get_voice_remap(data_dir, voice.name, voice_mapping,
+                                               remap_voice_config, expected_voice_sha256)
+
+        def stage_review_voices(rows):
+            # Use the same proposed rows as the take checks, under the same
+            # book and file locks. The proof must describe these exact bytes.
+            from timeline_anchors import build_uid_index, full_uid_index_context
+            nonlocal voice_committed, moved
+            with full_uid_index_context(build_uid_index(rows)):
+                voice_committed, moved = get_voice_bytes()
             if moved:
                 replacements[voice.name] = voice_committed
+                return json.loads(voice_committed)
+            replacements.pop(voice.name, None)
+            return None
+
         result = _apply_active_publication_locked(
             data_dir, replacements, old_script if binding else None,
-            speaker_mapping=voice_mapping, same_book=True)
+            speaker_mapping=voice_mapping, same_book=True,
+            stage_review_voices=stage_review_voices if capture_voice else None)
         companions = {'aliases': _committed_identity(alias_capture or registry, alias_committed),
                       'voice': _committed_identity(voice if capture_voice else None, voice_committed)}
         raw_sha, entries_sha = _output_proof_values(new_script)

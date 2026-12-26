@@ -165,7 +165,8 @@ def _get_saved_layout(before, rows):
     return max(layouts, key=lambda item: item[0])[1:]
 
 
-def get_publication_plan(manager, rows, before, after, token, new_voices, *, speaker_mapping=None):
+def get_publication_plan(manager, rows, before, after, token, new_voices, *, speaker_mapping=None,
+                         stage_review_voices=None):
     """Keep entire journal-applied rows only for unique unchanged groups.
 
     The caller has verified the prior script's binding to this token and source.
@@ -178,6 +179,8 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     Every other line must have the voice inputs that it had.
     The new script is cut the way the saved rows were, so an unchanged line
     keeps its audio when it was cut before #2491 or #3768.
+    For an active review, the publisher stages the voice companion against
+    the proposed rows and returns the cards to check before committing it.
     """
     layout, previous = _get_saved_layout(before, rows)
     review = []
@@ -236,6 +239,10 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         retained[index] = old_index, fresh
         result[index] = candidate
 
+    # A saved change follows its line through moves. A line that could not
+    # be matched has already lost its UID, so its fallback index applies.
+    if stage_review_voices is not None:
+        new_voices = stage_review_voices(result)
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
     joined_cards = _get_joined_card_keys(joined, old_voices)
@@ -261,8 +268,8 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
 
     # Losing a UID can move a timeline point to its fallback index. Resolve
     # again after each round of removals until the actual output is stable.
+    proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
     while retained:
-        proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
         rejected = []
         for index, (old_index, _) in retained.items():
             try:
@@ -274,6 +281,25 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
             break
         for index in rejected:
             _, result[index] = retained.pop(index)
+        previous_voices = proposed
+        proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
+        if joined and stage_review_voices is not None and proposed != previous_voices:
+            # Only reconsider a change the joined voice still reads. A broken
+            # card already set aside must not take over again as its UID goes.
+            changed = {key for key, card in proposed.items() if isinstance(card, dict)
+                       and card.get('version_timeline') != previous_voices[key].get('version_timeline')}
+            targets = set(joined.values())
+            for i, row in enumerate(result):
+                if not changed or row['speaker'] not in targets:
+                    continue
+                try:
+                    if not _reads_card_of(changed, row, i, previous_voices):
+                        continue
+                except (AttributeError, TypeError, ValueError):
+                    continue  # A malformed entry is handled by its own take check.
+                new_voices = stage_review_voices(result)
+                proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
+                break
     for index, proof_is_valid in reached.items():
         if index not in retained:
             continue

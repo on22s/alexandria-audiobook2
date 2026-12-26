@@ -1254,6 +1254,97 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
                 self.assert_reset(rows[1], book.rows)
                 self.assert_kept(book, rows[2], book.rows[2], "Carol")
 
+    def test_an_unfinished_alternate_card_cannot_silence_a_working_preset(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Bob", "Good morning."), ("CAROL", "Hello."), ("Bob", "Come in."))]
+        default = {"type": "custom", "voice": "Aiden", "seed": -1}
+        for unfinished in (
+            {"type": "clone", "ref_audio": "", "ref_text": ""},
+            {"type": "ensemble", "members": []},
+            {"type": "lora", "adapter_id": "", "adapter_path": ""},
+        ):
+            with self.subTest(unfinished=unfinished["type"]):
+                book = self.seed_book(entries, {"CAROL": unfinished, "Bob": default})
+                self.review_through_route(book, entries, registry={"Bob": "Carol"})
+                rows = book.manager.load_chunks()
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual(["Carol", "CAROL", "Carol"], [row["speaker"] for row in rows])
+                _refuse_unusable_voices(rows, [0, 1, 2], voices=saved)
+                for index, row in enumerate(rows):
+                    key, selected, _ = get_chunk_render_voice_selection(saved, row["speaker"], row, index)
+                    self.assertEqual(default, selected[key])
+                self.assert_kept(book, rows[0], book.rows[0], "Carol")
+                self.assert_reset(rows[1], book.rows)
+                self.assert_kept(book, rows[2], book.rows[2], "Carol")
+
+    def test_an_unfinished_card_cannot_decide_between_two_join_destinations(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("MR SNOW", "Hello."), ("Zed", "Welcome."), ("Bob", "Good morning."),
+            ("Zed", "Come inside."), ("ALICE", "Thank you."))]
+        empty = {"type": "ensemble", "members": []}
+        cards = {"MR SNOW": empty, "alice": empty, "Bob": SERENA, "Zed": PRESET}
+        book = self.seed_book(entries, cards)
+        self.review_through_route(book, entries, registry={"MR SNOW": "Álice", "Bob": "Alice"})
+        rows = book.manager.load_chunks()
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual(["Álice", "Zed", "Alice", "Zed", "ALICE"], [row["speaker"] for row in rows])
+        _refuse_unusable_voices(rows, [0, 2, 4], voices=saved)
+        for index in (0, 2, 4):
+            key, voices, _ = get_chunk_render_voice_selection(saved, rows[index]["speaker"], rows[index], index)
+            self.assertEqual(SERENA, voices[key])
+        self.assert_kept(book, rows[2], book.rows[2], "Alice")
+
+        # The card lookup also matches punctuation. Keep the two exact
+        # choices when the Editor can already tell the speakers apart.
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Mr Snow", "Morning."), ("Zed", "Welcome."), ("Carol", "Hello."),
+            ("Zed", "Over here."), ("Alice", "Thank you."))]
+        cards = {"Mr Snow": empty, "Carol": SERENA, "Alice": PRESET, "Zed": PRESET}
+        book = self.seed_book(entries, cards)
+        self.review_through_route(book, entries, registry={"Alice": "Mr. Snow", "Carol": "Mr Snow"})
+        rows = book.manager.load_chunks()
+        saved = json.loads(book.voices_path.read_bytes())
+        _refuse_unusable_voices(rows, [0, 2, 4], voices=saved)
+        self.assertEqual(SERENA, saved["Mr Snow"])
+        self.assertEqual(PRESET, saved["Mr. Snow"])
+        self.assert_kept(book, rows[2], book.rows[2], "Mr Snow")
+        self.assert_kept(book, rows[4], book.rows[4], "Mr. Snow")
+
+    def test_a_join_does_not_split_another_speakers_active_spellings(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("CAROL", "Good morning."), ("ALICE", "Hello."), ("Carol", "Come in."))]
+        cards = {"CAROL": PRESET, "ALICE": {"alias_of": "CAROL"},
+                 "Carol": {"alias_of": "ALICE"}, "Ál": SERENA}
+        book = self.seed_book(entries, cards)
+        self.review_through_route(book, entries, registry={"ALICE": "Al"})
+        rows = book.manager.load_chunks()
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual(["CAROL", "Al", "Carol"], [row["speaker"] for row in rows])
+        _refuse_unusable_voices(rows, [0, 1, 2], voices=saved)
+        for index, expected in enumerate((PRESET, SERENA, PRESET)):
+            key, selected, _ = get_chunk_render_voice_selection(saved, rows[index]["speaker"], rows[index], index)
+            self.assertEqual(expected, selected[key])
+        self.assert_kept(book, rows[0], book.rows[0], "CAROL")
+        self.assert_reset(rows[1], book.rows)
+        self.assert_kept(book, rows[2], book.rows[2], "Carol")
+
+    def test_a_crossed_join_with_no_usable_source_keeps_the_active_spelling_playable(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("AL", "Good morning."), ("alice", "Hello."), ("MR SNOW", "Come in."), ("Bob", "Wait here."))]
+        default = {"type": "custom", "voice": "Aiden", "seed": -1}
+        cards = {"AL": default, "alice": default, "ALICE": SERENA,
+                 "MR SNOW": {"alias_of": "Bob"}, "Bob": {"alias_of": "MR SNOW"}}
+        book = self.seed_book(entries, cards)
+        self.review_through_route(book, entries, registry={"AL": "alice", "MR SNOW": "Alice"})
+        rows = book.manager.load_chunks()
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual(["alice", "Alice", "Bob"], [row["speaker"] for row in rows])
+        _refuse_unusable_voices(rows, [0, 1], voices=saved)
+        for index in (0, 1):
+            key, selected, _ = get_chunk_render_voice_selection(saved, rows[index]["speaker"], rows[index], index)
+            self.assertEqual(default, selected[key])
+        self.assertEqual(cards["ALICE"], saved["ALICE"])
+
     def test_a_speaker_renamed_in_the_same_review_keeps_the_link_to_the_alternate_source_card(self):
         unassigned = {"type": "custom", "voice": "Aiden", "seed": -1}
         entries = [{"speaker": speaker, "text": text} for speaker, text in (
@@ -1402,6 +1493,82 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         for index in (0, 2):
             key, voices, _ = get_chunk_render_voice_selection(saved, "Bob", rows[index], index)
             self.assertEqual("Ryan", voices[key]["voice"])
+
+    def test_a_broken_later_change_does_not_cost_the_destination_a_working_voice(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Carol", "Good morning."), ("Zed", "Hello."), ("Bob", "Wait here."), ("Zed", "Welcome."))]
+        carol = {**SERENA, "versions": {"late": {"alias_of": "Gone"}},
+                 "version_timeline": [{"from_index": 2, "version_id": "late"}]}
+        for label, bob in (("chosen", PRESET), ("nobody chose it", {"type": "custom", "voice": "Aiden", "seed": -1}),
+                           ("not recorded", {"type": "clone", "ref_audio": "", "ref_text": ""}),
+                           ("dead link", {"alias_of": "Away"})):
+            with self.subTest(joined_voice=label):
+                book = self.seed_book(entries, {"CAROL": carol, "BOB": bob, "Zed": PRESET})
+                self.review_through_route(book, entries, registry={"Bob": "Carol"})
+                rows = book.manager.load_chunks()
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual("Carol", rows[2]["speaker"])
+                self.assert_kept(book, rows[0], book.rows[0], "Carol")
+                key, voices, _ = get_chunk_render_voice_selection(saved, "Carol", rows[0], 0)
+                self.assertEqual("Serena", voices[key]["voice"])
+
+    def test_a_join_checks_the_saved_line_identity_before_the_fallback_index(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Carol", "Hello."), ("Zed", "Over here."), ("Bob", "Good morning."),
+            ("Zed", "Welcome."), ("Bob", "Come in."), ("Zed", "Thank you."))]
+        for source, anchor, fallback, replace in (("Bob", 0, 6, True), ("Bob", 2, 6, True),
+                                                  ("Bob", 5, 0, False), ("BOB", 0, 6, True),
+                                                  ("BOB", 1, 0, False), ("BOB", 2, 0, True)):
+            with self.subTest(source=source, anchor=anchor):
+                book = self.seed_book(entries, {"CAROL": SERENA, source: PRESET, "Zed": PRESET})
+                point = {"from_index": fallback, "from_uid": book.rows[anchor]["uid"], "version_id": "gone"}
+                card = {**SERENA, "versions": {"gone": {"alias_of": "Missing"}}, "version_timeline": [point]}
+                book.voices_path.write_bytes(encode({"CAROL": card, source: PRESET, "Zed": PRESET}))
+                self.review_through_route(book, entries, registry={"Bob": "Carol"})
+                rows = book.manager.load_chunks()
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual(card, saved["CAROL"])
+                self.assertEqual(replace, "Carol" in saved)
+                effective = resolve_timeline_anchors(saved, rows)
+                _refuse_unusable_voices(rows, [0, 2, 4], voices=effective)
+                if replace:
+                    for index in (0, 2, 4):
+                        key, voices, _ = get_chunk_render_voice_selection(effective, "Carol", rows[index], index)
+                        self.assertEqual("Ryan", voices[key]["voice"])
+                    for index in (2, 4):
+                        if source == "BOB" and anchor == 2:
+                            # Resetting Bob's line also removed the anchor. The
+                            # fallback at zero would now silence the whole part.
+                            self.assert_reset(rows[index], book.rows)
+                        else:
+                            self.assert_kept(book, rows[index], book.rows[index], "Carol")
+                else:
+                    self.assert_kept(book, rows[0], book.rows[0], "Carol")
+                    self.assertEqual(book.rows[anchor]["uid"], rows[anchor]["uid"])
+
+    def test_a_link_to_an_empty_clone_cannot_silence_an_incoming_preset(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("bob", "Good morning."), ("Zed", "Hello."), ("AL", "Welcome."),
+            ("Zed", "Over here."), ("bob", "Come in."), ("Mr. Snow", "Thank you."))]
+        default = {"type": "custom", "voice": "Aiden", "seed": -1}
+        empty = {"type": "clone", "ref_audio": "", "ref_text": "", "seed": 5}
+        for direct in (True, False):
+            with self.subTest(direct=direct):
+                cards = {"Al": {"alias_of": "Mr. Snow" if direct else "Reader"},
+                         "Mr. Snow": empty, "bob": default, "Zed": PRESET}
+                if not direct:
+                    cards["Reader"] = {"alias_of": "Mr. Snow"}
+                book = self.seed_book(entries, cards)
+                self.review_through_route(book, entries, registry={"bob": "AL"})
+                rows = book.manager.load_chunks()
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual(empty, saved["Mr. Snow"])
+                _refuse_unusable_voices(rows, [0, 2, 4], voices=saved)
+                for index in (0, 2, 4):
+                    key, voices, _ = get_chunk_render_voice_selection(saved, "AL", rows[index], index)
+                    self.assertEqual(default, voices[key])
+                for index in (0, 4):
+                    self.assert_kept(book, rows[index], book.rows[index], "AL")
 
     def review_through_route(self, book, before, *, registry=None):
         """Drive the real POST /api/review_script route into review_script.main() with a stand-in LLM."""

@@ -369,6 +369,17 @@ class ChosenVoiceTests(unittest.TestCase):
                 self.assertEqual(self.SERENA, voices[key])
                 self.assertEqual(self.CLONE, saved["ALICE"])
 
+        # The first link follows the join, but the later one still needs
+        # its separate recording. It cannot vouch for the new spelling.
+        link = {"alias_of": "Al", "versions": {"part": {"alias_of": "ALICE"}},
+                "version_timeline": [{"from_index": 2, "version_id": "part"}]}
+        saved = self.join({**cards, "BOB": link}, {"Al": "Alice", "Bob": "alice"},
+                          original_speakers={"Al", "Bob"}, remaining_speakers={"Alice", "alice"})
+        self.assertNotIn("alice", saved)
+        for line, expected in ((0, self.SERENA), (2, self.CLONE)):
+            key, voices, _ = get_chunk_render_voice_selection(saved, "BOB", {}, line)
+            self.assertEqual(expected, voices[key])
+
     def test_two_links_into_one_join_can_already_share_the_same_voice(self):
         from tts import get_chunk_render_voice_selection
         cards = {"AL": {"alias_of": "Snow"}, "bob": {"alias_of": "AL"}, "Snow": self.RYAN, "BOB": self.SERENA}
