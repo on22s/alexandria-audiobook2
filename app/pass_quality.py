@@ -6846,10 +6846,26 @@ def _index_region_tokens(text):
 # The characters that `normalize_text` keeps. Combining marks are not among them.
 _ROW_WORD_CHAR = re.compile(r"\w")
 _ROW_OPENING_MARKS = _PAIR_OPENERS | frozenset(_SINGLE_QUOTE_OPEN_CLOSE)
-# A dotted name alone can be joined sentences ("left.Why?Go!"). Look
-# for a path, fragment, port or query when there is no explicit marker.
+# Protect a whole whitespace token with path, mailbox, fragment, query
+# or port syntax. A path needs no host, and a time like 10:30 is prose.
 _ROW_ADDRESS_MARKER = re.compile(
-    r"//|@|\bmailto:|\bwww\.|(?<=\w)\.[^\W\d_]{2,}(?:[/#]|:\d|\?[^?=\s]+=)", re.IGNORECASE)
+    r"[/\\@#]|\bmailto:|\bwww\.|\?[^?]*[=&]|(?<!\d):\d", re.IGNORECASE)
+_ROW_INTERNAL_DOT = re.compile(r"\w\.\w")
+
+
+def _is_address_token(token):
+    if _ROW_ADDRESS_MARKER.search(token):
+        return True
+    # In a dotted name a double hyphen can be part of a label on
+    # either side of the dot, even without a path or query.
+    name, _, query = token.partition("?")
+    if not _ROW_INTERNAL_DOT.search(name):
+        return False
+    if "--" in name:
+        return True
+    # A lone query flag has no separator. Two capitalized sentence
+    # starts ("left.Why?Go!") still suggest joined prose.
+    return bool(query) and not (name.rpartition(".")[2].istitle() and query[0].isupper())
 
 
 def _get_word_chars(text):
@@ -6884,7 +6900,7 @@ def _get_ambiguous_row_edges(raw, offsets):
             if token_end == -1:
                 token_end = len(raw)
             token = remove_silent_word_characters(raw[token_start:token_end])
-            in_address = _ROW_ADDRESS_MARKER.search(token) is not None
+            in_address = _is_address_token(token)
         # A lone dot or a mark between digits may belong to a number.
         # An opening quote still matters after a dash or sentence ending.
         if (in_address or marks == "." or (raw[left - 1].isdigit() and raw[right].isdigit())
@@ -6894,7 +6910,12 @@ def _get_ambiguous_row_edges(raw, offsets):
     return frozenset(edges)
 
 
-def _build_region_run(region_indices, raw_texts, *, placement_only=False):
+def _index_run_text(raw):
+    chars, offsets = _get_word_chars(raw)
+    return _index_region_tokens(raw), chars, offsets, _get_ambiguous_row_edges(raw, offsets)
+
+
+def _build_region_run(region_indices, raw_texts, *, index_text=_index_run_text):
     """Build a searchable token/char run over ordered `region_indices`, or None if empty."""
     parts = []
     offsets = []
@@ -6912,15 +6933,19 @@ def _build_region_run(region_indices, raw_texts, *, placement_only=False):
     if not offsets:
         return None
     run_raw = " ".join(parts)
-    chars, char_offsets = _get_word_chars(run_raw)
+    if index_text is None:
+        chars, char_offsets = _get_word_chars(run_raw)
+        tokens, edges = None, frozenset()
+    else:
+        tokens, chars, char_offsets, edges = index_text(run_raw)
     return _RegionRun(
         offsets[0][2],
         offsets[-1][2],
         run_raw,
-        None if placement_only else _index_region_tokens(run_raw),
+        tokens,
         chars,
         char_offsets,
-        frozenset() if placement_only else _get_ambiguous_row_edges(run_raw, char_offsets),
+        edges,
         tuple(offsets),
         tuple(item[2] for item in offsets),
         tuple(item[1] for item in offsets),
@@ -7090,6 +7115,24 @@ class _RoleMatchItem(NamedTuple):
     is_unadopted_single: bool
 
 
+def _get_tagged_single_positions(outside_runs):
+    """Index complete, tagged single quotes left in narration by the paired-quote reading."""
+    positions = {}
+    for run in outside_runs:
+        if not any(mark in run.raw for mark in _SINGLE_QUOTE_OPEN_CLOSE):
+            continue
+        for _, start, end, closer in get_unambiguous_single_quoted_speech_spans(run.raw):
+            if not _is_reporting_tag_after(run.raw, closer, len(run.raw)):
+                continue
+            # Use the same word endpoints as the diagnostic walk. Counting
+            # a final period here would make that walk report a crossing.
+            body = run.raw[start:end]
+            place = _find_earliest_run_place(run, body, (run.first_region, start))
+            if place is not None and place[1][1] <= end:
+                positions.setdefault(tuple(normalize_text(body).split()), []).append(place)
+    return positions
+
+
 def _match_quote_region_roles(source_text, source_regions, letter_ranges, items, outside, inside, narrator_outside):
     """Match entry texts to ordered `source_regions` in monotonic token order (#3938).
 
@@ -7109,20 +7152,26 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     source_regions = [region for region, _is_letter in placed_regions]
     letter_indices = {idx for idx, (_region, is_letter) in enumerate(placed_regions) if is_letter}
     raw_texts = [" ".join(str(region.get("text") or "").split()) for region in source_regions]
+    # Identical lines share the read-only text index, never their positions.
+    index_text = lru_cache(maxsize=None)(_index_run_text)
+
+    def build_run(indices):
+        return _build_region_run(indices, raw_texts, index_text=index_text)
+
     label_runs = [
         run for idx, region in enumerate(source_regions)
         if region.get("type") == "LABEL"
-        and (run := _build_region_run((idx,), raw_texts)) is not None
+        and (run := build_run((idx,))) is not None
     ]
     spoken_runs = [
         run for idx, region in enumerate(source_regions)
         if region.get("type") == "SPOKEN"
-        and (run := _build_region_run((idx,), raw_texts)) is not None
+        and (run := build_run((idx,))) is not None
     ]
     outside_runs = [
         run for idx, region in enumerate(source_regions)
         if region.get("type") == "NARRATOR"
-        and (run := _build_region_run((idx,), raw_texts)) is not None
+        and (run := build_run((idx,))) is not None
     ]
     if letter_ranges:
         narrator_runs = []
@@ -7131,18 +7180,18 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
             if region.get("type") == "NARRATOR" or idx in letter_indices:
                 group.append(idx)
             elif group:
-                run = _build_region_run(group, raw_texts)
+                run = build_run(group)
                 if run is not None:
                     narrator_runs.append(run)
                 group = []
         if group:
-            run = _build_region_run(group, raw_texts)
+            run = build_run(group)
             if run is not None:
                 narrator_runs.append(run)
     else:
         narrator_runs = outside_runs
     # Exempt rows and diagnostics only use character positions across roles.
-    all_run = _build_region_run(range(len(source_regions)), raw_texts, placement_only=True)
+    all_run = _build_region_run(range(len(source_regions)), raw_texts, index_text=None)
     in_speech = _make_region_check(inside)
     in_prose = _make_region_check(outside)
     in_narration = _make_region_check(narrator_outside) if letter_ranges else in_prose
@@ -7151,6 +7200,7 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     find_outside = _make_run_matcher(outside_runs, in_prose)
     find_narrator = _make_run_matcher(narrator_runs, in_narration) if letter_ranges else find_outside
     find_label = _make_run_matcher(label_runs, in_narration)
+    tagged_singles = _get_tagged_single_positions(outside_runs)
 
     def find_expected(item, cur):
         if item.is_spoken:
@@ -7159,6 +7209,14 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
                 alt = find_outside(item, cur)
                 if alt is not None and (found is None or alt[1] < found[1]):
                     found = alt
+            elif tagged_singles:
+                # The original gate must already accept the words as speech.
+                # Only the tagged occurrence can supply the missing position.
+                positions = tagged_singles.get(tuple(item.needle), ())
+                index = bisect.bisect_left(positions, (cur,))
+                if (index < len(positions) and (found is None or positions[index][1] < found[1])
+                        and in_speech(item.part)):
+                    found = positions[index]
             return found
         found = find_narrator(item, cur)
         # Preserve the existing requirement for a label read as narration.

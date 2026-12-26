@@ -524,6 +524,43 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
                      ("SPOKEN", "He said “no”,"), ("NARRATOR", "he said."))
         self.assertEqual([("quote_region_misclassified", 2)], _codes(pq.validate_segment_quality(source, rows)))
 
+    def test_repeated_tagged_single_speech_has_its_own_position(self):
+        for first, second in (("“Go.”", "‘Go.’"), ("‘Go.’", "“Go.”"), ('"Go."', "'Go.'")):
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                with self.subTest(first=first, mode=params.segmentation):
+                    source = f"{first} Mira said. {second} Tom said." + extra
+                    rows = _rows(("SPOKEN", "Go."), ("NARRATOR", "Mira said."),
+                                 ("SPOKEN", "Go."), ("NARRATOR", "Tom said."))
+                    if extra:
+                        rows += _rows(("SPOKEN", "Still talking."))
+                    report = tp.validate_segment_for_params(source, rows, params)
+                    self.assertTrue(report["passed"], report["findings"])
+                    wrong = [rows[0], dict(rows[1], type="SPOKEN"), *rows[2:]]
+                    self.assertIn(("quote_region_misclassified", 2),
+                                  _codes(tp.validate_segment_for_params(source, wrong, params)))
+
+    def test_mixed_quotes_do_not_let_a_row_borrow_another_position(self):
+        for tail, before, after in (("Go. Tom said.", "", "Tom said."),
+                                   ("‘Go.’ Tom left.", "", "Tom left."),
+                                   ("He read ‘Go.’ Tom said.", "He read", "Tom said."),
+                                   ("‘Go now.’ Tom said.", "", "now. Tom said."),
+                                   ("Go. ‘Go.’ Tom said.", "", "Go. Tom said.")):
+            with self.subTest(tail=tail):
+                source = f"“Go.” Mira said. {tail}"
+                rows = _rows(("SPOKEN", "Go."), ("NARRATOR", f"Mira said. {before}".strip()),
+                             ("SPOKEN", "Go."), ("NARRATOR", after))
+                self.assertFalse(pq.validate_segment_quality(source, rows)["passed"])
+
+        # A tagged single quote supplies a position only for words that
+        # already have speech evidence. No two rows can use that position.
+        source = "“Wait.” Mira said. ‘Go.’ Tom said."
+        rows = _rows(("SPOKEN", "Wait."), ("NARRATOR", "Mira said."),
+                     ("SPOKEN", "Go."), ("NARRATOR", "Tom said."))
+        self.assertIn(("quote_region_misclassified", 3), _codes(pq.validate_segment_quality(source, rows)))
+        source = "“Go.” Mira said. ‘Go.’ Tom said."
+        findings, _ = pq._quote_region_findings(source, [rows[2], rows[1], rows[2], rows[2], rows[3]])
+        self.assertEqual([4], [finding["entry_number"] for finding in findings])
+
     def test_only_the_nested_words_as_speech_still_names_the_inner_row(self):
         source = "‘He said “go”,’ he said. Ben left."
         rows = _rows(("NARRATOR", "He said"), ("SPOKEN", "go"), ("NARRATOR", "he said. Ben left."))
@@ -687,9 +724,32 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
             ("See a.com/x--y now.", "See a.com/x", "y now."),
             ("See example.com:8080/x--y now.", "See example.com:8080/x", "y now."),
             ("See example.com#x--y now.", "See example.com#x", "y now."),
+            ("See example.xn--p1ai/snow--rain now.", "See example.xn--p1ai/snow", "rain now."),
+            ("See 192.0.2.1/snow--rain now.", "See 192.0.2.1/snow", "rain now."),
+            ("See [2001:db8::1]/snow--rain now.", "See [2001:db8::1]/snow", "rain now."),
+            ("See example.com./snow--rain now.", "See example.com./snow", "rain now."),
+            ("Use /manual/part--index next.", "Use /manual/part", "index next."),
+            ("See example.org?view&compact now.", "See example.org?", "VIEW&COMPACT now."),
+            ("See demo.org?show now.", "See demo.org?", "SHOW now."),
+            ("See demo.Org?show now.", "See demo.Org?", "SHOW now."),
+            ("See example.com.?help now.", "See example.com.?", "HELP now."),
+            ("See example.xn--p1ai now.", "See example.xn", "p1ai now."),
+            ("See xn--site.test now.", "See xn", "site.test now."),
+            ("See 192.0.2.1:8080?help now.", "See 192.0.2.1:8080", "help now."),
+            ("See www.example.Org?Help now.", "See www.example.Org?", "HELP now."),
+            ("Use mailto:red--blue now.", "Use mailto:red", "blue now."),
+            ("See host:9000?info now.", "See host:9000?", "INFO now."),
+            ("Use ../part--one now.", "Use ../part", "one now."),
+            (r"Use C:\temp\part--one now.", r"Use C:\temp\part", "one now."),
+            ("Use local/part...two now.", "Use local/part", "two now."),
+            ("Use part--one/index now.", "Use part", "one/index now."),
+            ("Read #chapter--two now.", "Read #chapter", "two now."),
+            ("Use ?view=part--two now.", "Use ?view=part", "two now."),
+            ("Use ?view&part--two now.", "Use ?view&part", "two now."),
             ("Open //host/x--y now.", "Open //host/x", "y now."),
             ("Use mailto:?subject=Hi now.", "Use mailto:?", "SUBJECT=Hi now."),
             ("Write to first--last@example.com now.", "Write to first", "last@example.com now."),
+            ("Write to first--last@office now.", "Write to first", "last@office now."),
             ("Read Scope::value now.", "Read Scope", "value now."),
             ("Play rock-’n’-roll.", "Play rock", "’n’-roll."),
         )
@@ -750,6 +810,9 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
 
     def test_a_time_or_joined_question_is_not_an_address(self):
         for text, first, second in (("At 10:30...go now.", "At 10:30...", "Go now."),
+                                    ("See A.C.—go now.", "See A.C.—", "GO now."),
+                                    ("Wait!Mr.Smith left.", "Wait!", "MR.Smith left."),
+                                    ("Wait...go?now!", "Wait...go?", "NOW!"),
                                     ("Then we left.Why?Go!", "Then we left.Why?", "GO!")):
             with self.subTest(text=text):
                 rows = _rows(("SPOKEN", first), ("SPOKEN", second), ("NARRATOR", "Mira said."))
@@ -765,13 +828,15 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
         source = " ".join(["“It’s late.” He’s here."] * 100)
         rows = _rows(*[("SPOKEN", "It"), ("NARRATOR", "He")] * 100)
         with (patch.object(pq, "_region_contains_entry", wraps=pq._region_contains_entry) as contains,
-              patch.object(pq, "_find_earliest_run_place", wraps=pq._find_earliest_run_place) as places):
+              patch.object(pq, "_find_earliest_run_place", wraps=pq._find_earliest_run_place) as places,
+              patch.object(pq, "_index_region_tokens", wraps=pq._index_region_tokens) as indexes):
             findings, _ = pq._quote_region_findings(source, rows)
         self.assertEqual(list(range(1, 201)), [finding["entry_number"] for finding in findings])
         # Two distinct rows, two roles each, including the diagnostic pass.
         self.assertLessEqual(contains.call_count, 4)
         # Each row may need one scan per role and a diagnostic placement.
         self.assertLessEqual(places.call_count, 650)
+        self.assertEqual(2, indexes.call_count)
 
         # The diagnostic walk restarts earlier than the failed role-only walk.
         source = "Start. “Go.” “Start.”"
