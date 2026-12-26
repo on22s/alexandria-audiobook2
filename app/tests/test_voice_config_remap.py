@@ -182,6 +182,80 @@ class ChosenVoiceTests(unittest.TestCase):
         saved = self.join({"ALICE": {"alias_of": "Chorus"}, "Chorus": chorus, "AL": self.RYAN, "Bob": self.SERENA})
         self.assertEqual((self.RYAN, ["AL", "Bob"]), (saved.get("AL"), saved["Chorus"]["versions"]["group"]["members"]))
 
+    def test_a_link_into_the_join_is_followed_before_two_voices_are_compared(self):
+        # José is linked to Al. When Al is Jose, José speaks as Jose, so no two voices are left to choose from.
+        cards = {"José": {"alias_of": "Al"}, "Jose": self.CLONE, "Al": self.SERENA}
+        self.assertEqual({"José": {"alias_of": "Jose"}, "Jose": self.CLONE},
+                         self.join(cards, {"Al": "Jose"}, remaining_speakers={"José", "Jose"}))
+        # The same when the target itself is linked to another joined name.
+        cards = {"Ál": {"alias_of": "Bob"}, "AL": self.RYAN, "Bob": self.SERENA, "Joe": {"type": "custom", "voice": "Aiden"}}
+        self.assertEqual({"Ál": {"alias_of": "AL"}, "AL": self.RYAN},
+                         self.join(cards, {"Bob": "AL", "Joe": "Ál"}, remaining_speakers={"AL", "Ál"}))
+
+    def test_a_link_to_a_missing_destination_gets_the_chosen_clone(self):
+        cards = {"ALICE": {"alias_of": "Reader"}, "Reader": {"alias": "Alice"}, "Al": self.CLONE}
+        saved = self.join(cards, remaining_speakers={"Alice", "ALICE"})
+        self.assertEqual({"Alice": self.CLONE, "ALICE": cards["ALICE"], "Reader": cards["Reader"]}, saved)
+
+    def test_an_alias_used_only_by_the_other_spelling_follows_the_join(self):
+        timed = {**self.SERENA, "versions": {"later": self.CLONE},
+                 "version_timeline": [{"from_index": 2, "version_id": "later"}]}
+        cards = {"Al": timed, "José": {"alias_of": "Al"}, "Jose": self.RYAN}
+        self.assertEqual({"José": {"alias_of": "Jose"}, "Jose": self.RYAN},
+                         self.join(cards, {"Al": "Jose"}, remaining_speakers={"José", "Jose"}))
+
+    def test_two_joined_names_that_share_a_voice_leave_no_link_behind(self):
+        for order in (("Al", "Ally"), ("Ally", "Al")):
+            cards = {"Al": {"alias_of": "Ally"}, "Ally": self.UNSET}
+            self.assertEqual({"Alice": self.UNSET}, self.join({name: cards[name] for name in order}, dict.fromkeys(order, "Alice")))
+
+    def test_crossed_joins_do_not_turn_two_working_links_into_a_loop(self):
+        cards = {"Al": self.SERENA, "Ben": self.CLONE, "Alice": {"alias_of": "Ben"}, "Bob": {"alias": "Al"}}
+        for joins in itertools.permutations([("Al", "Alice"), ("Ben", "Bob")]):
+            self.assertEqual(cards, self.join(cards, dict(joins), remaining_speakers={"Alice", "Bob"}))
+
+    def test_a_broken_destination_does_not_break_another_speakers_link(self):
+        for link in ("Missing", "Alice"):
+            cards = {"Al": self.CLONE, "Alice": {"alias_of": link}, "Carol": {"alias_of": "Al"}}
+            self.assertEqual(cards, self.join(cards, remaining_speakers={"Alice", "Carol"}))
+
+    def test_a_join_keeps_the_path_to_a_timed_voice_through_another_join(self):
+        timed = {**self.SERENA, "style_timeline": [{"from_index": 3, "character_style": "warm"}]}
+        cards = {"Alice": self.CLONE, "Bob": self.RYAN, "Al": timed,
+                 "Reader": {"alias_of": "Al"}, "Carol": {"alias_of": "Reader"}}
+        self.assertEqual(cards, self.join(cards, {"Al": "Alice", "Reader": "Bob"}))
+
+    def test_another_speakers_unscheduled_link_keeps_the_chosen_voice(self):
+        cards = {"Alice": self.CLONE, "Al": self.SERENA, "Reader": {"alias_of": "Al"},
+                 "Bob": {**self.RYAN, "versions": {"later": {"alias_of": "Reader"}}}}
+        self.assertEqual(cards, self.join(cards))
+
+    def test_an_active_spelling_can_confirm_but_not_override_a_voice(self):
+        cards = {"ALICE": self.CLONE, "alice": self.SERENA}
+        speakers = {"ALICE", "Alice"}
+        match = self.join({**cards, "Al": self.CLONE}, remaining_speakers=speakers)
+        self.assertEqual({**cards, "Alice": self.CLONE}, match)
+        conflict = {**cards, "Al": self.RYAN}
+        self.assertEqual(conflict, self.join(conflict, remaining_speakers=speakers))
+
+    def test_a_saved_group_of_another_speaker_keeps_its_original_members(self):
+        group = {"type": "ensemble", "members": ["Al", "Alice"]}
+        for member in (self.RYAN, self.CLONE):
+            for version in (group, {"alias_of": "Choir"}):
+                cards = {"Alice": self.CLONE, "Al": member, "Choir": group,
+                         "Bob": {**self.RYAN, "versions": {"later": version}}}
+                self.assertEqual(cards, self.join(cards))
+
+    def test_a_member_link_cannot_be_redirected_to_another_group(self):
+        cards = {"Alice": {"type": "ensemble", "members": ["Ben"]}, "Ben": self.SERENA,
+                 "Al": self.CLONE, "Reader": {"alias_of": "Al"}, "Choir": {"type": "ensemble", "members": ["Reader"]}}
+        self.assertEqual(cards, self.join(cards))
+
+    def test_adding_only_a_note_does_not_create_a_second_card(self):
+        cards = {"Alice": self.CLONE, "Al": {"description": "Kind."}, "Bob": {"alias_of": "Álice"}}
+        saved = self.join(cards, remaining_speakers={"Alice", "Álice", "Bob"})
+        self.assertEqual({"Alice": {**self.CLONE, "description": "Kind."}, "Bob": cards["Bob"]}, saved)
+
     def test_joins_respect_exact_cards_and_word_boundaries(self):
         cards = {"Alice": self.CLONE, "ALICE": self.SERENA, "Al": self.RYAN, "AL": self.SERENA}
         self.assertEqual({key: cards[key] for key in ("Alice", "ALICE", "AL")}, self.join(cards))
