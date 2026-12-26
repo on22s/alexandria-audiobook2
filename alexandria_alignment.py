@@ -3337,12 +3337,13 @@ _MAX_NESTED_LABELS = 8
 _MAX_NAVIGATION_TEXT_WORK = 8 * 1024**2
 
 
-def is_epub_navigation_text_bounded(root, *, label_scope=None):
+def is_epub_navigation_text_bounded(root, *, label_scope=None, limit_depth=True):
     """Bound text collection for a TOC or for specified evidence subtrees.
 
     With a label_scope, element depth and text work start at the matching
     evidence element. The archive reader bounds the surrounding layout.
-    A child's tail belongs to its parent.
+    A child's tail belongs to its parent. Pass limit_depth=False if the caller
+    reads text without recursion and only repeated text can cost time.
     """
     stack = [(iter((root,)), 0, 0)]
     work = 0
@@ -3359,7 +3360,7 @@ def is_epub_navigation_text_bounded(root, *, label_scope=None):
             label = label_scope(node, tag)
         labels = enclosing + label
         depth = parent_depth + 1 if label_scope is None or labels else 0
-        if depth > _MAX_NAVIGATION_DEPTH or labels > _MAX_NESTED_LABELS:
+        if (limit_depth and depth > _MAX_NAVIGATION_DEPTH) or labels > _MAX_NESTED_LABELS:
             return False
         if depth:
             work += max(1, labels) * (1 + len(node.text or ''))
@@ -3404,21 +3405,31 @@ def _get_bounded_toc_navigation(root):
     return nav
 
 
-def _check_legacy_navigation_limits(raw):
-    """Check the unmodified contents before looking for mixed labels or recovering UTF-8."""
+def _is_legacy_navigation_structure_readable(raw):
+    """Require a bounded XML reading before attempting legacy label recovery."""
     encoding, usable = _decode_head_encoding(raw)
     if usable and _get_epub_legacy_encoding(raw) is None:
-        return
+        return True
     # Either reading can supply labels. Replacement is only for the structural
     # check, so an undecodable byte cannot hide a mixed label from the limits.
     readings = (encoding, 'utf-8-sig') if usable and not raw.isascii() else (encoding,)
+    readable = False
     for codec in readings:
         try:
             # The caller bounds the archive member. Expat cannot stream every legacy codec.
             root = ET.fromstring(raw.decode(codec, 'replace'))  # nosec B314
         except ET.ParseError:
-            continue  # The regular reader owns malformed XML and encoding refusals.
+            continue
         _get_bounded_toc_navigation(root)
+        readable = True
+    if readable:
+        return True
+    try:
+        _check_retained_epub_xml_declaration(raw)
+    except ValueError:
+        # Let existing readers handle malformed declarations as before.
+        return True
+    return False
 
 
 def _get_navigation_headings_and_labels(text):
@@ -3680,7 +3691,8 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
 def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     """Keep links around mixed titles, but never narrate a mixed label."""
     try:
-        _check_legacy_navigation_limits(raw)
+        if not _is_legacy_navigation_structure_readable(raw):
+            return None, []
     except EpubMarkupRefusal:
         return None, []
     ambiguous = []
@@ -3732,7 +3744,8 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
     Use the same navigation readings as narration. Replace mixed titles
     with a safe placeholder and refuse damaged prose or structural values.
     """
-    _check_legacy_navigation_limits(raw)
+    if not _is_legacy_navigation_structure_readable(raw):
+        return raw  # The retained XML reader owns structural refusals.
     # A repaired link does not establish the encoding of the rest of the file.
     ambiguous = []
     labels = get_epub_mixed_navigation_labels(

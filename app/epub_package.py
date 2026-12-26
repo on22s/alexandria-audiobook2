@@ -1108,8 +1108,10 @@ class EpubNavigationEvidence:
                 continue  # The chapter reader owns any refusal.
             headings = set()
             fragments = {fragment for _, _, fragment in candidates if fragment}
+            # A link can target the element around a whole chapter, so its
+            # layout can be deep. itertext() below reads it without recursion.
             if not is_epub_navigation_text_bounded(
-                    root, label_scope=lambda node, tag, fragments=fragments: (
+                    root, limit_depth=False, label_scope=lambda node, tag, fragments=fragments: (
                         int(tag in EPUB_HEADING_TAGS)
                         + int(tag != 'title' and node.get('id') in fragments))):
                 return None

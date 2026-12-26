@@ -889,6 +889,16 @@ class EpubPackageHardeningTests(unittest.TestCase):
                     ev = self._make_evidence({'OEBPS/ch1.xhtml': page})
                     self.assertEqual(expected, ev.get_heading_choice('OEBPS/nav.xhtml', pairs))
 
+    def test_deep_chapter_evidence_still_spends_its_text_budget(self):
+        pairs = [(('甲乙', 'ch1.xhtml#part', True), ('丙丁', 'ch1.xhtml#part', True))]
+        inline = '<b>' * 70 + '甲乙' + '</b>' * 70
+        page = f'<html><body><p>Intro</p><h2 id="part">{inline}</h2><aside>Notes</aside></body></html>'
+        evidence = self._make_evidence({'OEBPS/ch1.xhtml': page.encode()})
+        # The heading and the fragment each read 71 elements and two characters.
+        for budget, expected in ((146, 'utf-8'), (145, None)):
+            with self.subTest(budget=budget), patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', budget):
+                self.assertEqual(expected, evidence.get_heading_choice('OEBPS/nav.xhtml', pairs))
+
     def test_navigation_work_counts_repeated_text_tails_and_siblings(self):
         # The root, two outer links and their two inner links cost seven
         # visits. Each inner label has four characters and a three-letter tail.

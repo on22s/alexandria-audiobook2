@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -501,18 +501,25 @@ class NavigationTextBoundsTests(unittest.TestCase):
         nav = ('<?xml version="1.0" encoding="GBK"?>'
                '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
                '<head><title>Contents</title></head><body><nav epub:type="toc">'
-               '<ol><li><a href="one.xhtml">尴尬</a></li><li><a href="two.xhtml">River</a></li></ol>'
-               '</nav></body></html>').encode()
-        for depth in (0, 80):
-            with self.subTest(depth=depth):
+               '<ol><li><a href="one.xhtml%s">尴尬</a></li><li><a href="two.xhtml">River</a></li></ol>'
+               '</nav></body></html>')
+        # The link can target the page, its body or the section around the sidebar.
+        for fragment, depth in (('', 0), ('', 80), ('#part', 0), ('#part', 80), ('#part', 2000),
+                                ('#chapter', 62), ('#chapter', 63)):
+            with self.subTest(fragment=fragment, depth=depth):
                 chapter = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Book</title></head>'
-                           '<body><h2>尴尬</h2><p>Story begins.</p><aside>' + '<div>' * depth
-                           + '<p>About this edition.</p>' + '</div>' * depth + '</aside></body></html>')
-                raw = _put_member(navigation_epub(nav_body=nav), 'one.xhtml', chapter)
+                           '<body id="chapter"><section id="part"><h2>尴尬</h2><p>Story begins.</p><aside>' + '<div>' * depth
+                           + '<p>About this edition.</p>' + '</div>' * depth + '</aside></section></body></html>')
+                raw = _put_member(navigation_epub(nav_body=(nav % fragment).encode()), 'one.xhtml', chapter)
                 text, report = extract(raw)
                 self.assertEqual('尴尬\n\nStory begins.\n\nAbout this edition.\n\nRiver\n\nStory ends.', text)
                 self.assertEqual(['尴尬', 'River'], [row['label'] for row in report['rows']
                                                   if row['kind'] == 'navigation_target'])
+        # Nested headings beside the contents list must not stop the import.
+        beside = (nav % '').replace('<body>', '<body>' + '<h2>' * 2000 + 'Edition' + '</h2>' * 2000)
+        raw = _put_member(navigation_epub(nav_body=beside.encode()), 'one.xhtml',
+                          '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>尴尬</h2></body></html>')
+        self.assertEqual('尴尬\n\nRiver\n\nStory ends.', extract(raw)[0])
 
     def test_legacy_encoding_checks_contents_limits_before_using_label_evidence(self):
         nav = ('<?xml version="1.0" encoding="GBK"?>'
@@ -580,6 +587,57 @@ class NavigationTextBoundsTests(unittest.TestCase):
                     self.assertFalse([r for r in report['rows'] if r['kind'] == 'encoding_warning'])
                     self.assertNotIn('ambiguous_navigation_encoding', report)
                     self.assertIn('text collection limits', report['readaloud_warning'])
+
+    def test_legacy_structure_accepts_either_readable_encoding(self):
+        # The attribute name is valid XML only under the actual encoding.
+        page = ('<?xml version="1.0" encoding="windows-1252"?>'
+                '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                '<body><nav epub:type="toc"><a href="one.xhtml" data-é="1">Café</a></nav></body></html>')
+        for codec, expected in (('windows-1252', []), ('utf-8', ['recovered_utf8'])):
+            with self.subTest(codec=codec):
+                text, report = extract(navigation_epub(nav_body=page.encode(codec)))
+                self.assertEqual('Café\n\n' + UNLABELLED_CHAPTERS, text)
+                self.assertEqual(expected, [r['reason'] for r in report['rows'] if r['kind'] == 'encoding_warning'])
+
+    def test_visible_label_readers_check_the_toc_exposed_by_removing_hidden_markup(self):
+        # The raw page starts with a shallow TOC. Its visible reading selects the second one.
+        for depth in (1, 65):
+            page = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                    '<body><div style="display:none"><h2>Hidden</h2></div><h2>Parts</h2>'
+                    '<nav epub:type="toc" hidden="hidden"/><nav epub:type="toc"><a href="one.xhtml">'
+                    + '<em>' * depth + 'Ÿ' + '</em>' * depth + '</a></nav></body></html>')
+            with self.subTest(depth=depth):
+                tie = alexandria_alignment._is_short_cp1251_cyrillic_tie(page, page.encode().decode('cp1251'))
+                self.assertEqual(depth == 1, tie)
+                if depth == 1:
+                    self.assertEqual((['Parts'], [('Ÿ', 'one.xhtml', True)]),
+                                     alexandria_alignment._get_navigation_headings_and_labels(page))
+                else:
+                    with self.assertRaises(alexandria_alignment.EpubMarkupRefusal):
+                        alexandria_alignment._get_navigation_headings_and_labels(page)
+
+    def test_malformed_legacy_navigation_does_not_reach_label_recovery(self):
+        for depth in (1, 65):
+            for member, book in self._legacy_navigation_books('Windows-1252', 'Café'.encode(), depth):
+                with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                    raw = archive.read(member).replace(b'<em>', b'<local:em>').replace(
+                        b'</em>', b'</local:em>')
+                book = _put_member(book, member, raw)
+                for method in ('import', 'export'):
+                    with self.subTest(depth=depth, member=member, method=method), patch.object(
+                            alexandria_alignment, 'get_epub_mixed_navigation_labels',
+                            side_effect=AssertionError('malformed contents reached label recovery')):
+                        if method == 'export':
+                            on_warning = Mock()
+                            self.assertEqual(raw, alexandria_alignment.get_epub_navigation_export_bytes(
+                                raw, member, on_warning=on_warning))
+                            on_warning.assert_not_called()
+                        else:
+                            text, report = extract(book)
+                            self.assertEqual(UNLABELLED_CHAPTERS, text)
+                            self.assertIn((member, 'missing_or_malformed_navigation'),
+                                          navigation_sources(report))
+                            self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
 
     def test_sidebar_outside_the_toc_keeps_both_chapter_titles(self):
         sidebar = '<aside>' + '<div>' * 65 + '<p>About this edition.</p>' + '</div>' * 65 + '</aside>'

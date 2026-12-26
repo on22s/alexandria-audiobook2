@@ -99,10 +99,14 @@ class EpubPackagePropertyTests(unittest.TestCase):
                     f'<a href="c.xhtml">{label}</a></nav></body></html>')
             levels = 2 + depth
         raw = ('<?xml version="1.0" encoding="windows-1251"?>' + page).encode()
+        # Without an entity declaration, neither XML reading can supply labels at any depth.
+        malformed = raw.replace('Ÿ'.encode(), b'&nbsp;')
+        self.assertEqual((None, []), alexandria_alignment.get_epub_navigation_import_bytes(malformed, member))
         prepared, warnings = alexandria_alignment.get_epub_navigation_import_bytes(raw, member)
         if levels > 64:
             self.assertEqual((None, []), (prepared, warnings))
         else:
+            self.assertIsNotNone(prepared)
             self.assertIn('Её'.encode(), prepared)
             self.assertEqual([{'resource': member, 'reason': 'ambiguous_navigation_encoding'}], warnings)
 
@@ -205,8 +209,10 @@ class EpubPackagePropertyTests(unittest.TestCase):
     def test_heading_choice_matches_unpruned_reference_within_budget(
         self, layout_depth, headings, anchors, pairs
     ):
-        body_parts = [f'<h2>{h}</h2>' for h in headings]
-        body_parts.extend(f'<p id="{fid}">{txt}</p>' for fid, txt in anchors.items())
+        # Inline markup inside a heading or a linked element never changes its text.
+        inline, end = '<b>' * layout_depth, '</b>' * layout_depth
+        body_parts = [f'<h2>{inline}{h}{end}</h2>' for h in headings]
+        body_parts.extend(f'<p id="{fid}">{inline}{txt}{end}</p>' for fid, txt in anchors.items())
         body_parts.append('<aside>' + '<div>' * layout_depth + 'Edition' + '</div>' * layout_depth + '</aside>')
         page = (
             '<?xml version="1.0" encoding="utf-8"?>'
