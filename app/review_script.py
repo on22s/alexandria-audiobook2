@@ -74,6 +74,7 @@ from speaker_identity import (get_case_folded,
                               get_normalized_speaker_label,
                               resolve_alias_source,
                               resolve_speaker_label, get_validated_alias_map,
+                              is_group_speaker_label,
                               is_speaker_merge_allowed, get_resolved_speaker_merge_map,
                               get_validated_alias_graph, get_safe_alias_proposals)
 
@@ -1776,7 +1777,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
                 continue
             # A saved link can keep its old rule, but a punctuation-insensitive
             # lookup must not extend that rule to a newly matched group.
-            saved = variant in stored and (actual == variant or is_speaker_merge_allowed(actual, variant))
+            saved = variant in stored and (is_group_speaker_label(variant) or not is_group_speaker_label(actual))
             if is_speaker_merge_allowed(actual, canonical, saved=saved):
                 clean[actual] = canonical
         return clean

@@ -382,6 +382,10 @@ def _is_cast_group_or_plural_label(name):
         return False
     tokens = [match.group(0).lower() for match in matches]
     prep_index = next((i for i, tok in enumerate(tokens) if tok in _GROUP_PREPOSITIONS), len(tokens))
+    # German IN can precede a second speaker: DIE FRAU IN ROT UND EIN KIND.
+    if (prep_index < len(tokens) and tokens[prep_index] == "in" and "und" in tokens[prep_index + 1:]
+            and is_group_speaker_head(cleaned)):
+        return True
     head_text = cleaned[:matches[prep_index].start()] if prep_index < len(tokens) else cleaned
     possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
     if possessives:

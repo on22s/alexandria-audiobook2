@@ -418,6 +418,35 @@ class ReservedNarratorAliasTests(unittest.TestCase):
                 retry = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
             self.assertEqual(expected, retry)
 
+    def test_a_saved_group_link_covers_other_punctuation_of_that_group(self):
+        import review_script
+
+        for stored, actual in (("太郎・花子", "太郎･花子"), ("太郎・花子", "太郎 ・ 花子"), ("众人", "众人。"),
+                               ("les gardes", "Les Gardes!"), ("Hans und Grete", "“Hans und Grete”")):
+            with self.subTest(actual=actual), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "aliases.json"
+                path.write_text(json.dumps({stored: "健司"}), encoding="utf-8")
+                entries = [{"speaker": name, "text": "Please wait."} for name in (actual, "健司")]
+                with patch.object(review_script, "call_llm_for_object", return_value={}), redirect_stdout(io.StringIO()):
+                    merges, _, _ = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
+                self.assertEqual({actual: "健司"}, merges)
+                self.assertEqual({stored: "健司"}, json.loads(path.read_bytes()))
+
+    def test_an_unrelated_proposal_keeps_the_saved_chain_to_a_group(self):
+        import review_script
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "aliases.json"
+            stored = {"老李": "阿伯", "阿伯": "众人"}
+            path.write_text(json.dumps(stored), encoding="utf-8")
+            entries = [{"speaker": name, "text": "Please wait."} for name in ("老李", "小王", "王明", "众人")]
+            with patch.object(review_script, "call_llm_for_object", return_value={"小王": "王明"}), \
+                    redirect_stdout(io.StringIO()):
+                merges, _, changes = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
+            self.assertEqual({"老李": "众人", "小王": "王明"}, merges)
+            self.assertEqual([(0, "speaker", "众人"), (1, "speaker", "王明")], changes)
+            self.assertEqual(stored | {"小王": "王明"}, json.loads(path.read_bytes()))
+
     def test_review_reloads_saved_chains_and_guards_new_aliases_under_lock(self):
         import review_script
 

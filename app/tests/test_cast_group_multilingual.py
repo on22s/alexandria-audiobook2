@@ -468,6 +468,10 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "若く、美しい女": False,
             "優しくて、美しい女性": False,
             "背の高い、痩せた男": False,
+            "ガリガリ、ボロボロの男": False,
+            "キラキラ、ピカピカのおじさん": False,
+            "さくら、ピカピカのおじさん": True,
+            "キラキラ、ピカピカの子供たち": True,
             "髪の長い、色白の少女": False,
             "若い男、美しい女": True,
             "若い、綺麗な女": False,
@@ -498,12 +502,20 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Une femme grande et brune": False,
             "Le brave et le lâche": True,
             "Le brave et sa femme": True,
+            "Son frère et sa sœur": True,
             "Le bon et méchant frère": True,
             "Le gentil et méchant frère": True,
             "Cette infirmière calme et attentive": False,
             "Une infirmière calme et sa collègue": True,
             "Une jeune fille blonde et timide": False,
             "Un vieil homme sale et barbu": False,
+            "La fille brillante et enthousiaste du maire": False,
+            "Une dame cultivée et un peu farouche": False,
+            "Une grande et très aimable dame": False,
+            "Une jeune et fort courageuse écuyère": False,
+            "Le grand et fort roi": False,
+            "La fille et Pierre du commissariat": True,
+            "Le capitaine Jean et Élise de Paris": True,
             "Molière, acteur et dramaturge": False,
             "Le roi et son frère": True,
             "Le petit et grand frère": True,
@@ -513,6 +525,9 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Der Dichter und Denker": False,
             "Der Vater und Sohn": True,
             "Der ruhige und geduldige Arzt Müller": False,
+            "Den ruhigen und geduldigen Arzt Müller": False,
+            "Der verwirrte und leicht reizbare Nachbar": False,
+            "Den Arzt und seinen Bruder": True,
             "Die erste und zweite Lehrerin Meyer": True,
             "Die linke und rechte Ärztin Meyer": True,
             "Ein Mann groß und hager": False,
@@ -531,6 +546,9 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Левый и правый сосед": True,
             "Толстый и тонкий чиновник": True,
             "Толстый и лысый человек в очках": False,
+            "Самый тихий и добрый человек": False,
+            "Добрая и очень терпеливая женщина": False,
+            "Василий и очень старый мужчина": True,
             "Больной и усталый врач из Москвы": False,
             "Иван и Пётр в очках": True,
             "1-й и единственный гость": False,
@@ -620,6 +638,60 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                       "田中あおい、綺麗な女", "Die Tante und die Tochter", "Le chef et Paul Martin", "Le chef et deux garçons",
                       "Le docteur André et José", "La tante Rose et Marie", "Le capitaine Dupont et Durand"):
             self.assertTrue(speaker_identity.is_group_speaker_label(label), label)
+
+    def test_bare_roles_pair_with_roles_but_can_introduce_a_name(self):
+        for label in ("部長・課長", "社長・部長", "医者・看護師", "店長・医者", "课长・部长", "局长・处长",
+                      "部長さん・課長さん", "村民甲・村民乙", "我的同桌、隔壁的邻居"):
+            with self.subTest(label=label):
+                self.assertTrue(speaker_identity.is_group_speaker_label(label))
+                self.assertTrue(cast_list._is_cast_group_or_plural_label(label))
+                self.assertFalse(speaker_identity.is_speaker_merge_allowed(label, "REI"))
+        for titles, names in (("部長 課長 社長 医者 看護師 店長", "ゆり子 健司 花子 田中一郎"),
+                              ("课长 部长 局长 处长", "李小明 王建国 张三")):
+            for title in titles.split():
+                for name in names.split():
+                    self.assertTrue(speaker_identity.is_speaker_merge_allowed(title + "・" + name, name), (title, name))
+        for label in ("园丁・佐藤さん", "马丁・田中さん"):
+            self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
+
+    def test_a_joining_word_inside_a_description_does_not_add_a_speaker(self):
+        for label in (
+                # What one person wears or holds.
+                "Der Mann mit Hut und Mantel", "Der Mann mit dem Koffer und dem Schirm", "L'homme en manteau et chapeau",
+                "Die Frau in Mantel und Stiefeln",
+                "La femme en robe et chapeau noirs",
+                "Женщина в плаще и маске", "Старик с бородой и тростью",
+                "L'enfant sans père et mère", "Солдат без шапки и сапог", "Der Hüter von Recht und Ordnung",
+                "Mann groß und schlank", "Officier sévère et froid", "陽気、大柄な船乗り",
+                # Adjectives without an article, or in a list of three.
+                "Homme grand et mince", "Jeune et belle femme", "Vieil homme sage et prudent", "Junger und schöner Mann",
+                "Große und schlanke Frau", "Ein großer, schlanker und blonder Mann", "Un jeune, beau et riche marquis",
+                "Высокий, худой и бледный юноша", "Один старый и мудрый монах",
+                # The parents or friends of one person.
+                "Der Sohn von Hans und Grete", "Le fils de Jean et Marie", "La hija de Juan y María", "Сын Ивана и Марии",
+                "Дочь короля и королевы", "Der Sohn des Königs und der Königin",
+                "Cinq-Mars", "热情、好客的主人", "思想落后、顽固的老头", "马虎、粗心的学生",
+                "冷静、沈着な刑事", "よく笑う、明るい娘"):
+            for spelling in (label, label.upper()):
+                with self.subTest(label=spelling):
+                    self.assertFalse(speaker_identity.is_group_speaker_label(spelling))
+                    self.assertFalse(cast_list._is_cast_group_or_plural_label(spelling))
+        for label in (
+                "Der Mann mit Hut und die Frau", "Der Mann mit Hut und Frau Meyer", "L'homme au chapeau et la femme",
+                "Un homme en noir et une femme en blanc", "Мужчина в шляпе и женщина в очках", "Женщина в плаще и Иван",
+                "Человек в маске и две девушки", "Женщина в шляпе и Сергей", "Старик с палкой и его внук",
+                "Homme et femme", "Homme et jeune femme", "Vieil homme et enfant", "Alter und junger Mann", "Werner und Peter Meyer",
+                "Hans, Werner und Peter", "Anne, Paul et Marie", "Дмитрий, Юрий и Василий Петров", "Царь Иван и Мария",
+                "Сестра Анна и Мария", "L'homme au chapeau et Madame Morrel",
+                "Дети Ивана и Марии", "Les fils de Jean et Marie", "Der Sohn des Königs und der Wirt", "Los hijos de Juan y María",
+                "Die Frau in Rot und ein Kind", "Graf von Bonn und Ritter", "Der Mann mit Hut und Peter",
+                "Peter und Werner Mann", "Der Wirt mit der Narbe und Hauptmann Weber",
+                "客人、热情的主人", "Les femmes grandes et minces", "Die Männer mit Hut und Mantel",
+                "张三、马虎的学生", "老师、好客的主人", "田中、陽気な男", "弟、歌う姉"):
+            for spelling in (label, label.upper()):
+                with self.subTest(label=spelling):
+                    self.assertTrue(speaker_identity.is_group_speaker_label(spelling))
+                    self.assertTrue(cast_list._is_cast_group_or_plural_label(spelling))
 
     def test_joined_adjectives_that_name_two_people_stay_a_group(self):
         for label in ("Старший и младший брат", "Старшая и младшая сестра", "Молодой и старый солдат", "Дмитрий и Василий Петровы", "Евгений и Аркадий Стругацкие", "Рая и Тая Ивановы",
