@@ -9,6 +9,7 @@ import json
 import copy
 import time
 import re
+import string
 import unicodedata
 import argparse
 import shutil
@@ -949,7 +950,8 @@ def request_persona_with_evidence(client, model_name, system_prompt, build_promp
 def request_basic_persona(client, model_name, system_prompt, persona_user, speaker, evidence,
                           ref_candidates, params):
     """Ask for one basic persona, showing numbered passages only while they cost no evidence."""
-    uses_ref_candidates = "{ref_candidates" in persona_user
+    uses_ref_candidates = any(
+        field == "ref_candidates" for _, field, _, _ in string.Formatter().parse(persona_user))
     listed = list(ref_candidates) if uses_ref_candidates else []
     shown = list(listed)
 
@@ -1424,8 +1426,9 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
 
     print(f"Persona generated and preview saved for {speaker}: {get_safe_file_name(dest_path)}")
     if ref_check["status"] == "review":
+        percent = int(ref_check["score"] * 100)
         print(f"Check the voice preview for {speaker}: speech recognition matched only "
-              f"{ref_check['score']:.0%} of its text. Listen to it, and generate the voice "
+              f"{percent}% of its text. Listen to it, and generate the voice "
               "again if words are wrong or missing.")
     return True
 

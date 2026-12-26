@@ -8,6 +8,7 @@ Finrandojin).
 import re
 import unicodedata
 
+from audio_validation import _count_speech_units
 from utils import get_unsafe_text_controls
 
 
@@ -212,26 +213,53 @@ def _get_spread_items(items, limit):
     return [items[index] for index in indices]
 
 
-def _get_ref_target_bounds(min_chars, max_chars):
-    """-> (shortest, longest) target reference length inside the configured design range."""
-    target_max = min(max_chars, max(min_chars, REF_TEXT_MAX_CHARS))
-    target_min = min(target_max, max(min_chars, REF_TEXT_MIN_CHARS))
-    return target_min, target_max
+def get_spoken_length(text):
+    """Length of ``text`` with Han, kana and Hangul counted as four characters.
+
+    260 Latin letters are about 20 seconds of speech and 260 Han characters over
+    a minute, so the target length uses the weights of the audio duration checks.
+    """
+    text = unicodedata.normalize("NFC", text)
+    return len(text) + _count_speech_units(text) - sum(char.isalnum() for char in text)
 
 
-def _order_ref_candidates(candidates, max_candidates, target_min=0):
+def _is_target_length(text, min_chars, max_chars):
+    """True when a passage inside the design range is long enough for a good reference clip."""
+    return len(text) >= min_chars and (
+        len(text) >= max_chars or get_spoken_length(text) >= REF_TEXT_MIN_CHARS)
+
+
+def _is_over_target(text, min_chars, max_chars):
+    """True when a join is past the design range or speaks longer than the target.
+
+    A larger configured minimum gets the same slack, so whole lines can still reach it.
+    """
+    return len(text) > max_chars or (
+        len(text) * REF_TEXT_MIN_CHARS > min_chars * REF_TEXT_MAX_CHARS
+        and get_spoken_length(text) > REF_TEXT_MAX_CHARS)
+
+
+def _get_bounded_passage(line, min_chars, max_chars):
+    """Cut a line to the design range, and to the speech length that range allows a Latin line."""
+    text = get_bounded_sample(line, max_chars, latest_boundary=True)
+    spoken, longest = get_spoken_length(text), max(max_chars, DESIGN_TEXT_MAX_CHARS)
+    if spoken <= longest:
+        return text
+    limit = max(min_chars, len(text) * longest // spoken)
+    return get_bounded_sample(text, limit, latest_boundary=True)
+
+
+def _order_ref_candidates(candidates, max_candidates, min_chars, max_chars):
     """Fill the list from target-length passages before shorter ones within clean and hard groups.
 
     Each tier is spread over the book by itself so a main character's many short
     lines cannot push out longer passages.
     """
-    clean = [text for text in candidates if not is_hard_to_hear(text)]
-    hard = [text for text in candidates if is_hard_to_hear(text)]
     selected = []
-    for group in (clean, hard):
-        tiers = ([text for text in group if len(text) >= target_min],
-                 [text for text in group if len(text) < target_min]) if target_min > 0 else (group,)
-        for tier in tiers:
+    for hard in (False, True):
+        group = [text for text in candidates if is_hard_to_hear(text) is hard]
+        for target in (True, False):
+            tier = [text for text in group if _is_target_length(text, min_chars, max_chars) is target]
             remaining = max_candidates - len(selected)
             if remaining <= 0:
                 return selected
@@ -244,38 +272,37 @@ def _build_ref_passages(lines, min_chars, max_chars):
     for line in lines or []:
         if not isinstance(line, str) or not line.strip():
             continue
-        text = get_bounded_sample(line.strip(), max_chars, latest_boundary=True)
+        text = _get_bounded_passage(line.strip(), min_chars, max_chars)
         if text and not get_unsafe_text_controls(text):
             ordered.append(text)
     seen = set()
-    target_min, target_max = _get_ref_target_bounds(min_chars, max_chars)
     preferred = []
     short_singles = []
     for pos, text in enumerate(ordered):
         if min_chars <= len(text) <= max_chars and text not in seen:
             seen.add(text)
-            if len(text) >= target_min:
+            if _is_target_length(text, min_chars, max_chars):
                 preferred.append((pos, text))
             else:
                 short_singles.append(text)
     short_joined = []
     index = 0
     while index < len(ordered):
-        if len(ordered[index]) >= target_min:
+        if _is_target_length(ordered[index], min_chars, max_chars):
             index += 1
             continue
         total = ordered[index]
         end = index + 1
-        while end < len(ordered) and len(total) < target_min:
+        while end < len(ordered) and not _is_target_length(total, min_chars, max_chars):
             merged = join_reference_lines(total, ordered[end])
-            if len(merged) > target_max:
+            if _is_over_target(merged, min_chars, max_chars):
                 break
             total = merged
             end += 1
         if end - index >= 2 and min_chars <= len(total) <= max_chars:
             if total not in seen:
                 seen.add(total)
-                if len(total) >= target_min:
+                if _is_target_length(total, min_chars, max_chars):
                     preferred.append((index, total))
                 else:
                     short_joined.append(total)
@@ -295,27 +322,27 @@ def get_ref_choice_candidates(lines, min_chars=DESIGN_TEXT_MIN_CHARS, max_chars=
                               *, narration_lines=None, max_candidates=REF_CANDIDATES_MAX):
     """Return candidate passages for index-based persona reference selection.
 
-    Target-length passages (single lines or adjacent joins toward 260-340 chars)
-    fill the list first, spread over the book. Shorter single lines and shorter
-    joins only take remaining slots, and hard-to-hear passages (digits, codes,
-    mixed scripts) follow in the same two-tier order. Clean nearby narration is
+    Target-length passages (single lines or adjacent joins toward 260-340 chars,
+    fewer in compact scripts: see get_spoken_length) fill the list first, spread
+    over the book. Shorter single lines and shorter joins only take remaining
+    slots, and hard-to-hear passages (digits, codes, mixed scripts) follow in
+    the same two-tier order. Clean nearby narration is
     used only when the speaker has no clean dialogue candidate in the configured
     design range.
     """
     limit = REF_CANDIDATES_MAX if max_candidates is None else max(1, int(max_candidates))
-    target_min, _ = _get_ref_target_bounds(min_chars, max_chars)
     dialogue = _build_ref_passages(lines, min_chars, max_chars)
     clean_dialogue = [text for text in dialogue
                       if min_chars <= len(text) <= max_chars and not is_hard_to_hear(text)]
     if clean_dialogue:
-        return _order_ref_candidates(dialogue, limit, target_min)
+        return _order_ref_candidates(dialogue, limit, min_chars, max_chars)
     if narration_lines:
         narration = _build_ref_passages(narration_lines, min_chars, max_chars)
         clean_narration = [text for text in narration
                            if min_chars <= len(text) <= max_chars and not is_hard_to_hear(text)]
         if clean_narration:
-            return _order_ref_candidates(clean_narration, limit, target_min)
-    return _order_ref_candidates(dialogue, limit, target_min)
+            return _order_ref_candidates(clean_narration, limit, min_chars, max_chars)
+    return _order_ref_candidates(dialogue, limit, min_chars, max_chars)
 
 
 def format_ref_choice_candidates(candidates):
@@ -325,10 +352,11 @@ def format_ref_choice_candidates(candidates):
 
 def validate_compiled_persona_payload(payload, samples, ref_candidates=None):
     """Reject fabricated, paraphrased, or stitched reference dialogue."""
-    result = validate_persona_payload(payload, ref_candidates=ref_candidates)
+    candidates = list(ref_candidates) if ref_candidates is not None else None
+    result = validate_persona_payload(payload, ref_candidates=candidates)
     allowed = list(samples)
-    if ref_candidates:
-        allowed.extend(text for text in ref_candidates if text not in allowed)
+    if candidates:
+        allowed.extend(text for text in candidates if text not in allowed)
     if result["ref_text"] not in allowed:
         raise ValueError("ref_text must exactly copy one supplied reference sample")
     return result

@@ -3,6 +3,7 @@
 import functools
 import json
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -12,6 +13,7 @@ from hypothesis import strategies as st
 
 import generate_personas as personas
 import persona_validation as validation
+from audio_validation import _count_speech_units
 from tests import hypothesis_profile  # noqa: F401 - activates the bounded profile
 from tests.test_voice_design_text_range import FakeEngine, run_main
 
@@ -44,6 +46,11 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         result = validation.validate_persona_payload(
             {"description": "Calm voice.", "ref_choice": 2}, ref_candidates=candidates)
         self.assertEqual("Second candidate.", result["ref_text"])
+        compiled_candidates = (text for text in ("First candidate.", "Second candidate."))
+        compiled = validation.validate_compiled_persona_payload(
+            {"description": "Calm voice.", "ref_choice": 1},
+            samples=["Other sample."], ref_candidates=compiled_candidates)
+        self.assertEqual("First candidate.", compiled["ref_text"])
 
     def test_manual_recovery_route_accepts_ref_choice_with_ref_text_and_refuses_choice_alone(self):
         from fastapi import HTTPException
@@ -251,6 +258,10 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires supplied reference candidates"):
             self.ask_basic(lines[:2], 32768, {"description": "Calm voice.", "ref_choice": 1},
                            template=old_template)
+        escaped_template = "{speaker}\n{narrator_context}\n{sample_lines}\n{{ref_candidates}}"
+        with self.assertRaisesRegex(ValueError, "requires supplied reference candidates"):
+            self.ask_basic(lines[:2], 32768, {"description": "Calm voice.", "ref_choice": 1},
+                           template=escaped_template)
 
     def test_split_and_shrunk_compile_requests_reject_unshown_ref_choice(self):
         lines = [f"Passage {index:02d} " + "keeps the lantern burning softly " * 10 + "."
@@ -444,6 +455,48 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         candidates = validation.get_ref_choice_candidates(["我们明天早上出发。", "记得带上雨伞。"], 5, 50)
         self.assertIn("我们明天早上出发。记得带上雨伞。", candidates)
 
+    def test_compact_scripts_aim_for_the_same_speaking_time_as_latin(self):
+        """260 Han characters take over a minute to say; 65 take about as long as 260 letters."""
+        marks = "天地人山川日月花鳥風雨雪春秋東西南北"
+        books = {
+            "Chinese": [f"{a}{b}的灯笼在门边亮着，今晚别出门。" for a in marks for b in marks],
+            "Japanese": [f"{a}{b}の灯りは門のそばにあるから、忘れないで。" for a in marks for b in marks],
+            "Korean": [f"{chr(0xAC00 + 28 * n)}동 등불은 문 옆에 있으니 잊지 마세요." for n in range(300)],
+        }
+        for name, lines in books.items():
+            with self.subTest(language=name):
+                candidates = validation.get_ref_choice_candidates(lines)
+                self.assertEqual(12, len(candidates))
+                for text in candidates:
+                    self.assertGreaterEqual(validation.get_spoken_length(text), validation.REF_TEXT_MIN_CHARS)
+                    self.assertLessEqual(validation.get_spoken_length(text), validation.REF_TEXT_MAX_CHARS)
+                    self.assertLessEqual(len(text), 110)
+        speech = "灯笼在门边亮着。" * 40
+        for text in validation.get_ref_choice_candidates([speech]):
+            self.assertLessEqual(validation.get_spoken_length(text), validation.DESIGN_TEXT_MAX_CHARS)
+            self.assertLess(len(text), 140)
+            self.assertTrue(speech.startswith(text) and text.endswith("。"))
+        # Two 60-character lines would speak past the target, so they stay apart.
+        apart = ["灯笼在门边亮着呀，" * 6 + "快来看看。", "今晚别出门好不好，" * 6 + "听话好吗。"]
+        self.assertCountEqual(apart, validation.get_ref_choice_candidates(apart))
+        # The user's own range still counts plain characters.
+        long_range = validation.get_ref_choice_candidates(books["Chinese"], 120, 500)
+        self.assertEqual(12, len(long_range))
+        self.assertTrue(all(120 <= len(text) <= 140 for text in long_range), [len(text) for text in long_range])
+        self.assertGreaterEqual(len(validation.get_ref_choice_candidates([speech], 200, 500)[0]), 192)
+
+    def test_spoken_length_uses_the_weights_of_the_audio_duration_checks(self):
+        for text, length in (("Hello there.", 12), ("Мы выходим.", 11), ("世界", 8), ("かな", 8),
+                             ("カナ", 8), ("우산", 8), ("世界, ok", 12), ("", 0)):
+            with self.subTest(text=text):
+                self.assertEqual(length, validation.get_spoken_length(text))
+        for letters in ("Lantern", "灯笼", "우산", "カナ"):
+            self.assertEqual(_count_speech_units(letters), validation.get_spoken_length(letters))
+        for text in ("ガギ", "우산"):
+            self.assertEqual(8, validation.get_spoken_length(unicodedata.normalize("NFD", text)))
+        self.assertTrue(validation._is_target_length("A" * 60, 12, 60))
+        self.assertFalse(validation._is_target_length("A" * 59, 12, 60))
+
     def test_joined_target_length_passages_outrank_short_single_lines(self):
         lines = [f"Sentence number {index:02d} stays quiet here now." for index in range(15)]
         candidates = validation.get_ref_choice_candidates(lines)
@@ -629,6 +682,7 @@ class PersonaRefCandidateRules(unittest.TestCase):
             "Hi.", "No.", "Room 42 is upstairs.", "Keep the gate shut until I return.",
             "我们走吧。", "우산을 챙기세요.", "Мы выходим утром.", "  ", "x" * 700,
             "The lantern burns. " * 14, "Sentence forty characters long right now.",
+            "灯笼在门边亮着。" * 40,
         ]), max_size=30),
         st.integers(1, 60),
         st.integers(60, 500),
@@ -637,20 +691,24 @@ class PersonaRefCandidateRules(unittest.TestCase):
     @example(["Sentence forty characters long right now."] * 15, 12, 500)
     @example([f"Lantern {chr(65 + index)} is lit, so keep the gate shut." for index in range(26)],
              12, 500)
+    @example(["灯笼在门边亮着。" * 40, "我们走吧。"], 12, 500)
     def test_every_candidate_is_whole_source_lines_in_source_order(self, lines, low, high):
         candidates = validation.get_ref_choice_candidates(lines, low, high)
-        target, _ = validation._get_ref_target_bounds(low, high)
+        def is_target(text):
+            return validation._is_target_length(text, low, high)
+
         clean = [text for text in validation._build_ref_passages(lines, low, high)
                  if not validation.is_hard_to_hear(text)]
-        if any(len(text) < target and not validation.is_hard_to_hear(text) for text in candidates):
-            self.assertLessEqual({text for text in clean if len(text) >= target}, set(candidates))
+        if any(not is_target(text) and not validation.is_hard_to_hear(text) for text in candidates):
+            self.assertLessEqual({text for text in clean if is_target(text)}, set(candidates))
         self.assertLessEqual(len(candidates), validation.REF_CANDIDATES_MAX)
         self.assertEqual(len(candidates), len(set(candidates)))
         self.assertEqual(bool(candidates), any(line.strip() for line in lines))
-        pieces = [validation.get_bounded_sample(line.strip(), high, latest_boundary=True)
+        pieces = [validation._get_bounded_passage(line.strip(), low, high)
                   for line in lines if line.strip()]
         for number, text in enumerate(candidates, 1):
             self.assertLessEqual(len(text), high)
+            self.assertLessEqual(validation.get_spoken_length(text), max(500, 4 * low))
             chosen = validation.validate_persona_payload(
                 {"description": "Calm voice.", "ref_choice": number}, ref_candidates=candidates)
             self.assertEqual(chosen["ref_text"], text.strip())

@@ -502,6 +502,19 @@ class PersonaPreviewReferenceIntegrationTests(unittest.TestCase):
                 self.assertEqual(told, "Check the voice preview for ALICE" in log.getvalue())
                 self.assertEqual(told, "matched only 50%" in log.getvalue())
                 self.assertNotIn("falls over", log.getvalue())
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = str(constant_wav_bytes(Path(tmp, "source.wav"), 4000))
+            engine = SimpleNamespace(
+                generate_voice_design=lambda _clip=clip, **kwargs: (_clip, None))
+            config, log = {}, io.StringIO()
+            borderline = {"version": 1, "status": "review", "score": 0.7999}
+            with patch.object(ref_check, "trim_and_select_best_reference_take",
+                              return_value=(clip, borderline, [borderline])), \
+                 contextlib.redirect_stdout(log):
+                self.assertTrue(personas._save_generated_preview(
+                    tmp, engine, config, "ALICE", "Warm voice.", words))
+            self.assertIn("matched only 79%", log.getvalue())
+            self.assertNotIn("80%", log.getvalue())
 
     def test_save_generated_preview_survives_unavailable_verifier_byte_exact(self):
         with tempfile.TemporaryDirectory() as tmp:

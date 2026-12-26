@@ -117,7 +117,8 @@ def trim_reference_clip(audio_path):
         if trimmed is segment or len(trimmed) == len(segment) or len(trimmed) <= 0:
             return False
         temp_path = path.with_name(f".{path.name}.trim-{uuid.uuid4().hex}")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
         try:
             fd = os.open(temp_path, flags, 0o600)
             with os.fdopen(fd, "wb") as output:
