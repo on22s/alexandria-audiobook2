@@ -29,7 +29,7 @@ from scene_breaks import is_scene_break_ornament
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
                                     remove_silent_word_characters_with_offsets)
-from speech_policy import MUSIC_CHARS, SPEECH_BREAKS
+from speech_policy import MUSIC_CHARS, SCENE_BREAK_MARKER, SPEECH_BREAKS, get_scene_break_text
 # Import the fidelity thresholds and introduced-character check from the
 # single-pass gate so pass 1 tracks any recalibration there automatically
 # (e.g. the 0.84->0.82 near-miss floor history) instead of drifting.
@@ -6474,6 +6474,26 @@ def _map_divider_source_positions(non_div_source, out_non_div, positions):
     return mapped
 
 
+def _get_inline_divider_word_positions(text):
+    """Locate the audible dividers on lines with words, using the voice's reading."""
+    positions, offset = set(), 0
+    for line in text.splitlines():
+        words = [word for word, _, _ in _get_divider_words(line)]
+        if not words:
+            continue
+        parts = get_scene_break_text(line).split(SCENE_BREAK_MARKER)
+        if len(parts) > 1:
+            groups = [[word for word, _, _ in _get_divider_words(part)] for part in parts]
+            if [word for group in groups for word in group] != words:
+                return None  # The speech reading changed the anchors on this line.
+            position = offset
+            for group in groups[:-1]:
+                position += len(group)
+                positions.add(position)
+        offset += len(words)
+    return positions
+
+
 def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, unquoted_must_be_narrator=True):
     """Restore a divider only in the gap between its matching words, preserving row ownership."""
     if (not isinstance(source_text, str) or not isinstance(entries, list) or not entries
@@ -6504,7 +6524,9 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     word_starts = [start for _, start, _ in book]
     for item in breaks:
         by_word[bisect.bisect_left(word_starts, item[0])].append(item)
-    mapped = _map_divider_source_positions([word for word, _, _ in book], [word for word, _, _ in typed], by_word)
+    book_words = [word for word, _, _ in book]
+    reply_words = [word for word, _, _ in typed]
+    mapped = _map_divider_source_positions(book_words, reply_words, by_word)
     if not mapped:
         return entries
 
@@ -6537,7 +6559,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 drops.append((cursor, end, remaining))
         return replacements, drops
 
-    edits, insertions, covered, missing = defaultdict(list), defaultdict(list), [], []
+    edits, insertions, covered, missing = defaultdict(list), defaultdict(list), set(), []
     for src_pos, pos in mapped:
         lo, hi = gap(typed, pos, len(reply))
         result = _get_divider_slots(source_text, gap(book, src_pos, len(source_text)), by_word[src_pos],
@@ -6548,7 +6570,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         changes = get_edits(slots)
         if changes is None:
             continue
-        covered.extend((lo, hi))
+        covered.add(pos)
         replacements, drops = changes
         for index, left, right, divider in replacements:
             edits[index].append((left, right, divider))
@@ -6558,22 +6580,54 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 edits[index].append((left, right, ""))
         missing.extend(drops)
 
-    # A moved divider must not result in a second pause.
-    if missing:
-        unquoted = "".join(c for at, c in enumerate(source_text) if at not in quote_marks)
+    def has_moved_divider():
+        # A reply may join printed signs into one line, or put them beside
+        # prose. If the same signs still separate the same words, none moved.
+        same_words = book_words == reply_words
+        reply_starts = [start for _, start, _ in typed]
+        unquoted = "".join(" " if at in quote_marks else c for at, c in enumerate(source_text))
+
+        def is_accounted_for(pos):
+            if pos in covered:
+                return True
+            if not same_words:
+                return False
+            left, right = gap(book, pos, len(source_text))
+            lo, hi = gap(typed, pos, len(reply))
+            return "".join(unquoted[left:right].split()) == "".join(reply[lo:hi].split())
+
         literals = Counter(line.strip() for line in unquoted.splitlines())
         literals.subtract(text for _, _, text in breaks)
         offset = 0
         for line in reply.splitlines(keepends=True):
             start = offset + len(line) - len(line.lstrip())
-            # Each mapped gap contributes two ordered offsets, start and end.
-            in_gap = bisect.bisect_right(covered, start) % 2
-            if not in_gap and eligible(row_at(start)) and _is_divider_only_text(line):
-                if not literals[line.strip()]:
-                    missing.clear()
-                    break
-                literals[line.strip()] -= 1
             offset += len(line)
+            if not eligible(row_at(start)) or not _is_divider_only_text(line):
+                continue
+            pos = bisect.bisect_left(reply_starts, start)
+            if pos in covered:
+                continue
+            if line.strip() in literals:
+                if not literals[line.strip()]:
+                    return True
+                literals[line.strip()] -= 1
+            elif not is_accounted_for(pos):
+                return True
+
+        # A changed sign can still give the same pause as in the book.
+        inline = _get_inline_divider_word_positions(reply)
+        if inline is None:
+            return True
+        unaccounted = {pos for pos in inline if not is_accounted_for(pos)}
+        if not unaccounted:
+            return False
+        source_inline = _get_inline_divider_word_positions(source_text) or set()
+        matched = _map_divider_source_positions(book_words, reply_words, source_inline)
+        return bool(unaccounted.difference(pos for _, pos in matched))
+
+    # Keep a displaced pause where the reply put it instead of adding a second one.
+    if missing and has_moved_divider():
+        missing.clear()
     for left, right, dividers in missing:
         index = row_at(right)
         if left == 0 or right == len(reply) or row_at(left) != index:
@@ -6584,10 +6638,15 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     rebuilt = []
     for index, row in enumerate(entries):
         rebuilt.extend({"type": "NARRATOR", "text": text} for text in insertions[index])
-        text = row["text"]
-        for start, end, middle in sorted(edits[index], reverse=True):
-            head, tail = text[:start - starts[index]], text[end - starts[index]:]
-            text = "\n\n".join(filter(None, (head.rstrip(), middle, tail.lstrip())))
+        text, at, pieces = row["text"], 0, []
+        # Cut each piece out of the reply itself. White space that is trimmed
+        # beside one divider must not move the place of the next.
+        for start, end, middle in sorted(edits[index]):
+            kept = text[at:start - starts[index]]
+            pieces.extend((kept.strip() if pieces else kept.rstrip(), middle))
+            at = end - starts[index]
+        if pieces:
+            text = "\n\n".join(filter(None, (*pieces, text[at:].lstrip())))
         rebuilt.append({**row, "text": text} if text != row["text"] else row)
     rebuilt.extend({"type": "NARRATOR", "text": text} for text in insertions[len(entries)])
     return rebuilt if rebuilt != entries else entries

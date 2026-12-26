@@ -824,6 +824,43 @@ class DividerRestoreTests(unittest.TestCase):
                 rows = _rows(("NARRATOR", f"Rain fell. {typed} Snow fell."))
                 self.assertEqual(_rows(("NARRATOR", source)), self.run_step1(source, rows, LLMGenParams()))
 
+    def test_white_space_beside_one_divider_does_not_move_the_next(self):
+        for second in ("---", "* * *"):
+            source = f"Rain fell.\n\n***\n\n{second}\n\nSnow fell."
+            for size in (0, 1, 2, 3, 6, 8, 14, 20):
+                space = " " * size
+                for typed in (f"Rain fell.\n\n***{space}\n\n{second}\n\nSnow fell.", f"Rain fell. ■{space}\nSnow fell.",
+                              f"Rain fell.{space} ■ {space}Snow fell.", f"Rain fell.\n■{space}\n■{space}\nSnow fell."):
+                    for mode in ("auto", "llm", "lexical"):
+                        with self.subTest(second=second, typed=typed, mode=mode):
+                            saved = self.run_step1(source, _rows(("NARRATOR", typed)), LLMGenParams(segmentation=mode))
+                            self.assertEqual(_rows(("NARRATOR", source)), saved)
+
+    def test_only_the_space_next_to_a_divider_is_trimmed(self):
+        source = "Rain fell.\n\n***\n\nSnow fell.\n\n---\n\nFog settled."
+        typed = "  Rain fell.\n■   \n   Snow fell.  \n■\n   Fog settled.  "
+        rows = _rows(("NARRATOR", typed))
+        saved = pq.get_divider_reconciled_rows(source, rows)
+        self.assertEqual(_rows(("NARRATOR", f"  {source}  ")), saved)
+        self.assertEqual(_rows(("NARRATOR", typed)), rows)
+
+    def test_signs_that_the_reply_types_another_way_or_leaves_out(self):
+        for source, typed, expected in (
+            ("Rain fell?\n\n***\n\nSnow fell.", "Rain fell Snow fell.", "Rain fell\n\n***\n\nSnow fell."),
+            ("Rain fell⋯\n\n***\n\nSnow fell.", "Rain fell… Snow fell.", "Rain fell…\n\n***\n\nSnow fell."),
+            ("Rain fell ❤️\n\n***\n\nSnow fell.", "Rain fell ❤ Snow fell.", "Rain fell ❤\n\n***\n\nSnow fell."),
+            ("Rain fell\n\n©\n\n***\n\nSnow fell.", "Rain fell © Snow fell.", "Rain fell\n\n©\n\n***\n\nSnow fell."),
+        ):
+            with self.subTest(source=source):
+                rows = _rows(("NARRATOR", typed))
+                self.assertEqual(_rows(("NARRATOR", expected)), pq.get_divider_reconciled_rows(source, rows))
+        # One sign cannot stand on both sides, and a speech row takes no divider.
+        for source, role, typed in (("Rain fell?\n\n***\n\n?Snow fell.", "NARRATOR", "Rain fell? Snow fell."),
+                                    ("Rain fell.\n\n***\n\nSnow fell.", "SPOKEN", "Rain fell. Snow fell.")):
+            with self.subTest(source=source, role=role):
+                rows = _rows((role, typed))
+                self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
+
     def test_glued_frames_each_need_a_divider_in_the_book(self):
         for pair in ("[──✦──]◆", "◆ [──✦──]", "[──✦──][──✦──]"):
             with self.subTest(pair=pair):
@@ -930,6 +967,47 @@ class DividerRestoreTests(unittest.TestCase):
             saved = self.run_step1("Alice walked to the door.\n\n***\n\nBob opened the window.", moved, LLMGenParams(segmentation="auto"))
             self.assertEqual(1, sum(row["text"].count("***") for row in saved))
 
+    def test_a_moved_inline_divider_does_not_add_a_pause(self):
+        from project import group_into_chunks
+
+        first, second, last = "Rain fell.", "Snow covered the pier.", "The wind blew through the gate."
+        source = f"{first}\n\n***\n\n{second}\n\n{last}"
+        for glyph in ("***", "* * *", "■"):
+            for space in (" ", "\n\n"):
+                reply = f"{first} {second}{space}{glyph} {last}"
+                for mode in ("auto", "llm", "lexical"):
+                    with self.subTest(glyph=glyph, space=space, mode=mode):
+                        rows = self.run_step1(source, _rows(("NARRATOR", reply)), LLMGenParams(segmentation=mode))
+                        self.assertEqual(_rows(("NARRATOR", reply)), rows)
+                        chunks = group_into_chunks([{"speaker": row["type"], "text": row["text"]} for row in rows])
+                        self.assertEqual([f"{first} {second}", last], [chunk["text"] for chunk in chunks])
+                        self.assertGreater(chunks[0]["pause_after"], 0)
+                        self.assertIsNone(chunks[1].get("pause_after"))
+
+    def test_a_printed_inline_pause_does_not_hide_a_dropped_divider(self):
+        first, second, last = "Rain fell.", "Snow covered the pier.", "The wind blew through the gate."
+        for printed, typed in ((f"{second} ■ {last}", f"{second} ■ {last}"),
+                               (f"{second} *** {last}", f"{second} ■ {last}"),
+                               (f"{second}\n\n👍🏻\n\n{last}", f"{second} 👍🏻 {last}")):
+            with self.subTest(printed=printed):
+                source = f"{first}\n\n***\n\n{printed}"
+                reply = _rows(("NARRATOR", f"{first} {typed}"))
+                expected = _rows(("NARRATOR", f"{first}\n\n***\n\n{typed}"))
+                self.assertEqual(expected, self.run_step1(source, reply, LLMGenParams()))
+
+    def test_joined_literal_lines_do_not_hide_a_second_consecutive_divider(self):
+        source = "Rain fell.\n\n■\n\n■\n\nSnow fell.\n\n“Come in!”\n\n+\n\n+\n\n+"
+        rows = _rows(("NARRATOR", "Rain fell. ■■ Snow fell."), ("SPOKEN", "Come in!"), ("NARRATOR", "+\n+ +"))
+        saved = self.run_step1(source, rows, LLMGenParams(segmentation="llm"))
+        self.assertEqual([{"type": "NARRATOR", "text": "Rain fell.\n\n■\n\n■\n\nSnow fell."}, *rows[1:]], saved)
+        self.assertEqual(saved, pq.get_divider_reconciled_rows(source, saved))
+
+    def test_an_extra_copy_cannot_claim_the_same_printed_sign(self):
+        source = "Rain fell.\n\n***\n\nSnow fell.\n\n©\n\nThe wind blew."
+        rows = _rows(("NARRATOR", "©"), ("NARRATOR", "Rain fell. Snow fell."),
+                     ("NARRATOR", "©"), ("NARRATOR", "The wind blew."))
+        self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
+
     def test_bracket_roles_read_system_marks_behind_a_rewritten_divider(self):
         report = pq.validate_segment_for_controls(
             '◇\n\nHP "+10\n\n"Bob walked opened." Door slowly bob.',
@@ -939,6 +1017,46 @@ class DividerRestoreTests(unittest.TestCase):
 
 
 class DividerRecoveryTests(unittest.TestCase):
+    def test_a_recorded_paste_keeps_the_story_and_only_the_moved_pause(self):
+        from project import group_into_chunks
+        from routers import script
+        from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryAgreementTests
+
+        first = "Mara left the lantern by the garden path and waited for the boat to return."
+        second = "Snow covered the pier and the old wooden steps that led down to the water."
+        third, last = "The tide came in.", "The wind blew through the gate."
+        original = f"{first}\n\n***\n\n---\n\n{second}"
+        moved = f"{second} {third} * * * {last}"
+        source = f"{original}\n\n***\n\n{third}\n\n{last}"
+        fixture = ManualRecoveryAgreementTests()
+        self.addCleanup(fixture.doCleanups)
+        path, token, chunk = fixture._failed_segment(source)
+        self.assertEqual(source, chunk)
+        typed = f"{first}\n\n***{' ' * 14}\n\n---\n\n{moved}"
+        rows = _rows(("NARRATOR", typed))
+        result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+        self.assertTrue(result["accepted"], result)
+        saved = json.loads(path.read_bytes())["segmented"]
+        self.assertEqual(_rows(("NARRATOR", f"{original} {third} * * * {last}")), saved)
+        self.assertEqual(_rows(("NARRATOR", typed)), rows)
+        chunks = group_into_chunks([{"speaker": row["type"], "text": row["text"]} for row in saved])
+        self.assertEqual([first, f"{second} {third}", last], [chunk["text"] for chunk in chunks])
+        self.assertEqual([True, True, False], [bool(chunk.get("pause_after")) for chunk in chunks])
+        self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
+
+    def test_a_paste_with_a_moved_inline_divider_does_not_add_a_pause(self):
+        from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryLegacyGateTests
+
+        fixture = ManualRecoveryLegacyGateTests()
+        self.addCleanup(fixture.doCleanups)
+        source = "Rain fell.\n\n***\n\nSnow covered the pier.\n\nThe wind blew through the gate."
+        rows = _rows(("NARRATOR", "Rain fell. Snow covered the pier. ■ The wind blew through the gate."))
+        root, script_path = fixture._legacy(source)
+        result = fixture._apply(root, script_path, rows)
+        self.assertTrue(result["accepted"], result)
+        saved = json.loads(Path(worker.three_pass_checkpoint_path(script_path)).read_bytes())
+        self.assertEqual(rows, saved["segmented"])
+
     def test_a_paste_reads_the_books_quotation_marks_before_matching_symbols(self):
         from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryLegacyGateTests
 

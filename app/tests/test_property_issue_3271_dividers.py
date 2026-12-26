@@ -108,6 +108,17 @@ class DividerPropertyTests(unittest.TestCase):
         self.assertEqual(["Rain fell" + typed, *before, "***", *after, "Snow fell."], lines)
         self.assertEqual(saved, pq.get_divider_reconciled_rows(source, saved))
 
+    @given(breaks=st.lists(_SOURCE_DIVIDERS, min_size=1, max_size=3), edits=st.lists(_REWRITE_DIVIDERS, min_size=3, max_size=3),
+           spaces=st.lists(st.sampled_from(("", " ", "   ", "\u3000" * 4, "\t" * 9)), min_size=4, max_size=4))
+    @example(breaks=["***", "---"], edits=["***", "---", None], spaces=[" " * 8] * 4)
+    def test_a_run_of_dividers_never_costs_a_letter_of_the_story(self, breaks, edits, spaces):
+        source = "\n\n".join(["Rain fell.", *breaks, "Snow fell."])
+        typed = [edit + space for edit, space in zip(edits, spaces, strict=False) if edit][:len(breaks)]
+        row = {"type": "NARRATOR", "text": "\n".join(["Rain fell." + spaces[-1], *typed, "Snow fell."])}
+        saved = pq.get_divider_reconciled_rows(source, [row])
+        self.assertEqual(["Rain fell.", *breaks, "Snow fell."],
+                         [line for new in saved for line in new["text"].splitlines() if line])
+
     @given(first=_SENTENCE, second=_SENTENCE, quotes=_QUOTE_PAIRS,
            blank=_CENSORED_BLANKS, bad_edit=_BAD_CENSORED_EDITS)
     @example(first="Alice walked to the door.", second="Bob opened the window.",
