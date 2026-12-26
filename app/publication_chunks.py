@@ -102,6 +102,17 @@ def _can_keep_row(manager, row, token):
     return True
 
 
+def _get_joined_card_keys(joined, old_voices):
+    """Resolve both ends of a join for the old dispatch walk, including exact links."""
+    joined_cards = set()
+    for name in {*joined, *joined.values()}:
+        try:
+            joined_cards.add(get_voice_config_key(name, old_voices))
+        except AttributeError:  # A malformed voice is handled by the per-row retention check.
+            joined_cards.add(name)
+    return joined_cards
+
+
 def _reads_card_of(names, row, index, voices):
     """Whether the way from this line to its voice passes the card of one of `names`."""
     speaker = get_voice_config_key(row.get('speaker'), voices)
@@ -162,8 +173,9 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     Editor row must never make a duplicate in the script look unique.
     `speaker_mapping` holds the names that a review joined, Al -> Alice. A line
     that a join reaches is Al's own line, or its way to a voice passes the card
-    of Al or Alice. It keeps its audio only if the engine would be asked for the
-    same as before. Every other line must have the voice inputs that it had.
+    of Al or Alice, or its speaker now finds the voice under another spelling. It
+    keeps its audio only if the engine would be asked for the same as before.
+    Every other line must have the voice inputs that it had.
     The new script is cut the way the saved rows were, so an unchanged line
     keeps its audio when it was cut before #2491 or #3768.
     """
@@ -226,13 +238,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
 
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
-    # The dispatch walk reads stored keys, including links to a joined card.
-    joined_cards = set()
-    for name in {*joined, *joined.values()}:
-        try:
-            joined_cards.add(get_voice_config_key(name, old_voices))
-        except AttributeError:  # A malformed voice is handled by the per-row retention check.
-            joined_cards.add(name)
+    joined_cards = _get_joined_card_keys(joined, old_voices)
     reached = {}
     adapters, busy_folders = {}, set()
 
@@ -242,7 +248,9 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         if not renamed and (manager.get_chunk_voice_inputs(old_voices, old_row, old_index)
                             == manager.get_chunk_voice_inputs(voices, row, index)):
             return not proof or _matches_publication(manager, row, index, voices, proof)
-        if not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)):
+        # A join can also give an untouched speaker the same card under the exact name.
+        if not joined or not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)
+                              or get_voice_config_key(old_row['speaker'], old_voices) != get_voice_config_key(row['speaker'], voices)):
             return False
         if ((proof and not _matches_publication(manager, old_row, old_index, old_voices, proof))
                 or _get_engine_request(manager, old_row, old_index, old_voices, adapters, busy_folders)

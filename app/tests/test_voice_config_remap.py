@@ -152,6 +152,36 @@ class ChosenVoiceTests(unittest.TestCase):
         self.assertEqual({"JOSE": self.CLONE, "Bob": self.CLONE, "Friend": cards["Friend"]},
                          self.join(cards, {"Pepe": "José", "Jose": "Bob"}))
 
+    def test_links_and_places_stay_right_when_another_speaker_shares_a_card(self):
+        # Álice speaks with ALICE too. The link of Bob has to name the card that is there.
+        cards = {"ALICE": self.CLONE, "AL": self.SERENA, "Bob": {"alias_of": "AL"}}
+        self.assertEqual(({"ALICE": self.CLONE, "Bob": {"alias_of": "ALICE"}}, 1), review._remapped_voice_config(
+            cards, {"Al": "Alice"}, remaining_speakers={"Alice", "Álice", "Bob"}))
+        self.assertEqual((cards, 0), review._remapped_voice_config(
+            cards, {"Al": "Alice"}, remaining_speakers={"Alice", "Álice", "Ál", "Bob"}))
+        # The editor distinguishes punctuation. A lookup that still finds the
+        # key Alice must not give Alice. the new card from that key.
+        for key in ("Alice", "ALICE"):
+            before = {key: self.UNSET, "Al": self.SERENA}
+            saved = self.join(before, remaining_speakers={"Alice", "Alice."})
+            self.assertEqual(self.UNSET, saved["Alice."])
+            self.assertEqual(self.SERENA["voice"], saved["Alice"]["voice"])
+        # A protected speaker keeps the card, and does not replace the one that is saved for the narrator.
+        cards = {"SYSTEM": self.SERENA, "NARRATOR": self.UNSET}
+        self.assertEqual((cards, 0), review._remapped_voice_config(
+            cards, {"SYSTEM": "NARRATOR"}, keep_sources=("SYSTEM",), remaining_speakers={"SYSTEM", "NARRATOR"}))
+        # One card can go to one name only. An empty card is nothing that BOB would lose.
+        self.assertEqual({"Alice": self.SERENA}, self.join({"Al": self.SERENA}, {"Al": "Alice", "al": "Carol"}))
+        self.assertEqual({"Bob": self.SERENA}, self.join(
+            {"Narrator": self.SERENA, "Bob": {}}, {"Narrator": "Bob"}, remaining_speakers={"Bob", "BOB"}))
+
+    def test_a_linked_group_keeps_a_member_that_a_line_id_selects(self):
+        group = {"type": "ensemble", "members": ["AL", "Bob"]}
+        points = [{"from_index": 2, "from_uid": uid, "version_id": version} for uid, version in (("a", "group"), ("b", "solo"))]
+        chorus = {**self.CLONE, "versions": {"group": group, "solo": self.CLONE}, "version_timeline": points}
+        saved = self.join({"ALICE": {"alias_of": "Chorus"}, "Chorus": chorus, "AL": self.RYAN, "Bob": self.SERENA})
+        self.assertEqual((self.RYAN, ["AL", "Bob"]), (saved.get("AL"), saved["Chorus"]["versions"]["group"]["members"]))
+
     def test_joins_respect_exact_cards_and_word_boundaries(self):
         cards = {"Alice": self.CLONE, "ALICE": self.SERENA, "Al": self.RYAN, "AL": self.SERENA}
         self.assertEqual({key: cards[key] for key in ("Alice", "ALICE", "AL")}, self.join(cards))
@@ -201,6 +231,11 @@ class ChosenVoiceTests(unittest.TestCase):
                 self.assertEqual(alice, self.join({"Alice": alice, "Al": dict(self.SERENA)})["Alice"])
 
     def test_the_button_for_stable_seeds_chooses_no_voice(self):
+        # The stable seed belongs to the saved spelling even if a second speaker shares the card.
+        shared = apply_unseeded_voice_seeds({"ÁLICE": dict(self.UNSET), "Al": self.SERENA})
+        saved = self.join(shared, remaining_speakers={"Alice", "Alice."})
+        self.assertEqual(self.SERENA["voice"], saved["Alice"]["voice"])
+        self.assertEqual(shared["ÁLICE"], saved["ÁLICE"])
         cards = apply_unseeded_voice_seeds({"Alice": dict(self.UNSET), "Al": {**self.UNSET, "voice": "Serena"}, "Ally": dict(self.UNSET)})
         self.assertNotIn(cards["Alice"]["seed"], ("-1", cards["Ally"]["seed"]))
         self.assertEqual("Serena", self.join(cards)["Alice"]["voice"])
@@ -212,14 +247,16 @@ class ChosenVoiceTests(unittest.TestCase):
 
     def test_the_review_of_a_loose_script_checks_the_voice_too(self):
         """`review_script.py --remap-voice-config` has a join of its own, apart from the open and the saved book."""
-        rows = [{"speaker": "Alice", "text": "Hello.", "instruct": "calm"}, {"speaker": "Al", "text": "Bye.", "instruct": "calm"}]
+        lines = [{"speaker": "Alice", "text": "Hello.", "instruct": "calm"}, {"speaker": "Al", "text": "Bye.", "instruct": "calm"}]
         design = {"type": "design", "description": "Low.", "seed": 3}
-        answer = types.SimpleNamespace(usage=None, choices=[types.SimpleNamespace(
-            finish_reason="stop", message=types.SimpleNamespace(content=json.dumps(rows)))])
-        client = types.SimpleNamespace(close=lambda: None, chat=types.SimpleNamespace(
-            completions=types.SimpleNamespace(create=lambda **_request: answer)))
-        for mode, speaks in (("local", "design"), ("external", "custom")):
-            with self.subTest(mode), tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+        still_speaks = [{"speaker": "Ál", "text": "Wait.", "instruct": "calm"}]  # with the card of Al
+        for mode, speaks, others in (("local", "design", []), ("external", "custom", []), ("local", "design", still_speaks)):
+            rows = lines + others
+            answer = types.SimpleNamespace(usage=None, choices=[types.SimpleNamespace(
+                finish_reason="stop", message=types.SimpleNamespace(content=json.dumps(rows)))])
+            client = types.SimpleNamespace(close=lambda: None, chat=types.SimpleNamespace(
+                completions=types.SimpleNamespace(create=lambda answer=answer, **_request: answer)))
+            with self.subTest(mode, others=others), tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
                 script, voices, aliases = (Path(folder, name) for name in ("book.json", "voices.json", "aliases.json"))
                 for path, content in ((script, rows), (voices, {"Alice": dict(self.UNSET), "Al": design}), (aliases, {})):
                     path.write_text(json.dumps(content), encoding="utf-8")
@@ -233,7 +270,7 @@ class ChosenVoiceTests(unittest.TestCase):
                                                                      "--remap-voice-config", str(voices)]))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 review.main()
-                self.assertEqual({"Alice": speaks}, {name: card["type"] for name, card in json.loads(voices.read_text(encoding="utf-8")).items()})
+                self.assertEqual({"Alice": speaks, **({"Al": "design"} if others else {})}, {name: card["type"] for name, card in json.loads(voices.read_text(encoding="utf-8")).items()})
 
     def test_no_part_of_a_voice_that_takes_over_is_unfinished(self):
         empty = {"type": "clone", "ref_audio": "", "ref_text": "", "seed": "-1"}
@@ -440,6 +477,11 @@ class ChosenVoiceTests(unittest.TestCase):
         self.assertLessEqual({**self.CLONE, "label": "Old", "character_style": "", "adapter_generation_sha256": None}.items(), state.items())
         self.assertNotIn("alias_of", state)
         self.assertEqual(lora, {key: card[key] for key in lora})
+        # A saved version can be selected again even when it has no scheduled lines now.
+        timed = {**self.SERENA, "versions": {"later": self.RYAN},
+                 "version_timeline": [{"from_index": 2, "version_id": "later"}]}
+        cards = {"Alice": cards["Alice"], "Al": timed}
+        self.assertEqual(cards, self.join(cards))
 
     def test_a_group_or_a_loop_that_cannot_speak_stays_as_it_is(self):
         """Generation refuses these and names the group or the loop. A guess would be a wrong voice without a word."""
