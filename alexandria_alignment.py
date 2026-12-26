@@ -3501,6 +3501,10 @@ def _get_visible_navigation_text(node):
 
 EPUB_HEADING_TAGS = frozenset(('h1', 'h2', 'h3', 'h4', 'h5', 'h6'))
 _MAX_NAVIGATION_DEPTH = 64
+# NCX fill serializes the retained page recursively, including landmark layout.
+_MAX_LANDMARK_LAYOUT_DEPTH = 256
+_EPUB_OPS_NS = 'http://www.idpf.org/2007/ops'
+_EPUB_TYPE = f'{{{_EPUB_OPS_NS}}}type'
 _MAX_NAVIGATION_TEXT_WORK = 8 * 1024**2
 
 
@@ -3522,7 +3526,7 @@ def is_epub_navigation_text_bounded(root, *, label_scope=None, limit_depth=True)
     return True
 
 
-def _check_navigation_text_limits(root, *, label_scope=None, limit_depth=True):
+def _check_navigation_text_limits(root, *, label_scope=None, limit_depth=True, allow_landmarks=False):
     """Bound text collection for a TOC or for specified evidence subtrees.
 
     With a label_scope, element depth and text work start at the matching
@@ -3547,20 +3551,40 @@ def _check_navigation_text_limits(root, *, label_scope=None, limit_depth=True):
         depth = parent_depth + 1 if label_scope is None or labels else 0
         if labels > _MAX_NAVIGATION_LABEL_NESTING:
             raise _NavigationLabelLimit('EPUB navigation exceeds its text collection limits.')
-        if depth:
+        # A page awaiting NCX fill can already contain landmarks. Count all
+        # work there, but start depth at each label or nested untyped list.
+        if allow_landmarks and not labels:
+            if tag == 'nav' and 'landmarks' in split_xml_tokens(node.get(_EPUB_TYPE)):
+                depth = 0
+            elif node is not root and not parent_depth and tag != 'nav':
+                depth = 0
+        if depth or allow_landmarks:
             work += max(1, labels) * (1 + len(node.text or ''))
-        if node is not root and parent_depth:
+        if node is not root and (parent_depth or allow_landmarks):
             work += max(1, enclosing) * len(node.tail or '')
-        if (limit_depth and depth > _MAX_NAVIGATION_DEPTH) or work > _MAX_NAVIGATION_TEXT_WORK:
+        if ((limit_depth and depth > _MAX_NAVIGATION_DEPTH) or work > _MAX_NAVIGATION_TEXT_WORK
+                or (allow_landmarks and len(stack) > _MAX_LANDMARK_LAYOUT_DEPTH)):
             raise EpubMarkupRefusal('EPUB navigation exceeds its text collection limits.')
         if len(node):
             stack.append((iter(node), labels, depth))
 
 
-def _get_bounded_toc_navigation(root):
-    nav = None if root.tag.rpartition('}')[2] == 'ncx' else get_toc_navigation(root)
-    _check_navigation_text_limits(nav if nav is not None else root)
-    return nav
+def _get_bounded_toc_navigation(root, *alternate_readings):
+    """Bound the selected contents, or the whole page if no reading has a TOC.
+
+    A GBK trail byte can swallow a CDATA terminator and hide a UTF-8 TOC
+    even when both readings decode strictly. Check every list that could
+    supply labels. An NCX always supplies its own labels, even with a nav.
+    """
+    readings = (root, *alternate_readings)
+    contents = []
+    for page in readings:
+        selected = page if page.tag.rpartition('}')[2] == 'ncx' else get_toc_navigation(page)
+        if selected is not None:
+            contents.append(selected)
+    for scope in contents or readings:
+        _check_navigation_text_limits(scope, allow_landmarks=not contents)
+    return contents[0] if contents and is_toc_navigation(contents[0]) else None
 
 
 def _is_legacy_navigation_structure_readable(raw):
@@ -3568,20 +3592,24 @@ def _is_legacy_navigation_structure_readable(raw):
     encoding, usable = _decode_head_encoding(raw)
     if usable and _get_epub_legacy_encoding(raw) is None:
         return True
-    # Either reading can supply labels. Replacement is only for the structural
-    # check, so an undecodable byte cannot hide a mixed label from the limits.
+    # Replacement decoding is only for counting markup around damaged bytes.
+    # Never let a lossy reading override a strictly decodable XML document.
     readings = (encoding, 'utf-8-sig') if usable and not raw.isascii() else (encoding,)
-    readable = False
-    for codec in readings:
-        try:
-            # The caller bounds the archive member. Expat cannot stream every legacy codec.
-            root = ET.fromstring(raw.decode(codec, 'replace'))  # nosec B314
-        except ET.ParseError:
-            continue
-        _get_bounded_toc_navigation(root)
-        readable = True
-    if readable:
-        return True
+    for errors in ('strict', 'replace'):
+        roots = []
+        undecodable = []
+        for codec in readings:
+            try:
+                # The archive member is bounded. Expat cannot stream every legacy codec.
+                roots.append(ET.fromstring(raw.decode(codec, errors)))  # nosec B314
+            except UnicodeDecodeError:
+                undecodable.append(codec)
+            except ET.ParseError:
+                continue
+        if roots:
+            _get_bounded_toc_navigation(*roots)
+            return True
+        readings = undecodable
     try:
         _check_retained_epub_xml_declaration(raw)
     except ValueError:
@@ -3859,22 +3887,63 @@ def _is_damaged_navigation_bounded(raw):
     """
     tree = ET.TreeBuilder()
     parser = expat.ParserCreate('iso-8859-1')
+    current_ns = {}
+    ns_undo_stack = []
+
+    def start(name, attrs):
+        undo = None
+        for key, value in attrs.items():
+            if key.startswith('xmlns:'):
+                if undo is None:
+                    undo = []
+                prefix = key[6:]
+                undo.append((prefix, current_ns.get(prefix, _NS_ABSENT)))
+                current_ns[prefix] = value
+        ns_undo_stack.append(undo)
+        local = name.rpartition(':')[2]
+        keep = {}
+        if local == 'nav':
+            for key, value in attrs.items():
+                prefix, sep, attr_local = key.rpartition(':')
+                if sep and attr_local == 'type' and current_ns.get(prefix) == _EPUB_OPS_NS:
+                    keep[_EPUB_TYPE] = value
+                    break
+        tree.start(local, keep)
+
+    def end(name):
+        undo = ns_undo_stack.pop()
+        if undo is not None:
+            for prefix, previous in reversed(undo):
+                if previous is _NS_ABSENT:
+                    current_ns.pop(prefix, None)
+                else:
+                    current_ns[prefix] = previous
+        tree.end(name.rpartition(':')[2])
+
     parser.DefaultHandler = lambda data: None  # Never expand internal entities into markup.
-    parser.StartElementHandler = lambda name, attrs: tree.start(name.rpartition(':')[2], {})
-    parser.EndElementHandler = lambda name: tree.end(name.rpartition(':')[2])
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
     parser.CharacterDataHandler = tree.data
     try:
         parser.Parse(raw, True)
     except expat.ExpatError:
         return False
-    root = tree.close()
-    if root.tag == 'ncx':
-        return is_epub_navigation_text_bounded(root)
-    return all(is_epub_navigation_text_bounded(nav) for nav in root.iter('nav'))
+    try:
+        _get_bounded_toc_navigation(tree.close())
+    except EpubMarkupRefusal:
+        return False
+    return True
 
 
-def _get_checked_navigation_labels(raw, resource, *, exporting, on_ambiguous):
+def _get_checked_navigation_labels(raw, resource, *, exporting, on_ambiguous, retained_only=False):
     """Return safe label repairs, or None if the contents remain unreadable."""
+    # Retained NCX files need no label collection for unmixed single-byte
+    # text. Still check the declaration and any UTF-8 recovery for publication.
+    if retained_only:
+        name = _get_epub_legacy_encoding(raw)
+        if (name and _get_utf8_contradiction_threshold(name) == _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE
+                and not _has_mixed_navigation_bytes(raw)):
+            return []
     readable = _is_legacy_navigation_structure_readable(raw)
     if not readable and not (_has_mixed_navigation_bytes(raw) and _is_damaged_navigation_bounded(raw)):
         return None
@@ -3951,7 +4020,8 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
     """
     # A repaired link does not establish the encoding of the rest of the file.
     ambiguous = []
-    labels = _get_checked_navigation_labels(raw, resource, exporting=True, on_ambiguous=ambiguous.append)
+    labels = _get_checked_navigation_labels(
+        raw, resource, exporting=True, on_ambiguous=ambiguous.append, retained_only=retained_only)
     if labels is None:
         return raw  # The retained XML reader owns structural refusals.
     raw = _replace_navigation_text(raw, labels, replacement_title)
@@ -5048,7 +5118,7 @@ def is_linear_spine_value(value):
 def is_toc_navigation(element):
     """Only a nav with the lowercase EPUB type token toc qualifies."""
     return (isinstance(element.tag, str) and element.tag.rsplit('}', 1)[-1] == 'nav'
-            and 'toc' in split_xml_tokens(element.get('{http://www.idpf.org/2007/ops}type')))
+            and 'toc' in split_xml_tokens(element.get(_EPUB_TYPE)))
 
 
 def get_toc_navigation(root):

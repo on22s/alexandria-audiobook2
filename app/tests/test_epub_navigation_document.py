@@ -742,6 +742,199 @@ class NavigationTextBoundsTests(unittest.TestCase):
                     self.assertNotIn('readaloud_warning', report)
                     self.assertIn(repaired, alexandria_alignment.get_epub_navigation_export_bytes(page, member))
 
+    def test_ncx_fill_preserves_deep_landmarks_but_still_bounds_untyped_lists(self):
+        for kind, depth, retained in (('landmarks', 70, True), ('landmarks', 2000, False), ('', 70, False)):
+            with self.subTest(kind=kind, depth=depth):
+                attr = ' e:type="landmarks"' if kind else ''
+                page = ('<?xml version="1.0" encoding="windows-1252"?>'
+                        '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf.org/2007/ops">'
+                        f'<head><title>Book</title></head><body><nav{attr}>' + '<div>' * depth
+                        + '<a href="one.xhtml">Café</a>' + '</div>' * depth + '</nav></body></html>')
+                raw = navigation_epub(nav_body=page.encode('cp1252'), include_ncx=True)
+                text, report = extract(raw)
+                self.assertEqual(CHAPTERS, text)
+                self.assertEqual(('toc.ncx', 'selected_epub2_navigation'), navigation_sources(report)[-1])
+                self.assertEqual(retained, 'readaloud_warning' not in report)
+                output, _ = _build(raw, text.split('\n\n'))
+                with zipfile.ZipFile(io.BytesIO(output)) as archive:
+                    nav = ET.fromstring(archive.read('nav.xhtml'))
+                self.assertIsNotNone(alexandria_alignment.get_toc_navigation(nav))
+                self.assertEqual(retained, 'Café' in ''.join(nav.itertext()))
+
+    def test_retained_ncx_needs_no_label_collection_for_unmixed_single_byte_text(self):
+        for title in (b'Morning', b'Caf\xe9', 'Café'.encode()):
+            with self.subTest(title=title):
+                raw = navigation_epub(include_ncx=True, ncx_declaration='<?xml version="1.0" encoding="windows-1252"?>')
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    ncx = archive.read('toc.ncx').replace(b'A Cold Morning', b'<em>' * 65 + title + b'</em>' * 65)
+                raw = _put_member(raw, 'toc.ncx', ncx)
+                text, report = extract(raw)
+                self.assertEqual(CHAPTERS, text)
+                self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')], navigation_sources(report))
+                self.assertNotIn('readaloud_warning', report)
+                output, _ = _build(raw, text.split('\n\n'))
+                with zipfile.ZipFile(io.BytesIO(output)) as archive:
+                    self.assertIn('Café' if title != b'Morning' else 'Morning',
+                                  ''.join(ET.fromstring(archive.read('toc.ncx')).itertext()))
+                with self.assertRaises(alexandria_alignment.EpubMarkupRefusal):
+                    alexandria_alignment.get_epub_navigation_export_bytes(ncx)
+        mixed = ncx.replace('Café'.encode(), 'Café Noël'.encode() + b' caf\xe9')
+        with self.assertRaisesRegex(alexandria_alignment.EpubMarkupRefusal, 'text collection limits'):
+            alexandria_alignment.get_epub_navigation_export_bytes(mixed, retained_only=True)
+
+    def test_damaged_prefixed_toc_uses_the_local_namespace_binding(self):
+        # A sibling temporarily rebinds the prefix. Neither its list nor a
+        # same-named attribute in a foreign namespace selects the TOC.
+        page = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                b'<!DOCTYPE html SYSTEM "urn:html"><html xmlns:x="http://www.w3.org/1999/xhtml" '
+                b'xmlns:e="http://www.idpf.org/2007/ops">'
+                b'<body><x:nav xmlns:e="urn:other" e:type="toc">' + b'<i>' * 65 + b'</i>' * 65 + b'</x:nav>'
+                b'<x:nav e:type="toc"><h1>' + 'Café Noël'.encode() + b' caf\xe9 &nbsp;</h1>'
+                b'<a href="one.xhtml">Morning</a></x:nav></body></html>')
+        text, report = extract(navigation_epub(nav_body=page))
+        self.assertEqual('Morning\n\n' + UNLABELLED_CHAPTERS, text)
+        self.assertEqual(['mixed_navigation_title'], [r['reason'] for r in report['rows']
+                                                      if r['kind'] == 'encoding_warning'])
+
+    def test_shift_jis_does_not_drop_excess_headings_to_decide_an_ambiguous_label(self):
+        # The same bytes spell 椥 in UTF-8 and 讀･ in Shift_JIS. Above eight
+        # headings the reader cannot use a partial set to break the tie.
+        for depth in (8, 9):
+            page = ('<?xml version="1.0" encoding="Shift_JIS"?>'
+                    '<html xmlns:epub="http://www.idpf.org/2007/ops"><body>' + '<h2>' * depth + '椥'
+                    + '</h2>' * depth + '<nav epub:type="toc"><a href="one.xhtml">椥</a></nav></body></html>').encode()
+            with self.subTest(depth=depth):
+                prepared, notices = alexandria_alignment.get_epub_navigation_import_bytes(page, 'nav.xhtml')
+                self.assertEqual(depth == 9, prepared == page)
+                self.assertEqual(['ambiguous_navigation_encoding'] if depth == 8 else [],
+                                 [notice['reason'] for notice in notices])
+
+    def test_deep_non_toc_nav_does_not_block_repairable_mixed_title(self):
+        mixed = 'Café Noël été'.encode() + b' caf\xe9 &nbsp;'
+        xhtml = b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
+        cases = (
+            ('epub', b'<div>' * 65 + b'<a href="one.xhtml">Start</a>' + b'</div>' * 65),
+            ('epub', b'<a href="one.xhtml">' * 9 + b'Start' + b'</a>' * 9),
+            ('ops', b'<div>' * 65 + b'<a href="one.xhtml">Start</a>' + b'</div>' * 65),
+        )
+        for prefix, landmarks_body in cases:
+            with self.subTest(prefix=prefix, links=b'<a ' in landmarks_body[:20]):
+                nav = (b'<?xml version="1.0" encoding="windows-1252"?>' + xhtml
+                       + f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:{prefix}="http://www.idpf.org/2007/ops">'
+                       f'<head><title>Book</title></head><body><nav {prefix}:type="toc"><h1>'.encode()
+                       + mixed + b'</h1><ol><li><a href="one.xhtml">Morning</a></li>'
+                       b'<li><a href="two.xhtml">River</a></li></ol></nav>'
+                       + f'<nav {prefix}:type="landmarks">'.encode() + landmarks_body + b'</nav></body></html>')
+                text, report = extract(navigation_epub(nav_body=nav))
+                self.assertEqual('Morning\n\nStory begins.\n\nRiver\n\nStory ends.', text)
+                self.assertEqual(['mixed_navigation_title'], [row['reason'] for row in report['rows']
+                                                              if row['kind'] == 'encoding_warning'])
+                self.assertNotIn('readaloud_warning', report)
+                self.assertIn(b'>Navigation<', alexandria_alignment.get_epub_navigation_export_bytes(nav, 'nav.xhtml'))
+
+    def test_nested_toc_navs_stay_linear_during_damaged_title_check(self):
+        mixed = 'Café Noël été'.encode() + b' caf\xe9 &nbsp;'
+        xhtml = b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
+        nav = (b'<?xml version="1.0" encoding="windows-1252"?>' + xhtml
+               + b'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+               + b'<nav epub:type="toc">' * 50 + b'<h1>' + mixed
+               + b'</h1><ol><li><a href="one.xhtml">Morning</a></li></ol>' + b'<i/>' * 5000
+               + b'</nav>' * 50 + b'</body></html>')
+        with patch.object(alexandria_alignment, '_check_navigation_text_limits',
+                          wraps=alexandria_alignment._check_navigation_text_limits) as check:
+            self.assertTrue(alexandria_alignment._is_damaged_navigation_bounded(nav))
+        check.assert_called_once()
+        self.assertEqual(5000, len(check.call_args.args[0].findall('.//i')))
+
+    def test_oversized_damaged_link_without_nav_skips_label_recovery(self):
+        mixed = 'Café Noël été'.encode() + b' caf\xe9 '
+        nav = (b'<?xml version="1.0" encoding="windows-1252"?>'
+               b'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+               b'<body><a href="one.xhtml">' + b'<v:em>' * 65 + mixed + b'</v:em>' * 65 + b'</a></body></html>')
+        with patch.object(alexandria_alignment, 'get_epub_mixed_navigation_labels',
+                          side_effect=AssertionError('oversized page without nav reached label recovery')):
+            text, report = extract(navigation_epub(nav_body=nav))
+            self.assertEqual(UNLABELLED_CHAPTERS, text)
+            self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+            self.assertEqual(nav, alexandria_alignment.get_epub_navigation_export_bytes(nav, 'nav.xhtml'))
+
+    def test_post_repair_recheck_rejects_remaining_fault_or_entity_expansion(self):
+        mixed = 'Café Noël été'.encode() + b' caf\xe9 '
+        xhtml = b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
+        # Repaired title leaves an unbound prefix in a clean link.
+        surviving_fault = (b'<?xml version="1.0" encoding="windows-1252"?>' + xhtml
+                           + b'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                           b'<body><nav epub:type="toc"><h1>' + mixed + b'&nbsp;</h1>'
+                           b'<ol><li><a href="one.xhtml"><v:b>Morning</v:b></a></li></ol></nav></body></html>')
+        text, report = extract(navigation_epub(nav_body=surviving_fault))
+        self.assertEqual(UNLABELLED_CHAPTERS, text)
+        self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+        self.assertEqual(surviving_fault,
+                         alexandria_alignment.get_epub_navigation_export_bytes(surviving_fault, 'nav.xhtml'))
+        # Repaired title leaves an internal entity that expands past the depth limit.
+        entity_deep = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                       b'<!DOCTYPE html [ <!ENTITY deep "' + b'<em>' * 65 + b'x' + b'</em>' * 65 + b'"> ]>'
+                       b'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                       b'<body><nav epub:type="toc"><h1>' + mixed + b'&nbsp;</h1>'
+                       b'<ol><li><a href="one.xhtml">&deep;</a></li></ol></nav></body></html>')
+        text, report = extract(navigation_epub(nav_body=entity_deep))
+        self.assertEqual(UNLABELLED_CHAPTERS, text)
+        self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+
+    def test_multibyte_cdata_misparse_does_not_block_valid_utf8_navigation(self):
+        aside = '<aside>' + '<div>' * 65 + '<p>Edition note.</p>' + '</div>' * 65 + '</aside>'
+        # UTF-8 丁 (E4 B8 81) before ]]> pairs 0x81 0x5D under GBK, hiding <nav>.
+        nav = ('<?xml version="1.0" encoding="GBK"?>'
+               '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+               f'<body>{aside}<p><![CDATA[丁]]></p>'
+               '<nav epub:type="toc"><ol><li><a href="one.xhtml">第一章</a></li>'
+               '<li><a href="two.xhtml">第二章</a></li></ol></nav>'
+               '<p><![CDATA[ok]]></p></body></html>').encode('utf-8')
+        # The lossy reading might even select a second, oversized list.
+        extra = b'<nav epub:type="toc">' + b'<i>' * 65 + b'</i>' * 65 + b'</nav>'
+        for page in (nav, nav.replace(b'</body>', extra + b'</body>')):
+            with self.subTest(second_list=page != nav):
+                text, report = extract(navigation_epub(nav_body=page))
+                self.assertEqual('第一章\n\nStory begins.\n\n第二章\n\nStory ends.', text)
+                self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')], navigation_sources(report))
+                warnings = [row['reason'] for row in report['rows'] if row['kind'] == 'encoding_warning']
+                self.assertEqual(['recovered_utf8'], warnings)
+                self.assertNotIn('readaloud_warning', report)
+        # Reverse: GBK CDATA hiding an oversized UTF-8 <nav> still hits the limit.
+        oversized = ('<?xml version="1.0" encoding="GBK"?>'
+                     '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                     '<body><p><![CDATA[丁]]></p><nav epub:type="toc"><ol><li><a href="one.xhtml">'
+                     + '<em>' * 65 + '第一章' + '</em>' * 65 + '</a></li></ol></nav>'
+                     '<p><![CDATA[ok]]></p></body></html>').encode('utf-8')
+        text, report = extract(navigation_epub(nav_body=oversized))
+        self.assertEqual(UNLABELLED_CHAPTERS, text)
+        self.assertIn(('nav.xhtml', 'missing_or_malformed_navigation'), navigation_sources(report))
+        self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+        self.assertIn('text collection limits', report['readaloud_warning'])
+
+    def test_two_strict_readings_check_the_visible_toc_even_if_gbk_hides_it_in_cdata(self):
+        # GBK can decode this entire UTF-8 file without replacement. Its
+        # reading hides the TOC inside CDATA and sees only the outer layout.
+        title = '尴尬' * 5
+        for codec in ('GBK', 'GB18030'):
+            for deep_list in (True, False):
+                with self.subTest(codec=codec, deep_list=deep_list):
+                    label = '<em>' * 65 + title + '</em>' * 65 if deep_list else title
+                    aside = '' if deep_list else '<div>' * 65 + 'Note' + '</div>' * 65
+                    nav = (f'<?xml version="1.0" encoding="{codec}"?>'
+                           '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf.org/2007/ops">'
+                           f'<body><aside>{aside}</aside><p><![CDATA[七]]></p>'
+                           f'<nav e:type="toc"><a href="one.xhtml">{label}</a><a href="two.xhtml">River</a></nav>'
+                           '<p><![CDATA[ok]]></p></body></html>').encode()
+                    self.assertIn('<nav ', ET.fromstring(nav.decode(codec)).find('.//{*}p').text)
+                    text, report = extract(navigation_epub(nav_body=nav))
+                    if deep_list:
+                        self.assertEqual(UNLABELLED_CHAPTERS, text)
+                        self.assertIn('text collection limits', report['readaloud_warning'])
+                    else:
+                        self.assertEqual(title + '\n\nStory begins.\n\nRiver\n\nStory ends.', text)
+                        self.assertNotIn('readaloud_warning', report)
+
     def test_sidebar_outside_the_toc_keeps_both_chapter_titles(self):
         sidebar = '<aside>' + '<div>' * 65 + '<p>About this edition.</p>' + '</div>' * 65 + '</aside>'
         toc = ('<nav epub:type="toc"><ol><li><a href="one.xhtml">A Cold Morning</a>'
