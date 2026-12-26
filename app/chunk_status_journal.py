@@ -135,10 +135,17 @@ class ChunkStatusJournal:
             del row["_prior_done"]
         return row
 
+    class RecoveryChanged(Exception):
+        """The selected voice or recording changed before the status write."""
+
+        def __init__(self, indices):
+            super().__init__("Interrupted recording changed before recovery")
+            self.indices = indices
+
     @staticmethod
     def get_recovery_fields(manager, row, chunks, journal):
-        """Read the locked snapshot or journal used by this UID transition."""
-        from publication_chunks import get_interrupted_chunk_status, get_prior_done_evidence
+        """Return fields and an optional final check for this locked UID transition."""
+        from publication_chunks import get_interrupted_chunk_statuses, get_prior_done_evidence
         from timeline_anchors import build_uid_index, resolve_timeline_anchors
 
         starting = row.get("status") != "generating"
@@ -146,7 +153,7 @@ class ChunkStatusJournal:
         # missing key identifies renders started before we recorded this.
         fallback = {"_prior_done": None} if starting else {"status": "pending"}
         if starting and row.get("status") != "done":
-            return fallback
+            return fallback, None
         if journal is None:
             positions = build_uid_index(chunks)
         else:
@@ -154,14 +161,14 @@ class ChunkStatusJournal:
             chunks, positions = journal._rows, journal._uid_index
         try:
             index = positions[row["uid"]]
-            voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), uid_index=positions)
             if starting:
-                digest, _ = get_prior_done_evidence(manager, row, index, voices)
-                return {"_prior_done": digest}
-            return {"status": get_interrupted_chunk_status(manager, chunks, index, voices=voices)}
+                voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), uid_index=positions)
+                return {"_prior_done": get_prior_done_evidence(manager, row, index, voices)}, None
+            decisions = get_interrupted_chunk_statuses(manager, chunks, only_index=index, uid_index=positions)
+            return {"status": decisions[index]}, decisions.ensure_current if decisions[index] == "done" else None
         except (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
             # Unavailable evidence prevents restoration, never a fresh render.
-            return fallback
+            return fallback, None
 
     def _get_versions(self):
         return (get_chunk_state_file_version(self.snapshot),

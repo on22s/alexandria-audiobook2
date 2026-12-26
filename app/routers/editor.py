@@ -4147,9 +4147,11 @@ def _apply_audio_cancel():
                 # replace a full snapshot over newer journal completions.
                 from publication_chunks import get_interrupted_chunk_statuses
                 chunks = project_manager.load_chunks()
-                for index, status in get_interrupted_chunk_statuses(project_manager, chunks).items():
+                decisions = get_interrupted_chunk_statuses(project_manager, chunks)
+                for index, status in decisions.items():
                     updated = project_manager._update_chunk_fields_by_uid(
                         chunks[index].get("uid"), expected_chunk=chunks[index],
+                        recovery_check=(lambda i=index: decisions.ensure_current(i)) if status == "done" else None,
                         required_status="generating", expected_fields=chunks[index], status=status)
                     if updated is not None:
                         reset_count += 1

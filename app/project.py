@@ -1987,9 +1987,9 @@ class ProjectManager:
             self._save_chunks_locked(updated, uids_backfilled=True)
         return [updated[index]["uid"] for index in changed]
 
-    def save_chunks(self, chunks):
+    def save_chunks(self, chunks, *, before_replace=None):
         with admit_take_history_edit(self.root_dir), self._chunks_lock, file_lock(self.chunks_path):
-            self._save_chunks_locked(chunks)
+            self._save_chunks_locked(chunks, before_replace=before_replace)
 
     def _modify_chunk(self, index, mutator):
         """Atomically apply `mutator(chunk)` to a single chunk (thread-safe read-modify-write).
@@ -2255,7 +2255,7 @@ class ProjectManager:
                                     audio_source=None, expected_fields=None, expected_related_chunks=None,
                                     require_target=False, publication_audio=None, restore_speech_receipt=False,
                                     audio_source_authority=None, before_update=None,
-                                    restore_interrupted=False, **kwargs):
+                                    restore_interrupted=False, recovery_check=None, **kwargs):
         """Conditionally publish to the live UID under one lock, preserving other rows.
 
         Generation compares only captured render inputs. An owned converted temp
@@ -2389,25 +2389,41 @@ class ProjectManager:
                 # knows which take it replaced. Cleanup checks that same UID.
                 if restore_interrupted or (kwargs.get("status") == "generating"
                                            and chunk.get("status") != "generating"):
-                    kwargs.update(ChunkStatusJournal.get_recovery_fields(self, chunk, chunks, journal))
+                    fields, recovery_check = ChunkStatusJournal.get_recovery_fields(self, chunk, chunks, journal)
+                    kwargs.update(fields)
                 if audio_source is not None and publication_retry_budget is not None:
                     publication_retry_budget.check_active()
                 if audio_source_authority is not None:
                     if os.path.realpath(self.root_dir) != str(audio_source_authority.stage.directory.parent.parent):
                         raise SynthesisWorkspaceUnavailable('Registered publication book changed')
                     audio_source_authority.check()
-                if journal:
-                    if audio_source is None and RETAINED_TAKE_KEY not in kwargs:
-                        changed = {**chunk, **kwargs}
-                        preserve_retained_takes(self.root_dir, [chunk], [changed])
-                        if changed.get(RETAINED_TAKE_KEY) != chunk.get(RETAINED_TAKE_KEY):
-                            kwargs[RETAINED_TAKE_KEY] = changed.get(RETAINED_TAKE_KEY)
-                    chunk = journal.apply_update(uid, kwargs, before_append=before_update)
-                else:
+                if journal and audio_source is None and RETAINED_TAKE_KEY not in kwargs:
+                    changed = {**chunk, **kwargs}
+                    preserve_retained_takes(self.root_dir, [chunk], [changed])
+                    if changed.get(RETAINED_TAKE_KEY) != chunk.get(RETAINED_TAKE_KEY):
+                        kwargs[RETAINED_TAKE_KEY] = changed.get(RETAINED_TAKE_KEY)
+
+                def write(guard):
+                    if journal:
+                        return journal.apply_update(uid, kwargs, before_append=guard)
                     chunk.update(kwargs)
                     self._save_chunks_locked(chunks, uids_backfilled=bool(chunk.get("uid")),
                         retained_update_uid=uid if RETAINED_TAKE_KEY in kwargs else None,
-                        before_replace=before_update)
+                        before_replace=guard)
+                    return chunk
+
+                if recovery_check is None:
+                    chunk = write(before_update)
+                else:
+                    def check_recovery():
+                        recovery_check()
+                        if before_update is not None:
+                            before_update()
+                    try:
+                        chunk = write(check_recovery)
+                    except ChunkStatusJournal.RecoveryChanged:
+                        kwargs["status"] = "pending"
+                        chunk = write(before_update)
             return ChunkStatusJournal.get_row_for_save(chunk)
 
     def _publish_generated_chunk_audio(self, chunk, temp_path, speaker, recovery_parent=None, publication_admission=None):

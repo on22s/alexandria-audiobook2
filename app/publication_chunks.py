@@ -1,15 +1,18 @@
 """Plan an active script's Editor snapshot under the publisher's book and file locks."""
 from collections import Counter
 from dataclasses import asdict
+from functools import lru_cache
 import logging
+import os
 from pathlib import Path
 
+from adapter_publication import get_adapter_publication_owner, get_adapter_publication_recovery_command
 from audio_take_history import MAX_AUDIO_BYTES, _open_regular
 from audio_validation import GeneratedAudioError, validate_generated_audio
 from book_state_transaction import get_book_operation_token
-from chunk_status_journal import get_chunk_state_file_version
+from chunk_status_journal import ChunkStatusJournal, get_chunk_state_file_version
 from literal_policy import CHUNK_POLICY_KEY
-from lora_evidence import get_adapter_generation_file_identity, get_tts_model_settings
+from lora_evidence import GENERATION_FILES, get_file_sha256, get_tts_model_settings
 from project import (NARRATOR_GENERATION_FIELDS, SIGNS_OF_3768, _new_chunk_uid, get_chunk_generation_inputs,
                      get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
                      log_review_characters)
@@ -23,13 +26,16 @@ from synthesis_render import get_synthesis_window_plan
 from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get_receipt_voice_digest,
                               validate_published_take_audio, validate_take_publication)
 from take_retention import get_retained_book_bytes, make_retained_take
-from timeline_anchors import resolve_timeline_anchors
+from timeline_anchors import build_uid_index, resolve_timeline_anchors
 from tts import (_resolve_asset_path, get_chunk_render_voice_selection, get_chunk_voice_inputs, get_render_speaker,
                  get_voice_config_key, get_voice_render_identity, is_voice_config_present,
                  iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
-from voice_manifest import get_resolved_adapter_path
+from utils import file_lock
+from voice_manifest import ADAPTER_ID_ALIASES_FILE, get_resolved_adapter_path_locked
 
 _SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_verification_recheck')
+_UNCHECKED_RECORDING = object()
+_RECOVERY_ERRORS = (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError)
 # A take from before #3831 said what the signs meant then, and stays good for a line that did not change.
 _SIGN_READINGS = (True, SIGNS_OF_3768)
 
@@ -316,15 +322,64 @@ def _can_check_prior_audio(row):
     return isinstance(path, str) and bool(path) and '..' not in Path(path).parts and not row.get('error')
 
 
-def get_prior_done_evidence(manager, row, index, voices):
-    """Identify the selected take and just the voices that speak this line."""
-    if not _can_check_prior_audio(row):
-        return None, None
-    # The retained-take reader admits only regular, unaliased files within
-    # the book. Older books can keep recordings outside voicelines/.
-    receipt = make_retained_take(manager.root_dir, row)
-    if receipt is None:
-        return None, None
+def _get_adapter_folder(folder):
+    """Resolve old IDs under publication admission without delaying a render for a busy list."""
+    root = folder.parent
+    if not root.is_dir():
+        return folder
+    manifest = root / 'manifest.json'
+    try:
+        with file_lock(manifest, timeout=0.25):
+            if get_adapter_publication_recovery_command(root):
+                raise ValueError('Adapter publication is incomplete')
+            return Path(get_resolved_adapter_path_locked(str(folder)))
+    except TimeoutError:
+        # A literal path is unambiguous only when there is no alias source.
+        if (os.path.lexists(manifest) or os.path.lexists(root / ADAPTER_ID_ALIASES_FILE)
+                or get_adapter_publication_recovery_command(root)):
+            raise
+        return folder
+
+
+def _get_clone_reference(path):
+    """Follow ordinary links, but respect the renderer's adapter bundle boundary."""
+    family = next((parent for parent in path.parents if os.path.lexists(parent / ADAPTER_ID_ALIASES_FILE)
+                   or get_adapter_publication_owner(parent)), None)
+    if family is None and len(path.parents) > 1 and (path.parents[1] / 'manifest.json').is_file():
+        family = path.parents[1]
+    if family is None:
+        return path.resolve()
+    parts = path.relative_to(family).parts
+    if len(parts) < 2:
+        raise ValueError('Invalid adapter reference')
+    folder = _get_adapter_folder(family / parts[0])
+    reference = folder.joinpath(*parts[1:])
+    if reference.is_symlink() or not reference.resolve().is_relative_to(folder):
+        raise ValueError('Invalid adapter reference')
+    return reference
+
+
+@lru_cache(maxsize=128)
+def _get_voice_file_sha256(path, version):
+    """Hash a shared voice file once per local version, even across many lines."""
+    digest = get_file_sha256(path)
+    if get_chunk_state_file_version(path) != version:
+        raise ValueError('Voice changed during recovery')
+    return digest
+
+
+def _get_voice_file_identity(path, *, reference=False):
+    version = get_chunk_state_file_version(path)
+    if version is None:
+        return None  # Missing at both ends is different from appearing or disappearing.
+    if reference and not 0 < version[2] <= MAX_AUDIO_BYTES:
+        raise ValueError('Invalid clone reference size')
+    # Device numbers can change on remount and chmod changes ctime. Keep
+    # both in the local cache key, never in the evidence saved in the book.
+    return version[1:4], _get_voice_file_sha256(path, version)
+
+
+def _get_prior_done_digest(row, index, voices, receipt):
     inputs = get_chunk_voice_inputs(voices, row, index)
     assets = {}
     for name, voice in inputs.items():
@@ -332,78 +387,134 @@ def get_prior_done_evidence(manager, row, index, voices):
         if category not in ('clone', 'lora'):
             continue
         asset = voice['ref_audio' if category == 'clone' else 'adapter_path']
-        if not Path(asset).is_absolute():
-            asset = _resolve_asset_path(asset)
+        path = Path(asset if Path(asset).is_absolute() else _resolve_asset_path(asset))
         if category == 'clone':
-            version = get_chunk_state_file_version(asset)
-            if version is None:
-                return None, None
-            assets[name] = version
+            assets[name] = _get_voice_file_identity(_get_clone_reference(path), reference=True)
         else:
-            assets[name] = get_adapter_generation_file_identity(get_resolved_adapter_path(asset))
-    digest = get_recovery_digest(dict(receipt=receipt, voices=inputs, voice_files=assets))
-    return digest, tuple(receipt['source_version'])
+            folder = _get_adapter_folder(path)
+            assets[name] = {file: _get_voice_file_identity(folder / file) for file in GENERATION_FILES}
+    # The receipt already includes the recording hash. Keep its inode to
+    # reject a replaced file, without binding the take to mount or mode.
+    selected = {**receipt, 'source_version': receipt['source_version'][1]}
+    return get_recovery_digest(dict(receipt=selected, voices=inputs, voice_files=assets))
 
 
-def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, book_token=None):
-    """-> 'done' if a generating chunk still has proven intact audio, else 'pending'.
+def get_prior_done_evidence(manager, row, index, voices):
+    """Identify the selected take and just the voices that speak this line."""
+    if not _can_check_prior_audio(row):
+        return None
+    # Older books can keep regular recordings outside voicelines/.
+    receipt = make_retained_take(manager.root_dir, row)
+    if receipt is None:
+        return None
+    return _get_prior_done_digest(row, index, voices, receipt)
 
-    A reservation records the selected recording and voice at render start.
-    Older interrupted renders require a publication receipt. When both exist,
-    both must agree with the current line.
-    """
-    if not (0 <= index < len(chunks)):
-        return 'pending'
-    row = chunks[index]
-    if not isinstance(row, dict) or row.get('status') != 'generating':
-        return row.get('status') if isinstance(row, dict) else 'pending'
+
+def _get_interrupted_recording(manager, row, index, book_token):
+    """Admit and decode the recording before comparing the current voice."""
     if not _can_check_prior_audio(row) or row.get('speech_verification_failure') is not None:
-        return 'pending'
+        return None
     speech = row.get('speech_verification')
     if isinstance(speech, dict) and speech.get('status') == 'corroborated_content_difference':
-        return 'pending'
+        return None
     try:
         prior = row.get('_prior_done')
         if '_prior_done' in row and not isinstance(prior, str):
-            return 'pending'
+            return None
         proof = validate_take_publication(row)
         if prior is None and proof is None:
-            return 'pending'
-        if voices is None:
-            voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
+            return None
+        receipt = None
         if prior is not None:
-            digest, version = get_prior_done_evidence(manager, row, index, voices)
-            if digest != prior:
-                return 'pending'
+            receipt = make_retained_take(manager.root_dir, row)
+            if receipt is None:
+                return None
+            version = tuple(receipt['source_version'])
         else:
             version = get_chunk_state_file_version(manager.get_chunk_audio_path(row['audio_path']))
         # A new marker never overrides an existing publication refusal.
         if proof is not None:
             token = get_book_operation_token(manager.root_dir) if book_token is None else book_token
             if not token or not _can_keep_row(manager, row, token):
-                return 'pending'
-            if (not _matches_publication(manager, row, index, voices, proof, sign_readings=(True,))
-                    or not _is_take_made_again_today(manager, row, index, voices, proof)):
-                return 'pending'
+                return None
         full_path = manager.get_existing_chunk_audio_path(row)
         if full_path is None:
-            return 'pending'
+            return None
         validate_generated_audio(full_path, f'interrupted chunk {index}')
-        if get_chunk_state_file_version(Path(manager.root_dir) / row['audio_path']) != version:
+        return (receipt, proof, version)
+    except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError, RecursionError):
+        return None
+
+
+def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, recording=_UNCHECKED_RECORDING):
+    """Restore only a proven recording whose voice still matches this line."""
+    if not (0 <= index < len(chunks)):
+        return 'pending'
+    row = chunks[index]
+    if not isinstance(row, dict) or row.get('status') != 'generating':
+        return row.get('status') if isinstance(row, dict) else 'pending'
+    try:
+        if recording is _UNCHECKED_RECORDING:
+            recording = _get_interrupted_recording(manager, row, index, book_token=None)
+        if recording is None:
             return 'pending'
+        if voices is None:
+            voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
+        return 'done' if _matches_interrupted_recording(manager, row, index, voices, recording) else 'pending'
     except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError, RecursionError):
         return 'pending'
-    return 'done'
 
 
-def get_interrupted_chunk_statuses(manager, chunks):
+def _matches_interrupted_recording(manager, row, index, voices, recording):
+    receipt, proof, version = recording
+    prior = row.get('_prior_done')
+    if prior is not None and _get_prior_done_digest(row, index, voices, receipt) != prior:
+        return False
+    if proof is not None and (
+            not _matches_publication(manager, row, index, voices, proof, sign_readings=(True,))
+            or not _is_take_made_again_today(manager, row, index, voices, proof)):
+        return False
+    return get_chunk_state_file_version(Path(manager.root_dir) / row['audio_path']) == version
+
+
+class _InterruptedStatuses(dict):
+    """The decisions and their decoded evidence, kept only until the status write."""
+
+    def __init__(self, manager, lines, positions):
+        super().__init__(dict.fromkeys(lines, 'pending'))
+        self.manager = manager
+        self.positions = positions
+        self.checked = {}
+
+    def ensure_current(self, index=None):
+        """Veto a stale snapshot or journal write without decoding any audio again."""
+        indices = self.checked if index is None else [index]
+        try:
+            voices = resolve_timeline_anchors(self.manager.get_voice_config_for_update(), uid_index=self.positions)
+        except _RECOVERY_ERRORS:
+            raise ChunkStatusJournal.RecoveryChanged([i for i in indices if self[i] == 'done']) from None
+        stale = []
+        for i in indices:
+            if self[i] != 'done':
+                continue
+            row, recording = self.checked[i]
+            try:
+                if not _matches_interrupted_recording(self.manager, row, i, voices, recording):
+                    stale.append(i)
+            except _RECOVERY_ERRORS:
+                stale.append(i)
+        if stale:
+            raise ChunkStatusJournal.RecoveryChanged(stale)
+
+
+def get_interrupted_chunk_statuses(manager, chunks, *, only_index=None, uid_index=None):
     """-> {index: 'done' or 'pending'} for every line that a stopped render left 'generating'.
 
     The proof is optional: whatever goes wrong while it is checked, the line is
     'pending', and the caller (the start of the app) goes on."""
-    lines = [index for index, row in enumerate(chunks)
-             if isinstance(row, dict) and row.get('status') == 'generating']
-    statuses = dict.fromkeys(lines, 'pending')
+    lines = [only_index] if only_index is not None else [
+        i for i, row in enumerate(chunks) if isinstance(row, dict) and row.get('status') == 'generating']
+    statuses = _InterruptedStatuses(manager, lines, uid_index)
     lines = [index for index in lines if chunks[index].get('audio_path')
              and (isinstance(chunks[index].get('_prior_done'), str)
                   or chunks[index].get('take_publication') is not None)]
@@ -411,11 +522,20 @@ def get_interrupted_chunk_statuses(manager, chunks):
         return statuses
     try:
         book_token = get_book_operation_token(manager.root_dir)
-        voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
-        for index in lines:
+        # Finish the long reads before checking any line against the live voice
+        # configuration. The last decode can overlap an edit to the first voice.
+        recordings = [_get_interrupted_recording(manager, chunks[index], index, book_token) for index in lines]
+        if uid_index is None:
+            statuses.positions = build_uid_index(chunks)
+        voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), uid_index=statuses.positions)
+        for index, recording in zip(lines, recordings, strict=True):
             statuses[index] = get_interrupted_chunk_status(
-                manager, chunks, index, voices=voices, book_token=book_token)
-    except (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError) as error:
+                manager, chunks, index, voices=voices, recording=recording)
+            if statuses[index] == 'done':
+                statuses.checked[index] = (chunks[index].copy(), recording)
+    except _RECOVERY_ERRORS as error:
+        if only_index is not None:
+            raise  # The locked worker has its own fallback for unreadable evidence.
         logging.getLogger(__name__).warning(
             'Interrupted lines could not be compared with their recordings (%s); they are pending again.',
             type(error).__name__)
