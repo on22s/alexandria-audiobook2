@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -182,10 +183,25 @@ class MLXStatusTests(unittest.TestCase):
         self.assertIn('mlx-audio is not installed', ' '.join(status['problems']))
 
     def test_install_builds_mlx_env_with_python_311_and_replaces_a_wrong_one(self):
-        install = (Path(__file__).parent.parent.parent / 'install.js').read_text(encoding='utf-8')
-        step = install[install.index('venv: "mlx_env"'):install.index('requirements-mlx.txt')]
-        self.assertIn('venv_python: "3.11"', step)
-        self.assertIn("exists('mlx_env') && !exists('mlx_env/bin/python3.11')", install)
+        install = Path(__file__).resolve().parents[2] / 'install.js'
+        steps = json.loads(subprocess.check_output(
+            ['node', '-p', 'JSON.stringify(require(process.argv[1]).run)', str(install)], text=True))
+        packages, = [step for step in steps if step.get('params', {}).get('venv') == 'mlx_env']
+        index = steps.index(packages)
+        remove, create = steps[index - 2:index]
+        apple = "platform === 'darwin' && arch === 'arm64'"
+        self.assertEqual('fs.rm', remove['method'])
+        self.assertEqual('mlx_env', remove['params']['path'])
+        self.assertEqual("{{" + apple + " && exists('mlx_env') && !exists('mlx_env/bin/python3.11')}}", remove['when'])
+        # Update must also move a working Python 3.11 off the cache, keeping its packages.
+        self.assertEqual('{{' + apple + '}}', create['when'])
+        self.assertEqual(create['when'], packages['when'])
+        self.assertEqual('shell.run', create['method'])
+        self.assertEqual({
+            'env': {'UV_PYTHON_INSTALL_DIR': '.python', 'UV_PYTHON_PREFERENCE': 'only-managed'},
+            'message': 'uv venv --python 3.11 --relocatable --allow-existing mlx_env',
+        }, create['params'])
+        self.assertNotIn('venv_python', packages['params'])
 
     def test_mlx_defaults_are_the_local_model_repos_and_install_fetches_only_those(self):
         # One cached copy serves both modes; a second converted copy would be about 10 GB of duplicates.

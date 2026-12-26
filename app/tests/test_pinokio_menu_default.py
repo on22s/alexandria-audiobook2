@@ -109,6 +109,7 @@ class PinokioMenuFixture(unittest.TestCase):
         self,
         *,
         root: Path | None = None,
+        kernel: dict[str, str] | None = None,
         running: dict[str, bool] | None = None,
         local: dict[str, dict] | None = None,
         extra_env: dict[str, str] | None = None,
@@ -117,7 +118,7 @@ class PinokioMenuFixture(unittest.TestCase):
         script = r"""
 const fs = require('fs');
 const path = require('path');
-const [root, runningJson, localJson] = process.argv.slice(1);
+const [root, runningJson, localJson, kernelJson] = process.argv.slice(1);
 const running = JSON.parse(runningJson);
 const local = JSON.parse(localJson);
 const launcher = require(path.join(root, 'pinokio.js'));
@@ -126,7 +127,7 @@ const info = {
   running: name => Boolean(running[name]),
   local: name => local[name] || null,
 };
-launcher.menu({}, info).then(
+launcher.menu(JSON.parse(kernelJson), info).then(
   items => process.stdout.write(JSON.stringify(items)),
   err => {
     console.error(err && err.stack ? err.stack : String(err));
@@ -145,6 +146,7 @@ launcher.menu({}, info).then(
                 str(target_root),
                 json.dumps(running or {}),
                 json.dumps(local or {}),
+                json.dumps(kernel or {}),
             ],
             text=True,
             encoding="utf-8",
@@ -168,7 +170,7 @@ launcher.menu({}, info).then(
     def _assert_repair_first_no_default(self, menu: list[dict]) -> None:
         self.assertGreaterEqual(len(menu), 2)
         self.assertEqual("install.js", menu[0]["href"])
-        self.assertIn("Whisper", menu[0]["text"])
+        self.assertEqual("Repair app Python environment", menu[0]["text"])
         self.assertEqual("start.js", menu[1]["href"])
         self.assertIs(False, menu[1].get("default"))
         self.assertFalse(any(item.get("default") for item in menu))
@@ -244,6 +246,43 @@ class PinokioMenuDefaultTests(PinokioMenuFixture):
         self.assertEqual("install.js", interrupted_fresh[0]["href"])
         self.assertEqual("Install", interrupted_fresh[0]["text"])
         self.assertIs(True, interrupted_fresh[0].get("default"))
+
+    def test_cache_reset_leaves_app_repair_first_even_with_a_pending_preparer(self) -> None:
+        python = _env_python(self._make_venv())
+        self._add_complete_whisper()
+        python.unlink()
+        self._assert_repair_first_no_default(self._run_menu())
+        if os.name != "nt":
+            python.symlink_to(self.root / "cache" / "deleted-python")
+        self._write_file(self.root / ".preparer_env-next" / "pyvenv.cfg", "home = x\n")
+        self._assert_repair_first_no_default(self._run_menu())
+
+    def test_optional_python_repairs_keep_start_default_on_the_right_platform(self) -> None:
+        self._make_venv()
+        self._add_complete_whisper()
+        apple = {"platform": "darwin", "arch": "arm64"}
+        amd = {"platform": "linux", "gpu": "amd"}
+        whisper = "Repair bundled Whisper installation"
+        mlx = "Repair MLX Python environment"
+        preparer = "Repair the Preparer and bundled Whisper"
+        self._write_file(self.root / "preparer_env" / "pyvenv.cfg", "home = x\n")
+        self._write_file(self.root / "mlx_env" / "bin" / "python", "", executable=True)
+        versioned = self._write_file(self.root / "mlx_env" / "bin" / "python3.11", "python", executable=True)
+        for kernel, label in (
+            (apple, mlx), (amd, preparer), (dict(apple, arch="x64"), whisper),
+            (dict(apple, platform="linux"), whisper), (dict(amd, gpu="nvidia"), whisper),
+            (dict(amd, platform="win32"), whisper),
+        ):
+            with self.subTest(kernel=kernel):
+                self._assert_start_default_repair_second(self._run_menu(kernel=kernel), label)
+
+        self._write_file(self.root / "preparer_env" / "bin" / "python", "python", executable=True)
+        self._write_file(self.root / "mlx_env" / "bin" / "python", "python", executable=True)
+        versioned.unlink()
+        self._assert_start_default_repair_second(self._run_menu(kernel=apple), mlx)
+        self._write_file(versioned, "python", executable=True)
+        for kernel in (apple, amd):
+            self._assert_start_default_repair_second(self._run_menu(kernel=kernel), whisper)
 
     def test_broken_or_incomplete_app_env_does_not_default_to_start(self) -> None:
         # Empty app/env directory.

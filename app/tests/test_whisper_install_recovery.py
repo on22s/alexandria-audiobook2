@@ -194,7 +194,9 @@ class LauncherRepairMenuTests(PinokioMenuFixture):
         broken = self.menu(paths)
         self.assertEqual('Finish the Python update', broken[0]['text'])
         self.assertTrue(broken[0]['default'])
-        self.assertIn('Whisper', self.menu(['app/env', 'app/.whisper-install-pending'])[0]['text'])
+        pending = ['app/env', 'app/.whisper-install-pending']
+        self.assertEqual('Repair app Python environment', self.menu(pending)[0]['text'])
+        self.assertIn('Whisper', self.menu(pending, working_app=True)[1]['text'])
 
     def test_unfinished_preparer_offers_to_finish_and_hides_no_whisper_repair(self):
         whisper = ['models/whisper.cpp/ggml-small.en.bin', 'whisper.cpp/build/bin/whisper-cli']
@@ -203,9 +205,11 @@ class LauncherRepairMenuTests(PinokioMenuFixture):
         self.assertEqual('Finish installing the Preparer', menu[1]['text'])
         both = self.menu(['app/env', 'app/.env-next/pyvenv.cfg', '.preparer_env-next/pyvenv.cfg', *whisper], working_app=True)
         self.assertEqual('Finish the Python update', both[1]['text'])
-        broken = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg'])
+        paths = ['app/env', '.preparer_env-next/pyvenv.cfg']
+        broken = self.menu(paths)
         self.assertEqual('install.js', broken[0]['href'])
-        self.assertIn('Whisper', broken[0]['text'])
+        self.assertEqual('Repair app Python environment', broken[0]['text'])
+        self.assertIn('Whisper', self.menu(paths, working_app=True)[1]['text'])
 
     @unittest.skipIf(os.name == 'nt', 'POSIX executable permissions')
     def test_non_executable_legacy_binary_offers_repair(self):

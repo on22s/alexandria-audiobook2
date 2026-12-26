@@ -17040,6 +17040,7 @@
   , "test_pinokio_menu_default": [
     "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_broken_live_python_defaults_to_finish_only_during_a_move"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_broken_or_incomplete_app_env_does_not_default_to_start"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_cache_reset_leaves_app_repair_first_even_with_a_pending_preparer"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_empty_namespace_dir_rejects_start_default"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_exec_file_options_and_win32_python_path"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_fresh_install_without_app_env_defaults_to_install"
@@ -17048,6 +17049,7 @@
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_with_real_installed_site_packages_keeps_start_default"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_with_working_app_env_keeps_start_default_and_repair_second"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_missing_any_required_package_or_broken_import_or_entry_rejects_start_default"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_optional_python_repairs_keep_start_default_on_the_right_platform"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_running_state_menus_are_preserved"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_timed_out_import_keeps_start_default"
   ]
