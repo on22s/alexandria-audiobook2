@@ -585,7 +585,8 @@
     , "tests.test_api_message_keys.AppErrorHandlerTests.test_the_english_detail_is_still_a_substring_of_the_raw_body"
   ]
   , "test_api_routes": [
-    "tests.test_api_routes.AppRoutesTests.test_registration_order_is_kept"
+    "tests.test_api_routes.AppRoutesTests.test_json_guard_keeps_operations_in_the_public_route_manifest"
+    , "tests.test_api_routes.AppRoutesTests.test_registration_order_is_kept"
     , "tests.test_api_routes.AppRoutesTests.test_routes_inside_included_routers_are_listed_with_their_full_paths"
     , "tests.test_api_routes.AppRoutesTests.test_the_route_object_itself_is_returned"
   ]
@@ -12445,6 +12446,22 @@
     , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_speech_bracket_row_allows_character_correction_and_keeps_bracket_role"
     , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_speech_bracket_row_blocks_narration_and_narrative_variants"
   ]
+  , "test_issue_3049_cjk_checkpoint_splits": [
+    "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_a_row_can_end_with_a_protected_span_but_not_inside_a_run_of_stops"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_attached_closers_and_protected_reports"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_checkpoint_variants_stop_at_the_exact_row"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_every_sentence_is_preserved_once"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_exact_rows_keep_characters_order_and_word_spaces"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_horizontal_bar_dash_splits_like_the_em_dash"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_known_roles_still_compare_delimiters_and_each_split_row"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_long_unspaced_paragraph_only_reads_each_closer_run_once"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_narration_and_speech_resume_with_and_without_counts"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_recovery_checks_retained_delimiters_when_a_speech_splits"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_recovery_offers_the_split_and_refuses_a_changed_row"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_region_comparison_checks_retained_marks_with_its_source"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_sentence_and_clause_marks_require_local_cjk_context"
+    , "tests.test_issue_3049_cjk_checkpoint_splits.CjkCheckpointTests.test_the_model_gate_still_takes_the_same_characters_with_other_spacing"
+  ]
   , "test_issue_3214_auto_quote_gate": [
     "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_a_blank_line_after_the_chunk_edge_ends_the_open_turn"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_a_carried_closer_at_the_paragraph_end_outranks_punctuation"
@@ -13508,6 +13525,28 @@
     , "tests.test_journal_identity_readers.StorageBoundaryFollowupTests.test_post_read_snapshot_stat_eio_refuses_without_regenerating"
     , "tests.test_journal_identity_readers.StorageBoundaryFollowupTests.test_readiness_uses_admitted_rows_without_a_second_storage_read"
     , "tests.test_journal_identity_readers.StorageBoundaryFollowupTests.test_unreadable_pending_marker_refuses_recovery_change"
+  ]
+  , "test_json_depth": [
+    "tests.test_json_depth.JsonDepthTests.test_decoder_hooks_streams_and_byte_limits"
+    , "tests.test_json_depth.JsonDepthTests.test_extreme_depth_never_reaches_decoder"
+    , "tests.test_json_depth.JsonDepthTests.test_free_form_paste_checks_each_candidate_from_its_own_opening_brace"
+    , "tests.test_json_depth.JsonDepthTests.test_limits_and_fast_path"
+    , "tests.test_json_depth.JsonDepthTests.test_quoted_keys_values_and_siblings_have_exact_depth"
+    , "tests.test_json_depth.JsonDepthTests.test_wide_encodings_and_malformed_input"
+    , "tests.test_json_depth.SavedDepthTests.test_a_client_that_leaves_during_the_body_is_no_server_failure"
+    , "tests.test_json_depth.SavedDepthTests.test_a_deep_book_file_answers_409_and_keeps_non_depth_damage_separate"
+    , "tests.test_json_depth.SavedDepthTests.test_book_selection_and_snapshot_refuse_before_decode_or_publish"
+    , "tests.test_json_depth.SavedDepthTests.test_cast_label_keeps_deep_prose_and_rejects_encoded_deep_arrays"
+    , "tests.test_json_depth.SavedDepthTests.test_checkpoint_headers_and_cast_are_checked_before_parsing"
+    , "tests.test_json_depth.SavedDepthTests.test_config_and_voice_files_use_different_limits"
+    , "tests.test_json_depth.SavedDepthTests.test_every_script_within_the_limit_can_resume_its_checkpoint"
+    , "tests.test_json_depth.SavedDepthTests.test_export_readiness_refuses_deep_files_before_scheduling"
+    , "tests.test_json_depth.SavedDepthTests.test_routes_refuse_deep_files_and_request_bodies_before_decoding"
+    , "tests.test_json_depth.SavedDepthTests.test_script_and_voice_validation_keep_the_callers_status"
+    , "tests.test_json_depth.SavedDepthTests.test_shared_readers_and_pronunciation_editor_refuse_deep_documents"
+    , "tests.test_json_depth.SavedDepthTests.test_sound_design_context_uses_script_depth_limit"
+    , "tests.test_json_depth.SavedDepthTests.test_switch_refuses_deep_active_state_and_saved_script_without_writes"
+    , "tests.test_json_depth.SavedDepthTests.test_the_depth_error_is_both_kinds_that_readers_already_refuse"
   ]
   , "test_judge_reason_contract": [
     "tests.test_judge_reason_contract.JudgeReasonContractTests.test_existing_speaker_gate_still_rejects_even_with_evidence"
