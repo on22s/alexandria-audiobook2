@@ -34,6 +34,28 @@ class ManualPersonaUITests(unittest.TestCase):
         self.assertFalse(any("tab-content" in parent.get("class", "").split()
                              for parent in parser.parents[0]), parser.parents)
 
+    def test_copied_prompt_carries_the_pasted_lines_and_asks_for_text_not_a_number(self):
+        """The recovery form has no numbered list, so an answer with only a number cannot be saved."""
+        script = r'''
+const fs = require('fs'), vm = require('vm');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const [system, user] = fs.readFileSync(process.argv[2], 'utf8').split('---SEPARATOR---').map(part => part.trim());
+const values = {'persona-recovery-speaker': 'ALICE', 'persona-system-prompt': system, 'persona-user-prompt': user,
+    'persona-recovery-samples': 'Keep the gate shut.', 'persona-recovery-narration': 'She spoke softly.', 'persona-recovery-state': ''};
+const context = {window: {}, t: (key, text) => text, copyToClipboard: async text => { console.log(text); },
+    document: {getElementById: id => ({value: values[id]})}};
+vm.runInNewContext(source.slice(source.indexOf('window.copyPersonaPrompt'), source.indexOf('let personaVoiceRefreshRequest')), context);
+context.window.copyPersonaPrompt();
+'''
+        result = subprocess.run(["node", "-e", script, str(STATIC / "js" / "app-core.js"),
+                                 str(STATIC.parent.parent / "persona_prompts.txt")],
+                                capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Keep the gate shut.", result.stdout)
+        self.assertIn("She spoke softly.", result.stdout)
+        self.assertIn("copy 'ref_text' exactly", result.stdout)
+        self.assertNotRegex(result.stdout, r"\{[a-z_]+\}")
+
     def test_persona_actions_renderer_and_reload(self):
         script = r'''
 const assert = require('assert');
