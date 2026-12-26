@@ -71,7 +71,8 @@ first = [importlib.import_module(order[0] + name) for name in names]
 first_calls = [getattr(os, name) for name in calls]
 assert all(type(call).__name__ == '_KeptCall' for call in first_calls)
 second = [importlib.import_module(order[1] + name) for name in names]
-assert sys.meta_path == import_finders
+assert sys.meta_path[1:] == import_finders
+assert all(sys.meta_path[0].find_spec(name) is None for name in names)
 assert all(left is right for left, right in zip(first, second, strict=True))
 assert all(getattr(os, name) is call for name, call in zip(calls, first_calls, strict=True))
 source = pathlib.Path(first[0].__file__).read_bytes()
@@ -121,13 +122,99 @@ except ImportError as error:
     assert error.name == 'app.' + impostor.__name__
     assert sys.modules[impostor.__name__] is impostor
     assert 'app.silent_word_characters' not in sys.modules
-    assert sys.meta_path == import_finders
+    loaded = [name for name in ('loaded_module_code', 'windows_file_identity')
+              if 'app.' + name in sys.modules]
+    if loaded:
+        assert sys.meta_path[1:] == import_finders
+        assert sys.meta_path[0].find_spec(impostor.__name__, target=impostor) is None
+        for name in loaded:
+            assert sys.meta_path[0].find_spec(name) is None
+            assert sys.meta_path[0].find_spec(name, target=sys.modules[name]) is not None
+    else:
+        assert sys.meta_path == import_finders
 else:
     raise AssertionError('Accepted an unrelated module')
 """
         for name in ("silent_word_characters", "loaded_module_code", "windows_file_identity"):
             with self.subTest(name=name):
                 self.run_python("-c", probe, name)
+
+    def test_reloading_package_helpers_keeps_sources_and_windows_wrappers(self):
+        probe = """
+from importlib import import_module, reload
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+from alexandria_alignment import get_source_word_lists
+from app import loaded_module_code, silent_word_characters, windows_file_identity
+
+modules = (windows_file_identity, loaded_module_code, silent_word_characters)
+sources = {module: module.__file__ for module in modules}
+source = Path(sources[silent_word_characters]).read_bytes()
+error_class = loaded_module_code.LoadedCodeIdentityUnavailable
+lock = windows_file_identity._KEEP_LOCK
+text = 'A lan\\u00adtern glows.'
+assert get_source_word_lists(text)[1] == ['a', 'lantern', 'glows']
+
+def simulate_windows():
+    windows_file_identity.sys = SimpleNamespace(platform='win32', version_info=(3, 14, 8))
+    windows_file_identity.get_kept_stat_result = lambda info: info
+    windows_file_identity.ensure_windows_file_identity()
+
+simulate_windows()
+calls = (os.stat, os.lstat, os.fstat)
+with TemporaryDirectory() as folder:
+    for module in modules:
+        Path(folder, module.__name__ + '.py').write_text('raise AssertionError("wrong source")\\n')
+    if sys.argv[1] == 'shadow':
+        sys.path.insert(0, folder)
+    for module in modules:
+        assert reload(module) is module
+        if module is windows_file_identity:
+            assert module._KEEP_LOCK is lock
+            simulate_windows()
+        for name in ('silent_word_characters', 'app.silent_word_characters'):
+            assert loaded_module_code.get_loaded_module_source(name) == source
+        assert module.__file__ == sources[module]
+        assert import_module('app.' + module.__name__) is import_module(module.__name__) is module
+    assert loaded_module_code.LoadedCodeIdentityUnavailable is error_class
+    assert (os.stat, os.lstat, os.fstat) == calls
+    assert get_source_word_lists(text)[1] == ['a', 'lantern', 'glows']
+"""
+        for mode in ("root", "shadow"):
+            with self.subTest(mode=mode):
+                self.run_python("-c", probe, mode)
+
+    def test_reimporting_an_alias_keeps_one_finder_and_ignores_other_modules(self):
+        self.run_python("-c", """
+from importlib import import_module, reload
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+key = 'app.silent_word_characters'
+words = import_module(key)
+finders = sys.meta_path[:]
+reload(import_module('app._local_flat_module'))
+for _ in range(3):
+    del sys.modules[key]
+    assert import_module(key) is words
+    assert reload(words) is words
+    assert sys.meta_path == finders
+
+# An unrelated flat module with the same name still owns its own reload.
+with TemporaryDirectory() as folder:
+    sys.path.insert(0, folder)
+    Path(folder, 'silent_word_characters.py').write_text('LOCAL_VALUE = 42', encoding='utf-8')
+    del sys.modules['silent_word_characters']
+    other = import_module('silent_word_characters')
+    assert other is not words and other.LOCAL_VALUE == 42
+    del other.LOCAL_VALUE
+    assert reload(other).LOCAL_VALUE == 42
+""")
 
     def test_compare_writes_the_accepted_source_without_pythonpath(self):
         with tempfile.TemporaryDirectory() as folder:

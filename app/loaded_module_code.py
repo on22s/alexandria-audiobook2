@@ -15,11 +15,12 @@ ensure_windows_file_identity()  # Nearly every program loads this module first.
 MAX_LOADED_CODE_BYTES = 32 * 1024 * 1024
 MAX_LOADED_CODE_NODES = 65536
 MAX_LOADED_CODE_DEPTH = 128
-_LOADED_SOURCES = {}  # module name -> (code digest, file name, source) from its import
+if '_LOADED_SOURCES' not in globals():
+    # Keep existing registrations and the class imported by callers on reload.
+    _LOADED_SOURCES = {}  # module name -> (code digest, file name, source) from its import
 
-
-class LoadedCodeIdentityUnavailable(ValueError):
-    """Unsupported or oversized loaded code; optional recovery must stay off."""
+    class LoadedCodeIdentityUnavailable(ValueError):
+        """Unsupported or oversized loaded code; optional recovery must stay off."""
 
 
 def get_loaded_code_identity(code):

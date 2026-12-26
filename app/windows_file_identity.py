@@ -18,7 +18,6 @@ import sys
 from threading import Lock
 
 _CALLS = ('stat', 'lstat', 'fstat')
-_KEEP_LOCK = Lock()
 # The standard library asks these sets what a call supports (shutil.copystat).
 _SUPPORT_SETS = ('supports_dir_fd', 'supports_fd', 'supports_follow_symlinks')
 
@@ -42,14 +41,18 @@ def get_kept_stat_result(info):
                          'st_ctime_ns': info.st_birthtime_ns})
 
 
-class _KeptCall:
-    """One replaced call. Like the built-in, it never binds as a method of a class that stores it."""
-    def __init__(self, call):
-        self._call = call
-        functools.update_wrapper(self, call)
+# Reload must recognize the wrappers already installed on os and share their lock.
+if '_KEEP_LOCK' not in globals():
+    _KEEP_LOCK = Lock()
 
-    def __call__(self, *args, **kwargs):
-        return get_kept_stat_result(self._call(*args, **kwargs))
+    class _KeptCall:
+        """One replaced call. Like the built-in, it never binds as a method of a class that stores it."""
+        def __init__(self, call):
+            self._call = call
+            functools.update_wrapper(self, call)
+
+        def __call__(self, *args, **kwargs):
+            return get_kept_stat_result(self._call(*args, **kwargs))
 
 
 def ensure_windows_file_identity():

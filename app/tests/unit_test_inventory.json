@@ -23441,6 +23441,8 @@
     , "tests.test_silent_word_characters_import.SilentWordImportTests.test_compare_writes_the_accepted_source_without_pythonpath"
     , "tests.test_silent_word_characters_import.SilentWordImportTests.test_mixed_imports_share_the_registry_and_windows_wrappers"
     , "tests.test_silent_word_characters_import.SilentWordImportTests.test_package_import_refuses_a_cached_unrelated_flat_module"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_reimporting_an_alias_keeps_one_finder_and_ignores_other_modules"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_reloading_package_helpers_keeps_sources_and_windows_wrappers"
     , "tests.test_silent_word_characters_import.SilentWordImportTests.test_simultaneous_imports_share_all_three_modules"
   ]
   , "test_simd_benchmark": [
