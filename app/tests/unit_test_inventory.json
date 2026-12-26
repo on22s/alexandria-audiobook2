@@ -18030,6 +18030,7 @@
     , "tests.test_pronunciation.LexiconTest.test_halfwidth_katakana_and_the_prolonged_sound_mark_inside_a_run"
     , "tests.test_pronunciation.LexiconTest.test_han_marks_block_as_neighbours_of_a_single_character_key"
     , "tests.test_pronunciation.LexiconTest.test_invalid_names_never_replaces_a_word_or_hides_a_flat_rule"
+    , "tests.test_pronunciation.LexiconTest.test_invalid_path_and_repeated_bom_do_not_enable_rules"
     , "tests.test_pronunciation.LexiconTest.test_it_does_not_fire_inside_a_longer_word"
     , "tests.test_pronunciation.LexiconTest.test_it_fires_on_a_possessive_but_not_across_a_leading_apostrophe"
     , "tests.test_pronunciation.LexiconTest.test_iteration_and_ideographic_marks_count_as_unspaced"
@@ -18083,7 +18084,10 @@
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_literal_context_is_nested_thread_local_and_resets_after_error"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_preview_refuses_invalid_chunk_ids_with_repair_guidance_without_rewriting_progress"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_request_cancellation_retains_claim_until_worker_exits_and_cleans_files"
+    , "tests.test_pronunciation_panel.PronunciationPanelTests.test_save_byte_limit_uses_the_written_line_endings"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_save_preserves_metadata_and_refuses_stale_or_malformed_file"
+    , "tests.test_pronunciation_panel.PronunciationPanelTests.test_skipping_a_reserved_string_does_not_allow_other_invalid_entries"
+    , "tests.test_pronunciation_panel.PronunciationPanelTests.test_unchanged_save_keeps_the_reserved_flat_field_inactive"
   ]
   , "test_pronunciation_panel_js": [
     "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_a_refused_audition_is_shown_in_the_users_language"

@@ -9,8 +9,10 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -449,11 +451,22 @@ class LexiconTest(unittest.TestCase):
         self.assertEqual({}, load_lexicon(path))
         self.assertEqual({"Avery": "Second"}, load_lexicon(path, force=True))
 
+    def test_invalid_path_and_repeated_bom_do_not_enable_rules(self):
+        path = Path(self.write({"Avery": "First"}))
+        self.assertEqual("First", apply_pronunciation("Avery", path)[0])
+        with self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", str(path) + "\0"))
+        path.write_bytes(b"\xef\xbb\xbf" * 2 + path.read_bytes())
+        with self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", path))
+
     def test_lexicon_rejects_links_and_special_files_before_open(self):
         source = Path(self.write({"Avery": "First"}))
-        link = source.with_name("link.json")
-        link.symlink_to(source)
-        paths = [link, source.parent]
+        with self.assertLogs("pronunciation", level="WARNING"), \
+                patch("os.lstat", return_value=SimpleNamespace(st_mode=stat.S_IFLNK)), \
+                patch("builtins.open", side_effect=AssertionError("opened a link")):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", source))
+        paths = [source.parent]
         if hasattr(os, "mkfifo"):
             fifo = source.with_name("fifo.json")
             os.mkfifo(fifo)
@@ -465,12 +478,18 @@ class LexiconTest(unittest.TestCase):
 
     def test_lexicon_checks_the_open_file_even_after_a_regular_path_check(self):
         source = Path(self.write({"Avery": "First"}))
+        if hasattr(os, "O_NONBLOCK"):
+            with patch("os.open", wraps=os.open) as opened:
+                self.assertEqual({"Avery": "First"}, load_lexicon(source))
+            self.assertTrue(opened.call_args.args[1] & os.O_NONBLOCK)
         with patch("os.fstat", return_value=source.parent.stat()), \
                 self.assertLogs("pronunciation", level="WARNING"):
             self.assertEqual(("Avery", []), apply_pronunciation("Avery", source))
         if hasattr(os, "O_NOFOLLOW"):
             link = source.with_name("link.json")
             link.symlink_to(source)
+            with self.assertLogs("pronunciation", level="WARNING"):
+                self.assertEqual(("Avery", []), apply_pronunciation("Avery", link))
             with patch("os.lstat", return_value=source.stat()), \
                     self.assertLogs("pronunciation", level="WARNING"):
                 self.assertEqual(("Avery", []), apply_pronunciation("Avery", link))

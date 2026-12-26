@@ -30,7 +30,7 @@ from utils import atomic_json_write, file_lock, safe_load_json
 from voice_storage import raise_book_record_fault, translate_book_storage_errors
 
 router = APIRouter()
-MAX_DOCUMENT_BYTES = 1024 * 1024
+MAX_DOCUMENT_BYTES = pronunciation.MAX_LEXICON_BYTES
 
 
 class PronunciationEntries(BaseModel):
@@ -79,8 +79,9 @@ def get_pronunciation_document(path=None):
             raise HTTPException(status_code=422, detail='Pronunciation file is invalid; repair it before editing.') from error
     if not isinstance(document, dict):
         raise HTTPException(status_code=422, detail='Pronunciation file must contain an object.')
-    names = document['names'] if isinstance(document.get('names'), dict) else document
-    if not isinstance(names, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in names.items()):
+    names = pronunciation.get_lexicon_source(document)
+    if (not isinstance(document.get('names', {}), (dict, str))
+            or any(not isinstance(k, str) or not isinstance(v, str) for k, v in names.items())):
         raise HTTPException(status_code=422, detail='Pronunciation entries must map spellings to strings.')
     try:
         PronunciationEntries(names=names)
@@ -111,7 +112,7 @@ def save_pronunciation_document(request):
                    {'names': dict(request.names)} if 'names' in request.names else dict(request.names))
         if len(json.dumps(updated, ensure_ascii=False, indent=2).encode('utf-8')) > MAX_DOCUMENT_BYTES:
             raise HTTPException(status_code=422, detail='Pronunciation file would exceed the 1 MiB editor limit.')
-        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+        atomic_json_write(updated, path, allow_nonatomic_fallback=False, newline='\n')
         _document, result = get_pronunciation_document(path)
         return result
 

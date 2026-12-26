@@ -61,7 +61,7 @@ from silent_word_characters import remove_silent_word_characters
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PATH = os.path.join(REPO, "pronunciation.json")
-_MAX_LEXICON_BYTES = 1024 * 1024  # Match the pronunciation editor's document limit.
+MAX_LEXICON_BYTES = 1024 * 1024  # Match the pronunciation editor's document limit.
 
 
 def get_pronunciation_path(path=None):
@@ -342,6 +342,14 @@ def _open_lexicon(path, flags):
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
+def get_lexicon_source(document):
+    """Select structured entries or the usable fields of a flat lexicon."""
+    names = document.get("names", document)
+    if isinstance(names, dict):
+        return names
+    return {key: value for key, value in document.items() if key != "names"}
+
+
 def _load_lexicon(path=None, force=False):
     """Load the cache while the caller holds its lock."""
     path = get_pronunciation_path(path)
@@ -354,8 +362,8 @@ def _load_lexicon(path=None, force=False):
             info = os.fstat(fh.fileno())
             if not stat.S_ISREG(info.st_mode):
                 raise OSError("Pronunciation lexicon must be a regular file")
-            content = fh.read(_MAX_LEXICON_BYTES + 1)
-        if len(content) > _MAX_LEXICON_BYTES:
+            content = fh.read(MAX_LEXICON_BYTES + 1)
+        if len(content) > MAX_LEXICON_BYTES:
             raise OSError("Pronunciation lexicon exceeds 1 MiB")
         fingerprint = (info.st_dev, info.st_ino, info.st_size,
                        info.st_mtime_ns, info.st_ctime_ns,
@@ -381,8 +389,7 @@ def _load_lexicon(path=None, force=False):
         raw = {}
     elif "names" in raw and not isinstance(raw["names"], dict):
         logger.warning("Pronunciation lexicon has invalid names at %s; ignoring that field", path)
-        del raw["names"]
-    source = raw.get("names", raw)
+    source = get_lexicon_source(raw)
     entries = {k: v for k, v in source.items()
                if isinstance(k, str) and isinstance(v, str)
                and k.strip() and v.strip()}
