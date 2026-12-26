@@ -1,0 +1,145 @@
+name: Publish CPU test environment image
+
+# Manual workflow that builds and publishes the prebaked CPU Python 3.10 + Node 22 +
+# FFmpeg + Chromium test environment to GitHub Container Registry (GHCR).
+# Contains only public open-source OS packages, PyPI wheels from app/requirements*.txt,
+# and the GitHub CLI (zero private files, tokens, or app source).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: test-env-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-test-env:
+    name: publish-test-env
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE_IMAGE: docker.io/nikolaik/python-nodejs@sha256:9897f5d851a6ddd22c3976a6941ab28d989b6700f01fec12ab984b13dd65a5e8
+      ENV_RECIPE: "5"
+      IMAGE_REPO: ghcr.io/on22s/aa2-test-env
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Compute environment key and stage requirements
+        id: envkey
+        run: |
+          set -euo pipefail
+          req_files=(app/requirements.txt app/requirements-test.txt)
+          while IFS= read -r extra; do
+            [ -n "${extra}" ] && req_files+=("${extra}")
+          done < <(git ls-tree --name-only HEAD app/ | grep -E '^app/(constraints[^/]*|requirements-test-gradio)\.txt$' || true)
+
+          env_key=$(
+            {
+              echo "image=${BASE_IMAGE} recipe=${ENV_RECIPE} torch=2.10.0+cpu"
+              for f in "${req_files[@]}"; do
+                echo "== ${f}"
+                git show "HEAD:${f}"
+              done
+            } | sha256sum | cut -c1-16
+          )
+          echo "env_key=${env_key}" >> "${GITHUB_OUTPUT}"
+          echo "Computed env_key: ${env_key}"
+          printf 'Requirement files: %s\n' "${req_files[*]}"
+
+          stage="${RUNNER_TEMP}/aa2-test-env-ctx"
+          rm -rf "${stage}"
+          mkdir -p "${stage}/req"
+          for f in "${req_files[@]}"; do
+            cp "${f}" "${stage}/req/"
+          done
+
+          cat > "${stage}/Dockerfile" <<'EOF'
+          ARG BASE_IMAGE
+          FROM ${BASE_IMAGE}
+
+          ARG ENV_KEY
+          ENV DEBIAN_FRONTEND=noninteractive
+          SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+          COPY req/ /tmp/req/
+
+          RUN set -euo pipefail \
+            && for attempt in 1 2 3; do \
+                 if apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg chromium; then \
+                   break; \
+                 fi; \
+                 if [ "${attempt}" -lt 3 ]; then \
+                   sleep $((attempt * 10)); \
+                 else \
+                   exit 1; \
+                 fi; \
+               done \
+            && rm -rf /var/lib/apt/lists/* \
+            && python3.10 -m venv /opt/aa2env \
+            && /opt/aa2env/bin/python -m pip install -q --no-cache-dir --upgrade pip \
+            && /opt/aa2env/bin/python -m pip install -q --no-cache-dir 'torch==2.10.0+cpu' 'torchaudio==2.10.0+cpu' --index-url https://download.pytorch.org/whl/cpu \
+            && /opt/aa2env/bin/python -m pip install -q --no-cache-dir -r /tmp/req/requirements.txt \
+            && /opt/aa2env/bin/python -m pip install -q --no-cache-dir -r /tmp/req/requirements-test.txt \
+            && if [ -f /tmp/req/requirements-test-gradio.txt ]; then \
+                 /opt/aa2env/bin/python -m pip install -q --no-cache-dir --no-deps -r /tmp/req/requirements-test-gradio.txt; \
+               fi \
+            && /opt/aa2env/bin/python -m pip install -q --no-cache-dir huggingface_hub \
+            && GH=2.107.0 \
+            && GHSUM=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270 \
+            && curl -fsSL -o /tmp/gh.tgz "https://github.com/cli/cli/releases/download/v${GH}/gh_${GH}_linux_amd64.tar.gz" \
+            && echo "${GHSUM}  /tmp/gh.tgz" | sha256sum -c - \
+            && tar -xzf /tmp/gh.tgz -C /tmp \
+            && cp "/tmp/gh_${GH}_linux_amd64/bin/gh" /opt/aa2env/bin/gh \
+            && rm -rf /tmp/gh.tgz "/tmp/gh_${GH}_linux_amd64" /tmp/req \
+            && /opt/aa2env/bin/python -c "import torch, torchaudio, peft; from safetensors import safe_open; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')" \
+            && printf '%s\n' "${ENV_KEY}" > /opt/aa2env.envkey \
+            && chmod 0644 /opt/aa2env.envkey
+
+          LABEL org.opencontainers.image.source="https://github.com/on22s/alexandria-audiobook2" \
+                org.opencontainers.image.description="Prebaked CPU Python 3.10 + Node 22 + FFmpeg + Chromium test environment for Alexandria Audiobook2"
+          EOF
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Build and push image
+        env:
+          ENV_KEY: ${{ steps.envkey.outputs.env_key }}
+        run: |
+          set -euo pipefail
+          stage="${RUNNER_TEMP}/aa2-test-env-ctx"
+          tag_key="${IMAGE_REPO}:${ENV_KEY}"
+          tag_latest="${IMAGE_REPO}:latest"
+
+          docker build --pull --progress=plain \
+            --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+            --build-arg "ENV_KEY=${ENV_KEY}" \
+            -f "${stage}/Dockerfile" \
+            -t "${tag_key}" \
+            -t "${tag_latest}" \
+            "${stage}"
+
+          docker push "${tag_key}"
+          docker push "${tag_latest}"
+
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "${tag_key}")
+          echo "Published digest: ${digest}"
+          {
+            echo "### Prebaked CPU test environment image"
+            echo "- **Env key:** \`${ENV_KEY}\`"
+            echo "- **Tag:** \`${tag_key}\`"
+            echo "- **Immutable digest:** \`${digest}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
