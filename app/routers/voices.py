@@ -1979,13 +1979,25 @@ async def preview_delivery_clip(speaker: str, clip: DeliveryClipName, request: D
             "clip": clip}
 
 
+def _require_bounded_delivery_clip(path):
+    from voice_manifest import get_bounded_asset_file_info
+    try:
+        get_bounded_asset_file_info(path, recording=True)
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, TimeoutError) or getattr(exc, "errno", None) == errno.ENOSPC:
+            raise  # Keep the route's busy and disk-full responses.
+        _refuse_delivery_clip_record(DeliveryClipRecordError("clip_unreadable"))
+
+
 def _stage_delivery_clip(preview_path, receipt, row_id, clip):
     """-> a hidden staging copy of the preview, checked against its receipt and validated."""
     from audio_validation import GeneratedAudioError, validate_generated_audio
     from routers.voice_design import DESIGNED_VOICES_DIR, _verify_staged_preview
     staging = os.path.join(DESIGNED_VOICES_DIR, f".{row_id}__{clip}.{get_unique_id('stage')}.tmp")
+    _require_bounded_delivery_clip(preview_path)
     try:
         shutil.copy2(preview_path, staging)
+        _require_bounded_delivery_clip(staging)
         _verify_staged_preview(staging, receipt)
         try:
             validate_generated_audio(staging, "delivery clip")

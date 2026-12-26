@@ -15,6 +15,7 @@ import unittest.mock
 from lora_evidence import GENERATION_FILES
 from repair_voice_config import apply_unseeded_voice_seeds
 import review_script as review
+from tests.test_support import skip_unless_symlink
 
 
 def _cfg(values):
@@ -254,7 +255,7 @@ class ChosenVoiceTests(unittest.TestCase):
                     self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(Path(folder, name))}, {}, busy))
             self.assertEqual(({folder}, 1), (busy, wait.call_count))
             busy = set()
-            with unittest.mock.patch("voice_manifest.get_adapter_asset_snapshot", side_effect=TimeoutError) as wait:
+            with unittest.mock.patch("voice_manifest.ensure_adapter_asset_file_info", side_effect=TimeoutError) as wait:
                 for name in ("old_a", "old_b"):
                     self.assertTrue(review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, name, "ref_sample.wav"))}, {}, busy))
             self.assertEqual(({folder}, 1), (busy, wait.call_count))
@@ -284,6 +285,59 @@ class ChosenVoiceTests(unittest.TestCase):
                              "Allie": {**self.CLONE, "ref_audio": str(small)}}
                     remapped = self.join(cards, {"Al": "Alice", "Allie": "Alice"}, is_usable=is_usable)
                     self.assertEqual(str(small), remapped["Alice"]["ref_audio"])
+
+    def test_join_checks_the_resolved_recording_under_the_family_lock_without_reading_audio(self):
+        from utils import file_lock
+        import voice_manifest
+
+        with tempfile.TemporaryDirectory() as folder:
+            models = Path(folder).resolve()
+            manifest = models / "manifest.json"
+            manifest.write_text(json.dumps([{"id": "now", "previous_ids": ["old"]}]), encoding="utf-8")
+            (models / "now").mkdir()
+            (models / "now/ref.wav").write_bytes(b"voice")
+            inspect_file = voice_manifest.get_bounded_asset_file_info
+
+            def check_lock(path, *, recording):
+                self.assertEqual(models / "now/ref.wav", Path(path))
+                with self.assertRaises(TimeoutError), file_lock(str(manifest), timeout=0):
+                    self.fail("the family lock was released before the file check")
+                return inspect_file(path, recording=recording)
+
+            with unittest.mock.patch.object(voice_manifest, "get_bounded_asset_file_info", side_effect=check_lock) as checked, \
+                    unittest.mock.patch("os.read", side_effect=AssertionError("read the recording")):
+                for name in ("old", "now"):
+                    card = {**self.CLONE, "ref_audio": str(models / name / "ref.wav")}
+                    self.assertTrue(review._is_voice_usable(card, {}))
+            self.assertEqual(2, checked.call_count)
+
+    @skip_unless_symlink
+    def test_a_recording_behind_a_linked_folder_of_an_adapter_does_not_take_over(self):
+        from voice_manifest import ADAPTER_ID_ALIASES_FILE, get_adapter_asset_snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            models = Path(folder, "lora_models")
+            for name in ("now/real", "now/plain", "elsewhere"):
+                (models / name).mkdir(parents=True)
+                (models / name / "ref.wav").write_bytes(b"RIFF")
+            (models / ADAPTER_ID_ALIASES_FILE).write_text(json.dumps({"version": 1, "aliases": {"old": "now"}}), encoding="utf-8")
+            (models / "now/inside").symlink_to(models / "now/real", target_is_directory=True)
+            (models / "now/outside").symlink_to(models / "elsewhere", target_is_directory=True)
+            (models / "linked").symlink_to(models / "now", target_is_directory=True)
+            small = Path(folder, "small.wav")
+            small.write_bytes(b"RIFF")
+            for name, usable in (("now/plain", True), ("old/plain", True), ("now/inside", False), ("old/inside", False),
+                                 ("now/outside", False), ("linked/plain", False)):
+                recording = models / name / "ref.wav"
+                with self.subTest(name):
+                    if usable:
+                        self.assertEqual(b"RIFF", get_adapter_asset_snapshot(str(recording), recording=True)[1])
+                    else:
+                        with self.assertRaises(ValueError):
+                            get_adapter_asset_snapshot(str(recording), recording=True)
+                    cards = {"Alice": dict(self.UNSET), "Al": {**self.CLONE, "ref_audio": str(recording)},
+                             "Allie": {**self.CLONE, "ref_audio": str(small)}}
+                    joined = self.join(cards, {"Al": "Alice", "Allie": "Alice"}, is_usable=partial(review._is_voice_usable, config={}))
+                    self.assertEqual(str(recording if usable else small), joined["Alice"]["ref_audio"])
 
     def test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over(self):
         with tempfile.TemporaryDirectory() as folder:

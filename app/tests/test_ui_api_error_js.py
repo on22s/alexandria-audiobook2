@@ -45,6 +45,9 @@ class ApiErrorTranslationJsTests(unittest.TestCase):
 
     def test_delivery_refusals_translate_each_reason_and_keep_line_identity(self):
         self.run_js(r'''
+const missing = {5: [{speaker:'Bo', clip:'shout', reason:'file_missing'}]};
+assert.strictEqual(context.formatDeliveryProblems(missing, 'fallback'),
+                   'chunk 5 (Bo shout: the clip file is missing or unreadable)');
 const messages = JSON.parse(fs.readFileSync(process.argv[1].replace('js/app-i18n.js', 'i18n/ui.zh-CN.json')));
 setUiCatalog('zh-CN', catalog(messages));
 context.applyUiLocale('zh-CN');

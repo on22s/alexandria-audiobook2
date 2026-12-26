@@ -6390,6 +6390,7 @@
     , "tests.test_delivery_clip_design.FreezeTests.test_a_symlink_with_the_clip_s_bytes_is_refused_not_reused"
     , "tests.test_delivery_clip_design.FreezeTests.test_a_version_freezes_against_its_own_reference"
     , "tests.test_delivery_clip_design.FreezeTests.test_an_empty_file_a_crash_left_under_the_clip_name_is_replaced"
+    , "tests.test_delivery_clip_design.FreezeTests.test_freeze_checks_preview_size_before_decoding_or_saving"
     , "tests.test_delivery_clip_design.FreezeTests.test_freeze_names_a_reference_that_the_reader_refuses"
     , "tests.test_delivery_clip_design.FreezeTests.test_freeze_publishes_catalogues_and_binds_the_preview"
     , "tests.test_delivery_clip_design.FreezeTests.test_freeze_publishes_without_hard_links"
@@ -10041,6 +10042,7 @@
     , "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_capabilities_size_guard_measures_written_indented_bytes"
     , "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_worker_response_guards_handle_absent_delivery_fitting_and_other_operations"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_a_clone_request_corrects_a_stale_record"
+    , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_an_oversized_recording_named_like_weights_never_reaches_the_server"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_clone_style_is_the_voices_active_character_style"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_declaring_server_receives_line_delivery_on_single_and_batch_paths"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_every_synthesis_window_of_a_line_carries_its_delivery"
@@ -14602,6 +14604,7 @@
   , "test_lora_review_integration": [
     "tests.test_lora_review_integration.ReviewAudioProxyTests.test_proxy_serves_distinct_blind_samples_over_http"
     , "tests.test_lora_review_integration.ReviewAudioProxyTests.test_proxy_streams_in_range_file_and_blocks_escapes"
+    , "tests.test_lora_review_integration.ReviewAudioProxyTests.test_review_playback_checks_the_recording_limit_even_for_a_weight_suffix"
     , "tests.test_lora_review_integration.ReviewIntegrationTests.test_full_blind_review_flow_over_real_evidence"
     , "tests.test_lora_review_integration.ReviewIntegrationTests.test_mutated_checkpoint_rejects_a_stale_submission"
   ]
@@ -25497,6 +25500,7 @@
   ]
   , "test_synthesis_recovery_serving": [
     "tests.test_synthesis_recovery_serving.RecoveryServingTests.test_actual_engine_method_and_module_function_overrides_are_unqualified"
+    , "tests.test_synthesis_recovery_serving.RecoveryServingTests.test_an_oversized_recording_named_like_weights_is_refused_before_loading"
     , "tests.test_synthesis_recovery_serving.RecoveryServingTests.test_clone_admission_refuses_invalid_references_and_policies_before_loading"
     , "tests.test_synthesis_recovery_serving.RecoveryServingTests.test_clone_dispatch_binds_reference_and_request_and_rejects_drift"
     , "tests.test_synthesis_recovery_serving.RecoveryServingTests.test_custom_capture_binds_the_take_code_and_only_library_callables"
@@ -28747,6 +28751,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_link_to_another_character_is_a_chosen_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_name_that_stays_keeps_its_card_and_its_links"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_preset_that_was_picked_on_the_page_is_never_replaced"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_recording_behind_a_linked_folder_of_an_adapter_does_not_take_over"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_state_of_alice_that_was_linked_to_al_speaks_with_his_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_state_or_a_style_that_was_set_before_a_voice_is_not_lost"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_cannot_speak_does_not_replace_one_that_does"
@@ -28759,6 +28764,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_groups_and_links_of_other_characters_follow_the_join"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_her_own_unfinished_voice_gives_way_but_a_link_does_not"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_her_own_voice_stays_if_a_line_can_use_it"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_join_checks_the_resolved_recording_under_the_family_lock_without_reading_audio"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_no_part_of_a_voice_that_takes_over_is_unfinished"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_the_button_for_stable_seeds_chooses_no_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_the_default_voice_counts_as_chosen_when_somebody_set_something_for_it"

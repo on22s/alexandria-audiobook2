@@ -380,7 +380,7 @@ _REASON_TEXT = {
     "voice_invalid": "the voice timeline is malformed",
     "lines_invalid": "the saved delivery clip assignments are malformed",
     "speaker_mismatch": "the line is not spoken by this voice",
-    "file_missing": "the clip file is missing",
+    "file_missing": "the clip file is missing or unreadable",
     "clip_changed": "the clip file changed after it was registered",
     "reference_changed": "the voice's reference audio changed after the clip was made",
 }

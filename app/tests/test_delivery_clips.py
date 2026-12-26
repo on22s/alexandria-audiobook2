@@ -1151,7 +1151,9 @@ class ViewDigestCacheTests(unittest.TestCase):
                 with patch("voice_manifest." + limit, size - 1):
                     problem = {"speaker": "ALICE", "clip": "whisper", "reason": "file_missing"}
                     self.assertEqual({0: {"delivery_clip_problem": problem}}, get_delivery_clip_views(voices, book))
-                    self.assertEqual({0: [problem]}, get_delivery_clip_problems(voices, book))
+                    problems = get_delivery_clip_problems(voices, book)
+                    self.assertEqual({0: [problem]}, problems)
+                    self.assertIn("the clip file is missing or unreadable", get_delivery_clip_refused_lines(problems))
                 with patch("voice_manifest." + limit, size), counted_reads() as reads:
                     self.assertEqual({0: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
                     self.assertEqual([], reads)

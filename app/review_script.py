@@ -1998,7 +1998,7 @@ def _is_voice_usable(card, config, busy_folders=None):
     from lora_evidence import GENERATION_FILES
     from tts import _resolve_asset_path, voice_category
     from tts_capabilities import get_tts_backend_capabilities
-    from voice_manifest import get_adapter_asset_snapshot, get_bounded_asset_file_info, get_resolved_adapter_path
+    from voice_manifest import ensure_adapter_asset_file_info, get_resolved_adapter_path
     kind, folder, busy = voice_category(card), None, set() if busy_folders is None else busy_folders
     try:
         if kind not in get_tts_backend_capabilities(get_tts_model_settings(config)["mode"])["voice_categories"]:
@@ -2007,20 +2007,14 @@ def _is_voice_usable(card, config, busy_folders=None):
         if not path:
             return True
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
-        if kind == "clone":
-            try:
-                info, _ = get_bounded_asset_file_info(path, recording=True)
-            except FileNotFoundError:
-                pass  # A renamed adapter can still have the reference.
-            else:
-                return info.st_size > 0
         if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
             return True
         folder = os.path.dirname(path if kind == "lora" else os.path.dirname(path))
         if folder in busy:
             return True
-        if kind == "clone":  # a recording in the folder of a renamed adapter is found by the reader of the renderer
-            return bool(get_adapter_asset_snapshot(path, recording=True)[1])
+        if kind == "clone":
+            info, _ = ensure_adapter_asset_file_info(path, recording=True)
+            return info.st_size > 0
         adapter = get_resolved_adapter_path(path)
         return all(os.path.isfile(os.path.join(adapter, name)) for name in GENERATION_FILES)
     except TimeoutError:  # another program holds the adapter list, so nothing is known against this voice

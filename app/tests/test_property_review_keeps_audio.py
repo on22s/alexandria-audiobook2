@@ -381,6 +381,10 @@ class JoinAgreesWithDispatchTests(unittest.TestCase):
             "large renamed recording": {**clone, "ref_audio": "lora_models/before/large.bin"}}
         if can_symlink():
             voices["recording is a link"] = {**clone, "ref_audio": "designed_voices/linked.wav"}
+            voices["recording in a linked bundle folder"] = {
+                **clone, "ref_audio": "lora_models/a/linked/ref_sample.wav"}
+            voices["recording in a real bundle folder"] = {
+                **clone, "ref_audio": "lora_models/a/real/ref_sample.wav"}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": folder}), \
                 patch("voice_manifest.MAX_VOICE_ASSET_BYTES", 8):
             for name in ("designed_voices", "lora_models/a", "lora_models/half"):
@@ -392,6 +396,12 @@ class JoinAgreesWithDispatchTests(unittest.TestCase):
             Path(folder, "lora_models/a/large.bin").write_bytes(b"RIFF large")
             if "recording is a link" in voices:
                 Path(folder, "designed_voices/linked.wav").symlink_to(Path(folder, "designed_voices/a.wav"))
+                bundle = Path(folder, "lora_models/a")
+                (bundle / "real").mkdir()
+                (bundle / "real/ref_sample.wav").write_bytes(b"RIFF")
+                (bundle / "linked").symlink_to(bundle / "real", target_is_directory=True)
+                Path(folder, "lora_models/adapter_id_aliases.json").write_text(
+                    json.dumps({"version": 1, "aliases": {"before": "a"}}), encoding="utf-8")
             Path(folder, "lora_models/manifest.json").write_text(json.dumps([{"id": "a", "previous_ids": ["before"]}]), encoding="utf-8")
             seen = set()
             for mode in ("local", "external"):

@@ -1,5 +1,7 @@
 """Serving guards refuse dependency drift; transient tokenizer work stays semantic."""
 import json
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -30,6 +32,21 @@ class RecoveryServingTests(unittest.TestCase):
                         tts.CloneRequest(request.ref_audio_path, request.ref_text, 2**64)):
                 with self.subTest(request=bad), self.assertRaises(RecoveryIdentityUnavailable):
                     serving.capture_native_clone_serving_identity(engine, bad)
+        loader.assert_not_called()
+
+    def test_an_oversized_recording_named_like_weights_is_refused_before_loading(self):
+        from unittest.mock import Mock
+        engine = tts.TTSEngine({'tts': {'mode': 'local', 'compile_codec': False}})
+        loader = Mock(side_effect=AssertionError('must not load'))
+        expected = {**tts._RAW_CLONE_METHODS, '_init_local_clone': loader}
+        with tempfile.TemporaryDirectory() as folder:
+            recording = Path(folder, 'reference.bin')
+            recording.write_bytes(b'RIFF')
+            request = tts.CloneRequest(str(recording), 'Synthetic reference.', 42)
+            with patch.object(engine, '_init_local_clone', loader), patch.object(tts, '_RAW_CLONE_METHODS', expected), \
+                    patch('voice_manifest.MAX_VOICE_ASSET_BYTES', 3):
+                with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'clone_reference_or_loader_unavailable'):
+                    serving.capture_native_serving_identity(engine, request)
         loader.assert_not_called()
 
     def test_clone_dispatch_binds_reference_and_request_and_rejects_drift(self):

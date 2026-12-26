@@ -183,8 +183,12 @@ sys.exit('accepted a FIFO')
                 asset = folder / 'ref.wav'
                 asset.write_bytes(data)
                 if len(data) <= limit:
+                    info, _ = manifest.ensure_adapter_asset_file_info(request / asset.name, recording=True)
+                    self.assertEqual(len(data), info.st_size)
                     self.assertEqual((str(asset), data), manifest.get_adapter_asset_snapshot(str(request / asset.name)))
                 else:
+                    with self.assertRaisesRegex(ValueError, 'size limit'):
+                        manifest.ensure_adapter_asset_file_info(request / asset.name, recording=True)
                     with self.assertRaisesRegex(ValueError, 'size limit'):
                         manifest.get_adapter_asset_snapshot(request / asset.name)
 

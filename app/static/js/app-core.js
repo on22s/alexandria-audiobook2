@@ -303,7 +303,7 @@
                 voice_invalid: () => t('delivery.reason.voice_invalid', 'the voice timeline is malformed'),
                 lines_invalid: () => t('delivery.reason.lines_invalid', 'the saved delivery clip assignments are malformed'),
                 speaker_mismatch: () => t('delivery.reason.speaker_mismatch', 'the line is not spoken by this voice'),
-                file_missing: () => t('delivery.reason.file_missing', 'the clip file is missing'),
+                file_missing: () => t('delivery.reason.file_missing', 'the clip file is missing or unreadable'),
                 clip_changed: () => t('delivery.reason.clip_changed', 'the clip file changed after it was registered'),
                 reference_changed: () => t('delivery.reason.reference_changed', "the voice's reference audio changed after the clip was made"),
             };

@@ -1,4 +1,5 @@
 """Strict, dependency-free reads for standalone Voice Lab manifest writers."""
+from contextlib import contextmanager
 import copy
 import hashlib
 import io
@@ -287,8 +288,9 @@ def _read_asset_file(path, consume, *, recording):
         os.close(fd)
 
 
-def _read_adapter_asset(asset_path, consume, *, recording):
-    """Keep the family lock through the last byte of a renamed adapter asset."""
+@contextmanager
+def _ensure_adapter_asset_path(asset_path):
+    """Resolve the asset while holding any adapter family lock."""
     from pathlib import Path
     from adapter_checkpoint_transaction import ensure_adapter_checkpoint
     from adapter_publication import get_adapter_publication_owner
@@ -310,10 +312,22 @@ def _read_adapter_asset(asset_path, consume, *, recording):
             if (os.path.commonpath([str(current), parent]) != str(current)
                     or os.path.normcase(parent) != os.path.normcase(str(resolved.parent))):
                 raise ValueError('Adapter reference must be a regular file inside its bundle')
-            _read_asset_file(resolved, consume, recording=recording)
-            return str(resolved)
-    _read_asset_file(asset_path, consume, recording=recording)
-    return asset_path
+            yield str(resolved)
+    else:
+        yield asset_path
+
+
+def ensure_adapter_asset_file_info(asset_path, *, recording=False):
+    """Recover the adapter checkpoint if needed and check the resolved file."""
+    with _ensure_adapter_asset_path(asset_path) as resolved:
+        return get_bounded_asset_file_info(resolved, recording=recording)
+
+
+def _read_adapter_asset(asset_path, consume, *, recording):
+    """Keep the family lock through the last byte of an adapter asset."""
+    with _ensure_adapter_asset_path(asset_path) as resolved:
+        _read_asset_file(resolved, consume, recording=recording)
+        return resolved
 
 
 def get_adapter_asset_snapshot(asset_path, *, recording=False):
