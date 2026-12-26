@@ -1116,6 +1116,21 @@ class DividerRestoreTests(unittest.TestCase):
                 with self.subTest(moved=moved, kept=kept, mode=mode):
                     self.assertEqual(rows, self.run_step1(source, rows, LLMGenParams(segmentation=mode)))
 
+    def test_a_moved_numeral_divider_is_saved_once(self):
+        first, second = "雨が港に降った。", "波が桟橋を洗った。"
+        closing = "風が港の門を揺らしている。灯台の明かりが水面に映った。見張りは船が着くまで寒い埠頭で待っていた。"
+        divider = "〇 〇 〇"
+        source = "\n\n".join((first, divider, second, closing))
+        moved = _rows(("NARRATOR", first), ("NARRATOR", second), ("NARRATOR", divider),
+                      ("NARRATOR", closing))
+        dropped = _rows(("NARRATOR", first), ("NARRATOR", second), ("NARRATOR", closing))
+        restored = [dropped[0], moved[2], *dropped[1:]]
+        for mode in ("auto", "llm", "lexical"):
+            with self.subTest(mode=mode):
+                params = LLMGenParams(segmentation=mode)
+                self.assertEqual(moved, self.run_step1(source, moved, params))
+                self.assertEqual(restored, self.run_step1(source, dropped, params))
+
     def test_a_matching_sign_only_counts_in_its_own_run(self):
         first, second, third, last = "The sun went down.", "Evening came.", "The stars rose.", "The wind blew."
         source = "\n\n".join((first, "***", "___", "◆", second, third, "___", last))
@@ -1423,6 +1438,44 @@ class DividerRecoveryTests(unittest.TestCase):
         self.assertTrue(result["accepted"], result)
         self.assertEqual(rows, json.loads(path.read_bytes())["segmented"])
         self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
+
+    def test_a_moved_numeral_divider_does_not_refuse_paste(self):
+        from routers import script
+        from tests.test_issue_3250_3098_step1_recovery import (
+            ManualRecoveryAgreementTests,
+            ManualRecoveryLegacyGateTests,
+        )
+
+        first, second = "Rain fell on the pier.", "Snow covered the boats."
+        last = (
+            "The wind blew through the gate and swept the empty street all the way up to the market. "
+            "The harbor master left a light on in each room while the rest of the town slept. "
+            "He set his coat on the chair and watched the water climb the steps near the boathouse. "
+            "At dawn he brought a lamp to the pier and helped the sailors tie their boats to the posts."
+        )
+        divider = "〇 〇 〇"
+        source = "\n\n".join((first, divider, second, last))
+        for sign in ("—", "★"):
+            rows = _rows(("NARRATOR", f"{first} {sign} {second}"), ("NARRATOR", divider), ("NARRATOR", last))
+            with self.subTest(sign=sign, recorded=False), ExitStack() as stack:
+                legacy = ManualRecoveryLegacyGateTests()
+                stack.callback(legacy.doCleanups)
+                root, script_path = legacy._legacy(source)
+                result = legacy._apply(root, script_path, rows)
+                self.assertTrue(result["accepted"], result)
+                path = Path(worker.three_pass_checkpoint_path(script_path))
+                self.assertEqual(rows, json.loads(path.read_bytes())["segmented"])
+            with self.subTest(sign=sign, recorded=True), ExitStack() as stack:
+                recorded = ManualRecoveryAgreementTests()
+                stack.callback(recorded.doCleanups)
+                path, token, admitted = recorded._failed_segment(source)
+                self.assertEqual(source, admitted)
+                result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+                self.assertTrue(result["accepted"], result)
+                saved = json.loads(path.read_bytes())
+                self.assertEqual(rows, saved["segmented"])
+                self.assertEqual([len(rows)], saved["segment_chunk_counts"])
+                self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
 
     def test_a_leading_sign_can_pause_after_the_previous_chunk_in_recorded_paste(self):
         from project import DEFAULT_PAUSE_MS, group_into_chunks

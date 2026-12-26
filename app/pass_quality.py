@@ -6647,6 +6647,17 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             audible_move = True
         moved_tokens.update(get_gap_tokens(reply, typed, pos))
 
+    # Ideographic zeros can be spoken, so a relocated numeral divider may
+    # occupy no pause. Limit repairs to zeros that the reply actually lacks.
+    zeros_left = source_text.count("〇") - reply.count("〇")
+
+    def reserve_zeros(change):
+        nonlocal zeros_left
+        if change > max(0, zeros_left):
+            return False
+        zeros_left -= change
+        return True
+
     edits, insertions = defaultdict(list), defaultdict(list)
     for pos, (replacements, drops, splits, src_pos) in repairs.items():
         displaced = moved and bool(drops)
@@ -6670,6 +6681,9 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 removed, added = before - after, after - before
                 if heard is None or before == after or not (removed <= extra and added <= missing):
                     continue
+            if not reserve_zeros(divider.count("〇") - reply[left:right].count("〇")):
+                continue
+            if displaced:
                 missing.subtract(added)
                 extra.subtract(removed)
             edits[index].append((left, right, divider))
@@ -6681,9 +6695,15 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 edits[index].append((left, right, ""))
         for left, right, dividers in drops:
             index = row_at(right)
-            if left == 0 or right == len(reply) or row_at(left) != index:
+            separate = left == 0 or right == len(reply) or row_at(left) != index
+            if not separate and not eligible(index):
+                continue
+            dividers = [divider for divider in dividers if reserve_zeros(divider.count("〇"))]
+            if not dividers:
+                continue
+            if separate:
                 insertions[len(entries) if right == len(reply) else index].extend(dividers)
-            elif eligible(index):
+            else:
                 edits[index].append((left, right, "\n\n".join(dividers)))
 
     rebuilt = []
