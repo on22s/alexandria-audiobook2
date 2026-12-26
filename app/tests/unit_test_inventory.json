@@ -5768,6 +5768,7 @@
   ]
   , "test_corpus_dispatch_identity": [
     "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_apostrophes_in_repository_and_output_survive_plan_run_and_aggregate"
+    , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_linked_output_rebuilds_the_saved_report_but_never_follows_a_lock_link"
     , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_python_source_in_repository_path_is_inert_data"
     , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_same_stem_audio_dispatches_distinct_datasets_and_repeats_stably"
   ]
@@ -17022,6 +17023,17 @@
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_one_category_is_enough_and_disabled_enrichment_ignores_categories"
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_rule_does_not_mutate_its_input"
     , "tests.test_preparer_enrichment_settings.PreparerEnrichmentSettingsTests.test_rule_refuses_enrichment_with_nothing_selected"
+  ]
+  , "test_preparer_file_locks": [
+    "tests.test_preparer_file_locks.PreparerFileLockTests.test_corpus_reuses_a_write_only_lock"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_invalid_descriptor_and_stat_error_close_the_file"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_invalid_volume_releases_the_family_lock"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_link_swap_at_open_and_inherited_alias_are_refused"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_linked_directory_policy_matches_each_client"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_lock_links_never_create_or_lock_the_target"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_nonregular_files_are_refused_before_locking"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_regular_file_excludes_contenders_and_releases_on_exit"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_windows_opens_the_link_itself_and_closes_an_unconverted_handle"
   ]
   , "test_preparer_free_name_properties": [
     "tests.test_preparer_free_name_properties.PreparerFreeNamePropertyTests.test_conflicting_manifests_claiming_same_volume_fail_closed_for_both_owners"
