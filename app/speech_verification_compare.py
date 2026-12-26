@@ -2,6 +2,7 @@
 from collections import Counter
 import difflib
 import hashlib
+from itertools import groupby
 import re
 import unicodedata
 
@@ -193,7 +194,7 @@ def _get_amount_start(rows, index):
     return index - 1
 
 
-def _is_currency_reading(words, text, rows, index):
+def _is_currency_reading(words, text, rows, index, *, allow_unspecified_dollar=False):
     """Match a complete spoken unit to the symbol on the other side of the alignment."""
     if not 1 <= len(words) <= 3 or words[-1] not in _CURRENCY_UNITS:
         return False
@@ -204,36 +205,52 @@ def _is_currency_reading(words, text, rows, index):
     while (amount and rows[amount][0].isdigit() and rows[amount - 1][0].isdigit()
            and text[rows[amount - 1][2]:rows[amount][1]] in ('.', ',')):
         amount -= 1
+    # Written-out amounts can have more than one word before the scale.
+    while amount and rows[amount][0] in _NUMBER_WORDS:
+        previous = amount - 1
+        gap = text[rows[previous][2]:rows[amount][1]]
+        if not (gap.isspace() or gap == '-'):
+            break
+        if (rows[previous][0] == 'and' and previous and rows[previous - 1][0] in _AMOUNT_SCALES
+                and text[rows[previous - 1][2]:rows[previous][1]].isspace()):
+            previous -= 1
+        if rows[previous][0] not in _NUMBER_WORDS:
+            break
+        amount = previous
     start = rows[amount][1]
     symbol = text[start - 1:start]
     name = ' '.join(words[:-1])
     if symbol == '$' and words[-1] in ('dollar', 'dollars'):
         if name and amount and rows[amount - 1][2] == start - 1:
             return _SPOKEN_CURRENCIES.get(rows[amount - 1][0].upper(), '').casefold() == name
-        return not name or name in _DOLLAR_NAMES
+        # ASR may omit a qualifier when it writes a bare dollar sign. An
+        # inserted qualifier must have a corresponding code in the source.
+        return not name or (allow_unspecified_dollar and name in _DOLLAR_NAMES)
     if symbol == '£' and words[-1] in ('pound', 'pounds'):
         return name in ('', 'british')
     return symbol == '€' and not name and words[-1] in ('euro', 'euros')
 
 
-def _get_internal_insert_defect(hypothesis, expected_index, wanted_rows,
-                                observed_from, observed, expected_counts,
-                                function_words, note_flags):
+def _get_internal_insert_defect(spoken, expected_index, wanted_rows,
+                                observed_from, observed_to, observed, expected_counts,
+                                function_words):
     # Between two expected words, so a matched word stands on each side.
     if not 0 < expected_index < len(wanted_rows):
         return None
-    spoken = [word for offset, word in enumerate(hypothesis)
-              if not note_flags[observed_from + offset]]
     if not spoken:
         return None
     if len(spoken) >= _REPEATED_PHRASE_MIN_WORDS:
         shared = sum(1 for word in spoken if word in expected_counts)
         if shared * 2 >= len(spoken):
             return 'repeated_phrase'
+    # A matching code was already handled by _is_currency_reading. An
+    # added qualifier, even a short one like "US", is speech, not a digit.
+    if spoken[-1] in ('dollar', 'dollars') and ' '.join(spoken[:-1]) in _DOLLAR_NAMES:
+        return 'junk_insertion'
     # "£250" can come back as "250 pounds", "€20" as "20 euros", "#7" as
     # "number 7", and "£5 million" as "5 million pounds".
     amount = _get_amount_start(wanted_rows, expected_index)
-    if (_has_digit([observed[observed_from - 1], observed[observed_from + len(hypothesis)]])
+    if (_has_digit([observed[observed_from - 1], observed[observed_to]])
             or 0 <= amount < expected_index - 1 and _has_digit([wanted_rows[amount][0]])):
         return None
     if any(_is_junk_candidate_word(word, expected_counts, function_words) for word in spoken):
@@ -263,17 +280,34 @@ class SpeechComparisonUnavailable(ValueError):
     """An explicit comparison bound/notation prevents an honest whole comparison."""
 
 
+_OPTIONAL_POINTS = re.compile(r'[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7\u064b-\u0652\u0670\ufb1e]')
+
+
+def _get_point_group(char):
+    if '\u064b' <= char <= '\u0650' or char == '\u0652':
+        return 'arabic_vowel'
+    if '\u05b0' <= char <= '\u05bb' or char == '\u05c7':
+        return 'hebrew_vowel'
+    if char in ('\u05c1', '\u05c2'):
+        return 'shin_sin'
+    if char in ('\u05bc', '\u05bf', '\ufb1e'):
+        return 'hebrew_consonant'
+    return char
+
+
 def _get_marked_word_tokens(text):
     # Keep word_timing's apostrophe, silent-character and offset rules. Its
     # \w skips marks, so mask them as word characters and restore in order,
-    # including literal underscores. Only optional vowel points may disappear.
+    # including literal underscores.
     masked = list(text)
     replacements = []
     base = ''
+    seen_groups = set()
     for index, char in enumerate(text):
         category = unicodedata.category(char)
         if not category.startswith('M'):
             base = char
+            seen_groups.clear()
             if char == '_':
                 replacements.append(char)
             continue
@@ -282,12 +316,21 @@ def _get_marked_word_tokens(text):
         if (not base.isalpha() or not unicodedata.name(base, '').startswith(script + ' ')
                 or category not in ('Mn', 'Mc')):
             raise SpeechComparisonUnavailable('unsupported_combining_notation')
-        if script in ('THAI', 'DEVANAGARI'):
-            replacements.append(char)
-        elif '\u064b' <= char <= '\u0652' or char == '\u0670' or name.startswith('HEBREW POINT '):
-            replacements.append('')
-        else:
+        group = _get_point_group(char)
+        if '\u0e48' <= char <= '\u0e4b':
+            group = 'thai_tone'
+        elif name.startswith('DEVANAGARI VOWEL SIGN ') or char == '\u094d':
+            group = 'devanagari_vowel'
+        elif group == 'hebrew_vowel':
+            # Hebrew can have two distinct vowel points on the same letter.
+            group = char
+        if (script not in ('THAI', 'DEVANAGARI', 'ARABIC', 'HEBREW')
+                or (script in ('ARABIC', 'HEBREW') and not _OPTIONAL_POINTS.fullmatch(char))
+                or (group == 'shin_sin' and base != '\u05e9')
+                or group in seen_groups):
             raise SpeechComparisonUnavailable('unsupported_combining_notation')
+        seen_groups.add(group)
+        replacements.append(char)
         masked[index] = '_'
     original = iter(replacements)
     return [(''.join(next(original) if char == '_' else char for char in word), start, end)
@@ -311,6 +354,55 @@ def _get_validated_tokens_with_offsets(text):
 
 def get_comparison_tokens(text):
     return [word for word, _, _ in _get_validated_tokens_with_offsets(text)[1]]
+
+
+def _get_optional_point_groups(word):
+    position = -1
+    groups = {}
+    for char in word:
+        if _OPTIONAL_POINTS.fullmatch(char):
+            groups.setdefault((position, _get_point_group(char)), set()).add(char)
+        else:
+            position += 1
+    return groups
+
+
+def _have_compatible_points(left, right):
+    return all(left[key] <= right[key] or right[key] <= left[key] for key in left.keys() & right.keys())
+
+
+def get_speech_token_opcodes(wanted, observed):
+    """Align once, retaining explicit readings of a repeated spelling."""
+    words = set(wanted + observed)
+    if not any(_OPTIONAL_POINTS.search(word) for word in words):
+        yield from difflib.SequenceMatcher(None, wanted, observed, autojunk=False).get_opcodes()
+        return
+    # A missing point can match either written vowel, but the two written
+    # vowels cannot match each other. Use points present on every occurrence
+    # to disambiguate repeats during alignment. Check the remaining points
+    # on each aligned pair, where omissions can differ from word to word.
+    bare = {word: _OPTIONAL_POINTS.sub('', word) for word in words}
+    points = {word: _get_optional_point_groups(word) for word in words}
+    shared = {}
+    for word, groups in points.items():
+        slots = {slot for slot, marks in groups.items() if len(marks) == 1}
+        shared.setdefault(bare[word], slots).intersection_update(slots)
+    keys = {word: (stem, frozenset((slot, mark) for slot in shared[stem] for mark in points[word][slot]))
+            for word, stem in bare.items()}
+    matcher = difflib.SequenceMatcher(None, [keys[word] for word in wanted],
+                                      [keys[word] for word in observed], autojunk=False)
+    for opcode in matcher.get_opcodes():
+        kind, left, right, start, end = opcode
+        if kind != 'equal':
+            yield opcode
+            continue
+        pairs = zip(wanted[left:right], observed[start:end], strict=True)
+        compatible = (_have_compatible_points(points[a], points[b]) for a, b in pairs)
+        for same, run in groupby(compatible):
+            size = sum(1 for _ in run)
+            yield ('equal' if same else 'replace'), left, left + size, start, start + size
+            left += size
+            start += size
 
 
 def _get_digest(text):
@@ -355,7 +447,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
     function_words = _get_function_words(language)
     note_flags = _get_sound_note_flags(observed_text, observed_rows)
     expected_counts, observed_counts = Counter(wanted), Counter(observed)
-    for kind, left, right, start, end in difflib.SequenceMatcher(None, wanted, observed, autojunk=False).get_opcodes():
+    for kind, left, right, start, end in get_speech_token_opcodes(wanted, observed):
         if kind == 'equal':
             matched += right - left
             continue
@@ -363,11 +455,15 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             raise SpeechComparisonUnavailable('diagnostic_block_limit')
         reference, hypothesis = wanted[left:right], observed[start:end]
         reasons = []
+        spoken = []
+        if kind == 'insert':
+            spoken = [word for offset, word in enumerate(hypothesis, start) if not note_flags[offset]]
         # An amount can align exactly while its unit appears as a separate
         # insertion or deletion. Exclude only that unit from both the phrase
         # checks and the length threshold, even on a six-word line.
-        currency = ((kind == 'insert' and _is_currency_reading(hypothesis, wanted_text, wanted_rows, left))
-                    or (kind == 'delete' and _is_currency_reading(reference, observed_text, observed_rows, start)))
+        currency = ((kind == 'insert' and _is_currency_reading(spoken, wanted_text, wanted_rows, left))
+                    or (kind == 'delete' and _is_currency_reading(
+                        reference, observed_text, observed_rows, start, allow_unspecified_dollar=True)))
         if currency or _is_numeric(reference + hypothesis):
             reasons.append('numeric_normalization')
         if (ambiguity.intersection(reference) or
@@ -387,12 +483,12 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
         if kind == 'insert':
             if currency:
                 continue
-            if left < len(wanted) and hypothesis in (['hashtag'], ['hash', 'tag'], ['hash']):
+            if left < len(wanted) and spoken in (['hashtag'], ['hash', 'tag'], ['hash']):
                 offset = wanted_rows[left][1]
                 if offset and wanted_text[offset - 1] == '#':
                     continue
-            defect = _get_internal_insert_defect(hypothesis, left, wanted_rows,
-                start, observed, expected_counts, function_words, note_flags)
+            defect = _get_internal_insert_defect(spoken, left, wanted_rows,
+                start, end, observed, expected_counts, function_words)
             if defect:
                 block['internal_defect'] = defect
         if kind == 'delete':

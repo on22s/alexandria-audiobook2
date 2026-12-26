@@ -137,7 +137,9 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         result=get_speech_comparison('a '*1023,'a '*1023)
         self.assertEqual('no_transcript_difference',result['status'])
         self.assertEqual(MAX_TOKENS,get_speech_comparison('a '*MAX_TOKENS,'')['expected_words'])
-        for bad in ('่ไทย','क ्ष','َبيت','ש ׁ','1ִ','xि','กَ','ב่','دि','word\u0301','x\u20dd','\ufe0f'):
+        for bad in ('่ไทย','क ्ष','َبيت','ש ׁ','1ִ','xि','กَ','ב่','دि','word\u0301','x\u20dd','\ufe0f',
+                    'ก่้','ก่่','काि','कि्','قَُ','بَْ','אׁ','אׂ','שׁׂ','שׁׁ','בּֿ','בַַ',
+                    'ب\u0656','א\u0591','தமிழ்'):
             for pair in ((bad,'word'),('word',bad)):
                 with self.subTest(pair=pair),self.assertRaisesRegex(
                         SpeechComparisonUnavailable,'unsupported_combining_notation'):
@@ -148,7 +150,11 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
         for written, heard in [
                 ('วันนี้ ฟ้าใส','วันนี้ ฟ้าใส'), ('हिन्दी भाषा','हिन्दी भाषा'),
-                ('قِطٌّ صَغِيرٌ','قط صغير'), ('שָׁלוֹם עוֹלָם','שלום עולם')]:
+                ('قِطٌّ صَغِيرٌ','قط صغير'), ('שָׁלוֹם עוֹלָם','שלום עולם'),
+                ('كَتَبَ يَوْمًا','كَتب يوْمًا'), ('שָׁלוֹם עוֹלָם','שׁלום עוֹלם'),
+                ('مُدَرِّس كِتَاب','مدرّس كتاب'), ('שָּׁם בַּיִת','שׁם בית'),
+                ('كَتَبَ كتب','كتب كَتَبَ'), ('שָׁם שם','שם שָׁם'),
+                ('לִַם שָׁם','לִם שׁם'), ('كَتب كتِب','كتُب كَتب')]:
             for source, transcript in ((written,heard),(heard,written)):
                 with self.subTest(source=source,transcript=transcript):
                     result=get_speech_comparison(source,transcript)
@@ -160,12 +166,41 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                         self.assertNotEqual(result['expected_sha256'],result['transcript_sha256'])
 
     def test_tone_and_vowel_changes_are_not_boundary_changes(self):
-        for source, heard in [('ป่า','ป้า'),('दिन','दीन'),('कल','काल'),('कला','क्ला')]:
+        from persona_ref_check import score_reference_transcript
+
+        for source, heard in [('ป่า','ป้า'),('दिन','दीन'),('कल','काल'),('कला','क्ला'),
+                              ('كَتَبَ','كُتِبَ'),('שָׂם','שָׁם'),('שָׁם','שֵׁם'),
+                              ('בּ','בֿ'),('كُتب','كَتب'),('كتبَ','كتبُ')]:
             with self.subTest(source=source):
                 block,=get_speech_comparison(source,heard)['differences']
                 self.assertEqual([source],block['expected_tokens'])
                 self.assertEqual([heard],block['observed_tokens'])
                 self.assertNotIn('word_boundary_normalization',block['ambiguity'])
+                self.assertEqual(0.0,score_reference_transcript(source,transcript=heard)['score'])
+        self.assertEqual(1,score_reference_transcript('كَتَبَ كُتِبَ','كُتِبَ')['matched_words'])
+
+    def test_partial_points_preserve_the_positions_of_other_differences(self):
+        from persona_ref_check import score_reference_transcript
+
+        source='مَرْحَبًا كَتَبَ قَلَم שָׁלוֹם שָׂם'
+        heard='مرحبا كُتب قلم שׁלום שׁם'
+        for expected, transcript in ((source,heard),(heard,source)):
+            result=get_speech_comparison(expected,transcript)
+            self.assertEqual(3,result['matched_words'])
+            self.assertEqual([('replace',1,1),('replace',4,4)],[
+                (b['kind'],b['expected_from'],b['observed_from']) for b in result['differences']])
+            self.assertEqual(.6,score_reference_transcript(expected,transcript)['score'])
+        line='كَتَبَ قَلَم שָׁלוֹם'
+        for transcript,kind in [('كتب extra قلم שלום','insert'),('كتب שלום','delete'),
+                                ('كتب other שלום','replace')]:
+            block,=get_speech_comparison(line,transcript)['differences']
+            self.assertEqual((kind,1,1),(block['kind'],block['expected_from'],block['observed_from']))
+        self.assertEqual(1,score_reference_transcript('كَتَبَ كُتِبَ','كُتب')['matched_words'])
+        repeated=get_speech_comparison('كتب كَتب كتب كَتب كتب','كتب كُتب كتب كُتب كتب')
+        self.assertEqual(3,repeated['matched_words'])
+        self.assertEqual([(1,2,1,2),(3,4,3,4)],[
+            (b['expected_from'],b['expected_to'],b['observed_from'],b['observed_to'])
+            for b in repeated['differences']])
 
     def test_too_many_difference_blocks_is_unavailable_not_partial_evidence(self):
         source=' '.join('anchor'+str(i)+' apple' for i in range(40))
@@ -464,16 +499,26 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
     def test_currency_readings_require_the_unit_and_leave_other_speech_visible(self):
         for written, heard in [
                 ('£½ million','half a million pounds'),('£five million','five million pounds'),
+                ('£twenty-five million','twenty five million pounds'),
+                ('£twenty five million','twenty five million pounds'),
+                ('£one hundred and twenty five million','one hundred and twenty five million pounds'),
+                ('HK$5 million','5 million [music] Hong Kong dollars'),
+                ('HK$5 million','5 million Hong Kong dollars [music]'),
+                ('HK$5 million','$5 million'),('$5 million','5 million dollars'),
                 ('£five million','5 million pounds'),('5 million US dollars','US$5 million'),
                 ('HK$1,500.25 million','1,500.25 million Hong Kong dollars'),
                 ('€five million','five million euros'),('$five million','five million dollars'),
-                ('5 million US dollars','$5 million'),('5 million Canadian dollars','$5 million'),
+                ('5 Canadian dollars','$5'),('5 million US dollars','$5 million'),
+                ('5 million Canadian dollars','$5 million'),
                 ('5 million British pounds','£5 million'),('5 million Hong Kong dollars','HK$5 million'),
                 ('5 million New Zealand dollars','$5 million')]:
             with self.subTest(written=written,heard=heard):
                 result=get_speech_comparison(f'She paid {written} for rent.',f'She paid {heard} for rent.')
                 self.assertEqual('review',result['status'])
                 self.assertFalse(any(b.get('internal_defect') for b in result['differences']))
+                if written.endswith((' dollars',' pounds')):
+                    block,=[b for b in result['differences'] if b['kind']=='delete']
+                    self.assertIn('numeric_normalization',block['ambiguity'])
                 self.assertEqual([],get_material_regions(result))
                 self.assertEqual([],get_corroborated_regions(result,result))
         for written, heard in [
@@ -481,6 +526,15 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('£five million','five million pounds yesterday'),('£five million','five million dollars'),
                 ('HK$500','500 Hong Kong again'),('500','500 Hong Kong dollars'),
                 ('NZ$500','500 Hong Kong dollars'),('HK$500','500 Hong Kong dollars yesterday'),
+                ('$5 million','5 million Hong Kong dollars'),
+                ('$1,500.20','1,500.20 Hong Kong dollars'),
+                ('$5 million','5 million Canadian dollars'),('$5 million','5 million US dollars'),
+                ('HK$500','500 [music] New Zealand dollars'),
+                ('£twenty, five million','twenty five million pounds'),
+                ('£twenty and five million','twenty and five million pounds'),
+                ('£one hundred, and five million','one hundred and five million pounds'),
+                ('£about five million','about five million pounds'),
+                ('£twenty five million','twenty five million pounds yesterday'),
                 ('HK$5 million','5 million Hong Kong dollars Hong Kong dollars'),
                 ('HK$5 million','5 million Hong Kong vanished')]:
             with self.subTest(written=written,heard=heard):
@@ -492,6 +546,7 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         line='She wrote {} on the bright blue sign.'
         for written, heard, material in [
                 ('#winning','hashtag winning',False),('#winning','hash tag winning',False),
+                ('#winning','[music] hashtag winning',False),
                 ('#winning','hash winning',False),('winning','hash winning',True),
                 ('winning','hashtag winning',True),('#winning','hashtag banana winning',True),
                 ('#winning today','winning hashtag today',True),('#winning','banana winning',True)]:
@@ -789,6 +844,11 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 'The calm guide quietly noticed cannot beside the garden gate.')
             self.assertEqual([],get_material_regions(resplit))
         self.assertEqual(1,len(calls))
+        calls.clear()
+        with patch.object(comparison_module.difflib,'SequenceMatcher',CountingMatcher):
+            partial=get_speech_comparison('قَلَم كَتب كتب','قلم كُتب كتب')
+            self.assertEqual(2,partial['matched_words'])
+        self.assertEqual(1,len(calls))
         for source,heard in [('x'*20001,'x'),('a '*2049,'a'),('a '*1024,'a '*1024),
                              ('','heard'),('bad\ud800','bad'),('\u0301text','text')]:
             with self.subTest(length=len(source)),self.assertRaises(SpeechComparisonUnavailable):
@@ -817,6 +877,22 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(pair=st.sampled_from([('كَ','كُ'),('שׁ','שׂ'),('בָ','בַ'),('مِ','مْ')]),
+           before=st.integers(0,5),after=st.integers(0,5))
+    @example(pair=('كَ','كُ'),before=0,after=2)
+    @example(pair=('שׁ','שׂ'),before=1,after=0)
+    def test_optional_marks_may_be_missing_but_must_not_conflict(self,pair,before,after):
+        from persona_ref_check import score_reference_transcript
+
+        base=pair[0][0]
+        plain=base*(before+1+after)
+        left,right=(base*before+marked+base*after for marked in pair)
+        for source,heard in ((left,right),(right,left)):
+            self.assertEqual(1.0,score_reference_transcript(source,plain)['score'])
+            self.assertEqual(1.0,score_reference_transcript(plain,source)['score'])
+            self.assertEqual(0.0,score_reference_transcript(source,heard)['score'])
+            self.assertEqual('review',get_speech_comparison(source,heard)['status'])
+
     @given(place=st.sampled_from([('HK','Hong Kong'),('NZ','New Zealand'),('NT','New Taiwan')]),
            amount=st.integers(1,9999),scale=st.sampled_from(['',' million',' hundred thousand']))
     @example(place=('HK','Hong Kong'),amount=500,scale='')
@@ -832,6 +908,9 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
             self.assertEqual('review',result['status'])
             self.assertFalse(any(b.get('internal_defect') for b in result['differences']))
             self.assertEqual([],get_corroborated_regions(result,result))
+            added=get_speech_comparison(line.format('$'+str(amount)+scale),
+                                        line.format(f'{amount}{scale} {name} {unit}'))
+            self.assertEqual(1,len(get_corroborated_regions(added,added)))
 
     @given(words=st.lists(st.sampled_from(('ฟ้า','น้ำ','क्षेत्र','हिंदी','بيت','שיר','abc_def')),
                           min_size=1,max_size=10))

@@ -5,7 +5,6 @@ Copyright (c) 2026 Finrandojin). It uses AA2's existing whisper.cpp runtime,
 word timing decoder, speech comparison bounds, and tts.trim_edge_silence.
 """
 
-import difflib
 import logging
 import os
 from pathlib import Path
@@ -16,7 +15,7 @@ import uuid
 from persona_validation import is_unspaced_char
 from review_startup import get_safe_error
 from speech_verification_compare import (MAX_CELLS, MAX_TEXT, SpeechComparisonUnavailable,
-                                         get_comparison_tokens)
+                                         get_comparison_tokens, get_speech_token_opcodes)
 import whisper_cpp_runtime
 import word_timing
 
@@ -216,7 +215,7 @@ def score_reference_transcript(expected_text, transcript):
         raise SpeechComparisonUnavailable("empty_expected_speech")
     if (len(wanted) + 1) * (len(heard) + 1) > MAX_CELLS:
         raise SpeechComparisonUnavailable("comparison_limit")
-    changes = difflib.SequenceMatcher(None, wanted, heard, autojunk=False).get_opcodes()
+    changes = list(get_speech_token_opcodes(wanted, heard))
     matched = sum(end - start for kind, start, end, _, _ in changes if kind == "equal")
     differences = sum(kind != "equal" for kind, *_ in changes)
     return {
