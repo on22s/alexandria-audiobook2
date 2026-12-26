@@ -178,6 +178,72 @@ class GermanCutClosingMarkTests(unittest.TestCase):
                     expected[0]["text"] = "Dann geh."
                 self.assertEqual(expected, result)
 
+    def test_cut_closer_with_optional_inner_marks_omitted(self):
+        for left, right in (("‚", "‘"), ("‹", "›")):
+            chunks = ["Ada sagte: „Bitte", f"Frag {left}Ada{right}. Aber jetzt.“ Theo nickte."]
+            rows = [
+                {"type": "SPOKEN", "text": "Frag Ada."},
+                {"type": "SPOKEN", "text": "Aber jetzt.“"},
+                {"type": "NARRATOR", "text": "Theo nickte."},
+            ]
+            for mode in ("auto", "llm", "lexical"):
+                with self.subTest(inner=left + right, mode=mode):
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=(mode == "auto")))[1]
+                    calls, result = _run_segment(chunks[1], analysis, rows, segmentation=mode)
+                    expected = rows if mode != "auto" else [rows[0], {**rows[1], "text": "Aber jetzt."}, rows[2]]
+                    self.assertEqual(1, calls)
+                    self.assertEqual(expected, result)
+
+    def test_punctuation_variant_in_the_marked_row_still_binds_the_right_repeat(self):
+        chunks = ["Ada sagte: „Bitte", "Komm — jetzt. Komm — jetzt.“ Theo nickte."]
+        for mode in ("auto", "llm", "lexical"):
+            analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=(mode == "auto")))[1]
+            marked = {"type": "SPOKEN", "text": "Komm - jetzt.“"}
+            plain = {"type": "SPOKEN", "text": "Komm - jetzt."}
+            narrator = {"type": "NARRATOR", "text": "Theo nickte."}
+            with self.subTest(mode=mode):
+                calls, result = _run_segment(chunks[1], analysis, [plain, marked, narrator], segmentation=mode)
+                self.assertEqual(1, calls)
+                self.assertEqual([plain, plain if mode == "auto" else marked, narrator], result)
+                calls, result = _run_segment(chunks[1], analysis, [marked, plain, narrator], segmentation=mode)
+                self.assertEqual(2, calls)
+                self.assertFalse(result)
+
+    def test_changed_punctuation_before_the_closer_stops_alignment(self):
+        chunks = ["Ada sagte: „Bitte", "Komm schon! Geh jetzt.“ Theo nickte."]
+        rows = [
+            {"type": "SPOKEN", "text": "Komm schon."},
+            {"type": "SPOKEN", "text": "Geh jetzt.“"},
+            {"type": "NARRATOR", "text": "Theo nickte."},
+        ]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertIs(rows, pq.get_book_spelled_rows(chunks[1], rows, analysis))
+        self.assertFalse(pq.validate_segment_quality(chunks[1], rows, quote_analysis=analysis)["passed"])
+
+    def test_verified_closer_does_not_excuse_a_wrong_role_earlier_in_the_speech(self):
+        chunks = ["Ada sagte: „Bitte", "Komm schon. Geh jetzt.“ Theo nickte."]
+        rows = [
+            {"type": "NARRATOR", "text": "Komm schon."},
+            {"type": "SPOKEN", "text": "Geh jetzt.“"},
+            {"type": "NARRATOR", "text": "Theo nickte."},
+        ]
+        for auto in (False, True):
+            with self.subTest(auto=auto):
+                analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=auto))[1]
+                self.assertEqual("Geh jetzt.", pq.get_book_spelled_rows(chunks[1], rows, analysis)[1]["text"])
+                report = pq.validate_segment_quality(chunks[1], rows, quote_analysis=analysis, auto_quote_roles=auto)
+                self.assertFalse(report["passed"])
+
+    def test_book_spelling_that_restores_the_german_closer_still_leaves_it_out_of_speech(self):
+        chunks = ["Ada sagte: „Bitte", "Komm jetzt.“ Theo nickte."]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        # With a supplied span, book spelling changes the reply's straight quote to “.
+        analysis = {**analysis, "auto_quote_spans": [(-1, chunks[1].index("“"), "SPOKEN")]}
+        rows = [{"type": "SPOKEN", "text": 'Komm jetzt."'}, {"type": "NARRATOR", "text": "Theo nickte."}]
+        spelled = pq.get_book_spelled_rows(chunks[1], rows, analysis)
+        self.assertEqual([{"type": "SPOKEN", "text": "Komm jetzt."}, rows[1]], spelled)
+        self.assertEqual('Komm jetzt."', rows[0]["text"])
+
     def test_wrapped_row_before_exact_repeat_keeps_both_rows_in_order(self):
         repeated_rows = [
             {"type": "SPOKEN", "text": "am Tor."},

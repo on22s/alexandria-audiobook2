@@ -66,6 +66,25 @@ class GermanCutQuotePropertyTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertIs(misplaced, pq.get_book_spelled_rows(chunks[1], misplaced, analysis))
 
+    @given(phrase=_PHRASE, inner=st.sampled_from(("‚‘", "‹›")), auto_roles=st.booleans())
+    @example(phrase="am Tor", inner="‚‘", auto_roles=True)
+    def test_omitted_inner_marks_and_different_dashes_keep_the_closer_on_the_last_repeat(
+            self, phrase, inner, auto_roles):
+        chunks = ["Ada sagte: „Bitte", f"Lies {inner[0]}{phrase}{inner[1]}. Komm — jetzt. Komm — jetzt.“ Theo nickte."]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=auto_roles))[1]
+        lead = {"type": "SPOKEN", "text": f"Lies {phrase}."}
+        plain = {"type": "SPOKEN", "text": "Komm - jetzt."}
+        marked = {"type": "SPOKEN", "text": "Komm - jetzt.“"}
+        tail = {"type": "NARRATOR", "text": "Theo nickte."}
+        rows = [lead, plain, marked, tail]
+        report = pq.validate_segment_quality(chunks[1], rows, quote_analysis=analysis, auto_quote_roles=auto_roles)
+        self.assertTrue(report["passed"], report["findings"])
+        self.assertEqual([lead, plain, plain, tail], pq.get_book_spelled_rows(chunks[1], rows, analysis))
+        misplaced = [lead, marked, plain, tail]
+        report = pq.validate_segment_quality(chunks[1], misplaced, quote_analysis=analysis, auto_quote_roles=auto_roles)
+        self.assertFalse(report["passed"])
+        self.assertIs(misplaced, pq.get_book_spelled_rows(chunks[1], misplaced, analysis))
+
     @given(phrase=_PHRASE, auto_roles=st.booleans())
     @example(phrase="Ich komme", auto_roles=True)
     def test_cut_opener_is_independent_of_the_previous_closer(self, phrase, auto_roles):

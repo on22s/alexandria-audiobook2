@@ -6193,17 +6193,6 @@ def _split_spelling_gap(source, start, end, tail, head, silent):
     return stop, begin, set(marks).difference(ended, opened, silent)
 
 
-def _match_source_slice(source, text, cursor):
-    """-> (start, end) of `text` in `source` from `cursor` (exact or collapsed whitespace), else None."""
-    parts = text.split()
-    if not parts:
-        return None
-    # A later exact repeat must not jump over an earlier wrapped row.
-    pattern = re.compile(r"\s+".join(re.escape(part) for part in parts))
-    match = pattern.search(source, cursor)
-    return match.span() if match is not None else None
-
-
 def _get_german_cut_boundary_marks(source, analysis):
     """-> (carried_close, open_marks) offsets of cut German „…“ boundary marks in `source` (#3790)."""
     if not isinstance(source, str) or not source or not isinstance(analysis, dict):
@@ -6273,50 +6262,54 @@ def _get_german_cut_stripped_rows(source, entries, analysis):
     if carried_close is None and not open_marks:
         return entries
 
-    def get_gap_tokens(text):
-        # Keep words and punctuation, allowing changes in spacing and spelling.
-        return _AUTO_WORDS.findall(_fold_spelling(_fold_word_text(text)).casefold())
+    def get_alignment_tokens(text):
+        # The regular gate judges omitted inner quotes. For alignment, fold
+        # German and Swiss single marks along with the usual spelling marks.
+        folded = _fold_spelling(_fold_word_text(text)).casefold()
+        return [token for token in _AUTO_WORDS.findall(folded) if token not in ("‚", "‹", "›")]
 
-    unused_opens = set(open_marks)
+    marks = dict.fromkeys(open_marks, "„")
+    if carried_close is not None:
+        marks[carried_close] = "“"
+    book_tokens = []
+    unused_opens = set()
+    close_after = None
     cursor = 0
-    unplaced_tokens = []
+    for offset, mark in sorted(marks.items()):
+        book_tokens.extend(get_alignment_tokens(source[cursor:offset]))
+        if mark == "„":
+            unused_opens.add(len(book_tokens))
+        else:
+            close_after = len(book_tokens)
+        cursor = offset + 1
+    book_tokens.extend(get_alignment_tokens(source[cursor:]))
+
+    start = 0
     changed = False
     result = []
-    for row in entries:
+    for index, row in enumerate(entries):
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-            result.append(row)
-            continue
-        raw_text = row["text"]
-        text = raw_text.strip()
-        placed = _match_source_slice(source, text, cursor)
-        # A later repeat can match only if preceding rows cover the gap.
-        # Leave an unmatched row for the ordinary gate without moving the cursor.
-        if placed is None or get_gap_tokens(source[cursor:placed[0]]) != unplaced_tokens:
-            unplaced_tokens.extend(get_gap_tokens(text))
-            result.append(row)
-            continue
-        start, end = placed
-        cursor = end
-        unplaced_tokens.clear()
-        if row.get("type") != "SPOKEN":
-            result.append(row)
-            continue
+            result.extend(entries[index:])
+            break
+        text = row["text"].strip()
+        row_tokens = get_alignment_tokens(text)
+        end = start + len(row_tokens)
+        # Every earlier row must already account for its share of the book.
+        # Searching ahead would let a repeated phrase borrow a later mark.
+        if book_tokens[start:end] != row_tokens:
+            result.extend(entries[index:])
+            break
         new_text = text
-        if new_text.startswith("„") and start in unused_opens:
-            candidate = new_text[1:]
-            if candidate.strip():
+        if row_tokens and row.get("type") == "SPOKEN":
+            if text.startswith("„") and start in unused_opens:
                 unused_opens.discard(start)
-                new_text = candidate
-        if carried_close is not None and new_text.endswith("“") and end - 1 == carried_close:
-            candidate = new_text[:-1]
-            if candidate.strip():
-                carried_close = None
-                new_text = candidate
-        if new_text != text:
-            changed = True
-            result.append({**row, "text": new_text})
-        else:
-            result.append(row)
+                new_text = new_text[1:]
+            if text.endswith("“") and end == close_after:
+                close_after = None
+                new_text = new_text[:-1]
+        changed |= new_text != text
+        result.append(row if new_text == text else {**row, "text": new_text})
+        start = end
     return result if changed else entries
 
 
