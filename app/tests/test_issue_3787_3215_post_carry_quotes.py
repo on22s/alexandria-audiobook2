@@ -461,6 +461,31 @@ class PostCarryQuoteTests(unittest.TestCase):
             self.assertTrue(pq.is_completed_prefix_matching(
                 saved, [chunk], 1, segment_controls=params, quote_resolutions=marks,
                 resolutions=worker.get_missing_resolutions(marks), segment_chunk_counts=[len(saved)]))
+        for bad in (read_rows("+Stop! Bob said. She ran."), read_rows("+" + chunk)):
+            self.assertFalse(pq.is_completed_prefix_matching(
+                bad, [chunk], 1, segment_controls=params, quote_resolutions=marks,
+                resolutions=worker.get_missing_resolutions(marks), segment_chunk_counts=[1]))
+
+    def test_pre_carry_resume_keeps_resolution_consistency_in_quotes_mode(self):
+        filler = (
+            "She walked slowly down the long stone corridor past the tall arched windows "
+            "and stopped beside the heavy oak door at the far eastern end of the old gallery "
+            "while the rain tapped softly against the narrow leaded glass panes outside."
+        )
+        dropped = filler.replace("tall arched windows", "arched windows")
+        params = LLMGenParams(segmentation="quotes")
+        for chunk, bad_rows in (
+                (f"{SIGN} {filler}", read_rows(f"-{SIGN} {dropped}")),
+                (f"{STOP} {filler}", read_rows(f"-{STOP} {dropped}")),
+                (f"{STOP} {filler}", read_rows("+Stop!", f"-Bob said. {dropped}")),
+        ):
+            with self.subTest(chunk=chunk[:24], rows=len(bad_rows)):
+                marks = worker.get_step1_quote_resolutions([chunk], params)
+                self.assertEqual(["quote_forced"], list(marks))
+                for resolutions in (worker.get_missing_resolutions(marks), ["clean"]):
+                    self.assertFalse(pq.is_completed_prefix_matching(
+                        bad_rows, [chunk], 1, segment_controls=params, quote_resolutions=marks,
+                        resolutions=resolutions, segment_chunk_counts=[len(bad_rows)]))
 
     def test_marks_that_do_not_settle_after_a_carry_give_no_new_reading(self):
         for chunks in (['"…', 'The door shut. "Come," she said.\n\nthe "Mill"?'],
@@ -620,3 +645,62 @@ class PostCarryQuoteTests(unittest.TestCase):
                         rows, chunks, 17, auto_quote_roles=True, segment_chunk_counts=counts, **options))
                 _, analysis = get_run(chunks, style="‘’")
                 self.assertFalse(worker.validate_segment_for_params(second, wrong[31:], params, analysis)["passed"])
+
+    def test_two_elisions_of_one_speech_are_not_a_term(self):
+        reply = read_rows("+Rum fellow,", "-said Sam, as he left.", "+Think o’ his makin’ up to that ‘ere dog!", "+It bites.",
+                          "+I didn’t think he’d ha’ done it, I didn’t think he’d ha’ done it!", "-Sam left.")
+        chunk = ("‘Rum fellow,’ said Sam, as he left. ‘Think o’ his makin’ up to that ‘ere dog! It bites. "
+                 "I didn’t think he’d ha’ done it, I didn’t think he’d ha’ done it!’ Sam left.")
+        for mode in ("llm", "lexical"):
+            with self.subTest(mode=mode):
+                params, analysis = get_run([chunk], mode)
+                self.assertTrue(worker.validate_segment_for_params(chunk, reply, params, analysis)["passed"])
+                # The point after an initial does not end a sentence.
+                plate = "The sign read ‘W. HARE’. ‘Come in,’ said Ann."
+                params, analysis = get_run([plate], mode)
+                self.assertFalse(worker.validate_segment_for_params(plate, read_rows(
+                    "-The sign read", "+W. HARE", "+Come in,", "-said Ann."), params, analysis)["passed"])
+
+    def test_a_tag_does_not_vouch_for_a_chunk_with_a_stray_closer(self):
+        tail = "‘Stop!’ Bob said. ‘Come here.’ The dog ran."
+        rows = ["+Stop!", "-Bob said. ‘Come here.’ The dog ran."]
+        for lead, split, is_vouched in (
+                ("He was tired.” ", ["-He was tired.", *rows], False),
+                # These double quotes split the chunk without the tag.
+                ("He was tired.” “Go,” she said. ", ["-He was tired.", "+Go,", "-she said.", *rows], True)):
+            for mode in ("llm", "lexical", "quotes"):
+                with self.subTest(lead=lead, mode=mode):
+                    _, analysis = get_run([lead + tail], mode)
+                    self.assertEqual(is_vouched, not worker.is_marks_split_unvouched(analysis))
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        decision = worker.quote_regions_decision(mode, lead + tail, analysis)
+                    label = "quote_presegmented_repaired" if is_vouched else "quote_forced"
+                    self.assertEqual((None, None) if mode == "llm" or mode == "lexical" and not is_vouched
+                                     else (read_rows(*split), label), decision)
+
+    def test_the_marks_still_settle_a_carried_chunk_when_the_model_fails(self):
+        carried = "“And wait.\n\n“And go there,” she said. "
+        for tail, rows in (
+                (SIGN.replace("‘", "“").replace("’", "”"), ["-she said. The sign read “Closed”."]),
+                ("He knew the word “duty” well. “Go home,” he said.",
+                 ["-she said. He knew the word “duty” well.", "+Go home,", "-he said."]),
+                (STOP, ["-she said.", "+Stop!", "-Bob said."]),
+                (SIGN + " He left.", ["-she said. The sign read ‘Closed’. He left."]),
+                # No rule settles these, so they keep the default of their marks.
+                (SONG, ["-she said. Idris hummed", "+The Old Grey Mare", "-to the horse."]),
+                ("She thought, ‘I am doomed!’", ["-she said. She thought, ‘I am doomed!’"]),
+                ("The sign read “Closed”. ‘Then he left. —", ["-she said. The sign read “Closed”. ‘Then he left. —"])):
+            with self.subTest(tail=tail):
+                chunks = ["“Stay out", carried + tail]
+                params, analysis = get_run(chunks)
+                client, labels = get_client(read_rows("-Other words.")), []
+                with contextlib.redirect_stdout(io.StringIO()):
+                    saved = worker.segment_chunk_adaptively(
+                        client, "stub", chunks[1], params, quote_analysis=analysis, resolution_sink=labels)
+                self.assertEqual(["quote_continuation_fallback"], labels)
+                self.assertEqual(read_rows("+And wait.", "+And go there,", *rows), saved)
+                marks = worker.get_step1_quote_resolutions(chunks, params)
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    read_rows("+Stay out") + saved, chunks, 2, auto_quote_roles=True, segment_controls=params,
+                    quote_resolutions=marks, resolutions=[worker.get_missing_resolutions(marks)[0], *labels],
+                    segment_chunk_counts=[1, len(saved)]))

@@ -11978,6 +11978,7 @@
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_refuses_an_end_that_a_plural_possessive_can_be"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_refuses_an_unvouched_split_and_keeps_the_checkpoint"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_saves_a_tagged_single_speech_beside_a_double_one"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_saves_the_settled_roles_after_a_carried_speech"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_saves_what_quotes_mode_certifies"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_the_refusal_follows_the_quote_decision"
   ]
@@ -13183,6 +13184,7 @@
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_a_run_goes_on_with_every_row_that_this_check_or_the_one_before_it_accepted"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_a_single_speech_after_a_carry_can_go_on_in_the_next_chunk"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_a_system_row_does_not_hide_the_new_speech"
+    , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_a_tag_does_not_vouch_for_a_chunk_with_a_stray_closer"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_a_title_after_a_paragraph_break_stays_a_hint_in_a_french_copy"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_ambiguous_or_thought_single_quotes_stay_open_outside_auto"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_an_older_policy_keeps_the_reading_that_it_had"
@@ -13198,6 +13200,7 @@
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_no_reset_for_an_open_turn_or_an_unclosed_title"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_no_true_reply_in_single_quotes_is_refused_and_no_untagged_speech_is_certified"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_post_carry_fields_stay_in_chunk_offsets"
+    , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_pre_carry_resume_keeps_resolution_consistency_in_quotes_mode"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_real_speech_after_a_cut_remains_spoken"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_reopened_paragraphs_keep_chunk_offsets_on_both_sides_of_the_title"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_resume_keeps_both_old_and_new_title_rows"
@@ -13208,7 +13211,9 @@
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_standalone_kept_single_marks_stay_refused_on_resume"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_standalone_singles_and_apostrophes_need_no_other_copy_of_the_words"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_straight_single_quotes_need_no_other_copy_of_the_words"
+    , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_the_marks_still_settle_a_carried_chunk_when_the_model_fails"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_title_survives_the_worker_and_the_gate_on_either_side_of_a_paragraph_break"
+    , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_two_elisions_of_one_speech_are_not_a_term"
     , "tests.test_issue_3787_3215_post_carry_quotes.PostCarryQuoteTests.test_untagged_speech_in_a_british_book_stays_with_the_model"
   ]
   , "test_issue_3790_german_cut_closing_mark": [

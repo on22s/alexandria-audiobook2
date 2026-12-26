@@ -3331,7 +3331,12 @@ def _get_tagged_single_reading(text, analysis, single_outer):
         restart = analysis.get("carried_speech_restart")
         if restart and restart[1] == 0 and parts[0]["text"] == text[:restart[0]].strip():
             parts[0] = dict(parts[0], type="NARRATOR")
-        return {"tagged_single_speech": True, "reads_post_carry": True, "regions": parts}
+        reading = {"tagged_single_speech": True, "reads_post_carry": True, "regions": parts}
+        if len(analysis["regions"]) == 1 and not (analysis["initial_depth"] or analysis["final_depth"]) and any(
+                repair["code"] == "ignored_unmatched_close_quote" for repair in analysis["repairs"]):
+            # Only the tags split this chunk. Its stray closer can still have left speech in narration (#2700).
+            reading["unverified_quote_split"] = True
+        return reading
     if analysis["initial_depth"] or analysis["final_depth"]:
         return {}
     source = [{"type": "NARRATOR", "text": text.strip()}]
@@ -3350,7 +3355,9 @@ def _get_tagged_single_reading(text, analysis, single_outer):
                 prefix, text[start:end], suffix, has_neighbor, True, suffix_truncated=suffix_truncated)
         except AutoQuoteRoleAbstention:
             continue
-        if role == "NARRATOR" and not any(first < end and start < last for first, last, _ in roles):
+        # Dialect can pair two elisions of one speech (`that ‘ere dog! It bites. He’d ha’`), so a term holds one sentence.
+        if role == "NARRATOR" and not re.search(r"[!?]\s|(?<!\b[A-Z])\.\s", text[start:end]) and not any(
+                first < end and start < last for first, last, _ in roles):
             roles.append((start, end, role))
     if not roles:
         return {}
@@ -10442,7 +10449,7 @@ def _get_checkpoint_regions(chunk, analysis, segmentation):
         {"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR", "text": chunk}]
     if analysis.get("final_depth") and len(regions) == 1 and chunk[:1] in _PAIR_OPENERS:
         return [dict(regions[0], cut_opener=chunk[0])]
-    if analysis.get("tagged_single_speech"):
+    if analysis.get("tagged_single_speech") or analysis.get("tagged_single_regions"):
         # Retaining the single marks must not turn a whole speech and
         # its reporting clause into a single, untyped checkpoint row.
         return [dict(region, by_word=True) for region in regions]
@@ -11099,12 +11106,26 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     # Rows saved before #3787 and #3215 have to match the reading that accepted them, in every mode.
     pre_carry = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
                  for chunk, analysis in zip(admitted_chunks, analyses, strict=False)]
+    if any(pre_carry):
+        from three_pass_generate import quote_regions_decision
+        control_policy = _get_control_value(segment_controls, "auto_quote_roles", auto_quote_roles)
+        pre_expected = [
+            quote_regions_decision(
+                segmentation, chunk, before, quoted, unquoted,
+                auto_quote_roles=control_policy, model_system=model_system)[1]
+            if before is not None else None
+            for chunk, before in zip(admitted_chunks, pre_carry, strict=False)
+        ]
+    else:
+        pre_expected = [None] * chunks_done
     # The readings that can have accepted each chunk. The label says how: with a quote-mark label its rows must be the
     # marks' rows exactly, and with any other label they must pass the gate.
     settled = [resolution in STEP1_QUOTE_MARK_RESOLUTIONS for resolution in resolutions]
     readings = [[*([now] if _is_resolution_consistent(resolution, value) else []),
-                 *(before for before in alternatives if before)]
-                for resolution, value, now, *alternatives in zip(resolutions, expected, analyses, pre_carry, earlier, strict=True)]
+                 *([before] if before and _is_resolution_consistent(resolution, before_value) else []),
+                 *([old] if old else [])]
+                for resolution, value, now, before, before_value, old in zip(
+                    resolutions, expected, analyses, pre_carry, pre_expected, earlier, strict=True)]
     if not all(readings):
         return False
 

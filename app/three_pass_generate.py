@@ -2546,6 +2546,31 @@ def _repair_split_join(parts, pieces, analysis, findings):
     return repaired
 
 
+def get_settled_marks_regions(chunk, analysis):
+    """-> the split that the quote marks give a chunk, with the roles that Auto settled after a carried speech (#3787, #3215).
+
+    There the gate refuses a voiced sign and a narrated `‘Stop!’ Bob said.`, so the marks' own regions can't stand when the
+    model fails or the user skips the chunk. An open role keeps the default of its marks.
+    """
+    regions = analysis.get("regions") or []
+    if "post_carry_start" not in analysis:
+        return regions
+    chunk = analysis["marks"].copy if "marks" in analysis else chunk
+    rows, at = [], 0
+    for start, end, role in get_auto_quote_reply_spans(chunk, analysis, True):
+        if role == "NARRATOR" or start >= 0 and role != "SPOKEN" and chunk[start] in "‘'":
+            continue
+        rows.append(("NARRATOR", chunk[at:max(start, 0)]))
+        if start < 0 and role is None:
+            rows.append(("SPOKEN", chunk[0:end + 1]))
+        else:
+            reopened = [i for i in analysis.get("auto_quote_continuations", ()) if start < i < end]
+            rows.extend(("SPOKEN", chunk[a + 1:b]) for a, b in itertools.pairwise([start, *reopened, end]))
+        at = end + 1
+    rows.append(("NARRATOR", chunk[at:]))
+    return [{"type": kind, "text": text.strip()} for kind, text in rows if text.strip()]
+
+
 def _get_marks_split(chunk, analysis, params):
     """-> the rows that the quote marks give a chunk without the model, or [] when they can't stand."""
     if is_speech_end_doubtful(analysis):
@@ -2555,7 +2580,7 @@ def _get_marks_split(chunk, analysis, params):
     elif analysis.get("auto_quote_marks_agree"):
         # The marks settled this chunk before #2928. The reply check would ask for the marks inside a speech, which this split drops.
         analysis = get_earlier_quote_analysis(chunk, analysis)
-    regions = analysis.get("regions") or []
+    regions = get_settled_marks_regions(chunk, analysis)
     if (regions and not is_marks_split_unvouched(analysis)
             and params.quoted_must_be_spoken and params.unquoted_must_be_narrator
             and validate_segment_for_params(chunk, regions, params, quote_analysis=analysis)["passed"]):

@@ -101,6 +101,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_output_source_cut_plan, get_prepared_generation_text,
                                   get_prepared_source,
                                   is_checkpoint_bound_to_spec,
+                                  get_settled_marks_regions,
                                   has_voiced_label,
                                   is_marks_split_unvouched,
                                   is_speech_end_doubtful,
@@ -6785,7 +6786,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                             or chunk_analysis.get("tagged_single_speech"))
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
-                           for r in marks["regions"] if r.get("text", "").strip()]
+                           for r in get_settled_marks_regions(failed["source"], marks) if r.get("text", "").strip()]
                 if "marks" in marks:
                     entries = respell_marks(entries, failed["source"])
                 # Skip itself authorizes one intact row for unmarked text

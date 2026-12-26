@@ -420,18 +420,33 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
         self._assert_saved(*self._failed_segment("“Go,” he said. ‘Stop!’ Bob said."),
                            [("SPOKEN", "Go,"), ("NARRATOR", "he said."), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said.")])
 
+    def test_skip_saves_the_settled_roles_after_a_carried_speech(self):
+        # Auto settles the sign and the tagged single quotation there (#3787, #3215), so Skip has to save those roles.
+        speech = "“" + ("Stay out of the barn until the rain stops and the horses are quiet again. " * 7).strip()
+        start = "\n\n".join([("The gulls cried over the grey harbour. " * 12).strip(), speech, speech, "“And wait there,” she said. "])
+        for tail, rows in (("The sign read “Closed”.", [("NARRATOR", "she said. The sign read “Closed”.")]),
+                           ("‘Stop!’ Bob said.", [("NARRATOR", "she said."), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said.")])):
+            with self.subTest(tail=tail), patch("three_pass_generate._get_marks_split", return_value=[]):
+                harness, path, checkpoint = self._failed_segment(start + tail, chunk_size=620, fail_unless="gulls", is_auto=True)
+                self.assertTrue(checkpoint["failed"]["source"].endswith(tail))
+                self.assertEqual(200, self._skip(harness, checkpoint).status_code)
+                saved = json.loads(path.read_text())["segmented"][-len(rows) - 1:]
+                self.assertEqual([("SPOKEN", "And wait there,"), *rows], [(row["type"], row["text"]) for row in saved])
+
     def test_skip_saves_what_quotes_mode_certifies(self):
         # Where "quotes" mode certifies the marks' split, Skip saves it, and
         # where it does not, Skip refuses, so a fix to the analysis fixes both.
         # The first two were certified until #2709: the analysis closed the
         # single-quoted speech at a closer it read as a possessive, or at a
         # dialect elision. The walkers now record that doubt. Leftover, filed
-        # separately: in the third every decision certifies the split the
+        # separately: in the last every decision certifies the split the
         # dropped closer leaves, the same as a chunk whose marks give a boundary.
         for source, certified in (
                 ("‘Yes’ she said, holding up ‘Exhibit «Q»’ to the jurors’ faces. Mara left.",
                  "quote_forced"),
                 ("‘He said “run” an’ went ’ome,’ she said.", "quote_forced"),
+                # A tag splits this chunk, but its stray closer still leaves a speech in narration (#3215).
+                ("He was tired.” ‘Stop!’ Bob said. ‘Come here.’ The dog ran.", "quote_forced"),
                 (OPEN_CONTINUATION + " “Go,” he said.", "quote_presegmented_repaired")):
             with self.subTest(source=source):
                 analysis = analyze_outer_quote_regions(source)
