@@ -4,8 +4,12 @@ import contextlib
 import hashlib
 import tempfile
 from pathlib import Path
+import stat
 import struct
+import time
 import unicodedata
+import uuid
+from direct_path_admission import is_plain_path
 from utils import file_lock
 from export_file_io import replace_export_output
 
@@ -74,21 +78,76 @@ def remove_stale_audio(path):
         _remove_stale_audio_locked(path)
 
 
+def _get_wav_destination(path, context):
+    if not is_plain_path(path):
+        raise GeneratedAudioError(f"{context} requires a direct output path")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise GeneratedAudioError(f"{context} requires a regular output file")
+    return info
+
+
 def save_generated_wav(values, sample_rate, path, context="audio generation"):
-    """Clear stale bytes, write PCM and validate while publication is admitted."""
+    """Publish only a complete, validated WAV under the output lock."""
     import numpy as np
     import soundfile as sf
+    values = np.asarray(values)
+    if values.ndim not in (1, 2) or (values.ndim == 2 and values.shape[1] not in (1, 2)):
+        raise GeneratedAudioError(f"{context} requires mono samples or frames by one or two channels")
+    if not len(values):
+        raise GeneratedAudioError(f"{context} wrote no audio frames (0 frames @ {sample_rate} Hz)")
+    try:
+        validate_finite_audio_values(values, context)
+    except ValueError as error:
+        raise GeneratedAudioError(str(error)) from error
+
     with ensure_audio_output(path):
-        _remove_stale_audio_locked(path)
-        values = np.asarray(values)
-        if values.ndim not in (1, 2) or (values.ndim == 2 and values.shape[1] not in (1, 2)):
-            raise GeneratedAudioError(f"{context} requires mono samples or frames by one or two channels")
+        # Project roots can be aliases. Resolve the directory once, never the output itself.
+        requested = Path(path)
+        if os.path.basename(path) in ("", ".", "..") or requested.parent.is_symlink():
+            raise GeneratedAudioError(f"{context} requires a direct output path")
+        destination = requested.parent.resolve(strict=True) / requested.name
+        prior = _get_wav_destination(destination, context)
+        # Synthesis workspace recovery recognizes <window>.wav.pending.<uuid>.
+        # Bound the prefix even for four-byte characters in long user filenames.
+        staged = destination.with_name(f"{destination.name[:48]}.pending.{uuid.uuid4().hex}")
+        stream = staged.open("x+b")
+        created = None
         try:
-            validate_finite_audio_values(values, context)
-        except ValueError as error:
-            raise GeneratedAudioError(str(error)) from error
-        sf.write(path, values, sample_rate)
-        return validate_generated_audio(path, context)
+            with stream:
+                created = os.fstat(stream.fileno())
+                if prior is not None and hasattr(os, "fchmod"):
+                    mode = stat.S_IMODE(prior.st_mode) & 0o777
+                    if mode != stat.S_IMODE(created.st_mode):
+                        os.fchmod(stream.fileno(), mode)
+                sf.write(stream, values, sample_rate, format="WAV")
+                stream.flush()
+                os.fsync(stream.fileno())
+            written = staged.lstat()
+            if not os.path.samestat(created, written):
+                raise GeneratedAudioError(f"{context} staged WAV changed before validation")
+            validate_generated_audio(staged, context, expected_frames=len(values))
+            for attempt in range(5):
+                _get_wav_destination(destination, context)
+                current = staged.lstat()
+                if (not os.path.samestat(written, current) or current.st_size != written.st_size
+                        or current.st_mtime_ns != written.st_mtime_ns):
+                    raise GeneratedAudioError(f"{context} staged WAV changed before publication")
+                try:
+                    os.replace(staged, destination)
+                    return path
+                except PermissionError as error:
+                    if attempt == 4 or getattr(error, "winerror", None) not in (5, 32):
+                        raise
+                    time.sleep(0.05 * (2 ** attempt))
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                if created is None or os.path.samestat(created, staged.lstat()):
+                    staged.unlink()
+            raise
 
 
 def publish_audio_output(staging_path, output_path, cancelled=None, *, cancel_check=None,
@@ -256,7 +315,7 @@ def validate_wav_container(stream, context="audio generation", *, cancel_check=N
 
 
 def validate_generated_audio(path, context="audio generation", *, expected_text=None, cancel_check=None,
-                            extra_audio_seconds=0):
+                            extra_audio_seconds=0, expected_frames=None):
     """Validate all frames, optionally polling a cancellation predicate per block."""
     def check():
         if cancel_check is not None and cancel_check():
@@ -306,6 +365,9 @@ def validate_generated_audio(path, context="audio generation", *, expected_text=
         raise GeneratedAudioError(
             f"{context} wrote incomplete audio: frame count header declares "
             f"{frames}, decoded {decoded_frames}")
+    if expected_frames is not None and decoded_frames != expected_frames:
+        raise GeneratedAudioError(
+            f"{context} wrote {decoded_frames} frames, expected {expected_frames}")
 
     if expected_text is not None:
         if peak < 1e-5:
