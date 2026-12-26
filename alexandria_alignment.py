@@ -1148,10 +1148,65 @@ _DECODE_DAMAGE_ERRORS = 'alexandria-epub-decode-damage'
 # Without its ``;`` it is not XML, and the Expat walk refuses the page anyway.
 _DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(r'&#(?:x0*fdd[01]|0*6497[67]);',
                                               re.IGNORECASE)
-# Markup in an entity's replacement text: a CDATA section (kept), a comment or
-# a processing instruction (never narrated when the entity is referenced).
-_ENTITY_UNSPOKEN_RE = re.compile(r'<!\[CDATA\[.*?\]\]>|<!--.*?-->|<\?.*?\?>',
-                                 re.DOTALL)
+_ENTITY_REF_RE = re.compile(r'&([^\s&#;]+);')
+_MAX_ENTITY_DEPTH = 64
+_MAX_ENTITY_WORK = 10_000
+_NS_ABSENT = object()
+
+
+class _EntityAnalysisLimitError(Exception):
+    """Raised when DTD entity damage analysis exceeds depth or work bounds."""
+
+
+def _strip_entity_unspoken(value):
+    """Strip XML comments and PIs from an entity value in linear time, keeping CDATA.
+
+    Comments and processing instructions in an entity's replacement text are
+    unspoken markup when the entity is referenced; text inside a CDATA section
+    stays narrated. Tracks missing terminators per delimiter so repeated
+    unclosed openers never rescan the tail quadratically (#4162).
+    """
+    pos = value.find('<')
+    if pos < 0:
+        return value
+    parts = []
+    cursor = 0
+    has_cdata_end = has_comment_end = has_pi_end = True
+    while pos >= 0:
+        if value.startswith('<![CDATA[', pos):
+            if has_cdata_end:
+                end = value.find(']]>', pos + 9)
+                if end >= 0:
+                    pos = value.find('<', end + 3)
+                    continue
+                has_cdata_end = False
+            pos = value.find('<', pos + 9)
+        elif value.startswith('<!--', pos):
+            if has_comment_end:
+                end = value.find('-->', pos + 4)
+                if end >= 0:
+                    parts.append(value[cursor:pos])
+                    cursor = end + 3
+                    pos = value.find('<', cursor)
+                    continue
+                has_comment_end = False
+            pos = value.find('<', pos + 4)
+        elif value.startswith('<?', pos):
+            if has_pi_end:
+                end = value.find('?>', pos + 2)
+                if end >= 0:
+                    parts.append(value[cursor:pos])
+                    cursor = end + 2
+                    pos = value.find('<', cursor)
+                    continue
+                has_pi_end = False
+            pos = value.find('<', pos + 2)
+        else:
+            pos = value.find('<', pos + 1)
+    if not parts:
+        return value
+    parts.append(value[cursor:])
+    return ''.join(parts)
 
 
 def _mark_decode_damage(error):
@@ -1978,10 +2033,9 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     their sum: a mark in a head ``<title>`` and the same text in an ``<h1>``
     count once. Text the decision cannot resolve (an unresolved entity value,
     a literal mark, a page extraction cannot cut) counts as reaching any
-    ``at_least``. ``unresolved_is_narrated`` False (the contradicted-
-    declaration refusal of a whole member, which prefers reading) lets the
-    HTML readers' tokenizers decide a page Expat cannot resolve instead: the
-    XML readers refuse such a page anyway.
+    ``at_least``. With ``unresolved_is_narrated`` False, the HTML readers
+    decide when Expat rejects the page. Hitting our entity limits always
+    counts as damage because XML readers may still expand the references.
     """
     # A numeric reference to the mark is the document's own text, not damage:
     # point it at another noncharacter so no reader's output confuses the two.
@@ -2012,24 +2066,92 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         return True
     parser = expat.ParserCreate(encoding='utf-8')
     stack = [('spoken', None, '')]  # (state, default namespace, local name)
-    root_is_xhtml, entities, narrated = [], {}, []
+    root_is_xhtml, entities, narrated = [], {}, [0]
+    parsed_entities = {}
+    entity_damage_memo = {}
+    entity_work_steps = [0]
     # read-aloud's ruby collector: an ``rt`` start inside a ruby opens the
     # reading and any ``rt`` end closes it (ruby_text).
     ruby, reading = [], [False]
 
-    def count_damage(key, seen=()):
-        # The marks a reference to ``key`` narrates, through nested entities.
+    def get_parsed_entity(key):
+        parsed = parsed_entities.get(key)
+        if parsed is not None:
+            return parsed
         value = entities.get(key)
-        if value is None or key in seen:
-            return 0
+        if value is None:
+            return None
         # A comment or PI in the replacement text is markup when the
         # entity is referenced; text in a CDATA section stays narrated.
-        value = _ENTITY_UNSPOKEN_RE.sub(
-            lambda match: match[0] if match[0].startswith('<![') else '',
-            value)
-        return _count_decode_marks(value) + sum(
-            count_damage('&' + name, (*seen, key))
-            for name in re.findall(r'&([^\s&#;]+);', value))
+        cleaned = _strip_entity_unspoken(value)
+        own_marks = _count_decode_marks(cleaned)
+        refs = _ENTITY_REF_RE.findall(cleaned)
+        child_counts = (
+            tuple(('&' + name, count) for name, count in Counter(refs).items())
+            if refs else ())
+        parsed = (own_marks, child_counts)
+        parsed_entities[key] = parsed
+        return parsed
+
+    def count_damage(root_key):
+        # The marks a reference to ``root_key`` narrates, through nested entities.
+        cached = entity_damage_memo.get(root_key)
+        if cached is not None:
+            return cached
+        parsed = get_parsed_entity(root_key)
+        if parsed is None:
+            return 0
+        own_marks, child_counts = parsed
+        if not child_counts:
+            entity_damage_memo[root_key] = own_marks
+            return own_marks
+        # Frame: [key, child_counts, next_index, pending_mult, total, hit_cycle]
+        frames = [[root_key, child_counts, 0, 1, own_marks, False]]
+        active = {root_key}
+        entity_work_steps[0] += 1
+        if entity_work_steps[0] > _MAX_ENTITY_WORK:
+            raise _EntityAnalysisLimitError()
+        while True:
+            frame = frames[-1]
+            key, children, idx, pending_mult, total, hit_cycle = frame
+            if idx < len(children):
+                child_key, mult = children[idx]
+                frame[2] = idx + 1
+                entity_work_steps[0] += 1
+                if entity_work_steps[0] > _MAX_ENTITY_WORK:
+                    raise _EntityAnalysisLimitError()
+                if child_key in active:
+                    frame[5] = True
+                    continue
+                if child_key not in entities or entities[child_key] is None:
+                    continue
+                if len(frames) >= _MAX_ENTITY_DEPTH:
+                    raise _EntityAnalysisLimitError()
+                child_cached = entity_damage_memo.get(child_key)
+                if child_cached is not None:
+                    frame[4] += child_cached * mult
+                    continue
+                child_parsed = get_parsed_entity(child_key)
+                if child_parsed is None:
+                    continue
+                child_own, grand_children = child_parsed
+                if not grand_children:
+                    entity_damage_memo[child_key] = child_own
+                    frame[4] += child_own * mult
+                    continue
+                active.add(child_key)
+                frames.append([child_key, grand_children, 0, mult, child_own, False])
+            else:
+                frames.pop()
+                active.remove(key)
+                if not hit_cycle:
+                    entity_damage_memo[key] = total
+                if not frames:
+                    return total
+                parent = frames[-1]
+                parent[4] += total * pending_mult
+                if hit_cycle:
+                    parent[5] = True
 
     def start_element(name, attrs):
         state, namespace, _parent = stack[-1]
@@ -2072,7 +2194,13 @@ def _is_marked_damage_narrated(marked, *, partial=False,
                 local == _RUBY_FALLBACK_TAG
                 or local == _RUBY_READING_TAG and reading[0]):
             return
-        narrated.append(damage)
+        narrated[0] += damage
+
+    def declare_entity(name, parameter, value, *_rest):
+        key = ('%' if parameter else '&') + name
+        entities[key] = value
+        if entity_damage_memo:
+            entity_damage_memo.clear()
 
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
@@ -2082,12 +2210,14 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     parser.DefaultHandler = lambda value: note(
         count_damage(value[:-1]) if value[:1] in '&%' and value[-1:] == ';'
         else 0)
-    parser.EntityDeclHandler = lambda name, parameter, value, *_rest: (
-        entities.__setitem__(('%' if parameter else '&') + name, value))
+    parser.EntityDeclHandler = declare_entity
     try:
         parser.Parse(encoded, not partial)
+    except _EntityAnalysisLimitError:
+        # Expat may still read the text we could not count.
+        return True
     except expat.ExpatError:
-        if unresolved_is_narrated or sum(narrated) >= at_least:
+        if unresolved_is_narrated or narrated[0] >= at_least:
             return True
         if xhtml_cut and not HTML_SKIP_OPEN_RE.search(marked):
             # Extraction tokenizes a malformed XHTML chapter without the cut
@@ -2105,9 +2235,9 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         return bool(hidden is not None and EPUB_AVAILABLE
                     and _is_decode_damage_narrated_by_load_epub(
                         marked, _utf8_markup(marked), at_least))
-    if partial or sum(narrated) >= at_least:
+    if partial or narrated[0] >= at_least:
         # Below ``at_least`` a whole member's other readers still count.
-        return sum(narrated) >= at_least
+        return narrated[0] >= at_least
     # XHTML extraction's own input when it cuts: the text its XML cut leaves
     # (``_omit_xml_ignored_subtrees``), with the prolog dropped when
     # extraction's DOCTYPE hint says so, and a body inside the head that it
@@ -2778,7 +2908,7 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     marked = _UTF8_SEQUENCE_RE.sub(_DECODE_DAMAGE_MARK, text)
     if mixed:
         marked = _INVALID_UTF8_BYTE_RE.sub(_INVALID_UTF8_BYTE_MARK, marked)
-    # A whole page Expat cannot resolve is decided by the HTML readers. A
+    # The HTML readers decide when Expat rejects a whole page. A
     # bounded slice is the streaming SVG probe's, whose XML parse refuses a
     # malformed document anyway, so its malformed structure stays narrated.
     if not _is_marked_damage_narrated(marked, partial=partial,
@@ -3333,30 +3463,54 @@ def _is_navigation_display_none(node):
 
 def _iter_visible_navigation_elements(node):
     """Yield elements in document order, skipping inline ``display: none`` subtrees."""
-    if _is_navigation_display_none(node):
-        return
-    yield node
-    for child in node:
-        yield from _iter_visible_navigation_elements(child)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if _is_navigation_display_none(current):
+            continue
+        yield current
+        stack.extend(reversed(list(current)))
 
 
 def _get_visible_navigation_text(node):
     """Return text under ``node``, skipping inline ``display: none`` subtrees."""
-    if _is_navigation_display_none(node):
-        return ''
-    parts = [node.text or '']
-    for child in node:
-        parts.append(_get_visible_navigation_text(child))
-        if child.tail:
-            parts.append(child.tail)
+    parts = []
+    # Stack items: (element, include_tail) or (None, tail_text).
+    stack = [(node, False)]
+    while stack:
+        current, include_tail = stack.pop()
+        if current is None:
+            parts.append(include_tail)
+            continue
+        if include_tail and current.tail:
+            stack.append((None, current.tail))
+        if _is_navigation_display_none(current):
+            continue
+        if current.text:
+            parts.append(current.text)
+        for child in reversed(list(current)):
+            stack.append((child, True))
     return ''.join(parts)
+
+
+# Each enclosing label reads the same descendants again. Bound those repeated
+# reads without limiting the depth of ordinary navigation markup (#4162).
+_NAVIGATION_LABEL_TAGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
+                                    'docTitle', 'docAuthor', 'text'})
+_MAX_NAVIGATION_LABEL_NESTING = 8
+
+
+def _get_visible_navigation_root(text, *, omit_xhtml_head=False):
+    """Check label nesting during the cut, before building the tree for either reading."""
+    visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=omit_xhtml_head,
+                               limit_navigation_labels=True).visible
+    # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
+    return ET.fromstring(visible)  # nosec B314
 
 
 def _get_navigation_headings_and_labels(text):
     """Return visible headings and label/target pairs in document order."""
-    visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=True).visible
-    # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
-    root = ET.fromstring(visible)  # nosec B314
+    root = _get_visible_navigation_root(text, omit_xhtml_head=True)
     nav = get_toc_navigation(root)
     if nav is not None:
         headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
@@ -3390,13 +3544,9 @@ def _is_short_cp1251_cyrillic_tie(utf8, declared):
     """Preserve short cp1251 Cyrillic ties (С…, Её) without hiding Latin UTF-8 (À la porte)."""
     if re.search(r'[^\x00-\x7f]{2}', utf8):
         return False
-    def parse_visible(text):
-        # The caller bounds the navigation member before parsing its visible XML.
-        return ET.fromstring(cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS).visible)  # nosec B314
-
     try:
-        u_root = parse_visible(utf8)
-        d_root = parse_visible(declared)
+        u_root = _get_visible_navigation_root(utf8)
+        d_root = _get_visible_navigation_root(declared)
     except (ValueError, ET.ParseError, expat.ExpatError):
         return False
     tags = frozenset({'a', 'text', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'title', 'navInfo'})
@@ -3938,7 +4088,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False, plain_prefixes=False,
                      literal_entities=False, project_foreign=False,
                      doctype_hazard=None, on_element=None, omit_xhtml_head=False,
-                     keep_subtree_at=None, relocate_element=None):
+                     keep_subtree_at=None, relocate_element=None, limit_navigation_labels=False):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
 
     This is the one XML walk behind both callers (Rule 15): script
@@ -3955,6 +4105,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
       the retained XML too. Predefined XML references keep their meaning.
     * ``omit_hidden`` - omit subtrees whose element matches
       :func:`is_hidden_xml_element`.
+    * ``limit_navigation_labels`` - refuse excessive label nesting in the
+      visible navigation document. Ordinary chapter markup has no such limit.
     * ``omit_processing_instructions`` - extraction drops non-spoken PIs.
     * ``empty_cdata`` - read CDATA as text/html does (#3299). It is text in a
       graphic or formula, and raw text in :data:`_HTML_CDATA_KEPT`'s other
@@ -4044,7 +4196,9 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     hidden_text_removed = False
     visible_text_remains = False
     saw_visible_element = False
-    ns_stack = [{}]
+    current_ns = {}
+    ns_undo_stack = [None]
+    navigation_label_depths = []
     renamed_ends = {}
     labels = ForeignLabelSpacing()
     ruby = None
@@ -4153,16 +4307,19 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
-        current_ns = ns_stack[-1]
-        if 'xmlns' in attrs or any(key.startswith('xmlns:') for key in attrs):
-            updated = dict(current_ns)
-            for key, value in attrs.items():
-                if key == 'xmlns':
-                    updated[''] = value
-                elif key.startswith('xmlns:'):
-                    updated[key[6:]] = value
-            current_ns = updated
-        ns_stack.append(current_ns)
+        undo = None
+        for key, value in attrs.items():
+            if key == 'xmlns':
+                ns_prefix = ''
+            elif key.startswith('xmlns:'):
+                ns_prefix = key[6:]
+            else:
+                continue
+            if undo is None:
+                undo = []
+            undo.append((ns_prefix, current_ns.get(ns_prefix, _NS_ABSENT)))
+            current_ns[ns_prefix] = value
+        ns_undo_stack.append(undo)
         prefix, _, exact_local = name.rpartition(':')
         namespace = current_ns.get(prefix, '')
         if not seen_root:
@@ -4190,7 +4347,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         skipped_name = is_xhtml_skipped_tag(
             name, namespace, xhtml_root=xhtml_root, in_body=bool(body_depth))
         if local in _NONSPOKEN_TAGS and skipped_name:
-            non_spoken.add(len(ns_stack))
+            non_spoken.add(len(ns_undo_stack))
         # In alignment's foreign-projection pass, prefixed skipped names outside
         # <body> (e.g. <f:template> after </body> under an XHTML root) must be
         # cut here because BeautifulSoup's HTML_SKIPPED_TAGS only matches
@@ -4248,6 +4405,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
+            if limit_navigation_labels and exact_local in _NAVIGATION_LABEL_TAGS:
+                if len(navigation_label_depths) >= _MAX_NAVIGATION_LABEL_NESTING:
+                    raise ValueError('EPUB navigation nests its labels too deeply')
+                navigation_label_depths.append(len(ns_undo_stack))
             if (skip_set or project_foreign) and xhtml_root and body_depth:
                 if ruby is not None:
                     ruby.start_tag(exact_local)
@@ -4259,7 +4420,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                     cursor = start
                     ruby_offset = len(candidate)
                 else:
-                    labels.start_element(len(ns_stack), namespace, exact_local)
+                    labels.start_element(len(ns_undo_stack), namespace, exact_local)
             # HTMLParser has no namespace stack. Give XHTML blocks their
             # local names so adjacent prefixed paragraphs stay separate.
             replacement = None
@@ -4280,7 +4441,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                 replacement = name.replace(':', 'U00003A').encode('utf-8')
             if replacement is not None:
                 if not _xml_start_tag_end(data, start)[1]:
-                    renamed_ends[len(ns_stack)] = replacement
+                    renamed_ends[len(ns_undo_stack)] = replacement
                 candidate.extend(view[cursor:start + 1])
                 candidate.extend(replacement)
                 cursor = start + 1 + len(name.encode('utf-8'))
@@ -4325,21 +4486,29 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                     omitted = True
                 ruby = None
         else:
-            labels.end_element(len(ns_stack))
-        if len(ns_stack) in renamed_ends:
+            labels.end_element(len(ns_undo_stack))
+        if len(ns_undo_stack) in renamed_ends:
             end = parser.CurrentByteIndex
             candidate.extend(view[cursor:end + 2])
-            candidate.extend(renamed_ends.pop(len(ns_stack)))
+            candidate.extend(renamed_ends.pop(len(ns_undo_stack)))
             cursor = end + 2 + len(name.encode('utf-8'))
-        if len(ns_stack) in non_spoken:
-            non_spoken.remove(len(ns_stack))
+        if len(ns_undo_stack) in non_spoken:
+            non_spoken.remove(len(ns_undo_stack))
         if empty_cdata and name.lower() in _HTML_CDATA_KEPT:
             html_cdata_depth -= 1
         if exact_local == 'body':
             body_depth -= 1
             body_lead = None
-        if len(ns_stack) > 1:
-            ns_stack.pop()
+        if navigation_label_depths and navigation_label_depths[-1] == len(ns_undo_stack):
+            navigation_label_depths.pop()
+        if len(ns_undo_stack) > 1:
+            undo = ns_undo_stack.pop()
+            if undo is not None:
+                for ns_prefix, previous in reversed(undo):
+                    if previous is _NS_ABSENT:
+                        current_ns.pop(ns_prefix, None)
+                    else:
+                        current_ns[ns_prefix] = previous
         if exact_local.lower() == 'title' and head_title_depth:
             head_title_depth -= 1
         elif exact_local == 'head' and head_depth:
