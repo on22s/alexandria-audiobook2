@@ -149,7 +149,8 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
     async def test_both_editors_accept_a_title_that_looks_like_a_name(self):
         registry = self.cast_path.with_name('aliases.json')
         with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
-            for alias, name in (('上司・田中太郎', '田中太郎'), ('丈夫・王建国', '王建国'), ('程序员・李小明', '李小明')):
+            for alias, name in (('上司・田中太郎', '田中太郎'), ('丈夫・王建国', '王建国'), ('程序员・李小明', '李小明'),
+                                ('妹・ゆり子', 'ゆり子'), ('隊長・隼人', '隼人'), ('长子・李小明', '李小明'), ('优雅、高贵的夫人', '王夫人')):
                 with self.subTest(alias=alias):
                     result = await self.client.post('/api/character_aliases', json={alias: name})
                     self.assertEqual(200, result.status_code, result.text)

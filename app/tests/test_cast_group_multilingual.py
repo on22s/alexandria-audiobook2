@@ -469,12 +469,24 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "背の高い、痩せた男": False,
             "髪の長い、色白の少女": False,
             "若い男、美しい女": True,
+            "若い、綺麗な女": False,
+            "若くて、 物静かな侍": False,
+            "静かで、不気味な男": False,
+            "田中、綺麗な女": True,
+            "物静かな侍、屈強な槍兵": True,
+            "おじい、綺麗な女": True,
+            "俏丽、活泼的姑娘": False,
+            "小伙子、活泼的姑娘": True,
             "Le sage et bon roi": False,
             "Le nouveau et puissant roi": False,
             "Un grand et généreux roi": False,
             "Le vieil et aveugle musicien": False,
             "Une femme belle et riche": False,
             "Une infirmière calme et attentive": False,
+            "Une actrice brillante et enthousiaste": False,
+            "Une avocate cultivée et déterminée": False,
+            "Le maire prudent et discret": False,
+            "Une actrice et une danseuse brillante": True,
             "Le brave et honnête homme": False,
             "Un homme barbu et souriant": False,
             "Le méchant et rusé renard": False,
@@ -498,6 +510,13 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Le sage et le roi": True,
             "Der Dichter und Denker": False,
             "Der Vater und Sohn": True,
+            "Der ruhige und geduldige Arzt Müller": False,
+            "Die erste und zweite Lehrerin Meyer": True,
+            "Die linke und rechte Ärztin Meyer": True,
+            "Ein Mann groß und hager": False,
+            "Eine Frau blass und müde": False,
+            "Ein Mann Müller und Schulz": True,
+            "Die Mutter und Tochter Keller": True,
             "Ein alter und blinder Mann mit Hut": False,
             "Старый и мудрый король Артур": False,
             "Старый и мудрый король Артур Пендрагон": False,
@@ -509,6 +528,11 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Юрий и Григорий Орловы": True,
             "Левый и правый сосед": True,
             "Толстый и тонкий чиновник": True,
+            "Толстый и лысый человек в очках": False,
+            "Больной и усталый врач из Москвы": False,
+            "Иван и Пётр в очках": True,
+            "1-й и единственный гость": False,
+            "1-й и 2-й гости": True,
             "Дмитрий и Василий Петровы": True,
         }
         for label, is_group in cases.items():
@@ -559,6 +583,41 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                      "孙悟空・李小明", "周树人・李小明", "崔磊・贺宁", "程蝶衣・王小明", "徹子・総司", "和夫・信夫",
                      "李老师・王医生", "李师师・黄药师", "上司・部下", "新郎・新婦", "丈夫・妻子", "未婚夫・未婚妻"):
             self.assertTrue(speaker_identity.is_group_speaker_label(pair), pair)
+
+    def test_a_dot_joins_two_people_only_when_neither_word_has_a_second_reading(self):
+        # のり子 and 隼人 end like 踊り子 and 商人. 元夫 and 长子 end like 和夫 and 花子.
+        for titles, names in (("母 姉 妹 娘 父 兄 弟子 部下 新婦 王女 看護師 漫画家 隊長 国王 騎士 剣士 弁護士 作家", "のり子 まり子 ゆり子 さえ子 隼人 健人 和人 雅士 桐谷健人 孫子"),
+                              ("元夫 情夫 寡夫 兄弟子 愛弟子 婿養子 末息子 長子 嗣子 世子 王太子 英雄 曾祖母 伊達男 好男子 与太郎 後妻", "太郎 花子 健司 鈴木一郎 さくら のり子"),
+                              ("长子 次子 私生子 大儿子 小舅子 孩子 老头子 瘦子 厨子 探子 才子 世子 孝子 民夫 枭雄 员外郎 马匪 马仔 黄牛 胡商 老师 父亲", "李小明 张三 赵云 欧阳锋 马丁")):
+            for label in (f"{title}・{name}" for title in titles.split() for name in names.split()):
+                with self.subTest(label=label):
+                    self.assertFalse(speaker_identity.is_group_speaker_label(label))
+                    self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+                    self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, label.split("・")[1]))
+        for label in ("作家・詩人", "俳優・歌手", "お母さん・花子さん", "お姉さん・ゆり子さん", "店長さん・佐藤さん", "佐治・太郎", "永里・花子", "許嫁・千夏"):
+            self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
+        for label in ("まり子・えり子", "真理子・ゆり子", "花子・のり子", "慎之介・龍之介", "裕子・恵美子", "お父さん・お母さん",
+                      "兄・妹", "姉・弟", "姉・妹", "夫・妻", "老师・学生", "大介・直人", "和人・明日奈", "许仙・陈小青",
+                      "老太太・老头子", "老太太・老婆子", "老头・老太太", "老太婆・老頭子", "生徒会長・副会長", "刘德华・张三",
+                      "老太太・太太", "姨太太・太太", "太太・老太太", "英雄・部下", "大夫・农夫", "老奶奶・老爷爷"):
+            self.assertTrue(speaker_identity.is_group_speaker_label(label), label)
+        for role in ("老头子", "老婆子", "老头", "老太婆", "老太太"):
+            self.assertFalse(speaker_identity.is_group_speaker_label(role + "・王建国"), role)
+
+    def test_listed_descriptions_need_a_person_in_the_list_to_be_a_group(self):
+        for label in ("优雅、高贵的夫人", "阴险、狠毒的太监", "美丽、迷人的公主", "修长、陌生的旅人", "一位倔强、刻薄的老妇人", "老实、本分的农民",
+                      "清秀、文静的女学生", "陰気な、痩せた男", "明るく、元気な少女", "白い髪の、背の低い老人", "古びた、黒い帽子の紳士",
+                      "高挑、纤长的模特", "Un homme prudent et très attentif", "Ein Arzt geduldig und streng",
+                      "Un juge intègre et sévère", "Le gros et jovial aubergiste", "Le brave et vaillant chevalier",
+                      "Un homme nerveux et maladif", "Le sombre et mystérieux étranger", "Un soldat fatigué et blessé", "La douce et patiente nourrice"):
+            self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
+            self.assertFalse(cast_list._is_cast_group_or_plural_label(label), label)
+        for label in ("张三、李四的妻子", "老师、学生的父亲", "老王、小李的朋友", "一个士兵、两个农民的孩子", "猎人、船长的女儿", "严肃的老师、认真的学生",
+                      "两个年轻、勇敢的士兵", "两位清秀、文静的女学生", "若い男、老人", "弟、優しい姉", "あおい、綺麗な女", "太郎、背の高い男",
+                      "Une actrice et danseuse célèbre", "Умный и глупый брат царя", "Дмитрий и Василий в длинных пальто",
+                      "田中あおい、綺麗な女", "Die Tante und die Tochter", "Le chef et Paul Martin", "Le chef et deux garçons",
+                      "Le docteur André et José", "La tante Rose et Marie", "Le capitaine Dupont et Durand"):
+            self.assertTrue(speaker_identity.is_group_speaker_label(label), label)
 
     def test_joined_adjectives_that_name_two_people_stay_a_group(self):
         for label in ("Старший и младший брат", "Старшая и младшая сестра", "Молодой и старый солдат", "Дмитрий и Василий Петровы", "Евгений и Аркадий Стругацкие", "Рая и Тая Ивановы",

@@ -1772,8 +1772,12 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         for actual in speakers:
             variant = resolve_alias_source(actual, resolved, speakers)
             canonical = resolved.get(variant)
-            if (canonical and actual != canonical
-                    and is_speaker_merge_allowed(actual, canonical, saved=variant in stored)):
+            if not canonical or actual == canonical:
+                continue
+            # A saved link can keep its old rule, but a punctuation-insensitive
+            # lookup must not extend that rule to a newly matched group.
+            saved = variant in stored and (actual == variant or is_speaker_merge_allowed(actual, variant))
+            if is_speaker_merge_allowed(actual, canonical, saved=saved):
                 clean[actual] = canonical
         return clean
 

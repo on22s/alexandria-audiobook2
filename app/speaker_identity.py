@@ -1074,7 +1074,7 @@ _GROUP_ALWAYS_SEPARATORS = _ASCII_GROUP_SEPARATORS + ("／", "＆", "＋")
 _MIDDLE_DOT_RE = re.compile("[\u30fb\uff65]")
 _FOREIGN_NAME_PART_RE = re.compile("[\u30a1-\u30fa\u30fc-\u30fe\uff66-\uff9f]|^.?$")
 # A Chinese transliteration sometimes uses the Japanese dot instead of ·.
-# Look for two distinct transcription syllables in one part. 李华・张华 shares just 华.
+# Look for two distinct transcription syllables in one part. 李华・张华 shares just 华. A recognized full name can contain two, as in 刘德华.
 _ZH_TRANSCRIPTION_SYLLABLES = frozenset(
     "阿埃艾爱愛奥奧安昂巴贝貝比宾賓波布查丹德迪顿頓多尔爾法菲夫弗福格哈赫华華吉杰傑卡凯凱科克肯拉莱萊兰蘭"
     "雷勒莉丽麗里利廉卢盧罗羅洛马馬玛瑪梅米姆娜尼诺諾帕佩普乔喬契萨薩莎史斯索塔特托瓦威维維沃希亚亞伊约約泽澤兹茲")
@@ -1085,23 +1085,48 @@ _JA_STANDALONE_SURNAMES = frozenset(
      "松本 井上 山口 木村 阿部 山崎 中島 前田 後藤 岡田 中川 石井 福田 太田 西村 坂本 青木 近藤 "
      "村上 藤田 橋本 山下 岡本 長谷川 藤井 松田 小川 中野 佐野 小野 原田 和田 石田 小林 石川 遠藤 藤原 "
      # These end like a given name: 松平・太郎 is one person.
-     "松平 相馬 有馬 但馬 対馬 朝比奈 庄司 中里 大平 小平 安里 古里 尼子 益子 "
+     "松平 相馬 有馬 但馬 対馬 朝比奈 庄司 中里 大平 小平 安里 古里 尼子 益子 佐治 高平 富平 永里 吉里 米里 庄子 "
      "織田 豊臣 徳川 武田 上杉 明智 真田 伊達 毛利 島津 宮本 工藤 斎木 竹内 森田 柴田 酒井 横山 内田 高木 安藤 丸山 今井 "
      "河野 大野 菅原 千葉 野口 松井 渡部 服部 福島 星野 桜井 新井 上田 杉山 大塚 平野 増田 小島 坂田 志村").split()
 )
 # A title can stand before the dot: 課長補佐・鈴木一郎, 大学教授・张爱玲. A long label is therefore no evidence of a name.
 # Ask for a known family name in front. 石川県知事 and 山口組長 are titles.
 _JA_FULL_NAME_RE = re.compile(
-    f"(?:{'|'.join(sorted(_JA_STANDALONE_SURNAMES))})(?![県市町村区城組家藩])[一-龯々ぁ-ん]{{1,3}}"
+    f"(?!伊達[男女者])(?:{'|'.join(sorted(_JA_STANDALONE_SURNAMES))})(?![県市町村区城組家藩])[一-龯々ぁ-ん]{{1,3}}"
 )
 _ZH_COMPOUND_SURNAME = "欧阳|歐陽|司马|司馬|诸葛|諸葛|上官"
+# 程序员, 史学家 and 万事通 start with a rare family name too. So a full name must start with one of these.
 _ZH_FULL_NAME_RE = re.compile(
-    f"(?:(?:{_ZH_COMPOUND_SURNAME})[一-龯]{{1,2}}|(?![老小阿他她我你]|高[校中]生)[一-龯]{{3}})"
+    f"(?:(?:{_ZH_COMPOUND_SURNAME})[一-龯]{{1,2}}"
+    "|[王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭何林罗羅郑鄭梁谢謝宋许許韩韓冯馮邓鄧程曹彭曾肖蕭萧袁潘蒋蔣蔡余杜叶葉苏蘇"
+    "魏吕呂丁沈姚卢盧姜崔谭譚陆陸汪廖贾賈韦韋邹鄒孟秦邱尹薛贺賀顾顧龚龔邵钱錢关關][一-龯]{2})"
 )
-_JA_PERSON_NAME_RE = re.compile(r"[一-龯々ぁ-ん]{1,2}[子郎介助馬美香奈恵雄彦一夫治也太輝菜乃里樹司平夏織衣]")
-_ZH_DOT_SURNAMES = frozenset("王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭郑鄭谢謝杜曹钱錢关關崔贺賀")
+# A noun can end like a given name: 元夫, 婿養子, 长子, 小舅子. A name can end like a role: 健人, 隼人. So each side of a dot
+# must be a word from a short list. Any other word proves nothing, and the label then stays one person as before #3588.
+_JA_GIVEN_START = (
+    "幸裕良文清佳和秀勇優真俊友英洋広由春信正美茂忠利理眞尚宏浩克康勝芳晴龍徳久明松義昌弘哲孝純悠昭道成光一恵隆恭豊圭"
+    "健智敏武治栄知竜富祐雅三静重淳雄寛泰満善政嘉千直伸保吉史章喜寿恒秋邦敬晃博修敦憲祥輝愛菊実佑里照建靖順京啓郁達朝"
+    "藤常陽聖繁安剛辰盛貴誠功守慶将留仁幹典朋賢紀周貞篤雪景麻捷基鈴晶逸拓綾時庸玲充進米聡彰欣慎益淑房顕経潤亮匡禎香桃"
+    "節謙高桂東礼寅琢彦彩夏福悦育諒志翔暢鶴佐耕晋得沙範素則永亀花涼廣数睦岩源徹儀麗加滋浅瑞薫平宣惠紘皓榮梨奈太澄衛弥"
+    "昇亜延庄壽結梅総菜"
+)
+_JA_PERSON_NAME_RE = re.compile(
+    # These words from the lists are nouns too. The last line has このこ and むすこ written with 子.
+    "(?!(?:丈夫|勇夫|太夫|太子|太太|英雄|花郎|義子|実子|孝子|季子|里子|三子|可愛子|三助|高一|与太郎?"
+    "|[こあどそ]の子|(?:わが|よい|いい|むす|ふた|すて|まい)子)$)"
+    f"(?:[{_JA_GIVEN_START}][子介助馬美香奈恵雄彦一夫治也太輝菜乃里樹司平夏織衣]"
+    f"|[{_JA_GIVEN_START}][{_JA_GIVEN_START}日々][子美香奈恵菜里織衣]|[{_JA_GIVEN_START}]?[一二三四五六七八九十太次史士志吾悟]郎"
+    f"|[{_JA_GIVEN_START}]之[介助]|大[介助輝樹]|[ぁ-ん]{{1,2}}子)"
+)
+_ZH_DOT_SURNAMES = frozenset("王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭郑鄭谢謝杜曹钱錢关關崔贺賀许許")
 _ZH_SHORT_NAME_RE = re.compile(f"[{''.join(sorted(_ZH_DOT_SURNAMES))}][一-龯]")
-_INDEXED_SPEAKER_RE = re.compile(r"[一-龯々]+(?:[A-Za-zＡ-Ｚａ-ｚ甲乙丙丁]|\d+)")
+# These nouns start with a family name. Keep names like 周树人, and titles after a name like 李夫人 and 王大人.
+_ZH_PERSON_NOUN_RE = re.compile(
+    "王[后妃爷爺子女族者母父兄弟上侯公将將国國储儲臣親孙孫姫姬]|[孙孫][子女儿兒娘媳婿婆]|[马馬][夫贼賊方丁主喰子倌匪帮幫贩販童仔弁番借]"
+    "|[胡朱黄黃][人兵匪商僧女姬儿兒巾士童牛毛]|[谢謝贺賀]客|[赵趙郑鄭陈陳吴吳][人兵军軍]|[关關][兵吏员員]|曹[长長士司]|周公|徐娘"
+    "|[一-龯]{2}[家者子员員匠兵贼賊]|[一-龯][^夫大树樹]人|[一-龯][^大]夫|[一-龯]帮主|曾祖[父母]|王太[后妃]|林务官|黄[花脸][女婆]"
+)
+_INDEXED_SPEAKER_RE = re.compile(r"[一-龯々]+(?:[A-Za-zＡ-Ｚａ-ｚ]|\d+)|[一-龯々]{2,}[甲乙丙丁]")      # Not 园丁 or 马丁.
 _JA_HONORIFIC_ENDINGS = ("さん", "さま", "ちゃん", "くん", "様", "君", "氏")
 _JA_EXPLICIT_SINGLE_COUNT_RE = re.compile(r"(?<![0-9一二三四五六七八九十百千])(?:ひとり|[一1][人名])$")
 _HAS_CJK_OR_KANA_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
@@ -1125,27 +1150,27 @@ _ZH_PERSON_START_RE = re.compile(
     f"邵万萬钱錢严嚴覃武戴莫孔向汤湯关關鲁魯施洪倪老小阿他她我你]|{_ZH_COMPOUND_SURNAME}"
     "|[一两兩二三四五六七八九十几幾1-9][个個名位]")
 _ZH_PERSON_END_RE = re.compile("(?:[兵士人尚王后母父亲親长長师師爷爺]|公主|女儿|女兒|儿子|兒子|孩子|[男女][子孩])$")
+# Require a person, not just an ending shared with adjectives like 迷人 and 修长.
+_ZH_LISTED_PERSON_RE = re.compile(
+    "(?:[兵士王后母父师師爷爺员員者民们們男女军軍官客匠徒仆僕僧]|[猎獵老商妇婦夫主仆僕军軍]人|[船班校队隊村组組][长長]"
+    "|和尚|[父母][亲親]|公主|[女儿兒孩][儿兒子]|孩|[学學医醫先]生|小姐|太太)$"
+    f"|^[老小阿][{''.join(sorted(_ZH_DOT_SURNAMES))}]$|^[一两兩二三四五六七八九十几幾1-9][个個名位]"
+)
+# 若い and 静かで describe. あおい and まい can be names, so a short modifier needs a kanji.
+_JA_LISTED_MODIFIER_RE = re.compile("(?=.*[一-龯]|.{4})[一-龯々ぁ-んァ-ヺー]+[いくてでのな]|[ぁ-ん]*[一-龯々][一-龯々ぁ-ん]*た")
 _ZH_WORD_WITH_CONJUNCTION_RE = re.compile(
     "(?<=[温溫柔缓緩祥随隨谐諧共饱飽总總调調])和|和[尚善蔼藹睦气氣国國平服事]|(?<=高)跟鞋|"
     "(?<=[埃普])及|及[时時格]|(?<=[参參])[与與]|[与與][謝谢]野")
 _CJK_PAIR_ATOMS = frozenset("他她我你男女父母兄弟姐妹")
-# 弟子 and 上司 end like given names. 王爷 and 程序员 start with family names.
-# Check whole roles before names. Keep names like 李老师, 周树人 and 王大人.
+# Two of these beside a dot are two people. Trades are left out: 作家・詩人 and 俳優・歌手 can be one person.
 _CJK_DOT_ROLES = _CJK_PAIR_ATOMS | frozenset((
-    "娘 姫 王 公主 師匠 部下 新婦 新娘 英雄 仲介 紹介 弟子 大弟子 皇太子 御曹司 御曹子 貴公子 叫花子 小伙子 未婚夫 未婚妻 "
-    "太太 老太太 姨太太 消防夫 郵便夫 配達夫 掃除夫 潜水夫 炭坑夫 馬車夫 马车夫 "
-    "董事长 董事長 武状元 武狀元 武举人 武舉人 武教头 武教頭 龙骑兵 龍騎兵 雷达兵 雷達兵 段子手 "
-    "关系人 關係人 江湖人 许愿人 許願人 付款人 毛皮商 石油工 钟点工 鐘點工 汤药师 湯藥師 万元户 萬元戶"
+    "娘 息子 姫 王 王子 王女 王妃 国王 國王 女王 王后 皇帝 皇后 公主 勇者 魔王 师父 師父 師匠 弟子 徒弟 上司 部下 新郎 新婦 新娘 花婿 花嫁 "
+    "姉 丈夫 妻子 夫 妻 未婚夫 未婚妻 儿子 兒子 女儿 女兒 父亲 父親 母亲 母親 祖父 祖母 爷爷 爺爺 奶奶 爸爸 妈妈 媽媽 哥哥 弟弟 姐姐 妹妹 "
+    "老师 老師 学生 學生 先生 生徒 男人 女人 男子 女子 少年 少女 男孩 女孩 男孩子 女孩子 男の子 女の子 御曹司 売り子 生徒会長 副会長 "
+    "太太 姨太太 老太太 老头子 老頭子 老婆子 老头 老頭 老太婆 老汉 老漢 老奶奶 老爷爷 老爺爺 老婆 "
+    "英雄 許嫁 大夫 农夫 農夫 小伙子"
 ).split())
-_CJK_DOT_ROLE_RE = re.compile(
-    "[一-龯々ぁ-ん]{1,2}[りえてっの]子|[一二三四五六七八九十贵]?公子|高[个個]子"
-    "|[男女妻儿兒息養养義义双雙継继実实嫡庶迷捨売皇太巫天嫂侄婶嬸主瞎瘸胖骗騙疯瘋傻汉漢]子"
-    "|[上宮宫行国國郡祭神法官]司|[新侍货貨伴女情牛]郎"
-    "|[丈大前亡主姐姊妹姑姨懦莽农農渔漁水车車坑火轿轎樵屠船更挑纤縴伙牧脚腳太]夫"
-    "|王[后妃爷爺子女族者母父兄弟上侯公将將国國储儲]|[孙孫](?:[弟息]?子|[女儿兒娘媳婿])"
-    "|[马馬][夫贼賊方丁主喰子倌]|[胡朱]人|周公|曹[长長士]"
-    "|[一-龯]{2}[员員匠家]|[一-龯][匠艺藝][师師]|高[材考]生|[一-龯]衣人|[金银銀]店主"
-)
+_JA_SPOKEN_ROLES = _CJK_DOT_ROLES | frozenset("嬢 奥 神 客 旦那 店長 医者 看護師 運転手 隊長 社長 部長 課長 校長 船長 刑事 巡査".split())
 # と also ties a clause to one noun: 花子と話していた男, 原田と呼ばれた男. A verb stands right before the last noun then.
 # 美つ子 is a name.
 _JA_CLAUSE_NOUN_RE = re.compile(
@@ -1222,19 +1247,21 @@ _EU_CONJUNCTIONS = frozenset({"et", "und", "и"})
 _FR_APPOSITIVE_OCCUPATIONS = frozenset((
     "acteur architecte artisan auteur boucher charpentier cuisinier dramaturge ecrivain historien musicien peintre poete sculpteur"
 ).split())
-_FR_DESCRIPTORS = frozenset((
-    "jeune vieux vieil vieille grand grande petit petite gros grosse maigre mince beau bel belle sage fort forte aveugle "
-    "bon bonne nouveau nouvel nouvelle puissant puissante genereux genereuse riche pauvre gentil gentille doux douce "
-    "brave noble loyal loyale fier fiere courageux courageuse juste cruel cruelle sale barbu blond blonde timide calme attentif attentive "
-    "honnete charmant charmante souriant souriante mechant mechante ruse rusee elegant elegante hautain hautaine respectable "
-    "triste silencieux silencieuse brun brune"
-).split())
 _FR_SINGULAR_DETERMINERS = frozenset("le la un une ce cet cette".split())
-_RU_APPOSITIVE_ROLES = frozenset("король королева князь княгиня рыцарь врач доктор профессор солдат брат сестра".split())
+_FR_PERSON_STARTS = frozenset((
+    "mon ma ton ta son sa notre votre leur lui elle eux elles moi toi nous vous celui celle "
+    "frere soeur pere mere fils fille roi reine prince princesse acteur actrice danseur danseuse"
+).split())
+# Cast labels arrive in capitals, so case alone cannot tell two names from two adjectives.
+_FR_PERSON_NAMES = frozenset((
+    "andre jose rene jean paul pierre jacques louis bernard rose marie anne louise jeanne francoise dupont durant durand martin"
+).split())
+_DE_FAMILY_NAMES = frozenset("muller meyer meier schmidt schmitt schneider schulz schultz fischer weber wagner becker hoffmann".split())
+_DE_ORDINAL_STEMS = ("erst", "zweit", "dritt", "viert", "funft", "sechst", "siebt", "acht", "neunt", "zehnt")
 _RU_ADJECTIVE_ENDINGS = (("ый", "ий", "ой"), ("ая", "яя"), ("ое", "ее"))
 _RU_ORDINAL_RE = re.compile("(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят)(?:ый|ой|ий|ая|яя|ое|ее)")
 # These pairs describe two people: СТАРШИЙ И МЛАДШИЙ БРАТ, DIE KLEINE UND GROSSE SCHWESTER.
-_EU_CONTRASTING_STEMS = (("старш", "младш"), ("стар", "молод"), ("лев", "прав"), ("высок", "низк"), ("толст", "тонк"),
+_EU_CONTRASTING_STEMS = (("старш", "младш"), ("стар", "молод"), ("лев", "прав"), ("высок", "низк"), ("толст", "тонк"), ("умн", "глуп"),
                          ("klein", "gro"), ("alt", "jung"), ("petit", "grand"), ("vieux", "jeune"), ("vieille", "jeune"),
                          ("bon", "mechant"), ("gentil", "mechant"))
 _DE_NOBLE_TITLES = frozenset("furst furstin graf grafin herzog herzogin konig konigin prinz prinzessin".split())
@@ -1351,37 +1378,45 @@ _EU_GROUP_STARTS = (_EU_LEADING_WORDS | _DE_PLURAL_DETERMINERS | _FR_PLURAL_DETE
 
 def _get_dot_speaker_kind(part):
     """Require the same kind of speaker on both sides of an ambiguous dot."""
-    if part in _CJK_DOT_ROLES or _CJK_DOT_ROLE_RE.fullmatch(part):
+    honorific = next((ending for ending in _JA_HONORIFIC_ENDINGS if part.endswith(ending)), "")
+    if honorific:
+        # お母さん・花子さん is a role and a name.
+        stem = part.removesuffix(honorific).removeprefix("お")
+        return "role" if stem in _JA_SPOKEN_ROLES else "marked"
+    if part in _CJK_DOT_ROLES:
         return "role"
     if part in _JA_STANDALONE_SURNAMES:
         return "surname"
-    if part.endswith(_JA_HONORIFIC_ENDINGS) or _INDEXED_SPEAKER_RE.fullmatch(part):
+    if _INDEXED_SPEAKER_RE.fullmatch(part):
         return "marked"
-    if (part in _JA_HIRAGANA_NAMES or part in ("直人", "美咲")
+    if (part in _JA_HIRAGANA_NAMES or part in ("直人", "和人", "美咲")
             or _JA_PERSON_NAME_RE.fullmatch(part) or _JA_FULL_NAME_RE.fullmatch(part)):
         return "name"
-    if _HAN_NAME_PART_RE.fullmatch(part):
-        # A short Han fragment shares many initials with Japanese family names.
-        # Use only strong Chinese name cues at that length.
-        if (_ZH_PERSON_START_RE.match(part) and _ZH_FULL_NAME_RE.fullmatch(part)) or _ZH_SHORT_NAME_RE.fullmatch(part):
-            return "name"
-        if _ZH_PERSON_END_RE.search(part) or part.endswith("者"):
-            return "role"
+    if not _ZH_PERSON_NOUN_RE.fullmatch(part) and (_ZH_FULL_NAME_RE.fullmatch(part) or _ZH_SHORT_NAME_RE.fullmatch(part)):
+        return "name"
     if part.isascii() and part.isalpha():
         return "latin"
     return None
 
 
+def _is_zh_modifier_list(modifier):
+    # 优雅、高贵 describes one person. A person before 的, as in 张三、李四的妻子,
+    # is evidence of a list of people instead.
+    modifier = _CJK_COUNT_CLASSIFIER_PREFIX_RE.sub("", _ZH_SINGLE_COUNT_RE.sub("", modifier.strip()))
+    items = (item.strip().removesuffix("的") for item in modifier.split("、"))
+    return not any("的" in item or _get_dot_speaker_kind(item) or _ZH_LISTED_PERSON_RE.search(item)
+                   for item in items)
+
+
 def _is_cjk_modifier_list(text):
-    # A list of adjectives can modify a single head noun. Let its count decide.
     left, separator, right = text.rpartition("的")
     if separator and right and "、" not in right:
-        return _is_zh_description(_CJK_COUNT_CLASSIFIER_PREFIX_RE.sub("", _ZH_SINGLE_COUNT_RE.sub("", left)))
+        return _is_zh_modifier_list(left)
     if re.fullmatch("(?:院|校|系)[长長]、教授[一-龯]{2,4}", text):
         return True
-    parts = text.split("、")
-    return (all(part.endswith(("い", "く", "くて")) for part in parts[:-1])
-            and bool(re.fullmatch("[一-龯ぁ-ん]+[いたの][一-龯]+", parts[-1])))
+    parts = [part.strip() for part in text.split("、")]
+    return (all(_JA_LISTED_MODIFIER_RE.fullmatch(part) and not _get_dot_speaker_kind(part) for part in parts[:-1])
+            and bool(re.fullmatch("[一-龯々ぁ-んァ-ヺー]+[いたなのるう][一-龯々ァ-ヺー]+", parts[-1])))
 
 
 def has_group_speaker_separator(name):
@@ -1404,7 +1439,8 @@ def has_group_speaker_separator(name):
     if any(_FOREIGN_NAME_PART_RE.search(part) and part not in _CJK_DOT_ROLES for part in parts):
         return False
     if all(_HAN_NAME_PART_RE.fullmatch(part) for part in parts):
-        if any(len(_ZH_TRANSCRIPTION_SYLLABLES.intersection(part)) >= 2 for part in parts):
+        if any(len(_ZH_TRANSCRIPTION_SYLLABLES.intersection(part)) >= 2
+               and not _ZH_FULL_NAME_RE.fullmatch(part) for part in parts):
             return False
     kind = _get_dot_speaker_kind(parts[0])
     return kind is not None and all(_get_dot_speaker_kind(part) == kind for part in parts[1:])
@@ -1463,11 +1499,13 @@ def _has_cjk_top_level_conjunction(text):
 
 
 def _is_zh_description(modifier):
+    if "、" in modifier:
+        return _is_zh_modifier_list(modifier)
     if modifier.startswith("又"):
         # 又高又瘦 describes one subject. 又一位 introduces another count.
         terms = modifier[1:].split("又")
         return len(terms) >= 2 and all(_ZH_COORDINATED_MODIFIER_RE.fullmatch(term) for term in terms)
-    words = [_ZH_ADJECTIVE_PREFIX_RE.sub("", word.strip()) for word in re.split("而且|而|且|又|、", modifier)]
+    words = [_ZH_ADJECTIVE_PREFIX_RE.sub("", word.strip()) for word in re.split("而且|而|且|又", modifier)]
     return all(word in _ZH_COUNTED_ADJECTIVES or _ZH_COLORED_FEATURE_RE.fullmatch(word)
                or _ZH_DURATIVE_MODIFIER_RE.fullmatch(word) or _ZH_CLOTHING_RE.fullmatch(word) for word in words)
 
@@ -1567,35 +1605,45 @@ def _fold_eu_word(word):
 def _has_coordinated_adjectives(words, index):
     # Two adjectives describe one noun. Check agreement where inflection marks it.
     left, conjunction, right = words[index - 1:index + 2]
-    if conjunction == "et":
+    if conjunction in ("et", "und"):
         left, right = _fold_eu_word(left), _fold_eu_word(right)
     if any((left.startswith(a) and right.startswith(b)) or (left.startswith(b) and right.startswith(a))
            for a, b in _EU_CONTRASTING_STEMS):
         return False
     if conjunction == "и":
-        # An explicit role can head the adjective phrase before a longer name.
-        role_with_name = index == 1 and len(words) > 5 and words[3] in _RU_APPOSITIVE_ROLES
-        if len(words) not in (4, 5) and not role_with_name:
+        if len(words) < 4:
             return False
         # Two ordinals count separate speakers even before a singular noun.
         # So does a plural last word after two first names: ДМИТРИЙ И ВАСИЛИЙ ПЕТРОВЫ.
         noun = words[0] if index == len(words) - 2 else words[index + 2]
-        if _RU_ORDINAL_RE.fullmatch(right) or noun.endswith(("ы", "и", "ые", "ие")):
+        if noun in _EU_PREPOSITIONS or _RU_ORDINAL_RE.fullmatch(right) or noun.endswith(("ы", "и", "ые", "ие")):
             return False
         if index == 1 or (index == 2 and len(words) == 4):
             return any(left.endswith(endings) and right.endswith(endings) for endings in _RU_ADJECTIVE_ENDINGS)
-        return index == 2 and words[0].isdecimal() and left in ("й", "я", "е") and right.startswith("последн")
+        return (index == 2 and words[0].isdecimal() and left in ("й", "я", "е")
+                and right.startswith(("последн", "единственн")))
+    if conjunction == "und" and index == 3 and len(words) == 5 and words[0] in ("ein", "eine"):
+        return not (left in _DE_FAMILY_NAMES and right in _DE_FAMILY_NAMES)
     if conjunction == "und" and index == 2 and words[0] in ("der", "die", "das", "ein", "eine"):
         if len(words) == 4:
             return words == ["der", "dichter", "und", "denker"]
-        if len(words) != 5 and not (len(words) >= 7 and words[5] in _EU_PREPOSITIONS):
+        if (right in _EU_LEADING_WORDS
+                or left.startswith(_DE_ORDINAL_STEMS) and right.startswith(_DE_ORDINAL_STEMS)
+                or {left[:4], right[:4]} == {"link", "rech"}):
             return False
         # DIE MUTTER UND TOCHTER KELLER: -er and -es mark an adjective only after "ein".
         endings = ("er", "es") if words[0] == "ein" else ("e",)
         return any(left.endswith(end) and right.endswith(end) for end in endings)
-    if (conjunction == "et" and words[0] in _FR_SINGULAR_DETERMINERS
-            and ((index == 2 and len(words) == 5) or (index >= 3 and index == len(words) - 2))):
-        return left in _FR_DESCRIPTORS and right in _FR_DESCRIPTORS
+    if conjunction == "et" and words[0] in _FR_SINGULAR_DETERMINERS:
+        # A single noun can come before or after two adjectives. Require evidence
+        # for a second subject, such as another article, a possessive or two names.
+        if right in _EU_LEADING_WORDS or right in _FR_PLURAL_DETERMINERS or right in _FR_PERSON_STARTS:
+            return False
+        if index == 2 and len(words) == 5:
+            return left not in _FR_PERSON_STARTS and right not in _FR_PERSON_NAMES
+        if index >= 3 and not (left in _FR_PERSON_NAMES and right in _FR_PERSON_NAMES):
+            adverb = right in ("tres", "assez", "plus", "moins") or right.endswith("ment")
+            return index == len(words) - 2 or (adverb and index == len(words) - 3)
     return False
 
 

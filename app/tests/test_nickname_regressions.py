@@ -407,10 +407,16 @@ class ReservedNarratorAliasTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             entries = [{"speaker": name, "text": "Please wait."} for name in ("太郎・花子", "太郎 花子", "健司")]
-            with patch.object(review_script, "call_llm_for_object", return_value={"太郎 花子": "健司"}), \
+            path = Path(tmp) / "aliases.json"
+            proposed = {"太郎 花子": "健司"}
+            expected = (proposed, 1, [(1, "speaker", "健司")])
+            with patch.object(review_script, "call_llm_for_object", side_effect=[proposed, {}]), \
                     redirect_stdout(io.StringIO()):
-                result = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(Path(tmp) / "aliases.json"))
-            self.assertEqual(({"太郎 花子": "健司"}, 1, [(1, "speaker", "健司")]), result)
+                first = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
+                self.assertEqual(expected, first)
+                self.assertEqual(proposed, json.loads(path.read_bytes()))
+                retry = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
+            self.assertEqual(expected, retry)
 
     def test_review_reloads_saved_chains_and_guards_new_aliases_under_lock(self):
         import review_script
