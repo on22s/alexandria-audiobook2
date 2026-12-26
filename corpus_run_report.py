@@ -586,7 +586,7 @@ def main():
         check_lock_directory(args.output_dir)
         output_dir = _resolve_path(args.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        fd = open_lock_file(output_dir / '.corpus.lock', 0o666)
+        fd = open_lock_file(output_dir / '.corpus.lock', 0o666, append=True)
         try:
             acquire_exclusive_file_lock(fd)
             if args.pairs:

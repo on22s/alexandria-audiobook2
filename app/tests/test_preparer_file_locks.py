@@ -134,19 +134,44 @@ class PreparerFileLockTests(unittest.TestCase):
                 if hasattr(os, 'mkfifo'):
                     with self.subTest(filename=filename, kind='fifo'):
                         os.mkfifo(lock)
-                        with patch.object(os, 'open', wraps=os.open) as opened:
-                            self.assert_refused(client, root)
+                        # A reader lets a write-only open reach the descriptor check.
+                        reader = os.open(lock, os.O_RDONLY | os.O_NONBLOCK)
+                        try:
+                            with patch.object(os, 'open', wraps=os.open) as opened:
+                                self.assert_refused(client, root)
+                        finally:
+                            os.close(reader)
                         path, flags, _ = opened.call_args.args
                         self.assertEqual(path, lock)
+                        if client is corpus:
+                            self.assertEqual(flags & os.O_ACCMODE, os.O_WRONLY)
+                            self.assertTrue(flags & os.O_APPEND)
                         self.assertTrue(flags & os.O_NONBLOCK)
                         self.assertTrue(flags & os.O_NOFOLLOW)
                         self.assertTrue(lock.is_fifo())
+
+    def test_corpus_reuses_a_write_only_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            lock = root / '.corpus.lock'
+            lock.write_bytes(b'keep')
+            lock.chmod(0o200)
+            with lock.open('ab') as other:
+                def check_contention():
+                    with self.assertRaises(OSError):
+                        locks.acquire_exclusive_file_lock(other.fileno())
+
+                self.run_client(corpus, root, check_contention)
+                locks.acquire_exclusive_file_lock(other.fileno())
+            lock.chmod(0o600)
+            self.assertEqual(b'keep', lock.read_bytes())
 
     def test_windows_opens_the_link_itself_and_closes_an_unconverted_handle(self):
         api = SimpleNamespace(CreateFile=Mock(return_value=29), CloseHandle=Mock(),
                               GENERIC_READ=0x80000000, GENERIC_WRITE=0x40000000, NULL=0)
         runtime = SimpleNamespace(open_osfhandle=Mock(return_value=7))
-        windows = SimpleNamespace(name='nt', O_RDWR=2, O_BINARY=0x8000, O_NOINHERIT=0x80, fspath=os.fspath,
+        windows = SimpleNamespace(name='nt', O_RDWR=2, O_WRONLY=1, O_APPEND=8, O_BINARY=0x8000,
+                                  O_NOINHERIT=0x80, fspath=os.fspath,
                                   fstat=Mock(return_value=SimpleNamespace(st_mode=stat.S_IFREG,
                                                                          st_file_attributes=0x400)),
                                   close=Mock())
@@ -159,7 +184,9 @@ class PreparerFileLockTests(unittest.TestCase):
             api.CloseHandle.assert_not_called()
             runtime.open_osfhandle.side_effect = OSError('conversion failed')
             with self.assertRaisesRegex(OSError, 'conversion failed'):
-                locks.open_lock_file('book.lock')
+                locks.open_lock_file('.corpus.lock', append=True)
+            api.CreateFile.assert_called_with('.corpus.lock', 0x40000000, 3, 0, 4, 0x00200000, 0)
+            runtime.open_osfhandle.assert_called_with(29, 0x8089)
             api.CloseHandle.assert_called_once_with(29)
             windows.close.assert_called_once_with(7)
 

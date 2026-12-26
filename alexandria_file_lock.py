@@ -41,30 +41,34 @@ def is_regular_lock_file(info):
             and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _open_windows_lock_file(path):
+def _open_windows_lock_file(path, access, *, append):
     import _winapi
     import msvcrt
 
     # OPEN_ALWAYS creates a missing lock. FILE_FLAG_OPEN_REPARSE_POINT opens
     # a link itself so the descriptor check can refuse it before any write.
-    handle = _winapi.CreateFile(os.fspath(path), _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+    desired_access = _winapi.GENERIC_WRITE
+    if not append:
+        desired_access |= _winapi.GENERIC_READ
+    handle = _winapi.CreateFile(os.fspath(path), desired_access,
                                 1 | 2, _winapi.NULL, 4, 0x00200000, _winapi.NULL)
     try:
-        return msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY | os.O_NOINHERIT)
+        return msvcrt.open_osfhandle(handle, access | os.O_BINARY | os.O_NOINHERIT)
     except BaseException:
         _winapi.CloseHandle(handle)
         raise
 
 
-def open_lock_file(path, mode=0o600):
+def open_lock_file(path, mode=0o600, *, append=False):
     """Return an owned descriptor. Never follow a link or wait on a pipe."""
+    access = os.O_WRONLY | os.O_APPEND if append else os.O_RDWR
     if os.name == 'nt':
-        fd = _open_windows_lock_file(path)
+        fd = _open_windows_lock_file(path, access, append=append)
     else:
         nofollow = getattr(os, 'O_NOFOLLOW', 0)
         if not nofollow:
             raise OSError(errno.ENOTSUP, 'Cannot safely open lock files on this platform', path)
-        flags = (os.O_CREAT | os.O_RDWR | nofollow | getattr(os, 'O_NONBLOCK', 0)
+        flags = (os.O_CREAT | access | nofollow | getattr(os, 'O_NONBLOCK', 0)
                  | getattr(os, 'O_CLOEXEC', 0))
         fd = os.open(path, flags, mode)
     try:
