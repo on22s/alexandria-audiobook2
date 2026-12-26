@@ -59,22 +59,29 @@ _RU_STOPWORDS = frozenset({
     "неё", "них", "этого", "этом", "тоже", "надо", "нет", "даже", "когда",
     "через", "после", "перед", "между", "можно", "нужно", "сказать",
     "мы", "вы", "ты", "он", "ей", "ему", "кто", "этот", "эта", "эти", "этой",
-    "ещё", "еще", "всё", "все", "вот", "тогда", "теперь", "опять", "совсем",
+    "ещё", "еще", "всё", "все", "вот", "тогда", "теперь", "опять", "совсем", "не",
     "вышел", "вышла", "вышли", "словно", "будто", "хотя", "есть", "может",
 })
 # Short passages can use only Russian letters and still have no word that
 # distinguishes Russian from one of its neighbours.
 _SHARED_CYRILLIC_STOPS = (
-    frozenset({"для", "там", "перед", "при", "через", "все"}),  # Ukrainian
-    frozenset({"мы", "вы", "ты", "была", "было", "там", "для"}),  # Belarusian
-    frozenset({"он", "она", "они", "или", "при", "него", "после"}),  # Serbian
-    frozenset({"как", "или", "при", "там", "него", "после", "между"}),  # Bulgarian
+    frozenset({"для", "там", "перед", "при", "через", "все", "не", "уже"}),  # Ukrainian
+    frozenset({"мы", "вы", "ты", "была", "было", "там", "для", "не"}),  # Belarusian
+    frozenset({"он", "она", "они", "или", "при", "него", "после", "не"}),  # Serbian
+    frozenset({"как", "или", "при", "там", "него", "после", "между", "не", "все"}),  # Bulgarian
 )
+_RU_MARKED_WORD_RE = re.compile(r"[ыэё]|ъ[еюя]")
+# Adjective, past-tense and reflexive endings in narrative text.
+_RU_INFLECTION_RE = re.compile(r"[а-яё]{3,}(?:ый|ые|ыми|ых|ую|ого|[аеия]л[аои]?|ли|лся|лась|лись|тся)")
+_OTHER_CYRILLIC_WORDS = frozenset({
+    "вона", "вони", "було", "була", "вже", "але", "гэта", "яна", "пад",
+    "су", "каже", "седи", "шта", "таа", "тоа", "дека",
+})
 _BG_STOPWORDS = frozenset({
     "че", "съм", "беше", "трябва", "това", "като", "през", "дали", "към",
     "след", "преди", "каза", "отговори", "попита", "замисли", "той", "тя",
     "със", "ако", "още", "само", "много", "тук", "всички", "няма", "може",
-    "са", "ще", "докато", "защото", "когато", "нейната", "неговата",
+    "са", "ще", "докато", "защото", "когато", "нейната", "неговата", "какво", "както",
 })
 # Project Gutenberg wraps every book, whatever its language, in English notices.
 _BOILERPLATE_START_RE = re.compile(r"\*\*\* ?START OF[^\n]*\n")
@@ -797,16 +804,21 @@ _UNSUPPORTED_LATIN_STOPWORDS = {
         "perquè", "més", "hem", "abans", "encara", "només", "també",
         "molt", "seva", "sense", "pel", "vora", "i", "eren", "havia",
         "així", "quan", "digué", "vaig", "són", "hi", "fins", "pels",
+        "pare", "mare", "deixar", "arribar", "ben", "cop", "jo", "com", "cap", "mos",
     }),
     "gl": frozenset({
         "un", "unha", "unhas", "dun", "dunha", "nunha", "cun", "cunha",
         "coa", "coas", "cos", "con", "en", "non", "máis", "xa", "tamén", "aínda",
         "cando", "quen", "nun", "moi", "moito", "tiña", "súa", "súas", "co",
         "estaba", "había", "dixo", "preguntou", "fixo", "pero", "sen", "iso",
+        "peirao", "peiraos", "ninguén", "ningunha", "moitas", "moitos", "teñen",
+        "teño", "dende", "nin", "mentres", "despois", "polo", "pola", "polos", "polas",
+        "xunto", "xente", "muller", "mulleres", "nenos", "nenas", "rapaces", "señor", "señora",
     }),
     # Da and na alone can account for nearly every Portuguese hit.
     "ha": frozenset({
         "ya", "ta", "ba", "ko", "kuma", "yana", "shi", "cikin", "wanda", "wannan",
+        "kasuwa", "gida", "abinci", "littafi", "yamma",
     }),
     "tob": frozenset({
         "ca", "huo", "qataq", "otaq", "mayi", "nache", "so", "ñi",
@@ -822,11 +834,12 @@ _UNSUPPORTED_LATIN_STOPWORDS = {
 # For example, Catalan clauses can give French many hits for "que" and "les".
 _SHARED_LATIN_STOPS = {
     ("ca", "es"): frozenset({"el", "un", "una", "del", "al", "en", "es", "sobre", "ella"}),
-    ("ca", "fr"): frozenset({"les", "des", "que", "qui", "elles", "pas", "dit", "demanda", "est"}),
-    ("ca", "it"): frozenset({"una", "per", "era", "lo", "i", "però"}),
+    ("ca", "fr"): frozenset({"les", "des", "que", "qui", "elles", "pas", "dit", "demanda", "est",
+                             "fins", "cap", "mare"}),
+    ("ca", "it"): frozenset({"una", "per", "era", "lo", "i", "però", "mare", "pare", "ben"}),
     ("gl", "pt"): frozenset({
         "os", "as", "do", "da", "dos", "das", "no", "na", "ao", "foi", "está",
-        "ela", "eles", "elas", "seu", "pensou", "respondeu", "isto",
+        "ela", "eles", "elas", "seu", "pensou", "respondeu", "isto", "fixo",
     }),
     ("ha", "pt"): frozenset({"da", "na"}),
     ("tob", "pt"): frozenset({"da", "na", "no", "do"}),
@@ -834,7 +847,8 @@ _SHARED_LATIN_STOPS = {
     ("nl", "en"): frozenset(),
 }
 _UNSUPPORTED_WORD_PATTERNS = {
-    "gl": re.compile(r"ñ|cións?$"),
+    # A bare ñ can be part of a surname.
+    "gl": re.compile(r"(?:cións?|iñ[ao]s?|ñ[ao]s)$"),
     "ha": re.compile(r"[ɓɗƙƴ]"),
     "tob": re.compile(r"q(?!u)"),
 }
@@ -983,6 +997,29 @@ def _sanitize_detection_sample(sample: str) -> str:
     return cleaned
 
 
+def _has_russian_word_evidence(words: list[str]) -> bool:
+    """Require independent Russian cues even in an all-Cyrillic sample."""
+    vocabulary = set(words)
+    stops = vocabulary & _RU_STOPWORDS
+    bg_hits = sum(word in _BG_STOPWORDS for word in words)
+    if bg_hits > sum(word in stops for word in words):
+        return False
+    # Shared pronouns and prepositions count only with corroborating evidence.
+    if len(stops) >= 2 and not any(stops <= shared for shared in _SHARED_CYRILLIC_STOPS):
+        return True
+    if bg_hits or vocabulary & _OTHER_CYRILLIC_WORDS:
+        return False
+    # Mongolian also uses ы and э. Neither repeated letters nor a single
+    # marked word establish Russian without a grammatical form in context.
+    if not vocabulary.intersection({"и", "в", "на", "с", "не", "у", "а"}):
+        return False
+    inflected = {word for word in vocabulary if _RU_INFLECTION_RE.fullmatch(word)}
+    if not inflected:
+        return False
+    marked = {word for word in vocabulary if _RU_MARKED_WORD_RE.search(word)}
+    return len(stops) >= 2 or len(marked) >= 2 or (bool(stops) and len(inflected) >= 2)
+
+
 def detect_book_language(text: str | None) -> str:
     """Detect a supported pack code from a bounded sample of ``text``.
 
@@ -1062,15 +1099,7 @@ def detect_book_language(text: str | None) -> str:
         if has_hard_sign and not has_non_bulgarian_letter:
             return ""
         cyr_words = _WORD_RE.findall(sample.lower())
-        # Mongolian also uses ы and э. Letters alone cannot establish Russian.
-        ru_matches = [word for word in cyr_words if word in _RU_STOPWORDS]
-        distinct_ru = set(ru_matches)
-        if len(distinct_ru) < 2 or any(distinct_ru <= shared for shared in _SHARED_CYRILLIC_STOPS):
-            return ""
-        bg_hits = sum(1 for word in cyr_words if word in _BG_STOPWORDS)
-        if bg_hits > len(ru_matches):
-            return ""
-        return "ru"
+        return "ru" if _has_russian_word_evidence(cyr_words) else ""
 
     if counts["latin"] / total < 0.75:
         return ""
@@ -1134,7 +1163,11 @@ def detect_book_language(text: str | None) -> str:
         # One foreign name can contain several unusual letters.
         pattern = _UNSUPPORTED_WORD_PATTERNS.get(competitor)
         if pattern:
-            comp_matches.extend(word for word in words if word not in comp_words and pattern.search(word))
+            spellings = [word for word in words if word not in comp_words and pattern.search(word)]
+            # Names such as Qatar and Qom can supply several initial q's.
+            if competitor == "tob" and not comp_matches and all(word.startswith("q") for word in spellings):
+                continue
+            comp_matches.extend(spellings)
         if shared and len(set(comp_matches)) >= 2:
             specific = _LATIN_STOPWORDS[best_code] - shared
             if len(comp_matches) >= sum(1 for word in words if word in specific):

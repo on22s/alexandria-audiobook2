@@ -396,11 +396,45 @@ class AutoDetectorTests(unittest.TestCase):
         with_name = "O retrato de Peña na parede da sala ficava perto da janela da varanda. Peña!"
         self.assertEqual("pt", lpp.detect_book_language(with_name))
 
+    def test_portuguese_place_names_and_surnames_do_not_count_as_competing_words(self):
+        cases = (
+            "Na varanda da casa do guia, os nomes Qatar e Qom brilhavam na capa do mapa.",
+            "Os retratos dos Peña e dos Piñón estavam na sala da casa dos avós, ao lado da janela azul.",
+            "O ponto fixo do mapa ficava perto da casa de Muñoz, mas ninguém notou que a rua ao lado estava vazia.",
+            "Na parede da sala da casa dos meus avós, o ponto fixo do mapa fixo era fixo.",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual("pt", lpp.resolve_book_prompt_language("auto", text))
+
+    def test_sparse_galician_and_hausa_prose_leaves_the_pack_off(self):
+        for text in (
+            "As voces dos rapaces soaban no peirao cando pasou o barco da vila.",
+            "Da safe na shiga kasuwa da wata jaka. Na sayi abinci da littafi, kuma na koma gida da yamma.",
+            "Na tafi kasuwa da Musa da safe kuma na dawo da littafi.",
+            "Na praia, os rapaces miraban as ondas do mar mentres o sol baixaba detrás das montañas.",
+            "As mulleres do pobo xuntáronse na praza para falar das colleitas deste ano, "
+            "mentres os homes arranxaban as redes.",
+            "Ao amencer, os nenos xogaban na rúa diante da casa. O sol baixaba detrás dos outeiros "
+            "e a muller chamou os rapaces para cear. Na mesa puxeron pan, queixo e leite fresco. "
+            "O pai chegou do traballo e sentou xunto á ventá. Mentres comían, falaban da escola "
+            "e dos xogos do verán. A noite caeu pouco a pouco sobre o tellado vermello da vila.",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(lpp.resolve_active_language_pack("auto", source_text=text))
+
+    def test_repeated_french_noun_does_not_count_as_catalan(self):
+        french = "Les fins de mois, les fins d'année et les fins de semaine sont courtes."
+        self.assertEqual("fr", lpp.detect_book_language(french))
+        catalan = "El pare va arribar del mercat i va deixar la fruita sobre la taula."
+        self.assertEqual("", lpp.detect_book_language(catalan))
+
     def test_da_and_na_with_hausa_or_toba_particles_are_not_portuguese(self):
         # Synthetic word sequences, including the contractions that drive the false match.
         for text in (
             "Na tafi kasuwa da Musa da safe, kuma na dawo da littafi da takarda. Ya ce ba zai zo ba.",
             "da huo na laya da so na talec da ca na nache",
+            "Da qa na talec da loq na laya da yate na loma da tala.",
         ):
             with self.subTest(text=text):
                 self.assertEqual("", lpp.detect_book_language(text))
@@ -411,6 +445,7 @@ class AutoDetectorTests(unittest.TestCase):
         cases = {
             "mn": "Тэр хаалганы дэргэд зогсоод хуучин байшингийн дээвэр дээр орох борооны чимээг чагнав.",
             "be": "Гэта была цёплая ноч, там ля лесу стаяла хата.",
+            "be_shared": "Там была высокая сасна, а пад сасной стаяла малая хата.",
             "uk": "Там було тихо, коли вона стояла перед старим будинком.",
             "bg": "Там пред вратата или при прозореца спи котката.",
             "sr": "Она седи за столом или спава под дрветом.",
@@ -426,9 +461,41 @@ class AutoDetectorTests(unittest.TestCase):
             "ВЪЕЗД ВО ДВОР ЗАКРЫТ, ОНА УЖЕ ДОМА.",
             "Мы вышли из дома и пошли к остановке.",
             "Старик вышел на крыльцо. Звёзды горели в небе, словно угольки.",
+            "Тёмные крыши блестели под луной. В переулке шуршали листья.",
+            "Это не ветер. Это стук колёс.",
+            "Анна вышла на улицу и посмотрела на звёзды.",
+            "Ёлка стояла в углу комнаты, и дети ждали праздника.",
+            "Вечер был тихим, и звёзды ярко светили над лесом.",
+            "Ты была там, а мы ждали на станции.",
         ):
             with self.subTest(text=text):
                 self.assertEqual("ru", lpp.detect_book_language(text))
+
+    def test_shared_pronouns_allow_russian_prose_but_not_serbian(self):
+        for text in (
+            "Она пришла после него и села у двери. Он молчал, или они говорили слишком тихо? "
+            "Она посмотрела на него и тихо вздохнула. После такого вечера они не будут вместе.",
+            "— Она пришла после него? — спросил Иван тихо. — Да, она пришла после, — кивнула Анна. "
+            "— Они или он? — спросил Иван снова. — Они, — прошептала Анна и посмотрела в окно. "
+            "— А он придёт после обеда? — спросил Иван. — Он придёт после, — снова кивнула Анна.",
+            "Он и она пришли после обеда.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("ru", lpp.detect_book_language(text))
+        serbian = "Он и она су отишли после у град. "
+        self.assertEqual("", lpp.detect_book_language(serbian * 6))
+
+    def test_bulgarian_and_ukrainian_shared_words_do_not_select_russian(self):
+        for text in (
+            "Все още не знам какво да правя, но после ще разбера.",
+            "Тя все още не е сигурна какво да каже или направи.",
+            "Той все още както него не може да разбере защо после всичко се случи.",
+            "Все още не мога да разбера какво става тук или там.",
+            "Все не знам как да стигна там.",
+            "Вона уже там, а брат скоро прийде.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("", lpp.detect_book_language(text))
 
     def test_korean_with_minor_kana_loanword_still_detects_korean(self):
         ko_with_kana = (
@@ -957,6 +1024,15 @@ class LanguagePackPropertyTests(unittest.TestCase):
     @hyp_example("Э" * 20, "что ")
     def test_cyrillic_letter_counts_cannot_replace_russian_words(self, letters, prefix):
         self.assertEqual("", lpp.detect_book_language(prefix + letters))
+
+    @given(st.sampled_from(("Peña", "Muñoz", "Piñón", "Qom", "Qatar", "Qantas")),
+           st.sampled_from(("Peña", "Muñoz", "Piñón", "Qom", "Qatar", "Qantas")), st.booleans())
+    @hyp_example("Peña", "Piñón", False)
+    @hyp_example("Qatar", "Qom", True)
+    @hyp_example("Qatar", "Qantas", False)
+    def test_portuguese_pack_survives_foreign_names(self, first, second, upper):
+        text = f"Na varanda da casa do guia, os nomes {first} e {second} brilhavam na capa do mapa."
+        self.assertEqual("pt", lpp.detect_book_language(text.upper() if upper else text))
 
     @given(st.sampled_from(lpp.PROMPT_LANGUAGE_MODES), st.text(alphabet=" \t\n", max_size=3))
     @hyp_example("auto", " ")
