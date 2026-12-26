@@ -57,7 +57,7 @@ from script_preflight import (MAX_REPLACEMENT_SHARE, audit_script,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
 from utils import (atomic_json_write, extract_balanced, get_runtime_data_dir,
-                   get_app_config_path, is_generic_speaker, safe_load_json, file_lock,
+                   get_app_config_path, is_generic_speaker, file_lock,
                    is_path_inside)
 from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, check_json_depth, loads_bounded
 

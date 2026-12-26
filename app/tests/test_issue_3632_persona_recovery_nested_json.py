@@ -82,7 +82,7 @@ class StoredVoiceJsonTests(unittest.TestCase):
 
         with self.assertLogs('AlexandriaUI', level='WARNING') as warnings:
             self.check_read('narrator/preview', {'strategy': 'global'}, 404)
-        self.assertIn('Corrupted JSON at annotated_script.json, using default: RecursionError',
+        self.assertIn('Corrupted JSON at annotated_script.json, using default: JSONDepthError',
                       [record.getMessage() for record in warnings.records])
 
     def test_recovery_reads_utf8_even_with_an_ascii_locale(self):

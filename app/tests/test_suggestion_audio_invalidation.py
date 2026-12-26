@@ -171,9 +171,11 @@ class SuggestionAudioInvalidationTests(unittest.TestCase):
 
     def test_library_only_priority_nan_and_deep_refuse_before_invalidation(self):
         # cast_name path: raw NaN or too-deep library-only priority must
-        # refuse 400 with voice/chunks/state/library bytes unchanged
+        # refuse with voice/chunks/state/library bytes unchanged. The request
+        # depth guard refuses the deep body before the route sees it
         # (canonical library still readable afterwards).
-        for payload in ('NaN', '{"n":' * 200 + '1' + '}' * 200):
+        for payload, status, reason in (('NaN', 400, 'finite JSON values'),
+                                        ('{"n":' * 200 + '1' + '}' * 200, 422, 'JSON nesting exceeds')):
             with self.subTest(payload=payload[:12]), self.fixture() as (root, client, manager):
                 paths = [root / 'voices.json', root / 'chunks.json', root / 'state.json', root / 'library.json']
                 before = {path: path.read_bytes() for path in paths}
@@ -182,9 +184,9 @@ class SuggestionAudioInvalidationTests(unittest.TestCase):
                        + payload + '}}')
                 response = client.post('/api/suggest_voices/apply', content=raw,
                                        headers={'Content-Type': 'application/json'})
-                self.assertEqual(400, response.status_code, response.text)
+                self.assertEqual(status, response.status_code, response.text)
                 self.assertEqual(before, {path: path.read_bytes() for path in paths})
-                self.assertIn('finite JSON values', response.json()['detail'])
+                self.assertIn(reason, response.text)
                 json.loads((root / 'library.json').read_bytes())
 
     def test_valid_finite_priority_commits_both_with_invalidation(self):

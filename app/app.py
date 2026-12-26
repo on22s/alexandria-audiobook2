@@ -29,6 +29,9 @@ from review_startup import get_safe_error, record_failure
 from book_placeholder import BookSwitchPlaceholderError
 from adapter_static import AdapterStaticFiles
 from file_access import get_data_folder_warning, get_file_refusal
+from json_depth import JSONDepthError
+from script_selection_binding import MalformedSelectionState
+from voice_config_store import InvalidVoiceConfigError
 
 from core import (
     AppError, handle_app_error,
@@ -283,6 +286,17 @@ async def handle_book_fault(request, error):
     raise error
 
 
+async def handle_deep_book_state(request, error):
+    """Refuse the request when a saved file is nested too deeply, wherever a route met it (#3891)."""
+    if not isinstance(error, JSONDepthError) and not isinstance(error.__cause__, JSONDepthError):
+        raise error
+    failure = AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; "
+                       "saved progress and audio have been preserved.",
+                       key="error.book.chunk_snapshot_unreadable")
+    failure.__cause__ = error
+    return await handle_http_failure(request, failure)
+
+
 async def handle_request_failure(request, error):
     # Starlette wraps a failure that has a handler of its own if the response already started.
     if isinstance(error.__cause__, OSError) and str(error).startswith('Caught handled exception'):
@@ -496,6 +510,8 @@ app.add_exception_handler(StarletteHTTPException, handle_http_failure)
 app.add_exception_handler(OSError, handle_file_failure)
 for fault in BOOK_JOURNAL_FAULTS:
     app.add_exception_handler(fault, handle_book_fault)
+for fault in (JSONDepthError, MalformedSelectionState, InvalidVoiceConfigError):
+    app.add_exception_handler(fault, handle_deep_book_state)
 app.add_exception_handler(Exception, handle_request_failure)
 app.add_middleware(TaskClaimMiddleware)
 

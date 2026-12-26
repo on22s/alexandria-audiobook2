@@ -58,7 +58,7 @@ def _output_proof_values(new_script):
     from completed_review_receipt import get_review_entries_fingerprint
     try:
         entries = loads_bounded(new_script, max_depth=SCRIPT_MAX_JSON_DEPTH)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError, TypeError):
         entries = None
     return (hashlib.sha256(new_script).hexdigest(),
             get_review_entries_fingerprint(entries) if isinstance(entries, list) and entries else None)

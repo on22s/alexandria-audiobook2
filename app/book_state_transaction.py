@@ -6598,7 +6598,7 @@ def _loads_snapshot_json(raw, *, label):
             parse_float=_parse_finite_snapshot_float,
         )
     except (JSONDepthError, RecursionError) as error:
-        raise ValueError(f"{label} JSON is too deeply nested") from error
+        raise JSONDepthError(f"{label} JSON is too deeply nested") from error
     return parsed
 
 

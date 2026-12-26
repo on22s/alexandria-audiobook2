@@ -8,13 +8,18 @@ import json
 import re
 from os import PathLike
 
-SCRIPT_MAX_JSON_DEPTH = 64  # Scripts, checkpoints, cast, review and editor data
+SCRIPT_MAX_JSON_DEPTH = 64  # Scripts, cast, review and editor data
+CHECKPOINT_MAX_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH + 8  # The same rows inside checkpoint wrappers
 STATE_MAX_JSON_DEPTH = 100  # Book state, voices, personas and manifests
 CONFIG_MAX_JSON_DEPTH = 250  # Application settings
 
 
-class JSONDepthError(ValueError):
-    """A document exceeds the caller's nesting limit."""
+class JSONDepthError(ValueError, RecursionError):
+    """A document exceeds the caller's nesting limit.
+
+    json.loads reports deep nesting as RecursionError, and hundreds of readers
+    already refuse on that. Being both kinds keeps every one of them working.
+    """
 
 
 # Skip plain strings in a single match. For strings with escapes, consume

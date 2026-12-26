@@ -2416,7 +2416,7 @@ def _read_voice_json(path, *, max_depth=STATE_MAX_JSON_DEPTH):
         try:
             return load_bounded(f, max_depth=max_depth)
         except (JSONDepthError, RecursionError) as exc:
-            raise JSONDepthError("Stored JSON is too deeply nested") from exc
+            raise ValueError("Stored JSON is too deeply nested") from exc
 
 
 @router.post("/api/persona/recover", responses=_VOICE_RESPONSES)
@@ -2456,7 +2456,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
         raise
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         logger.exception("Could not read the active script for persona recovery")
-        status = 409 if isinstance(exc, JSONDepthError) else 503
+        status = 409 if isinstance(exc.__cause__, (JSONDepthError, RecursionError)) else 503
         raise AppError(status, "The active script is unavailable. Check the server log and try again.",
                        key="error.voice.persona_script_unavailable") from exc
 

@@ -1,5 +1,6 @@
 """Saved JSON and HTTP bodies must be bounded before the decoder runs (#3891, #4084)."""
-from contextlib import contextmanager
+import asyncio
+from contextlib import ExitStack, contextmanager
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
@@ -15,16 +16,20 @@ from hypothesis import example, given, strategies as st
 import book_state_transaction as books
 import cast_list
 import casting_catalog
+import chunk_status_journal
 import config_settings
 import core
 import generation_checkpoint_deltas
 import generation_checkpoint_shards
-from json_depth import (CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH,
+from json_depth import (CHECKPOINT_MAX_JSON_DEPTH, CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH,
                         JSONDepthError, check_json_depth, is_json_depth_exceeded, load_bounded, loads_bounded)
 from json_metadata import extract_bounded_json_object, safe_load_json
 from project_scope_exports import read_book_state_bounded
-from routers import editor, preparer, pronunciation_panel, script, scripts_library, system
-from script_selection_binding import MalformedSelectionState, _read_selection_state
+import review_script
+from routers import (casting, editor, preparer, pronunciation_panel, script, scripts_library, system,
+                     voice_library, voices)
+from script_selection_binding import MalformedSelectionState, _output_proof_values, _read_selection_state
+import sound_design_context
 from voice_config_store import InvalidVoiceConfigError, read_voice_config
 
 
@@ -163,6 +168,9 @@ class SavedDepthTests(unittest.TestCase):
                     books.get_book_snapshot(str(self.root), allow_missing_script=True)
                 with self.assertRaises(MalformedSelectionState):
                     books.apply_book_input_selection(str(self.root), str(source), "new")
+                with self.assertRaisesRegex(ValueError, "too deeply nested"):
+                    chunk_status_journal._decode_json(raw, "snapshot")
+                self.assertIsNone(_output_proof_values(raw)[1])
             self.assertEqual(raw, path.read_bytes())
             self.assertFalse((self.root / books.JOURNAL).exists())
 
@@ -199,10 +207,18 @@ class SavedDepthTests(unittest.TestCase):
         with _forbid_decode(raw):
             self.assertTrue(config_settings.load_app_config_result(str(path)).needs_backup)
         self.assertEqual(raw, path.read_bytes())
+        manifest = self.root / "manifest.json"
+        legacy = ('[{"id":"keep","notes":' + '{"a":' * 130 + '1' + '}' * 130 + '}]').encode()
+        manifest.write_bytes(legacy)
+        self.assertEqual(["keep"], [row["id"] for row in core._load_manifest(str(manifest))])
+        too_deep = ('[{"id":"keep","notes":' + '{"a":' * 250 + '1' + '}' * 250 + '}]').encode()
+        manifest.write_bytes(too_deep)
+        with _forbid_decode(too_deep), self.assertRaises(RecursionError):
+            core._load_manifest(str(manifest))
 
     def test_checkpoint_headers_and_cast_are_checked_before_parsing(self):
         path = self.root / "checkpoint.json"
-        raw = _state(65)
+        raw = _state(CHECKPOINT_MAX_JSON_DEPTH + 1)
         path.write_bytes(raw)
         with _forbid_decode(raw):
             for load in (generation_checkpoint_shards.load_generation_shard_checkpoint,
@@ -294,12 +310,15 @@ class SavedDepthTests(unittest.TestCase):
             api.include_router(router.router)
         with TestClient(api, raise_server_exceptions=False) as client:
             for path, limit, status in (("/api/config", 250, 400), ("/api/config/preview", 250, 400),
+                                        ("/api/tts/recovery/clear", 250, 422),
                                         ("/api/chunks/0", 64, 422), ("/api/scripts/load", 64, 422)):
                 raw = _state(limit + 1)
                 with self.subTest(path=path), _forbid_decode(raw):
                     response = client.post(path, content=raw, headers={"Content-Type": "application/json"})
                     self.assertEqual(status, response.status_code, response.text)
                     self.assertNotIn("prior", response.text)
+                    if path == "/api/tts/recovery/clear":
+                        self.assertNotIn("Settings contain", response.text)
             raw = _state(2000)
             with _forbid_decode(raw):
                 for path in ("/api/preparer/start", "/api/preparer/batch/upload_start"):
@@ -317,3 +336,119 @@ class SavedDepthTests(unittest.TestCase):
                 with patch.object(script, "MAX_SCRIPT_BYTES", 4):
                     self.assertEqual(409, client.get("/api/annotated_script").status_code)
                 self.assertEqual(200, client.get("/api/annotated_script").status_code)
+
+    def test_every_script_within_the_limit_can_resume_its_checkpoint(self):
+        for depth in (3, 60, 61, SCRIPT_MAX_JSON_DEPTH):
+            row = {"speaker": "Ann", "text": "Hello.", "extra": json.loads(_nested(depth - 2))}
+            review_script._loads_bounded_json(json.dumps([row]))
+            path = self.root / f"checkpoint{depth}.json"
+            writer = generation_checkpoint_deltas.GenerationCheckpointDeltas(path, reset=True)
+            for rows in ([], [row], [row, row]):
+                writer.save_checkpoint({"all_corrected": rows, "batch": len(rows)})
+            with self.subTest(depth=depth):
+                self.assertEqual([row, row], review_script._load_bounded_checkpoint_document(str(path))["all_corrected"])
+
+    def test_a_deep_book_file_answers_409_and_keeps_non_depth_damage_separate(self):
+        import app as app_module
+        saved, state, config = self.root / "scripts", self.root / "state.json", self.root / "voice_config.json"
+        saved.mkdir()
+        script_path = self.root / "annotated_script.json"
+        script_path.write_bytes(b'[{"speaker":"Ann","text":"Hello.","instruct":""}]')
+        (saved / "next.json").write_bytes(script_path.read_bytes())
+        paths = {"DATA_DIR": str(self.root), "SCRIPTS_DIR": str(saved), "SCRIPT_PATH": str(script_path),
+                 "VOICE_CONFIG_PATH": str(config), "VOICE_LIBRARY_PATH": str(self.root / "voice_library.json")}
+        api = FastAPI()
+        api.exception_handlers.update(app_module.app.exception_handlers)
+        persona = json.dumps({"description": "A warm steady adult voice.", "ref_text": "Hello."})
+        suggestion = {"adapter_id": "warm", "book_id": "prior"}
+        requests = [(state, "GET", "/api/voice_library", None), (state, "DELETE", "/api/scripts/next", None),
+                    (state, "GET", "/api/review/checkpoints", None),
+                    (state, "POST", "/api/suggest_voices/apply",
+                     {"character": "Ann", "cast": "main", "suggestion": suggestion}),
+                    (state, "POST", "/api/suggest_voices/apply_bulk",
+                     {"cast": "main", "suggestions": {"Ann": suggestion}}),
+                    (state, "POST", "/api/voice_config/seed_unseeded",
+                     {"revision": "0" * 64, "book_token": "0" * 64}),
+                    (config, "POST", "/api/persona/recover", {"speaker": "Ann", "persona_json": persona})]
+        with ExitStack() as stack:
+            for module in (core, scripts_library, voice_library, voices, script, casting, editor):
+                if module is not core:
+                    api.include_router(module.router)
+                stack.enter_context(patch.multiple(module, **{k: v for k, v in paths.items() if hasattr(module, k)}))
+            client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
+            for target, method, url, body in requests:
+                for depth in (101, 2000, 65000):
+                    state.write_bytes(b'{"active_book_id":"prior"}')
+                    config.write_bytes(b'{"Ann":{"type":"custom","voice":"Serena"}}')
+                    target.write_bytes(_state(depth))
+                    before = {p: p.read_bytes() for p in self.root.rglob("*.json")}
+                    with self.subTest(url=url, depth=depth):
+                        response = client.request(method, url, json=body)
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertTrue(response.json()["message_key"])
+                        self.assertNotIn(str(self.root), response.text)
+                        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+        # Non-depth MalformedSelectionState and InvalidVoiceConfigError stay unhandled (500).
+        check_api = FastAPI()
+        check_api.exception_handlers.update(app_module.app.exception_handlers)
+
+        @check_api.get("/bad-state")
+        def _bad_state():
+            raise MalformedSelectionState("broken") from json.JSONDecodeError("x", "{", 0)
+
+        @check_api.get("/bad-voice")
+        def _bad_voice():
+            raise InvalidVoiceConfigError("broken") from json.JSONDecodeError("x", "{", 0)
+
+        @check_api.get("/deep-voice")
+        def _deep_voice():
+            raise InvalidVoiceConfigError("deep") from JSONDepthError("too deep")
+
+        with TestClient(check_api, raise_server_exceptions=False) as client:
+            self.assertEqual(500, client.get("/bad-state").status_code)
+            self.assertEqual(500, client.get("/bad-voice").status_code)
+            self.assertEqual(409, client.get("/deep-voice").status_code)
+
+    def test_a_client_that_leaves_during_the_body_is_no_server_failure(self):
+        api, sent = FastAPI(), []
+        api.include_router(system.router)
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+                 "path": "/api/config", "raw_path": b"/api/config", "query_string": b"", "root_path": "",
+                 "headers": [(b"content-type", b"application/json"), (b"content-length", b"10")],
+                 "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 80)}
+        asyncio.run(api(scope, receive, send))
+        self.assertEqual(400, sent[0]["status"])
+
+    def test_the_depth_error_is_both_kinds_that_readers_already_refuse(self):
+        for kind in (ValueError, RecursionError):
+            with self.assertRaises(kind):
+                loads_bounded(_nested(101))
+
+    def test_sound_design_context_uses_script_depth_limit(self):
+        (self.root / "state.json").write_bytes(b'{"active_book_id":"book"}')
+        raw = ('[{"speaker":"Ann","text":"Hello.","extra":' + _nested(SCRIPT_MAX_JSON_DEPTH - 1) + '}]').encode()
+        (self.root / "annotated_script.json").write_bytes(raw)
+        (self.root / "chunks.json").write_bytes(b"[]")
+        with (patch.object(sound_design_context, "is_scope_admitted", return_value=True),
+              _forbid_decode(raw),
+              self.assertRaises(JSONDepthError)):
+            sound_design_context.capture_sound_design_context(self.root)
+
+    def test_cast_label_keeps_deep_prose_and_rejects_encoded_deep_arrays(self):
+        for label in ("[" * 65 + "label", "Role " + "[" * 65, "[" * 65 + "0" + "]" * 64,
+                      "[" * 65 + "0" + "]" * 65 + " note", "[" * 65 + "NaN" + "]" * 65):
+            with self.subTest(label=label[:24]):
+                self.assertEqual({"name": label}, cast_list._get_cast_label(label))
+        for encoded in ("[" * 65 + "0" + "]" * 65, " " + "[" * 120 + '{"a":1}' + "]" * 120):
+            with self.subTest(encoded=encoded[:24]), self.assertRaisesRegex(ValueError, "encoded cast entry"):
+                cast_list._get_cast_label(encoded)
+        self.assertEqual({"name": "A"}, extract_bounded_json_object("Note " + "[" * 65 + ' {"name":"A"}'))
+        self.assertIsNone(extract_bounded_json_object("[" * 65 + '{"name":"A"}' + "]" * 65))
+        self.assertIsNone(extract_bounded_json_object("{" * 65 + '{"name":"A"}' + "}" * 65))

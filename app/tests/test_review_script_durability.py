@@ -673,8 +673,8 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "maximum supported depth"):
                 review_script._load_bounded_checkpoint_document(str(small_ckpt), limit=2)
 
-            # Count the outer checkpoint object in the document limit.
-            limit = review_script.MAX_REVIEW_CHECKPOINT_DEPTH - 1
+            # A script at the limit must keep a checkpoint that can be resumed.
+            limit = review_script.MAX_REVIEW_JSON_DEPTH
             at_limit = "[" * limit + "0" + "]" * limit
             small_ckpt.write_text('{"all_corrected":' + at_limit + "}", encoding="utf-8")
             self.assertIn("all_corrected", review_script._load_bounded_checkpoint_document(str(small_ckpt)))

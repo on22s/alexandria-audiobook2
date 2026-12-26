@@ -98,7 +98,8 @@ VRAM_MAX_WAIT = 180         # seconds to wait for headroom before giving up
 VRAM_POLL_INTERVAL = 15     # seconds between checks while waiting
 MAX_REVIEW_SCRIPT_BYTES = 512 * 1024**2
 MAX_REVIEW_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
-MAX_REVIEW_CHECKPOINT_DEPTH = SCRIPT_MAX_JSON_DEPTH
+# A checkpoint holds the script rows one level deeper than the script itself.
+MAX_REVIEW_CHECKPOINT_DEPTH = MAX_REVIEW_JSON_DEPTH + 1
 
 
 def _loads_bounded_json(raw, *, limit=MAX_REVIEW_JSON_DEPTH):

@@ -38,6 +38,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.params import Form
 from fastapi.routing import APIRoute
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from character_evidence import aliases_for
 from speaker_identity import (get_case_folded, get_look_alike_key, get_normalized_speaker_label,
@@ -87,8 +88,8 @@ class BoundedJSONRoute(APIRoute):
                 check_json_depth(await request.body(), self.max_depth)
             except JSONDepthError as error:
                 self.refuse_deep_body(error)
-            except UnicodeError:
-                pass  # Preserve FastAPI's response for invalid byte encodings.
+            except (UnicodeError, ClientDisconnect):
+                pass  # Preserve FastAPI's response for invalid byte encodings and a client that left.
             return await handle(request)
 
         return handle_json
@@ -263,7 +264,8 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
     else:
         # The LoRA library loads its list here, adds a row and saves it. An empty
         # answer for a list that json accepts would erase every other voice.
-        entries = safe_load_json(path, default=[], record_diagnostics=record_diagnostics, raise_on_recursion=True)
+        entries = safe_load_json(path, default=[], max_depth=CONFIG_MAX_JSON_DEPTH,
+                                 record_diagnostics=record_diagnostics, raise_on_recursion=True)
     valid = [entry for entry in entries if isinstance(entry, dict)]
     if len(valid) != len(entries):
         logger.warning("Ignoring malformed entries in manifest %s", get_safe_file_name(path))
@@ -274,7 +276,7 @@ def _get_listable_voice_rows(path):
     """-> the rows of a voice manifest that a list route can send. Never save this answer."""
     try:
         entries = safe_load_json(path, default=[], content=_open_regular_manifest_bytes(path),
-                                 raise_on_recursion=True)
+                                 max_depth=CONFIG_MAX_JSON_DEPTH, raise_on_recursion=True)
     except FileNotFoundError:
         return []
     except (OSError, ValueError, RecursionError) as error:

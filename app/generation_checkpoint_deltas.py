@@ -1,5 +1,5 @@
 """Durable indexed checkpoint changes, including edits and cursor rewinds."""
-from json_depth import SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
+from json_depth import CHECKPOINT_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import copy
 import hashlib
 import json
@@ -79,7 +79,7 @@ def _apply_changes(previous, changes, *, copy_previous=True):
 
 def _read_json(path):
     with path.open(encoding="utf-8") as stream:
-        return load_bounded(stream, max_depth=SCRIPT_MAX_JSON_DEPTH)
+        return load_bounded(stream, max_depth=CHECKPOINT_MAX_JSON_DEPTH)
 
 
 def _load_checkpoint(path):
@@ -122,7 +122,7 @@ def get_generation_delta_checkpoint_revision(path):
     path = Path(path)
     version = _get_version(path)
     with path.open(encoding="utf-8") as stream:
-        header = load_bounded(stream, max_depth=SCRIPT_MAX_JSON_DEPTH)
+        header = load_bounded(stream, max_depth=CHECKPOINT_MAX_JSON_DEPTH)
     parts = None
     if isinstance(header, dict) and header.get("storage") == STORAGE:
         parts = _get_shard_versions(get_generation_shard_directory(path, header))
@@ -151,9 +151,9 @@ def get_generation_checkpoint_snapshot(path):
                                          limit=MAX_SCRIPT_BYTES, include_bytes=True)
         if raw_part is None:
             raise ValueError("Generation checkpoint delta disappeared while reading.")
-        return loads_bounded(raw_part, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs)
+        return loads_bounded(raw_part, max_depth=CHECKPOINT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs)
 
-    header = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs)
+    header = loads_bounded(raw, max_depth=CHECKPOINT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs)
     current, _, _, digest = _replay_checkpoint(path, header, read_part)
     if _get_version(path) != tuple(proof["file_version"]):
         raise ValueError("Generation checkpoint changed while reading.")
@@ -174,7 +174,7 @@ def load_generation_checkpoint_document(path):
     """Read result JSON unchanged, or replay an indexed checkpoint document."""
     # A legacy atomic snapshot needs no replay lock or new lock-file artifact.
     with Path(path).open(encoding="utf-8") as stream:
-        header = load_bounded(stream, max_depth=SCRIPT_MAX_JSON_DEPTH)
+        header = load_bounded(stream, max_depth=CHECKPOINT_MAX_JSON_DEPTH)
     if not isinstance(header, dict) or header.get("storage") != STORAGE:
         return header
     with file_lock(path):

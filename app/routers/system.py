@@ -103,7 +103,9 @@ class SettingsJSONRoute(BoundedJSONRoute):
     max_depth = CONFIG_MAX_JSON_DEPTH
 
     def refuse_deep_body(self, error):
-        refuse_invalid_request_body()
+        if self.path in ("/api/config", "/api/config/preview"):
+            refuse_invalid_request_body()
+        super().refuse_deep_body(error)
 
 
 router = APIRouter(route_class=SettingsJSONRoute)

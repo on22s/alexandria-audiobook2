@@ -42,8 +42,8 @@ def safe_load_json(path, default=None, *, content=None, record_diagnostics=True,
         return utils.safe_load_json(path, default, content=content,
                                     record_diagnostics=record_diagnostics, raise_on_recursion=True)
     except (OSError, UnicodeError, JSONDepthError, RecursionError) as error:
-        if raise_on_recursion and isinstance(error, (JSONDepthError, RecursionError)):
-            raise RecursionError("JSON nesting exceeds maximum depth") from error
+        if raise_on_recursion and isinstance(error, RecursionError):
+            raise
         utils.logger.warning("Corrupted/unreadable JSON; using default (%s)", type(error).__name__)
         if record_diagnostics:
             from review_startup import record_failure
@@ -66,7 +66,8 @@ def extract_bounded_json_object(text, *, max_depth=SCRIPT_MAX_JSON_DEPTH):
         value = loads_bounded(text, max_depth=max_depth)
         return value if isinstance(value, dict) else None
     except (JSONDepthError, RecursionError):
-        return None
+        if text.lstrip().startswith(("{", "[")):
+            return None
     except json.JSONDecodeError:
         pass
 

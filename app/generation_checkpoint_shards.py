@@ -1,5 +1,5 @@
 """Immutable accepted-chunk shards with an atomically published run header."""
-from json_depth import SCRIPT_MAX_JSON_DEPTH, load_bounded
+from json_depth import CHECKPOINT_MAX_JSON_DEPTH, load_bounded
 import copy
 from contextlib import nullcontext
 import hashlib
@@ -50,7 +50,7 @@ def _get_shard_versions(directory):
 
 def _load_checkpoint(path):
     with Path(path).open(encoding="utf-8") as stream:
-        header = load_bounded(stream, max_depth=SCRIPT_MAX_JSON_DEPTH)
+        header = load_bounded(stream, max_depth=CHECKPOINT_MAX_JSON_DEPTH)
     if not isinstance(header, dict):
         raise ValueError("Generation checkpoint must be an object")
     if header.get("storage") != STORAGE:
@@ -60,7 +60,7 @@ def _load_checkpoint(path):
     chunks = []
     for index in range(len(versions)):
         with (directory / f"{index:08d}.json").open(encoding="utf-8") as stream:
-            shard = load_bounded(stream, max_depth=SCRIPT_MAX_JSON_DEPTH)
+            shard = load_bounded(stream, max_depth=CHECKPOINT_MAX_JSON_DEPTH)
         if (not isinstance(shard, dict) or "chunk" not in shard
                 or shard.get("sha256") != _get_chunk_digest(shard["chunk"])):
             raise ValueError("Generation checkpoint shard digest mismatch")
