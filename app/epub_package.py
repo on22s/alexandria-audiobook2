@@ -993,6 +993,44 @@ _MAX_FUZZY_HEADING_CHECK_WORK = 1_000_000
 _MAX_FUZZY_HEADING_COMPARISONS = 256
 _MAX_FUZZY_HEADING_WORK = 500_000
 
+_HEADING_TAGS = frozenset(('h1', 'h2', 'h3', 'h4', 'h5', 'h6'))
+_MAX_NAVIGATION_DEPTH = 64
+_MAX_NESTED_LABELS = 8
+_MAX_NAVIGATION_TEXT_WORK = 8 * 1024**2
+
+
+def _is_navigation_text_bounded(root, *, fragments=None):
+    """Check the whole document before collecting labels or reporting links.
+
+    Nested lists have separate labels. Nested links, NCX label text, headings
+    and chapter targets can each copy the same subtree into every ancestor.
+    Count each element and character once per enclosing label, at least once
+    for the document walk. A child's tail belongs to its parent.
+    """
+    stack = [(iter((root,)), 0)]
+    work = 0
+    while stack:
+        children, enclosing = stack[-1]
+        node = next(children, None)
+        if node is None:
+            stack.pop()
+            continue
+        tag = node.tag.rpartition('}')[2]
+        if fragments is None:
+            label = tag in _HEADING_TAGS or tag in ('a', 'text', 'docTitle', 'docAuthor')
+        else:
+            label = tag in _HEADING_TAGS or (tag != 'title' and node.get('id') in fragments)
+        labels = enclosing + label
+        if len(stack) > _MAX_NAVIGATION_DEPTH or labels > _MAX_NESTED_LABELS:
+            return False
+        work += max(1, labels) * (1 + len(node.text or ''))
+        work += max(1, enclosing) * len(node.tail or '')
+        if work > _MAX_NAVIGATION_TEXT_WORK:
+            return False
+        if len(node):
+            stack.append((iter(node), labels))
+    return True
+
 
 def _can_improve_fuzzy_heading(label_entry, target_entry, current_best):
     """Return whether SequenceMatcher can clear the threshold and beat current_best."""
@@ -1108,12 +1146,14 @@ class EpubNavigationEvidence:
                 continue  # The chapter reader owns any refusal.
             headings = set()
             fragments = {fragment for _, _, fragment in candidates if fragment}
+            if not _is_navigation_text_bounded(root, fragments=fragments):
+                return None
             anchors = {}
             for node in root.iter():
                 tag = node.tag.rpartition('}')[2]
                 if tag == 'title':
                     continue  # Chapters often repeat the book title in their metadata.
-                if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
+                if tag in _HEADING_TAGS:
                     headings.add(_normalize_toc_label(''.join(node.itertext())))
                 if node.get('id') in fragments:
                     anchors[node.get('id')] = _normalize_toc_label(''.join(node.itertext()))
@@ -1404,6 +1444,9 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             # documents it could not parse.
             decisions.append((nav_member, 'missing_or_malformed_navigation'))
             continue
+        if not _is_navigation_text_bounded(root):
+            decisions.append((nav_member, 'missing_or_malformed_navigation'))
+            continue
         nav = get_toc_navigation(root)
         if nav is not None:
             if on_toc is not None:
@@ -1493,6 +1536,8 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
         # navigation in the spine or out of it, never a text chapter (review
         # gate 2 MEDIUM-1), and an unprocessable encoding declaration is
         # malformed navigation, not an import failure (#2370).
+        return [], [(ncx_member, 'missing_or_malformed_navigation')]
+    if not _is_navigation_text_bounded(root):
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
     entries = []
     for nav_point in root.iter():

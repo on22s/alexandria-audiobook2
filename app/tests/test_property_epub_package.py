@@ -82,6 +82,28 @@ def _preflight_member_specs(draw):
 class EpubPackagePropertyTests(unittest.TestCase):
     """Universal invariants for #4166 bounds, preflight, and fuzzy heading pruning."""
 
+    @example(depth=2000, title='a' * 20, hidden=False)
+    @example(depth=9, title='甲', hidden=True)
+    @example(depth=8, title='乙', hidden=False)
+    @given(depth=st.integers(1, 40), title=_NON_ASCII_STR, hidden=st.booleans())
+    def test_nested_link_limit_preserves_shallow_labels_or_skips_whole_toc(self, depth, title, hidden):
+        suffix = '<em aria-hidden="true">omit</em>' if hidden else ''
+        links = (f'<a href="c1.xhtml">{title}{suffix}' * depth + '</a>' * depth)
+        nav = ('<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+               f'<a href="part.xhtml">Part</a>{links}</nav>')
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as archive:
+            archive.writestr('nav.xhtml', nav)
+        with zipfile.ZipFile(data) as archive:
+            entries, decisions = epub_package._get_epub3_toc_entries(
+                archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
+        if depth > 8:
+            self.assertIsNone(entries)
+            self.assertEqual([('nav.xhtml', 'missing_or_malformed_navigation')], decisions)
+        else:
+            self.assertEqual([('part.xhtml', None, 'Part')]
+                             + [('c1.xhtml', None, title * n) for n in range(depth, 0, -1)], entries)
+
     @example(label_text='甲乙丙', target_text='甲乙丙丁戊', current_best=0.0)
     @example(label_text='甲乙丙丁戊', target_text='甲乙丙', current_best=0.0)
     @example(label_text='甲乙丙丁', target_text='甲乙丙戊', current_best=0.75)

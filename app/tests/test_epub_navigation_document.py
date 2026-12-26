@@ -8,6 +8,7 @@ import io
 from contextlib import asynccontextmanager
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -492,6 +493,57 @@ def japanese_nav(encoding, *, declaration=None, first_href='one.xhtml', second_h
 def navigation_sources(report):
     return [(row['resource'], row['reason']) for row in report['rows']
             if row['kind'] == 'navigation_source']
+
+
+class NavigationTextBoundsTests(unittest.TestCase):
+    def test_nested_links_do_not_stall_import(self):
+        depth = 2048
+        links = '<a href="one.xhtml">aaaaaaaaaaaaaaaaaaaa' * depth + '</a>' * depth
+        nav = '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">' + links + '</nav>'
+        raw = navigation_epub(nav_body=nav)
+        start = time.perf_counter()
+        text, report = extract(raw)
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertEqual(UNLABELLED_CHAPTERS, text)
+        self.assertIn(('nav.xhtml', 'missing_or_malformed_navigation'), navigation_sources(report))
+
+    def test_deep_inline_markup_uses_ncx_without_partial_nav_callbacks(self):
+        nav = ('<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+               '<a href="one.xhtml">Discard me</a><a href="two.xhtml">'
+               + '<span>' * 1000 + 'Too deep' + '</span>' * 1000 + '</a></nav>')
+        raw = navigation_epub(nav_body=nav, include_ncx=True)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            entries, _ = _get_epub3_toc_entries(
+                archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}},
+                on_toc=self.fail, on_link=lambda *_: self.fail('partial link'))
+        self.assertIsNone(entries)
+        text, report = extract(raw)
+        self.assertEqual(CHAPTERS, text)
+        self.assertEqual(('toc.ncx', 'selected_epub2_navigation'), navigation_sources(report)[-1])
+
+    def test_eight_list_levels_keep_titles_inline_text_and_visible_tails(self):
+        nav = ('<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+               '<ol><li><a href="one.xhtml">Part <em>One</em></a>'
+               + '<ol><li><span>Group</span>' * 6
+               + '<ol><li><a href="two.xhtml"><span>Section <em>Two</em></span>'
+               '<span aria-hidden="true">omit</span> ends</a>' + '</li></ol>' * 8 + '</nav>')
+        raw = navigation_epub(nav_body=nav, include_ncx=True)
+        text, report = extract(raw)
+        self.assertEqual('Part One\n\nStory begins.\n\nSection Two ends\n\nStory ends.', text)
+        self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')], navigation_sources(report))
+
+    def test_ncx_sublists_keep_own_labels_but_overlapping_labels_are_bounded(self):
+        raw = navigation_epub(nav_properties=None, nav_in_spine=False, include_ncx=True)
+        one = '<navPoint><navLabel><text>Part <em>One</em></text></navLabel><content src="one.xhtml"/>'
+        two = '<navPoint><navLabel><text>Two</text></navLabel><content src="two.xhtml"/></navPoint>'
+        ncx = '<ncx><navMap>' + one + two + '</navPoint></navMap></ncx>'
+        text, _ = extract(_put_member(raw, 'toc.ncx', ncx))
+        self.assertEqual('Part One\n\nStory begins.\n\nTwo\n\nStory ends.', text)
+        nested = ('<navPoint><navLabel><text>' * 9 + 'Discard'
+                  + '</text></navLabel><content src="one.xhtml"/></navPoint>' * 9)
+        text, report = extract(_put_member(raw, 'toc.ncx', ncx.replace(two, nested)))
+        self.assertEqual(UNLABELLED_CHAPTERS, text)
+        self.assertIn(('toc.ncx', 'missing_or_malformed_navigation'), navigation_sources(report))
 
 
 class ShiftJisNavigationTests(unittest.TestCase):

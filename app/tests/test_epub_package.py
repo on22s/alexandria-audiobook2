@@ -879,6 +879,32 @@ class EpubPackageHardeningTests(unittest.TestCase):
             spine=spine,
         )
 
+    def test_heading_choice_bounds_nested_headings_and_fragment_targets(self):
+        pairs = [(('甲乙', 'ch1.xhtml#part', True), ('丙丁', 'ch1.xhtml#part', True))]
+        for tag in ('h2', 'span id="part"'):
+            for depth, expected in ((8, 'utf-8'), (9, None)):
+                with self.subTest(tag=tag, depth=depth):
+                    nested = f'<{tag}>' * depth + '甲乙' + f'</{tag.split()[0]}>' * depth
+                    page = f'<html><body><p>Intro</p>{nested}</body></html>'.encode()
+                    ev = self._make_evidence({'OEBPS/ch1.xhtml': page})
+                    self.assertEqual(expected, ev.get_heading_choice('OEBPS/nav.xhtml', pairs))
+
+    def test_navigation_work_counts_repeated_text_tails_and_siblings(self):
+        # The root, two outer links and their two inner links cost seven
+        # visits. Each inner label has four characters and a three-letter tail.
+        link = '<a href="one"><a href="two">Core</a>end</a>'
+        nav = f'<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">{link * 2}</nav>'
+        manifest = {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}}
+        raw = self._build_zip([('nav.xhtml', nav.encode(), zipfile.ZIP_STORED, 0)])
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            with patch.object(epub_package, '_MAX_NAVIGATION_TEXT_WORK', 29):
+                entries, _ = _get_epub3_toc_entries(archive, manifest)
+                self.assertEqual([('one', None, 'Coreend'), ('two', None, 'Core')] * 2, entries)
+            with patch.object(epub_package, '_MAX_NAVIGATION_TEXT_WORK', 28):
+                entries, decisions = _get_epub3_toc_entries(archive, manifest)
+                self.assertIsNone(entries)
+                self.assertEqual([('nav.xhtml', 'missing_or_malformed_navigation')], decisions)
+
     def test_heading_choice_bounds_adversarial_200x200_and_anagram_dos(self):
         # Exact H7 audit repro: 200 headings x 200 pairs.
         headings = ''.join(f"<h2>{'章' * 190}{i:010d}</h2>" for i in range(200))
