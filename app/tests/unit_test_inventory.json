@@ -1274,7 +1274,7 @@
     "tests.test_audio_publication_admission.AudioPublicationAdmissionTests.test_absent_output_and_broken_symlink_are_cleared_without_following_target"
     , "tests.test_audio_publication_admission.AudioPublicationAdmissionTests.test_cancellation_is_rechecked_after_waiting_for_publication_admission"
     , "tests.test_audio_publication_admission.AudioPublicationAdmissionTests.test_cleanup_cannot_unlink_replacement_published_after_its_observation"
-    , "tests.test_audio_publication_admission.AudioPublicationAdmissionTests.test_failed_local_write_cannot_leave_old_audio_and_releases_publication_admission"
+    , "tests.test_audio_publication_admission.AudioPublicationAdmissionTests.test_failed_local_write_preserves_prior_audio_and_releases_publication_admission"
     , "tests.test_audio_publication_admission.AudioPublicationAdmissionTests.test_independent_process_publication_waits_for_the_same_kernel_admission"
     , "tests.test_audio_publication_admission.AudioPublicationAdmissionTests.test_lock_namespace_is_bounded_alias_stable_and_does_not_pollute_audio_folders"
   ]
@@ -1348,6 +1348,23 @@
     , "tests.test_audio_take_history.AudioTakeHistoryTests.test_source_and_decoded_copy_mutation_refuse_without_selecting_partial_audio"
     , "tests.test_audio_take_history.AudioTakeHistoryTests.test_source_hardlinks_refuse_without_symlink_privilege"
     , "tests.test_audio_take_history.AudioTakeHistoryTests.test_truncated_wav_header_is_not_reinterpreted_as_a_valid_short_take"
+  ]
+  , "test_audio_validation": [
+    "tests.test_audio_validation.GeneratedWavTests.test_a_reserved_empty_slot_gets_the_mode_of_a_new_file"
+    , "tests.test_audio_validation.GeneratedWavTests.test_an_interrupt_keeps_the_prior_take_and_removes_the_stage"
+    , "tests.test_audio_validation.GeneratedWavTests.test_batch_keeps_the_os_error_after_a_short_write_and_saves_the_next_chunk"
+    , "tests.test_audio_validation.GeneratedWavTests.test_changed_stage_is_never_published_or_cleaned_up_as_ours_if_replaced"
+    , "tests.test_audio_validation.GeneratedWavTests.test_final_header_write_error_survives_a_normal_encoder_return"
+    , "tests.test_audio_validation.GeneratedWavTests.test_interrupted_write_never_publishes_a_prefix"
+    , "tests.test_audio_validation.GeneratedWavTests.test_invalid_samples_fail_before_output_admission"
+    , "tests.test_audio_validation.GeneratedWavTests.test_linked_ancestor_still_saves_in_the_real_folder"
+    , "tests.test_audio_validation.GeneratedWavTests.test_long_file_name_leaves_room_for_staging"
+    , "tests.test_audio_validation.GeneratedWavTests.test_refuses_links_and_special_destinations_before_encoding"
+    , "tests.test_audio_validation.GeneratedWavTests.test_stage_cleanup_error_preserves_primary_sync_error"
+    , "tests.test_audio_validation.GeneratedWavTests.test_success_syncs_complete_pcm_closes_and_replaces_once"
+    , "tests.test_audio_validation.GeneratedWavTests.test_sync_and_replace_errors_leave_no_partial_or_temporary_file"
+    , "tests.test_audio_validation.GeneratedWavTests.test_valid_but_short_wav_cannot_replace_the_prior_take"
+    , "tests.test_audio_validation.GeneratedWavTests.test_windows_sharing_errors_retry_only_the_swap_and_stop"
   ]
   , "test_audiobookshelf_delivery": [
     "tests.test_audiobookshelf_delivery.BaseUrlValidationTests.test_accepts_valid_loopback_http_and_https_urls"
@@ -27280,7 +27297,7 @@
     , "tests.test_tts_audio_validation.TestDesignPreviewOwnership.test_failed_design_copy_or_publish_cleans_preview_and_preserves_prior_output"
     , "tests.test_tts_audio_validation.TestDesignPreviewOwnership.test_same_clock_previews_keep_distinct_audio_and_chunk_cleanup_is_local"
     , "tests.test_tts_audio_validation.TestSaveWavIsTheOnlyFunnel.test_every_generation_path_writes_through_save_wav"
-    , "tests.test_tts_audio_validation.TestSaveWavIsTheOnlyFunnel.test_save_wav_rejects_bad_fresh_bytes_after_clearing_prior_audio"
+    , "tests.test_tts_audio_validation.TestSaveWavIsTheOnlyFunnel.test_save_wav_rejects_bad_fresh_bytes_and_preserves_prior_audio"
     , "tests.test_tts_audio_validation.TestValidationRejectsBadAudio.test_a_missing_file_is_rejected"
     , "tests.test_tts_audio_validation.TestValidationRejectsBadAudio.test_a_non_audio_file_is_rejected"
     , "tests.test_tts_audio_validation.TestValidationRejectsBadAudio.test_a_truncated_wav_is_rejected"
