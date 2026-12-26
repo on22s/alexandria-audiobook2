@@ -21,7 +21,8 @@ from project import ProjectManager
 from tests import hypothesis_profile  # noqa: F401 - install the shared settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_tiny_wav
 from tests.test_issue_3942_stuck_chunk_restore import _HELPER, _publish_proven_row
-from utils import file_lock
+from utils import atomic_json_write, file_lock
+from voice_manifest import get_adapter_asset_snapshot
 
 
 class RenderRecoveryTests(unittest.TestCase):
@@ -219,12 +220,20 @@ class RenderRecoveryTests(unittest.TestCase):
             published, _ = _publish_proven_row(root, manager)
             manager.save_chunks([{**published, "status": "generating"}])
             replacement = root / "replacement.wav"
-            write_tiny_wav(replacement)
-            with patch.object(app, "project_manager", manager), patch(
-                    "publication_chunks.validate_generated_audio",
-                    side_effect=lambda *_: replacement.replace(root / published["audio_path"])) as decode:
-                self.assertEqual(1, app.reset_stuck_chunks())
-            decode.assert_called_once()
+            audio = root / published["audio_path"]
+            original = audio.read_bytes()
+            for direct in (True, False):
+                audio.write_bytes(original)
+                write_tiny_wav(replacement)
+                with patch.object(app, "project_manager", manager), patch(
+                        "publication_chunks.validate_generated_audio",
+                        side_effect=lambda *_: replacement.replace(audio)) as decode:
+                    if direct:
+                        self.assertEqual("pending", publication_chunks.get_interrupted_chunk_status(
+                            manager, manager.load_chunks(), 0))
+                    else:
+                        self.assertEqual(1, app.reset_stuck_chunks())
+                decode.assert_called_once()
             self.assertEqual("pending", manager.load_chunks()[0]["status"])
 
     def test_pending_or_failed_line_cannot_reuse_a_real_publication_receipt(self):
@@ -291,10 +300,17 @@ class RenderRecoveryTests(unittest.TestCase):
     def test_replacement_during_decode_cannot_be_marked_done(self):
         self.start()
         replacement = self.path.with_name("replacement.wav")
-        write_tiny_wav(replacement, frames=1200)
-        with patch("publication_chunks.validate_generated_audio", side_effect=lambda *_: replacement.replace(self.path)) as decode:
-            self.assertEqual("pending", self.restart()["status"])
-        decode.assert_called_once()
+        for direct in (True, False):
+            self.path.write_bytes(self.original)
+            write_tiny_wav(replacement, frames=1200)
+            with patch("publication_chunks.validate_generated_audio",
+                       side_effect=lambda *_: replacement.replace(self.path)) as decode:
+                if direct:
+                    self.assertEqual("pending", publication_chunks.get_interrupted_chunk_status(
+                        self.manager, self.manager.load_chunks(), 0))
+                else:
+                    self.assertEqual("pending", self.restart()["status"])
+            decode.assert_called_once()
 
     def test_unowned_worker_cleanup_keeps_the_old_take(self):
         prior = self.start(True)
@@ -397,7 +413,7 @@ class RenderRecoveryTests(unittest.TestCase):
         files = self.write_voice("lora")
         manifest = files[0].parents[1] / "manifest.json"
         manifest.write_text(json.dumps([{"id": "adapter", "previous_ids": ["old"]}]))
-        for name, expected in (("adapter", "done"), ("old", "pending")):
+        for name, expected in (("adapter", "done"), ("old", "done"), ("unknown", "pending")):
             with self.subTest(name=name):
                 Path(self.manager.voice_config_path).write_text(json.dumps(
                     {"NARRATOR": {"type": "lora", "adapter_path": str(manifest.parent / name)}}))
@@ -405,6 +421,140 @@ class RenderRecoveryTests(unittest.TestCase):
                     self.start()
                 self.assertEqual(expected, self.restart()["status"])
                 self.manager.save_chunks([self.row])
+
+    def test_a_catalog_change_during_the_last_reference_check_vetoes_the_first_line(self):
+        folder = self.root / "adapters"
+        old_reference, new_reference = (folder / name / "reference.wav" for name in ("old", "new"))
+        for reference, frames in ((old_reference, 1301), (new_reference, 1343)):
+            reference.parent.mkdir(parents=True)
+            write_tiny_wav(reference, frames=frames)
+        second_reference = self.root / "second.wav"
+        write_tiny_wav(second_reference)
+        other = {**self.row, "id": 1, "uid": "other", "speaker": "Other", "audio_path": "other.wav"}
+        write_tiny_wav(self.root / other["audio_path"])
+        manifest = folder / "manifest.json"
+        atomic_json_write({
+            "NARRATOR": {"type": "clone", "ref_audio": str(old_reference), "ref_text": "A test."},
+            "Other": {"type": "clone", "ref_audio": str(second_reference), "ref_text": "A test."},
+        }, self.manager.voice_config_path)
+        self.manager.save_chunks([self.row, other])
+        for row in (self.row, other):
+            self.manager._update_generation_fields(row, status="generating")
+
+        calls = 0
+        observe = publication_chunks._get_voice_file_identity
+
+        def add_catalog(path, **options):
+            nonlocal calls
+            if path == second_reference:
+                calls += 1
+                if calls == 2:
+                    with file_lock(manifest):
+                        atomic_json_write([{"id": "new", "previous_ids": ["old"]}], manifest)
+                    self.assertEqual(new_reference.read_bytes(), get_adapter_asset_snapshot(str(old_reference))[1])
+            return observe(path, **options)
+
+        with patch.object(publication_chunks, "_get_voice_file_identity", add_catalog), \
+                patch.object(app, "project_manager", self.manager):
+            self.assertEqual(2, app.reset_stuck_chunks())
+        self.assertEqual(["pending", "done"], [row["status"] for row in self.manager.load_chunks()])
+
+    def test_receipt_free_recovery_compares_render_settings(self):
+        for setting, value in (("language", "Japanese"), ("max_new_tokens", 1024), ("batch_seed", 7),
+                               ("reproducible_takes", True), ("unrelated", None)):
+            with self.subTest(setting=setting):
+                self.manager.save_chunks([self.row])
+                config = Path(self.manager.config_path)
+                atomic_json_write({"tts": {"language": "English"}}, config)
+                self.start()
+                tts = {"language": "English"}
+                if setting != "unrelated":
+                    tts[setting] = value
+                atomic_json_write({"tts": tts, "llm_failover": True}, config)
+                self.assertEqual("done" if setting == "unrelated" else "pending", self.restart()["status"])
+
+    def test_settings_saved_during_the_final_check_invalidate_the_take(self):
+        for journal in (False, True):
+            with self.subTest(journal=journal):
+                config = Path(self.manager.config_path)
+                atomic_json_write({"tts": {"language": "English"}}, config)
+                self.manager.save_chunks([self.row])
+                self.start(journal)
+                check = publication_chunks._InterruptedStatuses._get_stale_indices
+                changed = False
+
+                def save_during_check(statuses, indices, *, check=check, config=config):
+                    nonlocal changed
+                    stale = check(statuses, indices)
+                    if not changed:
+                        changed = True
+                        atomic_json_write({"tts": {"language": "Japanese"}}, config)
+                    return stale
+
+                with patch.object(publication_chunks._InterruptedStatuses, "_get_stale_indices", save_during_check):
+                    self.assertEqual("pending", self.restart()["status"])
+                self.assertTrue(changed)
+
+    def test_cancel_compares_the_selected_voice_and_settings_at_render_start(self):
+        with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+            row, _ = _publish_proven_row(root, manager)
+            config = Path(manager.config_path)
+            settings = json.loads(config.read_text(encoding="utf-8"))
+            settings["tts"]["language"] = "Japanese"
+            atomic_json_write(settings, config)
+            atomic_json_write({"NARRATOR": {"type": "custom", "voice": "Eric", "seed": 42}},
+                              manager.voice_config_path)
+            for changed in (False, True):
+                with self.subTest(changed=changed):
+                    manager._update_generation_fields(row, status="generating")
+                    if changed:
+                        settings["tts"]["language"] = "French"
+                        atomic_json_write(settings, config)
+                    manager._restore_cancelled_generation(row)
+                    after = manager.load_chunks()[0]
+                    self.assertEqual("pending" if changed else "done", after["status"])
+                    self.assertEqual(row["take_publication"], after["take_publication"])
+
+            # A stale receipt still cannot certify a different line.
+            damaged = {**row, "text": "Different words."}
+            manager.save_chunks([damaged])
+            manager._update_generation_fields(damaged, status="generating")
+            manager._restore_cancelled_generation(damaged)
+            self.assertEqual("pending", manager.load_chunks()[0]["status"])
+
+    def test_served_adapter_links_follow_the_target_contents(self):
+        asset = self.write_voice("lora")[0]
+        blob = self.root / "weights"
+        asset.rename(blob)
+        try:
+            asset.symlink_to(blob)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            asset.hardlink_to(blob)
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                prior = self.start()
+                if changed:
+                    blob.write_bytes(b"new contents")
+                self.manager._restore_cancelled_generation(prior)
+                self.assertEqual("pending" if changed else "done", self.manager.load_chunks()[0]["status"])
+
+    def test_a_first_builtin_download_is_distinct_from_an_adapter_edit(self):
+        folder = self.root / "builtin_lora" / "builtin_test"
+        folder.parent.mkdir()
+        card = {"type": "builtin_lora", "adapter_id": folder.name, "adapter_path": str(folder)}
+        atomic_json_write({"NARRATOR": card}, self.manager.voice_config_path)
+        prior = self.start()
+        folder.mkdir()
+        for name in GENERATION_FILES:
+            (folder / name).write_bytes(name.encode())
+        self.manager._restore_cancelled_generation(prior)
+        self.assertEqual(self.row, self.manager.load_chunks()[0])
+        prior = self.start()
+        (folder / GENERATION_FILES[0]).write_bytes(b"changed")
+        self.manager._restore_cancelled_generation(prior)
+        self.assertEqual("pending", self.manager.load_chunks()[0]["status"])
 
     def test_a_voice_card_that_names_no_file_keeps_the_recording(self):
         for card in ({"type": "clone", "ref_text": "A reference."}, {"type": "clone", "ref_audio": "", "ref_text": "A."},
@@ -596,11 +746,23 @@ class RenderRecoveryTests(unittest.TestCase):
                 self.start()
                 asset.chmod(0o600)
                 self.assertEqual(self.row, self.restart())
-                self.start()
-                before = asset.stat()
-                asset.write_bytes(asset.read_bytes()[:-2] + b"zz")
-                os.utime(asset, ns=(before.st_atime_ns, before.st_mtime_ns))
-                self.assertEqual("pending", self.restart()["status"])
+                # Simulate two writes in a single filesystem clock tick, even
+                # when the host can distinguish them a nanosecond apart.
+                read = publication_chunks.get_chunk_state_file_version
+                version = read(asset)
+
+                def same_tick(path, *, read=read, asset=asset, version=version):
+                    return version if path == asset else read(path)
+
+                time_ns = max(version[3:]) + 1_000_000_000
+                clock = SimpleNamespace(monotonic=time.monotonic, time_ns=lambda now=time_ns: now)
+                with patch.object(publication_chunks, "get_chunk_state_file_version", same_tick), \
+                        patch.object(publication_chunks, "time", clock):
+                    self.start()
+                    before = asset.stat()
+                    asset.write_bytes(asset.read_bytes()[:-2] + b"zz")
+                    os.utime(asset, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    self.assertEqual("pending", self.restart()["status"])
 
     def test_voice_change_while_the_status_is_staged_prevents_restoration(self):
         import project
