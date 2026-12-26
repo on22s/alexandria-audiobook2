@@ -9,7 +9,7 @@ from pathlib import Path
 # script_selection_binding digest seam, so the sliced copies must carry
 # the whole closure (flat modules under app/ or the repo root).
 COMPLETION_DEPENDENCY_MODULES = (
-    'generation_completion.py', 'source_encoding.py',
+    'generation_completion.py', 'json_depth.py', 'source_encoding.py',
     'script_selection_binding.py', 'docx_publication.py',
     'project_scope_files.py', 'docx_preview.py',
     'source_upload_publication.py', 'source_upload_stage.py',
