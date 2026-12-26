@@ -1,6 +1,6 @@
 """Validate saved candidate metadata and keep its exact PCM descriptor pinned."""
 from contextlib import contextmanager
-import json
+from json_depth import loads_bounded
 import math
 import os
 from pathlib import Path
@@ -28,7 +28,7 @@ def get_sound_candidate_document(raw, expected_revision):
     if not isinstance(raw, bytes) or not 1 <= len(raw) <= MAX_CANDIDATE_METADATA:
         raise ValueError('Sound candidate metadata exceeds its allowance')
     try:
-        document = json.loads(raw, object_pairs_hook=get_unique_json_object,
+        document = loads_bounded(raw, object_pairs_hook=get_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite candidate value')))
     except (UnicodeError, RecursionError) as error:
         raise ValueError('Invalid sound candidate metadata') from error

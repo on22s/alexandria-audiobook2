@@ -1,5 +1,5 @@
 """Read-only, book-bound publication review and explicit choice resolution."""
-import json
+from json_depth import loads_bounded
 from pathlib import Path
 
 from book_state_transaction import get_book_operation_token
@@ -12,7 +12,7 @@ from publication_source import get_publication_source_capture, MAX_PUBLICATION_S
 def get_publication_review(data_dir):
     """Caller holds book admission; no generation, repair, or asset writes."""
     state_facts, raw = capture_scope_file(data_dir, 'state.json', include_bytes=True)
-    state = json.loads(raw) if raw is not None else {}
+    state = loads_bounded(raw) if raw is not None else {}
     if not isinstance(state, dict):
         raise ValueError('Selected book state must be an object')
     book_token = get_book_operation_token(data_dir)

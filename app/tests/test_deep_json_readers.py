@@ -14,7 +14,7 @@ REVIEWED_READERS = {
         generate_personas.py:save_generated_voice_config
         routers/editor.py:_ensure_editor_integrity_locked routers/editor.py:_require_readaloud_timing_current
         routers/editor.py:_get_current_readalong_identity routers/editor.py:_validated_epub_bytes*2
-        routers/editor.py:get_unready_export_speakers*2 routers/script.py:_snapshot_script_sync
+        routers/script.py:_snapshot_script_sync
         routers/script.py:_is_completed_other_selection_checkpoint routers/script.py:start_script_generation*3
         routers/script.py:generate_script routers/script.py:ensure_script_recovery_response
         routers/script.py:_read_failure_admission routers/script.py:_read_script_retry_state

@@ -1,6 +1,7 @@
 """Native report eligibility and atomic replacement of its optional summary."""
 import hashlib
 import json
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import os
 from pathlib import Path
 import tempfile
@@ -42,7 +43,7 @@ def get_review_report_info(path):
     content, marker, encoded = document.rpartition(_METADATA_MARKER)
     if not marker or not encoded.endswith(' -->\n'):
         raise ValueError('Report has no native explanation eligibility record')
-    metadata = json.loads(encoded[:-5])
+    metadata = loads_bounded(encoded[:-5], max_depth=SCRIPT_MAX_JSON_DEPTH)
     if (not isinstance(metadata,dict) or type(metadata.get('version')) is not int
             or metadata['version'] != 1 or type(metadata.get('incomplete')) is not bool
             or not isinstance(metadata.get('summary'),str) or not metadata['summary']

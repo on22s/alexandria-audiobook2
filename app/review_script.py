@@ -69,7 +69,9 @@ from lmstudio_settings import get_failover_llm_config
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
 from generation_checkpoint_shards import remove_generation_shard_checkpoint, get_generation_checkpoint_artifacts
 from voice_config_store import _MAX_VOICE_CONFIG_DEPTH, _json_nesting_exceeds, is_voice_config_depth_exceeded
-from utils import file_lock, atomic_json_write, safe_load_json, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from json_metadata import safe_load_json
+from utils import file_lock, atomic_json_write, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
 from speaker_identity import (get_case_folded,
                               get_normalized_speaker_label,
                               resolve_alias_source,
@@ -95,24 +97,18 @@ VRAM_WARN_THRESHOLD = 0.90  # pause once VRAM usage crosses this fraction
 VRAM_MAX_WAIT = 180         # seconds to wait for headroom before giving up
 VRAM_POLL_INTERVAL = 15     # seconds between checks while waiting
 MAX_REVIEW_SCRIPT_BYTES = 512 * 1024**2
-MAX_REVIEW_JSON_DEPTH = 100
-# A checkpoint holds the script rows one level deeper than the script itself.
-MAX_REVIEW_CHECKPOINT_DEPTH = MAX_REVIEW_JSON_DEPTH + 1
+MAX_REVIEW_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
+MAX_REVIEW_CHECKPOINT_DEPTH = SCRIPT_MAX_JSON_DEPTH
 
 
 def _loads_bounded_json(raw, *, limit=MAX_REVIEW_JSON_DEPTH):
     """Decode JSON and reject container nesting deeper than `limit`."""
     try:
-        parsed = json.loads(raw)
+        return loads_bounded(raw, max_depth=limit)
     except RecursionError as error:
         raise ValueError(
             f"JSON nesting exceeds maximum supported depth ({limit})"
         ) from error
-    if _json_nesting_exceeds(parsed, limit):
-        raise ValueError(
-            f"JSON nesting exceeds maximum supported depth ({limit})"
-        )
-    return parsed
 
 
 def _load_bounded_checkpoint_document(path, *, limit=MAX_REVIEW_CHECKPOINT_DEPTH):

@@ -1,3 +1,5 @@
+from json_depth import (JSONDepthError, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH,
+                        load_bounded, loads_bounded)
 from book_state_transaction import (JOURNAL, ensure_book_state, get_admitted_book_root,
                                     get_book_snapshot, get_book_snapshot_token, get_book_operation_token)
 from chunk_status_journal import capture_chunk_state_file, get_chunk_status_journal_path
@@ -19,6 +21,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Annotated, Callable, Dict, List, Optional, Literal
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Path, Query
 from pydantic import BaseModel, Field, ValidationError, model_validator, field_validator
 from config_settings import load_app_config
@@ -91,14 +94,13 @@ from speaker_traits import (get_age_distance, get_library_age_group,
                             get_entry_speaker, get_normalized_age_group, get_normalized_gender,
                             get_speaker_trait_summary, get_state_timeline, get_persona_state_targets, get_persona_state_chunk_indices, get_persona_state_entries,
                             find_state_target, get_state_spoken_lines, get_state_version_identity, is_state_version_current, is_possible_gender_reveal)
+from json_metadata import extract_bounded_json_object, safe_load_json
 from utils import (
     atomic_json_write,
     atomic_json_write_pair,
     character_voice_seed,
-    extract_json_object,
     file_lock,
     get_unique_id,
-    safe_load_json,
     secure_filename,
 )
 from generate_personas import get_selected_speakers
@@ -122,7 +124,7 @@ from voice_candidates import (
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 
 # These handlers can refuse a valid request with a string detail. Keep FastAPI's
 # ValidationError items for failures that happen before the handler runs.
@@ -350,7 +352,7 @@ class PersonaRecoveryRequest(StateRequestScope):
 
 def _validate_persona_recovery(value: str) -> tuple[str, str]:
     try:
-        parsed = extract_json_object(value)
+        parsed = extract_bounded_json_object(value, max_depth=STATE_MAX_JSON_DEPTH)
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=422, detail=f"Persona JSON is invalid: {exc}") from exc
     if not isinstance(parsed, dict):
@@ -581,7 +583,8 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
 def _get_voice_json_or_default(path, default):
     """Keep optional voice and script reads on the malformed JSON fallback."""
     try:
-        return safe_load_json(path, default=default, raise_on_recursion=True)
+        limit = SCRIPT_MAX_JSON_DEPTH if isinstance(default, list) else STATE_MAX_JSON_DEPTH
+        return safe_load_json(path, default=default, raise_on_recursion=True, max_depth=limit)
     except RecursionError as exc:
         _warn_corrupted_json("JSON", path, "using default", exc)
         return default
@@ -743,7 +746,7 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
         if version_id not in by_id or not is_state_version_current(version, by_id[version_id]):
             raise HTTPException(status_code=409, detail="State source changed; reload and regenerate that persona")
     if state_points:
-        chunks = timeline_chunks if timeline_chunks is not None else safe_load_json(CHUNKS_PATH, default=[])
+        chunks = timeline_chunks if timeline_chunks is not None else safe_load_json(CHUNKS_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, default=[])
         mapping = get_persona_state_chunk_indices(script, chunks, speaker, state_targets=targets)
         uid_index = build_uid_index(chunks)
         for point in state_points:
@@ -1013,7 +1016,7 @@ def _ensure_voice_listing():
         try:
             snapshot = get_book_snapshot(os.path.dirname(SCRIPT_PATH),
                                          allow_missing_script=True)
-            script_data = (json.loads(snapshot["script_bytes"])
+            script_data = (loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
                            if snapshot["script_bytes"] is not None else [])
             if not isinstance(script_data, list):
                 raise ValueError("Active script must contain an entry list")
@@ -1535,7 +1538,7 @@ async def get_voice_state_timeline(speaker: str):
             before = get_input_versions(manager)
             try:
                 raw_script = capture_chunk_state_file(SCRIPT_PATH, what="script")
-                script = json.loads(raw_script) if raw_script is not None else None
+                script = loads_bounded(raw_script, max_depth=SCRIPT_MAX_JSON_DEPTH) if raw_script is not None else None
                 if raw_script is not None and (not isinstance(script, list)
                         or any(not isinstance(row, dict) for row in script)):
                     raise ValueError("Invalid active script")
@@ -2315,7 +2318,7 @@ def _refuse_split_persona_run(request):
     try:
         with ensure_book_state(data_dir):
             snapshot = get_book_snapshot(data_dir)
-        script = json.loads(snapshot["script_bytes"])
+        script = loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
         state_targets = get_persona_state_targets(script) if request.advanced or request.state_version else {}
         selected = get_selected_speakers(script, snapshot["voices"], request, state_targets)
         voices = get_timed_voices(snapshot["voices"], data_dir)
@@ -2407,13 +2410,13 @@ async def cancel_persona():
     return {"status": "cancelling"}
 
 
-def _read_voice_json(path):
+def _read_voice_json(path, *, max_depth=STATE_MAX_JSON_DEPTH):
     with open(path, "r", encoding="utf-8") as f:
         # Only decoder recursion is malformed data. Keep the caller's error policy.
         try:
-            return json.load(f)
-        except RecursionError as exc:
-            raise ValueError("Stored JSON is too deeply nested") from exc
+            return load_bounded(f, max_depth=max_depth)
+        except (JSONDepthError, RecursionError) as exc:
+            raise JSONDepthError("Stored JSON is too deeply nested") from exc
 
 
 @router.post("/api/persona/recover", responses=_VOICE_RESPONSES)
@@ -2436,7 +2439,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                 locks.enter_context(ensure_book_state(data_dir))
             snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             token = get_book_snapshot_token(snapshot)
-            script = _read_voice_json(SCRIPT_PATH)
+            script = _read_voice_json(SCRIPT_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH)
             if not isinstance(script, list):
                 raise ValueError("active script must be a JSON array")
             speakers = {get_script_speaker(entry) for entry in script}
@@ -2453,7 +2456,8 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
         raise
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         logger.exception("Could not read the active script for persona recovery")
-        raise AppError(503, "The active script is unavailable. Check the server log and try again.",
+        status = 409 if isinstance(exc, JSONDepthError) else 503
+        raise AppError(status, "The active script is unavailable. Check the server log and try again.",
                        key="error.voice.persona_script_unavailable") from exc
 
     def _save():
@@ -3068,7 +3072,7 @@ def _ensure_voice_snapshot():
             snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH),
                                          allow_missing_script=True, include_voices=False)
             config = read_voice_config(VOICE_CONFIG_PATH)
-            script = json.loads(snapshot["script_bytes"]) if snapshot["script_bytes"] is not None else []
+            script = loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH) if snapshot["script_bytes"] is not None else []
             if not isinstance(script, list):
                 raise ValueError("Active script must contain an entry list")
         except (ValueError, RecursionError) as exc:
@@ -3567,7 +3571,7 @@ def _ensure_single_voice_preview(request):
         # (ValueError -> route 400). A RecursionError from the proposal
         # builder below is a programmer failure and must propagate.
         try:
-            script = json.loads(snapshot["script_bytes"]) if snapshot["script_bytes"] is not None else []
+            script = loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH) if snapshot["script_bytes"] is not None else []
         except RecursionError as exc:
             raise ValueError("Active script JSON is too deeply nested") from exc
         config = snapshot["voices"]
@@ -3944,7 +3948,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             raise HTTPException(status_code=400, detail="No script found. Generate a script first.")
 
         try:
-            script = _read_voice_json(SCRIPT_PATH)
+            script = _read_voice_json(SCRIPT_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH)
         except (json.JSONDecodeError, ValueError):
             _refuse_invalid_suggestion_script()
 
@@ -4174,7 +4178,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
                 timeout=120,
             )
             raw = response.choices[0].message.content or ""
-            parsed = extract_json_object(raw)
+            parsed = extract_bounded_json_object(raw)
             if parsed is None:
                 finish_reason = response.choices[0].finish_reason
                 logger.warning("Unparseable casting response (%s) preview: %s", finish_reason, raw[:500])

@@ -1,3 +1,4 @@
+from json_depth import SCRIPT_MAX_JSON_DEPTH
 from book_state_transaction import ensure_saved_book_state
 import asyncio
 import contextlib
@@ -9,6 +10,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -64,11 +66,12 @@ from delivery_clips import is_delivery_version_id
 from timeline_anchors import TIMELINE_KEYS
 from book_state_transaction import (ensure_book_state, get_book_fault_response,
                                     get_book_snapshot, get_book_snapshot_token)
-from utils import atomic_json_write, file_lock, is_generic_speaker, safe_load_json, secure_filename
+from json_metadata import safe_load_json
+from utils import atomic_json_write, file_lock, is_generic_speaker, secure_filename
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 
 
 class CastCreateRequest(BaseModel):
@@ -149,7 +152,7 @@ async def _mutate_voice_library_async(mutator):
 
 def _load_character_aliases() -> dict:
     """The global alias registry ({"ALIAS": "CANONICAL"}), empty if absent."""
-    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={}, raise_on_recursion=True)
+    aliases = safe_load_json(CHARACTER_ALIASES_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
     return aliases if isinstance(aliases, dict) else {}
 
 
@@ -710,7 +713,7 @@ def _get_saved_script_counts(script_path):
     if not os.path.isfile(script_path):
         raise HTTPException(status_code=404, detail="Saved script not found")
     try:
-        script = safe_load_json(script_path)
+        script = safe_load_json(script_path, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except RecursionError:  # nested deeper than JSON can be read
         script = None
     counts = get_script_line_counts(script) if isinstance(script, list) else None

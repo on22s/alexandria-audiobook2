@@ -519,7 +519,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             self.assertEqual(0, review_script._remap_voice_config(str(list_vc), {"A": "B"}, strict=False))
 
             # Exact dict depth boundary: limit accepted, limit + 1 rejected
-            depth_limit = getattr(review_script, "MAX_REVIEW_JSON_DEPTH", 100)
+            depth_limit = review_script._MAX_VOICE_CONFIG_DEPTH
             at_limit = _nested_dict(depth_limit)
             over_limit = _nested_dict(depth_limit + 1)
             ok_vc = root / "at_limit_vc.json"
@@ -548,7 +548,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             self.assertIn("ALICE2", staged)
 
     def test_remapped_voice_config_rejects_deep_dict_and_deepcopy_recursion(self):
-        depth_limit = getattr(review_script, "MAX_REVIEW_JSON_DEPTH", 100)
+        depth_limit = review_script._MAX_VOICE_CONFIG_DEPTH
         remapped, moved = review_script._remapped_voice_config(_nested_dict(depth_limit), {"X": "Y"})
         self.assertEqual(0, moved)
         self.assertIsInstance(remapped, dict)
@@ -673,8 +673,8 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "maximum supported depth"):
                 review_script._load_bounded_checkpoint_document(str(small_ckpt), limit=2)
 
-            # A script at the limit must keep a checkpoint that can be resumed.
-            limit = review_script.MAX_REVIEW_JSON_DEPTH
+            # Count the outer checkpoint object in the document limit.
+            limit = review_script.MAX_REVIEW_CHECKPOINT_DEPTH - 1
             at_limit = "[" * limit + "0" + "]" * limit
             small_ckpt.write_text('{"all_corrected":' + at_limit + "}", encoding="utf-8")
             self.assertIn("all_corrected", review_script._load_bounded_checkpoint_document(str(small_ckpt)))

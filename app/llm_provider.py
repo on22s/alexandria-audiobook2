@@ -26,6 +26,7 @@ import h11
 import httpcore2
 import httpx2
 from openai import APIConnectionError, OpenAI as _SDKOpenAI
+from json_depth import JSONDepthError, STATE_MAX_JSON_DEPTH, check_json_depth
 from json_metadata import get_unique_json_object
 from lmstudio_settings import is_local_llm_endpoint
 from manual_llm_context import (ManualRequestCancelled, apply_manual_cancellation,
@@ -34,27 +35,14 @@ from manual_llm_context import (ManualRequestCancelled, apply_manual_cancellatio
 
 _ENV_REF = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _OPENAI_API_HOST = "api.openai.com"
-_MAX_JSON_DEPTH = 100
-# No escapes in here: a repeated group costs about 77 bytes of memory for each one.
-_JSON_DEPTH_TOKEN_RE = re.compile(r'"[^"]*(?:"|\Z)|[\[\]{}]')
+_MAX_JSON_DEPTH = STATE_MAX_JSON_DEPTH
 
 
 def _is_json_nesting_deeper_than(text, limit=None):
-    """Iteratively test JSON container nesting depth while skipping string literals."""
-    if limit is None:
-        limit = _MAX_JSON_DEPTH
-    depth = 0
-    # Escaped backslashes go first, so that every \" left is an escaped quote.
-    text = text.replace("\\\\", "").replace('\\"', "")
-    for match in _JSON_DEPTH_TOKEN_RE.finditer(text):
-        token = match.group(0)[0]
-        if token in "[{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif token in "]}":
-            if depth > 0:
-                depth -= 1
+    try:
+        check_json_depth(text, _MAX_JSON_DEPTH if limit is None else limit)
+    except JSONDepthError:
+        return True
     return False
 
 

@@ -3,7 +3,7 @@
 These are metadata and encoded-source identities, not PCM timing or media
 approval. The owned audition worker must capture and verify its actual dry PCM.
 """
-import json
+from json_depth import loads_bounded
 import os
 from pathlib import Path
 import stat
@@ -50,7 +50,7 @@ def capture_sound_design_context(root, *, check_active=lambda: None):
         include_bytes=True, cancel_check=check_active)
     if not state_proof['exists']:
         raise SoundDesignNoActiveBook('No active book is selected')
-    state = json.loads(raw_state, object_pairs_hook=get_unique_json_object,
+    state = loads_bounded(raw_state, object_pairs_hook=get_unique_json_object,
                        parse_constant=_refuse_nonfinite)
     if not isinstance(state, dict):
         raise ValueError('Saved book state must be an object')
@@ -81,7 +81,7 @@ def capture_sound_design_context(root, *, check_active=lambda: None):
         raise ValueError('Saved book, script and stable Editor rows are required for cues')
     renditions = (get_sound_rendition_ledger(data[ACTIVE_RENDITIONS])
                   if data[ACTIVE_RENDITIONS] is not None else None)
-    script = json.loads(data['annotated_script.json'],object_pairs_hook=get_unique_json_object,
+    script = loads_bounded(data['annotated_script.json'],object_pairs_hook=get_unique_json_object,
                         parse_constant=_refuse_nonfinite)
     if (not isinstance(script,list) or not 1 <= len(script) <= MAX_DIALOGUE
             or any(not isinstance(row,dict) or not isinstance(row.get('text'),str)

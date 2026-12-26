@@ -1,10 +1,10 @@
+from json_depth import is_json_depth_exceeded, load_bounded
 from book_state_transaction import ensure_saved_book_state
 import asyncio
 import contextlib
 import copy
 import errno
 import gc
-import json
 import logging
 import lzma
 import ntpath
@@ -21,6 +21,7 @@ from typing import Optional
 import zipfile
 import zlib
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
@@ -88,7 +89,7 @@ import evaluation_reviews
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 
 
 def _require_cli_publication_recovered(models_dir, ignore_checkpoint_journal=None):
@@ -151,35 +152,13 @@ def _load_lora_app_config_http(path: str) -> dict:
     return _read_lora_catalog_http(_read)
 
 
-def _has_excessive_nesting(value, max_depth: int = 128) -> bool:
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            if depth >= max_depth:
-                return True
-            for child in current.values():
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
-        elif isinstance(current, list):
-            if depth >= max_depth:
-                return True
-            for child in current:
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
-    return False
-
-
 def _load_regular_json(path: str):
     """Read one stored JSON file; every reader here refuses the same damaged files.
 
     Python 3.14 parses JSON that is too deep for the code that later walks or returns it.
     """
     with _open_regular_text_file(path) as handle:
-        value = json.load(handle)
-    if _has_excessive_nesting(value):
-        raise ValueError("Stored JSON is nested too deeply")
-    return value
+        return load_bounded(handle)
 
 
 def _is_stored_path_name(value) -> bool:
@@ -1516,7 +1495,7 @@ def ensure_lora_review_history(adapter_id):
             except RecursionError as error:
                 raise evaluation_reviews.ReviewError("Review history could not be read") from error
             reviews.extend(item for item in loaded if isinstance(item, dict))
-        if _has_excessive_nesting(reviews):
+        if is_json_depth_exceeded(reviews):
             raise evaluation_reviews.ReviewError("Review history could not be read")
         return sorted(
             reviews,

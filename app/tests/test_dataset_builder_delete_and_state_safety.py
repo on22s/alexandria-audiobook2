@@ -450,7 +450,8 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
                         })),
                     ):
                         with self.subTest(route=route_name):
-                            self.assertEqual(500, resp.status_code, f"{label} {route_name}: {resp.text}")
+                            expected = 409 if label.startswith("depth_") else 500
+                            self.assertEqual(expected, resp.status_code, f"{label} {route_name}: {resp.text}")
                             body = resp.json()
                             self.assertEqual("error.dataset.state_unreadable", body["message_key"])
                             self.assertEqual("Dataset project state could not be read", body["detail"])

@@ -1,3 +1,4 @@
+from json_depth import CONFIG_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import asyncio
 import copy
 import json
@@ -10,6 +11,7 @@ from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
@@ -95,7 +97,16 @@ from core import ensure_book_switch_allowed, _gpu_lock
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+
+
+class SettingsJSONRoute(BoundedJSONRoute):
+    max_depth = CONFIG_MAX_JSON_DEPTH
+
+    def refuse_deep_body(self, error):
+        refuse_invalid_request_body()
+
+
+router = APIRouter(route_class=SettingsJSONRoute)
 
 
 @router.get("/api/tts/diagnostics")
@@ -842,7 +853,7 @@ async def record_browser_failure(request: Request):
     except ClientDisconnect:
         return Response(status_code=400)
     try:
-        report = json.loads(body)
+        report = loads_bounded(body)
     except (ValueError, UnicodeError):
         return Response(status_code=400)
     if (not isinstance(report, dict) or set(report) != {'stage', 'error_name'}
@@ -1202,7 +1213,7 @@ async def get_config():
     if os.path.exists(state_path):
         try:
             with open(state_path, "r", encoding="utf-8") as sf:
-                state = json.load(sf)
+                state = load_bounded(sf)
             if not isinstance(state, dict):
                 raise ValueError("state.json must contain an object")
             input_path = state.get("input_file_path", "")
@@ -1561,7 +1572,7 @@ def validate_authoritative_raw(profile):
     if not isinstance(raw, str) or not raw.strip():
         refuse_invalid_request_body()
     try:
-        parsed = json.loads(raw)
+        parsed = loads_bounded(raw, max_depth=CONFIG_MAX_JSON_DEPTH)
     except (TypeError, ValueError, RecursionError):
         refuse_invalid_request_body()
     if not isinstance(parsed, dict):

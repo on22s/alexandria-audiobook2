@@ -9,13 +9,14 @@ Three other comparisons answer other questions and stay apart:
 `repair_voice_config.voice_signature` (may one entry overwrite another without a review?) and
 `routers.voices._voice_asset_summary` (did this entry's voice just change?).
 """
+from json_depth import SCRIPT_MAX_JSON_DEPTH
 import os
 
 from core import LORA_MODELS_DIR, AppError, get_member_spelling_list
 from speaker_identity import get_person_key
 from timeline_anchors import resolve_timeline_anchors
 from tts import get_voice_change_lines, get_voice_sound
-from utils import safe_load_json
+from json_metadata import safe_load_json
 from voice_manifest import get_resolved_adapter_ids
 
 
@@ -27,7 +28,7 @@ def get_saved_spellings(voices, name):
 
 def get_timed_voices(voices, data_dir):
     """The saved voices with each change at the row it is tied to, as audio reads them."""
-    chunks = safe_load_json(os.path.join(data_dir, "chunks.json"), default=[], raise_on_recursion=True)
+    chunks = safe_load_json(os.path.join(data_dir, "chunks.json"), max_depth=SCRIPT_MAX_JSON_DEPTH, default=[], raise_on_recursion=True)
     return resolve_timeline_anchors(voices, chunks=chunks)
 
 

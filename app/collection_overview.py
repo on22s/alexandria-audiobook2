@@ -33,6 +33,7 @@ listening; that limit is disclosed in the evidence. Absent/stale/corrupt
 evidence stays ``needs_review``/``unknown`` — render knowledge is never
 invented from an inactive book or a partial/scoped/chapter artifact.
 """
+from json_depth import SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
 import hashlib
 import json
 import os
@@ -69,10 +70,10 @@ def _checkpoint_groups(name):
     }
 
 
-def _parse_json_bytes(raw):
+def _parse_json_bytes(raw, *, max_depth=STATE_MAX_JSON_DEPTH):
     """Strictly parse captured JSON bytes; RecursionError -> ValueError."""
     try:
-        return json.loads(raw)
+        return loads_bounded(raw, max_depth=max_depth)
     except RecursionError as error:
         raise ValueError('Saved JSON is too deeply nested') from error
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -386,7 +387,7 @@ def _has_finished_threepass_checkpoint(snapshot, name):
         if entry.get('raw') is None or entry.get('sha') == 'unavailable':
             return False
         try:
-            checkpoint = _parse_json_bytes(entry['raw'])
+            checkpoint = _parse_json_bytes(entry['raw'], max_depth=SCRIPT_MAX_JSON_DEPTH)
         except (OSError, ValueError, TypeError, RecursionError):
             return False
         if (not isinstance(checkpoint, dict) or 'storage' in checkpoint
@@ -424,7 +425,7 @@ def _review_stage_from_entry(entry, scripts_dir, name, entries, *, entries_finge
         return {'status': 'unavailable', 'current_settings': 'not_rechecked',
                 'evidence': get_workspace_message('workspace.guidance.the-completed-review-receipt-could-not-be-read')}
     try:
-        receipt = _parse_json_bytes(raw)
+        receipt = _parse_json_bytes(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except (OSError, ValueError, TypeError, RecursionError):
         return {'status': 'unavailable', 'current_settings': 'not_rechecked',
                 'evidence': get_workspace_message('workspace.guidance.the-completed-review-receipt-could-not-be-read')}
@@ -678,7 +679,7 @@ def _active_render_stage(workspace):
 def _validated_saved_entries(raw):
     """Parse + shape-check saved script bytes (single source; reuse-1)."""
     try:
-        entries = _parse_json_bytes(raw)
+        entries = _parse_json_bytes(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except (OSError, ValueError, TypeError, RecursionError) as error:
         raise ValueError('The saved script must be an array of entries') from error
     if not isinstance(entries, list) or any(not isinstance(row, dict) for row in entries):
@@ -694,7 +695,7 @@ def _saved_book_identity_from_snapshot(snapshot, name):
     if not meta_entry.get('exists'):
         return name, 'missing'
     try:
-        meta = _parse_json_bytes(meta_entry.get('raw'))
+        meta = _parse_json_bytes(meta_entry.get('raw'), max_depth=SCRIPT_MAX_JSON_DEPTH)
     except (OSError, ValueError, TypeError, RecursionError):
         return name, 'unavailable'
     if not isinstance(meta, dict):

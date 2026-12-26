@@ -5,7 +5,7 @@ caller's worker, without holding an application task/book mutex. Ready assets
 never expire; incomplete reservations survive failures and process death.
 """
 from contextlib import contextmanager, ExitStack
-import json
+from json_depth import loads_bounded
 import hashlib
 import os
 from pathlib import Path
@@ -118,7 +118,7 @@ def get_sound_asset_manifest(raw):
     if not isinstance(raw, bytes) or not 1 <= len(raw) <= MAX_MANIFEST_BYTES:
         raise ValueError('Sound asset metadata is empty or too large')
     try:
-        document = json.loads(raw, object_pairs_hook=get_unique_json_object,
+        document = loads_bounded(raw, object_pairs_hook=get_unique_json_object,
                               parse_constant=_refuse_nonfinite)
         get_sound_asset_manifest_bytes(document)
     except (UnicodeError, ValueError, TypeError, RecursionError):

@@ -14,6 +14,7 @@ if __name__ == '__main__':
     from review_startup import install_path_free_excepthook
     install_path_free_excepthook()
 
+from json_depth import SCRIPT_MAX_JSON_DEPTH, load_bounded
 import os
 from core import llm_timeout_seconds, NICKNAME_EVIDENCE_MARKER
 from alias_registry_apply import get_nickname_book_key, save_alias_reasons
@@ -30,7 +31,8 @@ from concurrent.futures import ThreadPoolExecutor
 from config_settings import load_app_config, get_llm_retry_delay_settings
 from llm_provider import get_effective_authorization, make_run_client
 from generate_script import LLMGenParams, call_llm_for_object, ensure_run_request_params
-from utils import safe_load_json, file_lock, atomic_json_write, extract_json_object, warn_unparseable_llm_json, get_runtime_data_dir, get_app_config_path
+from json_metadata import extract_bounded_json_object, safe_load_json
+from utils import file_lock, atomic_json_write, warn_unparseable_llm_json, get_runtime_data_dir, get_app_config_path
 from llm_bench import ensure_cached_or_benchmarked_concurrency
 from review_startup import get_safe_file_name, get_safe_load_error, get_safe_model_name
 from lmstudio_settings import ensure_ideal_settings, get_active_llm_config, TokenBudgetError
@@ -239,7 +241,7 @@ def _parse_alias_response(raw, speakers, existing_aliases=None):
     Resolves model casing back to the real speaker label, drops self/NARRATOR/
     group mappings, and keeps only variants that actually appear as a label.
     """
-    data = extract_json_object(raw)
+    data = extract_bounded_json_object(raw)
     if data is None:
         warn_unparseable_llm_json("alias", raw, "treating as no aliases found")
         data = {}
@@ -481,7 +483,7 @@ def find_nicknames(client, model_name, entries, existing_aliases=None,
 def get_existing_aliases(path):
     if not os.path.exists(path):
         return {}
-    current = safe_load_json(path, default=None)
+    current = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default=None)
     if not isinstance(current, dict):
         raise ValueError("Alias registry must contain a valid JSON object")
     return current
@@ -521,7 +523,7 @@ def main():
         sys.exit(1)
 
     with open(script_path, "r", encoding="utf-8") as f:
-        entries = json.load(f)
+        entries = load_bounded(f, max_depth=SCRIPT_MAX_JSON_DEPTH)
     if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
         print("Error: script must contain a JSON list of entry objects")
         sys.exit(1)
@@ -530,7 +532,7 @@ def main():
     if args.append and os.path.exists(aliases_path):
         try:
             with open(aliases_path, "r", encoding="utf-8") as f:
-                existing = get_validated_alias_map(json.load(f))
+                existing = get_validated_alias_map(load_bounded(f, max_depth=SCRIPT_MAX_JSON_DEPTH))
         except (OSError, ValueError) as error:
             print(f"Error: invalid alias registry: {get_safe_load_error(error)}")
             sys.exit(1)

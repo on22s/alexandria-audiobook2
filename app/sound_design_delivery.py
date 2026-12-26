@@ -1,7 +1,7 @@
 """Private, quota-reserved input for delivery of an explicitly approved mix."""
 from contextlib import contextmanager
 import hashlib
-import json
+from json_depth import loads_bounded
 import os
 from pathlib import Path
 
@@ -18,7 +18,7 @@ from sound_design_cover import get_sound_delivery_cover
 from sound_design_staging import (ensure_sound_export_stage, get_sound_render_usage,
                                   get_sound_render_stage_files)
 from tts import ensure_audio_export_active
-from utils import safe_load_json
+from json_metadata import safe_load_json
 
 
 class SoundDeliveryIntegrityRequired(ValueError):
@@ -78,7 +78,7 @@ def get_sound_source_review(manager, stage_name, candidate_revision, approval_re
                 or script_proof != context['binding']['files']['annotated_script.json']):
             raise ValueError('Sound source metadata changed during review')
         # These exact bytes were already parsed and validated by context capture.
-        report = get_source_integrity(json.loads(state_raw), script_raw,
+        report = get_source_integrity(loads_bounded(state_raw), script_raw,
             context['chunks'], review_offset=offset, data_dir=str(root))
         if report['snapshot'] != expected_snapshot or report['status'] not in ('differences', 'unavailable'):
             raise ValueError('Source comparison changed; refresh before review')

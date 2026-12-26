@@ -1,3 +1,5 @@
+from json_depth import (CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH,
+                        JSONDepthError, check_json_depth, load_bounded, loads_bounded)
 import json
 import asyncio
 from collections.abc import Mapping
@@ -32,6 +34,9 @@ from typing import List, Optional, Tuple
 
 import aiofiles
 from fastapi import HTTPException, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.params import Form
+from fastapi.routing import APIRoute
 from fastapi.responses import JSONResponse
 
 from character_evidence import aliases_for
@@ -43,8 +48,9 @@ from project import ProjectManager
 from config_settings import load_app_config
 from diagnostics import redact_text
 from link_check import is_link_or_junction
+from json_metadata import safe_load_json
 from utils import (atomic_json_write, get_app_config_path, get_app_storage_path, get_runtime_data_dir,
-                   is_generic_speaker, is_path_inside, safe_load_json,
+                   is_generic_speaker, is_path_inside,
                    secure_filename)
 from lmstudio_settings import (get_active_llm_config, get_current_status, get_effective_max_tokens,
                                is_local_llm_endpoint)
@@ -61,6 +67,40 @@ from windows_subprocess_owner import WindowsOwnerCleanupError
 
 
 logger = logging.getLogger("AlexandriaUI")
+
+
+class BoundedJSONRoute(APIRoute):
+    """Check the cached request bytes before FastAPI decodes a JSON body.
+
+    Streaming handlers and multipart forms own their reads and size limits.
+    Dependencies run after FastAPI has already decoded the request.
+    """
+    max_depth = STATE_MAX_JSON_DEPTH
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+        if self.body_field is None or isinstance(self.body_field.field_info, Form):
+            return handle
+
+        async def handle_json(request):
+            try:
+                check_json_depth(await request.body(), self.max_depth)
+            except JSONDepthError as error:
+                self.refuse_deep_body(error)
+            except UnicodeError:
+                pass  # Preserve FastAPI's response for invalid byte encodings.
+            return await handle(request)
+
+        return handle_json
+
+    def refuse_deep_body(self, error):
+        raise RequestValidationError([{
+            "type": "json_invalid", "loc": ("body",), "msg": str(error), "input": None,
+        }]) from error
+
+
+class ScriptJSONRoute(BoundedJSONRoute):
+    max_depth = SCRIPT_MAX_JSON_DEPTH
 
 
 class AppError(HTTPException):
@@ -163,7 +203,7 @@ def _is_invalid_manifest_string(text: str) -> bool:
     return False
 
 
-def _has_invalid_manifest_json(value, max_depth: int = 128) -> bool:
+def _has_invalid_manifest_json(value, max_depth: int = STATE_MAX_JSON_DEPTH) -> bool:
     stack = [(value, 0)]
     while stack:
         current, depth = stack.pop()
@@ -201,7 +241,7 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
     if for_update:
         try:
             raw = _open_regular_manifest_bytes(path)
-            entries = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+            entries = loads_bounded(raw.decode("utf-8"), parse_constant=_reject_json_constant)
         except FileNotFoundError:
             entries = []
         except (OSError, ValueError, RecursionError) as error:
@@ -629,7 +669,7 @@ def _load_voice_library(*, for_update=False) -> dict:
     lib = {"shared": {}, "casts": {}, "favorites": []}
     try:
         with open(VOICE_LIBRARY_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
+            data = load_bounded(f)
         if not isinstance(data, dict):
             raise ValueError("Voice library must be a JSON object")
         for section in ("shared", "casts", "favorites"):
@@ -655,7 +695,7 @@ def _load_voice_library(*, for_update=False) -> dict:
 
 def _script_line_counts(path: str = SCRIPT_PATH) -> dict:
     """Per-speaker line counts from the given annotated script (defaults to the current one)."""
-    return get_script_line_counts(safe_load_json(path, raise_on_recursion=True))
+    return get_script_line_counts(safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, raise_on_recursion=True))
 
 
 def get_cast_importance_order(names, line_counts):
@@ -872,7 +912,7 @@ def _load_voicelab_config() -> dict:
     if os.path.exists(VOICELAB_CONFIG_PATH):
         try:
             with open(VOICELAB_CONFIG_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                data = load_bounded(f, max_depth=CONFIG_MAX_JSON_DEPTH)
             if isinstance(data, dict):
                 cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
                 for key in ("profiler_model", "zips_dir"):
@@ -2671,7 +2711,7 @@ def _extract_review_stats(lines: List[str]) -> Optional[dict]:
     for line in lines:
         if (match := _REVIEW_DISPOSITION_RE.search(line)) is not None:
             try:
-                disposition = json.loads(match.group(1))
+                disposition = loads_bounded(match.group(1), max_depth=SCRIPT_MAX_JSON_DEPTH)
                 count = disposition['unreviewed_entries']
                 if type(count) is not int or count < 0:
                     raise ValueError('Invalid unreviewed count')
@@ -2687,7 +2727,7 @@ def _extract_review_stats(lines: List[str]) -> Optional[dict]:
                 logger.warning('Malformed review disposition summary; using counters only.')
         if line.startswith('REVIEW_ACCOUNTING_JSON: '):
             try:
-                accounting = json.loads(line.split(': ', 1)[1])
+                accounting = loads_bounded(line.split(': ', 1)[1], max_depth=SCRIPT_MAX_JSON_DEPTH)
                 unverified = accounting['inherited_unverified']
                 if type(unverified) is not bool:
                     raise ValueError('Invalid review accounting flag')
@@ -2769,8 +2809,8 @@ def _extract_new_aliases(lines: List[str]) -> List[dict]:
         marker = _NICKNAME_EVIDENCE_RE.search(line)
         if marker:
             try:
-                evidence = json.loads(marker.group(1))
-            except json.JSONDecodeError as e:
+                evidence = loads_bounded(marker.group(1), max_depth=SCRIPT_MAX_JSON_DEPTH)
+            except ValueError as e:
                 logger.warning(f"Malformed {NICKNAME_EVIDENCE_MARKER} line, keeping aliases without evidence: {e}")
             capturing = False
             continue
@@ -2797,12 +2837,12 @@ def _extract_diff_highlights(lines: List[str]) -> dict:
         m = _DIFF_PREVIEW_RE.search(line)
         if m:
             try:
-                data = json.loads(m.group(1))
+                data = loads_bounded(m.group(1), max_depth=SCRIPT_MAX_JSON_DEPTH)
                 return {
                     "text_rewrites": data.get("text_rewrites", []),
                     "speaker_changes": data.get("speaker_changes", []),
                 }
-            except (json.JSONDecodeError, AttributeError) as e:
+            except (ValueError, AttributeError) as e:
                 logger.warning(f"Malformed DIFF_PREVIEW_JSON line, returning empty diff preview: {e}")
                 break
     return {"text_rewrites": [], "speaker_changes": []}
@@ -2814,7 +2854,7 @@ def _extract_failed_sections(lines: List[str]) -> dict:
         match = _FAILED_SECTIONS_RE.search(line)
         if match:
             try:
-                data = json.loads(match.group(1))
+                data = loads_bounded(match.group(1), max_depth=SCRIPT_MAX_JSON_DEPTH)
                 sections = data.get("sections")
                 if not isinstance(sections, list):
                     break
@@ -2824,7 +2864,7 @@ def _extract_failed_sections(lines: List[str]) -> dict:
                     "checkpoint_retained": data.get("checkpoint_retained") is True,
                     "retry_from_batch": data.get("retry_from_batch"),
                 }
-            except (json.JSONDecodeError, AttributeError) as e:
+            except (ValueError, AttributeError) as e:
                 logger.warning(f"Malformed FAILED_SECTIONS_JSON line: {e}")
                 break
     return {"sections": []}
@@ -2842,7 +2882,7 @@ def _extract_review_failure(lines: List[str]) -> Optional[dict]:
         match = _REVIEW_FAILURE_RE.search(line)
         if match:
             try:
-                data = json.loads(match.group(1))
+                data = loads_bounded(match.group(1), max_depth=SCRIPT_MAX_JSON_DEPTH)
                 message = data.get("message")
                 if not isinstance(message, str) or not message.strip():
                     break
@@ -2853,7 +2893,7 @@ def _extract_review_failure(lines: List[str]) -> Optional[dict]:
                 if not isinstance(kind, str) or not kind:
                     kind = None
                 return {"message": message, "kind": kind}
-            except (json.JSONDecodeError, AttributeError) as e:
+            except (ValueError, AttributeError) as e:
                 logger.warning(f"Malformed REVIEW_FAILURE_JSON line: {e}")
                 break
     return None

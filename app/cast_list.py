@@ -17,6 +17,7 @@ if __name__ == '__main__':
     from review_startup import install_path_free_excepthook
     install_path_free_excepthook()
 
+from json_depth import check_json_depth, SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import argparse
 import bisect
 import collections
@@ -483,7 +484,7 @@ def _get_cast_label(item):
     # a complete encoded array or scalar here. Object strings go through the
     # object decoder even when malformed.
     try:
-        json.loads(item, parse_constant=_reject_nonstandard_constant)
+        loads_bounded(item, max_depth=SCRIPT_MAX_JSON_DEPTH, parse_constant=_reject_nonstandard_constant)
     except json.JSONDecodeError:
         return {"name": item}
     raise ValueError("encoded cast entry is not an object")
@@ -519,7 +520,7 @@ def _parse_cast_value(data, *, mark_mapping_rows=False):
                 raise ValueError("ambiguous cast wrapper")
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
         if any(item.lstrip().startswith("{") for item in data):
-            data = [json.loads(item, object_pairs_hook=tuple) for item in data]
+            data = [loads_bounded(item, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=tuple) for item in data]
         else:
             data = [_get_cast_label(item) for item in data]
     elif (isinstance(data, list) and data and isinstance(data[0], str)
@@ -568,6 +569,7 @@ def parse_cast_list(content, *, _mark_mapping_rows=False):
     text = raw[fence_match.end():] if fenced else raw
     # Preserve object pairs until we know which objects are cast rows.
     # This also keeps two lists under the same wrapper key ambiguous.
+    check_json_depth(text, SCRIPT_MAX_JSON_DEPTH)
     decoder = json.JSONDecoder(object_pairs_hook=tuple)
     rows = []
     pos = 0
@@ -1804,6 +1806,7 @@ def _is_two_rows_reply(content, count):
         return pairs
 
     text = re.sub(r"^```(?:json)?", "", content.strip()).strip()
+    check_json_depth(text, SCRIPT_MAX_JSON_DEPTH)
     decoder, rest = json.JSONDecoder(object_pairs_hook=take_out_rows), []
     while text[:1] in ("{", "["):
         value, end = decoder.raw_decode(text)

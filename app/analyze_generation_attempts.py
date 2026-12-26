@@ -27,6 +27,7 @@ Manifest shape recap (verified against real manifests in scripts/):
   data on chunks that failed outright.
 """
 
+from json_depth import load_bounded
 import argparse
 import json
 import math
@@ -139,8 +140,8 @@ def load_manifests(scripts_dir: str) -> Tuple[List[dict], List[str]]:
         path = os.path.join(scripts_dir, name)
         try:
             with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
+                data = load_bounded(f)
+        except (ValueError, OSError) as e:
             warnings.append(f"skipped {name}: unreadable/invalid JSON ({e})")
             continue
         if not isinstance(data, dict) or not isinstance(data.get("chunks"), list):

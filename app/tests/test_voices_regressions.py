@@ -1919,7 +1919,7 @@ class DialogueCollectionWorkTests(unittest.TestCase):
                 CountedText.comparisons = 0
                 with patch.object(voices_module, 'SCRIPT_PATH', str(script)), \
                      patch.object(voices_module, 'VOICE_CONFIG_PATH', str(Path(tmp) / 'missing.json')), \
-                     patch.object(voices_module.json, 'load', return_value=rows), \
+                     patch.object(voices_module, 'load_bounded', return_value=rows), \
                      patch.object(voices_module, '_build_lora_candidates', return_value=[{'adapter_id': 'a'}]), \
                      patch.object(voices_module, '_load_voice_library', return_value={'shared': {}, 'casts': {}}), \
                      patch.object(voices_module, '_script_line_counts', return_value={}), \

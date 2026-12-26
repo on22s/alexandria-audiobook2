@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import copy
 import hashlib
-import json
+from json_depth import loads_bounded
 import os
 from pathlib import Path, PureWindowsPath
 import re
@@ -48,7 +48,7 @@ def get_take_history_policy(root, *, tolerate_invalid=False):
         raise ValueError('Automatic history policy changed while reading.')
     revision = hashlib.sha256(raw).hexdigest()
     try:
-        value = json.loads(raw)
+        value = loads_bounded(raw)
         if (type(value) is not dict or set(value) != {'version', 'enabled'}
                 or type(value['version']) is not int or value['version'] != 1
                 or type(value['enabled']) is not bool):

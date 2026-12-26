@@ -1,4 +1,5 @@
 """Pure reconciliation of pass-3 delivery retries with existing editor audio."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import copy
 import json
 import uuid
@@ -132,7 +133,7 @@ def _ensure_delivery_review_snapshot_locked(data_dir, manager):
     from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
     root = Path(data_dir)
     snapshot = get_book_snapshot(data_dir)
-    entries = json.loads(snapshot["script_bytes"])
+    entries = loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
     if not isinstance(entries, list) or any(not isinstance(row, dict) or
             not isinstance(row.get("text"), str) or not isinstance(row.get("speaker"), str)
             for row in entries):
@@ -189,7 +190,7 @@ def apply_delivery_retry(data_dir, snapshot, entries, cancel_check=None, retry_r
             if journal.exists():
                 removals.append(journal.relative_to(root).as_posix())
         manifest_path = Path(three_pass_manifest_path(str(root / "annotated_script.json")))
-        manifest = (json.loads(manifest_path.read_bytes()) if manifest_path.exists()
+        manifest = (loads_bounded(manifest_path.read_bytes()) if manifest_path.exists()
                     else {"status": "delivery_retry_only"})
         if not isinstance(manifest, dict) or not isinstance(manifest.get("delivery_retries", []), list):
             raise ValueError("Invalid generation manifest; delivery retry was not published.")

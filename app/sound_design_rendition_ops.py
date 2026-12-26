@@ -1,5 +1,5 @@
 """Revision-bound score lineage operations under existing task/book ownership."""
-import json
+from json_depth import loads_bounded
 
 from book_state_transaction import apply_book_state_locked
 from json_metadata import get_unique_json_object
@@ -42,7 +42,7 @@ def parse_sound_rendition_request(operation, raw):
 def _parse_sound_rendition_request(operation, raw):
     if not isinstance(raw, bytes) or not 1 <= len(raw) <= MAX_RENDITION_REQUEST_BYTES:
         raise ValueError('Rendition request exceeds its byte limit or is empty')
-    value = json.loads(raw.decode('utf-8'), object_pairs_hook=get_unique_json_object,
+    value = loads_bounded(raw.decode('utf-8'), object_pairs_hook=get_unique_json_object,
                        parse_constant=_refuse_nonfinite)
     common = ('context_revision', 'registry_revision', 'ledger_revision')
     fields = {'record': ('source', 'composition', 'origin', 'derivation', 'master', 'stems'),

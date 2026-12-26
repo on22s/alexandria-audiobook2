@@ -1,6 +1,6 @@
 """Bounded book/source/cast snapshots for an explicit character review."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import hashlib
-import json
 import re
 import copy
 from pathlib import Path
@@ -43,7 +43,7 @@ def get_character_roster_snapshot(root, *, load_saved=True):
         raise ValueError('Task and book admission are required for character review')
     root = Path(root)
     state_proof, raw_state = capture_scope_file(root, 'state.json', include_bytes=True)
-    state = json.loads(raw_state) if raw_state is not None else None
+    state = loads_bounded(raw_state) if raw_state is not None else None
     if not isinstance(state, dict):
         raise ValueError('Saved book state is required')
     for key in ('active_book_id', 'book_generation'):
@@ -62,7 +62,7 @@ def get_character_roster_snapshot(root, *, load_saved=True):
         proofs[key], data[key] = capture_scope_file(root, name, include_bytes=True,
             limit=MAX_CAST_BYTES if key == 'cast' else MAX_ROSTER_BYTES)
     proofs['undo'], _ = capture_scope_file(root, UNDO, limit=32 * 1024**2)
-    saved = json.loads(data['roster']) if load_saved and data['roster'] is not None else None
+    saved = loads_bounded(data['roster'], max_depth=SCRIPT_MAX_JSON_DEPTH) if load_saved and data['roster'] is not None else None
     if saved is not None:
         keys = ('schema', 'source_binding', 'roster', 'cast_sha256')
         if isinstance(saved, dict) and 'approval' in saved:
@@ -111,7 +111,7 @@ def get_character_roster_preview(root, proposal, imported_roster=None, import_id
     current_cast = None
     if data['cast'] is not None:
         try:
-            current_cast = get_cast_from_data(json.loads(data['cast']))
+            current_cast = get_cast_from_data(loads_bounded(data['cast']))
         except (ValueError, TypeError):
             raise ValueError('Current cast needs inspection in the cast editor') from None
     kept = frozenset(current_cast['alias_to_name'].items()) if current_cast is not None else frozenset()

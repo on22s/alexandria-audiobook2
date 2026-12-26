@@ -5,6 +5,7 @@ registry. They share task admission and the protected-merge write policy so a
 snapshot captured under one alias map cannot be published under another, and
 UNKNOWN can never be folded into a named speaker by a registry write.
 """
+from json_depth import SCRIPT_MAX_JSON_DEPTH
 import contextlib
 import hashlib
 from pathlib import Path
@@ -15,7 +16,8 @@ import core
 from book_state_transaction import ensure_book_state
 from script_selection_binding import _read_selection_state, is_script_selection_pending
 from speech_numbers import get_script_text
-from utils import atomic_json_write, file_lock, safe_load_json
+from json_metadata import safe_load_json
+from utils import atomic_json_write, file_lock
 
 ALIAS_TASK = 'speaker_review'
 
@@ -43,7 +45,7 @@ def get_alias_reasons_path(path):
 
 def get_alias_reasons(path, aliases, *, raise_on_recursion=False):
     """The shared registry lock also protects its private companion."""
-    saved = safe_load_json(get_alias_reasons_path(path), default={}, raise_on_recursion=raise_on_recursion)
+    saved = safe_load_json(get_alias_reasons_path(path), max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=raise_on_recursion)
     return {variant: row for variant, row in saved.items()
             if isinstance(row, dict) and variant in aliases and row.get('canonical') == aliases[variant]
             and isinstance(row.get('evidence'), str) and row['evidence']}

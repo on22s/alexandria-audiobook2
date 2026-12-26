@@ -1,4 +1,5 @@
 """Capture and publish word timing only for an unchanged saved Editor take."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import hashlib
 import json
 from pathlib import Path
@@ -105,7 +106,7 @@ def get_cached_word_timing(path, binding, require_observed_segments=False):
         return None
     if path.stat().st_size > MAX_RESULT_BYTES:
         raise ValueError('Saved timing is oversized. Remove the private timing cache entry before retrying.')
-    result = json.loads(path.read_text(encoding='utf-8'))
+    result = loads_bounded(path.read_text(encoding='utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH)
     if not isinstance(result, dict):
         raise ValueError('Saved timing is malformed.')
     if result.get('binding') != binding:

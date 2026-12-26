@@ -3,7 +3,7 @@
 The caller holds the book operation lock. Opening this view must not create
 chunks, repair corrupt data, generate audio or certify unbound output files.
 """
-import json
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import logging
 from collections import Counter
 from pathlib import Path
@@ -57,7 +57,7 @@ def get_book_workspace(data_dir, output_paths, get_voice_rows, get_audio_path, *
     book_token = get_book_operation_token(data_dir)
     snapshot = get_book_snapshot(data_dir, allow_missing_script=True)
     raw = snapshot['script_bytes']
-    entries = json.loads(raw) if raw is not None else []
+    entries = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH) if raw is not None else []
     if not isinstance(entries, list) or any(not isinstance(row, dict) for row in entries):
         raise ValueError('The saved script must be an array of entries')
     if any(value is not None and not isinstance(value, dict) for value in snapshot['voices'].values()):

@@ -1,4 +1,5 @@
 """Completed review evidence, separate from resumable checkpoints."""
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded, loads_bounded
 import hashlib
 import json
 import math
@@ -11,7 +12,7 @@ REVIEW_ALGORITHM_VERSION = 11
 REVIEW_SOURCE_SPAN_ALGORITHM_VERSION = 13
 MAX_RECEIPT_BYTES = 16 * 1024 * 1024
 MAX_REVIEW_OUTPUT_BYTES = 512 * 1024 * 1024
-MAX_RECEIPT_JSON_DEPTH = 100
+MAX_RECEIPT_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
 
 
 def _reject_json_constant(value):
@@ -26,26 +27,7 @@ def _parse_finite_float(value):
 
 
 def _is_json_nesting_exceeded(value, limit=MAX_RECEIPT_JSON_DEPTH):
-    """Return whether a decoded JSON value nests deeper than ``limit``."""
-    if not isinstance(value, (dict, list)):
-        return False
-    frames = [iter((value,))]
-    while frames:
-        try:
-            item = next(frames[-1])
-        except StopIteration:
-            frames.pop()
-            continue
-        if isinstance(item, dict):
-            children = iter(item.values())
-        elif isinstance(item, list):
-            children = iter(item)
-        else:
-            continue
-        if len(frames) > limit:
-            return True
-        frames.append(children)
-    return False
+    return is_json_depth_exceeded(value, limit)
 
 
 def _read_bounded_json_file(path, *, max_bytes, max_depth=MAX_RECEIPT_JSON_DEPTH):
@@ -71,14 +53,14 @@ def _read_bounded_json_file(path, *, max_bytes, max_depth=MAX_RECEIPT_JSON_DEPTH
         raw = stream.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError('Review JSON file exceeds size limit')
-    document = json.loads(
-        raw.decode('utf-8'),
-        parse_constant=_reject_json_constant,
-        parse_float=_parse_finite_float,
-    )
-    if _is_json_nesting_exceeded(document, max_depth):
-        raise ValueError('Review JSON exceeds maximum nesting depth')
-    return document
+    try:
+        return loads_bounded(
+            raw.decode("utf-8"), max_depth=max_depth,
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_float,
+        )
+    except JSONDepthError as error:
+        raise ValueError("Review JSON exceeds maximum nesting depth") from error
 
 
 def get_review_entries_fingerprint(entries):

@@ -1,7 +1,8 @@
 """Explicit source-backed scope preview/apply/undo; work runs off the event loop."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import asyncio
-import json
 from pathlib import Path
+from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from core import DATA_DIR
@@ -12,7 +13,7 @@ from project_scope_apply import (apply_source_scope, apply_source_scope_undo,
 from project_scope_plan import get_scope_preview
 from project_scope_files import capture_scope_file
 
-router = APIRouter()
+router = APIRouter(route_class=ScriptJSONRoute)
 
 
 class ScopeSelection(BaseModel):
@@ -56,7 +57,7 @@ def _run_scope_operation(operation, request=None):
             if operation=='discard':return discard_source_scope_undo(DATA_DIR,request.expected_revision)
             if operation=='entries':
                 _proof, raw = capture_scope_file(DATA_DIR,'annotated_script.json',include_bytes=True)
-                rows=json.loads(raw) if raw is not None else []
+                rows=loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH) if raw is not None else []
                 if not isinstance(rows,list) or any(not isinstance(row,dict) for row in rows):
                     raise ValueError('Saved annotations need inspection.')
                 search, offset=request; result=[]; next_offset=None

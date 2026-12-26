@@ -2,6 +2,7 @@ if __name__ == '__main__':
     from review_startup import install_path_free_excepthook
     install_path_free_excepthook()
 
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import os
 from core import AppError, get_member_spelling_list, llm_timeout_seconds
 import sys
@@ -38,7 +39,8 @@ from casting_catalog import get_persona_clone_entry
 from replaced_voice_lines import (get_card_for_new_voice, get_person_words, get_speaking_card, get_speaking_name, get_voice_card_entry,
                                   get_voices_with_kept_names, is_same_person_card, lock_book_lines,
                                   reset_replaced_voice_lines_locked)
-from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
+from json_metadata import safe_load_json
+from utils import atomic_json_write as _atomic_json_write, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
 from validation_reporting import get_log_safe_value
 from persona_prompts import PERSONA_SYSTEM_PROMPT, PERSONA_USER_PROMPT, PERSONA_ADVANCED_PROMPT
@@ -1596,7 +1598,7 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
                     payload["shared_voice_context"] = shared_context
             try:
                 for field, text in parts:
-                    payload.setdefault(field, []).append(json.loads(text))
+                    payload.setdefault(field, []).append(loads_bounded(text))
             except json.JSONDecodeError:
                 # A single oversized item may be split by context recovery.
                 # Keep its fragments as escaped text inside a valid outer object.
@@ -2298,7 +2300,7 @@ def main():
         book_snapshot = get_book_snapshot(data_dir)
     if args.book_token and get_book_snapshot_token(book_snapshot) != args.book_token:
         raise ValueError("Active book changed before persona generation started")
-    script = json.loads(book_snapshot["script_bytes"])
+    script = loads_bounded(book_snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
     state_targets = get_persona_state_targets(script) if args.advanced or args.state_version else {}
     requested = get_requested_speakers(args)
     if args.state_version:

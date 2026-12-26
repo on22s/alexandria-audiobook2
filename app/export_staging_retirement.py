@@ -6,6 +6,7 @@ Private slot names are cooperative metadata, not public export names.
 The permanent root is never removed by ordinary cleanup. This protocol does
 not provide Windows crash-recovery qualification.
 """
+from json_depth import loads_bounded
 from contextlib import ExitStack, contextmanager
 import json
 import os
@@ -689,7 +690,7 @@ class PosixRetirement:
                 or owner_info.st_uid != os.geteuid() or owner_info.st_mode & 0o077):
             raise StageDirectoryChanged('Initialized owner identity mismatch')
         receipt = self.creation_cleanup_receipt(owned)
-        raw, guard = read_registered_stage_marker(authority, json.loads(receipt['marker']),
+        raw, guard = read_registered_stage_marker(authority, loads_bounded(receipt['marker']),
                                                   settled=settled)
         if self.has_retained_owner():
             raise StageDirectoryChanged('Ambiguous initialized owner locations')
@@ -904,7 +905,7 @@ class PosixRetirement:
         from export_staging import decode_staging_marker, _matches_parent, owner_identity_matches
         admitted = decode_staging_marker(marker)
         try:
-            decoded = json.loads(marker)
+            decoded = loads_bounded(marker)
             marker_text = marker.decode('utf-8')
         except (ValueError, RecursionError) as error:
             raise StageDirectoryChanged('Invalid retirement staging marker') from error

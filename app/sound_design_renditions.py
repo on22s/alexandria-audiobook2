@@ -6,6 +6,7 @@ using these records or publishing a ledger mutation.
 """
 import hashlib
 import json
+from json_depth import loads_bounded
 from pathlib import Path
 
 from json_metadata import get_metadata_json_bytes, get_unique_json_object
@@ -160,7 +161,7 @@ def get_sound_rendition_ledger(raw):
     def refuse_nonfinite(_value):
         raise ValueError('Nonfinite rendition metadata is not supported')
     try:
-        document = json.loads(raw.decode('utf-8'), object_pairs_hook=get_unique_json_object,
+        document = loads_bounded(raw.decode('utf-8'), object_pairs_hook=get_unique_json_object,
                               parse_constant=refuse_nonfinite)
         get_sound_rendition_ledger_bytes(document)
     except (UnicodeError, ValueError, TypeError, RecursionError):

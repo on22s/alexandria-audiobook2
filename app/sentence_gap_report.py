@@ -54,6 +54,7 @@ extensions) at fixed original times. Identity (no insertions) is a no-op.
 ``compose_coordinate_maps`` applies one map then another. All maps validate
 bounds: times outside ``[0, duration]`` raise ``ValueError``.
 """
+from json_depth import loads_bounded
 import argparse
 import hashlib
 import json
@@ -850,7 +851,7 @@ def _load_json_bounded(path, limit=MAX_JSON_BYTES):
         data = stream.read(limit + 1)
     if len(data) > limit:
         raise ValueError('Input JSON exceeds its size limit.')
-    return json.loads(data.decode('utf-8'), object_pairs_hook=_get_unique_json_object,
+    return loads_bounded(data.decode('utf-8'), object_pairs_hook=_get_unique_json_object,
                       parse_constant=_reject_json_constant)
 
 

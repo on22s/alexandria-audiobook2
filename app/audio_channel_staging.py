@@ -1,4 +1,5 @@
 """Private, expiring uploaded sources shared by channel previews and import."""
+from json_depth import loads_bounded
 from contextlib import contextmanager
 import errno
 import json
@@ -65,7 +66,7 @@ def _validate_stage_filename(filename):
 
 def _parse_metadata_bytes(raw):
     try:
-        data = json.loads(raw.decode('utf-8'), parse_constant=_reject_json_constant)
+        data = loads_bounded(raw.decode('utf-8'), parse_constant=_reject_json_constant)
     except (ValueError, RecursionError) as error:
         raise ValueError(_CORRUPT_METADATA_ERROR) from error
     if not isinstance(data, dict):

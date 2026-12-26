@@ -1,5 +1,5 @@
 """Metadata-only rendition cleanup guarded by retained history and stage proofs."""
-import json
+from json_depth import loads_bounded
 from pathlib import Path
 
 from book_state_transaction import apply_book_state_locked, get_snapshot_digest
@@ -43,7 +43,7 @@ def _capture_candidate_protection(root, directory, snapshot, check_active):
             limit=MAX_CANDIDATE_METADATA, include_bytes=True, cancel_check=check_active)
         if raw is None:
             raise ValueError('Candidate metadata disappeared during cleanup capture')
-        value = json.loads(raw, object_pairs_hook=get_unique_json_object,
+        value = loads_bounded(raw, object_pairs_hook=get_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite candidate metadata')))
         candidate = get_sound_candidate_document(raw,
             value.get('candidate_revision') if isinstance(value, dict) else None)

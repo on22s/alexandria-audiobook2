@@ -6,7 +6,8 @@ import json
 import os
 from urllib.parse import urlparse
 
-from utils import atomic_json_write, safe_load_json
+from json_metadata import safe_load_json
+from utils import atomic_json_write
 
 
 MANIFEST_SCHEMA_VERSION = 1

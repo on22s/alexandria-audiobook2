@@ -1,6 +1,6 @@
 """Bounded full-source conversion for privately owned sound asset imports."""
 import hashlib
-import json
+from json_depth import loads_bounded
 import logging
 import math
 import os
@@ -115,7 +115,7 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
         'stream=sample_rate,channels,codec_name:format=format_name',
         '-of', 'json', str(source)]
     raw = _run_owned_check(command, cancel_check, remaining(command, 60), output_limit=65536)
-    document = json.loads(raw, object_pairs_hook=get_unique_json_object,
+    document = loads_bounded(raw, object_pairs_hook=get_unique_json_object,
                           parse_constant=lambda value: (_ for _ in ()).throw(ValueError('Non-finite media metadata')))
     if not isinstance(document, dict):
         raise ValueError('Invalid sound asset media metadata')

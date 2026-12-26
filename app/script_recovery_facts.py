@@ -1,6 +1,7 @@
 """Shared saved recovery candidates; reading never repairs or resumes a run."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH
 from pathlib import Path
-from utils import safe_load_json
+from json_metadata import safe_load_json
 
 
 def three_pass_manifest_path(output_path):
@@ -47,7 +48,7 @@ def is_checkpoint_from_different_source(output_path, selected_source_sha256):
     if not checkpoint_path.is_file():
         return False
     try:
-        checkpoint = safe_load_json(str(checkpoint_path), {})
+        checkpoint = safe_load_json(str(checkpoint_path), {}, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except (OSError, RecursionError, UnicodeError, ValueError):
         return False
     if not isinstance(checkpoint, dict):
@@ -75,7 +76,7 @@ def has_selected_source_checkpoint(data_dir, output_path, selected_source_sha256
     if not checkpoint_path.is_file():
         return False
     try:
-        checkpoint = safe_load_json(str(checkpoint_path), {})
+        checkpoint = safe_load_json(str(checkpoint_path), {}, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except (OSError, RecursionError, UnicodeError, ValueError):
         return True
     if not isinstance(checkpoint, dict):

@@ -1,10 +1,12 @@
 """Asset-library operations independent of active-book selection."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from typing import Annotated
 import asyncio
 from pathlib import Path as FilePath
 import subprocess
 import threading
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException, Path, Query, File, UploadFile, Request
 from fastapi.responses import Response
 
@@ -23,7 +25,7 @@ from json_metadata import get_metadata_json_bytes
 from sound_design_edit import (MAX_CUE_REQUEST_BYTES, CueRequestError,
                                 run_sound_design_cue_operation, parse_sound_design_cue_request)
 
-router = APIRouter()
+router = APIRouter(route_class=ScriptJSONRoute)
 AssetId = Annotated[str, Path(pattern=r'^[0-9a-f]{32}$')]
 
 
@@ -181,7 +183,6 @@ async def select_sound_design_cue(request:Request):
 # Full mixed candidates share the native audio task owner, but use CPU-only
 # admission. All file hashing, decoding and mixing happen in its worker thread.
 from typing import Literal
-import json
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from core import run_claimed_task_worker
 from json_metadata import get_unique_json_object
@@ -230,7 +231,7 @@ async def _read_sound_candidate_request(request, model, *, max_bytes=MAX_CUE_REQ
             raise HTTPException(413,'Sound request exceeds its byte limit.')
         parts.append(part)
     try:
-        value = json.loads(b''.join(parts),object_pairs_hook=get_unique_json_object,
+        value = loads_bounded(b''.join(parts), max_depth=SCRIPT_MAX_JSON_DEPTH,object_pairs_hook=get_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite sound request')))
         return model.model_validate(value)
     except (ValueError,UnicodeError,RecursionError,ValidationError):

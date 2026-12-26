@@ -3,7 +3,7 @@
 Parsing validates recorded data; platform-specific admission must still bind
 it to the actual directory, owner lock, and marker before deleting anything.
 """
-import json
+from json_depth import loads_bounded
 import re
 
 from export_staging_directory import StageDirectoryChanged
@@ -41,7 +41,7 @@ def decode_record(raw):
     def nonfinite(value):
         raise ValueError('Nonfinite receipt value')
     try:
-        value = json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+        value = loads_bounded(raw, object_pairs_hook=unique, parse_constant=nonfinite)
     except (ValueError, RecursionError) as error:
         raise StageDirectoryChanged('Invalid retirement receipt JSON') from error
     return value

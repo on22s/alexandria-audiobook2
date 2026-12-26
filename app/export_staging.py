@@ -16,6 +16,7 @@ reach every entry.
 """
 from __future__ import annotations
 
+from json_depth import loads_bounded
 import atexit
 from collections import OrderedDict
 from contextlib import contextmanager, ExitStack
@@ -348,7 +349,7 @@ def decode_staging_marker(raw):
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_MARKER_BYTES:
         return None
     try:
-        value = json.loads(raw, object_pairs_hook=get_unique_json_object)
+        value = loads_bounded(raw, object_pairs_hook=get_unique_json_object)
     except (ValueError, TypeError, RecursionError, MemoryError):
         return None
     if not isinstance(value, dict) or type(value.get('schema')) is not int or value['schema'] != 1:

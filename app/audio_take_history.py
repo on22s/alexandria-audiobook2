@@ -4,6 +4,7 @@ import copy
 import errno
 import hashlib
 import json
+from json_depth import JSONDepthError, loads_bounded
 import logging
 import os
 from pathlib import Path
@@ -327,8 +328,8 @@ class AudioTakeHistory:
         if not isinstance(data, bytes) or len(data) > MAX_MANIFEST_BYTES:
             raise ValueError('Take history manifest exceeds its size limit.')
         try:
-            document = json.loads(data)
-        except RecursionError as error:
+            document = loads_bounded(data, max_depth=MAX_METADATA_DEPTH)
+        except (JSONDepthError, RecursionError) as error:
             raise ValueError('Take history manifest is too deeply nested; existing audio was preserved.') from error
         if type(document) is dict and document.get('version') == 3:
             document = expand_metadata(document, encode=_encode, max_records=MAX_RECORDS,
@@ -562,7 +563,7 @@ class AudioTakeHistory:
                     data = stream.read(info.st_size + 1)
                     if len(data) != info.st_size or _version(os.fstat(stream.fileno())) != _version(info):
                         continue
-                document = self._validate_retired_manifest(json.loads(data), entry.name)
+                document = self._validate_retired_manifest(loads_bounded(data, max_depth=MAX_METADATA_DEPTH), entry.name)
             except (OSError, ValueError, RecursionError):
                 logging.getLogger(__name__).warning('Skipping unreadable retired take bundle %s.', entry.name)
                 continue
@@ -966,7 +967,7 @@ class AudioTakeHistory:
             data = stream.read(info.st_size + 1)
             if len(data) != info.st_size or _version(os.fstat(stream.fileno())) != _version(info):
                 raise ValueError('Pending retired bundle manifest changed while reading.')
-        return self._validate_retired_manifest(json.loads(data), bundle_id)
+        return self._validate_retired_manifest(loads_bounded(data, max_depth=MAX_METADATA_DEPTH), bundle_id)
 
     def reconcile_pending_retired_bundles(self, *, active_book_token=None, active_rows=None, load_active_rows=None):
         """Commit or clean up crash-leftover .pending-<id> retired bundles (#3913).

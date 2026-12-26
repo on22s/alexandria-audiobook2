@@ -4,6 +4,7 @@ The checkpoint/manifest pair is worker output and can be edited together. This
 receipt is written once at run admission through the book-state transaction,
 and recovery treats it as the only accepted source of run identity.
 """
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import hashlib
 import json
 import math
@@ -52,7 +53,7 @@ def load_receipt_file(path):
 
 def _load_bytes(raw):
     try:
-        receipt = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_pairs,
+        receipt = loads_bounded(raw.decode('utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs,
                              parse_float=_finite_float,
                              parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid constant')))
     except (UnicodeDecodeError, ValueError, RecursionError):

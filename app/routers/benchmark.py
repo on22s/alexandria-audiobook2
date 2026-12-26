@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import tempfile
+from core import BoundedJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 
@@ -40,7 +41,7 @@ from core import (CONFIG_PATH, REPORTS_DIR, ROOT_DIR, SCRIPTS_DIR, UPLOADS_DIR,
                   release_gpu_task_claim, process_state, get_task_lifecycle, set_running_task_flag)
 
 
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 
 
 class BenchmarkPreflightRequest(BaseModel):

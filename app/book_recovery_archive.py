@@ -4,6 +4,7 @@ Callers must inventory every required artifact and hold task and scope
 admission. This module does not decide what belongs to a book, change the
 active selection, restore a book, or certify audio content.
 """
+from json_depth import JSONDepthError, loads_bounded
 import contextlib
 import errno
 import hashlib
@@ -254,9 +255,9 @@ def _capture_book_token(root, cancel_check):
     if raw is None:
         raise ValueError('Recovery requires an existing active book state')
     try:
-        state = json.loads(raw, object_pairs_hook=_unique_pairs,
+        state = loads_bounded(raw, object_pairs_hook=_unique_pairs,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid book state number')))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid recovery book state') from error
     if not isinstance(state, dict):
         raise ValueError('Invalid recovery book state')
@@ -885,8 +886,8 @@ def _create_recovery_archive_pinned(root, paths, *, book_token, quota_bytes,
 
 def _parse_commit_record(raw, recovery_id):
     try:
-        value = json.loads(raw, object_pairs_hook=_unique_pairs)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        value = loads_bounded(raw, object_pairs_hook=_unique_pairs)
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid recovery commit record') from error
     if (not isinstance(value, dict) or set(value) != {'version','id','stage','manifest_sha256'}
             or type(value['version']) is not int or value['version'] != 1
@@ -1228,8 +1229,8 @@ def _verify_recovery_bundle_guarded(directory, recovery_id, *, expected_manifest
     if hashlib.sha256(raw).hexdigest() != expected_manifest_sha256:
         raise ValueError('Recovery manifest differs from its recorded identity')
     try:
-        manifest = json.loads(raw, object_pairs_hook=_unique_pairs)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        manifest = loads_bounded(raw, object_pairs_hook=_unique_pairs)
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid recovery manifest') from error
     base_fields = {'version','id','book_token','created_ns','files','bytes'}
     if (not isinstance(manifest, dict)

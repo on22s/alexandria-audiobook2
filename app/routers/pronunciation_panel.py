@@ -1,4 +1,5 @@
 """Shared pronunciation editing and disposable auditions; never rewrites a book."""
+from json_depth import CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import asyncio
 from collections import Counter
 import copy
@@ -10,6 +11,7 @@ import tempfile
 import time
 from typing import Literal
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
@@ -26,10 +28,11 @@ from speech_numbers import STATE_KEY as DATE_ORDER_KEY, get_book_date_order_stat
 from speech_text import get_prelexicon_speech_normalization
 from tts import (is_voice_config_present, get_chunk_render_voice_selection)
 from timeline_anchors import resolve_timeline_anchors
-from utils import atomic_json_write, file_lock, safe_load_json
+from json_metadata import safe_load_json
+from utils import atomic_json_write, file_lock
 from voice_storage import raise_book_record_fault, translate_book_storage_errors
 
-router = APIRouter()
+router = APIRouter(route_class=ScriptJSONRoute)
 MAX_DOCUMENT_BYTES = pronunciation.MAX_LEXICON_BYTES
 
 
@@ -68,7 +71,7 @@ def get_pronunciation_document(path=None):
         raw, _info = pronunciation.read_lexicon_file(path)
         if len(raw) > MAX_DOCUMENT_BYTES:
             raise HTTPException(status_code=422, detail='Pronunciation file exceeds the 1 MiB editor limit.')
-        document = json.loads(raw)
+        document = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except FileNotFoundError:
         raw = b''
         document = {'names': {}}
@@ -152,7 +155,7 @@ def generate_pronunciation_audition(request):
             chunks = project_manager.load_chunks()
             row = chunks[request.index]
             try:
-                voices = json.loads(Path(project_manager.voice_config_path).read_text(encoding='utf-8'))
+                voices = loads_bounded(Path(project_manager.voice_config_path).read_text(encoding='utf-8'))
             except FileNotFoundError as error:
                 raise HTTPException(status_code=400, detail='Assign a voice to this line before auditioning.') from error
             except (ValueError, UnicodeError) as error:
@@ -344,7 +347,7 @@ def get_occurrence_editor(request):
                 if settings['source'] == 'configured':
                     try:
                         with open(project_manager.config_path, encoding='utf-8') as source:
-                            configured = json.load(source)
+                            configured = load_bounded(source, max_depth=CONFIG_MAX_JSON_DEPTH)
                         if not isinstance(configured, dict):
                             raise ValueError('Settings must be an object')
                     except (OSError, ValueError):

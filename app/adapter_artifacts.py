@@ -1,5 +1,5 @@
 """Read-only structural checks, without base-model loading or inference."""
-import json
+from json_depth import load_bounded
 import os
 import stat
 
@@ -50,7 +50,7 @@ def validate_adapter_artifacts(path, require_training_meta=False):
                 tensors.get_slice(key).get_shape()
         if require_training_meta:
             with open(os.path.join(path, "training_meta.json"), encoding="utf-8") as handle:
-                if not isinstance(json.load(handle), dict):
+                if not isinstance(load_bounded(handle), dict):
                     raise ValueError("training_meta.json must be an object")
     except (OSError, ValueError, TypeError, KeyError, SafetensorError) as error:
         raise AdapterValidationError(f"Invalid adapter artifact at {path}: {error}") from error

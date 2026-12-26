@@ -1,3 +1,4 @@
+from json_depth import SCRIPT_MAX_JSON_DEPTH, check_json_depth, loads_bounded
 from audio_generation_owner import AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled
 from merge_integrity import get_source_integrity, is_source_integrity_admitted
 from pathlib import Path
@@ -36,6 +37,7 @@ from bisect import bisect_right
 from contextlib import contextmanager, ExitStack
 from typing import Annotated, Any, List, NamedTuple, Optional
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile, Query, Request, Path as PathParameter
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse, Response
 from starlette.background import BackgroundTask
@@ -87,7 +89,8 @@ from editor_html_sources import get_active_html_choices, get_bound_html_rows, ge
 from editor_review_facts import get_editor_review_facts
 from speech_verification_receipt import get_speech_verification_chunk_view
 from take_retention import admit_take_history_edit
-from utils import file_lock, safe_load_json, is_path_inside, is_windows_reserved_device_name
+from json_metadata import safe_load_json
+from utils import file_lock, is_path_inside, is_windows_reserved_device_name
 from project import (GENERATION_INPUTS_CHANGED, CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
                      DEFAULT_CHAPTER_TEMPLATE, get_chapter_export_rows, get_chapter_selection, get_index_selection,
                      get_chunk_generation_requests, get_playback_pause_plan,
@@ -107,7 +110,7 @@ import voice_drift
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=ScriptJSONRoute)
 
 
 def build_zip_download(members, filename, *, fence_root=None, expected=None):
@@ -2356,8 +2359,8 @@ def get_unready_export_speakers(admitted_rows):
     its rows. The legacy script fallback applies only to a genuinely absent
     snapshot/journal pair, never to a storage read failure or an empty book.
     """
-    script = safe_load_json(SCRIPT_PATH)
-    voices = safe_load_json(os.path.join(DATA_DIR, "voice_config.json"))
+    script = safe_load_json(SCRIPT_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, raise_on_recursion=True)
+    voices = safe_load_json(os.path.join(DATA_DIR, "voice_config.json"), raise_on_recursion=True)
     if not isinstance(script, list):
         raise HTTPException(status_code=503, detail="Export readiness unavailable: active script must be a JSON array")
     if not isinstance(voices, dict):
@@ -2679,7 +2682,10 @@ async def preview_chapter_filenames(format: str = "mp3", per_chunk_chapters: boo
     admission = await asyncio.to_thread(_require_export_chunks)
     await validate_export_readiness(require_ready, admission)
     try:
-        mastering_options = MasteringOptions.model_validate_json(mastering).model_dump() if mastering is not None else None
+        mastering_options = None
+        if mastering is not None:
+            check_json_depth(mastering, SCRIPT_MAX_JSON_DEPTH)
+            mastering_options = MasteringOptions.model_validate_json(mastering).model_dump()
     except ValueError as exc:
         raise HTTPException(status_code=422, detail='Invalid mastering options.') from exc
     try:
@@ -2789,7 +2795,7 @@ def _build_chapter_zip_response(names: Optional[str] = None, expected=None):
         else:
             try:
                 raw = read_prior_export_set_member(DATA_DIR, pending_manifest)
-                manifest = json.loads(raw) if raw is not None else None
+                manifest = loads_bounded(raw) if raw is not None else None
             except (OSError, ValueError):
                 manifest = None
             if not isinstance(manifest, dict) or not isinstance(manifest.get('chapters'), list):
