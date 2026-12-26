@@ -108,7 +108,13 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(400, refused.status_code)
         self.assertIn('protected cast alias', refused.json()['detail'])
         self.assertEqual(original, self.cast_path.read_bytes())
-        corrected = [{'name': '张三', 'aliases': ['老张']}]
+        corrected = [
+            {'name': '张三', 'aliases': ['老张']},
+            {'name': '王小雨', 'aliases': ['两位警察的女儿']},
+            {'name': 'АЛЕКСАНДР ПЕТРОВ', 'aliases': ['АЛЕКСАНДР И. ПЕТРОВ']},
+            {'name': '福尔摩斯', 'aliases': ['夏洛克・福尔摩斯']},
+            {'name': '晶子', 'aliases': ['与謝野・晶子']},
+        ]
         saved = await self.client.post('/api/cast_list', json={'cast': corrected})
         self.assertEqual(200, saved.status_code)
         self.assertEqual(corrected, (await self.client.get('/api/cast_list')).json()['cast'])

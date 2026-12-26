@@ -1073,6 +1073,14 @@ _GROUP_ALWAYS_SEPARATORS = _ASCII_GROUP_SEPARATORS + ("／", "＆", "＋", "、"
 # A middle dot can join parts of one name. Treat katakana and initials as evidence for that reading.
 _MIDDLE_DOT_RE = re.compile("[\u30fb\uff65]")
 _FOREIGN_NAME_PART_RE = re.compile("[\u30a1-\u30fa\u30fc-\u30fe\uff66-\uff9f]|^.?$")
+# A Chinese transliteration sometimes uses the Japanese dot instead of ·.
+# Look for two distinct transcription syllables in one part. 李华・张华 shares just 华.
+_ZH_TRANSCRIPTION_SYLLABLES = frozenset(
+    "阿埃艾爱愛奥奧安昂巴贝貝比宾賓波布查丹德迪顿頓多尔爾法菲夫弗福格哈赫华華吉杰傑卡凯凱科克肯拉莱萊兰蘭"
+    "雷勒莉丽麗里利廉卢盧罗羅洛马馬玛瑪梅米姆娜尼诺諾帕佩普乔喬契萨薩莎史斯索塔特托瓦威维維沃希亚亞伊约約泽澤兹茲")
+_HAN_NAME_PART_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+_JA_FAMILY_NAME_RE = re.compile(r"[\u4e00-\u9fff々]{1,2}[田川野藤本橋村木山崎谷原井島坂沢澤松林森池口岡辺部下中上]")
+_JA_GIVEN_NAME_RE = re.compile(r"[\u4e00-\u9fff]{1,2}[子郎介助馬花美香奈恵雄彦一夫治也太輝菜乃]")
 _HAS_CJK_OR_KANA_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 _HAS_LATIN_OR_CYRILLIC_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
 _MULTILINGUAL_PAREN_TAG_RE = re.compile(
@@ -1096,17 +1104,27 @@ _ZH_PERSON_END_RE = re.compile("(?:[兵士人尚王后母父亲親长長师師�
 _ZH_WORD_WITH_CONJUNCTION_RE = re.compile(
     "(?<=[温溫柔缓緩祥随隨谐諧共饱飽总總调調])和|和[尚善蔼藹睦气氣国國平]|(?<=[埃普])及|及[时時格]|(?<=[参參])[与與]|[与與][謝谢]野")
 _CJK_PAIR_ATOMS = frozenset("他她我你男女父母兄弟姐妹")
+_JA_HIRAGANA_NAMES = frozenset("さくら ひなた たろう はなこ じろう みさき あかり あおい ゆき はるか まこと".split())
+_JA_MAX_HIRAGANA_NAME = max(map(len, _JA_HIRAGANA_NAMES))
 _JA_HIRAGANA_RA_PLURALS = frozenset(
-    "かれら ぼくら おれら わしら きみら やつら あいつら こいつら そいつら こどもら ひとら おとこら おんなら これら それら あれら".split()
+    "かれら ぼくら おれら わしら きみら おまえら やつら あいつら こいつら そいつら こどもら ひとら おとこら おんなら これら それら あれら".split()
 )
-_JA_TACHI_KANJI_STEMS = tuple(
-    "私 僕 俺 彼 彼女 君 人 男 女 子供 子ども 村人 兵士 衛兵 兵 市民 住民 生徒 学生 仲間 友人 家族 兄弟 姉妹 "
+_JA_PLURAL_STEMS = tuple(
+    "私 僕 俺 彼 彼女 君 人 男 女 子供 子ども 村人 兵士 衛兵 兵 市民 町民 住民 魔物 生徒 学生 仲間 友人 家族 兄弟 姉妹 "
     "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 弟子 男子 女子 王子 親 者 奴 我".split()
 )
-_CJK_EXACT_GROUP_WORDS = frozenset({"皆", "众", "衆", "親子", "子達"})     # 藤原親子 and 金子達 are names.
+# Match whole labels here. 藤原親子 and 金子達 are names.
+_CJK_EXACT_GROUP_WORDS = frozenset("皆 众 衆 親子 子達 两个 兩個 甲乙 丙丁 军民 軍民 僧俗 一男一女".split())
+_ZH_HOUSEHOLD_RE = re.compile(r"一家(?:[两兩二三四五六七八九十几幾2-9]|[1-9]\d+)口人?")
 _JA_TACHI_WORDS = frozenset({"いたち", "かまいたち", "おいたち", "ついたち"})
 _JA_ONE_RELATIVE_RE = re.compile("お?(?:[母父](?:親|さん|上)?|親|祖[母父]|乳母|妻|夫|師匠?|主人|隊長)")   # 二人の母
-_CJK_PERSON_NOUN_END_RE = re.compile("[人子弟妹儿兒兵士盗盜贼賊匪民女男生徒客官将將汉漢童孩]$")     # 两个孩子的母亲
+# A count can govern an adjective and its noun across 的: 两个年轻的士兵.
+# A count in a possessor, such as 两位警察, does not count the head noun.
+_ZH_COUNTED_ADJECTIVES = frozenset((
+    "年轻 年輕 年老 年幼 年长 年長 高大 矮小 受伤 受傷 勇敢 聪明 聰明 美丽 美麗 漂亮 英俊 强壮 強壯 "
+    "疲惫 疲憊 疲倦 愤怒 憤怒 陌生 可爱 可愛 著名 善良 忠诚 忠誠 穿制服 穿黑衣 穿白衣"
+).split())
+_ZH_DEGREE_RE = re.compile("^(?:很|非常|十分|最|更|比较|比較|特别|特別)")
 _CJK_GROUP_SUFFIX_WORDS = tuple((
     "众人 眾人 人群 群众 群眾 大家 大伙儿 大伙 大夥兒 大夥 所有人 全部人 全员 全員 全体 全體 "
     "一家人 全家人 全家 一家子 一家老小 双胞胎 雙胞胎 孪生兄弟 孿生兄弟 孪生姐妹 孿生姐妹 双生子 雙生子 "
@@ -1116,14 +1134,14 @@ _CJK_GROUP_SUFFIX_WORDS = tuple((
     "齐声 齊聲 合唱团 合唱團 合唱 合声 合聲 异口同声 異口同聲 诸位 諸位 各位 老百姓 民众 民眾 大众 大眾 "
     "听众 聽眾 观众 觀眾 会众 會眾 教众 教眾 帮众 幫眾 官兵 警卫队 警衛隊 军队 軍隊 部队 部隊 卫队 衛隊 "
     "商队 商隊 船队 船隊 车队 車隊 小队 小隊 队伍 隊伍 团队 團隊 团伙 團夥 陪审团 陪審團 委员会 委員會 议会 議會 警方 "
-    "みんな 皆さん みなさん 皆様 みなさま 皆さま 一同 人々 ひとびと 群衆 大衆 観衆 聴衆 観客 連中 一味 一団 一族 家族 一家 "
+    "みんな 皆さん みなさん 皆様 みなさま 皆さま 一同 人々 ひとびと 群衆 大衆 観衆 聴衆 観客 連中 一味 一団 一族 家族 一家 両親 騎士団 男女老少 "
     "カップル ペア 双子 ふたご 三つ子 四つ子 斉唱 異口同音 両方 両者 双方 両名 諸君 方々 かたがた "
     "数名 複数人 複数名 複数 大勢 老若男女 男女 ふたり さんにん よにん 二名 三名 四名 五名 二人組 三人組 四人組"
 ).split())
 _CJK_COUNT_CLASSIFIER_PREFIX_RE = re.compile(
     r"^(?:(?:两|兩|二|三|四|五|六|七|八|九|十|百|千|万|萬|几|幾|数|數|多|[2-9]|[1-9]\d+)(?:个|個|名|位(?!尼|中将|少将|局|殿|入道))"
     r"|(?:一群|一伙|一夥|一帮|一幫|一队|一隊|一班|一众|一眾|一对|一對|全体|全體|所有|全部|各位|诸位|諸位|複数|大勢|多数))"
-    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]"
+    r"(?=[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff])"
 )
 _CJK_DIGIT_OR_PAIR_PREFIX_RE = re.compile(
     r"^(?:(?:[2-9]|[1-9]\d+)(?:[人名](?!目)|人組|兄弟|姐妹|姊妹|姉妹)"
@@ -1262,8 +1280,14 @@ def has_group_speaker_separator(name):
         return False
     if any(sep in text for sep in _GROUP_ALWAYS_SEPARATORS):
         return True
-    parts = _MIDDLE_DOT_RE.split(text)
-    return len(parts) > 1 and not any(_FOREIGN_NAME_PART_RE.search(part.strip()) for part in parts)
+    parts = [part.strip() for part in _MIDDLE_DOT_RE.split(text)]
+    if len(parts) < 2 or any(_FOREIGN_NAME_PART_RE.search(part) for part in parts):
+        return False
+    if len(parts) == 2 and _JA_FAMILY_NAME_RE.fullmatch(parts[0]) and _JA_GIVEN_NAME_RE.fullmatch(parts[1]):
+        return False
+    if all(_HAN_NAME_PART_RE.fullmatch(part) for part in parts):
+        return not any(len(_ZH_TRANSCRIPTION_SYLLABLES.intersection(part)) >= 2 for part in parts)
+    return True
 
 
 def _is_cjk_or_katakana_or_alnum(char):
@@ -1291,13 +1315,32 @@ def _has_cjk_top_level_conjunction(text):
         while right < len(text) and text[right].isspace():
             right += 1
         if conj == "と":
-            if _is_cjk_or_katakana_or_alnum(text[left - 1]) and _is_cjk_or_katakana_or_alnum(text[right]):
+            # An internal と is common in one name. Require a known name on each hiragana side.
+            left_name = left <= _JA_MAX_HIRAGANA_NAME and text[:left] in _JA_HIRAGANA_NAMES
+            right_name = len(text) - right <= _JA_MAX_HIRAGANA_NAME and text[right:] in _JA_HIRAGANA_NAMES
+            if ((left_name or _is_cjk_or_katakana_or_alnum(text[left - 1]))
+                    and (right_name or _is_cjk_or_katakana_or_alnum(text[right]))):
                 return True
         elif left == 1 and right == len(text) - 1 and text[0] in _CJK_PAIR_ATOMS and text[-1] in _CJK_PAIR_ATOMS:
             return True
         elif (left >= 2 and len(text) - right >= 2
               and not _ZH_WORD_WITH_CONJUNCTION_RE.match(text, start)
               and (_ZH_PERSON_START_RE.match(text, right) or (conj != "及" and person_noun))):
+            return True
+    return False
+
+
+def _has_counted_zh_modifier(prefix):
+    """Follow adjectives back to their count. Stop at the first possible owner."""
+    for modifier in reversed(prefix.split("的")):
+        modifier = modifier.strip()
+        count = _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(modifier)
+        if count:
+            modifier = modifier[count.end():]
+        if not all(_ZH_DEGREE_RE.sub("", word) in _ZH_COUNTED_ADJECTIVES
+                   for word in re.split("而且|而|且|又", modifier)):
+            return False
+        if count:
             return True
     return False
 
@@ -1312,7 +1355,7 @@ def _is_cjk_group_speaker_label(text):
         left, right = head.rsplit("的", 1)
         left, right = left.strip(), right.strip()
         if right:
-            if _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(left) and not _CJK_PERSON_NOUN_END_RE.search(left):
+            if _has_counted_zh_modifier(left):
                 return True
             head = right
     if "之" in head[1:-1]:
@@ -1327,7 +1370,7 @@ def _is_cjk_group_speaker_label(text):
             head = right
     if not head:
         return False
-    if head in _CJK_EXACT_GROUP_WORDS:
+    if head in _CJK_EXACT_GROUP_WORDS or _ZH_HOUSEHOLD_RE.fullmatch(head):
         return True
     if len(head) >= 2 and head[-1] in ("们", "們", "俩", "倆") and _is_cjk_or_katakana_or_alnum(head[-2]):
         return True
@@ -1339,9 +1382,9 @@ def _is_cjk_group_speaker_label(text):
         if head != "自ら" and (0x4E00 <= ord(head[-2]) <= 0x9FFF
                              or 0x30A1 <= ord(head[-2]) <= 0x30FA or head[-2] == "\u30fc"):
             return True
-    if len(head) >= 2 and head[-1] in ("達", "等"):
-        stem = head[:-1]
-        if any(stem.endswith(suffix) for suffix in _JA_TACHI_KANJI_STEMS):
+    if head.endswith(("達", "等", "共", "ども")):
+        stem = head[:-2] if head.endswith("ども") else head[:-1]
+        if stem.endswith(_JA_PLURAL_STEMS):
             return True
     if not head.startswith("第") and any(head.endswith(word) for word in _CJK_GROUP_SUFFIX_WORDS):
         return True
@@ -1373,9 +1416,11 @@ def _is_european_group_speaker_label(text):
     if len(folded_words) >= 3:
         for i in range(1, len(folded_words) - 1):
             word = folded_words[i]
+            if text.startswith((".", "．"), matches[i].end()):
+                continue
             if word in _EU_CONJUNCTIONS and (folded_words[i - 1], folded_words[i + 1]) != ("von", "zu"):
                 return True
-            if word == "y" and folded_words[i + 1] in _ES_PERSON_STARTS and not text.startswith(".", matches[i].end()):
+            if word == "y" and folded_words[i + 1] in _ES_PERSON_STARTS:
                 return True
     prep_index = len(folded_words)
     for i in range(1, len(folded_words) - 1):

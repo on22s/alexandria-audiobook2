@@ -18118,6 +18118,7 @@
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_chinese_names_always_blocked"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_cjk_names_always_blocked_in_both_helpers"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_katakana_foreign_names_with_middle_dot_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_mandarin_count_stops_at_a_possessor"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_multilingual_groups_always_flagged_and_block_merges"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_single_source_agreement_and_case_invariance"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_uses_shared_hypothesis_profile"

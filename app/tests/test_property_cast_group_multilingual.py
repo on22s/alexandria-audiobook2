@@ -62,7 +62,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     def test_uses_shared_hypothesis_profile(self):
         """Every property test in this module stays on the shared CI profile."""
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(7, len(configured), sorted(configured))
+        self.assertEqual(8, len(configured), sorted(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
@@ -85,6 +85,8 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     @example(group="二人", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
     @example(group="太郎と花子", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
     @example(group="太郎・花子", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
+    @example(group="さくらとひなた", pair=["さくら", "ひなた"], pad="", use_nfd=False, use_shy=False)
+    @example(group="兵士共", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
     @example(group="太郎、花子", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
     @example(group="les gardes", pair=["ALICE", "BOB"], pad="", use_nfd=False, use_shy=False)
     @example(group="die Soldaten", pair=["ALICE", "BOB"], pad="", use_nfd=False, use_shy=False)
@@ -113,6 +115,10 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     @example(name="田中太郎", pad="", use_nfd=False, use_shy=False)
     @example(name="ノラ・ベルク", pad="", use_nfd=False, use_shy=False)
     @example(name="die alte Frau", pad="", use_nfd=False, use_shy=False)
+    @example(name="两位警察的女儿", pad=" ", use_nfd=False, use_shy=True)
+    @example(name="Александр И. Петров", pad="", use_nfd=True, use_shy=False)
+    @example(name="威廉・莎士比亚", pad=" ", use_nfd=False, use_shy=True)
+    @example(name="芥川・龍之介", pad="", use_nfd=False, use_shy=False)
     def test_individual_multilingual_names_stay_unblocked(self, name, pad, use_nfd, use_shy):
         variant = unicodedata.normalize("NFD", name) if use_nfd else name
         if use_shy:
@@ -121,6 +127,21 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
         self.assertIs(False, speaker_identity.is_group_speaker_label(variant), variant)
         self.assertIs(False, cast_list._is_cast_group_or_plural_label(variant), variant)
         self.assertIs(True, speaker_identity.is_speaker_merge_allowed(variant, "ALIAS"), variant)
+
+    @given(count=st.sampled_from(("两位", "兩位", "三名", "几个", "一群")),
+           adjective=st.sampled_from(("", "年轻的", "非常勇敢的", "年輕而高大的", "受傷的")),
+           owner=st.sampled_from(("警察", "医生", "教练", "記者", "护士", "孩子")),
+           head=st.sampled_from(("女儿", "翻译", "父亲", "老师")))
+    @example(count="两位", adjective="", owner="警察", head="女儿")
+    def test_mandarin_count_stops_at_a_possessor(self, count, adjective, owner, head):
+        people = count + adjective + owner
+        person = people + "的" + head
+        for guard in (speaker_identity.is_group_speaker_label, cast_list._is_cast_group_or_plural_label):
+            self.assertTrue(guard(people), people)
+            self.assertFalse(guard(person), person)
+            self.assertTrue(guard(person + "们"), person)
+        self.assertTrue(speaker_identity.is_speaker_merge_allowed(person, "ALIAS"))
+        self.assertFalse(speaker_identity.is_speaker_merge_allowed(people, "ALIAS"))
 
     @given(
         left=KANJI_NAMES_ST,
