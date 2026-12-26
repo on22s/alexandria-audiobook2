@@ -3,7 +3,7 @@ import json
 import logging
 import os
 
-from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, check_json_depth, loads_bounded
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
 
 
 def get_unique_json_object(pairs):
@@ -38,9 +38,9 @@ def safe_load_json(path, default=None, *, content=None, record_diagnostics=True,
         if content is None:
             with open(path, "rb") as stream:
                 content = stream.read()
-        check_json_depth(content, max_depth)
         return utils.safe_load_json(path, default, content=content,
-                                    record_diagnostics=record_diagnostics, raise_on_recursion=True)
+                                    record_diagnostics=record_diagnostics, raise_on_recursion=True,
+                                    max_depth=max_depth)
     except (OSError, UnicodeError, JSONDepthError, RecursionError) as error:
         if raise_on_recursion and isinstance(error, RecursionError):
             raise
@@ -55,8 +55,8 @@ def extract_bounded_json_object(text, *, max_depth=SCRIPT_MAX_JSON_DEPTH):
     """Bound each candidate, including objects embedded in free-form text.
 
     An unmatched quote in the prose can hide the object's nesting from a
-    scan of the whole reply. Keep utils' extraction budget and span finder
-    until its decoder can take the same guard without changing saved takes.
+    scan of the whole reply. This shares utils' extraction budget and span
+    finder, and adds a limit that the caller chooses.
     """
     from utils import EXTRACT_JSON_OBJECT_WORK_BUDGET, extract_balanced
 

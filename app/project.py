@@ -39,6 +39,8 @@ from chunk_status_journal import (ChunkStatusJournal, get_chunk_status_journal_p
                                    get_chunk_audio_key, capture_chunk_state_file,
                                    get_chunk_state_file_version, _decode_json,
                                    _ensure_supported_depth)
+from json_depth import (JSONDepthError, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH,
+                        load_bounded, loads_bounded)
 from adapter_publication import sync_adapter_directory
 from pathlib import Path
 from export_file_io import replace_export_output
@@ -1805,11 +1807,11 @@ class ProjectManager:
         if raw is None:
             return None
         try:
-            value = json.loads(raw.decode('utf-8'))
-        except RecursionError as error:
+            value = loads_bounded(raw.decode('utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH)
+        except (JSONDepthError, RecursionError) as error:
             # Decoder-time overflow is the same controlled conflict as the
             # post-decode depth guard, not corruption to back up or replace.
-            raise ValueError("Chunk status snapshot is too deeply nested") from error
+            raise JSONDepthError("Chunk status snapshot is too deeply nested") from error
         except (UnicodeDecodeError, ValueError) as error:
             logger.warning("Corrupted/unreadable JSON at %s, using default: %s", "chunks.json", error)
             return None
@@ -1906,10 +1908,11 @@ class ProjectManager:
         """Prepare initial rows without publishing them."""
         if os.path.exists(self.script_path):
             try:
-                with open(self.script_path, "r", encoding="utf-8") as f:
-                    script = json.load(f)
+                script = load_bounded(self.script_path, max_depth=SCRIPT_MAX_JSON_DEPTH, encoding="utf-8")
                 if not isinstance(script, list) or not all(isinstance(entry, dict) for entry in script):
                     raise ValueError("expected an array of objects")
+            except (JSONDepthError, RecursionError):
+                raise
             except (json.JSONDecodeError, ValueError) as e:
                 logger.warning(f"annotated_script.json is also corrupted ({e}). Starting with empty chunks.")
                 return None
@@ -1931,8 +1934,8 @@ class ProjectManager:
 
     def _get_status_journal_locked(self):
         try:
-            with open(os.path.join(self.root_dir, "state.json"), encoding="utf-8") as handle:
-                state = json.load(handle)
+            state = load_bounded(os.path.join(self.root_dir, "state.json"),
+                                 max_depth=STATE_MAX_JSON_DEPTH, encoding="utf-8")
         except FileNotFoundError:
             state = {}
         if not isinstance(state, dict):
@@ -2861,7 +2864,8 @@ class ProjectManager:
         with self._literal_policy_lock:
             current = version()
             if current != self._literal_script_version:
-                script = safe_load_json(self.script_path, raise_on_recursion=True)
+                script = safe_load_json(self.script_path, raise_on_recursion=True,
+                                        max_depth=SCRIPT_MAX_JSON_DEPTH)
                 policy = ensure_literal_narration(script) if isinstance(script, list) else None
                 if current != version():
                     raise ValueError("Narration script changed during literal admission")
@@ -4337,8 +4341,8 @@ class ProjectManager:
                     [(row, segment) for row, segment, _ in timeline], pause_defaults, cancel_check)
             except ExportCancelled:
                 return False, "Export cancelled"
-            except ExportQualityError:
-                raise
+            except (ExportQualityError, RecursionError):
+                raise  # A JSONDepthError is a ValueError too, but it must stop the export.
             except ValueError as exc:
                 return False, str(exc)
             out_dir = os.path.join(self.root_dir, CHAPTER_EXPORT_DIR)

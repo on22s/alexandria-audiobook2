@@ -3,16 +3,18 @@ from contextlib import ExitStack, contextmanager
 import copy
 import hashlib
 import io
-import json
 import os
 import re
 import stat
 
+from json_depth import CONFIG_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, load_bounded
+
 
 def get_voice_manifest(path):
     """Read a list of object rows without filtering or changing legacy fields."""
-    with open(path, encoding="utf-8") as handle:
-        data = json.load(handle)
+    # Match core._load_manifest: a list that the library accepts must stay
+    # readable here, or one deep row hides every voice.
+    data = load_bounded(path, max_depth=CONFIG_MAX_JSON_DEPTH, encoding="utf-8")
     if not isinstance(data, list):
         raise ValueError("manifest must contain a JSON list")
     for index, row in enumerate(data, 1):
@@ -197,8 +199,8 @@ def get_adapter_alias_registry(models_dir):
         return {}
     if os.path.islink(path) or not os.path.isfile(path):
         raise ValueError('unsafe adapter ID alias registry')
-    with open(path, encoding='utf-8') as handle:
-        return get_validated_adapter_alias_registry(json.load(handle))
+    return get_validated_adapter_alias_registry(
+        load_bounded(path, max_depth=STATE_MAX_JSON_DEPTH, encoding='utf-8'))
 
 
 def get_reserved_adapter_ids(mapping):

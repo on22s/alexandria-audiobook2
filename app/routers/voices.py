@@ -1,5 +1,5 @@
 from json_depth import (JSONDepthError, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH,
-                        load_bounded, loads_bounded)
+                        is_json_depth_exceeded, load_bounded, loads_bounded)
 from book_state_transaction import (JOURNAL, ensure_book_state, get_admitted_book_root,
                                     get_book_snapshot, get_book_snapshot_token, get_book_operation_token)
 from chunk_status_journal import capture_chunk_state_file, get_chunk_status_journal_path
@@ -369,10 +369,34 @@ class VoiceVersionRequest(BaseModel):
     age_group: str = Field(default="adult", max_length=40)
     config: Dict = Field(default_factory=dict)
 
+    @field_validator("config")
+    @classmethod
+    def _validate_config_depth(cls, value: Dict) -> Dict:
+        limit = STATE_MAX_JSON_DEPTH - 3
+        if is_json_depth_exceeded(value, limit):
+            raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
+        return value
+
 
 class VoiceCandidateRequest(VoiceTargetScope):
     candidate_id: str = Field(min_length=1, max_length=80)
     config: Dict = Field(default_factory=dict)
+
+    @field_validator("config")
+    @classmethod
+    def _validate_config_depth(cls, value: Dict) -> Dict:
+        limit = STATE_MAX_JSON_DEPTH - 3
+        if is_json_depth_exceeded(value, limit):
+            raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_scoped_config_depth(self):
+        if self.version_id is not None:
+            limit = STATE_MAX_JSON_DEPTH - 5
+            if is_json_depth_exceeded(self.config, limit):
+                raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
+        return self
 
 
 class VoiceCandidateFavoriteRequest(VoiceTargetScope):
@@ -1048,6 +1072,9 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
         if "persona_state" in previous:
             # Saving over a state version keeps its server-owned state (C5).
             config["persona_state"] = previous["persona_state"]
+        if is_json_depth_exceeded(config, STATE_MAX_JSON_DEPTH - 3):
+            # A request without a config copies the saved card two levels deeper.
+            raise JSONDepthError("Saved voice is nested too deeply to copy into a version")
         age = previous.get("age_group", request.age_group) if "persona_state" in previous and "age_group" not in request.model_fields_set else request.age_group
         updated = {**current, "versions": {**_versions,
                     request.version_id: {**config, "age_group": age}}}

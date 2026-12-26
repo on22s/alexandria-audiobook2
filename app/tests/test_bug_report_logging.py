@@ -95,7 +95,7 @@ class BugReportLoggingTests(unittest.TestCase):
         default = {"keep": [1]}
         with self.assertLogs(utils.logger, level="WARNING") as legacy, \
                 self.capture_failure("json_load_failed", "storage", target, "RecursionError"):
-            with patch.object(json, "load", side_effect=RecursionError(PRIVATE)):
+            with patch.object(json, "loads", side_effect=RecursionError(PRIVATE)):
                 self.assertIs(utils.safe_load_json(target, default), default)
         self.assertEqual({"keep": [1]}, default)
         self.assertEqual(["WARNING:utils:Corrupted/unreadable JSON; using default (RecursionError)"], legacy.output)

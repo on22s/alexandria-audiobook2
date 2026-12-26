@@ -1,5 +1,5 @@
 """Durable per-UID render updates; callers hold the chunks-file lock."""
-from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import copy
 from collections import Counter
 import hashlib
@@ -78,7 +78,7 @@ def _decode_json(raw, what):
     try:
         return loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except RecursionError as error:
-        raise ValueError(f"Chunk status {what} is too deeply nested; saved progress was preserved") from error
+        raise JSONDepthError(f"Chunk status {what} is too deeply nested; saved progress was preserved") from error
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError(f"Chunk status {what} is invalid") from error
 
@@ -88,12 +88,12 @@ def _ensure_supported_depth(value, what):
 
     A record can decode successfully yet still overflow ``copy.deepcopy`` or
     a response encoder. Refuse it here so every reader converges on the same
-    actionable ValueError instead of leaking RecursionError from a later step.
+    actionable JSONDepthError instead of leaking RecursionError from a later step.
     """
     try:
         _ensure_metadata_depth(value)
     except ValueError as error:
-        raise ValueError(f"Chunk status {what} is too deeply nested") from error
+        raise JSONDepthError(f"Chunk status {what} is too deeply nested") from error
 
 
 def capture_chunk_state_file(path, *, what, limit=512 * 1024**2):

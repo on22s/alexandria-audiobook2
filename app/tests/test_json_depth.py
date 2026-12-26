@@ -452,3 +452,355 @@ class SavedDepthTests(unittest.TestCase):
         self.assertEqual({"name": "A"}, extract_bounded_json_object("Note " + "[" * 65 + ' {"name":"A"}'))
         self.assertIsNone(extract_bounded_json_object("[" * 65 + '{"name":"A"}' + "]" * 65))
         self.assertIsNone(extract_bounded_json_object("{" * 65 + '{"name":"A"}' + "}" * 65))
+
+
+def _nested_config(depth):
+    value = 1
+    for _ in range(depth):
+        value = {"k": value}
+    return value
+
+
+class AudioFingerprintDepthTests(unittest.TestCase):
+    """#3891 audio-fingerprint readers and #4262 voice routes stay bounded across Pythons."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_utils_safe_load_json_and_extract_object_bound_depth(self):
+        import utils
+
+        target = self.root / "sample.json"
+        at_limit = _state(STATE_MAX_JSON_DEPTH)
+        target.write_bytes(at_limit)
+        self.assertEqual("prior", utils.safe_load_json(target, {}, raise_on_recursion=True)["active_book_id"])
+        self.assertEqual("prior", utils.safe_load_json(target, {}, content=at_limit, raise_on_recursion=True)["active_book_id"])
+
+        script_ok = _nested(SCRIPT_MAX_JSON_DEPTH).encode()
+        target.write_bytes(script_ok)
+        self.assertIsInstance(
+            utils.safe_load_json(target, [], raise_on_recursion=True, max_depth=SCRIPT_MAX_JSON_DEPTH), list)
+
+        script_deep = _nested(SCRIPT_MAX_JSON_DEPTH + 1).encode()
+        target.write_bytes(script_deep)
+        with _forbid_decode(script_deep), self.assertRaises(JSONDepthError):
+            utils.safe_load_json(target, [], raise_on_recursion=True, max_depth=SCRIPT_MAX_JSON_DEPTH)
+
+        for depth in (STATE_MAX_JSON_DEPTH + 1, 2000, 65000):
+            raw = _state(depth)
+            target.write_bytes(raw)
+            default = {"keep": [1]}
+            with self.subTest(depth=depth), _forbid_decode(raw):
+                with self.assertRaises(JSONDepthError):
+                    utils.safe_load_json(target, default, raise_on_recursion=True)
+                with self.assertRaises(JSONDepthError):
+                    utils.safe_load_json(target, default, content=raw, raise_on_recursion=True)
+                with self.assertLogs(utils.logger, level="WARNING"):
+                    result = utils.safe_load_json(target, default, record_diagnostics=False)
+                self.assertIs(result, default)
+                self.assertEqual({"keep": [1]}, default)
+
+        target.write_bytes(b"{not valid json")
+        with self.assertLogs(utils.logger, level="WARNING"):
+            self.assertEqual({"ok": 1}, utils.safe_load_json(target, {"ok": 1}, raise_on_recursion=True,
+                                                             record_diagnostics=False))
+
+        # Unhashed _extract_json_object_with_work preserves stray-brace recovery and refuses deep docs.
+        self.assertEqual({"ok": 1}, utils.extract_json_object("{" * 200 + ' prior {"ok": 1}'))
+        self.assertEqual({"ok": 1}, utils.extract_json_object('{"ok": 1} ' + "{" * 200))
+        self.assertEqual({"ok": 1}, utils.extract_json_object("[" * 200 + ' prior {"ok": 1}'))
+        self.assertEqual({"name": "A"}, utils.extract_json_object("Note " + "[" * 101 + ' {"name":"A"}'))
+        # A whole reply that is one over-deep array or truncated deep object never yields an inner dict.
+        for depth in (STATE_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH + 1, 2000):
+            array = "[" * depth + '{"name":"A","note":"]["}' + "]" * depth
+            with self.subTest(array_depth=depth):
+                self.assertIsNone(utils.extract_json_object(array))
+                self.assertIsNone(utils.extract_json_object("\n " + array + " \n"))
+                self.assertIsNone(utils.extract_json_object('[{"name":"B"},' + array + "]"))
+        deep_obj = '{"a":' * (STATE_MAX_JSON_DEPTH + 1) + '1' + '}' * (STATE_MAX_JSON_DEPTH + 1)
+        at_limit_obj = _nested_config(STATE_MAX_JSON_DEPTH)
+        self.assertEqual(at_limit_obj, utils.extract_json_object(json.dumps(at_limit_obj)))
+        for text in (
+            deep_obj,
+            '{"a":' * 2000 + '1' + '}' * 2000,
+            "[" * (STATE_MAX_JSON_DEPTH + 1) + '{"name":"A"}' + "]" * (STATE_MAX_JSON_DEPTH + 1),
+            "[" * 2000 + '{"name":"A"}' + "]" * 2000,
+            "  " + "[" * (STATE_MAX_JSON_DEPTH + 1) + '{"name":"A"}' + "]" * (STATE_MAX_JSON_DEPTH + 1),
+            '{"a":' * (STATE_MAX_JSON_DEPTH + 1) + '{"name":"A"}',
+            '{"a":' * 2000 + '{"name":"A"}',
+        ):
+            with self.subTest(extract_len=len(text)), patch.object(json, "loads", side_effect=AssertionError("decoder ran")) as decode:
+                self.assertIsNone(utils._extract_json_object_with_work(text, utils.EXTRACT_JSON_OBJECT_WORK_BUDGET)[0])
+                decode.assert_not_called()
+        with _forbid_decode(deep_obj.encode()):
+            self.assertIsNone(utils._extract_json_object_with_work('note " ' + deep_obj, utils.EXTRACT_JSON_OBJECT_WORK_BUDGET)[0])
+
+    @given(depth=st.integers(min_value=1, max_value=STATE_MAX_JSON_DEPTH + 30),
+           strict=st.booleans(), from_disk=st.booleans())
+    @example(depth=STATE_MAX_JSON_DEPTH, strict=True, from_disk=True)
+    @example(depth=STATE_MAX_JSON_DEPTH + 1, strict=True, from_disk=True)
+    @example(depth=STATE_MAX_JSON_DEPTH + 1, strict=False, from_disk=False)
+    def test_utils_safe_load_json_depth_contract(self, depth, strict, from_disk):
+        import utils
+
+        raw = _nested(depth).encode()
+        target = self.root / "prop.json"
+        if from_disk:
+            target.write_bytes(raw)
+        default = []
+        if depth <= STATE_MAX_JSON_DEPTH:
+            loaded = utils.safe_load_json(target, default, content=None if from_disk else raw,
+                                          record_diagnostics=False, raise_on_recursion=strict)
+            self.assertEqual(json.loads(raw), loaded)
+        else:
+            with _forbid_decode(raw):
+                if strict:
+                    with self.assertRaises(JSONDepthError):
+                        utils.safe_load_json(target, default, content=None if from_disk else raw,
+                                             record_diagnostics=False, raise_on_recursion=True)
+                else:
+                    with self.assertLogs(utils.logger, level="WARNING"):
+                        loaded = utils.safe_load_json(target, default, content=None if from_disk else raw,
+                                                      record_diagnostics=False, raise_on_recursion=False)
+                    self.assertIs(loaded, default)
+
+    def test_pronunciation_lexicon_and_voice_manifest_bound_depth(self):
+        import pronunciation
+        import voice_manifest
+
+        lex = self.root / "pronunciation.json"
+        lex.write_text('{"Kenji": "Kehn-jee"}', encoding="utf-8")
+        with pronunciation._cache_lock:
+            self.assertEqual({"Kenji": "Kehn-jee"}, pronunciation._load_lexicon(str(lex), force=True))
+        for depth in (STATE_MAX_JSON_DEPTH + 1, 2000):
+            raw = b"\xef\xbb\xbf" + _state(depth)
+            lex.write_bytes(raw)
+            with self.subTest(lexicon_depth=depth), patch.object(json, "load", side_effect=AssertionError("decoder ran")) as decode:
+                with self.assertLogs(pronunciation.logger, level="WARNING"), pronunciation._cache_lock:
+                    self.assertEqual({}, pronunciation._load_lexicon(str(lex), force=True))
+                decode.assert_not_called()
+
+        manifest = self.root / "manifest.json"
+        manifest.write_text('[{"id":"warm"}]', encoding="utf-8")
+        self.assertEqual([{"id": "warm"}], voice_manifest.get_voice_manifest(str(manifest)))
+        models = self.root / "models"
+        models.mkdir()
+        aliases = models / voice_manifest.ADAPTER_ID_ALIASES_FILE
+        aliases.write_text('{"version":1,"aliases":{"old":"new"}}', encoding="utf-8")
+        self.assertEqual({"old": "new"}, voice_manifest.get_adapter_alias_registry(str(models)))
+
+        # The library reader allows 250 levels, so voice lookup must accept the same list.
+        for depth in (STATE_MAX_JSON_DEPTH + 1, CONFIG_MAX_JSON_DEPTH):
+            row = '[{"id":"warm"},{"id":"second","notes":' + _nested(depth - 2) + "}]"
+            manifest.write_text(row, encoding="utf-8")
+            with self.subTest(manifest_ok=depth):
+                self.assertEqual(json.loads(row), voice_manifest.get_voice_manifest(str(manifest)))
+                self.assertEqual(json.loads(row), core._load_manifest(str(manifest)))
+        for depth in (CONFIG_MAX_JSON_DEPTH + 1, 2000):
+            raw = _state(depth)
+            manifest.write_bytes(raw)
+            with self.subTest(manifest_depth=depth), _forbid_decode(raw), self.assertRaises(JSONDepthError):
+                voice_manifest.get_voice_manifest(str(manifest))
+        for depth in (STATE_MAX_JSON_DEPTH + 1, 2000):
+            raw = _state(depth)
+            aliases.write_bytes(raw)
+            with self.subTest(alias_depth=depth), _forbid_decode(raw), self.assertRaises(JSONDepthError):
+                voice_manifest.get_adapter_alias_registry(str(models))
+
+    def test_project_readers_refuse_deep_script_state_and_chunks(self):
+        from project import ProjectManager
+
+        manager = ProjectManager(str(self.root))
+        ok_chunks = ('[{"uid":"u1","text":"hi","extra":' + _nested(SCRIPT_MAX_JSON_DEPTH - 2) + '}]').encode()
+        self.assertEqual("u1", manager._parse_chunks_snapshot(ok_chunks)[0]["uid"])
+
+        for depth in (SCRIPT_MAX_JSON_DEPTH + 1, 2000):
+            raw = _nested(depth).encode()
+            with self.subTest(chunks_depth=depth), _forbid_decode(raw):
+                with self.assertRaisesRegex(JSONDepthError, "too deeply nested"):
+                    manager._parse_chunks_snapshot(raw)
+                with self.assertRaisesRegex(JSONDepthError, "too deeply nested"):
+                    chunk_status_journal._decode_json(raw, "snapshot")
+
+        script_path = self.root / "annotated_script.json"
+        ok_script = ('[{"speaker":"Alice","text":"Hello.","extra":' + _nested(SCRIPT_MAX_JSON_DEPTH - 2) + '}]').encode()
+        script_path.write_bytes(ok_script)
+        self.assertEqual(1, len(manager._build_initial_chunks()))
+        manager._literal_script_version = None
+        manager.ensure_literal_render_inputs([{"uid": "u1", "text": "Hello."}], [0])
+        for depth in (SCRIPT_MAX_JSON_DEPTH + 1, 2000):
+            raw = _nested(depth).encode()
+            script_path.write_bytes(raw)
+            manager._literal_script_version = None
+            with self.subTest(script_depth=depth), _forbid_decode(raw):
+                with self.assertRaises(JSONDepthError):
+                    manager._build_initial_chunks()
+                with self.assertRaises(JSONDepthError):
+                    manager.ensure_literal_render_inputs([{"uid": "u1", "text": "Hello."}], [0])
+
+        state_path = self.root / "state.json"
+        state_path.write_text('{"active_book_id":"b1","book_generation":1}', encoding="utf-8")
+        self.assertEqual({"active_book_id": "b1", "book_generation": 1},
+                         manager._get_status_journal_locked().book_identity)
+        for depth in (STATE_MAX_JSON_DEPTH + 1, 2000):
+            raw = _state(depth)
+            state_path.write_bytes(raw)
+            with self.subTest(state_depth=depth), _forbid_decode(raw):
+                with self.assertRaises(JSONDepthError):
+                    manager._get_status_journal_locked()
+
+        with self.assertRaisesRegex(JSONDepthError, "too deeply nested"):
+            chunk_status_journal._ensure_supported_depth(json.loads(_nested(SCRIPT_MAX_JSON_DEPTH + 1)), "snapshot")
+
+    def _voice_route_fixture(self, *, extra_voice=None):
+        import app as app_module
+        from project import ProjectManager
+        from utils import atomic_json_write
+
+        root = Path(tempfile.mkdtemp(dir=self.root))
+        script_path = root / "annotated_script.json"
+        config_path = root / "voice_config.json"
+        library_path = root / "voice_library.json"
+        chunks_path = root / "chunks.json"
+        state_path = root / "state.json"
+        atomic_json_write([
+            {"speaker": "Hero", "text": "Synthetic hero line."},
+            {"speaker": "NARRATOR", "text": "Synthetic narrator line."},
+        ], str(script_path))
+        hero_card = {"type": "custom", "voice": "Ryan"}
+        if extra_voice:
+            hero_card.update(extra_voice)
+        atomic_json_write({"Hero": hero_card, "NARRATOR": {"type": "custom", "voice": "Aiden"}}, str(config_path))
+        atomic_json_write({"shared": {}, "favorites": [], "casts": {}}, str(library_path))
+        atomic_json_write([{"id": 0, "uid": "u0", "speaker": "Hero", "text": "Synthetic hero line.",
+                            "status": "pending", "audio_path": None}], str(chunks_path))
+        atomic_json_write({"active_book_id": "active-book", "book_generation": 1}, str(state_path))
+
+        manager = ProjectManager(str(root))
+        manager.voice_config_path = str(config_path)
+        manager.chunks_path = str(chunks_path)
+
+        stack = ExitStack()
+        for key, value in (("SCRIPT_PATH", str(script_path)), ("VOICE_CONFIG_PATH", str(config_path)),
+                           ("VOICE_LIBRARY_PATH", str(library_path))):
+            stack.enter_context(patch.object(core, key, value))
+            stack.enter_context(patch.object(voices, key, value))
+        stack.enter_context(patch.object(voices, "CHUNKS_PATH", str(chunks_path)))
+        stack.enter_context(patch.object(core, "DATA_DIR", str(root)))
+        stack.enter_context(patch.object(voices, "project_manager", manager))
+        stack.enter_context(patch.object(voices, "_script_line_counts",
+                                         side_effect=lambda path=None: {"Hero": 1, "NARRATOR": 1}))
+        stack.enter_context(patch.object(voices, "_build_lora_candidates",
+                                         return_value=[{"adapter_id": "warm_alto", "name": "Warm Alto", "type": "lora"}]))
+        api = FastAPI()
+        api.exception_handlers.update(app_module.app.exception_handlers)
+        api.include_router(voices.router)
+        client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
+        return stack, root, client, chunks_path, config_path
+
+    def test_voice_routes_map_deep_chunks_to_409_and_deep_bodies_to_422(self):
+        suggestion_body = {"suggestions": {"Hero": {"adapter_id": "warm_alto", "book_id": "active-book"}}}
+        routes = (
+            ("POST", "/api/narrator/strategy", {"strategy": "global"}),
+            ("POST", "/api/suggest_voices/apply_bulk", suggestion_body),
+            ("POST", "/api/voices/Hero/candidates", {"candidate_id": "c1", "config": {"type": "custom", "voice": "Ryan"}}),
+            ("POST", "/api/voices/Hero/versions", {"version_id": "v1", "config": {"type": "custom", "voice": "Ryan"}}),
+        )
+        # Depth 64 chunks.json keeps all four routes working.
+        stack, root, client, chunks_path, config_path = self._voice_route_fixture()
+        with stack:
+            base_config = config_path.read_bytes()
+            valid_chunks = ('[{"id":0,"uid":"u0","speaker":"Hero","text":"Hi.","status":"pending",'
+                            '"audio_path":null,"extra":' + _nested(SCRIPT_MAX_JSON_DEPTH - 2) + '}]').encode()
+            for method, url, body in routes:
+                config_path.write_bytes(base_config)
+                chunks_path.write_bytes(valid_chunks)
+                with self.subTest(ok_url=url):
+                    resp = client.request(method, url, json=body)
+                    self.assertEqual(200, resp.status_code, resp.text)
+
+            for depth in (SCRIPT_MAX_JSON_DEPTH + 1, 2000):
+                bad_chunks = ('[{"id":0,"uid":"u0","speaker":"Hero","text":"Hi.","status":"pending",'
+                              '"audio_path":null,"extra":' + _nested(depth - 2) + '}]').encode()
+                chunks_path.write_bytes(bad_chunks)
+                for with_journal in (False, True):
+                    journal_path = Path(str(chunks_path) + ".status.jsonl")
+                    if with_journal:
+                        journal_path.write_bytes(b'{"version":1,"sequence":1}\n')
+                    elif journal_path.exists():
+                        journal_path.unlink()
+                    before = (chunks_path.read_bytes(), config_path.read_bytes())
+                    for method, url, body in routes:
+                        with self.subTest(depth=depth, journal=with_journal, url=url):
+                            resp = client.request(method, url, json=body)
+                            self.assertEqual(409, resp.status_code, resp.text)
+                            self.assertEqual("error.book.chunk_snapshot_unreadable", resp.json().get("message_key"))
+                            self.assertNotIn(str(root), resp.text)
+                            self.assertEqual(before, (chunks_path.read_bytes(), config_path.read_bytes()))
+
+        # Request body depth 96-98 succeeds; 99-101 returns 422 before locking.
+        stack, _root, client, _chunks_path, config_path = self._voice_route_fixture()
+        with stack:
+            before_config = config_path.read_bytes()
+            for url, id_key in (("/api/voices/Hero/versions", "version_id"),
+                                ("/api/voices/Hero/candidates", "candidate_id")):
+                for body_depth in (99, 100, 101):
+                    body = {id_key: f"id_{body_depth}", "config": _nested_config(body_depth - 1)}
+                    with self.subTest(url=url, body_depth=body_depth), \
+                            patch.object(voices, "file_lock", wraps=voices.file_lock) as lock_spy:
+                        resp = client.post(url, json=body)
+                        self.assertEqual(422, resp.status_code, resp.text)
+                        self.assertEqual(before_config, config_path.read_bytes())
+                        lock_spy.assert_not_called()
+                for body_depth in (96, 97, 98):
+                    body = {id_key: f"id_{body_depth}", "config": _nested_config(body_depth - 1)}
+                    with self.subTest(url=url, body_depth=body_depth):
+                        resp = client.post(url, json=body)
+                        self.assertEqual(200, resp.status_code, resp.text)
+                    config_path.write_bytes(before_config)
+
+        # Without a config the route copies the saved card, which must still fit two levels deeper.
+        for nested, expected in ((96, 200), (97, 409), (98, 409)):
+            stack, root, client, _chunks_path, config_path = self._voice_route_fixture(
+                extra_voice={"extra": json.loads(_nested(nested))})
+            with stack:
+                before_config = config_path.read_bytes()
+                for body in ({"version_id": "copy"}, {"version_id": "copy", "config": {}}):
+                    with self.subTest(card_nesting=nested, body=body):
+                        resp = client.post("/api/voices/Hero/versions", json=body)
+                        self.assertEqual(expected, resp.status_code, resp.text)
+                        if expected == 409:
+                            self.assertEqual("error.book.chunk_snapshot_unreadable", resp.json().get("message_key"))
+                            self.assertNotIn(str(root), resp.text)
+                            self.assertEqual(before_config, config_path.read_bytes())
+                    config_path.write_bytes(before_config)
+
+        # Versioned candidates (regular and state) wrap config two levels deeper (max config depth 95 -> body depth 96).
+        state_id = "state_000000000000000000000001"
+        state_target = {"label": "calm"}
+        stack, root, client, _chunks_path, config_path = self._voice_route_fixture(
+            extra_voice={"versions": {
+                "v1": {"type": "custom", "voice": "Ryan"},
+                state_id: {"type": "custom", "voice": "Ryan", "persona_state": state_target},
+            }})
+        with stack, patch.object(voices, "get_current_persona_state", return_value=state_target):
+            book_token = books.get_book_snapshot_token(
+                books.get_book_snapshot(str(root), allow_missing_script=True, include_voices=False))
+            before_config = config_path.read_bytes()
+            for version_id in ("v1", state_id):
+                for body_depth in (97, 98):
+                    body = {"version_id": version_id, "candidate_id": f"sc_{body_depth}",
+                            "book_token": book_token, "config": _nested_config(body_depth - 1)}
+                    with self.subTest(version_id=version_id, body_depth=body_depth), \
+                            patch.object(voices, "file_lock", wraps=voices.file_lock) as lock_spy:
+                        resp = client.post("/api/voices/Hero/candidates", json=body)
+                        self.assertEqual(422, resp.status_code, resp.text)
+                        self.assertEqual(before_config, config_path.read_bytes())
+                        lock_spy.assert_not_called()
+                body = {"version_id": version_id, "candidate_id": "sc_96",
+                        "book_token": book_token, "config": _nested_config(95)}
+                resp = client.post("/api/voices/Hero/candidates", json=body)
+                self.assertEqual(200, resp.status_code, resp.text)
+                config_path.write_bytes(before_config)
