@@ -578,7 +578,8 @@
         html[data-theme="leek"] { --card-elevation: 0 3px 12px rgba(0,25,28,.25); }
         .field-error { color: var(--text-primary); border-left: 4px solid var(--accent); padding-left: .6rem; }
         [aria-invalid="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
-        #chunks-table-body .chunk-row { content-visibility: auto; contain-intrinsic-size: auto 90px; }
+        /* Remember heights only for the full list. Filtered batches can be empty. */
+        #chunks-table-body:not(.drift-only) .chunk-batch { content-visibility: auto; contain-intrinsic-block-size: auto calc(var(--lines) * var(--line-height-estimate, 7.875rem)); }
         #chunks-table-body[aria-busy="true"] { pointer-events: none; }
         #chunks-table-body tr[data-render-state] > td:first-child { border-left: 4px solid var(--border-color); }
         #chunks-table-body tr[data-render-state="rendered"] > td:first-child { border-left-color: #198754; }
@@ -4439,7 +4440,7 @@
                              <button type="button" id="editor-quality-more" class="btn btn-outline-secondary btn-sm mt-2" onclick="showMoreEditorFindings()" hidden data-i18n="editor.queue.show-more">Show 50 more</button>
                          </section>
                      <div class="table-responsive">
-                         <table class="table table-bordered table-hover">
+                         <table id="chunks-table-body" class="table table-bordered table-hover">
                              <thead>
                                  <tr>
                                      <th width="8%"></th>
@@ -4450,7 +4451,7 @@
                                      <th width="20%" data-i18n="editor.table.audio-actions">Audio / Actions</th>
                                  </tr>
                              </thead>
-                             <tbody id="chunks-table-body">
+                             <tbody>
                                  <!-- Rows will be injected here -->
                              </tbody>
                          </table>

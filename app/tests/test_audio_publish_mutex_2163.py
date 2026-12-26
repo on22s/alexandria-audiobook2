@@ -125,10 +125,11 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
             config = root/'config.json'
             config.write_text(json.dumps({'tts': {'mode': 'local', 'parallel_workers': 1}}))
             manager = ProjectManager(tmp)
+            (root / "voicelines" / "previous").mkdir()
             (root/'voice_config.json').write_text(json.dumps({'NARRATOR': {'type': 'custom', 'voice': 'Ryan'}}))
-            sf.write(root/'prior-0.wav', np.full(2400, .1), 24000)
+            sf.write(root/'voicelines/previous/prior-0.wav', np.full(2400, .1), 24000)
             rows = [dict(id=0, uid='line-0', speaker='NARRATOR', text='Synthetic line 0.',
-                instruct='', status='done', audio_path='prior-0.wav',
+                instruct='', status='done', audio_path='voicelines/previous/prior-0.wav',
                 audio_revision='prior-revision-0', error=None)]
             manager.save_chunks(rows)
             before = copy.deepcopy(manager.load_chunks())
@@ -264,7 +265,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
             # left for recovery, but no staged audio is published over the
             # prior artifact.
             saved = manager.load_chunks()[0]
-            self.assertEqual('prior-0.wav', saved['audio_path'])
+            self.assertEqual('voicelines/previous/prior-0.wav', saved['audio_path'])
             self.assertEqual('prior-revision-0', saved['audio_revision'])
             self.assertFalse(list(root.glob('voicelines/*.wav')))
 
@@ -351,7 +352,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
         self.assertFalse(watcher.is_alive(), 'the interruption did not finish')
         self.assertEqual([], errors)
         saved = manager.load_chunks()[0]
-        self.assertEqual('prior-0.wav', saved['audio_path'])
+        self.assertEqual('voicelines/previous/prior-0.wav', saved['audio_path'])
         self.assertEqual('prior-revision-0', saved['audio_revision'])
         if settled:
             self.assertEqual(before[0], saved)

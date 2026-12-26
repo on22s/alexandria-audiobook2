@@ -130,6 +130,57 @@ class InteractiveInventory(HTMLParser):
 
 
 class UiHelpTests(unittest.TestCase):
+    def test_disabled_editor_delivery_help_uses_its_own_label_without_forcing_layout(self):
+        self.run_js(r'''
+load();
+const table=body.appendChild(new Element('tbody',{id:'chunks-table-body'}));
+const row=table.appendChild(new Element('tr',{class:'chunk-row'}));
+const label=row.appendChild(new Element('label'));
+label.textContent='Delivery for line 4';
+const field=row.appendChild(new Element('textarea',{class:'chunk-instruct',disabled:'','aria-describedby':'note'}));
+label.control=field;
+Object.defineProperty(field,'labels',{get(){throw Error('scanned document labels');}});
+field.getClientRects=()=>{throw Error('forced layout');};
+mutation({type:'childList',target:table,addedNodes:[row],removedNodes:[]});
+assert.equal(label.tabIndex,0);
+assert.equal(label.getAttribute('aria-describedby'),'note');
+assert.equal(label.getAttribute('aria-label'),'Delivery for line 4');
+assert.match(label.getAttribute('data-bs-title'),/Delivery instruction/);
+''')
+
+    def test_editor_rows_defer_help_until_pointer_or_keyboard_intent(self):
+        self.run_js(r'''
+load();
+const table=body.appendChild(new Element('tbody',{id:'chunks-table-body'}));
+const row=table.appendChild(new Element('tr',{class:'chunk-row'}));
+const action=row.appendChild(new Element('button',{onclick:'deleteChunk(17)','aria-label':'Delete line'}));
+const icon=action.appendChild(new Element('i'));
+const text=row.appendChild(new Element('textarea',{class:'chunk-text'}));
+const label=row.appendChild(new Element('label'));
+label.control=text;text.labels=[label];
+mutation({type:'childList',target:table,addedNodes:[row],removedNodes:[]});
+mutation({type:'attributes',target:row});
+mutation({type:'attributes',target:body});
+assert(!action.hasAttribute('data-bs-title')&&!text.hasAttribute('data-bs-title'));
+icon.fire('pointerover');tick(500);
+assert.strictEqual(shown.at(-1),action);
+assert.match(action.getAttribute('data-bs-title'),/Delete this script line/);
+assert.equal(action.getAttribute('aria-label'),'Delete line');
+label.fire('pointerover');tick(500);
+assert.strictEqual(shown.at(-1),text);
+text.fire('keydown',{key:'Escape'});assert(!instances.has(text));
+const field=row.appendChild(new Element('textarea',{class:'chunk-instruct'}));
+field.fire('focusin');tick(500);
+assert.strictEqual(shown.at(-1),field);
+assert(!field.hasAttribute('title'));
+field.setAttribute('disabled','');mutation({type:'attributes',target:field,attributeName:'disabled'});
+const wrapper=field.parentElement;
+assert(wrapper.classList.contains('help-disabled-control'));
+wrapper.fire('focusin');tick(500);assert.strictEqual(shown.at(-1),wrapper);
+field.removeAttribute('disabled');mutation({type:'attributes',target:field,attributeName:'disabled'});
+assert.strictEqual(field.parentElement,row);
+''')
+
     def test_disabled_label_before_locale_preserves_authored_title(self):
         self.run_js(r'''
 const f=body.appendChild(new Element('fieldset',{disabled:''}));

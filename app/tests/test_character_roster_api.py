@@ -88,6 +88,50 @@ class CharacterRosterApiTests(unittest.IsolatedAsyncioTestCase):
         stale=await self.client.post(BASE+'/preview',json=self.request(current,proposal(SOURCE1,current['roster']['entries'],[])))
         self.assertEqual(409,stale.status_code)
 
+    async def test_approval_keeps_only_group_aliases_from_the_current_cast(self):
+        from three_pass_generate import is_cast_alias_allowed
+
+        alice = entry(SOURCE1, A, 'ALICE', 'Alice', ['众人'])
+        bob = entry(SOURCE1, B, 'BOB', 'Bob', ['BOBBY'])
+        initial = proposal(SOURCE1, [alice], [decision('add', [], [A])])
+        # Seed the on-disk cast and roster using the rule they originally passed.
+        def legacy_rule(alias, canonical, **kwargs):
+            return is_cast_alias_allowed(alias, canonical, saved=True)
+
+        with patch('three_pass_generate.is_cast_alias_allowed', side_effect=legacy_rule):
+            await self.approve(self.request(await self.metadata(), initial))
+        await self.discard()
+        metadata = await self.metadata()
+        edited = proposal(SOURCE1, [alice, bob], [decision('add', [], [B])])
+        await self.approve(self.request(metadata, edited))
+        current = await self.metadata()
+        self.assertEqual([alice, bob], current['roster']['entries'])
+        self.assertEqual([['众人'], ['BOBBY']], [row['aliases'] for row in current['cast']])
+        await self.discard()
+
+        current = await self.metadata()
+        before = self.files()
+        for rows, decisions in (
+            ([alice, {**bob, 'aliases': ['村民们']}], [decision('update', [B], [B])]),
+            ([{**alice, 'aliases': []}, {**bob, 'aliases': ['众人']}],
+             [decision('update', [A], [A]), decision('update', [B], [B])]),
+        ):
+            request = self.request(current, proposal(SOURCE1, rows, decisions))
+            response = await self.client.post(BASE + '/preview', json=request)
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertIn('protected cast alias', response.json()['detail'])
+            self.assertEqual(before, self.files())
+
+        self.source.write_text(SOURCE2, encoding='utf-8')
+        imported = current['roster']
+        rows = [entry(SOURCE2, A, 'ALICE', 'Alice', ['众人']),
+                entry(SOURCE2, B, 'BOB', 'Bob', ['BOBBY'])]
+        new_source = proposal(SOURCE2, rows, [decision('update', [A], [A]), decision('update', [B], [B])])
+        response = await self.client.post(BASE + '/preview',
+                                          json=self.request(await self.metadata(), new_source, imported))
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertIn('protected cast alias', response.json()['detail'])
+
     async def test_quote_candidates_use_unicode_character_coordinates_and_never_approve_unanchored_claims(self):
         self.source.write_text('😀'+SOURCE1, encoding='utf-8')
         metadata=await self.metadata()

@@ -107,9 +107,18 @@ def get_character_roster_preview(root, proposal, imported_roster=None, import_id
         import_review = get_roster_import_reconciliation(imported_roster, import_id_mapping, proposal['entries'])
     elif import_id_mapping is not None:
         raise ValueError('Use identity decisions to reconcile an import when no current roster exists')
+    from three_pass_generate import get_cast_from_data
+    current_cast = None
+    if data['cast'] is not None:
+        try:
+            current_cast = get_cast_from_data(json.loads(data['cast']))
+        except (ValueError, TypeError):
+            raise ValueError('Current cast needs inspection in the cast editor') from None
+    kept = frozenset(current_cast['alias_to_name'].items()) if current_cast is not None else frozenset()
     previous = saved['roster'] if saved is not None else imported_roster
     review = get_character_roster_review(source, previous, proposal,
-        source_changed=imported_roster is not None or (saved is not None and saved['source_binding'] != snapshot['source_binding']))
+        source_changed=imported_roster is not None or (saved is not None and saved['source_binding'] != snapshot['source_binding']),
+        kept=kept)
     if import_review is not None:
         retired = sorted(set(review['roster']['retired_ids']) | set(import_review['retired_ids']))
         if len(retired) > MAX_RETIRED_IDS or set(retired) & {e['id'] for e in review['roster']['entries']}:
@@ -118,15 +127,8 @@ def get_character_roster_preview(root, proposal, imported_roster=None, import_id
         review['roster']['retired_ids'] = retired
     review['import_review'] = import_review
     cast_bytes = get_roster_json_bytes({'cast': review['cast'], 'provenance': {'character_roster': 1}}, MAX_CAST_BYTES)
-    if data['cast'] is not None:
-        from three_pass_generate import get_cast_from_data
-        try:
-            current_cast = get_cast_from_data(json.loads(data['cast']))
-        except (ValueError, TypeError):
-            raise ValueError('Current cast needs inspection in the cast editor') from None
-        desired_cast = get_cast_from_data(review['cast'])
-        if current_cast == desired_cast:
-            cast_bytes = data['cast']
+    if current_cast is not None and current_cast == get_cast_from_data(review['cast']):
+        cast_bytes = data['cast']
     record = {'schema': 1, 'source_binding': snapshot['source_binding'],
               'roster': review['roster'], 'cast_sha256': get_roster_digest(cast_bytes),
               'approval': {'decisions': review['decisions'], 'import_review': import_review}}

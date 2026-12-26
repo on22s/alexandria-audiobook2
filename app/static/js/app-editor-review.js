@@ -236,6 +236,11 @@ function renderEditorLineInspector() {
     const target = getEditorReviewTarget();
     document.getElementById('editor-line-empty').hidden = !!target;
     document.getElementById('editor-line-content').hidden = !target;
+    // A jump, shortcut or finding can select a line before it scrolls into view.
+    // Waveform seeking and word timing both use this same native player.
+    const player = target?.row.querySelector('.chunk-audio');
+    const audio = player?.dataset?.src ? ensureChunkAudio(player) : player;
+    if (audio?.preload === 'none') { audio.preload = 'metadata'; }
     renderEditorLineWaveform(target);
     document.querySelectorAll('#chunks-table-body .editor-selected-line').forEach(row => row.classList.remove('editor-selected-line'));
     if (!target) { editorReviewSelection = null; resetEditorSpeechPreview(); window.applyWordTimingInspector?.(); window.applySpeechVerificationInspector?.(); window.applyTakeHistoryInspector?.(); window.applyNarrationMarkupInspector?.(); return; }
@@ -289,7 +294,6 @@ function renderEditorLineInspector() {
     set('editor-line-source', Array.isArray(sources) && sources.length && sources.every(value => Number.isSafeInteger(value) && value >= 0)
         ? t('editor.review.inspector.source-mapping', '{kind}: {entries}', {kind: editorReviewFresh ? t('editor.review.inspector.source-saved', 'Saved mapping') : t('editor.review.inspector.source-loaded', 'Last loaded mapping; refresh review'), entries: sources.map(value => value + 1).join(', ')})
         : t('editor.review.inspector.source-none', 'Source-entry mapping not recorded in the loaded chunk.'));
-    const audio = row.querySelector('.chunk-audio');
     document.getElementById('editor-line-play').disabled = !chunk.audio_path
         || !audio?.getAttribute('src') || (fact && fact.audio === 'missing');
     document.getElementById('editor-line-generate').disabled = chunk.status === 'generating';
@@ -722,6 +726,8 @@ const editorReviewRows = document.getElementById('chunks-table-body');
 editorReviewRows.addEventListener('focusin', event => {
     // Restoring a focused draft during redraw preserves the inspected line.
     if (editorReviewRows.getAttribute('aria-busy') === 'true') { return; }
+    // Keep the fallback button mounted between pointer focus and its click.
+    if (event.target.matches('.chunk-audio[data-src]')) { return; }
     const row = event.target.closest('tr[data-id]');
     if (row) { selectEditorReviewLineById(Number(row.dataset.id), false); }
 });

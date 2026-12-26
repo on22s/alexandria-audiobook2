@@ -34,7 +34,7 @@ import core
 import routers.editor as editor_router
 import routers.script as script_router
 from tests import hypothesis_profile
-from tests.property_rules_pools import known_bug, stateful_settings
+from tests.property_rules_pools import stateful_settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
 
 
@@ -566,9 +566,9 @@ class JobsOpenBugTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
-    @known_bug("'done' != 'pending'")  # #3942: a restart or an idle cancel sets a finished line back to pending
     @given(chunk_idx=st.integers(0, 2), recovery_path=st.sampled_from(["startup_reset", "idle_cancel"]))
     @example(0, "startup_reset")
+    @example(0, "idle_cancel")
     def test_restart_or_idle_cancel_keeps_existing_done_audio_issue_3942(self, chunk_idx, recovery_path):
         """If this breaks, restarting or running idle cancel while re-generating a finished line marks it pending, so the next Render Pending replaces a take that is still good.
 
@@ -579,9 +579,11 @@ class JobsOpenBugTests(unittest.TestCase):
             uid = f"job-uid-{chunk_idx}"
             rel = f"voicelines/existing-{uid}.wav"
             write_tiny_wav(session.data_dir / rel)
+            original = (session.data_dir / rel).read_bytes()
             session.manager._update_chunk_fields_by_uid(uid, status="done", audio_path=rel, error=None)
             # Re-generation started and left the chunk in 'generating' while keeping its existing audio_path
             session.manager._update_chunk_fields_by_uid(uid, status="generating")
+            self.assertNotIn("_prior_done", session.client.get("/api/chunks").json()[chunk_idx])
             if recovery_path == "startup_reset":
                 session.reset_for_restart()
             else:
@@ -590,6 +592,9 @@ class JobsOpenBugTests(unittest.TestCase):
             rows = session.client.get("/api/chunks").json()
             row = next(c for c in rows if c["uid"] == uid)
             self.assertEqual("done", row["status"], row)
+            self.assertEqual(rel, row["audio_path"])
+            self.assertEqual(original, (session.data_dir / rel).read_bytes())
+            self.assertNotIn("_prior_done", session.manager.load_chunks()[chunk_idx])
         finally:
             session.close()
 

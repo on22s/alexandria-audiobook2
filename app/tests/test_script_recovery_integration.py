@@ -14,7 +14,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const core=fs.readFileSync(process.argv[1],'utf8'), wb=fs.readFileSync(process.argv[2],'utf8');
 const elements={}, effects={notifications:[],logWrites:[],requests:[],responses:[],posts:[],polls:[],reads:[],releases:[],events:[]};
 const event=(type,detail)=>effects.events.push({type,detail,epoch:context?._bookSelectionEpoch});
-function el(id){if(id==='toast-container'){return elements[id]||(elements[id]={insertAdjacentHTML(){},addEventListener(){}});}return elements[id]||(elements[id]={disabled:false,style:{display:'none'},innerText:'',textContent:'',classList:{add(){},remove(){},contains(){return false;}},addEventListener(name,fn){this.listeners=this.listeners||{};this.listeners[name]=fn;}});}
+function el(id){if(id==='toast-container'){return elements[id]||(elements[id]={insertAdjacentHTML(){},addEventListener(){}});}return elements[id]||(elements[id]={disabled:false,style:{display:'none'},innerText:'',textContent:'',replaceChildren(){},classList:{add(){},remove(){},contains(){return false;}},addEventListener(name,fn){this.listeners=this.listeners||{};this.listeners[name]=fn;}});}
 const timers=[],unhandled=[];
 process.on('unhandledRejection', reason => unhandled.push(String(reason)));
 let statuses={};

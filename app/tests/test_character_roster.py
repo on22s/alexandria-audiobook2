@@ -120,6 +120,13 @@ class CharacterRosterTests(unittest.TestCase):
         value['entries'][0]['evidence'][0].update(start_char=None, end_char=None)
         self.assertFalse(get_character_roster_review(source, None, value)['can_approve'])
 
+    def test_legacy_group_alias_can_be_read_but_not_proposed(self):
+        old = self.initial()
+        old['entries'][0]['aliases'] = ['众人']
+        validate_character_roster(old)
+        with self.assertRaisesRegex(ValueError, 'protected cast alias'):
+            get_character_roster_review(SOURCE1, old, proposal(SOURCE1, old['entries'], []))
+
     def test_alias_conflicts_protected_labels_and_malformed_imports_are_refused(self):
         old = self.initial()
         for aliases in (['MISS REED'], ['UNKNOWN'], ['alice'], ['X'] * 33, ['X', 'x'], [chr(0xD800)]):

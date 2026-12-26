@@ -126,6 +126,7 @@ from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_ca
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
 from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
+                          get_divider_reconciled_rows, get_marks_reading,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
@@ -6794,6 +6795,12 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                         and _is_unmarked_skip_source(failed["source"])):
                     entries = [{"type": "NARRATOR", "text": failed["source"]}]
                     unmarked_skip = True
+            else:
+                # Persist the divider spelling that the shared Step 1 gate checks.
+                _, _, divider_analysis = get_marks_reading(failed["source"], entries, chunk_analysis)
+                entries = get_divider_reconciled_rows(
+                    failed["source"], entries, divider_analysis,
+                    unquoted_must_be_narrator=segment_controls["unquoted_must_be_narrator"])
             # The gate still reads the run's bracket choice (#2808). Only
             # Skip's intact narration row bypasses the later role rewrite.
             system_analysis = chunk_analysis
@@ -7518,19 +7525,24 @@ async def save_character_aliases(aliases: Dict[str, str]):
     with alias_registry_admission(DATA_DIR):
         cleaned = {k: v for k, v in aliases.items()
                    if get_normalized_speaker_label(k) and get_normalized_speaker_label(v)}
-        try:
-            cleaned = get_saveable_alias_graph(cleaned)
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
         with file_lock(CHARACTER_ALIASES_PATH):
-            # Prune first so a crash cannot leave evidence for a removed pair.
-            # Check the old map too in case an earlier prune failed.
             try:
                 previous = _get_visible_aliases()
-                unchanged = {k: v for k, v in cleaned.items() if previous.get(k) == v}
-                save_alias_reasons(CHARACTER_ALIASES_PATH, unchanged)
             except (OSError, ValueError, RecursionError) as error:
                 logger.warning('Could not prune nickname reasons (%s)', type(error).__name__)
+                previous = None
+            try:
+                cleaned = get_saveable_alias_graph(cleaned, previous=previous)
+            except ValueError as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            # Prune first so a crash cannot leave evidence for a removed pair.
+            # Check the old map too in case an earlier prune failed.
+            if previous is not None:
+                try:
+                    unchanged = {k: v for k, v in cleaned.items() if previous.get(k) == v}
+                    save_alias_reasons(CHARACTER_ALIASES_PATH, unchanged)
+                except (OSError, ValueError, RecursionError) as error:
+                    logger.warning('Could not prune nickname reasons (%s)', type(error).__name__)
             atomic_json_write(cleaned, CHARACTER_ALIASES_PATH, allow_nonatomic_fallback=False)
     return {"status": "saved", "count": len(cleaned)}
 
@@ -7628,6 +7640,7 @@ async def get_cast_list():
 
 
 def save_current_cast_list(update: CastListUpdate):
+    from three_pass_generate import get_cast_alias_pairs
     _, path = get_current_cast_list_target()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
@@ -7637,7 +7650,7 @@ def save_current_cast_list(update: CastListUpdate):
             previous = safe_load_json(path, default={}, raise_on_recursion=True)
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-            collisions = save_cast_list(path, update.cast, provenance, lock=False)
+            collisions = save_cast_list(path, update.cast, provenance, lock=False, kept=get_cast_alias_pairs(previous))
     except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc
     result = {"status": "saved", "count": len(update.cast)}

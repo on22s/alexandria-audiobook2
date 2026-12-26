@@ -1,46 +1,70 @@
 """Plan an active script's Editor snapshot under the publisher's book and file locks."""
 from collections import Counter
+from contextvars import Context
 from dataclasses import asdict
+from functools import lru_cache
 import logging
+import os
 from pathlib import Path
+import time
 
+from adapter_publication import (CHECKPOINT_SWAP_JOURNAL, CLI_PUBLICATION_JOURNAL, NAMING_PUBLICATION_JOURNAL,
+                                 get_adapter_checkpoint_generation_journal, get_adapter_publication_recovery_command)
 from audio_take_history import MAX_AUDIO_BYTES, _open_regular
 from audio_validation import GeneratedAudioError, validate_generated_audio
 from book_state_transaction import get_book_operation_token
+from chunk_status_journal import ChunkStatusJournal, get_chunk_state_file_version
+from config_settings import load_app_config
+from link_check import is_link_or_junction
 from literal_policy import CHUNK_POLICY_KEY
-from lora_evidence import get_tts_model_settings
+from lora_evidence import (GENERATION_FILES, get_adapter_generation_sha256_from_hashes,
+                           get_file_sha256, get_tts_model_settings)
 from project import (NARRATOR_GENERATION_FIELDS, SIGNS_OF_3768, _new_chunk_uid, get_chunk_generation_inputs,
                      get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
                      log_review_characters)
-from pronunciation import OccurrenceAnchorConflict, validate_occurrence_pronunciation_rules
+from pronunciation import (OccurrenceAnchorConflict, get_pronunciation_path,
+                           validate_occurrence_pronunciation_rules)
 from replaced_voice_lines import get_chunk_voice_sound
 from speaker_identity import get_joined_names
+from speech_numbers import get_book_date_order
 from speech_text import get_prelexicon_speech_normalization
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from synthesis_recovery_identity import get_recovery_digest
 from synthesis_render import get_synthesis_window_plan
 from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get_receipt_voice_digest,
                               validate_published_take_audio, validate_take_publication)
-from take_retention import get_retained_book_bytes
-from timeline_anchors import resolve_timeline_anchors
-from tts import (get_chunk_render_voice_selection, get_render_speaker, get_voice_config_key, get_voice_render_identity,
-                 is_voice_config_present, iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
+from take_retention import get_retained_book_bytes, make_retained_take
+from timeline_anchors import build_uid_index, resolve_timeline_anchors
+from tts import (_resolve_asset_path, get_chunk_render_voice_selection, get_chunk_seed, get_chunk_voice_inputs,
+                 get_render_speaker, get_reproducible_voice_config, get_seeded_batch_voice_config,
+                 get_voice_config_key, get_voice_render_identity, is_voice_config_present,
+                 iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
+from utils import file_lock, get_file_cache_token, is_file_cache_token_trusted
+from voice_manifest import ADAPTER_ID_ALIASES_FILE, get_resolved_adapter_path_locked
 
 _SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_verification_recheck')
+_UNCHECKED_RECORDING = object()
+_RECOVERY_ERRORS = (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError)
 # A take from before #3831 said what the signs meant then, and stays good for a line that did not change.
 _SIGN_READINGS = (True, SIGNS_OF_3768)
 
 
-def _matches_publication(manager, row, index, voices, proof, sign_readings=_SIGN_READINGS):
-    """Check stored evidence without loading an engine or issuing a new proof."""
+def _matches_published_synthesis(row, proof):
+    """Check the saved line and synthesis independently of today's render settings."""
     deps = proof['dependencies']
     synthesis = row.get('synthesis_receipt')
-    if (get_recovery_digest(get_chunk_generation_inputs(row)) != deps['inputs_sha256']
-            or not isinstance(synthesis, dict)
-            or synthesis.get('audio_revision') != proof['audio_revision']
-            or get_recovery_digest(synthesis) != proof['synthesis_sha256']
-            or synthesis['recovery']['serving_sha256'] != deps['serving_sha256']):
+    return (get_recovery_digest(get_chunk_generation_inputs(row)) == deps['inputs_sha256']
+            and isinstance(synthesis, dict)
+            and synthesis.get('audio_revision') == proof['audio_revision']
+            and get_recovery_digest(synthesis) == proof['synthesis_sha256']
+            and synthesis['recovery']['serving_sha256'] == deps['serving_sha256'])
+
+
+def _matches_publication(manager, row, index, voices, proof, sign_readings=_SIGN_READINGS):
+    """Check stored evidence without loading an engine or issuing a new proof."""
+    if not _matches_published_synthesis(row, proof):
         return False
+    deps = proof['dependencies']
     settings = get_tts_model_settings(manager._read_config())
     if get_recovery_digest(settings) != deps['model_sha256']:
         return False
@@ -102,6 +126,17 @@ def _can_keep_row(manager, row, token):
     return True
 
 
+def _get_joined_card_keys(joined, old_voices):
+    """Resolve both ends of a join for the old dispatch walk, including exact links."""
+    joined_cards = set()
+    for name in {*joined, *joined.values()}:
+        try:
+            joined_cards.add(get_voice_config_key(name, old_voices))
+        except AttributeError:  # A malformed voice is handled by the per-row retention check.
+            joined_cards.add(name)
+    return joined_cards
+
+
 def _reads_card_of(names, row, index, voices):
     """Whether the way from this line to its voice passes the card of one of `names`."""
     speaker = get_voice_config_key(row.get('speaker'), voices)
@@ -154,7 +189,8 @@ def _get_saved_layout(before, rows):
     return max(layouts, key=lambda item: item[0])[1:]
 
 
-def get_publication_plan(manager, rows, before, after, token, new_voices, *, speaker_mapping=None):
+def get_publication_plan(manager, rows, before, after, token, new_voices, *, speaker_mapping=None,
+                         stage_review_voices=None):
     """Keep entire journal-applied rows only for unique unchanged groups.
 
     The caller has verified the prior script's binding to this token and source.
@@ -162,10 +198,13 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     Editor row must never make a duplicate in the script look unique.
     `speaker_mapping` holds the names that a review joined, Al -> Alice. A line
     that a join reaches is Al's own line, or its way to a voice passes the card
-    of Al or Alice. It keeps its audio only if the engine would be asked for the
-    same as before. Every other line must have the voice inputs that it had.
+    of Al or Alice, or its speaker now finds the voice under another spelling. It
+    keeps its audio only if the engine would be asked for the same as before.
+    Every other line must have the voice inputs that it had.
     The new script is cut the way the saved rows were, so an unchanged line
     keeps its audio when it was cut before #2491 or #3768.
+    For an active review, the publisher stages the voice companion against
+    the proposed rows and returns the cards to check before committing it.
     """
     layout, previous = _get_saved_layout(before, rows)
     review = []
@@ -224,9 +263,14 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         retained[index] = old_index, fresh
         result[index] = candidate
 
+    # A saved change follows its line through moves. A line that could not
+    # be matched has already lost its UID, so its fallback index applies.
+    if stage_review_voices is not None:
+        new_voices = stage_review_voices(result)
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
-    joined_cards, reached = {*joined, *joined.values()}, {}
+    joined_cards = _get_joined_card_keys(joined, old_voices)
+    reached = {}
     adapters, busy_folders = {}, set()
 
     def can_keep_audio(row, index, voices, old_row, old_index):
@@ -235,7 +279,9 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         if not renamed and (manager.get_chunk_voice_inputs(old_voices, old_row, old_index)
                             == manager.get_chunk_voice_inputs(voices, row, index)):
             return not proof or _matches_publication(manager, row, index, voices, proof)
-        if not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)):
+        # A join can also give an untouched speaker the same card under the exact name.
+        if not joined or not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)
+                              or get_voice_config_key(old_row['speaker'], old_voices) != get_voice_config_key(row['speaker'], voices)):
             return False
         if ((proof and not _matches_publication(manager, old_row, old_index, old_voices, proof))
                 or _get_engine_request(manager, old_row, old_index, old_voices, adapters, busy_folders)
@@ -246,8 +292,8 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
 
     # Losing a UID can move a timeline point to its fallback index. Resolve
     # again after each round of removals until the actual output is stable.
+    proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
     while retained:
-        proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
         rejected = []
         for index, (old_index, _) in retained.items():
             try:
@@ -259,6 +305,25 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
             break
         for index in rejected:
             _, result[index] = retained.pop(index)
+        previous_voices = proposed
+        proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
+        if joined and stage_review_voices is not None and proposed != previous_voices:
+            # Only reconsider a change the joined voice still reads. A broken
+            # card already set aside must not take over again as its UID goes.
+            changed = {key for key, card in proposed.items() if isinstance(card, dict)
+                       and card.get('version_timeline') != previous_voices[key].get('version_timeline')}
+            targets = set(joined.values())
+            for i, row in enumerate(result):
+                if not changed or row['speaker'] not in targets:
+                    continue
+                try:
+                    if not _reads_card_of(changed, row, i, previous_voices):
+                        continue
+                except (AttributeError, TypeError, ValueError):
+                    continue  # A malformed entry is handled by its own take check.
+                new_voices = stage_review_voices(result)
+                proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
+                break
     for index, proof_is_valid in reached.items():
         if index not in retained:
             continue
@@ -286,94 +351,416 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     return result, losses
 
 
-def _is_take_made_again_today(manager, row, index, voices, proof):
-    """True if both "Gen" and "Render" would use the seed of this take today.
-
-    The proof names the seed that made the take, not the one that is set now. It
-    knows a reference clip or an adapter only by its path, because their digest
-    needs the loaded engine. A replaced file would go unseen, so such a line is
-    never sure (#3942).
-    """
-    if NATIVE_TAKE_KINDS[proof['kind']] != 'custom' or proof.get('seed') is None:
-        return False
+def _get_legacy_render_seeds(manager, row, index, voices, proof):
+    """The effective seeds for the single and batch render commands."""
     speaker = row['speaker'] if proof['version'] >= 3 else manager._resolve_alias(row['speaker'], voices)
     batch_seed = manager._load_tts_config().get('batch_seed')
     batch_seed = -1 if batch_seed in (None, '') else int(batch_seed)
+    seeds = []
     for choice in (None, batch_seed):
         resolved = manager.get_chunk_render_voice_config(
             voices, speaker, row, index, batch_seed=choice, finalize=proof['version'] >= 3)
         selected = resolved[get_render_speaker(speaker, voices, resolved)]
-        if manager._coerce_saved_seed(selected.get('seed')) != proof['seed']:
-            return False
-    return True
+        seeds.append(manager._coerce_saved_seed(selected.get('seed')))
+    return seeds
 
 
-def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, book_token=None):
-    """-> 'done' if a generating chunk still has proven intact audio, else 'pending'.
+def _is_take_made_again_today(manager, row, index, voices, proof):
+    """Without a reservation only a preset receipt proves both the voice and the seeds."""
+    seed = proof.get('seed')
+    return (seed is not None and NATIVE_TAKE_KINDS[proof['kind']] == 'custom'
+            and _get_legacy_render_seeds(manager, row, index, voices, proof) == [seed, seed])
 
-    Reuses the existing publication proof and generated-audio validators
-    (Rule 15). When the prior recording is missing, empty, truncated, corrupt,
-    or cannot be proven to be the take that a render would make again today,
-    this fails closed to 'pending'.
-    """
+
+def _can_check_prior_audio(row):
+    path = row.get('audio_path')
+    return isinstance(path, str) and bool(path) and '..' not in Path(path).parts and not row.get('error')
+
+
+def _get_catalog_versions(root, *, manifest=False):
+    """Watch absent files too. A new catalog can redirect an ordinary reference."""
+    names = (ADAPTER_ID_ALIASES_FILE, CLI_PUBLICATION_JOURNAL, NAMING_PUBLICATION_JOURNAL)
+    if manifest:
+        names += ('manifest.json',)
+    return [(root / name, get_chunk_state_file_version(root / name), None) for name in names]
+
+
+def _read_adapter_folder(folder):
+    root = folder.parent
+    catalog = _get_catalog_versions(root, manifest=True)
+    if get_adapter_publication_recovery_command(root):
+        raise ValueError('Adapter publication is incomplete')
+    resolved = Path(get_resolved_adapter_path_locked(str(folder)))
+    journals = (resolved / CHECKPOINT_SWAP_JOURNAL, get_adapter_checkpoint_generation_journal(resolved))
+    if any(os.path.lexists(path) for path in journals) or catalog != _get_catalog_versions(root, manifest=True):
+        raise ValueError('Adapter catalog changed or requires recovery')
+    return resolved, catalog + [(path, None, None) for path in journals]
+
+
+def _get_adapter_folder(folder, deadline):
+    """Bound the whole line's wait, including historical adapter names."""
+    root = folder.parent
+    if not root.is_dir():
+        return folder, _get_catalog_versions(root, manifest=True)
+    manifest = root / 'manifest.json'
+    try:
+        with file_lock(manifest, timeout=max(0, deadline - time.monotonic())):
+            return _read_adapter_folder(folder)
+    except TimeoutError:
+        # Catalog writers replace the files atomically. A stable read can
+        # identify an existing bundle, but cannot prove a missing name.
+        resolved, catalog = _read_adapter_folder(folder)
+        if not resolved.is_dir() and (os.path.lexists(manifest) or os.path.lexists(root / ADAPTER_ID_ALIASES_FILE)):
+            raise
+        return resolved, catalog
+
+
+def _get_clone_reference(path, deadline):
+    """Follow ordinary links, but respect the renderer's adapter bundle boundary."""
+    # Match get_adapter_asset_snapshot: normalize for catalog lookup only.
+    # Opening an ordinary reference still follows links before traversing "..".
+    absolute = Path(os.path.abspath(path))
+    versions = []
+    for parent in absolute.parents:
+        catalog = _get_catalog_versions(parent)
+        versions.extend(catalog)
+        if any(version is not None for _, version, _ in catalog):
+            family = parent
+            break
+    else:
+        if len(absolute.parents) < 2:
+            return path, versions
+        family = absolute.parents[1]
+        manifest = family / 'manifest.json'
+        if get_chunk_state_file_version(manifest) is None:
+            versions.append((manifest, None, None))
+            return path, versions
+    parts = absolute.relative_to(family).parts
+    if len(parts) < 2:
+        raise ValueError('Invalid adapter reference')
+    folder, catalog = _get_adapter_folder(family / parts[0], deadline)
+    bound = folder.parent.resolve() / folder.name
+    reference = folder.joinpath(*parts[1:])
+    if is_link_or_junction(bound) or reference.is_symlink() or not reference.resolve().is_relative_to(bound):
+        raise ValueError('Invalid adapter reference')
+    return reference, versions + catalog
+
+
+@lru_cache(maxsize=1024)  # Four files for each LoRA voice of a large cast.
+def _get_voice_file_sha256(path, version, token):
+    """Share hashes only for file versions old enough to distinguish writes."""
+    return get_file_sha256(path)
+
+
+def _read_voice_hash(path, version):
+    # Windows stat reports creation time. A native change token also sees
+    # writes that preserve mtime. Rehash recent or uncertain files.
+    token = get_file_cache_token(path)
+    now = time.time_ns()
+    if version[3] >= now - 2_000_000_000 or not is_file_cache_token_trusted(token, now):
+        digest = get_file_sha256(path)
+    else:
+        digest = _get_voice_file_sha256(path, version, token)
+    if get_chunk_state_file_version(path) != version or get_file_cache_token(path) != token:
+        raise ValueError('Voice changed during recovery')
+    return digest
+
+
+def _get_voice_file_identity(path, *, reference=False):
+    # The renderer copies the targets of LoRA file links into its snapshot.
+    resolved = path.resolve()
+    version = get_chunk_state_file_version(resolved)
+    if version is None:
+        return None, version
+    if reference and not 0 < version[2] <= MAX_AUDIO_BYTES:
+        raise ValueError('Invalid clone reference size')
+    return _read_voice_hash(resolved, version), version
+
+
+def _is_current_voice_file(path, version, voice_hash):
+    resolved = path.resolve()
+    return (get_chunk_state_file_version(resolved) == version
+            and _read_voice_hash(resolved, version) == voice_hash)
+
+
+def _get_recovery_render_settings(manager, row, inputs):
+    # The engine caches config by mtime. Read the saved settings directly
+    # here so two rapid saves cannot hide a change from Cancel.
+    config = load_app_config(manager.config_path, for_update=True)
+    tts = config.get('tts', {})
+    settings = get_tts_model_settings(config)
+    if settings['mode'] == 'external':
+        from external_tts_client import get_external_tts_urls
+        settings['urls'] = get_external_tts_urls(tts)
+    elif settings['mode'] == 'mlx':
+        from mlx_tts_backend import get_mlx_settings
+        settings['models'] = get_mlx_settings(tts)['models']
+    single = inputs
+    if tts.get('reproducible_takes') is True:
+        take = row.get('take', 0)
+        single = get_reproducible_voice_config(inputs, get_chunk_seed(row['text'], take), take=take)
+    seed = tts.get('batch_seed')
+    batch = get_seeded_batch_voice_config(inputs, -1 if seed in (None, '') else int(seed))
+    settings['seeds'] = {name: [manager._coerce_saved_seed(cards[name].get('seed')) for cards in (single, batch)]
+                         for name in inputs}
+    return settings
+
+
+def _get_prepared_speech(row, index, voices, settings):
+    """The words for the engine: shared pronunciations, the line's rules and the date order."""
+    # A render freezes the shared pronunciations in its own context. Read the
+    # saved ones, so Cancel also sees a change made during the render.
+    speech = Context().run(get_occurrence_speech_projection, row, index, voices, settings)
+    del speech['context']  # The voices and the settings already hold it.
+    return speech
+
+
+def _get_prior_done_digest(manager, row, index, voices, receipt):
+    """Return durable content evidence and the file versions for this check only."""
+    inputs = get_chunk_voice_inputs(voices, row, index)
+    settings = _get_recovery_render_settings(manager, row, inputs)
+    assets = {}
+    # The marker suffix lists the positions of built-ins missing at render
+    # start. Only those members may download their first bundle.
+    missing = []
+    reserved = set((row.get('_prior_done') or '').partition(':')[2].split(','))
+    versions = []
+    deadline = time.monotonic() + 0.25  # One wait budget for the whole ensemble.
+    for position, (name, voice) in enumerate(inputs.items()):
+        category = voice_category(voice)
+        if category not in ('clone', 'lora'):
+            continue
+        asset = voice.get('ref_audio' if category == 'clone' else 'adapter_path')
+        if asset in (None, ''):
+            continue  # The voice inputs already record that the card names no file.
+        path = Path(asset if Path(asset).is_absolute() else _resolve_asset_path(asset))
+        if category == 'clone':
+            reference, catalog = _get_clone_reference(path, deadline)
+            versions.extend(catalog)
+            assets[name], version = _get_voice_file_identity(reference, reference=True)
+            versions.append((reference, version, assets[name]))
+            continue
+        folder, catalog = _get_adapter_folder(Path(os.path.abspath(path)), deadline)
+        versions.extend(catalog)
+        builtin = (voice.get('type') == 'builtin_lora' and folder.name.startswith('builtin_')
+                   and voice.get('adapter_id') == folder.name)
+        if builtin and not os.path.lexists(folder):
+            missing.append(str(position))
+            assets[name] = None
+            versions.append((folder, None, None))
+            continue
+        files = {}
+        for filename in GENERATION_FILES:
+            file = folder / filename
+            files[filename], version = _get_voice_file_identity(file)
+            versions.append((file, version, files[filename]))
+        assets[name] = files
+        if builtin and str(position) in reserved and all(files.values()):
+            pinned = voice.get('adapter_generation_sha256')
+            if not pinned or get_adapter_generation_sha256_from_hashes(files) == pinned:
+                missing.append(str(position))
+                assets[name] = None
+    selected = {**receipt, 'source_version': None}
+    evidence = dict(receipt=selected, voices=inputs, voice_files=assets, settings=settings,
+                    speech=_get_prepared_speech(row, index, voices, settings))
+    digest = get_recovery_digest(evidence)
+    if missing:
+        digest += ':' + ','.join(missing)
+    return digest, versions
+
+
+def get_prior_done_evidence(manager, row, index, voices):
+    """Identify the selected take and just the voices that speak this line."""
+    if not _can_check_prior_audio(row):
+        return None
+    # Older books can keep regular recordings outside voicelines/.
+    receipt = make_retained_take(manager.root_dir, row)
+    if receipt is None:
+        return None
+    validate_take_publication(row)
+    digest, _ = _get_prior_done_digest(manager, row, index, voices, receipt)
+    return digest
+
+
+def _get_interrupted_recording(manager, row, index, book_token):
+    """Admit and decode the recording before comparing the current voice."""
+    if not _can_check_prior_audio(row) or row.get('speech_verification_failure') is not None:
+        return None
+    speech = row.get('speech_verification')
+    if isinstance(speech, dict) and speech.get('status') == 'corroborated_content_difference':
+        return None
+    try:
+        prior = row.get('_prior_done')
+        if '_prior_done' in row and not isinstance(prior, str):
+            return None
+        proof = validate_take_publication(row)
+        if prior is None and proof is None:
+            return None
+        receipt = None
+        if prior is not None:
+            receipt = make_retained_take(manager.root_dir, row)
+            if receipt is None:
+                return None
+            version = tuple(receipt['source_version'])
+        else:
+            version = get_chunk_state_file_version(manager.get_chunk_audio_path(row['audio_path']))
+        # A new marker never overrides an existing publication refusal.
+        if proof is not None:
+            token = get_book_operation_token(manager.root_dir) if book_token is None else book_token
+            if not token or not _can_keep_row(manager, row, token):
+                return None
+        full_path = manager.get_existing_chunk_audio_path(row)
+        if full_path is None:
+            return None
+        validate_generated_audio(full_path, f'interrupted chunk {index}')
+        return (receipt, proof, version)
+    except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError, RecursionError):
+        return None
+
+
+def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, recording=_UNCHECKED_RECORDING):
+    """Restore only a proven recording whose voice still matches this line."""
     if not (0 <= index < len(chunks)):
         return 'pending'
     row = chunks[index]
     if not isinstance(row, dict) or row.get('status') != 'generating':
         return row.get('status') if isinstance(row, dict) else 'pending'
-    if row.get('error') or row.get('speech_verification_failure') is not None:
-        return 'pending'
-    speech = row.get('speech_verification')
-    if isinstance(speech, dict) and speech.get('status') == 'corroborated_content_difference':
-        return 'pending'
-    if not isinstance(row.get('audio_path'), str) or not row['audio_path']:
-        return 'pending'
-    if row.get('take_publication') is None:
-        return 'pending'
     try:
-        proof = validate_take_publication(row)
-        if proof is None:
+        if recording is _UNCHECKED_RECORDING:
+            recording = _get_interrupted_recording(manager, row, index, book_token=None)
+        if recording is None:
             return 'pending'
-        token = get_book_operation_token(manager.root_dir) if book_token is None else book_token
-        if not token or not _can_keep_row(manager, row, token):
-            return 'pending'
-        resolved_voices = (
-            resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
-            if voices is None else voices
-        )
-        # A render would say today's words, so only a take with those words is made again.
-        if (not _matches_publication(manager, row, index, resolved_voices, proof, sign_readings=(True,))
-                or not _is_take_made_again_today(manager, row, index, resolved_voices, proof)):
-            return 'pending'
-        full_path = manager.get_existing_chunk_audio_path(row)
-        if full_path is None:
-            return 'pending'
-        validate_generated_audio(full_path, f'interrupted chunk {index}')
-    except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError):
+        if voices is None:
+            voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
+        versions = _get_matching_recording_versions(manager, row, index, voices, recording)
+        return 'done' if versions is not None else 'pending'
+    except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError, RecursionError):
         return 'pending'
-    return 'done'
 
 
-def get_interrupted_chunk_statuses(manager, chunks):
+def _get_matching_recording_versions(manager, row, index, voices, recording):
+    """Return the files to recheck at commit, or None when the take is stale."""
+    receipt, proof, version = recording
+    prior = row.get('_prior_done')
+    versions = []
+    if prior is not None:
+        digest, versions = _get_prior_done_digest(manager, row, index, voices, receipt)
+        if digest != prior:
+            return None
+        # A receipt still binds the selected recording to this line. A
+        # setting saved before this attempt need not have made the old take.
+        if proof is not None and not _matches_published_synthesis(row, proof):
+            return None
+    elif (proof is None or not _matches_publication(manager, row, index, voices, proof, sign_readings=(True,))
+          or not _is_take_made_again_today(manager, row, index, voices, proof)):
+        return None
+    path = Path(manager.root_dir) / row['audio_path']
+    if get_chunk_state_file_version(path) != version:
+        return None
+    versions.append((path, version, None))
+    return versions
+
+
+class _InterruptedStatuses(dict):
+    """The decisions and their decoded evidence, kept only until the status write."""
+
+    def __init__(self, manager, lines, positions):
+        super().__init__(dict.fromkeys(lines, 'pending'))
+        self.manager = manager
+        self.positions = positions
+        self.checked = {}
+
+    def ensure_current(self, index=None):
+        """Veto a stale snapshot or journal write without decoding any audio again."""
+        candidates = self.checked if index is None else [index]
+        indices = [i for i in candidates if self[i] == 'done']
+        if not indices:
+            return
+
+        def get_config_versions():
+            files = [Path(path).resolve() for path in (self.manager.config_path, get_pronunciation_path())]
+            return (get_chunk_state_file_version(self.manager.voice_config_path), get_book_date_order(),
+                    [(path, get_chunk_state_file_version(path)) for path in files])
+
+        # If a card, setting or pronunciation changes during the scan, check once more so
+        # unaffected lines keep their takes. Never commit an unstable read.
+        try:
+            for _ in range(2):
+                before = get_config_versions()
+                stale = self._get_stale_indices(indices)
+                if before == get_config_versions():
+                    break
+            else:
+                stale = indices
+        except _RECOVERY_ERRORS:
+            stale = indices
+        if stale:
+            raise ChunkStatusJournal.RecoveryChanged(stale)
+
+    def _get_stale_indices(self, indices):
+        voices = resolve_timeline_anchors(self.manager.get_voice_config_for_update(), uid_index=self.positions)
+        stale = []
+        observed = {}
+        for i in indices:
+            row, recording = self.checked[i]
+            try:
+                versions = _get_matching_recording_versions(self.manager, row, i, voices, recording)
+                if versions is None:
+                    stale.append(i)
+                else:
+                    observed[i] = versions
+            except _RECOVERY_ERRORS:
+                stale.append(i)
+        # Recent voice writes can share a timestamp. Finish those content
+        # reads before the last, cheap check of every path and catalog.
+        for i, versions in observed.items():
+            try:
+                if not all(_is_current_voice_file(path, version, digest)
+                           for path, version, digest in versions if digest is not None):
+                    stale.append(i)
+            except _RECOVERY_ERRORS:
+                stale.append(i)
+        for i in observed.keys() - set(stale):
+            try:
+                if any(get_chunk_state_file_version(path.resolve() if digest else path) != version
+                       for path, version, digest in observed[i]):
+                    stale.append(i)
+            except _RECOVERY_ERRORS:
+                stale.append(i)
+        return stale
+
+
+def get_interrupted_chunk_statuses(manager, chunks, *, only_index=None, uid_index=None):
     """-> {index: 'done' or 'pending'} for every line that a stopped render left 'generating'.
 
     The proof is optional: whatever goes wrong while it is checked, the line is
     'pending', and the caller (the start of the app) goes on."""
-    lines = [index for index, row in enumerate(chunks)
-             if isinstance(row, dict) and row.get('status') == 'generating']
-    statuses = dict.fromkeys(lines, 'pending')
-    if not any(chunks[index].get('audio_path') and chunks[index].get('take_publication') is not None
-               for index in lines):
+    lines = [only_index] if only_index is not None else [
+        i for i, row in enumerate(chunks) if isinstance(row, dict) and row.get('status') == 'generating']
+    statuses = _InterruptedStatuses(manager, lines, uid_index)
+    lines = [index for index in lines if chunks[index].get('audio_path')
+             and (isinstance(chunks[index].get('_prior_done'), str)
+                  or chunks[index].get('take_publication') is not None)]
+    if not lines:
         return statuses
     try:
         book_token = get_book_operation_token(manager.root_dir)
-        voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
-        for index in lines:
+        # Finish the long reads before checking any line against the live voice
+        # configuration. The last decode can overlap an edit to the first voice.
+        recordings = [_get_interrupted_recording(manager, chunks[index], index, book_token) for index in lines]
+        if uid_index is None:
+            statuses.positions = build_uid_index(chunks)
+        voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), uid_index=statuses.positions)
+        for index, recording in zip(lines, recordings, strict=True):
             statuses[index] = get_interrupted_chunk_status(
-                manager, chunks, index, voices=voices, book_token=book_token)
-    except (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError) as error:
+                manager, chunks, index, voices=voices, recording=recording)
+            if statuses[index] == 'done':
+                statuses.checked[index] = (chunks[index].copy(), recording)
+    except _RECOVERY_ERRORS as error:
+        if only_index is not None:
+            raise  # The locked worker has its own fallback for unreadable evidence.
         logging.getLogger(__name__).warning(
             'Interrupted lines could not be compared with their recordings (%s); they are pending again.',
             type(error).__name__)
-        return dict.fromkeys(lines, 'pending')
+        statuses.update(dict.fromkeys(lines, 'pending'))
     return statuses

@@ -38,11 +38,21 @@ html[data-theme="cyberpunk"] .alert-warning {
 @media (min-width: 576px) {
     #editor-phone-status { display: none; }
     [data-phone-disclosure] > summary { display: none; }
-    /* Give the Audio Editor speaker select enough width at 1280 px (#3523). */
-    .editor-review-main table:has(#chunks-table-body) thead th:nth-child(2) { width: 19%; }
-    .editor-review-main table:has(#chunks-table-body) thead th:nth-child(3) { width: 30%; }
-    .editor-review-main table:has(#chunks-table-body) thead th:nth-child(4) { width: 15%; }
+    /* Native table rows cannot skip offscreen layout with content-visibility.
+       Give the header and each line the same columns, including the wider
+       speaker select at 1280 px (#3523). */
+    #chunks-table-body,
+    #chunks-table-body > :is(thead, tbody) { display: block; }
+    #chunks-table-body > :is(thead, tbody) > tr {
+        display: grid;
+        grid-template-columns: 8% 19% 30% 15% 8% 20%;
+    }
+    #chunks-table-body th { width: auto; }
+    #chunks-table-body td { min-width: 0; }
+    #chunks-table-body td[colspan] { grid-column: 1 / -1; }
 }
+/* Keep a long review queue from pushing the first lines down as it arrives. */
+#editor-quality-panel { max-height: clamp(9rem, 100vh - 43rem, 16rem); overflow: auto; }
 @media (max-width: 575px) {
     #script-tab .card-header, #script-tab .card-header h4, #script-tab .form-switch { max-width: 100%; overflow-wrap: anywhere; }
     button, .btn, select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), summary, [role="button"], .navbar a {
@@ -86,6 +96,7 @@ html[data-theme="cyberpunk"] .alert-warning {
     .editor-line-inspector { position: static; max-height: none; }
     .editor-review-main .table-responsive { overflow: visible; }
     .editor-review-main table { display: block; width: 100%; min-width: 0; table-layout: auto; }
+    #chunks-table-body { --line-height-estimate: 32rem; }
     .editor-review-main thead { display: none; }
     .editor-review-main tbody { display: block; }
     .editor-review-main .chunk-row { display: flex; flex-direction: column; border: 1px solid var(--border-input); border-radius: var(--radius-md); margin-bottom: 1rem; }

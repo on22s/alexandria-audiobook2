@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import httpx
 from fastapi import FastAPI
@@ -75,9 +75,10 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         result = (await self.client.get('/api/cast_list')).json()
         self.assertEqual(accent, result['cast'])
         self.assertEqual(collision, result['identity_collisions'])
+        previous = json.loads(self.cast_path.read_bytes())
         with patch('three_pass_generate.get_cast_from_data', wraps=get_cast_from_data) as validate:
             saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
-        validate.assert_called_once_with(accent)
+        self.assertEqual([call(previous), call(accent, saved=False, kept=frozenset())], validate.call_args_list)
         self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision}, saved)
         # Case/punctuation variants main itself collapsed are not fold rows, and
         # their payload is exactly the pre-#2468 shape a consumer already reads.
@@ -98,6 +99,103 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('identity_collisions', refused)
         self.cast_path.unlink()
         self.assertEqual({'cast': None}, (await self.client.get('/api/cast_list')).json())
+
+    async def test_editor_reads_legacy_group_alias_but_refuses_a_new_one(self):
+        legacy = [{'name': '张三', 'aliases': ['众人']}]
+        atomic_json_write({'cast': legacy}, self.cast_path)
+        original = self.cast_path.read_bytes()
+        self.assertEqual(legacy, (await self.client.get('/api/cast_list')).json()['cast'])
+        edit = [{'name': '张三', 'aliases': ['村民们']}]
+        refused = await self.client.post('/api/cast_list', json={'cast': edit})
+        self.assertEqual(400, refused.status_code)
+        self.assertIn('protected cast alias', refused.json()['detail'])
+        self.assertEqual(original, self.cast_path.read_bytes())
+        corrected = [
+            {'name': '张三', 'aliases': ['老张']},
+            {'name': '王小雨', 'aliases': ['两位警察的女儿']},
+            {'name': 'АЛЕКСАНДР ПЕТРОВ', 'aliases': ['АЛЕКСАНДР И. ПЕТРОВ']},
+            {'name': '福尔摩斯', 'aliases': ['夏洛克・福尔摩斯']},
+            {'name': '晶子', 'aliases': ['与謝野・晶子']},
+            {'name': '春子', 'aliases': ['二人の母親である春子']},
+            {'name': '康成', 'aliases': ['川端・康成']},
+            {'name': 'ИВАН', 'aliases': ['1-Й СТРАЖНИК']},
+            {'name': '王五', 'aliases': ['一名观众']},
+            {'name': '原田', 'aliases': ['原田と呼ばれた男']},
+        ]
+        saved = await self.client.post('/api/cast_list', json={'cast': corrected})
+        self.assertEqual(200, saved.status_code)
+        self.assertEqual(corrected, (await self.client.get('/api/cast_list')).json()['cast'])
+
+    async def test_both_editors_accept_only_spelling_changes_to_a_group(self):
+        registry = self.cast_path.with_name('aliases.json')
+        atomic_json_write({}, str(registry))
+        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+            for alias, name in (('LES ELEVES', 'LES ÉLÈVES'), ('LE CHŒUR', 'LE CHOEUR')):
+                for owner, status in ((name, 200), ('MARIE', 400), ('LES GARDES', 400)):
+                    cast = [{'name': owner, 'aliases': [alias]}]
+                    link = {alias: owner}
+                    for url, payload, path in (('/api/character_aliases', link, registry),
+                                               ('/api/cast_list', {'cast': cast}, self.cast_path)):
+                        with self.subTest(url=url, alias=alias, owner=owner):
+                            before = path.read_bytes()
+                            result = await self.client.post(url, json=payload)
+                            self.assertEqual(status, result.status_code, result.text)
+                            if status == 400:
+                                self.assertEqual(before, path.read_bytes())
+                            elif path == registry:
+                                self.assertEqual(link, json.loads(path.read_bytes()))
+                            else:
+                                self.assertEqual(cast, json.loads(path.read_bytes())['cast'])
+
+    async def test_both_editors_accept_a_title_that_looks_like_a_name(self):
+        registry = self.cast_path.with_name('aliases.json')
+        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+            for alias, name in (('上司・田中太郎', '田中太郎'), ('丈夫・王建国', '王建国'), ('程序员・李小明', '李小明'),
+                                ('妹・ゆり子', 'ゆり子'), ('隊長・隼人', '隼人'), ('长子・李小明', '李小明'), ('优雅、高贵的夫人', '王夫人')):
+                with self.subTest(alias=alias):
+                    result = await self.client.post('/api/character_aliases', json={alias: name})
+                    self.assertEqual(200, result.status_code, result.text)
+                    cast = [{'name': name, 'aliases': [alias]}]
+                    result = await self.client.post('/api/cast_list', json={'cast': cast})
+                    self.assertEqual(200, result.status_code, result.text)
+                    self.assertEqual(cast, json.loads(self.cast_path.read_bytes())['cast'])
+
+    async def test_an_unrelated_edit_keeps_a_saved_group_alias(self):
+        registry = self.cast_path.with_name('aliases.json')
+        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+            original = {'众人': '张三', '渡辺・さくら': 'さくら'}
+            atomic_json_write(original | {'CROWD': 'JOHN', 'UNKNOWN': 'PAUL'}, str(registry))
+            for edit, status in (({'CROWD': 'JOHN'}, 400), ({'UNKNOWN': 'PAUL'}, 400),
+                                 (original | {'小李': '李四'}, 200), ({'众人': '李四'}, 400),
+                                 (original | {'村民们': '张三'}, 400), ({'小李': '李四'}, 200), (original, 400)):
+                before = registry.read_bytes()
+                response = await self.client.post('/api/character_aliases', json=edit)
+                self.assertEqual(status, response.status_code, edit)
+                if status == 200:
+                    self.assertEqual(edit, json.loads(registry.read_bytes()))
+                else:
+                    self.assertEqual(before, registry.read_bytes())
+            registry.write_text('{damaged')
+            self.assertEqual(200, (await self.client.post('/api/character_aliases', json={'小李': '李四'})).status_code)
+
+    async def test_a_saved_cast_can_keep_but_not_add_or_redirect_group_aliases(self):
+        person = {'name': 'さくら', 'aliases': ['渡辺・さくら']}
+        saved = [person, {'name': '张三', 'aliases': ['众人']}, {'name': '李四', 'aliases': []}]
+        atomic_json_write({'cast': saved}, self.cast_path)
+        for aliases, more, status in ((['众人'], ['小李'], 200), (['众人', '村民们'], [], 400),
+                                      ([], ['众人'], 400), ([], ['小李'], 200), (['众人'], [], 400)):
+            cast = [person, {'name': '张三', 'aliases': aliases}, {'name': '李四', 'aliases': more}]
+            before = self.cast_path.read_bytes()
+            response = await self.client.post('/api/cast_list', json={'cast': cast})
+            self.assertEqual(status, response.status_code, cast)
+            if status == 200:
+                self.assertEqual(cast, (await self.client.get('/api/cast_list')).json()['cast'])
+            else:
+                self.assertEqual(before, self.cast_path.read_bytes())
+        # A cast that generation could never load cannot authorize a protected pair.
+        atomic_json_write({'cast': saved + [saved[-1]]}, self.cast_path)
+        self.assertEqual(400, (await self.client.post('/api/cast_list', json={'cast': saved})).status_code)
+        self.assertEqual(200, (await self.client.post('/api/cast_list', json={'cast': [person]})).status_code)
 
     async def test_get_reads_cast_in_worker_and_preserves_response(self):
         entered, release, threads = threading.Event(), threading.Event(), []

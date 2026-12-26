@@ -3937,7 +3937,7 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
                 [tuple(row.values()) for row in data["provenance"].get("dropped_aliases", [])])
 
     def build_windows_before_3576(self, *args):
-        with patch("speaker_identity.is_group_speaker_label", is_group_before_3576):
+        with patch("speaker_identity.is_group_speaker_head", is_group_before_3576):
             return self.build_windows(*args)
 
     def assert_aliases_kept(self, label, aliases):
@@ -4043,7 +4043,7 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
     def test_the_cast_row_rule_answers_as_it_did_before(self):
         labels = [*ONE_PERSON_LABELS, *(label for group in KEPT_GROUP_LABELS.values() for label in group)]
         now = {label: cast_list._is_cast_group_or_plural_label(label) for label in labels}
-        with patch("speaker_identity.is_group_speaker_label", is_group_before_3576):
+        with patch("speaker_identity.is_group_speaker_head", is_group_before_3576):
             before = {label: cast_list._is_cast_group_or_plural_label(label) for label in labels}
         self.assertEqual(before, now)
         self.assertEqual({True, False}, set(now.values()))

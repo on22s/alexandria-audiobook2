@@ -63,13 +63,16 @@ class UiBatchAJsTests(unittest.TestCase):
     def test_editor_refusal_has_safe_reason_script_action_and_failure_log(self):
         self.run_js(r'''
 add('chunk-load-status');const table=add('chunks-table-body');const row=table.appendChild(new Element('tr'));row.appendChild(new Element('td'));
+table.rows=[new Element('tr'),row];
 context.invalidateEditorIntegrity=()=>{};context.markEditorReviewStale=()=>{};
+run(source('app-i18n.js'));
 run('let deliveryReviewView=0;');
 run(section('app-core.js','async function loadChunks(','function getChunkAudioIdentity('));
 let error=Object.assign(Error('The selected source has no published script; previous book files were preserved. <unsafe>'),{status:409});
 context.ensureChunkRefresh=async()=>{throw error;};await context.loadChunks(true);
 const status=document.getElementById('chunk-load-status');
 assert.match(status.innerHTML,/no published script/);assert.match(status.innerHTML,/previous book files were preserved/);
+assert.match(row.children[0].textContent,/no published script/);
 assert(!status.innerHTML.includes('<unsafe>'));assert.match(status.innerHTML,/Open Script/);assert(!status.innerHTML.includes('Retry chunks'));
 assert.match(status.innerHTML,/\/api\/logs\/diagnostics\?download=true/);assert.match(status.innerHTML,/Review.*sharing/);assert.match(status.innerHTML,/support report/);
 assert.match(status.innerHTML,/<div class="alert alert-warning mb-2">/);assert(!status.innerHTML.includes('text-warning'));

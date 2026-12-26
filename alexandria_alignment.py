@@ -2941,6 +2941,16 @@ def _get_encoding_contradiction(label, resource, *, mixed, legacy_run=False):
     return EpubMarkupRefusal(f'{message}.')
 
 
+def _has_mixed_navigation_bytes(raw):
+    """Return whether a single-byte page also holds UTF-8, so a title may need repair."""
+    name = _get_epub_legacy_encoding(raw)
+    if (not name or _get_utf8_contradiction_threshold(name)
+            != _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE):
+        return False
+    reading = raw.decode('utf-8', 'surrogateescape')
+    return bool(_INVALID_UTF8_BYTE_RE.search(reading) and _UTF8_SEQUENCE_RE.search(reading))
+
+
 def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exporting=False,
                                      include_ambiguous=False, on_ambiguous=None):
     """Locate mixed labels without decoding them as text for narration (#2959).
@@ -2949,13 +2959,9 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     bytes. Title repairs never count as labels. Export also checks prose.
     The real reader still checks the declaration, links and remaining bytes.
     """
+    if not _has_mixed_navigation_bytes(raw):
+        return []
     name = _get_epub_legacy_encoding(raw)
-    if (not name or _get_utf8_contradiction_threshold(name)
-            != _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE):
-        return []
-    reading = raw.decode('utf-8', 'surrogateescape')
-    if not _INVALID_UTF8_BYTE_RE.search(reading) or not _UTF8_SEQUENCE_RE.search(reading):
-        return []
     # A legacy sibling can hide the majority in one label. Conversely, a
     # stray byte outside a UTF-8 label can make the whole document mixed.
     refused = _get_contradicted_declaration_refusal(raw, resource) is not None
@@ -3493,28 +3499,142 @@ def _get_visible_navigation_text(node):
     return ''.join(parts)
 
 
+EPUB_HEADING_TAGS = frozenset(('h1', 'h2', 'h3', 'h4', 'h5', 'h6'))
+_MAX_NAVIGATION_DEPTH = 64
+# NCX fill serializes the retained page recursively, including landmark layout.
+_MAX_LANDMARK_LAYOUT_DEPTH = 256
+_EPUB_OPS_NS = 'http://www.idpf.org/2007/ops'
+_EPUB_TYPE = f'{{{_EPUB_OPS_NS}}}type'
+_MAX_NAVIGATION_TEXT_WORK = 8 * 1024**2
+
+
 # Each enclosing label reads the same descendants again. Bound those repeated
 # reads without limiting the depth of ordinary navigation markup (#4162).
-_NAVIGATION_LABEL_TAGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
-                                    'docTitle', 'docAuthor', 'text'})
+_NAVIGATION_LABEL_TAGS = EPUB_HEADING_TAGS | {'a', 'docTitle', 'docAuthor', 'text'}
 _MAX_NAVIGATION_LABEL_NESTING = 8
 
 
-def _get_visible_navigation_root(text, *, omit_xhtml_head=False):
+class _NavigationLabelLimit(EpubMarkupRefusal):
+    """Refuse repeated text collection without changing the original encoding."""
+
+
+def is_epub_navigation_text_bounded(root, *, label_scope=None, limit_depth=True):
+    try:
+        _check_navigation_text_limits(root, label_scope=label_scope, limit_depth=limit_depth)
+    except EpubMarkupRefusal:
+        return False
+    return True
+
+
+def _check_navigation_text_limits(root, *, label_scope=None, limit_depth=True, allow_landmarks=False):
+    """Bound text collection for a TOC or for specified evidence subtrees.
+
+    With a label_scope, element depth and text work start at the matching
+    evidence element. The archive reader bounds the surrounding layout.
+    A child's tail belongs to its parent. Pass limit_depth=False if the caller
+    reads text without recursion and only repeated text can cost time.
+    """
+    stack = [(iter((root,)), 0, 0)]
+    work = 0
+    while stack:
+        children, enclosing, parent_depth = stack[-1]
+        node = next(children, None)
+        if node is None:
+            stack.pop()
+            continue
+        tag = node.tag.rpartition('}')[2]
+        if label_scope is None:
+            label = tag in _NAVIGATION_LABEL_TAGS
+        else:
+            label = label_scope(node, tag)
+        labels = enclosing + label
+        depth = parent_depth + 1 if label_scope is None or labels else 0
+        if labels > _MAX_NAVIGATION_LABEL_NESTING:
+            raise _NavigationLabelLimit('EPUB navigation exceeds its text collection limits.')
+        # A page awaiting NCX fill can already contain landmarks. Count all
+        # work there, but start depth at each label or nested untyped list.
+        if allow_landmarks and not labels:
+            if tag == 'nav' and 'landmarks' in split_xml_tokens(node.get(_EPUB_TYPE)):
+                depth = 0
+            elif node is not root and not parent_depth and tag != 'nav':
+                depth = 0
+        if depth or allow_landmarks:
+            work += max(1, labels) * (1 + len(node.text or ''))
+        if node is not root and (parent_depth or allow_landmarks):
+            work += max(1, enclosing) * len(node.tail or '')
+        if ((limit_depth and depth > _MAX_NAVIGATION_DEPTH) or work > _MAX_NAVIGATION_TEXT_WORK
+                or (allow_landmarks and len(stack) > _MAX_LANDMARK_LAYOUT_DEPTH)):
+            raise EpubMarkupRefusal('EPUB navigation exceeds its text collection limits.')
+        if len(node):
+            stack.append((iter(node), labels, depth))
+
+
+def _get_bounded_toc_navigation(root, *alternate_readings):
+    """Bound the selected contents, or the whole page if no reading has a TOC.
+
+    A GBK trail byte can swallow a CDATA terminator and hide a UTF-8 TOC
+    even when both readings decode strictly. Check every list that could
+    supply labels. An NCX always supplies its own labels, even with a nav.
+    """
+    readings = (root, *alternate_readings)
+    contents = []
+    for page in readings:
+        selected = page if page.tag.rpartition('}')[2] == 'ncx' else get_toc_navigation(page)
+        if selected is not None:
+            contents.append(selected)
+    for scope in contents or readings:
+        _check_navigation_text_limits(scope, allow_landmarks=not contents)
+    return contents[0] if contents and is_toc_navigation(contents[0]) else None
+
+
+def _is_legacy_navigation_structure_readable(raw):
+    """Require a bounded XML reading before attempting legacy label recovery."""
+    encoding, usable = _decode_head_encoding(raw)
+    if usable and _get_epub_legacy_encoding(raw) is None:
+        return True
+    # Replacement decoding is only for counting markup around damaged bytes.
+    # Never let a lossy reading override a strictly decodable XML document.
+    readings = (encoding, 'utf-8-sig') if usable and not raw.isascii() else (encoding,)
+    for errors in ('strict', 'replace'):
+        roots = []
+        undecodable = []
+        for codec in readings:
+            try:
+                # The archive member is bounded. Expat cannot stream every legacy codec.
+                roots.append(ET.fromstring(raw.decode(codec, errors)))  # nosec B314
+            except UnicodeDecodeError:
+                undecodable.append(codec)
+            except ET.ParseError:
+                continue
+        if roots:
+            _get_bounded_toc_navigation(*roots)
+            return True
+        readings = undecodable
+    try:
+        _check_retained_epub_xml_declaration(raw)
+    except ValueError:
+        # Let existing readers handle malformed declarations as before.
+        return True
+    return False
+
+
+def _get_visible_navigation_root(text, *, omit_xhtml_head=False, omit_excess_headings=False):
     """Check label nesting during the cut, before building the tree for either reading."""
     visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=omit_xhtml_head,
-                               limit_navigation_labels=True).visible
+                               limit_navigation_labels=True, omit_excess_headings=omit_excess_headings).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     return ET.fromstring(visible)  # nosec B314
 
 
-def _get_navigation_headings_and_labels(text):
+def _get_navigation_headings_and_labels(text, *, optional_headings=False):
     """Return visible headings and label/target pairs in document order."""
-    root = _get_visible_navigation_root(text, omit_xhtml_head=True)
-    nav = get_toc_navigation(root)
+    root = _get_visible_navigation_root(text, omit_xhtml_head=True, omit_excess_headings=optional_headings)
+    nav = _get_bounded_toc_navigation(root)
     if nav is not None:
-        headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
-                    if node.tag.rsplit('}', 1)[-1] in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')]
+        headings = []
+        if is_epub_navigation_text_bounded(root, limit_depth=False, label_scope=lambda _, tag: tag in EPUB_HEADING_TAGS):
+            headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
+                        if node.tag.rsplit('}', 1)[-1] in EPUB_HEADING_TAGS]
         labels = [(''.join(link.itertext()), link.get('href'), True)
                   for link in nav.findall('.//{*}a') if link.get('href')]
         return headings, labels
@@ -3546,7 +3666,9 @@ def _is_short_cp1251_cyrillic_tie(utf8, declared):
         return False
     try:
         u_root = _get_visible_navigation_root(utf8)
+        _get_bounded_toc_navigation(u_root)
         d_root = _get_visible_navigation_root(declared)
+        _get_bounded_toc_navigation(d_root)
     except (ValueError, ET.ParseError, expat.ExpatError):
         return False
     tags = frozenset({'a', 'text', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'title', 'navInfo'})
@@ -3698,8 +3820,11 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
                                   above_threshold=False):
     """Resolve short navigation labels when both readings are strict."""
     try:
-        headings, links = _get_navigation_headings_and_labels(utf8)
-        declared_headings, declared_links = _get_navigation_headings_and_labels(declared)
+        # Chinese readings use link labels and chapter evidence. A deeply
+        # nested page heading beside the TOC must not hide the links.
+        optional = name in ('gbk', 'gb18030')
+        headings, links = _get_navigation_headings_and_labels(utf8, optional_headings=optional)
+        declared_headings, declared_links = _get_navigation_headings_and_labels(declared, optional_headings=optional)
         pairs = [(u, g) for u, g in zip(links, declared_links, strict=True) if u[0] != g[0]]
         differing_headings = [u for u, g in zip(headings, declared_headings, strict=True) if u != g]
     except (ValueError, ET.ParseError, expat.ExpatError):
@@ -3754,12 +3879,100 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
     return encode_epub_markup_as_utf8(text, preserve_declaration_limit=True), warnings
 
 
+def _is_damaged_navigation_bounded(raw):
+    """Count markup a link repair would erase, even with an unbound prefix.
+
+    Use the mixed-label reader's byte-preserving Expat view for limits only.
+    Neither names nor text from this tree are used to recover a title.
+    """
+    tree = ET.TreeBuilder()
+    parser = expat.ParserCreate('iso-8859-1')
+    current_ns = {}
+    ns_undo_stack = []
+
+    def start(name, attrs):
+        undo = None
+        for key, value in attrs.items():
+            if key.startswith('xmlns:'):
+                if undo is None:
+                    undo = []
+                prefix = key[6:]
+                undo.append((prefix, current_ns.get(prefix, _NS_ABSENT)))
+                current_ns[prefix] = value
+        ns_undo_stack.append(undo)
+        local = name.rpartition(':')[2]
+        keep = {}
+        if local == 'nav':
+            for key, value in attrs.items():
+                prefix, sep, attr_local = key.rpartition(':')
+                if sep and attr_local == 'type' and current_ns.get(prefix) == _EPUB_OPS_NS:
+                    keep[_EPUB_TYPE] = value
+                    break
+        tree.start(local, keep)
+
+    def end(name):
+        undo = ns_undo_stack.pop()
+        if undo is not None:
+            for prefix, previous in reversed(undo):
+                if previous is _NS_ABSENT:
+                    current_ns.pop(prefix, None)
+                else:
+                    current_ns[prefix] = previous
+        tree.end(name.rpartition(':')[2])
+
+    parser.DefaultHandler = lambda data: None  # Never expand internal entities into markup.
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = tree.data
+    try:
+        parser.Parse(raw, True)
+    except expat.ExpatError:
+        return False
+    try:
+        _get_bounded_toc_navigation(tree.close())
+    except EpubMarkupRefusal:
+        return False
+    return True
+
+
+def _get_checked_navigation_labels(raw, resource, *, exporting, on_ambiguous, retained_only=False):
+    """Return safe label repairs, or None if the contents remain unreadable."""
+    # Retained NCX files need no label collection for unmixed single-byte
+    # text. Still check the declaration and any UTF-8 recovery for publication.
+    if retained_only:
+        name = _get_epub_legacy_encoding(raw)
+        if (name and _get_utf8_contradiction_threshold(name) == _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE
+                and not _has_mixed_navigation_bytes(raw)):
+            return []
+    readable = _is_legacy_navigation_structure_readable(raw)
+    if not readable and not (_has_mixed_navigation_bytes(raw) and _is_damaged_navigation_bounded(raw)):
+        return None
+    labels = get_epub_mixed_navigation_labels(
+        raw, resource, include_titles=True, exporting=exporting,
+        include_ambiguous=not exporting, on_ambiguous=on_ambiguous)
+    if not readable:
+        # A damaged title can hold the only XML fault. Check the structure
+        # again with just the actual repairs. Ambiguous labels stay intact.
+        repairs = [row for row in labels
+                   if row[3] is None or row[3]['reason'] != 'ambiguous_mixed_encoding']
+        if not repairs or not _is_legacy_navigation_structure_readable(_replace_navigation_text(raw, repairs, None)):
+            return None
+    return labels
+
+
 def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     """Keep links around mixed titles, but never narrate a mixed label."""
     ambiguous = []
-    labels = get_epub_mixed_navigation_labels(
-        raw, resource, include_titles=True, include_ambiguous=True,
-        on_ambiguous=ambiguous.append)
+    try:
+        labels = _get_checked_navigation_labels(raw, resource, exporting=False, on_ambiguous=ambiguous.append)
+        if labels is None:
+            return None, []
+    except _NavigationLabelLimit:
+        # Keep the declared reading without collecting overlapping labels.
+        # The package reader checks the TOC before it can use any of them.
+        return raw, []
+    except EpubMarkupRefusal:
+        return None, []
     warnings = [warning for *_, warning in labels if warning is not None]
     if any(warning['reason'] == 'mixed_navigation_label' for warning in warnings):
         return None, warnings
@@ -3807,8 +4020,10 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
     """
     # A repaired link does not establish the encoding of the rest of the file.
     ambiguous = []
-    labels = get_epub_mixed_navigation_labels(
-        raw, resource, include_titles=True, exporting=True, on_ambiguous=ambiguous.append)
+    labels = _get_checked_navigation_labels(
+        raw, resource, exporting=True, on_ambiguous=ambiguous.append, retained_only=retained_only)
+    if labels is None:
+        return raw  # The retained XML reader owns structural refusals.
     raw = _replace_navigation_text(raw, labels, replacement_title)
     raw, warnings = _get_navigation_reading(
         raw, resource, evidence, exporting=True, retained_only=retained_only)
@@ -4088,7 +4303,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False, plain_prefixes=False,
                      literal_entities=False, project_foreign=False,
                      doctype_hazard=None, on_element=None, omit_xhtml_head=False,
-                     keep_subtree_at=None, relocate_element=None, limit_navigation_labels=False):
+                     keep_subtree_at=None, relocate_element=None, limit_navigation_labels=False,
+                     omit_excess_headings=False):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
 
     This is the one XML walk behind both callers (Rule 15): script
@@ -4107,6 +4323,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
       :func:`is_hidden_xml_element`.
     * ``limit_navigation_labels`` - refuse excessive label nesting in the
       visible navigation document. Ordinary chapter markup has no such limit.
+    * ``omit_excess_headings`` - if headings are optional, cut a heading that
+      would exceed the navigation label limit before building the tree.
     * ``omit_processing_instructions`` - extraction drops non-spoken PIs.
     * ``empty_cdata`` - read CDATA as text/html does (#3299). It is text in a
       graphic or formula, and raw text in :data:`_HTML_CDATA_KEPT`'s other
@@ -4404,11 +4622,15 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                    and current_ns.get(prefix, '') == _XHTML_NS)
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
-        if not (is_skip or is_hidden or is_head):
-            if limit_navigation_labels and exact_local in _NAVIGATION_LABEL_TAGS:
-                if len(navigation_label_depths) >= _MAX_NAVIGATION_LABEL_NESTING:
-                    raise ValueError('EPUB navigation nests its labels too deeply')
+        if (limit_navigation_labels and not (is_skip or is_hidden or is_head)
+                and exact_local in _NAVIGATION_LABEL_TAGS):
+            if len(navigation_label_depths) < _MAX_NAVIGATION_LABEL_NESTING:
                 navigation_label_depths.append(len(ns_undo_stack))
+            elif omit_excess_headings and exact_local in EPUB_HEADING_TAGS:
+                is_skip = True
+            else:
+                raise ValueError('EPUB navigation nests its labels too deeply')
+        if not (is_skip or is_hidden or is_head):
             if (skip_set or project_foreign) and xhtml_root and body_depth:
                 if ruby is not None:
                     ruby.start_tag(exact_local)
@@ -4896,7 +5118,7 @@ def is_linear_spine_value(value):
 def is_toc_navigation(element):
     """Only a nav with the lowercase EPUB type token toc qualifies."""
     return (isinstance(element.tag, str) and element.tag.rsplit('}', 1)[-1] == 'nav'
-            and 'toc' in split_xml_tokens(element.get('{http://www.idpf.org/2007/ops}type')))
+            and 'toc' in split_xml_tokens(element.get(_EPUB_TYPE)))
 
 
 def get_toc_navigation(root):

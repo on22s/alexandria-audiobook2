@@ -370,18 +370,22 @@ def _iter_group_tokens(text):
 
 
 def _is_cast_group_or_plural_label(name):
-    """True when ``name`` denotes a group or plural collection of speakers (#3481)."""
-    from speaker_identity import is_group_speaker_label
+    """True when ``name`` denotes a group or plural collection of speakers (#3481, #3588)."""
+    from speaker_identity import has_group_speaker_separator, is_group_speaker_head
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
-    if "/" in cleaned or "&" in cleaned or "+" in cleaned or _GROUP_PAREN_TAG_RE.search(cleaned):
+    if has_group_speaker_separator(cleaned) or _GROUP_PAREN_TAG_RE.search(cleaned):
         return True
     matches = list(_ATTESTATION_TOKEN_RE.finditer(cleaned))
     if not matches:
         return False
     tokens = [match.group(0).lower() for match in matches]
     prep_index = next((i for i, tok in enumerate(tokens) if tok in _GROUP_PREPOSITIONS), len(tokens))
+    # German IN can precede a second speaker: DIE FRAU IN ROT UND EIN KIND.
+    if (prep_index < len(tokens) and tokens[prep_index] == "in" and "und" in tokens[prep_index + 1:]
+            and is_group_speaker_head(cleaned)):
+        return True
     head_text = cleaned[:matches[prep_index].start()] if prep_index < len(tokens) else cleaned
     possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
     if possessives:
@@ -389,7 +393,7 @@ def _is_cast_group_or_plural_label(name):
                 head_text[possessives[0].end():possessives[-1].start()]):
             return True
         head_text = head_text[possessives[-1].end():]
-    if is_group_speaker_label(head_text):
+    if is_group_speaker_head(head_text):
         return True
     phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
     if not phrase:
@@ -1502,16 +1506,17 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         """The key of the person's name in ``cast``. The first label in ``people`` can be a description."""
         return next((key for key in map(get_speaker_identity_key, (person["name"], *person["aliases"])) if key in names), None)
 
+    from three_pass_generate import is_cast_alias_allowed
     for row_number, row in enumerate(reply):
         own = {}
         for label in (row["name"], *row["aliases"]):
             own.setdefault(get_speaker_identity_key(label), label)
         first = next(iter(own))
-        if is_group_mention(row["name"]):
+        if is_group_mention(row["name"]) or not is_cast_alias_allowed(row["name"], "CHARACTER"):
             named.append(row)
             continue
         kind = {key: "held" if is_group_mention(label) else _get_label_kind(label, text) for key, label in own.items()}
-        described.append([key for key in own if kind[key] != "held"])
+        described.append([key for key in own if kind[key] != "held" and is_cast_alias_allowed(own[key], "CHARACTER")])
         closed = [own[key] for key in own if kind[key] in ("closed", "held")]
         leads = [key for key in own if kind[key] == "name"]
         if kind[first] in ("name", "closed"):
@@ -2094,11 +2099,11 @@ def merge_cast_window(previous, contribution, contested=frozenset(), *, retry_di
     """Union established identities; drop conflicting aliases and carry contested keys (#3420)."""
     from three_pass_generate import get_cast_from_data
     if previous:
-        get_cast_from_data(previous)
+        get_cast_from_data(previous, saved=False)
     merged, dropped, conflicts, _, _ = _resolve_cast_window(
         previous, contribution, contested, retry_disputes=retry_disputes)
     if merged:
-        get_cast_from_data(merged)  # Safety invariant: all owners checked together.
+        get_cast_from_data(merged, saved=False)  # Safety invariant: all owners checked together.
     return merged, dropped, conflicts
 
 
@@ -2238,7 +2243,9 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
             if alias_key in contested_in:
                 dropped.append((alias, name, "contested in an earlier window"))
                 continue
-            if not is_cast_alias_allowed(alias, "CHARACTER"):
+            # A protected group spelling can still name this same group.
+            if not (is_cast_alias_allowed(alias, "CHARACTER")
+                    or is_cast_alias_allowed(alias, name)):
                 dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))
                 continue
             if (alias_key in canonical_by_key
@@ -2246,7 +2253,8 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
                     and alias_key not in disputed_prior_keys):
                 dropped.append((alias, name, "it is another character's name"))
                 continue
-            if not _is_build_alias_allowed(alias, "CHARACTER"):
+            if not (_is_build_alias_allowed(alias, "CHARACTER")
+                    or _is_build_alias_allowed(alias, name)):
                 dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))     # get_cast_with_held_aliases may add it.
                 continue
             if alias_key in contested_claims:
@@ -2263,7 +2271,12 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     for name, aliases in accepted_by_name.items():
         # Protected groups (e.g. THE TWINS) still require a retry for two
         # people, even though the speaker guard also blocks each single merge.
-        too_many = name in group_names and len(existing_keys_by_name[name]) >= 2
+        person_keys = {
+            get_speaker_identity_key(alias)
+            for alias in (*by_name[name]["aliases"], *aliases)
+            if is_cast_alias_allowed(alias, "CHARACTER")
+        } if name in group_names else set()
+        too_many = len(person_keys) >= 2
         if aliases and too_many:
             group_refused = True
         for alias in aliases:
@@ -2566,17 +2579,17 @@ class _CastAdmissionError(ValueError):
     """Keep validation detail for the editor, separate from source and write errors."""
 
 
-def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None):
+def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None, kept=frozenset()):
     """Validate and write atomically, then return any identity collisions.
 
     Raises ValueError and writes nothing when generation would refuse the list.
     Takes the list's file lock, so this build and the Editor's save and delete
     serialize; a caller already holding it (it is not re-entrant) passes
-    lock=False.
+    lock=False. ``kept`` has the (alias, name) pairs that an edit found on disk (#3588).
     """
     from three_pass_generate import get_cast_from_data
     try:
-        collisions = get_cast_from_data(cast)["identity_collisions"]
+        collisions = get_cast_from_data(cast, saved=False, kept=kept)["identity_collisions"]
     except ValueError as exc:
         raise _CastAdmissionError(str(exc)) from exc
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

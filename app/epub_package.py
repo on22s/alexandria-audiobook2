@@ -25,13 +25,13 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 import alexandria_alignment
-from alexandria_alignment import (EpubMarkupRefusal, cut_xml_subtrees, decode_epub_markup,
+from alexandria_alignment import (EPUB_HEADING_TAGS, EpubMarkupRefusal, cut_xml_subtrees, decode_epub_markup,
                                   get_ncx_point_target,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal, get_epub_navigation_import_bytes,
                                   get_epub_utf8_recovery, get_epub_xml_parser_encoding,
-                                  get_toc_navigation, is_aria_hidden,
+                                  get_toc_navigation, is_aria_hidden, is_epub_navigation_text_bounded,
                                   is_epub_declaration_usable, is_linear_spine_value,
                                   is_safe_epub_member_name, is_unusable_epub_codec,
                                   read_epub_member_chunk,
@@ -1108,12 +1108,19 @@ class EpubNavigationEvidence:
                 continue  # The chapter reader owns any refusal.
             headings = set()
             fragments = {fragment for _, _, fragment in candidates if fragment}
+            # A link can target the element around a whole chapter, so its
+            # layout can be deep. itertext() below reads it without recursion.
+            if not is_epub_navigation_text_bounded(
+                    root, limit_depth=False, label_scope=lambda node, tag, fragments=fragments: (
+                        int(tag in EPUB_HEADING_TAGS)
+                        + int(tag != 'title' and node.get('id') in fragments))):
+                return None
             anchors = {}
             for node in root.iter():
                 tag = node.tag.rpartition('}')[2]
                 if tag == 'title':
                     continue  # Chapters often repeat the book title in their metadata.
-                if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
+                if tag in EPUB_HEADING_TAGS:
                     headings.add(_normalize_toc_label(''.join(node.itertext())))
                 if node.get('id') in fragments:
                     anchors[node.get('id')] = _normalize_toc_label(''.join(node.itertext()))
@@ -1314,7 +1321,7 @@ def _prepare_navigation_import(raw, member, report, evidence=None):
             if warning['reason'] == 'ambiguous_navigation_encoding':
                 evidence.on_warning(warning)
     if report is not None:
-        if not warnings and get_epub_utf8_recovery(raw) is not None:
+        if prepared is not None and prepared != raw and not warnings and get_epub_utf8_recovery(raw) is not None:
             report.apply_row('encoding_warning', resource=member, reason='recovered_utf8', count=1)
         for warning in warnings:
             report.apply_row('encoding_warning', count=1, **warning)
@@ -1406,6 +1413,10 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             continue
         nav = get_toc_navigation(root)
         if nav is not None:
+            # Only the selected contents subtree supplies link labels.
+            if not is_epub_navigation_text_bounded(nav):
+                decisions.append((nav_member, 'missing_or_malformed_navigation'))
+                continue
             if on_toc is not None:
                 on_toc(nav)
             entries = []
@@ -1493,6 +1504,8 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
         # navigation in the spine or out of it, never a text chapter (review
         # gate 2 MEDIUM-1), and an unprocessable encoding declaration is
         # malformed navigation, not an import failure (#2370).
+        return [], [(ncx_member, 'missing_or_malformed_navigation')]
+    if not is_epub_navigation_text_bounded(root):
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
     entries = []
     for nav_point in root.iter():

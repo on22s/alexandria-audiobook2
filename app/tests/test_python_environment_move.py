@@ -11,6 +11,10 @@ import tempfile
 import time
 import unittest
 
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
+
 ROOT = Path(__file__).resolve().parents[2]
 STUBS = dict.fromkeys(('torchaudio', 'transformers', 'qwen_tts', 'peft', 'llama_cpp', 'fastapi', 'librosa',
                        'soundfile', 'pydub', 'speechbrain'), '')
@@ -62,6 +66,72 @@ console.log(JSON.stringify(require(file).get_computer({platform, gpu, arch, gpu_
                     str(ROOT / 'python_environment.js'), platform, gpu, arch, gpu_target or '')
 
 
+class StartupProbeTests(unittest.TestCase):
+    def test_inherited_output_does_not_hold_the_check_or_leave_a_helper(self):
+        """A helper can start its own session and keep both output handles after the app exits."""
+        import psutil
+
+        probe = run_node("""
+const root = process.argv[1];
+const source = require('fs').readFileSync(root + '/python_environment.js', 'utf8');
+const build = new Function('require', 'module', '__dirname', source + ';return get_capability_probe');
+console.log(JSON.stringify(build(require, {exports: {}}, root)({packages: [], user: 'app', ready: 'ready!'})));
+""", str(ROOT))
+        probe = probe.split('check("the GPU"')[0]
+        program = """
+import os, subprocess, sys, time
+from pathlib import Path
+helper_code = '''
+import signal, sys, time
+from pathlib import Path
+def on_term(*_):
+    print('ready!', file=sys.stderr, flush=True)
+    sys.exit(0)
+if sys.argv[1].endswith('cleanup_output'):
+    signal.signal(signal.SIGTERM, on_term)
+Path('helper_ready').touch()
+time.sleep(8)
+'''
+helper = subprocess.Popen([sys.executable, '-S', '-c', helper_code, sys.argv[1]],
+                          start_new_session=os.name != 'nt')
+with open('pids', 'w') as stream:
+    print(os.getpid(), helper.pid, file=stream)
+while not Path('helper_ready').exists():
+    time.sleep(.01)
+if sys.argv[1].startswith('failure'):
+    sys.exit('startup failed')
+if sys.argv[1].startswith('success'):
+    print('ready!', file=sys.stderr, flush=True)
+if sys.argv[1] == 'success_then_exit':
+    sys.exit(0)
+time.sleep(8)
+"""
+        modes = ['timeout', 'failure', 'success', 'success_then_exit']
+        if sys.platform == 'linux':
+            modes.extend(('failure_cleanup_output', 'timeout_cleanup_output'))
+        for mode in modes:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                script = probe.replace('time.monotonic() + 180', 'time.monotonic() + 1') if mode.startswith('timeout') else probe
+                started = time.monotonic()
+                result = subprocess.run([sys.executable, '-S', '-c', script, folder, '-S', '-c', program, mode],
+                                        text=True, capture_output=True, check=True, timeout=15)
+                elapsed = time.monotonic() - started
+                pids = (Path(folder) / 'pids').read_text().split()
+                alive = [int(pid) for pid in pids if psutil.pid_exists(int(pid))]
+                for pid in alive:
+                    try:
+                        psutil.Process(pid).kill()
+                    except psutil.NoSuchProcess:
+                        pass
+                self.assertEqual([], alive)
+                self.assertLess(elapsed, 5)
+                self.assertEqual(mode.startswith('success'), json.loads(result.stdout.splitlines()[-1])['works']['app'])
+                if mode.startswith('failure'):
+                    self.assertIn('startup failed', result.stdout)
+                if mode.endswith('cleanup_output'):
+                    self.assertIn('ready!', result.stdout)
+
+
 @unittest.skipIf(os.name == 'nt', 'the stand-in interpreters are POSIX scripts')
 class EnvironmentCase(unittest.TestCase):
     environment_name = 'app'
@@ -111,7 +181,9 @@ class EnvironmentCase(unittest.TestCase):
             module.write_text(source)
         python = self.app / name / 'bin' / 'python'
         python.parent.mkdir()
-        python.write_text(f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(site))} exec {shlex.quote(sys.executable)} -S "$@"\n')
+        # The stand-in app uses the same process owner as the installer.
+        search = os.pathsep.join((str(site), str(ROOT / 'app')))
+        python.write_text(f'#!/bin/sh\nPROBE_PID=$$ PYTHONPATH={shlex.quote(search)} exec {shlex.quote(sys.executable)} -S "$@"\n')
         python.chmod(0o755)
 
     def call(self, method, params=None, before='', gpu='nvidia'):
@@ -207,6 +279,51 @@ const Environment = require(path.join(root, 'python_environment.js'));
 
 
 class PythonEnvironmentMoveTests(EnvironmentCase):
+    def test_missing_or_malformed_probe_results_retry_the_install(self):
+        for answer in ('', 'a package message', '{"version":oops}', '{"version":"3.14"}',
+                       '{"version":null,"works":{"torch":true}}', '{"version":"3.14","works":null}',
+                       '{"version":"3.14","works":{"torch":"false"}}'):
+            for check, message in ((self.confirm, 'could not be downloaded'), (self.activate, 'not complete')):
+                with self.subTest(answer=answer, check=check.__name__):
+                    self._reset_app_envs()
+                    self.environment('.env-next', '3.14')
+                    python = self.app / '.env-next' / 'bin' / 'python'
+                    python.write_text(f"#!/bin/sh\nprintf '%s' {shlex.quote(answer)}\n")
+                    done = check()
+                    self.assertEqual(self.plan('.env-next', '3.12', again=True), done.get('value'), done)
+                    self.assertIn(message, done['shown'])
+                    self.assertEqual({}, self.versions())
+
+    @hypothesis_profile.ACTIVE_SETTINGS
+    @given(st.text(max_size=40), st.one_of(st.none(), st.integers(min_value=1, max_value=10)),
+           st.sampled_from(('', '\n', '\r\n', '\npackage exited\n')))
+    @example('3.1', None, '')
+    @example('', 6, '')
+    @example('', 6, '\r\n')
+    @example('', 6, '\npackage exited\n')
+    def test_truncated_final_answer_cannot_activate_an_environment(self, suffix, cut, ending):
+        self._reset_app_envs()
+        self.environment('.env-next', '3.14')
+        python = self.app / '.env-next' / 'bin' / 'python'
+        broken = '{"version": ' + json.dumps(suffix)[:-1]
+        if cut is not None:
+            broken = broken[:cut]
+        python.write_text(python.read_text() + f"printf '%s' {shlex.quote(broken + ending)}\n")
+        done = self.activate()
+        self.assertEqual(self.plan('.env-next', '3.12', again=True), done.get('value'), done)
+        self.assertIn('not complete', done['shown'])
+        self.assertEqual({}, self.versions())
+
+    def test_output_limit_invalidates_an_earlier_answer(self):
+        script = self.root / 'python_environment.js'
+        script.write_text(script.read_text().replace('maxBuffer: 16 * 1024 * 1024', 'maxBuffer: 1024'))
+        self.environment('.env-next', '3.14')
+        python = self.app / '.env-next' / 'bin' / 'python'
+        python.write_text(python.read_text() + "printf '%2048s' x\n")
+        done = self.activate()
+        self.assertEqual(self.plan('.env-next', '3.12', again=True), done.get('value'), done)
+        self.assertEqual({}, self.versions())
+
     def test_first_install_builds_aside_and_becomes_the_environment(self):
         self.assertEqual(self.plan('.env-next', fallback=True), self.select()['value'])
         self.environment('.env-next', '3.14')
@@ -330,7 +447,7 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
 
     def test_app_that_never_answers_is_stopped(self):
         script = self.root / 'python_environment.js'
-        script.write_text(script.read_text().replace('threading.Timer(180,', 'threading.Timer(1,'))
+        script.write_text(script.read_text().replace('time.monotonic() + 180', 'time.monotonic() + 1'))
         self.real_environment('env', STUBS)
         self.real_environment('.env-next', STUBS)
         (self.app / 'app.py').write_text(
@@ -988,7 +1105,7 @@ const runDirect = (target, k, cb) => target.replace_live(place, cb, run1, k);
             tmp_pid = self.root / 'app.pid.tmp'
             (self.app / 'app.py').write_text(
                 f'import os, subprocess, time\nhelper = subprocess.Popen(["sleep", "20"])\nwith open({str(tmp_pid)!r}, "w") as f:\n'
-                '    f.write(f"{os.getpid()} {os.getppid()} {helper.pid}")\n'
+                '    print(os.getpid(), os.environ["PROBE_PID"], helper.pid, os.getppid(), file=f)\n'
                 f'os.replace({str(tmp_pid)!r}, {str(pid_file)!r})\n'
                 'time.sleep(20)\n'
                 'print("Uvicorn running on", flush=True)\n'
@@ -1010,15 +1127,15 @@ const deadline = Date.now() + 10000;
 const timer = setInterval(() => {
   if (fs.existsSync(pidFile)) {
     clearInterval(timer);
-    const [appPid, probePid, helperPid] = fs.readFileSync(pidFile, 'utf8').trim().split(/\\s+/).map(Number);
+    const [appPid, probePid, helperPid, ownerPid] = fs.readFileSync(pidFile, 'utf8').trim().split(/\\s+/).map(Number);
     local[installer] = {};
     const checkDeadline = Date.now() + 3000;
     const check = setInterval(() => {
-      const appAlive = alive(appPid) || alive(helperPid);
+      const appAlive = alive(appPid) || alive(helperPid) || alive(ownerPid);
       const probeAlive = alive(probePid);
       if ((!appAlive && !probeAlive) || Date.now() > checkDeadline) {
         clearInterval(check);
-        if (appAlive) { for (const pid of [appPid, helperPid]) { try { process.kill(pid, 'SIGKILL'); } catch (_) {} } }
+        if (appAlive) { for (const pid of [appPid, helperPid, ownerPid]) { try { process.kill(pid, 'SIGKILL'); } catch (_) {} } }
         if (probeAlive) { try { process.kill(probePid, 'SIGKILL'); } catch (_) {} }
         console.log(JSON.stringify({settled, appAliveAfterStop: appAlive, probeAliveAfterStop: probeAlive}));
         process.exit(0);
@@ -1057,12 +1174,13 @@ global.clearInterval = timer => { open.delete(timer); extra.open = open.size; en
         (folder / 'Scripts' / 'python.exe').symlink_to(folder / 'bin' / 'python')
         started, ended = self.root / 'started', self.root / 'ended'
         (self.app / 'app.py').write_text(
-            f'import os, time\nopen({str(started)!r} + ".part", "w").write(str(os.getppid()))\n'
+            f'import os, time\nopen({str(started)!r} + ".part", "w").write(os.environ["PROBE_PID"])\n'
             f'os.replace({str(started)!r} + ".part", {str(started)!r})\ntime.sleep(20)')
         tools = self.root / 'tools'
         tools.mkdir()
         (tools / 'taskkill').write_text(
-            f'#!/bin/sh\nkill -9 $(pgrep -P "$2") "$2" 2>/dev/null || true\n'
+            '#!/bin/sh\nfor child in $(pgrep -P "$2"); do\n'
+            '  kill -9 $(pgrep -P "$child") "$child" 2>/dev/null || true\ndone\nkill -9 "$2"\n'
             f'echo "$@" > {shlex.quote(str(ended) + ".part")}\n'
             f'mv {shlex.quote(str(ended) + ".part")} {shlex.quote(str(ended))}\n')
         (tools / 'taskkill').chmod(0o755)

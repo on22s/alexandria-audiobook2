@@ -634,7 +634,7 @@ for (const [file, snippet] of callerChecks) {
         clearTimeout: chunkFake.clearTimeout,
         currentBookFilename: 'b1',
         window: {},
-        document: { getElementById: () => ({ children: [{ children: [{}] }], innerHTML: '' }), querySelector: () => null, querySelectorAll: () => [] },
+        document: { getElementById: () => ({ rows: [{}], tHead: {}, replaceChildren() {}, insertAdjacentHTML() {} }), querySelector: () => null, querySelectorAll: () => [] },
         t: (_k, e) => e,
         escapeHtml: s => String(s),
         fetch: (_url, options) => {

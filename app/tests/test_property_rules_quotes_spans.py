@@ -711,7 +711,6 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         rep = pq.validate_segment_quality(source, reply, quote_analysis=analysis, auto_quote_roles=True)
         self.assertTrue(rep["passed"], rep.get("findings"))
 
-    @known_bug('was wrongly accepted')  # Open bug #3938: non-positional quote gate accepts flipped role when same words appear in other role
     @given(WORD_ST, WORD_ST)
     @example("wait", "here")
     def test_q7_repeated_words_flip_refused_issue_3938(self, w1, w2):
