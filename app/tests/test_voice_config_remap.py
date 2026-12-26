@@ -335,6 +335,21 @@ class ChosenVoiceTests(unittest.TestCase):
                           original_speakers={"Ally", "Al", "Bob"}, remaining_speakers={"Álice", "Bob"})
         self.assertEqual({**cards, "Álice": self.RYAN}, saved)
 
+    def test_links_that_never_play_together_do_not_form_a_loop(self):
+        # Bob uses Alice only before Al switches to Bob's second voice.
+        bob = {"type": "ensemble", "members": ["Alice", "Zed"], "versions": {"solo": self.RYAN},
+               "version_timeline": [{"from_index": 2, "version_id": "solo"}]}
+        al = {**self.SERENA, "versions": {"later": {"alias_of": "Bob"}},
+              "version_timeline": [{"from_index": 3, "version_id": "later"}]}
+        cards = {"AL": al, "Alice": self.UNSET, "Bob": bob, "Zed": self.RYAN}
+        saved = self.join(cards, original_speakers={"Al", "Bob", "Zed"}, remaining_speakers={"Alice", "Bob", "Zed"})
+        self.assertEqual(al, {key: saved["Alice"][key] for key in al})
+        # One line of overlap would make Alice a member of her own group.
+        early = {**al, "version_timeline": [{"from_index": 1, "version_id": "later"}]}
+        overlap = {**cards, "AL": early}
+        self.assertEqual(overlap, self.join(overlap, original_speakers={"Al", "Bob", "Zed"},
+                                            remaining_speakers={"Alice", "Bob", "Zed"}))
+
     def test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one(self):
         for label, alice in {"as the page saves it": self.UNSET, "a note": {"description": "Kind."}, "a type": {"type": "custom"},
                              "a seed": {"seed": 9}, "nothing": {}, "null": None}.items():

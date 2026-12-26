@@ -1435,6 +1435,34 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
                     self.assert_kept(book, rows[2], book.rows[2], "Alice")
                     self.assert_reset(rows[4], book.rows)
 
+    def test_a_join_does_not_send_a_borrowed_voice_change_back_to_its_owner(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Al", "Come inside."), ("Zed", "Hello."), ("Bob", "Welcome."), ("Alice", "Thank you."))]
+        unset = {"type": "custom", "voice": "Aiden", "seed": -1}
+        for link in ({"alias_of": "Alice"}, {"type": "ensemble", "members": ["Alice", "Zed"]}):
+            for borrowed in (True, False):
+                with self.subTest(link=link, borrowed=borrowed):
+                    timed = {**PRESET, "versions": {"later": link},
+                             "version_timeline": [{"from_index": 0, "version_id": "later"}]}
+                    cards = {"Alice": unset, "Zed": SERENA, "Bob": timed if borrowed else PRESET,
+                             "AL": {"alias_of": "Bob"} if borrowed else timed}
+                    book = self.seed_book(entries, cards)
+                    self.review_through_route(book, entries, registry={"Al": "Alice"})
+                    saved = json.loads(book.voices_path.read_bytes())
+                    rows = book.manager.load_chunks()
+                    self.assertEqual("Alice", rows[0]["speaker"])
+                    _refuse_unusable_voices(rows, [0, 2, 3], voices=saved)
+                    key, voices, _ = get_chunk_render_voice_selection(saved, "Alice", rows[0], 0)
+                    self.assertEqual("Aiden", voices[key]["voice"])
+                    if borrowed:
+                        self.assertEqual(timed, saved["Bob"])
+                    if "members" in link:
+                        self.assert_reset(rows[0], book.rows)
+                    else:
+                        self.assert_kept(book, rows[0], book.rows[0], "Alice")
+                    for index in (2, 3):
+                        self.assert_kept(book, rows[index], book.rows[index], entries[index]["speaker"])
+
     def test_a_join_preserves_which_alias_the_version_uses(self):
         entries = [{"speaker": speaker, "text": text} for speaker, text in (
             ("Bob", "Welcome."), ("Zed", "Good afternoon."), ("Al", "Come inside."))]

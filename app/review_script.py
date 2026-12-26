@@ -2087,8 +2087,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     for source, root in sources.items():
         by_root.setdefault(root, []).append(source)
 
-    def get_line_voices(name, line):
-        speaker, cards, _ = get_chunk_render_voice_selection(cfg, name, {}, line)
+    def get_line_voices(voices, name, line):
+        speaker, cards, _ = get_chunk_render_voice_selection(voices, name, {}, line)
         voice = cards.get(speaker)
         if not voice:
             return ()
@@ -2104,7 +2104,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         voices = {}
         try:
             for line in get_voice_change_lines(cfg):
-                line_voices = get_line_voices(name, line)
+                line_voices = get_line_voices(cfg, name, line)
                 if not line_voices:
                     return False
                 for voice in line_voices:
@@ -2113,19 +2113,19 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             return False
         return all(_is_voice_finished(voice) and (is_usable is None or is_usable(voice)) for voice in voices.values())
 
-    def is_broken(name, *, unused):
+    def is_broken(voices, name, *, require_all):
         """Keep a card already in use if any line speaks. A new name should not inherit a broken change.
 
         A missing recording is still a chosen voice. Generation reports the missing file."""
         def has_voice(line):
             try:
-                return bool(get_line_voices(name, line))
+                return bool(get_line_voices(voices, name, line))
             except (TypeError, ValueError):  # a loop, or a member without a voice
                 return False
 
         try:
-            check = all if unused else any
-            return not check(has_voice(line) for line in get_voice_change_lines(cfg))
+            check = all if require_all else any
+            return not check(has_voice(line) for line in get_voice_change_lines(voices))
         except AttributeError:  # Generation reports a malformed legacy style on its own line.
             return False
 
@@ -2136,7 +2136,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             target, _ = get_voice_card_entry(cfg, root, same_person_only=True)
             new_spelling = original_speakers is not None and root not in original_speakers and root not in cfg
             unused = new_spelling and not (remaining.get(target, set()) - {root})
-            if target not in (None, root) and cfg[target] and is_broken(target, unused=unused):
+            if target not in (None, root) and cfg[target] and is_broken(cfg, target, require_all=unused):
                 target = None
             # A new spelling need not inherit an unused card if the surviving
             # and incoming speakers agree. Never overrule an exact choice.
@@ -2457,6 +2457,15 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
 
     while True:
         result, conflicts, gone, unchanged_targets = get_plan()
+        # A borrowed version can point back to the new owner. Check the
+        # actual voices at each change, since two links may never play together.
+        broken = {key for key in (replaced - deferred) & cfg.keys()
+                  if cfg[key] and is_broken(result, key, require_all=True)
+                  and not is_broken(cfg, key, require_all=True)}
+        if broken:
+            proposed.update((key, cfg[key]) for key in broken)
+            deferred.update(broken)
+            continue
         retry = False
         for spellings, _ in conflicts:
             targets = {cards_of_roots[n] for n in spellings if n in cards_of_roots} & (proposed.keys() - deferred)
