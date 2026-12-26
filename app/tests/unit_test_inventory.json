@@ -13030,6 +13030,7 @@
     , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_issue_3914_reproducer_jose_matches_ascii_cast_before_period"
     , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_period_guard_still_blocks_initials_aliases_partials_abbreviations_and_distinct_letters"
     , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_period_needs_a_complete_tag_before_using_the_accent_match"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_quoted_nickname_then_surname_with_verblike_word_keeps_speaker_open"
     , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_reverse_direction_plain_tag_matches_accented_cast_before_period"
   ]
   , "test_issue_3942_editor_idle_cancel": [

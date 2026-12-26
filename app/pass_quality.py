@@ -13738,9 +13738,9 @@ _TAG_PERIOD = re.compile(r"[ \t]*\.")
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>(?:{_TAG_ALIAS_TITLE}[ \t]+)?{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
-    rf"(?:{_SOURCE_TAG_VERBS}(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
-    rf"(?:told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
-    rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
+    rf"(?:(?P<verb_before>{_SOURCE_TAG_VERBS})(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
+    rf"(?P<verb_told>told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
+    rf"(?P<verb_after>{_SOURCE_TAG_VERBS})[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
     r"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
 _TAG_QUOTE_PAIRS = frozenset(_PAIRED).union(_SINGLE_QUOTE_OPEN_CLOSE.items())
@@ -21032,7 +21032,13 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # A quoted nickname can end in punctuation too. Read the neighboring
         # reporting clause before using the quote as a sentence boundary.
         next_tail = _get_direct_tag_tail(source_text[end + 1:end + 160])
-        return _get_direct_speech_tag(next_tail, roster_keys) is not None
+        next_tag = _get_direct_speech_tag(next_tail, roster_keys)
+        if next_tag is None:
+            return False
+        # A surname like "Al Said" or "Said Ali" can match the tag pattern.
+        # Require a lowercase verb before using a second quote to end this tag.
+        verb = next_tag["verb_before"] or next_tag["verb_told"] or next_tag["verb_after"]
+        return verb.islower()
 
     def resolve_tag_speaker(match, span_pos, after):
         """Speaker named by a direct or continuation tag, or None when unsure."""

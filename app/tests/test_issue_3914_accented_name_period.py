@@ -252,6 +252,39 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
         self.assertEqual(({}, {}), get_attribution_tag_proofs(
             rows, "“Yes,” said Sra. “Lola” Vega.", {"ŚRA", "ANA VEGA"}))
 
+    def test_quoted_nickname_then_surname_with_verblike_word_keeps_speaker_open(self):
+        for tag, false_match, speaker in (
+            ('said Sra. “La Jefa!” Al Said.', "ŚRA", "LUCIA AL SAID"),
+            ('said Dra. “N. A.” Said Ali.', "DRÁ", "NADIA SAID ALI"),
+            ('said Sra. “L. V.” Vega Replied.', "ŚRA", "LUCIA VEGA REPLIED"),
+            ('said Dra. “N. A.” Called Ali.', "DRÁ", "NADIA CALLED ALI"),
+            ('said Dra. “N. A.” Ali Asked.', "DRÁ", "NADIA ALI ASKED"),
+            ('said Dra. “N. A.” Ali Told Mira.', "DRÁ", "NADIA ALI TOLD MIRA"),
+        ):
+            with self.subTest(tag=tag):
+                source = f"“Yes,” {tag}"
+                cast = {false_match, speaker}
+                self.assertEqual({}, get_attribution_tag_evidence(self.ROW, source, cast))
+                self.assertTrue(validate_attribution(
+                    self.ROW, [{"n": 0, "speaker": speaker}],
+                    source_text=source, known_names=cast)["passed"])
+
+        # Only the earlier quote needs a lowercase verb in the next tag.
+        # The next quote keeps its own direct speaker in either case.
+        rows = self.ROW + [{"type": "SPOKEN", "text": "Go!"}]
+        for tag, expected in (
+            ("Mira said.", {0: "JOSE", 1: "MIRA"}),
+            ("said Mira.", {0: "JOSE", 1: "MIRA"}),
+            ("Mira told him.", {0: "JOSE", 1: "MIRA"}),
+            ("Mira tells him.", {0: "JOSE", 1: "MIRA"}),
+            ("Mira Said.", {1: "MIRA"}),
+            ("SAID Mira.", {1: "MIRA"}),
+            ("Mira toLd him.", {1: "MIRA"}),
+        ):
+            with self.subTest(tag=tag):
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    rows, f"“Yes,” said José. “Go!” {tag}", {"JOSE", "MIRA"}))
+
     def test_accent_match_requires_the_resolved_speaker_to_be_a_direct_cast_name(self):
         # JO SE redirects the cast spelling. JOS É redirects the source spelling.
         for name, label, alias in (
