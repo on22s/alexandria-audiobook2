@@ -24,6 +24,7 @@ function classes() {
 function node() {
     return {style: {}, classList: classes(), attributes: {}, textContent: '', innerText: '',
             hidden: false,
+            replaceChildren() {},
             setAttribute(n, v) { this.attributes[n] = String(v); },
             removeAttribute(n) { delete this.attributes[n]; }};
 }
