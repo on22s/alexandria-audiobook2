@@ -197,6 +197,59 @@ class ChosenVoiceTests(unittest.TestCase):
         saved = self.join(cards, remaining_speakers={"Alice", "ALICE"})
         self.assertEqual({"Alice": self.CLONE, "ALICE": cards["ALICE"], "Reader": cards["Reader"]}, saved)
 
+    def test_a_broken_card_under_another_spelling_does_not_replace_the_joined_voice(self):
+        broken = {"a link to a name without a card": {"alias_of": "Reader"}, "a link to her other spelling": {"alias_of": "alice"},
+                  "a loop": {"alias_of": "Loop"}, "a group without a member": {"type": "ensemble", "members": ["Reader", "Bob"]}}
+        for label, card in broken.items():
+            with self.subTest(label):  # Al spoke, so his voice must not go
+                cards = {"ALICE": card, "Loop": {"alias_of": "ALICE"}, "Bob": self.RYAN}
+                self.assertEqual({**cards, "Alice": self.SERENA}, self.join({**cards, "Al": self.SERENA}, remaining_speakers={"Alice", "Bob"}))
+        # A clone whose recording is missing was chosen. It stays, and generation says what is missing.
+        cards = {"ALICE": self.CLONE, "Al": self.SERENA}
+        self.assertEqual({"ALICE": self.CLONE}, self.join(cards, is_usable=lambda card: card.get("type") != "clone"))
+
+    def test_a_change_that_spoke_as_alice_keeps_her_voice_when_she_takes_the_card(self):
+        point = {"version_timeline": [{"from_index": 4, "version_id": "later"}]}
+        for source, target in itertools.product(("Al", "AL"), ("Alice", "ALICE")):
+            for schedule, speakers in ((point, {"Alice"}), ({}, {"Alice"}), (point, {"Alice", "Ál"})):
+                with self.subTest(source=source, target=target, schedule=schedule, speakers=speakers):
+                    cards = {source: {**self.SERENA, "versions": {"later": {"alias_of": target}}, **schedule}, target: self.UNSET}
+                    saved = self.join(cards, remaining_speakers=speakers)
+                    self.assertEqual("Serena", saved[target]["voice"])
+                    later = saved[target]["versions"]["later"]
+                    self.assertEqual((None, "Aiden"), (later.get("alias_of"), later["voice"]))
+
+    def test_a_new_spelling_does_not_import_a_broken_later_change(self):
+        old = {**self.RYAN, "versions": {"late": {"alias_of": "Missing"}},
+               "version_timeline": [{"from_index": 2, "version_id": "late"}]}
+        cards = {"ALICE": old, "Al": self.SERENA}
+        saved = self.join(cards, original_speakers={"Al"}, remaining_speakers={"Alice"})
+        self.assertEqual({"ALICE": old, "Alice": self.SERENA}, saved)
+        # The same change on a card already in use is for its owner to repair.
+        self.assertEqual({"ALICE": old}, self.join(cards, original_speakers={"Alice", "Al"},
+                                                    remaining_speakers={"Alice"}))
+
+    def test_an_active_group_does_not_lose_a_second_copy_of_the_same_voice(self):
+        for names in (["Al", "Ally"], ["Al", "Alice"], ["Al", "Al"]):
+            cards = {"Alice": self.RYAN, "Al": self.RYAN, "Ally": self.RYAN,
+                     "Bob": {"alias_of": "Both"}, "Both": {"type": "ensemble", "members": names}}
+            saved = self.join(cards, {"Al": "Alice", "Ally": "Alice"}, remaining_speakers={"Alice", "Bob"})
+            self.assertEqual(names, saved["Both"]["members"])
+            for member in names:
+                self.assertEqual(self.RYAN, saved[member])
+
+    def test_a_surviving_source_spelling_does_not_split_from_its_other_voice(self):
+        cards = {"AL": self.SERENA, "Ál": {"alias_of": "Al"}, "Al": self.SERENA, "ALICE": self.RYAN}
+        saved = self.join(cards, original_speakers={"AL", "Ál", "Al"}, remaining_speakers={"AL", "Ál", "Alice"})
+        self.assertEqual(cards, saved)
+
+    def test_an_identical_seed_can_leave_the_shared_spelling_in_place(self):
+        from utils import character_voice_seed
+        # This seed is the default for ALICE but an explicit choice for Al.
+        card = {**self.UNSET, "seed": character_voice_seed("ALICE")}
+        saved = self.join({"ALICE": card, "Al": dict(card)}, remaining_speakers={"Alice", "Álice"})
+        self.assertEqual({"ALICE": card}, saved)
+
     def test_an_alias_used_only_by_the_other_spelling_follows_the_join(self):
         timed = {**self.SERENA, "versions": {"later": self.CLONE},
                  "version_timeline": [{"from_index": 2, "version_id": "later"}]}
