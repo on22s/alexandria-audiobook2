@@ -227,7 +227,12 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
     # The dispatch walk reads stored keys, including links to a joined card.
-    joined_cards = {get_voice_config_key(name, old_voices) for name in {*joined, *joined.values()}}
+    joined_cards = set()
+    for name in {*joined, *joined.values()}:
+        try:
+            joined_cards.add(get_voice_config_key(name, old_voices))
+        except AttributeError:  # A malformed voice is handled by the per-row retention check.
+            joined_cards.add(name)
     reached = {}
     adapters, busy_folders = {}, set()
 

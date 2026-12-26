@@ -37,7 +37,7 @@ from take_retention import make_retained_take
 from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_generation_model_binding import config as gen_config
 from tests.test_support import intercept_book_publications
-from tts import get_chunk_render_voice_selection
+from tts import get_chunk_render_voice_selection, resolve_flat_ensemble_members
 
 
 PRESET = {"type": "custom", "voice": "Ryan", "seed": 42}
@@ -180,6 +180,26 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
                 self.assert_kept(book, rows[index], book.rows[index], "Alice")
             else:
                 self.assert_reset(rows[index], book.rows)
+
+    @example("Alice", "Álice", "ÁL", False)
+    @example("ALICE", "Álice", "Al", True)
+    @given(st.sampled_from(["Alice", "ALICE", "ÁLICE", "Alice."]),
+           st.sampled_from(["Álice", "alice", "ALICE", "A\u0301lice"]),
+           st.sampled_from(["Al", "AL", "ÁL"]),
+           st.booleans())
+    def test_a_shared_source_and_destination_keep_the_other_spellings_voices(
+            self, target, other, source, second_join):
+        """Only Alice changes voice, even if another join has no card to move."""
+        unassigned = {"type": "custom", "voice": "Aiden", "seed": -1}
+        cards = {target: unassigned, source: SERENA}
+        mapping = {"Al": "Alice"}
+        if second_join:
+            mapping["Ally"] = other
+        saved, _ = review_script._remapped_voice_config(
+            cards, mapping, remaining_speakers={"Alice", other, "Ál"})
+        for name, expected in (("Alice", SERENA), (other, unassigned), ("Ál", SERENA)):
+            key, voices, _ = get_chunk_render_voice_selection(saved, name, {}, 0)
+            self.assertEqual(expected, voices.get(key))
 
     def test_saved_review_moves_a_legacy_card_with_its_voice_changes(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -870,6 +890,25 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
                 self.assert_kept(book, rows[0], book.rows[0], "Alice")
                 self.assert_reset(rows[2], book.rows)
 
+    def test_group_members_survive_two_voice_changes_with_the_same_fallback_index(self):
+        # The group starts on Alice's first line and ends on her second. The saved indices alone hide it.
+        for target, source in (("Alice", "Al"), ("ALICE", "AL")):
+            with self.subTest(target=target):
+                book = self.seed_book(self.BEFORE, {"Bob": SERENA, "Carol": SERENA})
+                group = {"type": "ensemble", "members": [source, "Bob"]}
+                points = [{"from_index": 2, "from_uid": book.rows[i]["uid"], "version_id": version}
+                          for i, version in ((0, "group"), (2, "solo"))]
+                card = {**CLONE, "versions": {"group": group, "solo": CLONE}, "version_timeline": points}
+                book.voices_path.write_bytes(encode({target: card, source: PRESET, "Bob": SERENA, "Carol": SERENA}))
+                rows = self.publish_review(book, self.AFTER, {"Al": "Alice"})
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual(PRESET, saved.get(source))
+                effective = resolve_timeline_anchors(saved, rows)
+                key, voices, _ = get_chunk_render_voice_selection(effective, "Alice", rows[0], 0)
+                self.assertEqual([source, "Bob"], resolve_flat_ensemble_members(voices, voices[key]))
+                self.assert_kept(book, rows[0], book.rows[0], "Alice")
+                self.assert_reset(rows[2], book.rows)
+
     def test_a_card_linked_to_the_joined_name_takes_its_voice(self):
         cases = {"as the page saves it": {"Alice": self.LINKED},
                  "with an old voice under the link": {"Alice": {**SERENA, "alias_of": "Al"}},
@@ -1057,6 +1096,50 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         self.assertEqual(1, len(captured_commands))
         self.assertEqual("review", captured_commands[0][0])
         self.assertIn("--dedupe-speakers", captured_commands[0][1])
+
+    def test_a_join_preserves_the_voice_of_a_spelling_still_in_the_script(self):
+        default = {"type": "custom", "voice": "Aiden", "seed": -1}
+        for middle, cards, original, winner in (
+                ("Ál", {"ÁL": SERENA, "Alice": PRESET}, SERENA, PRESET),
+                ("Ál", {"ÁL": SERENA, "Alice": default}, SERENA, SERENA),
+                ("Álice", {"Al": SERENA, "ÁLICE": default}, default, SERENA),
+                ("Álice", {"Al": SERENA, "Alice": default}, default, SERENA),
+                ("Álice", {"Al": SERENA, "ALICE": default}, default, SERENA),
+                ("Álice", {"Al": SERENA, "ÁLICE": CLONE}, CLONE, CLONE)):
+            with self.subTest(middle=middle, cards=cards):
+                entries = [{"speaker": "Alice", "text": "The door opened."},
+                           {"speaker": middle, "text": "I heard it."},
+                           {"speaker": "Al", "text": "So did I."}]
+                book = self.seed_book(entries, cards)
+                self.review_through_route(book, entries)
+                rows = ProjectManager(str(book.root)).load_chunks()
+                self.assertEqual(["Alice", middle, "Alice"], [row["speaker"] for row in rows])
+                saved = json.loads(book.voices_path.read_bytes())
+                for index, expected in enumerate((winner, original, winner)):
+                    key, voices, _ = get_chunk_render_voice_selection(saved, rows[index]["speaker"], rows[index], index)
+                    self.assertEqual(expected, voices.get(key))
+                self.assert_kept(book, rows[1], book.rows[1], middle)
+                if winner == SERENA:
+                    self.assert_reset(rows[0], book.rows)
+                    self.assert_kept(book, rows[2], book.rows[2], "Alice")
+                else:
+                    self.assert_kept(book, rows[0], book.rows[0], "Alice")
+                    self.assert_reset(rows[2], book.rows)
+                if winner == CLONE:
+                    self.assertEqual({"ÁLICE": CLONE}, saved)
+
+    def test_malformed_style_on_an_alternate_card_does_not_stop_other_lines(self):
+        entries = [{"speaker": "Alice", "text": "The bell rang."},
+                   {"speaker": "Bob", "text": "I will get it."},
+                   {"speaker": "Al", "text": "Wait."}]
+        damaged = {**CLONE, "style_timeline": [{"from_index": 0, "character_style": 27}]}
+        cards = {"ALICE": damaged, "alice": CLONE, "Al": SERENA, "Bob": PRESET}
+        book = self.seed_book(entries, cards)
+        self.review_through_route(book, entries)
+        self.assertEqual(cards, json.loads(book.voices_path.read_bytes()))
+        rows = ProjectManager(str(book.root)).load_chunks()
+        self.assertEqual("Alice", rows[2]["speaker"])
+        self.assert_kept(book, rows[1], book.rows[1], "Bob")
 
     def test_review_script_route_with_stand_in_model_keeps_finished_audio_on_disk(self):
         before = [

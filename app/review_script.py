@@ -2025,7 +2025,7 @@ def _is_voice_usable(card, config, busy_folders=None):
         return False
 
 
-def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
+def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=(), is_usable=None):
     """Return (remapped_config, moved) without touching `cfg`.
 
     Joining Al into Alice keeps Alice's saved spelling, if she has one. Who speaks with it:
@@ -2037,32 +2037,53 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
     were saved to choose from and the lines that use a whisper or shout recording. Links and groups that named Al now name Alice. A link that
     leads to no voice stays as it is, so generation still refuses the line and says why.
 
+    `remaining_speakers` names everyone in the edited script. A card may still serve another spelling.
     `is_usable` tells about a card what the cards cannot tell: whether the files and the TTS mode allow it.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
     from replaced_voice_lines import get_voice_card_entry
     from speaker_identity import get_joined_names
-    from tts import (VERSION_OVERLAY_EXCLUDED, get_chunk_render_voice_selection, get_ensemble_member_names, get_voice_alias,
-                     get_voice_change_lines, iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
+    from tts import (VERSION_OVERLAY_EXCLUDED, get_chunk_render_voice_selection, get_ensemble_member_names,
+                     get_voice_alias, get_voice_change_lines, get_voice_config_for_version, get_voice_config_key,
+                     iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
     from voice_candidates import get_refused_fields
     from voice_collisions import is_split_person
 
     if is_voice_config_depth_exceeded(cfg):
         raise ValueError("Voice configuration nesting exceeds maximum supported depth")
+
+    def get_stored_key(speaker, voices):
+        try:
+            return get_voice_config_key(speaker, voices)
+        except AttributeError:  # Generation reports a malformed legacy style on its own line.
+            return None
+
     # Resolve the script names once, before moving any cards. Saved links and
     # ensemble members below name exact keys, just as they do in the renderer.
-    joined, kept = {}, set()
-    for name, root in get_joined_names(mapping).items():
-        source, _ = get_voice_card_entry(cfg, name, same_person_only=True)
-        if source is None:
+    script_joins = get_joined_names(mapping)
+    remaining = {}
+    for speaker in remaining_speakers if script_joins else ():
+        key = get_stored_key(speaker, cfg)
+        if key in cfg:
+            remaining.setdefault(key, set()).add(speaker)
+    joined, shared_targets, protected = {}, {}, set()
+    for name, root in script_joins.items():
+        try:
+            source, _ = get_voice_card_entry(cfg, name, same_person_only=True)
+            if source is None:
+                continue
+            target, _ = get_voice_card_entry(cfg, root, same_person_only=True)
+            if source == target or (target is None and is_split_person(cfg, root)):
+                continue  # already one card, or conflicting voices that the renderer cannot choose between
+        except AttributeError:  # Leave the implicated saved cards available for repair.
             continue
-        target, _ = get_voice_card_entry(cfg, root, same_person_only=True)
-        if source == target or (target is None and is_split_person(cfg, root)):
-            continue  # already one card, or conflicting voices that the renderer cannot choose between
+        if target is not None and remaining.get(target, set()) - {root}:
+            shared_targets[root] = target
+            target = root
         joined[source] = target or root
         if name in (keep_sources or ()):
-            kept.add(source)
-    kept.update(joined.values())  # another script spelling may still use this key as its destination
+            protected.add(source)
+    kept = {*remaining, *protected, *joined.values()}
     gone = {name: root for name, root in joined.items() if name not in kept}
 
     def get_linked_card(card, root):
@@ -2108,16 +2129,20 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
         return all(_is_voice_finished(voice) and (is_usable is None or is_usable(voice)) for voice in voices.values())
 
     def get_joined_card(root):
-        own, names = cfg.get(root), [name for name in joined if joined[name] == root]
+        own_key = shared_targets.get(root, root)
+        own, names = cfg.get(own_key), [name for name in joined if joined[name] == root]
         cards = [cfg[name] for name in names if isinstance(cfg[name], dict)]
         if not isinstance(own, dict) or not own:
             own = None
         voice = linked = get_linked_card(own, root)
-        chosen = linked is not None or _has_own_voice(root, own)
+        chosen = linked is not None or _has_own_voice(own_key, own)
         if not chosen or linked is None and _is_voice_missing(own, is_usable):
-            # A name that stays in the script is still a character of its own. It only fills an empty place.
-            voice = next((cfg[name] for name in names if (name in gone or own is None) and _has_own_voice(name, cfg[name])
-                          and can_speak(name) and not speaks_through(cfg[name], root)), None)
+            # A protected speaker can only fill an empty place. An ordinary
+            # shared source can supply a voice without moving its card.
+            voice = next((cfg[name] for name in names
+                          if (name in gone or own is None or name in remaining and name not in protected)
+                          and _has_own_voice(name, cfg[name]) and can_speak(name)
+                          and not speaks_through(cfg[name], root)), None)
         if voice is None and own is None:
             if not cards:
                 return cfg[root] if root in cfg else cfg[names[0]]
@@ -2175,14 +2200,60 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
                         if key in _CARD_VOICE_FIELDS and key not in VERSION_OVERLAY_EXCLUDED}}
         return get_renamed_card(state, owner)
 
-    result = dict(cfg)
+    def get_anchored_group_members(voices, root):
+        """Keep dependencies that a UID can bring into use at a different line."""
+        pending, seen, members = [(root, False)], set(), set()
+        anchored = False
+        while pending:
+            name, member = pending.pop()
+            if (name, member) in seen:
+                continue
+            seen.add((name, member))
+            if member:
+                members.add(name)
+            card = voices.get(name)
+            if not isinstance(card, dict):
+                continue
+            states = [card]
+            timeline = card.get("version_timeline")
+            for point in timeline if isinstance(timeline, (list, tuple)) else ():
+                if isinstance(point, dict):
+                    anchored |= bool(point.get("from_uid"))
+                    version = point.get("version_id")
+                    if isinstance(version, str):
+                        states.append(get_voice_config_for_version(card, version))
+            for state in states:
+                alias = get_voice_alias(state)
+                if alias:
+                    pending.append((alias, member))
+                elif not member and voice_category(state) == "ensemble":
+                    pending.extend((name, True) for name in get_ensemble_member_names(state))
+        return members if anchored else set()
+
+    result, unchanged_targets = dict(cfg), {}
     for root in dict.fromkeys(joined.values()):
-        result[root] = get_joined_card(root)
+        card = get_joined_card(root)
+        if root in shared_targets and card == cfg[shared_targets[root]]:
+            unchanged_targets[root] = shared_targets[root]
+        else:
+            result[root] = card
+    # If Alice owns the old key, changing it would change Álice too. Adding
+    # Alice beside ALICE can also make the lookup for Álice ambiguous.
+    for root, key in shared_targets.items():
+        if root in unchanged_targets:
+            continue
+        for speaker in remaining[key]:
+            if speaker not in result and (key == root or get_stored_key(speaker, result) != key):
+                result[speaker] = cfg[key]
+    gone = {name: unchanged_targets.get(root, root) for name, root in gone.items()}
     if gone:
         # A group cannot take itself as a member. Keep the card it still
         # needs, including through a link or a change of voice mid-book.
         lines = get_voice_change_lines(result)
         for root in set(gone.values()):
+            for name in get_anchored_group_members(result, root):
+                if gone.get(name) == root:
+                    del gone[name]
             for line in lines:
                 try:
                     path = iter_dispatch_voice_names(result, root, line)
@@ -2199,8 +2270,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
             if isinstance(card.get("versions"), dict):
                 card["versions"] = {version: get_renamed_state(state, name) if isinstance(state, dict) else state
                                     for version, state in card["versions"].items()}
-    moved = len(gone) + sum(root not in cfg or result[root] != cfg[root]
-                            for name, root in joined.items() if name not in gone)
+    moved = len(gone) + len({root for name, root in joined.items()
+                            if name not in gone and root not in unchanged_targets
+                            and (root not in cfg or result[root] != cfg[root])})
     try:
         return copy.deepcopy(result), moved
     except RecursionError as error:
@@ -2208,7 +2280,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
 
 
 def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, strict=False,
-                        expected_sha256=None, stage_only=False, keep_sources=(), is_usable=None):
+                        expected_sha256=None, stage_only=False, keep_sources=(), remaining_speakers=(), is_usable=None):
     """Rename voice keys; optionally stage bytes for a shared commit."""
     import hashlib
     def result(moved, identity=None, staged=None):
@@ -2252,7 +2324,8 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                     cfg = None
             if cfg is None:
                 return result(0, get_review_sidecar_identity(voice_config_path))
-            cfg, moved = _remapped_voice_config(cfg, mapping, keep_sources=keep_sources, is_usable=is_usable)
+            cfg, moved = _remapped_voice_config(cfg, mapping, keep_sources=keep_sources,
+                                                 remaining_speakers=remaining_speakers, is_usable=is_usable)
             staged = cfg if moved else None
             staged_payload = (json.dumps(cfg, ensure_ascii=False, indent=2,
                                  allow_nan=False).encode('utf-8') if moved else None)
@@ -5250,6 +5323,7 @@ def main():
             'aliases': get_review_sidecar_identity(getattr(args, 'alias_registry', None)),
             'voice': get_review_sidecar_identity(getattr(args, 'remap_voice_config', None))}
     post_dedupe_companions = observed_companion_identities()
+    remaining_voice_speakers = set()
     if args.dedupe_speakers and not review_complete:
         print("\nSkipping speaker alias resolution until review is complete.")
     elif args.dedupe_speakers:
@@ -5270,6 +5344,11 @@ def main():
             post_dedupe_companions['aliases'] = dedupe_alias_expected
         for idx, key, new_value in dedupe_changes:
             all_corrected[idx][key] = new_value
+        if dedupe_map:
+            from project import get_speaker
+            remaining_voice_speakers = {
+                speaker for entry in all_corrected if isinstance(speaker := get_speaker(entry), str)
+            }
         if speakers_merged > 0:
             print(f"Merged {len(dedupe_map)} alias label(s), updating {speakers_merged} entries.")
         else:
@@ -5290,7 +5369,8 @@ def main():
                     args.remap_voice_config, dedupe_map, return_identity=True, strict=True,
                     expected_sha256=(companions.get('voice') or {}).get('sha256')
                     if isinstance(companions, dict) else None, stage_only=True,
-                    keep_sources=preserved_voice_sources, is_usable=is_voice_usable)
+                    keep_sources=preserved_voice_sources, remaining_speakers=remaining_voice_speakers,
+                    is_usable=is_voice_usable)
                 if voice_identity is not None:
                     companions['voice'] = voice_identity
                 if moved:
@@ -5355,7 +5435,8 @@ def main():
         if any(is_bracket_system_row(entry) for entry in all_corrected)
         else ()
     )
-    voice_remapper = partial(_remapped_voice_config, keep_sources=preserved_voice_sources, is_usable=is_voice_usable)
+    voice_remapper = partial(_remapped_voice_config, keep_sources=preserved_voice_sources,
+                             remaining_speakers=remaining_voice_speakers, is_usable=is_voice_usable)
     if publication_withheld:
         pass
     elif active_review:
