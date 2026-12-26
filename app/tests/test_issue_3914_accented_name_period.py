@@ -21,6 +21,7 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
         cast = {"JOSE", "MIRA"}
         for source in (
             "“Yes,” said José.",
+            "“Yes,” whispered José.",
             "“Yes,” said José!",
             "“Yes,” said José quietly.",
             "“Yes,” said Jose.",
@@ -79,7 +80,19 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
         source = "“Yes,” said José. “And now.”"
         cast = {"JOSE", "MIRA"}
         found = dict(get_attribution_tag_evidence(rows, source, cast, {}))
-        self.assertEqual({0: "JOSE", 1: "JOSE"}, found)
+        self.assertEqual({}, found)
+        reply = [{"n": 0, "speaker": "JOSE"}, {"n": 1, "speaker": "MIRA"}]
+        self.assertTrue(validate_attribution(
+            rows, reply, source_text=source, known_names=cast)["passed"])
+        exact = source.replace("José", "Jose")
+        self.assertEqual({0: "JOSE", 1: "JOSE"}, get_attribution_tag_evidence(rows, exact, cast))
+
+        # The paragraph check can read "Said" as the speaker's alias before
+        # the verb "said". The bare reply still needs independent evidence.
+        self.assertEqual(({}, {}), get_attribution_tag_proofs(
+            [{"type": "SPOKEN", "text": "And now."}],
+            "“Yes!” Said Said-Alí. “And now.”",
+            {"SAID-ALI", "SAID", "MIRA"}, {"SAID": "SAID-ALI"}))
 
     def test_combining_stress_mark_alias_source_matches_main_key_before_period(self):
         # Main's pre-fold identity key already joins Ива́н / ИВАН́ onto ИВАН, so
@@ -166,6 +179,7 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
 
     def test_folded_initial_or_abbreviation_does_not_overrule_a_valid_reply(self):
         for tag, false_match, actual in (
+            ("said É.", "E", "ÉTIENNE MARCH"),
             ("said É. March.", "E", "ÉTIENNE MARCH"),
             ("whispered E\u0301. March.", "E", "ÉTIENNE MARCH"),
             ("replied E. March.", "É", "ELIAS MARCH"),
@@ -175,11 +189,15 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
             ("said St. Clair.", "ŚT", "CLARA"),
             ("asked Cmdr.", "ĆMDR", "MIRA"),
             ("said Gén. Ben.", "GEN", "BEN"),
+            ("said Nô.", "NO", "NUMBER SEVEN"),
             ("said Nô. 7.", "NO", "NUMBER SEVEN"),
             ("said No. 7.", "NÓ", "NUMBER SEVEN"),
             ("asked Ch. Four.", "ĆH", "CHAPTER FOUR"),
             ("said Sra. Vega.", "ŚRA", "ANA VEGA"),
             ("said Sra. “Lola” Vega.", "ŚRA", "ANA VEGA"),
+            ("said Sra. “L. V.” Vega.", "ŚRA", "ANA VEGA"),
+            ("said Dra. “Lola!” Cruz.", "DRÁ", "ELENA CRUZ"),
+            ("said Dra.\r\n“C.” Cruz.", "DRÁ", "ELENA CRUZ"),
             ("said Sra. 'Lola' Vega.", "ŚRA", "ANA VEGA"),
             ("said Sra. 't Hooft. “Wait.”", "ŚRA", "LUCIA 'T HOOFT"),
             ("replied Dra. Cruz.", "DRÁ", "ELENA CRUZ"),
@@ -210,6 +228,10 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
             ("” said José...", {}),
             ('” said José. "Unfinished', {}),
             ("” said José. “Go,” Mira said.", {0: "JOSE"}),
+            ("” said José. “Go!” Mira\r\nsaid.", {0: "JOSE"}),
+            ("” said José. “Go” Mira said.", {}),
+            ("” said José. “Go!”\n\nMira said.", {}),
+            ("” said José. Later, “Go,” Mira said.", {}),
             ("” said José. . .", {}),
             ("” said José. Mira went out.", {}),
             ("” said José.\r\nMira went out.", {}),
@@ -217,7 +239,8 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
             ("” said José.\u2029Mira went out.", {0: "JOSE"}),
             (window, {0: "JOSE"}),
             (window + "Vega.", {}),
-            (window[:-1] + "“Wait.”", {0: "JOSE"}),
+            (window[:-1] + "“Wait.”", {}),
+            (window[:-1] + "“Wait,” Mira said.", {0: "JOSE"}),
         ):
             with self.subTest(ending=ending):
                 source = "“Yes," + ending

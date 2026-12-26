@@ -21012,22 +21012,27 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         return None
 
     def is_complete_tag_tail(span_pos, period, after):
-        """The period ends a paragraph or leads directly into another speech."""
-        if after is not None:
-            close = spans[span_pos][1]
-            tail = period.string
-            rest = tail[period.end():].lstrip()
-            if not rest:
-                # The end of a clipped 160-character window proves nothing.
-                return (close + len(after) == len(source_text)
-                        or _PARAGRAPH_BREAK.search(after, 1) is not None)
-            opener = close + 1 + len(tail) - len(rest)
-            if span_pos + 1 >= len(spans) or spans[span_pos + 1][0] != opener + 1:
-                return False
-        # A bare continuation tag already spans the gap to the next quote.
-        # A quoted nickname in "Sra. 'Lola' Vega" is not a second speech.
+        """The period ends a paragraph or precedes an explicitly tagged quote."""
+        if after is None:
+            # A bare continuation may be a reply or part of the tag subject.
+            return False
+        close = spans[span_pos][1]
+        tail = period.string
+        rest = tail[period.end():].lstrip()
+        if not rest:
+            # The end of a clipped 160-character window proves nothing.
+            return (close + len(after) == len(source_text)
+                    or _PARAGRAPH_BREAK.search(after, 1) is not None)
+        opener = close + 1 + len(tail) - len(rest)
+        if span_pos + 1 >= len(spans) or spans[span_pos + 1][0] != opener + 1:
+            return False
         start, end = spans[span_pos + 1]
-        return _ends_on_speech_punctuation(source_text, start, end)
+        if not _ends_on_speech_punctuation(source_text, start, end):
+            return False
+        # A quoted nickname can end in punctuation too. Read the neighboring
+        # reporting clause before using the quote as a sentence boundary.
+        next_tail = _get_direct_tag_tail(source_text[end + 1:end + 160])
+        return _get_direct_speech_tag(next_tail, roster_keys) is not None
 
     def resolve_tag_speaker(match, span_pos, after):
         """Speaker named by a direct or continuation tag, or None when unsure."""
