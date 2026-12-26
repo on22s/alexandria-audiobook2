@@ -1994,26 +1994,38 @@ def _is_voice_missing(card, is_usable):
 def _is_voice_usable(card, config, busy_folders=None):
     """Whether the TTS mode of the settings speaks this kind of voice, and its files are still there.
 
-    None means a missing adapter folder may still resolve when the list becomes available.
+    None means the recording or adapter could not be checked and may still be usable.
     `busy_folders` collects the folders whose adapter list another program holds: one wait for each of them."""
     from lora_evidence import GENERATION_FILES
     from tts import _resolve_asset_path, voice_category
     from tts_capabilities import get_tts_backend_capabilities
     from voice_manifest import (ensure_adapter_asset_file_info, get_adapter_asset_family,
                                 get_resolved_adapter_path, get_saved_recording_file_info)
-    kind, path, busy = voice_category(card), None, set() if busy_folders is None else busy_folders
+    kind, folder = voice_category(card), None
+    busy = set() if busy_folders is None else busy_folders
 
     def get_folder():
         folder = get_adapter_asset_family(path) if kind == "clone" else os.path.dirname(path)
         return os.path.normcase(os.path.realpath(folder)) if folder is not None else None
 
+    def has_lora_files(adapter):
+        for name in GENERATION_FILES:
+            info = os.stat(os.path.join(adapter, name))
+            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                return False
+        return True
+
     def get_usability_while_busy():
-        if kind != "clone":
-            return True
         try:
+            if kind == "lora":
+                try:
+                    os.lstat(path)
+                except FileNotFoundError:  # The adapter may have a new name.
+                    return None
+                return has_lora_files(path)
             info = get_saved_recording_file_info(path)
-        except TimeoutError:  # A network share that does not answer can still hold the recording.
-            return True
+        except TimeoutError:
+            return None
         except (OSError, ValueError):
             return False
         return None if info is None else info.st_size > 0
@@ -2027,16 +2039,19 @@ def _is_voice_usable(card, config, busy_folders=None):
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
         if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
             return True
-        if busy and get_folder() in busy:
+        # On Python 3.10 even manifest discovery can time out. Never repeat it in the timeout handler.
+        folder = get_folder()
+        if folder in busy:
             return get_usability_while_busy()
         if kind == "clone":
             info, _ = ensure_adapter_asset_file_info(path, recording=True, for_join=True)
             return info.st_size > 0
-        adapter = get_resolved_adapter_path(path)
-        return all(os.path.isfile(os.path.join(adapter, name)) for name in GENERATION_FILES)
-    except TimeoutError:  # A busy list still allows a metadata check on the saved path.
-        if path and (folder := get_folder()) is not None:
-            busy.add(folder)
+        return has_lora_files(get_resolved_adapter_path(path))
+    except TimeoutError as error:
+        if error.errno == errno.ETIMEDOUT or folder is None:
+            return None
+        # A lock timeout still allows a metadata check on the saved path.
+        busy.add(folder)
         return get_usability_while_busy()
     except (AttributeError, OSError, TypeError, ValueError):  # damaged settings must not stop the review
         return False
@@ -2048,7 +2063,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
     Joining Al into Alice leaves one card, Alice. Who speaks with it:
     1. the joined card that Alice was linked to;
     2. Alice herself, if somebody chose a voice for her and a line can use it;
-    3. the first usable joined voice, or the first unresolved one if none can be confirmed;
+    3. the first usable joined voice, with unresolved voices as a last choice;
     4. nobody was chosen: Alice's card, filled up from the joined cards.
     That voice is taken whole. Notes that only a joined card has are added, and so are the voices that
     were saved to choose from and the lines that use a whisper or shout recording. Links and groups that named Al now name Alice. A link that
@@ -2140,7 +2155,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
                 if usable is True:
                     voice = cfg[name]
                     break
-                if unresolved_voice is None:
+                # An unchecked LoRA needs a complete set of files. Prefer a single recording in a tie.
+                if unresolved_voice is None or (voice_category(unresolved_voice) == "lora" and voice_category(cfg[name]) == "clone"):
                     unresolved_voice = cfg[name]
             else:
                 voice = unresolved_voice
