@@ -51,7 +51,6 @@ _CODE_LINE_RE = re.compile(
 # Any Cyrillic letter outside the 33-letter Russian alphabet belongs to another language
 # (Ukrainian, Belarusian, Serbian, Macedonian, Mongolian, Kazakh, Kyrgyz, etc.).
 _RUSSIAN_LETTERS = frozenset("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
-_RU_EXCLUSIVE_LETTERS = frozenset("ыэёЫЭЁ")
 _RU_STOPWORDS = frozenset({
     "что", "это", "как", "его", "она", "они", "было", "был", "была", "были",
     "для", "или", "при", "уже", "если", "сказал", "сказала", "подумал",
@@ -59,7 +58,18 @@ _RU_STOPWORDS = frozenset({
     "там", "очень", "пока", "сейчас", "себя", "меня", "тебя", "него", "нее",
     "неё", "них", "этого", "этом", "тоже", "надо", "нет", "даже", "когда",
     "через", "после", "перед", "между", "можно", "нужно", "сказать",
+    "мы", "вы", "ты", "он", "ей", "ему", "кто", "этот", "эта", "эти", "этой",
+    "ещё", "еще", "всё", "все", "вот", "тогда", "теперь", "опять", "совсем",
+    "вышел", "вышла", "вышли", "словно", "будто", "хотя", "есть", "может",
 })
+# Short passages can use only Russian letters and still have no word that
+# distinguishes Russian from one of its neighbours.
+_SHARED_CYRILLIC_STOPS = (
+    frozenset({"для", "там", "перед", "при", "через", "все"}),  # Ukrainian
+    frozenset({"мы", "вы", "ты", "была", "было", "там", "для"}),  # Belarusian
+    frozenset({"он", "она", "они", "или", "при", "него", "после"}),  # Serbian
+    frozenset({"как", "или", "при", "там", "него", "после", "между"}),  # Bulgarian
+)
 _BG_STOPWORDS = frozenset({
     "че", "съм", "беше", "трябва", "това", "като", "през", "дали", "към",
     "след", "преди", "каза", "отговори", "попита", "замисли", "той", "тя",
@@ -780,19 +790,53 @@ _LATIN_CHAR_CUES: dict[str, tuple[str, float]] = {
     "it": ("ìòè", 0.35),
 }
 
-# Reject-only competitor stopword sets for close unsupported Latin languages so
-# Catalan or Dutch text is not mislabeled as Spanish or German.
-_UNSUPPORTED_LATIN_STOPWORDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
-    "ca": (frozenset({"es"}), frozenset({
+# These languages can rule out a pack but never select one.
+_UNSUPPORTED_LATIN_STOPWORDS = {
+    "ca": frozenset({
         "amb", "els", "dels", "és", "però", "això", "aquest", "aquesta",
         "perquè", "més", "hem", "abans", "encara", "només", "també",
-        "molt", "seva", "sense", "pel", "vora", "i",
-    })),
-    "nl": (frozenset({"de", "en"}), frozenset({
+        "molt", "seva", "sense", "pel", "vora", "i", "eren", "havia",
+        "així", "quan", "digué", "vaig", "són", "hi", "fins", "pels",
+    }),
+    "gl": frozenset({
+        "un", "unha", "unhas", "dun", "dunha", "nunha", "cun", "cunha",
+        "coa", "coas", "cos", "con", "en", "non", "máis", "xa", "tamén", "aínda",
+        "cando", "quen", "nun", "moi", "moito", "tiña", "súa", "súas", "co",
+        "estaba", "había", "dixo", "preguntou", "fixo", "pero", "sen", "iso",
+    }),
+    # Da and na alone can account for nearly every Portuguese hit.
+    "ha": frozenset({
+        "ya", "ta", "ba", "ko", "kuma", "yana", "shi", "cikin", "wanda", "wannan",
+    }),
+    "tob": frozenset({
+        "ca", "huo", "qataq", "otaq", "mayi", "nache", "so", "ñi",
+    }),
+    "nl": frozenset({
         "het", "van", "een", "dat", "niet", "met", "voor", "hij", "maar",
         "aan", "uit", "door", "over", "naar", "bij", "zijn", "werd", "nog",
         "haar", "zei",
-    })),
+    }),
+}
+
+# Only check these pairs. Shared words cannot distinguish the two languages.
+# For example, Catalan clauses can give French many hits for "que" and "les".
+_SHARED_LATIN_STOPS = {
+    ("ca", "es"): frozenset({"el", "un", "una", "del", "al", "en", "es", "sobre", "ella"}),
+    ("ca", "fr"): frozenset({"les", "des", "que", "qui", "elles", "pas", "dit", "demanda", "est"}),
+    ("ca", "it"): frozenset({"una", "per", "era", "lo", "i", "però"}),
+    ("gl", "pt"): frozenset({
+        "os", "as", "do", "da", "dos", "das", "no", "na", "ao", "foi", "está",
+        "ela", "eles", "elas", "seu", "pensou", "respondeu", "isto",
+    }),
+    ("ha", "pt"): frozenset({"da", "na"}),
+    ("tob", "pt"): frozenset({"da", "na", "no", "do"}),
+    ("nl", "de"): frozenset(),
+    ("nl", "en"): frozenset(),
+}
+_UNSUPPORTED_WORD_PATTERNS = {
+    "gl": re.compile(r"ñ|cións?$"),
+    "ha": re.compile(r"[ɓɗƙƴ]"),
+    "tob": re.compile(r"q(?!u)"),
 }
 
 
@@ -952,8 +996,8 @@ def detect_book_language(text: str | None) -> str:
         return ""
     counts = {"hangul": 0, "kana": 0, "han": 0, "cyrillic": 0, "latin": 0, "other": 0}
     non_russian_cyrillic = 0
-    ru_exclusive_cyrillic = 0
-    hard_sign_cyrillic = 0
+    has_non_bulgarian_letter = False
+    has_hard_sign = False
     for ch in sample:
         if not ch.isalpha():
             continue
@@ -963,10 +1007,10 @@ def detect_book_language(text: str | None) -> str:
             letter = ch.lower()
             if letter not in _RUSSIAN_LETTERS:
                 non_russian_cyrillic += 1
-            elif ch in _RU_EXCLUSIVE_LETTERS:
-                ru_exclusive_cyrillic += 1
+            elif letter in "ыэё":
+                has_non_bulgarian_letter = True
             elif letter == "ъ":
-                hard_sign_cyrillic += 1
+                has_hard_sign = True
 
     total = sum(counts.values())
     if total < MIN_SCRIPT_LETTERS:
@@ -1015,16 +1059,16 @@ def detect_book_language(text: str | None) -> str:
     if counts["cyrillic"] >= MIN_SCRIPT_LETTERS and counts["cyrillic"] / total >= 0.60:
         if non_russian_cyrillic / counts["cyrillic"] > 0.005:
             return ""
-        if (hard_sign_cyrillic > ru_exclusive_cyrillic and ru_exclusive_cyrillic == 0) or (
-            hard_sign_cyrillic / counts["cyrillic"] >= 0.015 and ru_exclusive_cyrillic == 0
-        ):
+        if has_hard_sign and not has_non_bulgarian_letter:
             return ""
         cyr_words = _WORD_RE.findall(sample.lower())
-        ru_hits = sum(1 for word in cyr_words if word in _RU_STOPWORDS)
-        bg_hits = sum(1 for word in cyr_words if word in _BG_STOPWORDS)
-        if bg_hits > ru_hits or (bg_hits >= 2 and ru_exclusive_cyrillic == 0 and ru_hits < 2):
+        # Mongolian also uses ы and э. Letters alone cannot establish Russian.
+        ru_matches = [word for word in cyr_words if word in _RU_STOPWORDS]
+        distinct_ru = set(ru_matches)
+        if len(distinct_ru) < 2 or any(distinct_ru <= shared for shared in _SHARED_CYRILLIC_STOPS):
             return ""
-        if ru_hits < 2 and not (ru_exclusive_cyrillic >= 2 and bg_hits == 0):
+        bg_hits = sum(1 for word in cyr_words if word in _BG_STOPWORDS)
+        if bg_hits > len(ru_matches):
             return ""
         return "ru"
 
@@ -1078,12 +1122,23 @@ def detect_book_language(text: str | None) -> str:
         return ""
     if second_score / word_count >= 0.08 and best_score < 2.2 * second_score:
         return ""
-    for targets, comp_words in _UNSUPPORTED_LATIN_STOPWORDS.values():
-        if best_code not in targets:
+    for (competitor, target), shared in _SHARED_LATIN_STOPS.items():
+        if best_code != target:
             continue
-        comp_hits = sum(1 for word in words if word in comp_words)
+        comp_words = _UNSUPPORTED_LATIN_STOPWORDS[competitor] - shared
+        comp_matches = [word for word in words if word in comp_words]
+        comp_hits = len(comp_matches)
         if comp_hits >= 3 and comp_hits / word_count >= 0.08 and best_score < 2.2 * comp_hits:
             return ""
+        # Require two different words before discounting the shared hits.
+        # One foreign name can contain several unusual letters.
+        pattern = _UNSUPPORTED_WORD_PATTERNS.get(competitor)
+        if pattern:
+            comp_matches.extend(word for word in words if word not in comp_words and pattern.search(word))
+        if shared and len(set(comp_matches)) >= 2:
+            specific = _LATIN_STOPWORDS[best_code] - shared
+            if len(comp_matches) >= sum(1 for word in words if word in specific):
+                return ""
     return best_code
 
 

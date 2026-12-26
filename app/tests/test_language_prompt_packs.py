@@ -103,6 +103,20 @@ SAMPLES = {
     ),
 }
 
+_GALICIAN = (
+    "Na beira do río, os rapaces da vila miraban as luces das casas. "
+    "Ela pensou que o ruído da auga non deixaba oír os pasos do pai. "
+    "Cando chegou á porta, viu unha sombra no chan e dixo que xa era tarde. "
+)
+_CATALAN_CLAUSES = (
+    "Les veïnes que van arribar amb les nenes van dir que les claus que "
+    "buscaven eren les que havia trobat qui va sortir abans que elles. "
+)
+_CATALAN_PER = (
+    "Era una nit de pluja i feia fred. Per primera vegada, era massa tard "
+    "per tornar a casa amb els amics i massa aviat per anar a dormir. "
+)
+
 _FORBIDDEN_RULE7_RE = re.compile(
     r"(?:quoted\s+thought|thoughts?\s+inside\s+quote|mimick?(?:ed|ry)?)"
     r"[^.\n]{0,40}\b(?:in|as|are|is|stay|stays|belong|belongs)\s+NARRATOR\b",
@@ -345,6 +359,76 @@ class AutoDetectorTests(unittest.TestCase):
         for label, text in cases.items():
             with self.subTest(case=label):
                 self.assertEqual("", lpp.detect_book_language(text), (label, text))
+
+    def test_auto_rejects_galician_and_catalan_even_when_shared_words_dominate(self):
+        cases = {
+            "gl": _GALICIAN * 100,
+            "ca_fr": _CATALAN_CLAUSES,
+            "ca_it": _CATALAN_PER,
+            "ca_es": "El rellotge del carrer és el que la seva mare va penjar en el balcó del pis.",
+            "gl_sparse": (
+                "As ondas do mar batían nas rochas da costa e os barcos da vila xa estaban "
+                "no porto. Ela non sabía se os homes da tripulación chegarían a tempo."
+            ),
+            "ca_fr_sparse": (
+                "Les cartes que les noies van escriure des de casa deien que les portes "
+                "que havia tancat la mare eren obertes."
+            ),
+        }
+        for label, text in cases.items():
+            with self.subTest(case=label):
+                self.assertEqual("", lpp.detect_book_language(text))
+                self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text))
+                self.assertIsNone(lpp.resolve_active_language_pack("auto", source_text=text))
+        # Italian articles and però are not evidence against Italian.
+        italian = "I bambini però non videro i gatti che correvano per i vicoli con i cani."
+        self.assertEqual("it", lpp.detect_book_language(italian))
+        self.assertEqual("fr", lpp.resolve_book_prompt_language("fr", _CATALAN_CLAUSES))
+
+    def test_multiple_foreign_spellings_outweigh_shared_portuguese_words(self):
+        for text in (
+            "Na estación da vila, os nenos do barrio falaban da canción das mañás de verán.",
+            "Da safe na ga ƙaramin yaro da ɗan littafi a bakin ƙofa da dare.",
+            "Da loq da qom na laya da pioq na yate da talec.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("", lpp.detect_book_language(text))
+        with_name = "O retrato de Peña na parede da sala ficava perto da janela da varanda. Peña!"
+        self.assertEqual("pt", lpp.detect_book_language(with_name))
+
+    def test_da_and_na_with_hausa_or_toba_particles_are_not_portuguese(self):
+        # Synthetic word sequences, including the contractions that drive the false match.
+        for text in (
+            "Na tafi kasuwa da Musa da safe, kuma na dawo da littafi da takarda. Ya ce ba zai zo ba.",
+            "da huo na laya da so na talec da ca na nache",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("", lpp.detect_book_language(text))
+        portuguese = "A luz da janela da cozinha refletia na água da fonte na praça da vila."
+        self.assertEqual("pt", lpp.detect_book_language(portuguese))
+
+    def test_short_cyrillic_needs_russian_words_even_inside_the_russian_alphabet(self):
+        cases = {
+            "mn": "Тэр хаалганы дэргэд зогсоод хуучин байшингийн дээвэр дээр орох борооны чимээг чагнав.",
+            "be": "Гэта была цёплая ноч, там ля лесу стаяла хата.",
+            "uk": "Там було тихо, коли вона стояла перед старим будинком.",
+            "bg": "Там пред вратата или при прозореца спи котката.",
+            "sr": "Она седи за столом или спава под дрветом.",
+            "bg_ru": "Беше пълен дворът. Она уже дома.",
+            "repeated": "ыЭё" * 10,
+            "one_word": "Это " * 12,
+        }
+        for label, text in cases.items():
+            with self.subTest(case=label):
+                self.assertEqual("", lpp.detect_book_language(text))
+        for text in (
+            "Она уже вернулась домой.",
+            "ВЪЕЗД ВО ДВОР ЗАКРЫТ, ОНА УЖЕ ДОМА.",
+            "Мы вышли из дома и пошли к остановке.",
+            "Старик вышел на крыльцо. Звёзды горели в небе, словно угольки.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("ru", lpp.detect_book_language(text))
 
     def test_korean_with_minor_kana_loanword_still_detects_korean(self):
         ko_with_kana = (
@@ -857,6 +941,22 @@ class LanguagePackPropertyTests(unittest.TestCase):
     def test_detect_book_language_always_returns_empty_or_supported_code(self, text):
         result = lpp.detect_book_language(text)
         self.assertIn(result, ("", *lpp.SUPPORTED_PACK_CODES))
+
+    @given(st.sampled_from((_GALICIAN, _CATALAN_CLAUSES, _CATALAN_PER)),
+           st.integers(min_value=1, max_value=120), st.booleans())
+    @hyp_example(_GALICIAN, 100, False)
+    @hyp_example(_CATALAN_CLAUSES, 1, False)
+    @hyp_example(_CATALAN_PER, 1, False)
+    def test_repeating_unsupported_prose_never_activates_a_pack(self, passage, copies, upper):
+        text = (passage.upper() if upper else passage) * copies
+        self.assertIsNone(lpp.resolve_active_language_pack("auto", source_text=text))
+
+    @given(st.text(alphabet="ыэёЫЭЁ", min_size=20, max_size=200),
+           st.sampled_from(("", "она ", "что ")))
+    @hyp_example("ыэ" * 10, "")
+    @hyp_example("Э" * 20, "что ")
+    def test_cyrillic_letter_counts_cannot_replace_russian_words(self, letters, prefix):
+        self.assertEqual("", lpp.detect_book_language(prefix + letters))
 
     @given(st.sampled_from(lpp.PROMPT_LANGUAGE_MODES), st.text(alphabet=" \t\n", max_size=3))
     @hyp_example("auto", " ")
