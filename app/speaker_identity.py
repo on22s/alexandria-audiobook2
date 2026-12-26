@@ -1177,9 +1177,11 @@ _CJK_DOT_ROLES = _CJK_PAIR_ATOMS | frozenset((
     "姉 丈夫 妻子 夫 妻 未婚夫 未婚妻 儿子 兒子 女儿 女兒 父亲 父親 母亲 母親 祖父 祖母 爷爷 爺爺 奶奶 爸爸 妈妈 媽媽 哥哥 弟弟 姐姐 妹妹 "
     "老师 老師 学生 學生 先生 生徒 男人 女人 男子 女子 少年 少女 男孩 女孩 男孩子 女孩子 男の子 女の子 御曹司 売り子 生徒会長 副会長 "
     "太太 姨太太 老太太 老头子 老頭子 老婆子 老头 老頭 老太婆 老汉 老漢 老奶奶 老爷爷 老爺爺 老婆 "
-    "英雄 許嫁 大夫 农夫 農夫 小伙子 部長 課長 社長 医者 看護師 店長 课长 部长 局长 处长"
+    "英雄 許嫁 大夫 农夫 農夫 小伙子"
 ).split())
-_JA_SPOKEN_ROLES = _CJK_DOT_ROLES | frozenset("嬢 奥 神 客 旦那 運転手 隊長 校長 船長 刑事 巡査".split())
+# Pair bare jobs with jobs only. 王 is a king in 王・王妃 but a surname in 课长・王.
+_CJK_DOT_JOBS = frozenset("部長 課長 社長 医者 看護師 店長 课长 部长 局长 处长".split())
+_JA_SPOKEN_ROLES = _CJK_DOT_ROLES | _CJK_DOT_JOBS | frozenset("嬢 奥 神 客 旦那 運転手 隊長 校長 船長 刑事 巡査".split())
 # と also ties a clause to one noun: 花子と話していた男, 原田と呼ばれた男. A verb stands right before the last noun then.
 # 美つ子 is a name.
 _JA_CLAUSE_NOUN_RE = re.compile(
@@ -1418,6 +1420,8 @@ def _get_dot_speaker_kind(part):
         # お母さん・花子さん is a role and a name.
         stem = part.removesuffix(honorific).removeprefix("お")
         return "role" if stem in _JA_SPOKEN_ROLES else "marked"
+    if part in _CJK_DOT_JOBS:
+        return "job"
     if part in _CJK_DOT_ROLES:
         return "role"
     if part in _JA_STANDALONE_SURNAMES:

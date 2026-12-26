@@ -641,16 +641,18 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
 
     def test_bare_roles_pair_with_roles_but_can_introduce_a_name(self):
         for label in ("部長・課長", "社長・部長", "医者・看護師", "店長・医者", "课长・部长", "局长・处长",
-                      "部長さん・課長さん", "村民甲・村民乙", "我的同桌、隔壁的邻居"):
+                      "部長さん・課長さん", "王・王妃", "王・李", "村民甲・村民乙", "我的同桌、隔壁的邻居"):
             with self.subTest(label=label):
                 self.assertTrue(speaker_identity.is_group_speaker_label(label))
                 self.assertTrue(cast_list._is_cast_group_or_plural_label(label))
                 self.assertFalse(speaker_identity.is_speaker_merge_allowed(label, "REI"))
-        for titles, names in (("部長 課長 社長 医者 看護師 店長", "ゆり子 健司 花子 田中一郎"),
-                              ("课长 部长 局长 处长", "李小明 王建国 张三")):
+        for titles, names in (("部長 課長 社長 医者 看護師 店長", "ゆり子 健司 花子 田中一郎 王"),
+                              ("课长 部长 局长 处长", "李小明 王建国 张三 王 李")):
             for title in titles.split():
                 for name in names.split():
-                    self.assertTrue(speaker_identity.is_speaker_merge_allowed(title + "・" + name, name), (title, name))
+                    label = title + "・" + name
+                    self.assertFalse(cast_list._is_cast_group_or_plural_label(label), label)
+                    self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, name), label)
         for label in ("园丁・佐藤さん", "马丁・田中さん"):
             self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
 
