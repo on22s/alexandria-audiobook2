@@ -5,7 +5,6 @@ instruct enforce a hard per-entry text freeze (they may only add fields)."""
 import bisect
 import copy
 import hashlib
-import heapq
 import itertools
 import json
 import math
@@ -67,6 +66,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             get_masked_inner_quotes as _get_masked_inner_quotes,
                             get_nested_quote_matcher as _get_nested_quote_matcher,
                             has_strong_dash_line as _has_strong_dash_line,
+                            is_dash_attribution as _is_dash_attribution,
                             is_quote_reporting_tag as _is_quote_reporting_tag,
                             is_glued_cjk_closer as _is_glued_cjk_closer,
                             is_inch_mark as _is_inch_mark,
@@ -1134,6 +1134,16 @@ def get_range_reach(ranges):
     ranges = sorted(ranges)
     reach = [-1, *itertools.accumulate((end for _, end in ranges), max)]
     return lambda position: reach[bisect.bisect_left(ranges, (position,))]
+
+
+class ReplyRange(NamedTuple):
+    """The role of a range that the reply splits by itself (#3067, #3069).
+
+    It is a dash turn that its marks do not settle, or a quotation in guillemets that a remark can interrupt. With
+    `speech_first` the first word is speech.
+    """
+
+    speech_first: bool
 
 
 class OpenSpeech(NamedTuple):
@@ -2258,7 +2268,7 @@ def _get_wrapped_line_start(text, at):
     return start
 
 
-def _is_credit_line(text, start, end, nested):
+def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     """Can this dash line be a credit (`— Leo Tolstoy, “Anna Karenina”`) or a list item (`— a copy of “The Times”`)?
 
     Speech ends with a stop. A credit has none, or it ends with a title after a comma.
@@ -2268,14 +2278,55 @@ def _is_credit_line(text, start, end, nested):
         return False  # More than one sentence.
     if not re.search(r"\w", text[close:end]) and text[start:last].rstrip(_HORIZONTAL_SPACE).endswith(","):
         return True
+    name = text[start:first].strip(_HORIZONTAL_SPACE + ",:(")
+    if " " in name and _is_dash_attribution(name):
+        return True  # `— Leo Tolstoy, “Anna Karenina,” Part One.`
     stop = text.find("\n", end + 1)
     below = text[end + 1:stop if stop >= 0 else len(text)].strip(_HORIZONTAL_SPACE + "\r")
-    if end == len(text) or below and not _get_dash_mark(below, 0)[0]:
-        return False  # The sentence can go on below or in the next chunk.
-    return _get_inner_stop(text, start, len(text[:end].rstrip(_HORIZONTAL_SPACE + "\r—–"))) not in tuple(".!?…:")
+    if below and not _get_dash_mark(below, 0)[0]:
+        return False  # The sentence can go on below.
+    if end == len(text) and (allow_open_end or start <= 1):
+        # A standalone one-line turn or an open chunk end may continue unless
+        # preceding lines already establish a list (`He carried:\n— a\n— b`).
+        above_end = text.rfind("\n", 0, start)
+        if above_end < 0:
+            return False
+        prev_start = text.rfind("\n", 0, above_end) + 1
+        prev = text[prev_start:above_end].strip(_HORIZONTAL_SPACE + "\r")
+        if not prev or not _get_dash_mark(prev, 0)[0] or prev[-1] in ".!?…:":
+            return False
+    trimmed_end = start + len(text[start:end].rstrip(_HORIZONTAL_SPACE + "\r—–"))
+    return _get_inner_stop(text, start, trimmed_end) not in tuple(".!?…:")
 
 
-def _get_dash_turns(text, dash_lines, wrapped):
+def _is_wrapped_narration_dash(text, at, end):
+    """Can this dash line continue a wrapped narration sentence (`She took her hat\\n—her mother’s hat—...`)?"""
+    line_start = text.rfind("\n", 0, at)
+    if line_start < 0:
+        return False
+    prev_start = text.rfind("\n", 0, line_start) + 1
+    above = text[prev_start:line_start].strip(_HORIZONTAL_SPACE + "\r")
+    if not above or _get_dash_mark(above, 0)[0] or above[-1] in ".!?…:":
+        return False
+    dash_len, _ = _get_dash_mark(text, at)
+    after = text[at + dash_len:end].lstrip(_HORIZONTAL_SPACE)
+    return bool(after and after[0].islower())
+
+
+def _is_quote_first_speech(text, start, end):
+    """Does this dash turn begin with a quotation that holds a stop (`— “Go,” he said, “now.”`)?"""
+    dash_len, _ = _get_dash_mark(text, start)
+    at = start + dash_len
+    while at < end and text[at] in _HORIZONTAL_SPACE:
+        at += 1
+    if (not dash_len or at >= end
+            or (text[at] not in _PAIRED_QUOTE_CHARS and text[at] not in _SINGLE_QUOTE_OPEN_CLOSE)):
+        return False
+    closer = _get_nested_quote_matcher(text[at:end], secondary=True)(0)
+    return bool(closer and closer > 0) and _get_inner_stop(text, at, at + closer + 1) in tuple(".,!?…")
+
+
+def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_spans=()):
     """-> ({dash: reading}, {dash: range the reply decides}) for the dash lines that are dialogue turns.
 
     A chunk that also has quotation marks outside its dash lines can be a book
@@ -2283,6 +2334,7 @@ def _get_dash_turns(text, dash_lines, wrapped):
     Tolstoy, “Anna Karenina”`), a list item or a wrapped line of narration. Then
     only a reporting clause outside the nested quotes proves dash dialogue.
     A chunk with a credit needs the same proof, and each line must prove itself.
+    A line that continues the narration above it is left to the reply and proves nothing.
     """
     readings = {at: _get_dash_line_reading(text, at + 1, end) for at, end in dash_lines.items()}
 
@@ -2300,18 +2352,26 @@ def _get_dash_turns(text, dash_lines, wrapped):
             for (role, _, end), (following, start, _) in zip(parts, parts[1:], strict=False))
 
     undecided = [at for at, end in dash_lines.items()
-                 if readings[at][4] is None and _get_masked_inner_quotes(text[at + 1:end])[1]]
+                 if readings[at][4] is None and readings[at][2] is None and _get_masked_inner_quotes(text[at + 1:end])[1]]
+    wrapped_narr = {at for at, end in dash_lines.items()
+                    if readings[at][4] and not is_quote_alone(at)
+                    and _is_wrapped_narration_dash(text, at, end)}
     credits = [at for at, end in dash_lines.items()
                if readings[at][4] and len(readings[at][0]) == 1 and not is_quote_alone(at)
-               and _is_credit_line(text, at + 1, end, readings[at][4])]
-    outside = cursor = 0
+               and at not in wrapped_narr
+               and _is_credit_line(text, at + 1, end, readings[at][4], allow_open_end=allow_open_end)]
+    outside = cursor = single_idx = 0
     for start, end in [*sorted([*dash_lines.items(), *wrapped]), (len(text), len(text))]:
         outside = outside or any(mark in text[cursor:start] for mark in QUOTE_MARKS)
+        while single_idx < len(single_spans) and single_spans[single_idx][3] <= cursor:
+            single_idx += 1
+        if single_idx < len(single_spans) and cursor <= single_spans[single_idx][0] < start:
+            outside = True
         cursor = max(cursor, end)
     quoted = [at for at, end in dash_lines.items()
               if readings[at][4] or any(mark in _PAIRED_QUOTE_CHARS for mark in text[at:end])]
-    proven = {at for at in dash_lines if is_tagged(at)}
-    if (outside or credits) and not (quoted and proven):
+    proven = {at for at in dash_lines if at not in wrapped_narr and is_tagged(at)}
+    if (outside or credits or wrapped_narr) and not (quoted and proven):
         # The quotation marks decide (#3130). Where a nested quote
         # contradicts them, the reply does.
         undecided = ([] if all(is_quote_alone(at) for at in quoted)
@@ -2320,10 +2380,11 @@ def _get_dash_turns(text, dash_lines, wrapped):
     elif outside:
         # Only a line with its own reporting clause outside nested quotes
         # is proven dialogue. Credits or untagged lines beside it defer.
-        undecided = sorted({*undecided, *(at for at in dash_lines if at not in proven and not is_quote_alone(at))})
+        undecided = sorted({*undecided, *wrapped_narr,
+                            *(at for at in dash_lines if at not in proven and not is_quote_alone(at))})
         readings = {at: reading for at, reading in readings.items() if at in proven}
     else:
-        undecided = sorted({*undecided, *credits})
+        undecided = sorted({*undecided, *credits, *wrapped_narr})
     ranges = {}
     previous = (0, -2)
     for at in undecided:
@@ -2448,12 +2509,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     dash_quote_marks = []
     dash_speeches = []
     dash_title_hint = False
+    broken_dash_quote = False
     unverified_quote_ranges = []
+    reply_ranges = []  # the same turns from their dash or mark on, without the narration above them
     # A lone padded « title », followed by a tag on a strong dash line,
     # can belong inside the speech. Auto cannot certify that turn.
     dash_title_start = None
     lone_title = guillemet_open == "«" and "»," in text and text.count("«") == text.count("»") == 1
     has_marks = any(mark in text for mark in QUOTE_MARKS)
+    has_single = any(mark in text for mark in _SINGLE_QUOTE_OPEN_CLOSE)
     find_close = None
     wrapped_to = wrapped_at = -1
     wrapped_ranges = []  # each dash turn whose quotation closes on a later line
@@ -2465,6 +2529,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if line.start() == 0 and pause_at_cut:
             continue
         dash_at = line.end() - len(line.group().lstrip(_HORIZONTAL_SPACE))
+        if (has_marks or has_single) and _is_mostly_cjk(line.group(1)):
+            # Chinese, Japanese and Korean mark speech with quotation marks.
+            # A line dash there is a pause (`——他说：“走吧。”`), so the marks decide.
+            continue
         if dash_at < wrapped_to:
             # This dash is inside a quotation from an earlier dash line.
             doubtful_turns[wrapped_at] = wrapped_ranges[-1]
@@ -2491,14 +2559,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         else:
             dash_lines[dash_at] = line.end()
     dash_readings = {}
-    if dash_lines and has_marks:
+    if dash_lines and (has_marks or has_single):
         # A dash inside an enclosing quote cannot establish the convention
         # for a line outside it.
-        pairs = _paired_quote_intervals(text, 0, len(text), unpaired=[])
-        if any(mark in text for mark in _SINGLE_QUOTE_OPEN_CLOSE):
-            single_spans = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
-            if single_spans:
-                pairs = sorted([*pairs, *((span[0], span[3]) for span in single_spans)])
+        pairs = _paired_quote_intervals(text, 0, len(text), unpaired=[]) if has_marks else []
+        single_spans = (
+            _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
+            if has_single else ())
+        if single_spans:
+            pairs = sorted([*pairs, *((span[0], span[3]) for span in single_spans)])
         if pairs:
             reach = -1
             pair_index = 0
@@ -2511,8 +2580,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     continue
                 kept[at] = end
             dash_lines = kept
-        if dash_lines:
-            dash_readings, undecided = _get_dash_turns(text, dash_lines, wrapped_ranges)
+        if dash_lines and (has_marks or single_spans):
+            dash_readings, undecided = _get_dash_turns(
+                text, dash_lines, wrapped_ranges,
+                allow_open_end=allow_open_end, single_spans=single_spans)
             doubtful_turns.update(undecided)
             dash_lines = {at: end for at, end in dash_lines.items() if at in dash_readings}
     dash_title = False
@@ -2836,6 +2907,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             dash_title = True
         if not depth and index in doubtful_turns:
             unverified_quote_ranges.append(doubtful_turns[index])
+            reply_ranges.append((index, doubtful_turns[index][1],
+                                 _is_quote_first_speech(text, index, doubtful_turns[index][1])))
         if not depth and index in dash_lines:
             flush()
             line_end = dash_lines[index]
@@ -2844,7 +2917,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if nested is None:
                 tail, end = tails[0]
                 word = _ROW_PLACEMENT_WORDS.search(text, index + 1, end)
-                unverified_quote_ranges.append((max(tail, word.end()) if word else tail, end))
+                low = max(tail, word.end()) if word else tail
+                if low < end:
+                    unverified_quote_ranges.append((low, end))
+                else:
+                    broken_dash_quote = True
+                reply_ranges.append((index, end, True))
             if nested is None or nested:
                 dash_quote_marks.extend(at for at in range(index, line_end) if text[at] in _PAIRED_QUOTE_CHARS)
             # A new tag split must not certify a hard-wrapped speech as
@@ -3407,8 +3485,23 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     for start, stop, _ in outer_pairs:
         if text[start] == "«" and text[stop] == "»" and _has_guillemet_interruption(text[start + 1:stop]):
             unverified_quote_ranges.append((start, stop + 1))
-    if unverified_quote_ranges:
-        result["unverified_quote_ranges"] = unverified_quote_ranges
+            sign = _SIGN_BEHIND_CLOSER.match(text, stop + 1)
+            reply_ranges.append((start, sign.end() if sign else stop + 1, True))
+    if (depth == 1 and outer_open is not None and text[outer_open] == "«"
+            and _has_guillemet_interruption(text[outer_open + 1:])):
+        unverified_quote_ranges.append((outer_open, len(text)))
+        reply_ranges.append((outer_open, len(text), True))
+    if (initial_depth == 1 and initial_outer_opener == "«" and carried_until > 0
+            and _has_guillemet_interruption(text[:carried_until])):
+        end_at = carried_until + (1 if carried_until < len(text) and text[carried_until] == "»" else 0)
+        sign = _SIGN_BEHIND_CLOSER.match(text, end_at)
+        unverified_quote_ranges.append((0, end_at))
+        reply_ranges.append((0, sign.end() if sign else end_at, True))
+    if unverified_quote_ranges or broken_dash_quote:
+        if unverified_quote_ranges:
+            result["unverified_quote_ranges"] = unverified_quote_ranges
+        if reply_ranges:
+            result["reply_ranges"] = sorted(reply_ranges)
         if auto_quote_roles:
             result["auto_quote_unverified"] = True
     if dash_title_hint:
@@ -3447,14 +3540,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     can_pair = (auto_quote_roles and not unverified_dash
                 and not result.get("uncertain_single_quoted_speech") and (not nested_single or later_reading))
     balanced = not initial_depth and not depth and not repairs and not result.get("unverified_quote_split")
-    if unverified_quote_ranges:
+    if unverified_quote_ranges or broken_dash_quote:
         # The marks outside these ranges still pair, so Auto keeps the role
         # of a title elsewhere in the chunk.
         result["unverified_quote_split"] = True
     if can_pair and (_all_single_spans or single_speeches or open_ranges or repairs
                      or any(r["type"] == "SPOKEN" for r in regions)):
         if balanced or (is_copy and not initial_depth and not repairs
-                        and (unverified_quote_ranges or not result.get("unverified_quote_split"))):
+                        and (unverified_quote_ranges or broken_dash_quote or not result.get("unverified_quote_split"))):
             abstentions = []
             hint_options = {"label_hints": label_hints} if "source_label_hints" in result else {}
             if inner_terms:
@@ -4747,10 +4840,15 @@ _GLUED_APOSTROPHE = re.compile(
     r"|[‘'](?=[st]\s)(?!(?:[^\n]|\n(?![^\S\n]*\n)){0,500}?[^\w\s]['’])")
 
 
+def _is_mostly_cjk(text):
+    """Are most letters of this text Chinese, Japanese or Korean?"""
+    return 2 * len(_CJK_LETTER.findall(text)) > sum(map(str.isalnum, text))
+
+
 def _has_unspaced_closer(text):
     """True when a single quotation mark closes beside a Chinese, Japanese or Korean letter, as such a text prints it."""
     return _CLOSER_BEFORE_CJK.search(text) is not None or (
-        _CLOSER_BEHIND_CJK.search(text) is not None and 2 * len(_CJK_LETTER.findall(text)) > sum(map(str.isalnum, text)))
+        _CLOSER_BEHIND_CJK.search(text) is not None and _is_mostly_cjk(text))
 
 
 def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
@@ -5238,7 +5336,7 @@ def _get_role_regions(text, start, spans):
         if role != "SPOKEN":
             if not single:
                 terms.append((first, last + 1))
-            if role is None or isinstance(role, OpenSpeech):
+            if role is None or isinstance(role, (OpenSpeech, ReplyRange)):
                 open_ranges.append((first, last + 1))
             continue
         narration = text[start:first].strip()
@@ -5938,6 +6036,8 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
 
 
+# What a reply can leave out inside a `ReplyRange`.
+_SILENT_RANGE_SIGNS = _PAIRED_QUOTE_CHARS.union(_APOSTROPHE_VARIANTS, "—–―")
 # Dashes and dots that begin what is told behind a quotation. A dash right before a number can be a minus.
 _SILENT_TAIL = re.compile(r"((?:(?<!\S)[.…⋯‥]+|(?<![—–―‒-])[—–―‒-]+)\s*)$")
 _SILENT_LEAD = re.compile(r"\s*(?=[—–―‒…⋯‥-]|\.\s?\.)(?![\s.…⋯‥—–―‒-]*\d)([\s.…⋯‥—–―‒-]+)")
@@ -6056,6 +6156,23 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             return False
         return tail is None or is_left_out(tail.start(1)) or consume(tail.start(1), stop, "NARRATOR")
 
+    def consume_reply_range(start, stop, speech_first):
+        """Read a range whose rows can have either role, see `ReplyRange`. -> as `consume_quotations`."""
+        for match in words.finditer(source, start, stop):
+            sign = match.group()
+            if not re.match(r"\w", sign) and (current is None or current[0] != sign) and (
+                    sign in _SILENT_RANGE_SIGNS or current is None or current[2] != previous_row):
+                continue  # The reply can leave out a mark, a dash, or a sign at the edge of a row.
+            if current is None:
+                return stopped(match.start())
+            if speech_first and re.match(r"\w", sign):
+                if current[1] == "NARRATOR" and not current_is_system():
+                    return stopped(match.start())
+                speech_first = False
+            if not consume(match.start(), match.end(), current[1]):
+                return stopped(failed_at)
+        return None
+
     def consume_quotations(pos, stop, quotations):
         """Read the narration of `source[pos:stop]` and the quotations in it. -> where the walk stopped, or None."""
         open_end = None
@@ -6065,6 +6182,8 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             if isinstance(role, OpenSpeech):
                 failure = consume_open_speech(start, end + 1, role)
                 open_end = end + 1
+            elif isinstance(role, ReplyRange):
+                failure = consume_reply_range(start, end + 1, role.speech_first)
             else:
                 failure = consume_quotation(start, end, role, open_end)
             if failure:
@@ -6284,15 +6403,37 @@ def _merge_dash_speeches(text, spans, speeches):
     A single-quoted span can lie inside a dash turn. The turn holds the whole
     speech, unless that quotation is all that it says (`—‘Go home.’`).
     """
-    kept, turns = list(spans), []
+    merged = []
+    span_index = 0
+    span_count = len(spans)
     for start, end, role in speeches:
-        first = bisect.bisect_left(kept, start, key=lambda span: span[0])
-        last = bisect.bisect_left(kept, end, lo=first, key=lambda span: span[0])
-        if last == first + 1 and not re.search(r"\w", text[start + 1:kept[first][0]] + text[kept[first][1]:end]):
+        while span_index < span_count and spans[span_index][0] < start:
+            merged.append(spans[span_index])
+            span_index += 1
+        first = span_index
+        while span_index < span_count and spans[span_index][0] < end:
+            span_index += 1
+        if (span_index == first + 1
+                and not re.search(r"\w", text[start + 1:spans[first][0]] + text[spans[first][1]:end])):
+            merged.append(spans[first])
+        else:
+            merged.append((start, end, role))
+    merged.extend(spans[span_index:])
+    return merged
+
+
+def _merge_reply_ranges(spans, ranges):
+    """-> the spans in source order, with one `ReplyRange` instead of the spans inside each range."""
+    kept = list(spans)
+    for start, stop, speech_first in ranges:
+        if stop <= start:
             continue
-        del kept[first:last]
-        turns.append((start, end, role))
-    return list(heapq.merge(kept, turns, key=lambda span: span[:2]))
+        first = bisect.bisect_left(kept, start, key=lambda span: span[0])
+        if first and kept[first - 1][1] >= start:
+            continue  # An enclosing quotation has one role.
+        last = bisect.bisect_left(kept, stop, lo=first, key=lambda span: span[0])
+        kept[first:last] = [(start, stop - 1, ReplyRange(speech_first))]
+    return kept
 
 
 def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
@@ -6309,13 +6450,17 @@ def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
         # The positional walk calls every gap narration. A separate title
         # on another line must not put an entire dash turn in such a gap.
         spans = _merge_dash_speeches(text, spans, analysis["dash_speeches"])
+    if spans and auto_quote_roles is True and analysis.get("reply_ranges"):
+        # The marks around these ranges still have their roles.
+        spans = _merge_reply_ranges(spans, analysis["reply_ranges"])
     if auto_quote_roles is not True or not spans or not analysis.get("auto_quote_defaults"):
         return spans, ()
     marks_agree = analysis.get("auto_quote_marks_agree") or analysis.get("chunk_quote_context", {}).get("is_copy")
     defaults = {(start, end) for start, end, role in analysis["auto_quote_defaults"]
                 if not (marks_agree and role == "SPOKEN") and not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
     freed = {(start, end) for start, end, role in spans if role == "SPOKEN" and (start, end) in defaults}
-    return [(start, end, None if (start, end) in defaults else role) for start, end, role in spans], freed
+    return [(start, end, None if (start, end) in defaults and not isinstance(role, ReplyRange) else role)
+            for start, end, role in spans], freed
 
 
 def matches_auto_quote_roles(source, entries, spans, continuations=()):
@@ -7439,7 +7584,7 @@ def _contiguous_spoken_groups(entries, model_system=False):
     return groups
 
 
-def _get_unverified_entry_numbers(source_text, entries, ranges, *, speech_starts=()):
+def _get_unverified_entry_numbers(source_text, entries, ranges, *, speech_starts=(), narrated_ranges=(), spoken_ranges=()):
     """-> the numbers of the entries that lie inside text the segmenter could not vouch for.
 
     Only containment of the ENTRY inside the tail is left to the model: a
@@ -7478,10 +7623,12 @@ def _get_unverified_entry_numbers(source_text, entries, ranges, *, speech_starts
 
     # Each positioned row starts later than the preceding one. Advance
     # through the source once, even for many identical interrupted turns.
-    ends = {}
-    for low, high in ranges:
-        ends[low] = max(ends.get(low, 0), high)
-    scanned = reach = 0
+    # `narrated_ranges` count only for a NARRATOR row, `spoken_ranges` for the others.
+    ends = ({}, {})
+    for is_narrated, extra in ((False, spoken_ranges), (True, narrated_ranges)):
+        for low, high in (*ranges, *extra):
+            ends[is_narrated][low] = max(ends[is_narrated].get(low, 0), high)
+    scanned, reach = 0, [0, 0]
     source = words(source_text)
     starts = defaultdict(deque)
     for index, (_start, _end, word, _glued) in enumerate(source):
@@ -7511,9 +7658,9 @@ def _get_unverified_entry_numbers(source_text, entries, ranges, *, speech_starts
                         and any(begin <= at < end for at in speech_starts)):
                     break
                 while scanned <= begin:
-                    reach = max(reach, ends.get(scanned, 0))
+                    reach = [max(far, high.get(scanned, 0)) for far, high in zip(reach, ends, strict=True)]
                     scanned += 1
-                if end <= reach:
+                if end <= reach[entry.get("type") == "NARRATOR"]:
                     numbers.add(number)
                 break
     return numbers
@@ -8441,33 +8588,22 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         entries, adopted_spans, source_text) if adopted_spans else set())
     # Only the supplied analysis knows the run's Auto policy. The fallback
     # walk cannot grant Auto exemptions to a legacy paste (#2993).
+    # A narrated row can begin above the dash of such a turn. A spoken one cannot.
     quote_ranges = source_analysis.get("unverified_quote_ranges", ())
-    unverified_ranges.extend(quote_ranges)
     if range_analysis:
         unverified_ranges = [*unverified_ranges, *range_analysis.get("unverified_carried_ranges", ()),
                              *((start, stop) for start, stop, *_ in (*range_analysis.get("single_speeches", ()),
                                                                      *range_analysis.get("open_single_ranges", ())))]
     speech_starts = {word.start() for start, end, _ in (range_analysis or {}).get("single_speeches", ())
                      for word in _ROW_PLACEMENT_WORDS.finditer(source_text, start, end)}
-    def is_quote_first_speech(start, end):
-        dash_len, _ = _get_dash_mark(source_text, start)
-        if not dash_len:
-            return False
-        at = start + dash_len
-        while at < end and source_text[at] in _HORIZONTAL_SPACE:
-            at += 1
-        if at >= end or source_text[at] not in _PAIRED_QUOTE_CHARS:
-            return False
-        closer = _get_nested_quote_matcher(source_text[at:end], secondary=True)(0)
-        if closer is None or closer <= 0:
-            return False
-        return _get_inner_stop(source_text, at, at + closer + 1) in tuple(".,!?…")
-
     # A remark can interrupt a speech in guillemets, and a quotation with a stop
     # inside that opens a deferred dash turn cannot become narration.
-    speech_starts.update(word.start() for start, end in quote_ranges
-                         if source_text[start] == "«" or is_quote_first_speech(start, end)
-                         for word in itertools.islice(_ROW_PLACEMENT_WORDS.finditer(source_text, start, end), 1))
+    reply_ranges = source_analysis.get("reply_ranges", ())
+    for start, end, speech_first in reply_ranges:
+        if speech_first and 0 <= start < end <= len(source_text):
+            word = _ROW_PLACEMENT_WORDS.search(source_text, start, end)
+            if word:
+                speech_starts.add(word.start())
     if range_analysis and range_analysis.get("auto_quote_unpaired_ranges"):
         stretches = range_analysis["auto_quote_unpaired_ranges"]
         unverified_ranges = [*unverified_ranges, *stretches]
@@ -8511,8 +8647,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     if letter_ranges:
         unverified_ranges = [*unverified_ranges, *letter_ranges]
     unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges,
-                                                         speech_starts=speech_starts)
-                          if unverified_ranges else set())
+                                                         speech_starts=speech_starts, narrated_ranges=quote_ranges,
+                                                         spoken_ranges=[span[:2] for span in reply_ranges])
+                          if unverified_ranges or quote_ranges or reply_ranges else set())
     german_inches = {_number_mark_token(source_text, at)
                      for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
@@ -12507,6 +12644,11 @@ def _get_auto_span_words(source_text, spans, continuations=()):
         inner = [match for match in _AUTO_WORDS.finditer(source_text, start, end + 1)]
         if isinstance(role, OpenSpeech):
             words.extend((match.group(), None, match.start(), match.group() in _SINGLE_QUOTE_MARKS, False)
+                         for match in inner)
+            position = end + 1
+            continue
+        if isinstance(role, ReplyRange):
+            words.extend((match.group(), None, match.start(), match.group() in _SILENT_RANGE_SIGNS, False)
                          for match in inner)
             position = end + 1
             continue

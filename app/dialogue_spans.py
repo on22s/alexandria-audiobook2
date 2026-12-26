@@ -2126,11 +2126,13 @@ _NESTED_CLOSERS = frozenset(closer for pairs in (PAIRED, [spec[1:3] for spec in 
 # Local curly elisions (`give ‘em a hand`, `rock ‘n roll`, `rock ‘n’ roll`,
 # #3322) shared with `pass_quality` (Rule 15).
 LOCAL_ELISION_RE = re.compile(r"(?<=[A-Za-z] )‘(?:(?:em|n)(?= [a-z])|n(?=’))")
-# Additional dash-line-only elision boundaries (`Get ‘em — said the boys’.`,
-# `He said “I saw ‘em” — said Ann.`), never used in `pass_quality` (#3322).
+# Additional dash-line-only elision boundaries (`Get ‘em, said the boys’.`,
+# `Get ‘em—said the boys’.`, `‘Tis true — said the boys’.`,
+# `He said “Give ‘em, Joe”`), never used in `pass_quality` (#3322).
 _SECONDARY_ELISION_RE = re.compile(
-    rf"(?<=[A-Za-z] )‘(?:em|n)(?=[!?,.;:…]?(?:[{HORIZONTAL_SPACE}]+[—–]"
-    rf"|[{re.escape(''.join(sorted(_NESTED_CLOSERS - {'’'})))}]))"
+    r"(?:(?<=[A-Za-z] )‘(?:em|er|im|un|n)"
+    r"|(?<![A-Za-z])‘(?:[Tt](?:is|was|were|will)|cause|cos|round|bout|till?|neath|\d\ds?))"
+    r"(?![A-Za-z0-9’])"
 )
 
 
@@ -2191,11 +2193,11 @@ def get_nested_quote_matcher(text, *, secondary=False):
     return find_close
 
 
-def _mask_inner_quotes(text):
+def _mask_inner_quotes(text, *, singles=True):
     """Also locate the first unmatched mark and the first real broken quote.
 
     A lone `‘` or `’` can be an apostrophe (`‘em`), so it does not break a
-    paired quotation by itself.
+    paired quotation by itself. With `singles=False` no `‘` opens a quotation.
     """
     if not _NESTED_MARK_RE.search(text):
         return text, [], None, None
@@ -2205,7 +2207,7 @@ def _mask_inner_quotes(text):
     pos = 0
     unmatched = broken = None
     while pos < len(text):
-        close = find_close(pos)
+        close = find_close(pos) if singles or text[pos] != "‘" else None
         if close is None or close < 0:
             if close is not None:
                 if unmatched is None:
@@ -4272,6 +4274,21 @@ def _has_quotation_with_its_own_tag(line, nested, parts):
     return False
 
 
+def _get_masked_line_reading(line, masked, spans):
+    """Read a dash line behind the mask of its nested quotations.
+
+    A stop just inside the closing mark ends the speech before a tag
+    (`« Va ! » dit Paul.`). Leave it visible in the closing mark's place.
+    """
+    chars = list(masked)
+    for a, b in spans:
+        body = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))
+        if body[-1:] in tuple(",!?…") or body.endswith("..."):
+            chars[b - 1] = "…" if body.endswith("...") else body[-1]
+    masked = "".join(chars)
+    return masked, _split_dash_line_with_break(masked, 0, len(masked))
+
+
 def get_dash_line_reading(text, start, end):
     """Split a line outside nested quotes and return original source offsets.
 
@@ -4290,15 +4307,16 @@ def get_dash_line_reading(text, start, end):
     if not spans:
         # A lone ‘ can be an apostrophe (`‘em`).
         return (*_split_dash_line_with_break(text, start, end), [])
-    # A stop just inside the closing mark ends the speech before a tag
-    # (`« Va ! » dit Paul.`). Leave it visible in the closing mark's place.
-    chars = list(masked)
-    for a, b in spans:
-        body = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))
-        if body[-1:] in tuple(",!?…") or body.endswith("..."):
-            chars[b - 1] = "…" if body.endswith("...") else body[-1]
-    masked = "".join(chars)
-    parts, ambiguous, first, tails = _split_dash_line_with_break(masked, 0, len(masked))
+    masked, (parts, ambiguous, first, tails) = _get_masked_line_reading(line, masked, spans)
+    if any(line[a] == "‘" and line[b - 2].isalnum() for a, b in spans):
+        # `’` behind a letter can be a possessive, and `‘` an elision (`I like ‘Em — said the
+        # boys’ father.`). Where that pair changes the split, keep the known opening and let the
+        # reply choose only the tail, as behind a missing mark.
+        outer, others, _, _ = _mask_inner_quotes(line, singles=False)
+        _, (plain, _, _, _) = _get_masked_line_reading(line, outer, others)
+        if plain != parts:
+            tail = start + min(rows[0][2] for rows in (plain, parts))
+            return [("SPOKEN", start, end)], True, (start, tail), [(tail, end)], None
     if not masked[:spans[0][0]].strip(HORIZONTAL_SPACE):
         a, b = spans[0]
         stopped = get_inner_stop(line, a, b) in tuple(".,!?…")
