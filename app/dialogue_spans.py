@@ -562,7 +562,7 @@ _DASH_SUBJECT_VERBS = (
     f"{_GERMAN_REPORTING_VERBS}|"
     # Polish
     "powiedział|powiedziała|powiedzieli|odparł|odparła|odpowiedział|"
-    "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|wyjaśniła|"
+    "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|wyjaśnił|wyjaśniła|"
     "zawołał|zawołała|szepnął|szepnęła|krzyknął|krzyknęła|rzekł|rzekła"
 )
 _DASH_ENGLISH_VERBS = (
@@ -779,6 +779,7 @@ _DASH_IMPERATIVE_INTRODUCERS = (",", "!", "?", "…", "...")
 _DASH_MARK_RE = re.compile(_DASH_MARK_PATTERN)
 _DASH_BREAK = re.compile(rf"\.{{3}}|{_DASH_MARK_PATTERN}|[,!?…]")
 _DASH_TAG_INTRODUCERS = "!?…"
+_DASH_CLOSE_QUOTES = frozenset(close for _open, close in PAIRED if _open not in ("»", "„")) | {"’"}
 # A possible turn after narration, with a second dash introducing its tag.
 # Its formatting establishes uncertainty, not speech or a speaker identity.
 INTERIOR_DASH_TURN = re.compile(
@@ -3777,14 +3778,15 @@ def _dash_tag_verb(words):
     return None
 
 
-def _dash_tag_candidate(text, pos, limit, introducer):
+def _dash_tag_candidate(text, pos, limit, introducer, *, after_quote_close=False):
     """Could a reporting-verb tag start at `pos`?
 
     A comma is only a break candidate when a listed verb follows within the
     subject limit; ordinary commas inside speech are not breaks. A dash is
     always a candidate (#1216), because it can introduce a turn with no tag.
     `!`, `?` and an ellipsis are candidates only before a lower-case verb
-    (optionally behind one clitic).
+    (optionally behind one clitic, or a subject pronoun right after a closing
+    quote mark such as `“Never again…” she replied.`).
     """
     clause_end, _delimiter = _dash_tag_clause_end(text, pos, limit)
     words = _dash_tag_tokens(text, pos, clause_end)
@@ -3793,8 +3795,12 @@ def _dash_tag_candidate(text, pos, limit, introducer):
         return False
     index = found[0]
     if introducer in _DASH_TAG_INTRODUCERS or introducer == "...":
-        first = _dash_introducer_precedes_verb(text, words, index)
-        return first and text[words[0].start()].islower()
+        if not text[words[0].start()].islower():
+            return False
+        if _dash_introducer_precedes_verb(text, words, index):
+            return True
+        return (after_quote_close and index == 1 and len(words) == 2
+                and _dash_preverb_is_subject([words[0].group()]))
     return True
 
 
@@ -4024,6 +4030,11 @@ def _get_dash_tag_verdict(text, pos, limit, introducer):
         elif before[-1].lower() not in _DASH_SUBJECT_CLITICS and not _dash_word_looks_like_subject(before[-1]):
             return _DASH_NOT_TAG
     if not before:
+        if (form == "contó" and introducer not in _DASH_SEPS
+                and not _is_inverted_tag_subject(tail)):
+            # Short comma replies (`— Sí, contó hasta diez.`) keep `contó`
+            # ("counted") spoken unless a dash or subject frames a tag.
+            return _DASH_NOT_TAG
         # A final object or particle ("called me", "said so") is not
         # an inverted speaker. A longer subject can start with "her".
         if (form in _DASH_ENGLISH_FORMS and len(tail) == 1
@@ -4064,7 +4075,7 @@ def _get_dash_tag_verdict(text, pos, limit, introducer):
     return _DASH_NOT_TAG
 
 
-def _split_dash_line_with_break(text, start, end):
+def _split_dash_line_with_break(text, start, end, *, quote_stops=()):
     """Like `split_dash_line`, also returning the first interior break.
 
     The fourth value lists the ranges whose speaker is not vouched for: the
@@ -4111,7 +4122,29 @@ def _split_dash_line_with_break(text, start, end):
             # `? —preguntó` / `, —dijo` / `, --dijo`: the dash introduces the tag.
             scan = after
             continue
-        if not _dash_tag_candidate(text, after, limit, sep):
+        close_end = match.end()
+        after_quote_close = False
+        if sep in _DASH_TAG_INTRODUCERS or sep == "...":
+            quote_end = after
+            while quote_end < limit and text[quote_end] in _DASH_CLOSE_QUOTES:
+                quote_end += 1
+            if quote_end > after:
+                after_quote = quote_end
+                while after_quote < limit and text[after_quote] in HORIZONTAL_SPACE:
+                    after_quote += 1
+                if after_quote < limit and get_dash_mark_length(text, after_quote):
+                    scan = after_quote
+                    continue
+                if (after_quote > quote_end and after_quote < limit
+                        and text[after_quote].islower()
+                        and _dash_tag_clause_end(text, after_quote, limit)[1] != ","):
+                    close_end = quote_end
+                    after = after_quote
+                    after_quote_close = True
+            elif (match.start() in quote_stops
+                  and _dash_tag_clause_end(text, after, limit)[1] != ","):
+                after_quote_close = True
+        if not _dash_tag_candidate(text, after, limit, sep, after_quote_close=after_quote_close):
             # An ordinary comma is punctuation inside speech, and `!`/`?`/
             # ellipsis is speech punctuation unless a lower-case reporting
             # verb follows (#2329 finding 3). A dash with no tag is the
@@ -4129,7 +4162,7 @@ def _split_dash_line_with_break(text, start, end):
             continue
         if first_break is None:
             first_break = (start, match.start())
-        speech_end = match.start() if sep in _DASH_SEPS else match.end()
+        speech_end = match.start() if sep in _DASH_SEPS else close_end
         while speech_end > speech_start and text[speech_end - 1] in HORIZONTAL_SPACE:
             speech_end -= 1
         verdict = (_DASH_NOT_TAG if speech_end <= speech_start
@@ -4288,12 +4321,14 @@ def _get_masked_line_reading(line, masked, spans):
     (`« Va ! » dit Paul.`). Leave it visible in the closing mark's place.
     """
     chars = list(masked)
+    quote_stops = set()
     for a, b in spans:
         body = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))
         if body[-1:] in tuple(",!?…") or body.endswith("..."):
             chars[b - 1] = "…" if body.endswith("...") else body[-1]
+            quote_stops.add(b - 1)
     masked = "".join(chars)
-    return masked, _split_dash_line_with_break(masked, 0, len(masked))
+    return masked, _split_dash_line_with_break(masked, 0, len(masked), quote_stops=quote_stops)
 
 
 def get_dash_line_reading(text, start, end):

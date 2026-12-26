@@ -2291,10 +2291,16 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     name = text[start:first].strip(_HORIZONTAL_SPACE + ",:(")
     if " " in name and _is_dash_attribution(name):
         return True  # `— Leo Tolstoy, “Anna Karenina,” Part One.`
+    after = text[close:end].strip(_HORIZONTAL_SPACE + "\r—–.")
+    if _get_inner_stop(text, last, close) == "," or after.startswith(","):
+        # `— Excerpt from “War and Peace,” Leo Tolstoy.` A single name can be the person spoken to.
+        author, *rest = after.strip(_HORIZONTAL_SPACE + ",").split(",")
+        if " " in author.strip() and all(part.strip().isdigit() or _is_dash_attribution(part) for part in (author, *rest)):
+            return True
     stop = text.find("\n", end + 1)
     below = text[end + 1:stop if stop >= 0 else len(text)].strip(_HORIZONTAL_SPACE + "\r")
-    if below and not _get_dash_mark(below, 0)[0]:
-        return False  # The sentence can go on below.
+    if below and not below[0].isupper() and not _get_dash_mark(below, 0)[0]:
+        return False  # The sentence goes on below.
     if end == len(text) and (allow_open_end or start <= 1):
         # A standalone one-line turn or an open chunk end may continue unless
         # preceding lines already establish a list (`He carried:\n— a\n— b`).
@@ -2545,13 +2551,26 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if has_cjk:
             line_body = line.group(1)
             outside_line = _text_outside_nested_quotes(line_body)
-            if any(char.isalpha() or _CJK_LETTER.match(char) for char in outside_line):
-                is_cjk_line = _is_mostly_cjk_letters(outside_line)
-            else:
-                if chunk_is_cjk is None:
-                    chunk_is_cjk = (_is_mostly_cjk_letters(_text_outside_nested_quotes(text))
-                                    or _is_mostly_cjk_letters(text))
-                is_cjk_line = chunk_is_cjk or "「" in line_body or "『" in line_body
+            is_cjk_line = _is_mostly_cjk_letters(outside_line)
+            if not is_cjk_line:
+                # A Latin name does not make the line Western (`——Tom说：“走吧。”`).
+                # A Western sentence has lower-case words, and CJK prose keeps its
+                # script punctuation, brackets, or CJK letter density.
+                is_name_only = not _has_lower_case_word(outside_line)
+                has_cjk_outside = _CJK_LETTER.search(outside_line) is not None
+                if is_name_only and _CJK_LETTER.search(line_body):
+                    is_cjk_line = True
+                elif is_name_only or has_cjk_outside:
+                    if chunk_is_cjk is None:
+                        chunk_is_cjk = (_is_mostly_cjk_letters(_text_outside_nested_quotes(text))
+                                        or _is_mostly_cjk_letters(text))
+                    if has_cjk_outside:
+                        is_cjk_line = _is_cjk_pause_dash_line(
+                            line_body, outside_line, chunk_is_cjk and is_name_only)
+                    else:
+                        is_cjk_line = chunk_is_cjk or (
+                            not any(map(str.isalpha, outside_line))
+                            and ("「" in line_body or "『" in line_body))
             if is_cjk_line:
                 # Chinese, Japanese and Korean mark speech with quotation marks.
                 # A line dash there is a pause (`——他说：“走吧。”`), so the marks decide.
@@ -2580,12 +2599,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                     rf".*[{_HORIZONTAL_SPACE}]»,[{_HORIZONTAL_SPACE}]+\S", line.group(1)):
             dash_title_start = dash_at
             parts = _get_dash_line_reading(text, dash_at + 1, line.end())[0]
-            if [role for role, _, _ in parts] == ["SPOKEN", "NARRATOR"]:
+            if len(parts) >= 2 and parts[0][0] == "SPOKEN" and parts[1][0] == "NARRATOR":
                 # The tag after the title proves a dialogue turn. The padded
                 # marks do not certify its split, so the reply decides the
-                # words before the tag. A credit has no tag and stays narration.
+                # words before the tag (or the whole turn when a clause follows).
+                # A credit has no tag and stays narration.
                 wrapped_ranges.append((dash_at, line.end()))
-                doubtful_turns[dash_at] = (dash_at, parts[1][1])
+                doubtful_turns[dash_at] = (dash_at, parts[1][1] if len(parts) == 2 else line.end())
         else:
             dash_lines[dash_at] = line.end()
     dash_readings = {}
@@ -3021,11 +3041,18 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 for i in range(gap_start, part_start):
                     dialogue_dashes.extend(range(i, i + _get_dash_mark(text, i)[0]))
                 if part_type == "SPOKEN" and part_end > part_start:
-                    # Keep the exact half-open body `[part_start, part_end)` and
-                    # any leading dialogue dash before it, without borrowing a
+                    # Keep the exact half-open body `[body_start, part_end)` and
+                    # any leading dialogue dash run before it, without borrowing a
                     # preceding comma or the character at `part_end`.
-                    dash_start = dialogue_dashes[-1] if dialogue_dashes and dialogue_dashes[-1] >= gap_start else part_start
-                    dash_speeches.append((dash_start, part_end - 1, DashSpeech(part_start)))
+                    body_start = part_start
+                    while body_start < part_end and text[body_start] in "—–":
+                        dialogue_dashes.append(body_start)
+                        body_start += 1
+                    dash_start = dialogue_dashes[-1] if dialogue_dashes and dialogue_dashes[-1] >= gap_start else body_start
+                    while dash_start > gap_start and text[dash_start - 1] in "—–":
+                        dash_start -= 1
+                    if body_start < part_end:
+                        dash_speeches.append((dash_start, part_end - 1, DashSpeech(body_start)))
                 gap_start = part_end
                 part_text = text[part_start:part_end].strip()
                 if part_text:
@@ -4918,12 +4945,38 @@ def _is_mostly_cjk_letters(text):
     return bool(cjk) and 2 * cjk > sum(1 for char in text if char.isalpha() or _CJK_LETTER.match(char))
 
 
+def _has_lower_case_word(text):
+    """Does a word outside Chinese, Japanese or Korean begin with a small letter?"""
+    return any(word[0].islower() for word in re.findall(r"[^\W\d_]+", _CJK_LETTER.sub(" ", text)))
+
+
+def _is_cjk_pause_dash_line(line_body, outside_line, chunk_is_cjk):
+    """True when a dash line with CJK letters outside nested quotes belongs to CJK prose."""
+    cjk_outside = len(_CJK_LETTER.findall(outside_line))
+    other_words = len(re.findall(r"[^\W\d_]+", _CJK_LETTER.sub(" ", outside_line)))
+    return (cjk_outside > other_words or chunk_is_cjk
+            or "「" in line_body or "『" in line_body
+            or any(mark in outside_line for mark in "。！？：，"))
+
+
 def _text_outside_nested_quotes(text):
     """-> `text` with balanced nested quotes (or an unclosed trailing quote) removed."""
     _masked, spans = _get_masked_inner_quotes(text)
     if spans is None:
-        first_mark = _NESTED_MARK_RE.search(text)
-        return text[:first_mark.start()] if first_mark else text
+        # An inner elision or stray single mark (`“Tell ‘Em hello，”他说。`)
+        # can unbalance the secondary walk while outer paired marks balance.
+        find_close = _get_nested_quote_matcher(text)
+        parts, pos = [], 0
+        while pos < len(text):
+            close = find_close(pos)
+            if close is None:
+                parts.append(text[pos])
+                pos += 1
+            elif close < 0:
+                break
+            else:
+                pos = close + 1
+        return "".join(parts)
     if not spans:
         return text
     parts, pos = [], 0
@@ -6273,12 +6326,21 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
 
     def consume_dash_speech(start, stop, body_start, open_end):
         """Read a proven dash-dialogue speech `[body_start, stop)` with optional leading dash in `[start, body_start)`."""
+        prefix_pos = start
+        for match in words.finditer(source, start, body_start):
+            if (current is not None and current[2] == previous_row and current[0] == match.group()
+                    and (current_is_system() or current[1] == "NARRATOR")):
+                if not consume(match.start(), match.end(), "NARRATOR"):
+                    return stopped(failed_at)
+                prefix_pos = match.end()
+            else:
+                break
         if current is None:
             return stopped(start)
         if (previous_row == current[2] and not current_is_system()
                 and (open_end is None or source[open_end:start].strip())):
             return stopped(start)
-        for match in words.finditer(source, start, body_start):
+        for match in words.finditer(source, prefix_pos, body_start):
             if current is not None and current[0] == match.group() and (
                     current_is_system() or current[1] == "SPOKEN"):
                 if not consume(match.start(), match.end(), "SPOKEN"):
