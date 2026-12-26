@@ -1,4 +1,5 @@
 """Atomic publication of generated PCM, including interrupted writes."""
+import errno
 import os
 from pathlib import Path
 import stat
@@ -30,10 +31,7 @@ class GeneratedWavTests(unittest.TestCase):
             def interrupted(file, data, rate, **kwargs):
                 write(file, data[:frames], rate, **kwargs)
                 self.assertEqual(before.get(output), output.read_bytes() if output.exists() else None)
-                if os.name == 'posix':
-                    # SoundFile's file-object callbacks can swallow kernel write errors.
-                    self.assertIsInstance(file, int)
-                    os.fstat(file)  # The writer must leave the descriptor open for fsync.
+                os.fstat(file.fileno())  # The stream must stay open for fsync.
                 raise OSError('disk full')
 
             with patch.object(sf, 'write', side_effect=interrupted), self.assertRaisesRegex(OSError, 'disk full'):
@@ -171,6 +169,70 @@ class GeneratedWavTests(unittest.TestCase):
                     fail.assert_called_once()
                     self.assertEqual(before, {p: p.read_bytes() for p in Path(tmp).iterdir()})
 
+    def test_batch_keeps_the_os_error_after_a_short_write_and_saves_the_next_chunk(self):
+        from tts import TTSEngine
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prior, following = root / 'temp_batch_10.wav', root / 'temp_batch_11.wav'
+            sf.write(prior, np.ones(32), 24000)
+            before = prior.read_bytes()
+            failure = OSError(errno.EFBIG, os.strerror(errno.EFBIG))
+            write = os.write
+
+            def limited_write(fd, data):
+                # A file-size limit first permits a partial write, then reports EFBIG.
+                available = 512 - os.lseek(fd, 0, os.SEEK_CUR)
+                if available <= 0:
+                    raise failure
+                return write(fd, data[:available])
+
+            with patch.object(os, 'write', limited_write):
+                engine = TTSEngine.__new__(TTSEngine)
+                result, duration = engine.save_batch_waveforms(
+                    [np.zeros(1000), np.zeros(24)], [10, 11], 24000, root)
+            self.assertEqual({'failed': [(10, str(failure))], 'completed': [11]}, result)
+            self.assertEqual(24 / 24000, duration)
+            self.assertEqual(before, prior.read_bytes())
+            self.assertEqual(24, sf.info(following).frames)
+            self.assertEqual({prior, following}, set(root.iterdir()))
+
+    def test_final_header_write_error_survives_a_normal_encoder_return(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'render.wav'
+            write = os.write
+            failure = OSError(errno.ENOSPC, 'header update failed')
+
+            def fail_header_update(fd, data):
+                # libsndfile rewrites the header after the PCM and can ignore a short write here.
+                if os.lseek(fd, 0, os.SEEK_CUR) == 0 and os.fstat(fd).st_size > len(data):
+                    raise failure
+                return write(fd, data)
+
+            with patch.object(os, 'write', fail_header_update), self.assertRaises(OSError) as raised:
+                audio.save_generated_wav(np.ones(1000), 24000, output)
+            self.assertIs(failure, raised.exception)
+            self.assertEqual([], list(output.parent.iterdir()))
+
+    def test_stage_cleanup_error_preserves_primary_sync_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'render.wav'
+            sf.write(output, np.zeros(32), 24000)
+            prior = output.read_bytes()
+            sync_error = OSError(errno.ENOSPC, "sync failed")
+            cleanup_error = PermissionError(errno.EACCES, "cleanup denied")
+            with patch.object(os, 'fsync', side_effect=sync_error), \
+                    patch.object(Path, 'unlink', side_effect=cleanup_error), \
+                    self.assertLogs(audio.__name__, 'WARNING') as logged:
+                with self.assertRaises(OSError) as raised:
+                    audio.save_generated_wav(np.ones(32), 24000, output)
+            self.assertIs(sync_error, raised.exception)
+            self.assertIn("Could not remove staged WAV", logged.output[0])
+            self.assertIn(f"errno {errno.EACCES}", logged.output[0])
+            self.assertNotIn("cleanup denied", logged.output[0])
+            self.assertEqual(prior, output.read_bytes())
+            self.assertEqual(1, len(list(output.parent.glob("*.pending.*"))))
+
     def test_windows_sharing_errors_retry_only_the_swap_and_stop(self):
         for code, persistent in ((32, False), (5, True)):
             with self.subTest(code=code):
@@ -237,3 +299,39 @@ class GeneratedWavTests(unittest.TestCase):
                     self.assertEqual(names, set(root.iterdir()))
                     self.assertEqual(before, target.read_bytes())
                     self.assertTrue(link.is_symlink() and broken.is_symlink())
+
+    def test_a_reserved_empty_slot_gets_the_mode_of_a_new_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            descriptor, slot = tempfile.mkstemp(suffix='.wav', dir=tmp)
+            os.close(descriptor)
+            fresh = Path(tmp) / 'fresh.wav'
+            for output in (slot, fresh):
+                audio.save_generated_wav(np.zeros(8), 24000, output)
+            self.assertEqual(fresh.read_bytes(), Path(slot).read_bytes())
+            self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), stat.S_IMODE(os.stat(slot).st_mode))
+
+    def test_long_file_name_leaves_room_for_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / ('x' * 251 + '.wav')
+            audio.save_generated_wav(np.zeros(8), 24000, output)
+            self.assertEqual(8, sf.info(output).frames)
+            self.assertEqual([output], list(output.parent.iterdir()))
+
+    def test_linked_ancestor_still_saves_in_the_real_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'real' / 'book').mkdir(parents=True)
+            create_test_symlink_or_skip(root / 'alias', root / 'real', target_is_directory=True)
+            audio.save_generated_wav(np.zeros(8), 24000, root / 'alias' / 'book' / 'render.wav')
+            self.assertEqual(8, sf.info(root / 'real' / 'book' / 'render.wav').frames)
+
+    def test_an_interrupt_keeps_the_prior_take_and_removes_the_stage(self):
+        for operation in ('write', 'fsync'):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'render.wav'
+                sf.write(output, np.zeros(8), 24000)
+                before = output.read_bytes()
+                with patch.object(os, operation, side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    audio.save_generated_wav(np.ones(8), 24000, output)
+                self.assertEqual(before, output.read_bytes())
+                self.assertEqual([output], list(output.parent.iterdir()))

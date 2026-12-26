@@ -2,6 +2,8 @@
 import os
 import contextlib
 import hashlib
+import io
+import logging
 import tempfile
 from pathlib import Path
 import stat
@@ -90,6 +92,37 @@ def _get_wav_destination(path, context):
     return info
 
 
+class _WavWriteStream(io.FileIO):
+    """Keep filesystem errors from crossing SoundFile's C callbacks."""
+
+    pending_error: OSError | KeyboardInterrupt | None = None
+
+    def _run_callback(self, operation, failure, *args):
+        if self.pending_error is not None:
+            return failure
+        try:
+            return operation(*args)
+        except (OSError, KeyboardInterrupt) as error:
+            # CFFI would swallow even a KeyboardInterrupt. Re-raise it after sf.write.
+            self.pending_error = error
+            return failure
+
+    def seek(self, pos, whence=os.SEEK_SET):
+        return self._run_callback(super().seek, -1, pos, whence)
+
+    def tell(self):
+        return self._run_callback(super().tell, -1)
+
+    def write(self, data):
+        remaining = memoryview(data)
+        while remaining:
+            count = self._run_callback(os.write, 0, self.fileno(), remaining)
+            if not count:
+                break
+            remaining = remaining[count:]
+        return len(data) - len(remaining)
+
+
 def save_generated_wav(values, sample_rate, path, context="audio generation"):
     """Publish only a complete, validated WAV under the output lock."""
     import numpy as np
@@ -117,22 +150,25 @@ def save_generated_wav(values, sample_rate, path, context="audio generation"):
         # Synthesis workspace recovery recognizes <window>.wav.pending.<uuid>.
         # Bound the prefix even for four-byte characters in long user filenames.
         staged = destination.with_name(f"{destination.name[:48]}.pending.{uuid.uuid4().hex}")
-        stream = staged.open("x+b")
+        stream = _WavWriteStream(staged, "x+b")
         created = None
         try:
             with stream:
                 descriptor = stream.fileno()
                 created = os.fstat(descriptor)
-                if prior is not None and hasattr(os, "fchmod"):
+                # Empty render slots come from mkstemp. Let the umask set their WAV mode.
+                if prior is not None and prior.st_size and hasattr(os, "fchmod"):
                     mode = stat.S_IMODE(prior.st_mode) & 0o777
                     if mode != stat.S_IMODE(created.st_mode):
                         os.fchmod(descriptor, mode)
-                if os.name == "nt":
-                    # libsndfile and Python can use different Windows C runtimes.
+                try:
                     sf.write(stream, values, sample_rate, format="WAV")
-                    stream.flush()
-                else:
-                    sf.write(descriptor, values, sample_rate, format="WAV", closefd=False)
+                except (sf.SoundFileError, AssertionError) as error:
+                    if stream.pending_error is not None:
+                        raise stream.pending_error from error
+                    raise
+                if stream.pending_error is not None:
+                    raise stream.pending_error
                 os.fsync(descriptor)
             written = staged.lstat()
             if not os.path.samestat(created, written):
@@ -152,9 +188,15 @@ def save_generated_wav(values, sample_rate, path, context="audio generation"):
                         raise
                     time.sleep(0.05 * (2 ** attempt))
         except BaseException:
-            with contextlib.suppress(FileNotFoundError):
+            try:
                 if created is None or os.path.samestat(created, staged.lstat()):
                     staged.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                logging.getLogger(__name__).warning(
+                    "Could not remove staged WAV (%s, errno %s).",
+                    type(cleanup_error).__name__, cleanup_error.errno)
             raise
 
 
