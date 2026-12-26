@@ -54,11 +54,13 @@ class SharedAudioValidationTests(unittest.TestCase):
                         samples = np.zeros((8, channels), dtype=np.float32)
                         samples[-1, -1] = value
                         _write_wav(path)
+                        original = path.read_bytes()
                         with patch.object(sf, 'write', wraps=sf.write) as writer:
                             with self.assertRaisesRegex(GeneratedAudioError, 'non-finite'):
                                 save_generated_wav(samples, 24000, path)
                         writer.assert_not_called()
-                        self.assertFalse(path.exists())
+                        self.assertEqual(original, path.read_bytes())
+                        self.assertEqual([path], list(path.parent.iterdir()))
             samples = np.full((8, 2), 0.25, dtype=np.float32)
             self.assertEqual(path, save_generated_wav(samples, 24000, path))
             decoded, rate = sf.read(path, always_2d=True)

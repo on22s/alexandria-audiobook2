@@ -108,7 +108,8 @@ class TestSaveWavIsTheOnlyFunnel(unittest.TestCase):
                 self.assertIn("_save_wav", visited,
                               f"{name} no longer reaches validated _save_wav through its helper calls")
 
-    def test_save_wav_rejects_bad_fresh_bytes_after_clearing_prior_audio(self):
+    def test_save_wav_rejects_bad_fresh_bytes_and_preserves_prior_audio(self):
+        from pathlib import Path
         import numpy as np
         import soundfile as sf
         from unittest.mock import patch
@@ -116,14 +117,20 @@ class TestSaveWavIsTheOnlyFunnel(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "render.wav")
             _wav(path)
-            def malformed(output, values, rate):
-                self.assertFalse(os.path.exists(output), "prior render survived into the write")
-                with open(output, "wb") as handle:
-                    handle.write(b"invalid fresh audio")
+            original = Path(path).read_bytes()
+
+            def malformed(output, values, rate, **kwargs):
+                if isinstance(output, int):
+                    os.write(output, b"invalid fresh audio")
+                elif hasattr(output, "write"):
+                    output.write(b"invalid fresh audio")
+                else:
+                    Path(output).write_bytes(b"invalid fresh audio")
+
             with patch.object(sf, "write", side_effect=malformed), self.assertRaises(GeneratedAudioError):
                 TTSEngine._save_wav(np.ones(2400), 24000, path)
-            with open(path, "rb") as handle:
-                self.assertEqual(b"invalid fresh audio", handle.read())
+            self.assertEqual(original, Path(path).read_bytes())
+            self.assertEqual(["render.wav"], os.listdir(tmp))
 
 
 class TestValidationRejectsBadAudio(unittest.TestCase):
