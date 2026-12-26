@@ -153,9 +153,9 @@ class ChosenVoiceTests(unittest.TestCase):
                          self.join(cards, {"Pepe": "José", "Jose": "Bob"}))
 
     def test_links_and_places_stay_right_when_another_speaker_shares_a_card(self):
-        # Álice speaks with ALICE too. The link of Bob has to name the card that is there.
+        # Álice speaks with ALICE too. Bob keeps his separate link to the saved voice of AL.
         cards = {"ALICE": self.CLONE, "AL": self.SERENA, "Bob": {"alias_of": "AL"}}
-        self.assertEqual(({"ALICE": self.CLONE, "Bob": {"alias_of": "ALICE"}}, 1), review._remapped_voice_config(
+        self.assertEqual((cards, 0), review._remapped_voice_config(
             cards, {"Al": "Alice"}, remaining_speakers={"Alice", "Álice", "Bob"}))
         self.assertEqual((cards, 0), review._remapped_voice_config(
             cards, {"Al": "Alice"}, remaining_speakers={"Alice", "Álice", "Ál", "Bob"}))
@@ -312,7 +312,7 @@ class ChosenVoiceTests(unittest.TestCase):
     def test_joins_respect_exact_cards_and_word_boundaries(self):
         cards = {"Alice": self.CLONE, "ALICE": self.SERENA, "Al": self.RYAN, "AL": self.SERENA}
         self.assertEqual({key: cards[key] for key in ("Alice", "ALICE", "AL")}, self.join(cards))
-        # Two different voices and no exact match. Don't hide the conflict with a third card.
+        # Without the script we cannot tell whether either saved voice is in use.
         split = {"ALICE": self.CLONE, "alice": self.SERENA, "Al": self.RYAN}
         self.assertEqual(split, self.join(split))
         cards = {"ANNA BELL": self.CLONE, "Al": self.SERENA}
@@ -321,6 +321,19 @@ class ChosenVoiceTests(unittest.TestCase):
         self.assertEqual(cards, self.join(cards, {"Ann Abell": "Alice"}))
         self.assertEqual({"MR  SNOW": self.CLONE},
                          self.join({"MR  SNOW": self.CLONE, "Al": self.SERENA}, {"Al": "Mr. Snow"}))
+
+    def test_a_surviving_spelling_without_a_voice_shares_the_new_card(self):
+        # Neither alice nor Álice had a card. ALICE moves to Bob while Al joins Álice.
+        cards = {"Alice": self.RYAN, "ALICE": self.CLONE, "Al": self.SERENA}
+        saved = self.join(cards, {"ALICE": "Bob", "Al": "Álice"},
+                          original_speakers={"ALICE", "Al", "alice"}, remaining_speakers={"Bob", "Álice", "alice"})
+        self.assertEqual({"Alice": self.RYAN, "Bob": self.CLONE, "alice": self.SERENA, "Álice": self.SERENA}, saved)
+
+    def test_an_unrelated_link_survives_a_join_with_two_unused_cards(self):
+        cards = {"Alice": self.RYAN, "ALICE": self.CLONE, "AL": self.SERENA, "Bob": {"alias_of": "AL"}}
+        saved = self.join({**cards, "Ally": self.RYAN}, {"Ally": "Álice", "Al": "Álice"},
+                          original_speakers={"Ally", "Al", "Bob"}, remaining_speakers={"Álice", "Bob"})
+        self.assertEqual({**cards, "Álice": self.RYAN}, saved)
 
     def test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one(self):
         for label, alice in {"as the page saves it": self.UNSET, "a note": {"description": "Kind."}, "a type": {"type": "custom"},

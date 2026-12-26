@@ -222,6 +222,22 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
         self.assertEqual(CLONE, voices.get(key))
         _refuse_unusable_voices([{"speaker": root}], [0], voices=saved)
 
+    @given(st.sampled_from(["Carol", "CAROL", "Cárol", "Carol.", "Car Ol"]),
+           st.sampled_from(["Al", "AL"]), st.booleans())
+    def test_two_joins_share_a_voice_only_for_the_same_new_person(self, other, source, reverse):
+        cards = {source: SERENA, "Alice": PRESET}
+        pairs = [("Al", "Carol"), ("Alice", other)]
+        if reverse:
+            pairs.reverse()
+        saved, _ = review_script._remapped_voice_config(
+            cards, dict(pairs), original_speakers={"Al", "Alice"}, remaining_speakers={"Carol", other})
+        rows = [{"speaker": name} for _, name in pairs]
+        _refuse_unusable_voices(rows, [0, 1], voices=saved)
+        for index, (old, name) in enumerate(pairs):
+            chosen = pairs[0][0] if other in ("Carol", "CAROL", "Cárol") else old
+            key, voices, _ = get_chunk_render_voice_selection(saved, name, rows[index], index)
+            self.assertEqual(SERENA if chosen == "Al" else PRESET, voices.get(key))
+
     @example("ALICE", "Al", {"alias_of": "Reader"}, None)
     @example("Alice", "AL", {"type": "custom", "voice": "Aiden", "seed": -1}, "scheduled")
     @given(st.sampled_from(["ALICE", "ÁLICE", "alice"]), st.sampled_from(["Al", "AL", "Ál"]),
@@ -1305,6 +1321,61 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         self.assert_kept(book, rows[0], book.rows[0], "Álice")
         self.assert_kept(book, rows[2], book.rows[2], "Alice")
 
+    def test_two_unused_cards_that_differ_do_not_cost_the_joined_speaker_a_voice(self):
+        """Only Al speaks. Old cards of Alice disagree, but no line uses them, so there is nothing to choose."""
+        unset = {"type": "custom", "voice": "Aiden", "seed": -1}
+        for first, second, speakers in ((PRESET, SERENA, ("Al", "Zed", "Al")), (PRESET, unset, ("Al", "Zed", "Al")),
+                                        (PRESET, SERENA, ("Al", "Zed", "Álice")), (PRESET, SERENA, ("Al", "Zed", "Ally"))):
+            with self.subTest(second=second, speakers=speakers):
+                before = [{"speaker": speaker, "text": text} for speaker, text in zip(
+                    speakers, ("The gate is open.", "I can see it.", "We can leave now."), strict=True)]
+                own = {"type": "custom", "voice": "Dylan", "seed": 7}
+                book = self.seed_book(before, {"Alice": first, "ALICE": second, "Al": own, "Ally": own, "Zed": PRESET})
+                self.review_through_route(book, before, registry={"Al": "Álice", "Ally": "Álice"})
+
+                saved = json.loads(book.voices_path.read_bytes())
+                rows = book.manager.load_chunks()
+                self.assertEqual((first, second, own), (saved["Alice"], saved["ALICE"], saved["Álice"]))
+                _refuse_unusable_voices(rows, [0, 1, 2], voices=saved)
+                for index, speaker in enumerate(speakers):
+                    if speaker in ("Al", "Ally"):
+                        self.assert_kept(book, rows[index], book.rows[index], "Álice")
+
+    def test_two_cards_that_differ_still_need_a_choice_if_a_line_uses_one(self):
+        before = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Al", "The gate is open."), ("Zed", "I can see it."), ("Alice", "We can leave now."))]
+        cards = {"Alice": SERENA, "ALICE": PRESET, "Al": {"type": "custom", "voice": "Dylan", "seed": 7}, "Zed": PRESET}
+        book = self.seed_book(before, cards)
+        self.review_through_route(book, before, registry={"Al": "Álice"})
+
+        self.assertEqual(cards, json.loads(book.voices_path.read_bytes()))
+        rows = book.manager.load_chunks()
+        self.assert_kept(book, rows[2], book.rows[2], "Alice")
+        with self.assertRaises(core.AppError) as refused:
+            _refuse_unusable_voices(rows, [0], voices=cards)
+        self.assertEqual(409, refused.exception.status_code)
+
+    def test_two_new_spellings_share_the_first_chosen_voice(self):
+        before = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Al", "Come in."), ("Zed", "Hello."), ("Alice", "Thank you."))]
+        unset = {"type": "custom", "voice": "Aiden", "seed": -1}
+        for other, first, expected in (("CAROL", PRESET, PRESET), ("Cárol", unset, SERENA)):
+            with self.subTest(other=other):
+                book = self.seed_book(before, {"Al": first, "Zed": PRESET, "Alice": SERENA})
+                self.review_through_route(book, before, registry={"Al": "Carol", "Alice": other})
+                rows = book.manager.load_chunks()
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual(["Carol", "Zed", other], [row["speaker"] for row in rows])
+                _refuse_unusable_voices(rows, [0, 2], voices=saved)
+                for index, original in ((0, first), (2, SERENA)):
+                    name = rows[index]["speaker"]
+                    key, voices, _ = get_chunk_render_voice_selection(saved, name, rows[index], index)
+                    self.assertEqual(expected, voices.get(key))
+                    if original == expected:
+                        self.assert_kept(book, rows[index], book.rows[index], name)
+                    else:
+                        self.assert_reset(rows[index], book.rows)
+
     def test_join_keeps_the_active_ensemble_of_another_speaker(self):
         before = [
             {"speaker": "Bob", "text": "The gate is open."},
@@ -1337,6 +1408,32 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         self.assert_kept(book, rows[0], book.rows[0], "Álice")
         self.assert_kept(book, rows[1], book.rows[1], "Alice")
         self.assert_reset(rows[2], book.rows)
+
+    def test_a_join_keeps_unrelated_exact_links_to_the_alternate_source_card(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Bob", "Welcome."), ("Zed", "Good afternoon."), ("Alice", "I am glad you came."),
+            ("Zed", "Please have a seat."), ("Al", "Come inside."))]
+        for key in ("AL", "Al"):
+            for indirect in (False, True):
+                with self.subTest(key=key, indirect=indirect):
+                    cards = {"Alice": PRESET, "Zed": PRESET, key: SERENA,
+                             "Bob": {"alias_of": "Reader" if indirect else key}}
+                    if indirect:
+                        cards["Reader"] = {"alias_of": key}
+                    book = self.seed_book(entries, cards)
+                    self.review_through_route(book, entries)
+                    rows = book.manager.load_chunks()
+                    saved = json.loads(book.voices_path.read_bytes())
+                    self.assertEqual(["Bob", "Zed", "Alice", "Zed", "Alice"], [row["speaker"] for row in rows])
+                    _refuse_unusable_voices(rows, [0, 2, 4], voices=saved)
+                    name, effective, _ = get_chunk_render_voice_selection(saved, "Bob", rows[0], 0)
+                    self.assertEqual((SERENA if key == "AL" else PRESET)["voice"], effective[name]["voice"])
+                    if key == "AL":
+                        self.assert_kept(book, rows[0], book.rows[0], "Bob")
+                    else:
+                        self.assert_reset(rows[0], book.rows)
+                    self.assert_kept(book, rows[2], book.rows[2], "Alice")
+                    self.assert_reset(rows[4], book.rows)
 
     def test_a_join_preserves_which_alias_the_version_uses(self):
         entries = [{"speaker": speaker, "text": text} for speaker, text in (

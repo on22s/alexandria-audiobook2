@@ -2064,11 +2064,13 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     # Record the old bindings before moving any cards. Saved links and
     # ensemble members name exact keys, just as they do in the renderer.
     script_joins = get_joined_names(mapping)
-    remaining = {}
+    remaining, unbound = {}, {}
     for speaker in remaining_speakers if script_joins else ():
         key = get_stored_key(speaker, cfg)
         if key in cfg:
             remaining.setdefault(key, set()).add(speaker)
+        elif key == speaker:
+            unbound[speaker] = get_person_key(speaker)
     sources, protected = {}, set()
     for name, root in script_joins.items():
         try:
@@ -2128,6 +2130,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             return False
 
     joined, shared_targets, cards_of_roots = {}, {}, {}
+    new_cards = {}
     for root, names in by_root.items():
         try:
             target, _ = get_voice_card_entry(cfg, root, same_person_only=True)
@@ -2145,7 +2148,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                 if (active and get_shared_voice_name(cfg, root, choices) is not None
                         and all(can_speak(name) for name in choices)):
                     target = None
-                elif target is None:
+                # Two saved cards that no line uses must not cost the joined
+                # speaker a voice that works. Without the script, keep both.
+                elif target is None and (active or original_speakers is None):
                     continue
         except AttributeError:
             continue
@@ -2153,11 +2158,20 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         if not names:
             cards_of_roots[root] = target
             continue
-        if target is not None and remaining.get(target, set()) - {root}:
+        # Two joins can introduce Carol and CAROL together. With no card
+        # for either, choose once, just as for two joins into Carol.
+        if target is None and (person := get_person_key(root)):
+            target = new_cards.setdefault(person, root)
+        elif target is not None and remaining.get(target, set()) - {root}:
             shared_targets[root] = target
             target = root
         cards_of_roots[root] = target or root
         joined.update(dict.fromkeys(names, target or root))
+    # An unresolved spelling still in the script needs the same new
+    # voice, even if removing a card makes a different fallback possible.
+    for speaker, person in unbound.items():
+        if person in new_cards:
+            cards_of_roots.setdefault(speaker, new_cards[person])
     kept = {*remaining, *protected, *joined.values()}
     moves = {name: root for name, root in joined.items() if name not in kept}
 
@@ -2333,6 +2347,14 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             person = get_person_key(name)
             if (person and person != get_person_key(target)
                     and any(get_person_key(owner) == person for owner in reverse.get(name, set()) & active)):
+                required.add(name)
+            # A spelling fallback finds the joined speaker's card, but an
+            # unrelated speaker's exact link still names that old voice.
+            if name in script_joins or cards[name] == cards[target]:
+                continue
+            person = get_person_key(target)
+            borrowers = get_reachable(reverse.get(name, ()), reverse) & remaining.keys()
+            if any(get_voice_alias(cfg[owner]) and get_person_key(owner) != person for owner in borrowers):
                 required.add(name)
         # A group keeps its members when redirecting one would change
         # its card or combine two parts, even two copies of the same voice.
