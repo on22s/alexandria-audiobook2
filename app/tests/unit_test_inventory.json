@@ -8553,6 +8553,7 @@
     , "tests.test_epub_navigation_document.NavigationTextBoundsTests.test_eight_list_levels_keep_titles_inline_text_and_visible_tails"
     , "tests.test_epub_navigation_document.NavigationTextBoundsTests.test_ncx_sublists_keep_own_labels_but_overlapping_labels_are_bounded"
     , "tests.test_epub_navigation_document.NavigationTextBoundsTests.test_nested_links_do_not_stall_import"
+    , "tests.test_epub_navigation_document.NavigationTextBoundsTests.test_sidebar_outside_the_toc_keeps_both_chapter_titles"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_private_use_label_is_malformed_under_every_japanese_label"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_declaration_keeps_the_shared_refusals"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_navigation_document_supplies_its_chapter_labels"
@@ -18130,6 +18131,7 @@
     , "tests.test_property_epub_package.EpubPackagePropertyTests.test_get_epub_package_default_enforces_bound_and_member_safety"
     , "tests.test_property_epub_package.EpubPackagePropertyTests.test_heading_choice_matches_unpruned_reference_within_budget"
     , "tests.test_property_epub_package.EpubPackagePropertyTests.test_nested_link_limit_preserves_shallow_labels_or_skips_whole_toc"
+    , "tests.test_property_epub_package.EpubPackagePropertyTests.test_only_text_inside_the_toc_counts_towards_its_budget"
     , "tests.test_property_epub_package.EpubPackagePropertyTests.test_preflight_retained_members_enforces_ratio_cumulative_and_entry_invariants"
   ]
   , "test_property_faker_names": [

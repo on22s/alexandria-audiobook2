@@ -82,6 +82,24 @@ def _preflight_member_specs(draw):
 class EpubPackagePropertyTests(unittest.TestCase):
     """Universal invariants for #4166 bounds, preflight, and fuzzy heading pruning."""
 
+    @example(title='One', after='About this publication.')
+    @given(title=_NON_ASCII_STR, after=_NON_ASCII_STR)
+    def test_only_text_inside_the_toc_counts_towards_its_budget(self, title, after):
+        # Five elements fit with the title. Text following </em> is part
+        # of the label, but text following </nav> belongs to the page.
+        for inside, outside in (('', after), (after, '')):
+            page = ('<html xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                    f'<nav epub:type="toc"><ol><li><a href="c.xhtml"><em>{title}</em>{inside}</a>'
+                    f'</li></ol></nav>{outside}</body></html>')
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w') as archive:
+                archive.writestr('nav.xhtml', page)
+            with zipfile.ZipFile(data) as archive, patch.object(
+                    epub_package, '_MAX_NAVIGATION_TEXT_WORK', 5 + len(title)):
+                entries, _ = epub_package._get_epub3_toc_entries(
+                    archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
+            self.assertEqual(None if inside else [('c.xhtml', None, title)], entries)
+
     @example(depth=2000, title='a' * 20, hidden=False)
     @example(depth=9, title='甲', hidden=True)
     @example(depth=8, title='乙', hidden=False)

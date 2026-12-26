@@ -496,6 +496,24 @@ def navigation_sources(report):
 
 
 class NavigationTextBoundsTests(unittest.TestCase):
+    def test_sidebar_outside_the_toc_keeps_both_chapter_titles(self):
+        sidebar = '<aside>' + '<div>' * 65 + '<p>About this edition.</p>' + '</div>' * 65 + '</aside>'
+        toc = ('<nav epub:type="toc"><ol><li><a href="one.xhtml">A Cold Morning</a>'
+               '<ol><li><a href="two.xhtml">The <em>Bridge</em></a></li></ol></li></ol></nav>')
+        for layout in ('', sidebar):
+            with self.subTest(sidebar=bool(layout)):
+                page = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                        f'<head><title>Contents</title></head><body>{layout}{toc}</body></html>')
+                raw = navigation_epub(nav_body=page)
+                text, report = extract(raw)
+                self.assertEqual(CHAPTERS, text)
+                self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')], navigation_sources(report))
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    entries, _ = _get_epub3_toc_entries(
+                        archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
+                self.assertEqual([('one.xhtml', None, 'A Cold Morning'),
+                                  ('two.xhtml', None, 'The Bridge')], entries)
+
     def test_nested_links_do_not_stall_import(self):
         depth = 2048
         links = '<a href="one.xhtml">aaaaaaaaaaaaaaaaaaaa' * depth + '</a>' * depth

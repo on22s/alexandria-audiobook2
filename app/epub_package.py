@@ -1000,12 +1000,12 @@ _MAX_NAVIGATION_TEXT_WORK = 8 * 1024**2
 
 
 def _is_navigation_text_bounded(root, *, fragments=None):
-    """Check the whole document before collecting labels or reporting links.
+    """Check the subtree before collecting labels or reporting links.
 
     Nested lists have separate labels. Nested links, NCX label text, headings
     and chapter targets can each copy the same subtree into every ancestor.
     Count each element and character once per enclosing label, at least once
-    for the document walk. A child's tail belongs to its parent.
+    for the walk. A child's tail belongs to its parent.
     """
     stack = [(iter((root,)), 0)]
     work = 0
@@ -1024,7 +1024,8 @@ def _is_navigation_text_bounded(root, *, fragments=None):
         if len(stack) > _MAX_NAVIGATION_DEPTH or labels > _MAX_NESTED_LABELS:
             return False
         work += max(1, labels) * (1 + len(node.text or ''))
-        work += max(1, enclosing) * len(node.tail or '')
+        if node is not root:
+            work += max(1, enclosing) * len(node.tail or '')
         if work > _MAX_NAVIGATION_TEXT_WORK:
             return False
         if len(node):
@@ -1444,11 +1445,12 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             # documents it could not parse.
             decisions.append((nav_member, 'missing_or_malformed_navigation'))
             continue
-        if not _is_navigation_text_bounded(root):
-            decisions.append((nav_member, 'missing_or_malformed_navigation'))
-            continue
         nav = get_toc_navigation(root)
         if nav is not None:
+            # Only the selected contents subtree supplies link labels.
+            if not _is_navigation_text_bounded(nav):
+                decisions.append((nav_member, 'missing_or_malformed_navigation'))
+                continue
             if on_toc is not None:
                 on_toc(nav)
             entries = []
