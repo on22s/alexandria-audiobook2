@@ -602,6 +602,51 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
         self.assertEqual([("quote_region_misclassified", 5), ("quote_region_misclassified", 6)],
                          _codes(pq.validate_segment_quality(source, rows)))
 
+    def test_a_mixed_tag_gap_distinguishes_an_introduction_from_an_interruption(self):
+        cases = (
+            ("Turn back.", "Ren said, after the bell rang,", "Look up.", False),
+            ("Turn back.", "Ren said, pointing to the roof,", "Look up.", False),
+            ("Turn back.", "Ren said, after Dr. Vale arrived,", "Look up.", False),
+            ("Turn back.", "Ren said. Ada answered,", "Look up.", True),
+            ("Turn back,", "Ren said,", "and close the door.", True),
+        )
+        for body, bridge, next_body, spoken in cases:
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                with self.subTest(bridge=bridge, mode=params.segmentation):
+                    source = f'“{body}” Ada said. ‘{body}’ {bridge} “{next_body}”{extra}'
+                    first, rest = body.split(" ", 1)
+                    speech = _rows(("SPOKEN", body), ("NARRATOR", "Ada said."),
+                                   ("SPOKEN", first), ("SPOKEN", rest), ("NARRATOR", bridge),
+                                   ("SPOKEN", next_body))
+                    prose = _rows(("SPOKEN", body), ("NARRATOR", f"Ada said. {body} {bridge}"),
+                                  ("SPOKEN", next_body))
+                    if extra:
+                        speech += _rows(("SPOKEN", "Still talking."))
+                        prose += _rows(("SPOKEN", "Still talking."))
+                    good, bad = (speech, prose) if spoken else (prose, speech)
+                    result = tp.validate_segment_for_params(source, good, params)
+                    self.assertTrue(result["passed"], result["findings"])
+                    result = tp.validate_segment_for_params(source, bad, params)
+                    self.assertFalse(result["passed"], result["findings"])
+
+    def test_short_adjunct_can_finish_a_tag_for_split_repeated_dialogue(self):
+        for tag, spoken in (("Ren whispered at last.", True), ("Ren said with a smile.", True),
+                            ("Ren said the name aloud.", False), ("Ren said it was a title.", False)):
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                with self.subTest(tag=tag, mode=params.segmentation):
+                    source = f'“Turn back!” Ada said. ‘Turn back!’ {tag}{extra}'
+                    speech = _rows(("SPOKEN", "Turn back!"), ("NARRATOR", "Ada said."),
+                                   ("SPOKEN", "Turn"), ("SPOKEN", "back!"), ("NARRATOR", tag))
+                    prose = _rows(("SPOKEN", "Turn back!"), ("NARRATOR", f"Ada said. Turn back! {tag}"))
+                    if extra:
+                        speech += _rows(("SPOKEN", "Still talking."))
+                        prose += _rows(("SPOKEN", "Still talking."))
+                    good, bad = (speech, prose) if spoken else (prose, speech)
+                    result = tp.validate_segment_for_params(source, good, params)
+                    self.assertTrue(result["passed"], result["findings"])
+                    result = tp.validate_segment_for_params(source, bad, params)
+                    self.assertFalse(result["passed"], result["findings"])
+
     def test_mixed_quotes_do_not_let_a_row_borrow_another_position(self):
         for tail, before, after in (("Go. Tom said.", "", "Tom said."),
                                    ("‘Go.’ Tom left.", "", "Tom left."),

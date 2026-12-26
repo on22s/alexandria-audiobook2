@@ -7120,7 +7120,13 @@ _ROW_QUOTED_THOUGHT_TAG = re.compile(
 )
 
 
-def _iter_tagged_single_regions(region, in_speech, *, has_next):
+_ROW_TAG_ADJUNCT = re.compile(
+    r"\s+(?:at\s+last|with\s+a\s+(?:(?:small|faint|quiet)\s+)?(?:smile|sigh|shrug))(?=\s*[.!?])",
+    re.IGNORECASE,
+)
+
+
+def _iter_tagged_single_regions(region, in_speech, *, has_next, next_continues=False):
     """Assign repeated, independently tagged single quotes their own speech spans."""
     raw = region["text"]
     if not any(mark in raw for mark in _SINGLE_QUOTE_OPEN_CLOSE):
@@ -7139,14 +7145,36 @@ def _iter_tagged_single_regions(region, in_speech, *, has_next):
         suffix = raw[closer + 1:min(stop, limit)]
         prefix = _BLANK_LINE.split(raw[max(cursor, opener - _AUTO_CONTEXT):opener])[-1]
         body = raw[start:end]
+        has_neighbor = has_next or following is not None
+        suffix_truncated = stop > limit
+        gap_end = suffix.rstrip()[-1:]
+        if has_neighbor and not suffix_truncated and gap_end in {",", ":"}:
+            # A complete first clause can still report the preceding quote.
+            # Otherwise the unfinished clause leads into the next quote. A
+            # lowercase continuation after two commas is an interrupted turn.
+            sentences = split_sentences(suffix, accept_ambiguous_starts=True)
+            if len(sentences) > 1:
+                suffix = suffix[:sentences[0][1]]
+            else:
+                continues = (raw[following.end():].lstrip()[:1].islower()
+                             if following is not None else next_continues)
+                if gap_end == "," and body.rstrip().endswith(",") and continues and paragraph_end is None:
+                    has_neighbor = False
+                else:
+                    suffix = ""
         try:
             role = _get_grounded_auto_quote_role(
-                prefix, body, suffix, has_next or following is not None, True, suffix_truncated=stop > limit)
+                prefix, body, suffix, has_neighbor, True, suffix_truncated=suffix_truncated)
         except AutoQuoteRoleAbstention:
             # Without a reliable tag the original narration region stands.
             continue
-        if role is None and _ROW_QUOTED_THOUGHT_TAG.match(suffix):
-            role = "SPOKEN"
+        if role is None:
+            if _ROW_QUOTED_THOUGHT_TAG.match(suffix):
+                role = "SPOKEN"
+            elif adjunct := _ROW_TAG_ADJUNCT.search(suffix):
+                tag = _AUTO_REPORTING_CLAUSES[True][1].fullmatch(suffix[:adjunct.start()])
+                if tag and _is_auto_reporting_subject(tag, attached=True):
+                    role = "SPOKEN"
         if role != "SPOKEN":
             continue
         # Keep the legacy speech evidence requirement. It vets the whole
@@ -7174,14 +7202,31 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     letter_indices = _get_letter_region_indices(source_text, source_regions, letter_ranges)
     in_speech = _make_region_check(inside)
     placed_regions = []
+    source_cursor = 0
+    has_single_openers = any(mark in source_text for mark in _SINGLE_QUOTE_OPEN_CLOSE)
     for idx, region in enumerate(source_regions):
+        raw = region["text"]
+        source_at = source_text.find(raw, source_cursor) if has_single_openers else -1
+        if source_at != -1:
+            source_cursor = source_at + len(raw)
         if region.get("source_label"):
             # The analysis removes printed names from the text. Keep their
             # positions so a label row cannot consume a later mention.
             placed_regions.append(({"type": "LABEL", "text": region["source_label"]}, False))
         if region["type"] == "NARRATOR":
             next_is_spoken = idx + 1 < len(source_regions) and source_regions[idx + 1]["type"] == "SPOKEN"
-            parts = _iter_tagged_single_regions(region, in_speech, has_next=next_is_spoken)
+            next_continues = False
+            if source_at != -1 and next_is_spoken and raw.endswith(","):
+                after = source_cursor
+                while after < len(source_text) and source_text[after].isspace():
+                    after += 1
+                next_body = source_regions[idx + 1]["text"]
+                next_continues = (next_body[:1].islower()
+                                  and source_text[after:after + 1] in _PAIR_OPENERS
+                                  and source_text.startswith(next_body, after + 1)
+                                  and not _BLANK_LINE.search(source_text, source_cursor, after))
+            parts = _iter_tagged_single_regions(region, in_speech, has_next=next_is_spoken,
+                                                next_continues=next_continues)
             placed_regions.extend((part, False) for part in parts)
         else:
             placed_regions.append((region, idx in letter_indices))
