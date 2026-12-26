@@ -296,6 +296,7 @@ assert.equal(status.getAttribute('data-i18n'),'editor.repair.render-not-started'
     def test_semantic_save_refreshes_badge_and_stops_stale_audio_but_pause_keeps_it(self):
         self.run_review(r'''
 const core=fs.readFileSync(process.argv[1].replace('app-editor-review.js','app-core.js'),'utf8');
+vm.runInContext(core.slice(core.indexOf('window._chunkPlayerObserver ='),core.indexOf('let isRenderingAll =')),context);
 Object.defineProperty(Element.prototype,'classList',{get(){const node=this;return {
  contains:v=>node.className.split(/\s+/).includes(v),
  add(v){if(!this.contains(v)){node.className=(node.className+' '+v).trim();}},
@@ -303,7 +304,13 @@ Object.defineProperty(Element.prototype,'classList',{get(){const node=this;retur
  toggle(v,force){const on=force===undefined?!this.contains(v):force;if(on){this.add(v);}else{this.remove(v);}return on;}
 };}});
 Object.defineProperty(Element.prototype,'innerText',{get(){return this.textContent;},set(v){this.textContent=v;}});
-Object.defineProperty(Element.prototype,'outerHTML',{get(){return '';},set(html){const parent=this.parentElement;if(!parent){return;}const audio=html.match(/<audio[^>]*class="chunk-audio"[^>]*src="([^"]+)"/);if(!audio){return;}const node=new Element('audio',{class:'chunk-audio',src:audio[1]});const index=parent.children.indexOf(this);parent.children.splice(index,1,node);node.parentElement=parent;}});
+Element.prototype.replaceWith=function(node){this.insertAdjacentElement('afterend',node);this.remove();};
+Object.defineProperty(Element.prototype,'src',{set(value){this.setAttribute('src',value);}});
+Object.defineProperty(Element.prototype,'outerHTML',{set(html){
+ const match=html.match(/<button[^>]*data-id="(\d+)" data-src="([^"]+)"/);
+ assert(match,html);
+ this.replaceWith(new Element('button',{class:'chunk-audio','data-id':match[1],'data-src':match[2]}));
+}});
 Element.prototype.insertAdjacentHTML=function(position,html){
  if(position==='afterend'){return;}
  if(position!=='beforeend'){throw Error('unsupported position');}
@@ -451,6 +458,7 @@ assert.equal(status.querySelectorAll('.ui-safety-secondary').length,1,'authored 
     def test_player_identity_pause_generating_and_semantic_invalidation(self):
         self.run_review(r'''
 const core=fs.readFileSync(process.argv[1].replace('app-editor-review.js','app-core.js'),'utf8');
+vm.runInContext(core.slice(core.indexOf('window._chunkPlayerObserver ='),core.indexOf('let isRenderingAll =')),context);
 Object.defineProperty(Element.prototype,'classList',{get(){const node=this;return {
  contains:v=>node.className.split(/\s+/).includes(v),
  add(v){if(!this.contains(v)){node.className=(node.className+' '+v).trim();}},

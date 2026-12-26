@@ -30,6 +30,33 @@ const snapshot=()=>JSON.stringify({plays,pauses,button:button.innerHTML,highligh
 
 
 class PlaybackSequenceEpochJsTests(unittest.TestCase):
+    def test_offscreen_sequence_loads_only_the_next_playable_take(self):
+        self.run_js(r'''
+const native=audios.slice(),loads=[],created=[];
+// Drive readiness explicitly. A missed load must fail here without waiting
+// for the real ten-second skip timer to expire in Node.
+ctx.setTimeout=(fn,ms)=>setTimeout(fn,ms).unref();
+const query=ctx.document.querySelectorAll;
+ctx.document.querySelectorAll=selector=>selector==='audio'?audios.filter(a=>a.play):query(selector);
+for(const [id,audio] of native.entries()){
+    audio.dataset={};audio.style={};audio.setAttribute=(key,value)=>{audio[key]=value;};
+    audio.readyState=0;audio.networkState=1;
+    audio.addEventListener=(name,fn)=>{audio[name]=fn;};
+    audio.removeEventListener=name=>{delete audio[name];};
+    audio.load=()=>{assert.equal(audio.preload,'auto');loads.push(id);};
+    audios[id]={dataset:{src:'/'+id+'.wav',id:String(id)},style:{},
+        replaceWith(player){audios[id]=player;},getAttribute(){return null;}};
+}
+ctx.document.createElement=tag=>{assert.equal(tag,'audio');created.push(tag);return native[created.length];};
+ctx.API.get=async()=>({pauses:[],trims:[1,2].map(chunk_id=>({chunk_id,start_ms:0,end_ms:1000}))});
+await ctx.playSequence();
+assert.deepStrictEqual(loads,[1]);assert.equal(native[1].src,'/1.wav');assert.deepStrictEqual(plays,[]);
+native[1].canplay();assert.deepStrictEqual(plays,[1]);
+native[1].onended();assert.deepStrictEqual(loads,[1,2]);
+assert.equal(native[2].src,'/2.wav');assert.equal(created.length,2);
+ctx.stopSequence();assert(!native[2].canplay);
+''')
+
     def run_js(self, code):
         script = SETUP + '\n(async()=>{\n' + code + '\n})().catch(error=>{console.error(error);process.exitCode=1;});'
         result = subprocess.run(['node', '-e', script, str(SOURCE)],

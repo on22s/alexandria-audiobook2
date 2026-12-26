@@ -180,7 +180,9 @@ def _load_rendered_fixture():
     document.querySelectorAll('.tab-content').forEach((tab) => {
         tab.style.display = tab.id === 'editor-tab' ? 'block' : 'none';
     });
-    const tbody = document.getElementById('chunks-table-body');
+    const tbody = document.querySelector('.editor-review-main table tbody');
+    tbody.className = 'chunk-batch';
+    tbody.style.setProperty('--lines', '3');
     const sampleNames = ['Narrator', 'Captain Vane', 'UNKNOWN'];
     tbody.innerHTML = sampleNames.map((name, i) => `
         <tr class="chunk-row">
@@ -215,6 +217,21 @@ def _load_rendered_fixture():
             sels,
         };
     }
+    // #4009: an ordinary table-row ignores content-visibility. Check that line
+    // layout can be skipped and that the column edges still match the header.
+    const review = document.getElementById('editor-quality-panel');
+    const findings = document.getElementById('editor-quality-list');
+    findings.style.height = '5000px';
+    const line = tbody.rows[0];
+    const heads = tbody.closest('table').tHead.rows[0].cells;
+    out.longBook = {
+        layout: getComputedStyle(line).display,
+        visibility: getComputedStyle(tbody).contentVisibility,
+        aligned: Array.from(line.cells).every((cell, i) =>
+            Math.abs(cell.getBoundingClientRect().left - heads[i].getBoundingClientRect().left) < 1),
+        scrollable: review.scrollHeight > review.clientHeight && getComputedStyle(review).overflowY === 'auto',
+    };
+    findings.style.height = '';
 
     // #3521: measure all 5 WCAG contrast surfaces.
     const sysGpu = document.getElementById('sys-gpu');
@@ -755,6 +772,13 @@ class UiThemesContrastTests(unittest.TestCase):
                         sel["textW"],
                         f"{theme} truncated {sel['name']}: avail={sel['availW']:.1f} < text={sel['textW']:.1f}",
                     )
+
+    def test_editor_rows_allow_offscreen_layout_skipping_and_bound_the_review_queue(self):
+        layout = self.data["longBook"]
+        self.assertNotEqual("table-row", layout["layout"])
+        self.assertEqual("auto", layout["visibility"])
+        self.assertTrue(layout["aligned"])
+        self.assertTrue(layout["scrollable"])
 
     def test_voices_keep_in_library_stays_square_at_390px(self):
         """#3523: #voices-keep-in-library keeps flex-shrink: 0 and square dimensions at 390 px."""
