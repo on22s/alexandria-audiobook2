@@ -7115,22 +7115,52 @@ class _RoleMatchItem(NamedTuple):
     is_unadopted_single: bool
 
 
-def _get_tagged_single_positions(outside_runs):
-    """Index complete, tagged single quotes left in narration by the paired-quote reading."""
-    positions = {}
-    for run in outside_runs:
-        if not any(mark in run.raw for mark in _SINGLE_QUOTE_OPEN_CLOSE):
+_ROW_QUOTED_THOUGHT_TAG = re.compile(
+    rf"^\s*(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})\s+(?i:thought)\s*[.!?]"
+)
+
+
+def _iter_tagged_single_regions(region, in_speech, *, has_next):
+    """Assign repeated, independently tagged single quotes their own speech spans."""
+    raw = region["text"]
+    if not any(mark in raw for mark in _SINGLE_QUOTE_OPEN_CLOSE):
+        yield region
+        return
+    cursor = 0
+    for opener, start, end, closer in get_unambiguous_single_quoted_speech_spans(raw):
+        # An introduction belongs to the next quote even if that quote
+        # lacks final punctuation or starts in the following paragraph.
+        following = _AUTO_NEIGHBOUR.search(raw, closer + 1)
+        stop = following.start() if following else len(raw)
+        paragraph_end = _BLANK_LINE.search(raw, closer + 1, stop)
+        if paragraph_end:
+            stop = paragraph_end.start()
+        limit = closer + 1 + _AUTO_BOUND_CONTEXT
+        suffix = raw[closer + 1:min(stop, limit)]
+        prefix = _BLANK_LINE.split(raw[max(cursor, opener - _AUTO_CONTEXT):opener])[-1]
+        body = raw[start:end]
+        try:
+            role = _get_grounded_auto_quote_role(
+                prefix, body, suffix, has_next or following is not None, True, suffix_truncated=stop > limit)
+        except AutoQuoteRoleAbstention:
+            # Without a reliable tag the original narration region stands.
             continue
-        for _, start, end, closer in get_unambiguous_single_quoted_speech_spans(run.raw):
-            if not _is_reporting_tag_after(run.raw, closer, len(run.raw)):
-                continue
-            # Use the same word endpoints as the diagnostic walk. Counting
-            # a final period here would make that walk report a crossing.
-            body = run.raw[start:end]
-            place = _find_earliest_run_place(run, body, (run.first_region, start))
-            if place is not None and place[1][1] <= end:
-                positions.setdefault(tuple(normalize_text(body).split()), []).append(place)
-    return positions
+        if role is None and _ROW_QUOTED_THOUGHT_TAG.match(suffix):
+            role = "SPOKEN"
+        if role != "SPOKEN":
+            continue
+        # Keep the legacy speech evidence requirement. It vets the whole
+        # span once so every row inside it can use the same source evidence.
+        if not in_speech(body):
+            continue
+        if prefix_text := raw[cursor:opener].strip():
+            yield {"type": "NARRATOR", "text": prefix_text}
+        yield {"type": "SPOKEN", "text": body}
+        cursor = closer + 1
+    if cursor == 0:
+        yield region
+    elif tail := raw[cursor:].strip():
+        yield {"type": "NARRATOR", "text": tail}
 
 
 def _match_quote_region_roles(source_text, source_regions, letter_ranges, items, outside, inside, narrator_outside):
@@ -7142,13 +7172,19 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     across both roles to pinpoint the misclassified or boundary-crossing rows.
     """
     letter_indices = _get_letter_region_indices(source_text, source_regions, letter_ranges)
+    in_speech = _make_region_check(inside)
     placed_regions = []
     for idx, region in enumerate(source_regions):
         if region.get("source_label"):
             # The analysis removes printed names from the text. Keep their
             # positions so a label row cannot consume a later mention.
             placed_regions.append(({"type": "LABEL", "text": region["source_label"]}, False))
-        placed_regions.append((region, idx in letter_indices))
+        if region["type"] == "NARRATOR":
+            next_is_spoken = idx + 1 < len(source_regions) and source_regions[idx + 1]["type"] == "SPOKEN"
+            parts = _iter_tagged_single_regions(region, in_speech, has_next=next_is_spoken)
+            placed_regions.extend((part, False) for part in parts)
+        else:
+            placed_regions.append((region, idx in letter_indices))
     source_regions = [region for region, _is_letter in placed_regions]
     letter_indices = {idx for idx, (_region, is_letter) in enumerate(placed_regions) if is_letter}
     raw_texts = [" ".join(str(region.get("text") or "").split()) for region in source_regions]
@@ -7192,7 +7228,6 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
         narrator_runs = outside_runs
     # Exempt rows and diagnostics only use character positions across roles.
     all_run = _build_region_run(range(len(source_regions)), raw_texts, index_text=None)
-    in_speech = _make_region_check(inside)
     in_prose = _make_region_check(outside)
     in_narration = _make_region_check(narrator_outside) if letter_ranges else in_prose
 
@@ -7200,7 +7235,6 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     find_outside = _make_run_matcher(outside_runs, in_prose)
     find_narrator = _make_run_matcher(narrator_runs, in_narration) if letter_ranges else find_outside
     find_label = _make_run_matcher(label_runs, in_narration)
-    tagged_singles = _get_tagged_single_positions(outside_runs)
 
     def find_expected(item, cur):
         if item.is_spoken:
@@ -7209,14 +7243,6 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
                 alt = find_outside(item, cur)
                 if alt is not None and (found is None or alt[1] < found[1]):
                     found = alt
-            elif tagged_singles:
-                # The original gate must already accept the words as speech.
-                # Only the tagged occurrence can supply the missing position.
-                positions = tagged_singles.get(tuple(item.needle), ())
-                index = bisect.bisect_left(positions, (cur,))
-                if (index < len(positions) and (found is None or positions[index][1] < found[1])
-                        and in_speech(item.part)):
-                    found = positions[index]
             return found
         found = find_narrator(item, cur)
         # Preserve the existing requirement for a label read as narration.

@@ -539,6 +539,69 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
                     self.assertIn(("quote_region_misclassified", 2),
                                   _codes(tp.validate_segment_for_params(source, wrong, params)))
 
+    def test_next_quote_and_new_paragraph_cannot_supply_a_tag(self):
+        for gap in (" Tom said: ", " Tom said, ", "\n\nTom said. ", "\n \nTom thought. "):
+            with self.subTest(gap=gap):
+                source = f"“Stay here.” Mira said. ‘Stay here.’{gap}“Go now.”"
+                rows = _rows(("SPOKEN", "Stay here."),
+                             ("NARRATOR", f"Mira said. Stay here. {gap.strip()}"),
+                             ("SPOKEN", "Go now."))
+                actual = tp.validate_segment_for_params(source, rows, _llm_params())
+                self.assertTrue(actual["passed"], actual["findings"])
+                wrong = _rows(("SPOKEN", "Stay here."), ("NARRATOR", "Mira said."),
+                              ("SPOKEN", "Stay here."), ("NARRATOR", gap.strip()),
+                              ("SPOKEN", "Go now."))
+                actual = tp.validate_segment_for_params(source, wrong, _llm_params())
+                self.assertIn(("quote_region_misclassified", 3), _codes(actual))
+
+    def test_introduction_to_another_single_quote_stays_with_that_quote(self):
+        for tail in ("Tom said: ‘Go now’", "Tom said, 'Go now'", "Tom said:\n\n‘Go now.’"):
+            with self.subTest(tail=tail):
+                source = f"“Stay here.” Mira said. ‘Stay here.’ {tail}"
+                rows = _rows(("SPOKEN", "Stay here."), ("NARRATOR", "Mira said."),
+                             ("NARRATOR", "Stay here."), ("NARRATOR", tail))
+                good = pq.validate_segment_quality(source, rows)
+                self.assertTrue(good["passed"], good["findings"])
+                wrong = [*rows[:2], dict(rows[2], type="SPOKEN"), rows[3]]
+                self.assertIn(("quote_region_misclassified", 3), _codes(pq.validate_segment_quality(source, wrong)))
+
+    def test_single_quote_stays_in_narration_without_an_attached_tag(self):
+        source = "“Stay here.” Mira said. Tom said:\n\n‘Stay here.’"
+        rows = _rows(("SPOKEN", "Stay here."), ("NARRATOR", "Mira said. Tom said:"), ("NARRATOR", "Stay here."))
+        good = pq.validate_segment_quality(source, rows)
+        self.assertTrue(good["passed"], good["findings"])
+        wrong = [*rows[:2], dict(rows[2], type="SPOKEN")]
+        self.assertIn(("quote_region_misclassified", 3), _codes(pq.validate_segment_quality(source, wrong)))
+
+        source = "“Stay here.” Mira said. Tom said: ‘Stay here.’"
+        analysis = pq.analyze_outer_quote_regions(source)
+        with patch.object(pq, "_get_grounded_auto_quote_role", side_effect=pq.AutoQuoteRoleAbstention("uncertain")):
+            self.assertTrue(pq.validate_segment_quality(source, rows, quote_analysis=analysis)["passed"])
+            self.assertIn(("quote_region_misclassified", 3),
+                          _codes(pq.validate_segment_quality(source, wrong, quote_analysis=analysis)))
+
+    def test_repeated_mixed_quote_respects_leading_speech_and_trailing_thought_tags(self):
+        for before, after in (("Tom said: ", ""), ("", " Tom thought.")):
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                with self.subTest(before=before, after=after, mode=params.segmentation):
+                    source = f"“Stay here.” Mira said. {before}‘Stay here.’{after}{extra}"
+                    rows = _rows(("SPOKEN", "Stay here."), ("NARRATOR", f"Mira said. {before}".strip()),
+                                 ("SPOKEN", "Stay"), ("SPOKEN", "here."))
+                    if after:
+                        rows += _rows(("NARRATOR", after.strip()))
+                    if extra:
+                        rows += _rows(("SPOKEN", "Still talking."))
+                    actual = tp.validate_segment_for_params(source, rows, params)
+                    self.assertTrue(actual["passed"], actual["findings"])
+
+    def test_a_tagged_quote_cannot_combine_evidence_from_separate_speeches(self):
+        source = "“Stay here.” Mira said. “Come back.” Tom said. ‘Stay back.’ Ada said."
+        rows = _rows(("SPOKEN", "Stay here."), ("NARRATOR", "Mira said."),
+                     ("SPOKEN", "Come back."), ("NARRATOR", "Tom said."),
+                     ("SPOKEN", "Stay"), ("SPOKEN", "back."), ("NARRATOR", "Ada said."))
+        self.assertEqual([("quote_region_misclassified", 5), ("quote_region_misclassified", 6)],
+                         _codes(pq.validate_segment_quality(source, rows)))
+
     def test_mixed_quotes_do_not_let_a_row_borrow_another_position(self):
         for tail, before, after in (("Go. Tom said.", "", "Tom said."),
                                    ("‘Go.’ Tom left.", "", "Tom left."),

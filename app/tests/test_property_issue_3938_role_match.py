@@ -165,11 +165,35 @@ class MonotonicRoleMatchPropertyTests(unittest.TestCase):
                 [finding["code"] for finding in bad["findings"]],
             )
 
+    @example(phrase="Stay here.", single_first=False, trailing_unclosed=False)
+    @given(phrase=st.sampled_from(SHARED_PHRASES), single_first=st.booleans(), trailing_unclosed=st.booleans())
+    def test_tagged_mixed_quote_keeps_its_role_across_multiple_rows(self, phrase, single_first, trailing_unclosed):
+        first, rest = phrase.split(" ", 1)
+        speech = (f"“{phrase}” Mira said.", [{"type": "SPOKEN", "text": phrase},
+                                            {"type": "NARRATOR", "text": "Mira said."}])
+        tagged = (f"‘{phrase}’ Tom said.", [{"type": "SPOKEN", "text": first},
+                                          {"type": "SPOKEN", "text": rest},
+                                          {"type": "NARRATOR", "text": "Tom said."}])
+        turns = (tagged, speech) if single_first else (speech, tagged)
+        source = " ".join(text for text, _ in turns)
+        rows = [row for _, parts in turns for row in parts]
+        if trailing_unclosed:
+            source += "\n\n“Still talking."
+            rows.append({"type": "SPOKEN", "text": "Still talking."})
+        analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=trailing_unclosed)
+        good = pq.validate_segment_quality(source, rows, quote_analysis=analysis, auto_quote_roles=trailing_unclosed)
+        self.assertTrue(good["passed"], (source, good["findings"]))
+        start = 0 if single_first else len(speech[1])
+        for index in (start, start + 1):
+            flipped = [*rows[:index], dict(rows[index], type="NARRATOR"), *rows[index + 1:]]
+            bad = pq.validate_segment_quality(source, flipped, quote_analysis=analysis, auto_quote_roles=trailing_unclosed)
+            self.assertFalse(bad["passed"], (source, index, bad["findings"]))
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(2, len(configured))
+        self.assertEqual(3, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
