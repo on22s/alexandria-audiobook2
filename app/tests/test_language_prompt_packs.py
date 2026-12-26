@@ -175,6 +175,49 @@ class PackContractAndGateTests(unittest.TestCase):
                 self.assertIn("English", " ".join(pack.persona_notes_en))
                 self.assertIn("ref_text", " ".join(pack.persona_notes_en))
 
+    def test_step1_prompts_stay_consistent_across_off_packs_and_auto_override(self):
+        # #4256: off and all 11 language packs (native and American-copy) keep
+        # unquoted thought in line 4, Rule 7 verbatim, and Auto override wording.
+        expected_rule = (
+            "7. Thought and mimicry inside quote marks are speech: words a character thinks, "
+            "or repeats in imitation of someone else, are that character's SPOKEN entry, "
+            "exactly like quoted dialogue."
+        )
+        modes = ("off", *lpp.SUPPORTED_PACK_CODES)
+        for mode in modes:
+            variants = (False,) if mode == "off" else (False, True)
+            for american_copy in variants:
+                for auto_override in (False, True):
+                    with self.subTest(mode=mode, american_copy=american_copy, auto_override=auto_override):
+                        payload = "“Hallo”" if american_copy else "›Hallo‹"
+                        marks = BookMarks(text="›Hallo‹", copy="“Hallo”") if american_copy else None
+                        qa = {"marks": marks} if marks is not None else {}
+                        if auto_override:
+                            qa["auto_quote_spans"] = [(0, 4)]
+                        params = LLMGenParams(
+                            segmentation="auto" if auto_override else "llm",
+                            auto_quote_roles=auto_override,
+                            prompt_language=mode,
+                            quotation_style="›‹" if american_copy else "",
+                        )
+                        sys_prompt, _ = tp.get_segment_request_prompts(
+                            params, chunk=payload, quote_analysis=qa or None, payload_text=payload
+                        )
+                        self.assertIn("(description, action, unquoted thought, scene-setting)", sys_prompt)
+                        self.assertNotIn("(description, action, thought, scene-setting)", sys_prompt)
+                        self.assertIn(expected_rule, sys_prompt)
+                        for line in sys_prompt.splitlines():
+                            self.assertIsNone(_FORBIDDEN_RULE7_RE.search(line), (mode, american_copy, auto_override, line))
+                        if auto_override:
+                            self.assertIn(
+                                "Keep quoted modifiers, names used as labels and inscriptions in NARRATOR.",
+                                sys_prompt,
+                            )
+                            self.assertIn(
+                                "Spoken lines, quoted thoughts, and mimicked speech in either single or double quotes remain SPOKEN.",
+                                sys_prompt,
+                            )
+
     def test_every_quoted_region_of_an_example_is_a_spoken_row(self):
         # The segment gates accept «...» or ‘...’ speech labeled NARRATOR.
         quoted = re.compile(r"«([^»]+)»|„([^“”]+)[“”]|“([^”]+)”|「([^」]+)」|^‘([^’]+)’")

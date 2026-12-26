@@ -1709,8 +1709,9 @@ def _is_grounded_quote_policy(policy):
 def get_auto_segment_prompt(system_prompt):
     return (system_prompt.rstrip() + "\n\nFor this passage, override the mechanical quote rule. "
             "Distinguish dialogue from quoted words used in narration. Keep quoted modifiers, "
-            "names used as labels and inscriptions in NARRATOR. Spoken lines in either single "
-            "or double quotes are SPOKEN. Preserve every source word in order, including the reporting clause.")
+            "names used as labels and inscriptions in NARRATOR. Spoken lines, quoted thoughts, "
+            "and mimicked speech in either single or double quotes remain SPOKEN. "
+            "Preserve every source word in order, including the reporting clause.")
 
 
 def get_segment_analysis(chunk, params, analysis=None):

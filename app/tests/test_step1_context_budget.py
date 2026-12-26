@@ -960,8 +960,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         long_text = "\n\n".join(
             f"Gate {i}. " + "An owl saw the river before the moon rose. " * 6 for i in range(42)).strip()
         for text, context, initial, chunks, worst in (
-                (long_text, 8192, 9248, 2, 7223),
-                ("A lamp stood on the north pier.", 1850, 1926, 1, 1788)):
+                (long_text, 8192, 9251, 2, 7226),
+                ("A lamp stood on the north pier.", 1850, 1929, 1, 1791)):
             with self.subTest(context=context), tempfile.TemporaryDirectory() as tmp, \
                     patch.object(script, "UPLOADS_DIR", tmp), patch.object(script, "SCRIPTS_DIR", tmp), \
                     patch.object(script, "load_app_config", return_value=cfg), \
@@ -979,8 +979,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 self.assertEqual(fresh, dispatched)
 
     def test_batch_preflight_and_worker_agree_on_rescue_with_profile_reasoning(self):
-        # 1. Context between plain rescue total (1926) and reasoning total (2950):
-        # with high reasoning enabled, even primary Step 1 exceeds 2126, so both
+        # 1. Context between plain rescue total (1929) and reasoning total (2953):
+        # with high reasoning enabled, even primary Step 1 exceeds 2129, so both
         # preflight and digest-bound batch CLI refuse before any rescue call.
         target = "A lamp stood on the north pier."
         cfg = self._config(reasoning_effort="high")
@@ -990,7 +990,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         rescue_user = tp._CONTEXT_SEGMENT_USER.format(
             before="(start of book)", after="(end of book)", chunk=target)
         plain_total = (len(system) + len(rescue_user) + 2) // 3 + 512 + 512
-        tight_context = plain_total + 200  # 2126
+        tight_context = plain_total + 200  # 2129
         with self.assertRaisesRegex(TokenBudgetError, "Pass-1"):
             script.get_batch_script_source_preflight({}, target, settings, tight_context, [500], None)
 
