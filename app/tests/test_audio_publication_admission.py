@@ -58,12 +58,14 @@ class AudioPublicationAdmissionTests(unittest.TestCase):
             sf.write(target,np.full(2400,.1),24000);before=target.read_bytes();path.symlink_to(target)
             subject.remove_stale_audio(path);self.assertEqual(before,target.read_bytes())
 
-    def test_failed_local_write_cannot_leave_old_audio_and_releases_publication_admission(self):
+    def test_failed_local_write_preserves_prior_audio_and_releases_publication_admission(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'render.wav';sf.write(path,np.full(2400,.1),24000)
+            original=path.read_bytes()
             with patch.object(sf,'write',side_effect=OSError('write failed')),self.assertRaisesRegex(OSError,'write failed'):
                 TTSEngine._save_wav(np.full(2400,.2),24000,str(path))
-            self.assertFalse(path.exists())
+            self.assertEqual(original,path.read_bytes())
+            self.assertEqual([path],list(path.parent.iterdir()))
             TTSEngine._save_wav(np.full(2400,.2),24000,str(path))
             pcm,_=sf.read(path);np.testing.assert_allclose(pcm,.2,atol=4e-5)
 

@@ -27,7 +27,8 @@ def get_saved_spellings(voices, name):
 
 def get_timed_voices(voices, data_dir):
     """The saved voices with each change at the row it is tied to, as audio reads them."""
-    return resolve_timeline_anchors(voices, chunks=safe_load_json(os.path.join(data_dir, "chunks.json"), default=[]))
+    chunks = safe_load_json(os.path.join(data_dir, "chunks.json"), default=[], raise_on_recursion=True)
+    return resolve_timeline_anchors(voices, chunks=chunks)
 
 
 def _is_one_adapter(sounds):

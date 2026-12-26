@@ -149,7 +149,7 @@ async def _mutate_voice_library_async(mutator):
 
 def _load_character_aliases() -> dict:
     """The global alias registry ({"ALIAS": "CANONICAL"}), empty if absent."""
-    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={})
+    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={}, raise_on_recursion=True)
     return aliases if isinstance(aliases, dict) else {}
 
 

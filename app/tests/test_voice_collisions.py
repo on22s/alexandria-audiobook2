@@ -34,7 +34,7 @@ from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests.test_batch_style_timeline import get_engine, get_torch
 from tests.test_delivery_clips import NEUTRAL, SHOUT, WHISPER, alice, bind_clips, line
 from tests.test_state_personas import state_script
-from tests.test_support import apply_test_module_providers
+from tests.test_support import apply_test_module_providers, get_deep_json_array
 from timeline_anchors import resolve_timeline_anchors
 import tts
 from utils import atomic_json_write
@@ -690,6 +690,39 @@ class CastCase(RouteCase):
 
 
 class CastTests(CastCase):
+    def test_applying_a_cast_preserves_voices_when_book_metadata_is_too_deep(self):
+        self.write_library(hero=RYAN)
+        before = self.save_book("one", {"Other": ERIC}, ["Hero"])
+        nested = get_deep_json_array()
+        (self.books / "one.meta.json").write_bytes(b'{"book_id":"original","extra":' + nested + b'}')
+        response = self.apply({"Hero": "hero"}, books=["one"])
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(before, (self.books / "one.voice_config.json").read_bytes())
+
+    def test_saving_a_cast_requires_a_readable_active_book_identity(self):
+        self.write_book({"Hero": ERIC}, ["Hero"])
+        self.write_library(hero=RYAN)
+        before = self.library.read_bytes()
+        nested = get_deep_json_array()
+        (self.root / "state.json").write_bytes(b'{"active_book_id":"original","extra":' + nested + b'}')
+        with api_client(voice_library.router) as client:
+            response = client.post("/api/voice_library/save", json={"cast": "series", "characters": ["Hero"]})
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(before, self.library.read_bytes())
+
+    def test_matching_refuses_when_the_aliases_are_too_deep(self):
+        self.write_library(Elizabeth=RYAN)
+        self.write_book({}, ["LIZZY"])
+        aliases = self.root / "aliases.json"
+        for raw, status in ((b'{"LIZZY":"Elizabeth"}', 200),
+                            (b'{"LIZZY":"Elizabeth","extra":' + get_deep_json_array() + b'}', 409)):
+            aliases.write_bytes(raw)
+            with self.subTest(status=status), api_client(voice_library.router) as client:
+                response = client.post("/api/voice_library/match", json={"name": "series"})
+                self.assertEqual(status, response.status_code)
+                if status == 200:
+                    self.assertEqual(["Elizabeth"], [row["match"]["key"] for row in response.json()["proposals"]])
+
     def test_a_cast_cannot_give_one_person_two_voices(self):
         self.write_library(hero=RYAN, other=ERIC)
         pair, two = ["Jose", "JOSE"], {"Jose": "hero", "JOSE": "other"}

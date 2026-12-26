@@ -53,6 +53,7 @@ import json
 import logging
 import os
 import re
+import stat
 import threading
 import unicodedata
 
@@ -60,6 +61,7 @@ from silent_word_characters import remove_silent_word_characters
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PATH = os.path.join(REPO, "pronunciation.json")
+MAX_LEXICON_BYTES = 1024 * 1024  # Match the pronunciation editor's document limit.
 
 
 def get_pronunciation_path(path=None):
@@ -335,19 +337,43 @@ def load_lexicon(path=None, force=False):
         return _load_lexicon(path, force)
 
 
+def _open_lexicon(path, flags):
+    # A link or FIFO can replace the file between lstat and open.
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def read_lexicon_file(path):
+    """Read bounded bytes and descriptor metadata from a regular lexicon file."""
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError("Pronunciation lexicon must be a regular file")
+    with open(path, "rb", opener=_open_lexicon) as fh:
+        info = os.fstat(fh.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("Pronunciation lexicon must be a regular file")
+        return fh.read(MAX_LEXICON_BYTES + 1), info
+
+
+def get_lexicon_source(document):
+    """Select structured entries or the usable fields of a flat lexicon."""
+    names = document.get("names", document)
+    if isinstance(names, dict):
+        return names
+    return {key: value for key, value in document.items() if key != "names"}
+
+
 def _load_lexicon(path=None, force=False):
     """Load the cache while the caller holds its lock."""
     path = get_pronunciation_path(path)
     try:
         # Windows st_ctime is creation time. Hash the bytes we parse so an
         # in-place edit with the same size and restored mtime cannot stay cached.
-        with open(path, "rb") as fh:
-            stat = os.fstat(fh.fileno())
-            content = fh.read()
-        fingerprint = (stat.st_dev, stat.st_ino, stat.st_size,
-                       stat.st_mtime_ns, stat.st_ctime_ns,
+        content, info = read_lexicon_file(path)
+        if len(content) > MAX_LEXICON_BYTES:
+            raise OSError("Pronunciation lexicon exceeds 1 MiB")
+        fingerprint = (info.st_dev, info.st_ino, info.st_size,
+                       info.st_mtime_ns, info.st_ctime_ns,
                        hashlib.sha256(content).digest())
-    except OSError as error:
+    except (OSError, ValueError) as error:
         if not isinstance(error, FileNotFoundError):
             logger.warning("Pronunciation lexicon unavailable at %s; continuing without substitutions: %s", path, error)
         _cache.update({"path": path, "fingerprint": None, "entries": {},
@@ -356,8 +382,8 @@ def _load_lexicon(path=None, force=False):
     if not force and _cache["path"] == path and _cache["fingerprint"] == fingerprint:
         return dict(_cache["entries"])
     try:
-        raw = json.load(io.StringIO(content.decode("utf-8")))
-    except (ValueError, OSError) as error:
+        raw = json.load(io.StringIO(content.decode("utf-8-sig")))
+    except (ValueError, OSError, RecursionError) as error:
         # Retain nonblocking generation, but make the failed lexicon visible.
         logger.warning("Pronunciation lexicon invalid at %s; continuing without substitutions: %s", path, error)
         _cache.update({"path": path, "fingerprint": fingerprint, "entries": {},
@@ -367,9 +393,9 @@ def _load_lexicon(path=None, force=False):
         logger.warning("Pronunciation lexicon invalid at %s; expected an object, continuing without substitutions", path)
         raw = {}
     elif "names" in raw and not isinstance(raw["names"], dict):
-        logger.warning("Pronunciation lexicon has invalid names at %s; skipping non-string entries", path)
-    source = raw.get("names") if isinstance(raw.get("names"), dict) else raw
-    entries = {str(k): str(v) for k, v in source.items()
+        logger.warning("Pronunciation lexicon has invalid names at %s; ignoring that field", path)
+    source = get_lexicon_source(raw)
+    entries = {k: v for k, v in source.items()
                if isinstance(k, str) and isinstance(v, str)
                and k.strip() and v.strip()}
     _cache.update({"path": path, "fingerprint": fingerprint, "entries": entries,

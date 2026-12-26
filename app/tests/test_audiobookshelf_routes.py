@@ -21,6 +21,7 @@ from hypothesis import given, strategies as st
 from export_quality import get_export_file_version
 from routers import editor
 from tests.test_audiobookshelf_delivery import FakeKeyring, RawAbsServer
+from tests.test_support import get_deep_json_array
 import audiobookshelf_delivery as delivery
 
 
@@ -172,6 +173,22 @@ class AbsRouteTests(unittest.TestCase):
             self.assertNotIn('route-secret', response.text)
         self.assertFalse(Path(self.data_dir, delivery.CONFIG_NAME).exists(),
                          'a refused key must not save the settings either')
+
+    def test_deep_server_config_is_not_reported_as_unconfigured(self):
+        path = Path(self.data_dir, delivery.CONFIG_NAME)
+        client, patch_dir, patch_keyring = self._client()
+        with patch_dir, patch_keyring, client:
+            self.assertIsNone(client.get('/api/abs/config').json()['base_url'])
+            valid = json.dumps({'base_url': self.base}).encode()
+            before = valid[:-1] + b',"extra":' + get_deep_json_array() + b'}'
+            path.write_bytes(before)
+            for route in ('config', 'libraries'):
+                with self.subTest(route=route):
+                    response = client.get('/api/abs/' + route)
+                    self.assertEqual(409, response.status_code)
+                    self.assertEqual(before, path.read_bytes())
+            path.write_bytes(valid)
+            self.assertEqual(self.base, client.get('/api/abs/config').json()['base_url'])
 
     def test_config_read_still_refuses_a_corrupt_saved_url(self):
         Path(self.data_dir, delivery.CONFIG_NAME).write_text(

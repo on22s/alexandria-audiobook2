@@ -41,9 +41,9 @@ def get_alias_reasons_path(path):
     return Path(path).with_suffix('.reasons.json')
 
 
-def get_alias_reasons(path, aliases):
+def get_alias_reasons(path, aliases, *, raise_on_recursion=False):
     """The shared registry lock also protects its private companion."""
-    saved = safe_load_json(get_alias_reasons_path(path), default={})
+    saved = safe_load_json(get_alias_reasons_path(path), default={}, raise_on_recursion=raise_on_recursion)
     return {variant: row for variant, row in saved.items()
             if isinstance(row, dict) and variant in aliases and row.get('canonical') == aliases[variant]
             and isinstance(row.get('evidence'), str) and row['evidence']}
@@ -54,7 +54,7 @@ def save_alias_reasons(path, aliases, *, book_key=None, discoveries=None):
     companion = get_alias_reasons_path(path)
     if not discoveries and not companion.exists():
         return
-    reasons = get_alias_reasons(path, aliases)
+    reasons = get_alias_reasons(path, aliases, raise_on_recursion=True)
     if book_key:
         for variant, evidence in (discoveries or {}).items():
             reasons[variant] = {'book': book_key, 'canonical': aliases[variant], 'evidence': evidence}

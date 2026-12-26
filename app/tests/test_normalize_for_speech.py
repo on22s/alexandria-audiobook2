@@ -11,12 +11,16 @@ book, so a rule that mangles ordinary prose is far worse than the bug it fixes.
 Most of these tests therefore check that normal text is left alone.
 """
 import os
+import re
 import sys
 import time
 import unittest
 
+from hypothesis import example, given, strategies as st
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tests import hypothesis_profile  # noqa: F401 - installs the bounded CI profile
 from tts import normalize_for_speech
 from speech_policy import is_sentence_terminated
 from speech_text import get_speech_normalization, get_speech_preparation, get_speech_risks
@@ -352,10 +356,37 @@ class TestSpeechEvidence(unittest.TestCase):
 
     def test_the_time_for_a_long_identifier_does_not_grow_with_its_square(self):
         started = time.perf_counter()
-        for text in ("a:" * 8000 + "!", "a:b::" * 8000):  # "-" costs _URL_RE more
+        for text in ("a:" * 8000 + "!", "a:b::" * 8000):
             self.assertEqual([], get_speech_risks(text))
         self.assertLess(time.perf_counter() - started, 2)
 
+    def test_url_search_does_not_retry_each_hyphen_or_dot(self):
+        for unit in ("a1-", "a1.", "a1-b2.", "a1.-."):
+            with self.subTest(unit=unit):
+                text = unit * 8000 + "z"
+                started = time.process_time()
+                self.assertNotIn("url", get_speech_risks(text))
+                self.assertLess(time.process_time() - started, 1)
+                self.assertIn("url", get_speech_risks(text + ".org:80/help"))
+
+    @example(text="a1-" * 500 + "z")
+    @example(text="...example.org")
+    @example(text="-example.org")
+    @example(text="_example.org")
+    @example(text="éa-b.net")
+    @example(text="éabc.x.co")
+    @example(text="a..b.org")
+    @example(text="a..-.org")
+    @given(text=st.lists(st.sampled_from((
+        "Read ", "Dr. ", "e.g.", "v1.2.3", "name@", "http://", "https//", "www.", "site",
+        "a1", "-", ".", "..", "é", "_", ".org", ".xn--p1ai", ":8080", "/a?b=1", "!",
+    )), max_size=12).map("".join))
+    def test_url_risk_agrees_with_the_original_search(self, text):
+        # Keep the old search on short inputs only. The optional path cannot change the verdict.
+        before = re.search(
+            r"(?:https?://|https?//|www\.)\S+|\b(?:[a-z0-9-]+\.)+"
+            r"(?:[a-z]{2,63}|xn--[a-z0-9-]+)(?![a-z0-9-])", text, re.IGNORECASE)
+        self.assertEqual(bool(before), "url" in get_speech_risks(text))
 
 
 

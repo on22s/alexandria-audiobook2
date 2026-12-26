@@ -1,10 +1,14 @@
 """Lexicon preservation, real API/audio cleanup, and worker-local audition isolation."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -143,6 +147,88 @@ class PronunciationPanelTests(unittest.TestCase):
         self.path.unlink()
         self.assertEqual({}, self.client.get('/api/pronunciation').json()['names'])
         self.assertEqual(422, self.client.post('/api/pronunciation/save', json={'names': {'a': 'x'*257}, 'revision': '0'*64}).status_code)
+
+    def test_unchanged_save_keeps_the_reserved_flat_field_inactive(self):
+        for document, rules, spoken in (
+                ({'names': 'nayms', 'Rom': 'Rohm'}, {'Rom': 'Rohm'}, 'names Rohm'),
+                ({'names': 'nayms'}, {}, 'names Rom'),
+                ({'names': {}, 'Rom': 'metadata'}, {}, 'names Rom'),
+                ({'names': {'names': 'nayms'}}, {'names': 'nayms'}, 'nayms Rom')):
+            with self.subTest(document=document):
+                self.path.write_bytes(json.dumps(document).encode('utf-8-sig'))
+                before = pronunciation.apply_pronunciation('names Rom')
+                self.assertEqual(spoken, before[0])
+                loaded = self.client.get('/api/pronunciation')
+                self.assertEqual(200, loaded.status_code, loaded.text)
+                self.assertEqual(rules, loaded.json()['names'])
+                saved = self.client.post('/api/pronunciation/save', json=loaded.json())
+                self.assertEqual(200, saved.status_code, saved.text)
+                self.assertEqual(rules, saved.json()['names'])
+                self.assertEqual(before, pronunciation.apply_pronunciation('names Rom'))
+
+    def test_skipping_a_reserved_string_does_not_allow_other_invalid_entries(self):
+        for document in ({'names': 'ignored', 'Rom': 7}, {'names': None}, {'names': False},
+                         {'names': 1.5}, {'names': 1}, {'names': []}):
+            with self.subTest(document=document):
+                data = json.dumps(document).encode()
+                self.path.write_bytes(data)
+                loaded = self.client.get('/api/pronunciation')
+                saved = self.client.post('/api/pronunciation/save', json={
+                    'names': {}, 'revision': hashlib.sha256(data).hexdigest()})
+                for result in (loaded, saved):
+                    self.assertEqual(422, result.status_code)
+                    self.assertEqual('Pronunciation entries must map spellings to strings.', result.json()['detail'])
+                self.assertEqual(data, self.path.read_bytes())
+
+    def test_editor_refuses_non_regular_lexicons_without_replacing_them(self):
+        raw = self.path.read_bytes()
+        request = {'names': {'Rom': 'Changed'}, 'revision': hashlib.sha256(raw).hexdigest()}
+        real_lstat = os.lstat
+
+        for mode in (stat.S_IFLNK, stat.S_IFIFO):
+            def lstat(path, *args, file_mode=mode, **kwargs):
+                if os.fspath(path) == str(self.path):
+                    return SimpleNamespace(st_mode=file_mode)
+                return real_lstat(path, *args, **kwargs)
+
+            with self.subTest(mode=mode), patch('os.lstat', side_effect=lstat):
+                loaded = self.client.get('/api/pronunciation')
+                saved = self.client.post('/api/pronunciation/save', json=request)
+            for response in (loaded, saved):
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual('Pronunciation file is invalid; repair it before editing.', response.json()['detail'])
+            self.assertEqual(raw, self.path.read_bytes())
+
+    def test_save_byte_limit_uses_the_written_line_endings(self):
+        # Fill metadata so the UTF-8 document fits exactly with LF, but not with CRLF.
+        names = {'Rom': 'Rohm', 'Éva': 'Évah'}
+        document = {'_comment': '', 'names': names}
+        size = len(json.dumps(document, indent=2, ensure_ascii=False).encode())
+        document['_comment'] = 'x' * (1024 * 1024 - size)
+        written = json.dumps(document, indent=2, ensure_ascii=False).encode()
+        self.path.write_bytes(json.dumps({**document, 'names': {}}).encode())
+        loaded = self.client.get('/api/pronunciation').json()
+        real_fdopen = os.fdopen
+
+        def use_native_crlf(fd, mode, *args, **kwargs):
+            if 'b' not in mode and kwargs.get('newline') is None:
+                kwargs['newline'] = '\r\n'
+            return real_fdopen(fd, mode, *args, **kwargs)
+
+        with patch('os.fdopen', side_effect=use_native_crlf):
+            saved = self.client.post('/api/pronunciation/save', json={**loaded, 'names': names})
+        self.assertEqual(200, saved.status_code, saved.text)
+        self.assertEqual(written, self.path.read_bytes())
+        self.assertEqual(hashlib.sha256(written).hexdigest(), saved.json()['revision'])
+        self.assertEqual('Rohm Évah', pronunciation.apply_pronunciation('Rom Éva')[0])
+        too_large = self.client.post('/api/pronunciation/save', json={
+            **saved.json(), 'names': {**names, 'Rom': 'Rohm!'}})
+        self.assertEqual(422, too_large.status_code)
+        self.assertEqual(written, self.path.read_bytes())
+        self.path.write_bytes(written + b' ')
+        self.assertEqual(422, self.client.get('/api/pronunciation').status_code)
+        self.assertEqual(422, self.client.post('/api/pronunciation/save', json=saved.json()).status_code)
+        self.assertEqual(written + b' ', self.path.read_bytes())
 
     @use_private_cpu_fixture_lock()
     def test_audition_produces_playable_audio_without_rewriting_script_or_lexicon(self):

@@ -23,6 +23,7 @@ from hypothesis import strategies as st
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import audiobookshelf_delivery as delivery
 from export_quality import get_export_file_version
+from tests.test_support import get_deep_json_array
 
 
 class FakeKeyring:
@@ -636,6 +637,20 @@ class DeliveryTests(unittest.TestCase):
             self.assertIn('Verify delivery', recovered[name]['verification_note'])
         persisted = json.loads(Path(delivery._ledger_path(self.data_dir)).read_text())
         self.assertEqual(recovered, {entry['id']: entry for entry in persisted})
+
+    def test_unreadable_nested_ledger_blocks_duplicate_upload(self):
+        entry = self._send(self._preview())
+        self.assertEqual('unknown', entry['status'])
+        retry = self._preview()
+        path = Path(delivery._ledger_path(self.data_dir))
+        nested = get_deep_json_array()
+        before = b'[' + json.dumps(entry).encode() + b',{"extra":' + nested + b'}]'
+        path.write_bytes(before)
+
+        with self.assertRaises(RecursionError):
+            self._send(retry)
+        self.assertEqual(1, len(self.server.received_uploads))
+        self.assertEqual(before, path.read_bytes())
 
     def test_accepted_blocks_duplicate_until_verified(self):
         self.server.mode = 'ok'

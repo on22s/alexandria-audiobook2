@@ -30,7 +30,7 @@ from utils import atomic_json_write, file_lock, safe_load_json
 from voice_storage import raise_book_record_fault, translate_book_storage_errors
 
 router = APIRouter()
-MAX_DOCUMENT_BYTES = 1024 * 1024
+MAX_DOCUMENT_BYTES = pronunciation.MAX_LEXICON_BYTES
 
 
 class PronunciationEntries(BaseModel):
@@ -65,22 +65,20 @@ def get_pronunciation_document(path=None):
     """Strict editor read; malformed data must not be silently replaced on Save."""
     path = pronunciation.get_pronunciation_path(path)
     try:
-        with open(path, 'rb') as source:
-            raw = source.read(MAX_DOCUMENT_BYTES + 1)
+        raw, _info = pronunciation.read_lexicon_file(path)
+        if len(raw) > MAX_DOCUMENT_BYTES:
+            raise HTTPException(status_code=422, detail='Pronunciation file exceeds the 1 MiB editor limit.')
+        document = json.loads(raw)
     except FileNotFoundError:
         raw = b''
         document = {'names': {}}
-    else:
-        if len(raw) > MAX_DOCUMENT_BYTES:
-            raise HTTPException(status_code=422, detail='Pronunciation file exceeds the 1 MiB editor limit.')
-        try:
-            document = json.loads(raw)
-        except (ValueError, UnicodeError) as error:
-            raise HTTPException(status_code=422, detail='Pronunciation file is invalid; repair it before editing.') from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=422, detail='Pronunciation file is invalid; repair it before editing.') from error
     if not isinstance(document, dict):
         raise HTTPException(status_code=422, detail='Pronunciation file must contain an object.')
-    names = document['names'] if isinstance(document.get('names'), dict) else document
-    if not isinstance(names, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in names.items()):
+    names = pronunciation.get_lexicon_source(document)
+    if (not isinstance(document.get('names', {}), (dict, str))
+            or any(not isinstance(k, str) or not isinstance(v, str) for k, v in names.items())):
         raise HTTPException(status_code=422, detail='Pronunciation entries must map spellings to strings.')
     try:
         PronunciationEntries(names=names)
@@ -111,7 +109,7 @@ def save_pronunciation_document(request):
                    {'names': dict(request.names)} if 'names' in request.names else dict(request.names))
         if len(json.dumps(updated, ensure_ascii=False, indent=2).encode('utf-8')) > MAX_DOCUMENT_BYTES:
             raise HTTPException(status_code=422, detail='Pronunciation file would exceed the 1 MiB editor limit.')
-        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+        atomic_json_write(updated, path, allow_nonatomic_fallback=False, newline='\n')
         _document, result = get_pronunciation_document(path)
         return result
 
@@ -497,7 +495,7 @@ def save_date_order(request):
         # Preparation must not change under a render that already prepared its text.
         if is_task_running('audio', process_state):
             raise HTTPException(status_code=409, detail='Audio is generating; change the date order after it finishes.')
-        state = safe_load_json(state_path, default={})
+        state = safe_load_json(state_path, default={}, raise_on_recursion=True)
         if not isinstance(state, dict):
             raise HTTPException(status_code=422, detail=INVALID_STATE_DETAIL)
         updated = {key: value for key, value in state.items() if key != DATE_ORDER_KEY}

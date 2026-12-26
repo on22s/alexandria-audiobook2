@@ -223,7 +223,7 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
     else:
         # The LoRA library loads its list here, adds a row and saves it. An empty
         # answer for a list that json accepts would erase every other voice.
-        entries = safe_load_json(path, default=[], record_diagnostics=record_diagnostics)
+        entries = safe_load_json(path, default=[], record_diagnostics=record_diagnostics, raise_on_recursion=True)
     valid = [entry for entry in entries if isinstance(entry, dict)]
     if len(valid) != len(entries):
         logger.warning("Ignoring malformed entries in manifest %s", get_safe_file_name(path))
@@ -233,7 +233,8 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
 def _get_listable_voice_rows(path):
     """-> the rows of a voice manifest that a list route can send. Never save this answer."""
     try:
-        entries = safe_load_json(path, default=[], content=_open_regular_manifest_bytes(path))
+        entries = safe_load_json(path, default=[], content=_open_regular_manifest_bytes(path),
+                                 raise_on_recursion=True)
     except FileNotFoundError:
         return []
     except (OSError, ValueError, RecursionError) as error:
@@ -363,7 +364,7 @@ os.makedirs(API_LOG_DIR, exist_ok=True)
 def get_active_book_id(*, state=None) -> Optional[str]:
     """Return the stable active-book id stored in state.json, if available."""
     if state is None:
-        state = safe_load_json(os.path.join(DATA_DIR, "state.json"), default={})
+        state = safe_load_json(os.path.join(DATA_DIR, "state.json"), default={}, raise_on_recursion=True)
     book_id = secure_filename(state.get("active_book_id") or "")
     if book_id:
         return book_id
@@ -377,7 +378,7 @@ def _saved_book_meta_path(name: str) -> str:
 
 
 def _get_saved_book_id(name: str) -> str:
-    meta = safe_load_json(_saved_book_meta_path(name), default={})
+    meta = safe_load_json(_saved_book_meta_path(name), default={}, raise_on_recursion=True)
     return secure_filename(meta.get("book_id") or name)
 
 
@@ -654,7 +655,7 @@ def _load_voice_library(*, for_update=False) -> dict:
 
 def _script_line_counts(path: str = SCRIPT_PATH) -> dict:
     """Per-speaker line counts from the given annotated script (defaults to the current one)."""
-    return get_script_line_counts(safe_load_json(path))
+    return get_script_line_counts(safe_load_json(path, raise_on_recursion=True))
 
 
 def get_cast_importance_order(names, line_counts):

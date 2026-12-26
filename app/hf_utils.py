@@ -149,7 +149,7 @@ def download_builtin_adapter(adapter_id, builtin_dir, hf_repo=BUILTIN_LORA_HF_RE
     os.makedirs(adapter_dir, exist_ok=True)
     marker_path = os.path.join(adapter_dir, _DOWNLOAD_MARKER)
     with file_lock(marker_path):
-        recorded = safe_load_json(marker_path, default={})
+        recorded = safe_load_json(marker_path, default={}, raise_on_recursion=True)
         if not isinstance(recorded, dict):
             recorded = {}
         sizes = {}

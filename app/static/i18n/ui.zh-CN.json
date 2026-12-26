@@ -6844,7 +6844,7 @@
   "delivery.reason.clip_invalid": "片段记录不完整",
   "delivery.reason.clip_missing": "此声音在该行没有这个片段",
   "delivery.reason.clip_stale": "此片段是用其他参考音频制作的",
-  "delivery.reason.file_missing": "找不到片段文件",
+  "delivery.reason.file_missing": "片段文件不存在或无法读取",
   "delivery.reason.lines_invalid": "已保存的演绎片段分配格式有误",
   "delivery.reason.narrator": "旁白行不能使用演绎片段",
   "delivery.reason.not_clone": "只有克隆声音可以使用演绎片段",

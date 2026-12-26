@@ -28,6 +28,10 @@ class AdapterReferenceError(ValueError):
     """A fixed reference refusal safe to include in the profiler log."""
 
 
+class UnsafeAdapterDirectoryError(ValueError):
+    """The adapter directory itself is unsafe, regardless of the state of the adapter list."""
+
+
 def get_adapter_checkpoint_journal(adapter_dir):
     return get_adapter_checkpoint_generation_journal(adapter_dir)
 
@@ -35,9 +39,9 @@ def get_adapter_checkpoint_journal(adapter_dir):
 def _get_adapter_path(adapter_dir):
     adapter = Path(os.path.abspath(adapter_dir))
     if is_link_or_junction(adapter) or not adapter.parent.is_dir() or adapter.name in ('', '.', '..'):
-        raise ValueError('Unsafe adapter checkpoint directory')
+        raise UnsafeAdapterDirectoryError('Unsafe adapter checkpoint directory')
     if adapter.exists() and not adapter.is_dir():
-        raise ValueError('Adapter checkpoint must be a directory')
+        raise UnsafeAdapterDirectoryError('Adapter checkpoint must be a directory')
     return adapter.parent.resolve() / adapter.name
 
 

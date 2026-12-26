@@ -21,7 +21,6 @@ counts those so the editor can show them.
 """
 from collections import OrderedDict
 import copy
-import hashlib
 import os
 import re
 import threading
@@ -232,9 +231,9 @@ def resolve_delivery_clips(voice_config, uid_index):
 def get_voice_asset_sha256(value):
     """SHA-256 of a saved reference path, read the way the engine reads it."""
     from tts import _resolve_asset_path
-    from voice_manifest import get_adapter_asset_snapshot
+    from voice_manifest import get_adapter_asset_sha256
     path = value if os.path.isabs(value) else _resolve_asset_path(value)
-    return hashlib.sha256(get_adapter_asset_snapshot(path)[1]).hexdigest()
+    return get_adapter_asset_sha256(path, recording=True)
 
 
 def _get_clip_dir_path(value):
@@ -251,8 +250,9 @@ _view_digests_lock = threading.Lock()
 
 
 def _get_file_key(path):
-    stat = os.stat(path)
-    return os.path.realpath(path), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
+    from voice_manifest import get_bounded_asset_file_info
+    info, _ = get_bounded_asset_file_info(path, recording=True)
+    return path, info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns
 
 
 def _get_view_sha256(value):
@@ -380,7 +380,7 @@ _REASON_TEXT = {
     "voice_invalid": "the voice timeline is malformed",
     "lines_invalid": "the saved delivery clip assignments are malformed",
     "speaker_mismatch": "the line is not spoken by this voice",
-    "file_missing": "the clip file is missing",
+    "file_missing": "the clip file is missing or unreadable",
     "clip_changed": "the clip file changed after it was registered",
     "reference_changed": "the voice's reference audio changed after the clip was made",
 }

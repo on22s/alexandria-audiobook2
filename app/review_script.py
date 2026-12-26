@@ -1994,12 +1994,42 @@ def _is_voice_missing(card, is_usable):
 def _is_voice_usable(card, config, busy_folders=None):
     """Whether the TTS mode of the settings speaks this kind of voice, and its files are still there.
 
+    None means the recording or adapter could not be checked and may still be usable.
     `busy_folders` collects the folders whose adapter list another program holds: one wait for each of them."""
     from lora_evidence import GENERATION_FILES
     from tts import _resolve_asset_path, voice_category
     from tts_capabilities import get_tts_backend_capabilities
-    from voice_manifest import get_adapter_asset_snapshot, get_resolved_adapter_path
-    kind, folder, busy = voice_category(card), None, set() if busy_folders is None else busy_folders
+    from voice_manifest import (ensure_adapter_asset_file_info, get_adapter_asset_family,
+                                get_resolved_adapter_path, get_saved_recording_file_info)
+    kind, folder = voice_category(card), None
+    busy = set() if busy_folders is None else busy_folders
+
+    def get_folder():
+        folder = get_adapter_asset_family(path) if kind == "clone" else os.path.dirname(path)
+        return os.path.normcase(os.path.realpath(folder)) if folder is not None else None
+
+    def has_lora_files(adapter):
+        for name in GENERATION_FILES:
+            info = os.stat(os.path.join(adapter, name))
+            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                return False
+        return True
+
+    def get_usability_while_busy():
+        try:
+            if kind == "lora":
+                try:
+                    os.lstat(path)
+                except FileNotFoundError:  # The adapter may have a new name.
+                    return None
+                return has_lora_files(path)
+            info = get_saved_recording_file_info(path)
+        except TimeoutError:
+            return None
+        except (OSError, ValueError):
+            return False
+        return None if info is None else info.st_size > 0
+
     try:
         if kind not in get_tts_backend_capabilities(get_tts_model_settings(config)["mode"])["voice_categories"]:
             return False
@@ -2007,20 +2037,22 @@ def _is_voice_usable(card, config, busy_folders=None):
         if not path:
             return True
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
-        if kind == "clone" and os.path.isfile(path):
-            return os.path.getsize(path) > 0
         if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
             return True
-        folder = os.path.dirname(path if kind == "lora" else os.path.dirname(path))
+        # On Python 3.10 even manifest discovery can time out. Never repeat it in the timeout handler.
+        folder = get_folder()
         if folder in busy:
-            return True
-        if kind == "clone":  # a recording in the folder of a renamed adapter is found by the reader of the renderer
-            return bool(get_adapter_asset_snapshot(path)[1])
-        adapter = get_resolved_adapter_path(path)
-        return all(os.path.isfile(os.path.join(adapter, name)) for name in GENERATION_FILES)
-    except TimeoutError:  # another program holds the adapter list, so nothing is known against this voice
+            return get_usability_while_busy()
+        if kind == "clone":
+            info, _ = ensure_adapter_asset_file_info(path, recording=True, for_join=True)
+            return info.st_size > 0
+        return has_lora_files(get_resolved_adapter_path(path))
+    except TimeoutError as error:
+        if error.errno == errno.ETIMEDOUT or folder is None:
+            return None
+        # A lock timeout still allows a metadata check on the saved path.
         busy.add(folder)
-        return True
+        return get_usability_while_busy()
     except (AttributeError, OSError, TypeError, ValueError):  # damaged settings must not stop the review
         return False
 
@@ -2031,13 +2063,14 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
     Joining Al into Alice leaves one card, Alice. Who speaks with it:
     1. the joined card that Alice was linked to;
     2. Alice herself, if somebody chose a voice for her and a line can use it;
-    3. the first joined card with a chosen voice;
+    3. the first usable joined voice, with unresolved voices as a last choice;
     4. nobody was chosen: Alice's card, filled up from the joined cards.
     That voice is taken whole. Notes that only a joined card has are added, and so are the voices that
     were saved to choose from and the lines that use a whisper or shout recording. Links and groups that named Al now name Alice. A link that
     leads to no voice stays as it is, so generation still refuses the line and says why.
 
     `is_usable` tells about a card what the cards cannot tell: whether the files and the TTS mode allow it.
+    A recording that might resolve later can fill an empty slot if no usable voice can be confirmed.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
     from speaker_identity import get_joined_names
@@ -2073,7 +2106,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
             seen |= names
         return any(joined.get(name, name) == root for name in names)
 
-    def can_speak(name):
+    def get_voice_usability(name):
         """Whether generation can use the voice of `name` on every line. One that it refuses must not replace a voice that works.
 
         The renderer itself says which cards it reads, so links, groups and voice changes count at every depth."""
@@ -2090,7 +2123,18 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
                         return False
         except (AttributeError, TypeError, ValueError):  # a damaged card, links that form a loop, or a member without a voice
             return False
-        return all(_is_voice_finished(voice) and (is_usable is None or is_usable(voice)) for voice in voices.values())
+        unresolved = False
+        for voice in voices.values():
+            if not _is_voice_finished(voice):
+                return False
+            if is_usable is None:
+                continue
+            usable = is_usable(voice)
+            if usable is None:
+                unresolved = True
+            elif not usable:
+                return False
+        return None if unresolved else True
 
     def get_joined_card(root):
         own, names = cfg.get(root), [name for name in joined if joined[name] == root]
@@ -2101,8 +2145,21 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
         chosen = linked is not None or _has_own_voice(root, own)
         if not chosen or linked is None and _is_voice_missing(own, is_usable):
             # A name that stays in the script is still a character of its own. It only fills an empty place.
-            voice = next((cfg[name] for name in names if (name in gone or own is None) and _has_own_voice(name, cfg[name])
-                          and can_speak(name) and not speaks_through(cfg[name], root)), None)
+            unresolved_voice = None
+            for name in names:
+                if (name not in gone and own is not None) or not _has_own_voice(name, cfg[name]):
+                    continue
+                usable = get_voice_usability(name)
+                if usable is False or speaks_through(cfg[name], root):
+                    continue
+                if usable is True:
+                    voice = cfg[name]
+                    break
+                # An unchecked LoRA needs a complete set of files. Prefer a single recording in a tie.
+                if unresolved_voice is None or (voice_category(unresolved_voice) == "lora" and voice_category(cfg[name]) == "clone"):
+                    unresolved_voice = cfg[name]
+            else:
+                voice = unresolved_voice
         if voice is None and own is None:
             if not cards:
                 return cfg[root] if root in cfg else cfg[names[0]]
