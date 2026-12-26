@@ -2199,7 +2199,6 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     def declare_entity(name, parameter, value, *_rest):
         key = ('%' if parameter else '&') + name
         entities[key] = value
-        parsed_entities.pop(key, None)
         if entity_damage_memo:
             entity_damage_memo.clear()
 

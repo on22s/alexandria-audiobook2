@@ -211,7 +211,7 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         self.assertEqual(expected, alignment.cut_xml_subtrees(doc).visible)
 
     @given(graph=_entity_graph())
-    @example(graph=({'&e0': alignment._DECODE_DAMAGE_MARK, '&e1': '&e0;&e0;', '&e2': '&e1;&e1;', '&e3': '&e2;&e2;'}, 'e3', 1))
+    @example(graph=({'&e0': alignment._DECODE_DAMAGE_MARK, '&e1': '&e0;&e0;', '&e2': '&e1;&e1;', '&e3': '&e2;&e2;'}, 'e3', 8))
     @example(graph=({'&e0': alignment._DECODE_DAMAGE_MARK + '&e1;', '&e1': '&e0;'}, 'e0', 1))
     def test_bounded_entity_damage_matches_recursive_reference(self, graph):
         entities, root, at_least = graph

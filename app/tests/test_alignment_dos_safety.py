@@ -334,6 +334,18 @@ class NavigationRecursionDosTests(unittest.TestCase):
                 raw = nav(tag, 5000).encode()
                 self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(
                     raw, 'nav.xhtml'))
+        ncx = '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">{}a{}</ncx>'
+        for opening, closing in (('<docTitle>', '</docTitle>'), ('<docAuthor>', '</docAuthor>'),
+                                 ('<navPoint><navLabel><text>', '</text></navLabel></navPoint>')):
+            with self.subTest(opening=opening):
+                alignment._get_navigation_headings_and_labels(
+                    ncx.format(opening * limit, closing * limit))
+                with self.assertRaisesRegex(ValueError, 'too deeply'):
+                    alignment._get_navigation_headings_and_labels(
+                        ncx.format(opening * (limit + 1), closing * (limit + 1)))
+        # The limit is for navigation. A chapter may nest its links deeper.
+        chapter = nav('a', limit + 1)
+        self.assertEqual(chapter, alignment.cut_xml_subtrees(chapter).visible)
 
     def test_label_limit_stops_both_readings_before_building_a_tree(self):
         nav = _make_deep_nav_xhtml(1, inner_text='été noël')
