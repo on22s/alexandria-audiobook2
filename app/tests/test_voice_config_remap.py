@@ -222,6 +222,16 @@ class ChosenVoiceTests(unittest.TestCase):
                     later = saved[target]["versions"]["later"]
                     self.assertEqual((None, "Aiden"), (later.get("alias_of"), later["voice"]))
 
+    def test_a_working_part_of_a_borrowed_timeline_stays_with_the_old_spelling(self):
+        cards = {"Al": self.SERENA, "Mr. Snow": {"alias_of": "Reader"},
+                 "Reader": {**self.SERENA, "versions": {"late": {"alias_of": "Missing"}},
+                            "version_timeline": [{"from_index": 1, "version_id": "late"}]}}
+        saved = self.join(cards, {"Al": "MR SNOW"}, original_speakers={"Al", "Mr Snow"},
+                          remaining_speakers={"Mr Snow", "MR SNOW"})
+        self.assertEqual(self.SERENA, saved["MR SNOW"])
+        self.assertEqual(cards["Mr. Snow"], saved["Mr Snow"])
+        self.assertEqual(cards["Reader"], saved["Reader"])
+
     def test_a_new_spelling_does_not_import_a_broken_later_change(self):
         old = {**self.RYAN, "versions": {"late": {"alias_of": "Missing"}},
                "version_timeline": [{"from_index": 2, "version_id": "late"}]}
@@ -334,6 +344,73 @@ class ChosenVoiceTests(unittest.TestCase):
                 self.assertEqual(self.SERENA, saved["Alice"])
                 self.assertEqual({"alias_of": "Alice"}, saved["alice"])
                 self.assertEqual(self.CLONE, saved["ALICE"])
+
+    def test_a_join_under_an_alternate_source_key_keeps_one_card_for_both_spellings(self):
+        for alice, al, expected in (({"alias_of": "AL"}, self.SERENA, self.SERENA),
+                                    (self.CLONE, {"description": "Kind."}, {**self.CLONE, "description": "Kind."})):
+            with self.subTest(alice=alice):
+                cards = {"Alice": alice, "AL": al}
+                self.assertEqual({"Alice": expected}, self.join(cards, remaining_speakers={"Alice", "Álice"}))
+
+    def test_an_active_spelling_can_confirm_an_alternate_source_key(self):
+        cards = {"ALICE": self.CLONE, "alice": self.SERENA, "AL": self.CLONE}
+        saved = self.join(cards, remaining_speakers={"ALICE", "Alice"})
+        self.assertEqual({"ALICE": self.CLONE, "alice": self.SERENA, "Alice": self.CLONE}, saved)
+
+    def test_an_indirect_or_scheduled_link_follows_the_join_on_every_line(self):
+        from tts import get_chunk_render_voice_selection
+        cards = {"Al": self.RYAN, "Old": {"alias_of": "Al"}, "Alice": self.SERENA, "ALICE": self.CLONE}
+        for link in ({"alias_of": "Old"}, {**self.RYAN, "versions": {"part": {"alias_of": "Al"}},
+                                           "version_timeline": [{"from_index": 0, "version_id": "part"}]}):
+            with self.subTest(link=link):
+                saved = self.join({**cards, "BOB": link}, {"Al": "Alice", "Bob": "alice"},
+                                  original_speakers={"Al", "Bob"}, remaining_speakers={"Alice", "alice"})
+                key, voices, _ = get_chunk_render_voice_selection(saved, "alice", {}, 0)
+                self.assertEqual(self.SERENA, voices[key])
+                self.assertEqual(self.CLONE, saved["ALICE"])
+
+    def test_two_links_into_one_join_can_already_share_the_same_voice(self):
+        from tts import get_chunk_render_voice_selection
+        cards = {"AL": {"alias_of": "Snow"}, "bob": {"alias_of": "AL"}, "Snow": self.RYAN, "BOB": self.SERENA}
+        saved = self.join(cards, {"Al": "Bob", "Snow": "bob"}, original_speakers={"Al", "Snow", "bob"},
+                          remaining_speakers={"Bob", "bob"})
+        for speaker in ("Bob", "bob"):
+            key, voices, _ = get_chunk_render_voice_selection(saved, speaker, {}, 0)
+            self.assertEqual(self.RYAN, voices[key])
+        self.assertEqual(self.SERENA, saved["BOB"])
+
+    def test_a_dead_link_cannot_silence_a_default_on_another_joined_name(self):
+        for spelling in ("Al", "AL"):
+            cards = {spelling: {"alias_of": "Missing"}, "Bob": self.UNSET}
+            for order in (("Al", "Bob"), ("Bob", "Al")):
+                with self.subTest(spelling=spelling, order=order):
+                    saved = self.join(cards, dict.fromkeys(order, "Robert"), remaining_speakers={"Robert"})
+                    self.assertEqual(self.UNSET, saved["Robert"])
+
+    def test_a_link_that_a_group_still_uses_cannot_move_to_an_unfinished_voice(self):
+        cards = {"Al": {"type": "lora", "adapter_path": ""}, "Ál": {"alias_of": "CAROL"},
+                 "CAROL": {**self.UNSET, "versions": {"late": {"type": "lora", "adapter_path": ""}},
+                           "version_timeline": [{"from_index": 3, "version_id": "late"}]},
+                 "Choir": {"type": "ensemble", "members": ["CAROL", "Ál"]}}
+        saved = self.join(cards, {"CAROL": "AL"}, original_speakers=set(cards),
+                          remaining_speakers={"Al", "AL", "Ál", "Choir"})
+        self.assertEqual(cards["Ál"], saved["Ál"])
+        self.assertEqual(cards["CAROL"], saved["CAROL"])
+        self.assertEqual(cards["Choir"], saved["Choir"])
+
+    def test_a_spelling_in_another_group_cannot_follow_a_join_to_a_group(self):
+        cards = {"BOB": self.RYAN, "AL": {"alias_of": "BOB"}, "Zed": self.SERENA, "Fox": self.CLONE,
+                 "Ál": {"type": "ensemble", "members": ["Zed", "Fox"]},
+                 "Choir": {"type": "ensemble", "members": ["AL", "Zed"]}}
+        saved = self.join(cards, {"BOB": "Ál"}, remaining_speakers={"Choir", "AL", "Ál"})
+        self.assertEqual(cards, saved)
+
+    def test_a_saved_card_keeps_a_link_when_the_new_target_would_loop(self):
+        cards = {"BOB": self.RYAN, "AL": {"alias_of": "BOB", "versions": {"other": self.CLONE}},
+                 "Ál": {**self.RYAN, "versions": {"late": {"alias_of": "AL"}},
+                        "version_timeline": [{"from_index": 2, "version_id": "late"}]},
+                 "Mara": {**self.CLONE, "versions": {"old": {"alias_of": "BOB"}}}}
+        self.assertEqual(cards, self.join(cards, {"BOB": "Ál"}, remaining_speakers={"AL", "Ál"}))
 
     def test_a_broken_group_under_another_spelling_cannot_silence_a_join(self):
         group = {"type": "ensemble", "members": ["Gone", "Zed"]}
