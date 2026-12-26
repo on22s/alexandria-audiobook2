@@ -7,16 +7,22 @@ leaves no trace, so the listener hears one thing and the script says another.
 """
 import json
 import os
+from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+from hypothesis import example, given, strategies as st
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pronunciation
 from pronunciation import apply_pronunciation, load_lexicon
+from tests import hypothesis_profile  # noqa: F401 (shared deterministic profile)
 
 
 class LexiconTest(unittest.TestCase):
@@ -366,6 +372,127 @@ class LexiconTest(unittest.TestCase):
             json.dump({"names": {"Vunaro": 5, "Felt": None, "Rom": "Rohm"}}, fh)
         out, _ = apply_pronunciation("Vunaro Felt Rom", p)
         self.assertEqual(out, "Vunaro Felt Rohm")
+
+    @given(names=st.one_of(st.none(), st.booleans(), st.integers(),
+                           st.floats(allow_nan=False, allow_infinity=False),
+                           st.text(), st.lists(st.text(), max_size=4)))
+    @example(names="corrupt")
+    @example(names=[{"Avery": "wrong"}])
+    @example(names=1)
+    @example(names=1.5)
+    @example(names=False)
+    @example(names=None)
+    def test_invalid_names_never_replaces_a_word_or_hides_a_flat_rule(self, names):
+        path = Path(self.tmp.name, "pron.json")
+        path.write_text(json.dumps({"names": names, "Avery": "AY-vuh-ree"}), encoding="utf-8")
+        with self.assertLogs("pronunciation", level="WARNING") as logged:
+            entries = load_lexicon(path, force=True)
+        self.assertIn("invalid names", logged.output[0])
+        result = apply_pronunciation("Check these names for Avery.", path)
+        self.assertEqual(("Check these names for AY-vuh-ree.",
+                          [{"name": "Avery", "spoken": "AY-vuh-ree"}]), result)
+        self.assertEqual({"Avery": "AY-vuh-ree"}, entries)
+
+    def test_flat_and_structured_utf8_with_and_without_bom(self):
+        path = Path(self.tmp.name, "pron.json")
+        entries = {"Éva": "Évah", "東京": "とうきょう"}
+        for encoding in ("utf-8", "utf-8-sig"):
+            for structured in (False, True):
+                with self.subTest(encoding=encoding, structured=structured):
+                    expected = {**entries, "names": "nayms"} if structured else entries
+                    document = {"names": expected, "Éva": "ignored"} if structured else expected
+                    path.write_bytes(json.dumps(document, ensure_ascii=False).encode(encoding))
+                    with self.assertNoLogs("pronunciation", level="WARNING"):
+                        self.assertEqual(expected, load_lexicon(path, force=True))
+                        spoken, applied = apply_pronunciation("Éva 東京 names", path)
+                    self.assertEqual("Évah とうきょう " + expected.get("names", "names"), spoken)
+                    self.assertEqual([{"name": k, "spoken": v} for k, v in expected.items()], applied)
+
+    def test_bad_entries_do_not_displace_valid_siblings(self):
+        path = Path(self.tmp.name, "pron.json")
+        entries = {"Éva": "Évah", " ": "space", "silent": "\t", "flag": True,
+                   "nested": {"x": "y"}, "array": [], "null": None, "number": 3.5}
+        for document in (entries, {"names": entries}):
+            path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual({"Éva": "Évah"}, load_lexicon(path))
+
+    def test_deep_or_non_object_json_clears_cached_rules_until_repaired(self):
+        path = Path(self.tmp.name, "pron.json")
+        for raw in ("[" * 1600 + "0" + "]" * 1600, '"string"', "null", "true", "3"):
+            with self.subTest(prefix=raw[:12]):
+                path.write_bytes(b'{"Avery":"First"}')
+                self.assertEqual("First", apply_pronunciation("Avery", path)[0])
+                path.write_text(raw, encoding="utf-8")
+                with self.assertLogs("pronunciation", level="WARNING"):
+                    self.assertEqual(("Avery", []), apply_pronunciation("Avery", path))
+                with self.assertNoLogs("pronunciation", level="WARNING"):
+                    self.assertEqual({}, load_lexicon(path))
+        path.write_bytes(b'{"Avery":"Fixed"}')
+        self.assertEqual("Fixed", apply_pronunciation("Avery", path)[0])
+
+    def test_lexicon_read_limit_counts_bytes_including_bom(self):
+        path = Path(self.tmp.name, "pron.json")
+        data = '{"Éva":"Évah"}'.encode("utf-8-sig").ljust(1024 * 1024)
+        path.write_bytes(data)
+        self.assertEqual({"Éva": "Évah"}, load_lexicon(path))
+        path.write_bytes(data + b" ")
+        with self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Éva", []), apply_pronunciation("Éva", path))
+
+    def test_read_and_decoder_errors_never_reuse_the_previous_matcher(self):
+        path = self.write({"Avery": "First"})
+        self.assertEqual("First", apply_pronunciation("Avery", path)[0])
+        with patch("os.open", side_effect=PermissionError), self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", path))
+        self.assertEqual("First", apply_pronunciation("Avery", path)[0])
+        self.write({"Avery": "Second"})
+        with patch("json.load", side_effect=RecursionError), self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", path))
+        self.assertEqual({}, load_lexicon(path))
+        self.assertEqual({"Avery": "Second"}, load_lexicon(path, force=True))
+
+    def test_invalid_path_and_repeated_bom_do_not_enable_rules(self):
+        path = Path(self.write({"Avery": "First"}))
+        self.assertEqual("First", apply_pronunciation("Avery", path)[0])
+        with self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", str(path) + "\0"))
+        path.write_bytes(b"\xef\xbb\xbf" * 2 + path.read_bytes())
+        with self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", path))
+
+    def test_lexicon_rejects_links_and_special_files_before_open(self):
+        source = Path(self.write({"Avery": "First"}))
+        with self.assertLogs("pronunciation", level="WARNING"), \
+                patch("os.lstat", return_value=SimpleNamespace(st_mode=stat.S_IFLNK)), \
+                patch("builtins.open", side_effect=AssertionError("opened a link")):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", source))
+        paths = [source.parent]
+        if hasattr(os, "mkfifo"):
+            fifo = source.with_name("fifo.json")
+            os.mkfifo(fifo)
+            paths.append(fifo)
+        for path in paths:
+            with self.subTest(path=path), self.assertLogs("pronunciation", level="WARNING"), \
+                    patch("builtins.open", side_effect=AssertionError("opened a non-file")):
+                self.assertEqual(("Avery", []), apply_pronunciation("Avery", path))
+
+    def test_lexicon_checks_the_open_file_even_after_a_regular_path_check(self):
+        source = Path(self.write({"Avery": "First"}))
+        if hasattr(os, "O_NONBLOCK"):
+            with patch("os.open", wraps=os.open) as opened:
+                self.assertEqual({"Avery": "First"}, load_lexicon(source))
+            self.assertTrue(opened.call_args.args[1] & os.O_NONBLOCK)
+        with patch("os.fstat", return_value=source.parent.stat()), \
+                self.assertLogs("pronunciation", level="WARNING"):
+            self.assertEqual(("Avery", []), apply_pronunciation("Avery", source))
+        if hasattr(os, "O_NOFOLLOW"):
+            link = source.with_name("link.json")
+            link.symlink_to(source)
+            with self.assertLogs("pronunciation", level="WARNING"):
+                self.assertEqual(("Avery", []), apply_pronunciation("Avery", link))
+            with patch("os.lstat", return_value=source.stat()), \
+                    self.assertLogs("pronunciation", level="WARNING"):
+                self.assertEqual(("Avery", []), apply_pronunciation("Avery", link))
 
     def test_an_edit_takes_effect(self):
         """Cached on mtime, so correcting a name does not need a restart."""
