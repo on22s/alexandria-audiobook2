@@ -1998,14 +1998,24 @@ def _is_voice_usable(card, config, busy_folders=None):
     from lora_evidence import GENERATION_FILES
     from tts import _resolve_asset_path, voice_category
     from tts_capabilities import get_tts_backend_capabilities
-    from voice_manifest import ensure_adapter_asset_file_info, get_adapter_asset_family, get_resolved_adapter_path
+    from voice_manifest import (ensure_adapter_asset_file_info, get_adapter_asset_family,
+                                get_resolved_adapter_path, get_saved_recording_file_info)
     kind, path, busy = voice_category(card), None, set() if busy_folders is None else busy_folders
 
     def get_folder():
-        if kind == "clone":
-            family = get_adapter_asset_family(path)
-            return str(family) if family is not None else None
-        return os.path.dirname(path)
+        folder = get_adapter_asset_family(path) if kind == "clone" else os.path.dirname(path)
+        return os.path.normcase(os.path.realpath(folder)) if folder is not None else None
+
+    def is_usable_while_busy():
+        if kind != "clone":
+            return True
+        try:
+            info, _ = get_saved_recording_file_info(path)
+        except FileNotFoundError:  # a renamed recording can still be available at its new path
+            return True
+        except (OSError, ValueError):
+            return False
+        return info.st_size > 0
 
     try:
         if kind not in get_tts_backend_capabilities(get_tts_model_settings(config)["mode"])["voice_categories"]:
@@ -2017,7 +2027,7 @@ def _is_voice_usable(card, config, busy_folders=None):
         if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
             return True
         if busy and get_folder() in busy:
-            return True
+            return is_usable_while_busy()
         if kind == "clone":
             info, _ = ensure_adapter_asset_file_info(path, recording=True, for_join=True)
             return info.st_size > 0
@@ -2026,7 +2036,7 @@ def _is_voice_usable(card, config, busy_folders=None):
     except TimeoutError:  # another program holds the adapter list, so nothing is known against this voice
         if path and (folder := get_folder()) is not None:
             busy.add(folder)
-        return True
+        return is_usable_while_busy()
     except (AttributeError, OSError, TypeError, ValueError):  # damaged settings must not stop the review
         return False
 

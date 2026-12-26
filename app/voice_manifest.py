@@ -296,26 +296,66 @@ def get_adapter_asset_family(asset_path):
     family = next((parent for parent in absolute.parents
                    if os.path.lexists(parent / ADAPTER_ID_ALIASES_FILE)
                    or get_adapter_publication_owner(str(parent))), None)
-    if family is None and len(absolute.parents) > 1:
-        direct = absolute.parents[1]
-        if (direct / 'manifest.json').is_file():
-            family = direct
+    if family is not None:
+        return family
+    # A manifest alone identifies a direct bundle. For deeper paths, only the
+    # standard models folder (also through a link) identifies the family.
+    for depth, parent in enumerate(absolute.parents):
+        if depth and (parent / 'manifest.json').is_file():
+            if (os.path.normcase(parent.name) == 'lora_models'
+                    or os.path.basename(os.path.normcase(os.path.realpath(parent))) == 'lora_models'):
+                return parent
+            if depth == 1:
+                family = parent
     return family
+
+
+def _get_adapter_asset_location(asset_path, *, for_join):
+    from pathlib import Path
+    family = get_adapter_asset_family(asset_path)
+    if family is None:
+        return None, ()
+    parts = Path(os.path.abspath(asset_path)).relative_to(family).parts
+    if len(parts) < 2:
+        # A pending publication alone can claim a loose recording beside the bundles.
+        # It plays again after recovery if the family has no alias registry.
+        if for_join and not os.path.lexists(family / ADAPTER_ID_ALIASES_FILE):
+            return None, ()
+        raise ValueError('Adapter reference must name an asset inside a bundle')
+    return family, parts
+
+
+def _get_adapter_asset_in_bundle(adapter, parts):
+    resolved = adapter.joinpath(*parts)
+    parent = os.path.realpath(resolved.parent)
+    if (os.path.commonpath([str(adapter), parent]) != str(adapter)
+            or os.path.normcase(parent) != os.path.normcase(str(resolved.parent))):
+        raise ValueError('Adapter reference must be a regular file inside its bundle')
+    return str(resolved)
+
+
+def _get_saved_adapter_asset_path(family, parts):
+    validate_adapter_name(parts[0])
+    return _get_adapter_asset_in_bundle(family.resolve() / parts[0], parts[1:])
+
+
+def get_saved_recording_file_info(asset_path):
+    """Inspect the saved recording for a join with an unavailable adapter list."""
+    family, parts = _get_adapter_asset_location(asset_path, for_join=True)
+    if family is not None:
+        asset_path = _get_saved_adapter_asset_path(family, parts)
+    return get_bounded_asset_file_info(asset_path, recording=True)
 
 
 @contextmanager
 def _ensure_adapter_asset_path(asset_path, *, for_join=False):
     """Resolve the asset while holding any adapter family lock."""
-    from pathlib import Path
     from adapter_checkpoint_transaction import UnsafeAdapterDirectoryError, ensure_adapter_checkpoint
-    family = get_adapter_asset_family(asset_path)
+    family, parts = _get_adapter_asset_location(asset_path, for_join=for_join)
     if family is not None:
-        relative = Path(os.path.abspath(asset_path)).relative_to(family)
-        if len(relative.parts) < 2:
-            raise ValueError('Adapter reference must name an asset inside a bundle')
         with ExitStack() as stack:
             try:
-                current = stack.enter_context(ensure_adapter_checkpoint(family / relative.parts[0]))
+                current = stack.enter_context(ensure_adapter_checkpoint(family / parts[0]))
             except (UnsafeAdapterDirectoryError, TimeoutError):
                 raise
             except (ValueError, RecursionError, OSError):
@@ -323,14 +363,9 @@ def _ensure_adapter_asset_path(asset_path, *, for_join=False):
                 # Only a speaker join may inspect its metadata. Playback still requires recovery.
                 if not for_join:
                     raise
-                validate_adapter_name(relative.parts[0])
-                current = family.resolve() / relative.parts[0]
-            resolved = current.joinpath(*relative.parts[1:])
-            parent = os.path.realpath(resolved.parent)
-            if (os.path.commonpath([str(current), parent]) != str(current)
-                    or os.path.normcase(parent) != os.path.normcase(str(resolved.parent))):
-                raise ValueError('Adapter reference must be a regular file inside its bundle')
-            yield str(resolved)
+                yield _get_saved_adapter_asset_path(family, parts)
+            else:
+                yield _get_adapter_asset_in_bundle(current, parts[1:])
     else:
         yield asset_path
 

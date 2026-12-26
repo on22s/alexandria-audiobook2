@@ -28745,6 +28745,7 @@
   ]
   , "test_voice_config_remap": [
     "tests.test_voice_config_remap.ChosenVoiceTests.test_a_busy_adapter_list_costs_one_wait_and_a_renamed_adapter_keeps_its_recording"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_busy_join_checks_each_recording_before_saving_the_winner"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_damaged_or_waiting_adapter_list_does_not_cost_a_voice_its_recording"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_description_stays_as_a_note_but_never_changes_a_designed_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_group_or_a_loop_that_cannot_speak_stays_as_it_is"
@@ -28760,6 +28761,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_whose_files_are_only_half_there_does_not_take_over"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_waiting_publication_keeps_a_recording_beside_the_adapters"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_an_oversized_reference_does_not_displace_a_usable_joined_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_an_unreadable_manifest_does_not_hide_a_recording_or_allow_playback"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_damaged_cards_and_names_without_a_card_change_nothing_else"
