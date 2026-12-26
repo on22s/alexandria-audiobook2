@@ -25,13 +25,13 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 import alexandria_alignment
-from alexandria_alignment import (EpubMarkupRefusal, cut_xml_subtrees, decode_epub_markup,
+from alexandria_alignment import (EPUB_HEADING_TAGS, EpubMarkupRefusal, cut_xml_subtrees, decode_epub_markup,
                                   get_ncx_point_target,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal, get_epub_navigation_import_bytes,
                                   get_epub_utf8_recovery, get_epub_xml_parser_encoding,
-                                  get_toc_navigation, is_aria_hidden,
+                                  get_toc_navigation, is_aria_hidden, is_epub_navigation_text_bounded,
                                   is_epub_declaration_usable, is_linear_spine_value,
                                   is_safe_epub_member_name, is_unusable_epub_codec,
                                   read_epub_member_chunk,
@@ -993,45 +993,6 @@ _MAX_FUZZY_HEADING_CHECK_WORK = 1_000_000
 _MAX_FUZZY_HEADING_COMPARISONS = 256
 _MAX_FUZZY_HEADING_WORK = 500_000
 
-_HEADING_TAGS = frozenset(('h1', 'h2', 'h3', 'h4', 'h5', 'h6'))
-_MAX_NAVIGATION_DEPTH = 64
-_MAX_NESTED_LABELS = 8
-_MAX_NAVIGATION_TEXT_WORK = 8 * 1024**2
-
-
-def _is_navigation_text_bounded(root, *, fragments=None):
-    """Check the subtree before collecting labels or reporting links.
-
-    Nested lists have separate labels. Nested links, NCX label text, headings
-    and chapter targets can each copy the same subtree into every ancestor.
-    Count each element and character once per enclosing label, at least once
-    for the walk. A child's tail belongs to its parent.
-    """
-    stack = [(iter((root,)), 0)]
-    work = 0
-    while stack:
-        children, enclosing = stack[-1]
-        node = next(children, None)
-        if node is None:
-            stack.pop()
-            continue
-        tag = node.tag.rpartition('}')[2]
-        if fragments is None:
-            label = tag in _HEADING_TAGS or tag in ('a', 'text', 'docTitle', 'docAuthor')
-        else:
-            label = tag in _HEADING_TAGS or (tag != 'title' and node.get('id') in fragments)
-        labels = enclosing + label
-        if len(stack) > _MAX_NAVIGATION_DEPTH or labels > _MAX_NESTED_LABELS:
-            return False
-        work += max(1, labels) * (1 + len(node.text or ''))
-        if node is not root:
-            work += max(1, enclosing) * len(node.tail or '')
-        if work > _MAX_NAVIGATION_TEXT_WORK:
-            return False
-        if len(node):
-            stack.append((iter(node), labels))
-    return True
-
 
 def _can_improve_fuzzy_heading(label_entry, target_entry, current_best):
     """Return whether SequenceMatcher can clear the threshold and beat current_best."""
@@ -1147,14 +1108,17 @@ class EpubNavigationEvidence:
                 continue  # The chapter reader owns any refusal.
             headings = set()
             fragments = {fragment for _, _, fragment in candidates if fragment}
-            if not _is_navigation_text_bounded(root, fragments=fragments):
+            if not is_epub_navigation_text_bounded(
+                    root, label_scope=lambda node, tag, fragments=fragments: (
+                        int(tag in EPUB_HEADING_TAGS)
+                        + int(tag != 'title' and node.get('id') in fragments))):
                 return None
             anchors = {}
             for node in root.iter():
                 tag = node.tag.rpartition('}')[2]
                 if tag == 'title':
                     continue  # Chapters often repeat the book title in their metadata.
-                if tag in _HEADING_TAGS:
+                if tag in EPUB_HEADING_TAGS:
                     headings.add(_normalize_toc_label(''.join(node.itertext())))
                 if node.get('id') in fragments:
                     anchors[node.get('id')] = _normalize_toc_label(''.join(node.itertext()))
@@ -1448,7 +1412,7 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         nav = get_toc_navigation(root)
         if nav is not None:
             # Only the selected contents subtree supplies link labels.
-            if not _is_navigation_text_bounded(nav):
+            if not is_epub_navigation_text_bounded(nav):
                 decisions.append((nav_member, 'missing_or_malformed_navigation'))
                 continue
             if on_toc is not None:
@@ -1539,7 +1503,7 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
         # gate 2 MEDIUM-1), and an unprocessable encoding declaration is
         # malformed navigation, not an import failure (#2370).
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
-    if not _is_navigation_text_bounded(root):
+    if not is_epub_navigation_text_bounded(root):
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
     entries = []
     for nav_point in root.iter():

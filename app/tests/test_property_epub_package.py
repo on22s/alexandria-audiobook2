@@ -95,7 +95,7 @@ class EpubPackagePropertyTests(unittest.TestCase):
             with zipfile.ZipFile(data, 'w') as archive:
                 archive.writestr('nav.xhtml', page)
             with zipfile.ZipFile(data) as archive, patch.object(
-                    epub_package, '_MAX_NAVIGATION_TEXT_WORK', 5 + len(title)):
+                    alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 5 + len(title)):
                 entries, _ = epub_package._get_epub3_toc_entries(
                     archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
             self.assertEqual(None if inside else [('c.xhtml', None, title)], entries)
@@ -141,21 +141,31 @@ class EpubPackagePropertyTests(unittest.TestCase):
             self.assertTrue(allowed)
 
     @example(
+        layout_depth=0,
         headings=['甲乙丙'],
         anchors={},
         pairs=[('甲乙丙丁戊', '己庚辛甲乙', None)],
     )
     @example(
+        layout_depth=0,
         headings=['甲乙丙丁戊'],
         anchors={},
         pairs=[('甲乙丙', '己庚辛甲乙', None)],
     )
     @example(
+        layout_depth=0,
         headings=['己庚'],
         anchors={'a1': '甲乙丙丁戊'},
         pairs=[('Ch 1 甲乙丙丁', 'Ch 1 己庚辛甲', 'a1')],
     )
+    @example(
+        layout_depth=80,
+        headings=['尴尬'],
+        anchors={},
+        pairs=[('尴尬', '灏村艾', None)],
+    )
     @given(
+        layout_depth=st.integers(0, 100),
         headings=st.lists(_NON_ASCII_STR, min_size=1, max_size=4),
         anchors=st.dictionaries(st.sampled_from(('a1', 'a2')), _NON_ASCII_STR, max_size=2),
         pairs=st.lists(
@@ -169,10 +179,11 @@ class EpubPackagePropertyTests(unittest.TestCase):
         ),
     )
     def test_heading_choice_matches_unpruned_reference_within_budget(
-        self, headings, anchors, pairs
+        self, layout_depth, headings, anchors, pairs
     ):
         body_parts = [f'<h2>{h}</h2>' for h in headings]
         body_parts.extend(f'<p id="{fid}">{txt}</p>' for fid, txt in anchors.items())
+        body_parts.append('<aside>' + '<div>' * layout_depth + 'Edition' + '</div>' * layout_depth + '</aside>')
         page = (
             '<?xml version="1.0" encoding="utf-8"?>'
             f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{"".join(body_parts)}</body></html>'

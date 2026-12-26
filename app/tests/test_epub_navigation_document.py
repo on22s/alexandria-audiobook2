@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 from fastapi import FastAPI
 import httpx
+import alexandria_alignment
 import core
 from alexandria_alignment import EPUB_XML_DECL_MAX_BYTES
 from epub_package import (EpubMissingSpineResourceError,
@@ -496,6 +497,45 @@ def navigation_sources(report):
 
 
 class NavigationTextBoundsTests(unittest.TestCase):
+    def test_chapter_layout_does_not_change_legacy_navigation_encoding(self):
+        nav = ('<?xml version="1.0" encoding="GBK"?>'
+               '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+               '<head><title>Contents</title></head><body><nav epub:type="toc">'
+               '<ol><li><a href="one.xhtml">尴尬</a></li><li><a href="two.xhtml">River</a></li></ol>'
+               '</nav></body></html>').encode()
+        for depth in (0, 80):
+            with self.subTest(depth=depth):
+                chapter = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Book</title></head>'
+                           '<body><h2>尴尬</h2><p>Story begins.</p><aside>' + '<div>' * depth
+                           + '<p>About this edition.</p>' + '</div>' * depth + '</aside></body></html>')
+                raw = _put_member(navigation_epub(nav_body=nav), 'one.xhtml', chapter)
+                text, report = extract(raw)
+                self.assertEqual('尴尬\n\nStory begins.\n\nAbout this edition.\n\nRiver\n\nStory ends.', text)
+                self.assertEqual(['尴尬', 'River'], [row['label'] for row in report['rows']
+                                                  if row['kind'] == 'navigation_target'])
+
+    def test_legacy_encoding_checks_contents_limits_before_using_label_evidence(self):
+        nav = ('<?xml version="1.0" encoding="GBK"?>'
+               '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+               '<ol><li><a href="one.xhtml">尴尬</a></li></ol></nav>').encode()
+        ncx = ('<?xml version="1.0" encoding="GBK"?>'
+               '<ncx><navMap><navPoint><navLabel><text>尴尬</text></navLabel>'
+               '<content src="one.xhtml"/></navPoint></navMap></ncx>').encode()
+        books = (
+            ('nav.xhtml', navigation_epub(nav_body=nav)),
+            ('toc.ncx', _put_member(navigation_epub(
+                nav_properties=None, nav_in_spine=False, include_ncx=True), 'toc.ncx', ncx)),
+        )
+        for member, raw in books:
+            with self.subTest(member=member), patch.object(
+                    alexandria_alignment, '_MAX_NAVIGATION_DEPTH', 3, create=True), patch(
+                    'epub_package._MAX_NAVIGATION_DEPTH', 3, create=True), patch(
+                    'epub_package.EpubNavigationEvidence.get_heading_choice',
+                    side_effect=AssertionError('over-limit label reached encoding evidence')):
+                text, report = extract(raw)
+                self.assertEqual(UNLABELLED_CHAPTERS, text)
+                self.assertIn((member, 'missing_or_malformed_navigation'), navigation_sources(report))
+
     def test_sidebar_outside_the_toc_keeps_both_chapter_titles(self):
         sidebar = '<aside>' + '<div>' * 65 + '<p>About this edition.</p>' + '</div>' * 65 + '</aside>'
         toc = ('<nav epub:type="toc"><ol><li><a href="one.xhtml">A Cold Morning</a>'

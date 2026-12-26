@@ -897,10 +897,10 @@ class EpubPackageHardeningTests(unittest.TestCase):
         manifest = {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}}
         raw = self._build_zip([('nav.xhtml', nav.encode(), zipfile.ZIP_STORED, 0)])
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            with patch.object(epub_package, '_MAX_NAVIGATION_TEXT_WORK', 29):
+            with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 29):
                 entries, _ = _get_epub3_toc_entries(archive, manifest)
                 self.assertEqual([('one', None, 'Coreend'), ('two', None, 'Core')] * 2, entries)
-            with patch.object(epub_package, '_MAX_NAVIGATION_TEXT_WORK', 28):
+            with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 28):
                 entries, decisions = _get_epub3_toc_entries(archive, manifest)
                 self.assertIsNone(entries)
                 self.assertEqual([('nav.xhtml', 'missing_or_malformed_navigation')], decisions)

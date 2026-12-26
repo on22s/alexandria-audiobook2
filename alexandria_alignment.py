@@ -3331,13 +3331,58 @@ def _is_navigation_display_none(node):
     return winner == 'none'
 
 
-def _iter_visible_navigation_elements(node):
+EPUB_HEADING_TAGS = frozenset(('h1', 'h2', 'h3', 'h4', 'h5', 'h6'))
+_MAX_NAVIGATION_DEPTH = 64
+_MAX_NESTED_LABELS = 8
+_MAX_NAVIGATION_TEXT_WORK = 8 * 1024**2
+
+
+def is_epub_navigation_text_bounded(root, *, label_scope=None):
+    """Bound text collection for a TOC or for specified evidence subtrees.
+
+    With a label_scope, element depth and text work start at the matching
+    evidence element. The archive reader bounds the surrounding layout.
+    A child's tail belongs to its parent.
+    """
+    stack = [(iter((root,)), 0, 0)]
+    work = 0
+    while stack:
+        children, enclosing, parent_depth = stack[-1]
+        node = next(children, None)
+        if node is None:
+            stack.pop()
+            continue
+        tag = node.tag.rpartition('}')[2]
+        if label_scope is None:
+            label = tag in EPUB_HEADING_TAGS or tag in ('a', 'text', 'docTitle', 'docAuthor')
+        else:
+            label = label_scope(node, tag)
+        labels = enclosing + label
+        depth = parent_depth + 1 if label_scope is None or labels else 0
+        if depth > _MAX_NAVIGATION_DEPTH or labels > _MAX_NESTED_LABELS:
+            return False
+        if depth:
+            work += max(1, labels) * (1 + len(node.text or ''))
+        if node is not root and parent_depth:
+            work += max(1, enclosing) * len(node.tail or '')
+        if work > _MAX_NAVIGATION_TEXT_WORK:
+            return False
+        if len(node):
+            stack.append((iter(node), labels, depth))
+    return True
+
+
+def _iter_visible_navigation_elements(root):
     """Yield elements in document order, skipping inline ``display: none`` subtrees."""
-    if _is_navigation_display_none(node):
-        return
-    yield node
-    for child in node:
-        yield from _iter_visible_navigation_elements(child)
+    stack = [iter((root,))]
+    while stack:
+        node = next(stack[-1], None)
+        if node is None:
+            stack.pop()
+        elif not _is_navigation_display_none(node):
+            yield node
+            if len(node):
+                stack.append(iter(node))
 
 
 def _get_visible_navigation_text(node):
@@ -3358,9 +3403,13 @@ def _get_navigation_headings_and_labels(text):
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     root = ET.fromstring(visible)  # nosec B314
     nav = get_toc_navigation(root)
+    if not is_epub_navigation_text_bounded(nav if nav is not None else root):
+        raise ValueError('EPUB navigation exceeds its text collection limits')
     if nav is not None:
-        headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
-                    if node.tag.rsplit('}', 1)[-1] in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')]
+        headings = []
+        if is_epub_navigation_text_bounded(root, label_scope=lambda _, tag: tag in EPUB_HEADING_TAGS):
+            headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
+                        if node.tag.rsplit('}', 1)[-1] in EPUB_HEADING_TAGS]
         labels = [(''.join(link.itertext()), link.get('href'), True)
                   for link in nav.findall('.//{*}a') if link.get('href')]
         return headings, labels
