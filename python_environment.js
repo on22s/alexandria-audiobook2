@@ -171,7 +171,7 @@ print(json.dumps({"version": "%d.%d" % sys.version_info[:2] + final,
 // A package can crash Python, so there is an answer after each step. llama_cpp
 // is built for one processor and is the likeliest to crash: it is last.
 const get_capability_probe = ({ packages, user, ready }) => `
-import importlib, json, os, signal, subprocess, sys, tempfile, threading
+import importlib, json, os, signal, subprocess, sys, tempfile, threading, time
 found = {}
 def check(name, works):
     try:
@@ -192,42 +192,52 @@ def loads(name):
     importlib.import_module(name)
     return True
 def program_starts():
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data:
-        extra = {"start_new_session": True} if os.name != "nt" else {}
-        server = subprocess.Popen(
-            [sys.executable, *sys.argv[2:]], cwd=sys.argv[1], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, errors="replace",
-            env=dict(os.environ, ALEXANDRIA_DATA_DIR=data, ALEXANDRIA_HOST="127.0.0.1", ALEXANDRIA_PORT="0"),
-            **extra)
-        def stop_server():
-            if os.name != "nt":
-                try:
-                    os.killpg(server.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-            try:
-                server.kill()
-            except OSError:
-                pass
+    from subprocess_ownership import start_owned_subprocess, release_owned_subprocess
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        data = os.path.join(folder, "data")
+        os.mkdir(data)
+        exited = os.path.join(folder, "exited")
+        stopped = False
         def on_term(signum, frame):
-            raise SystemExit(128 + signum)
-        limit = threading.Timer(180, stop_server)
-        prev_term = None
-        lines = []
+            nonlocal stopped
+            stopped = True
+        # A helper can inherit both output handles and start its own session.
+        # Only the reader waits for bytes. The probe owns the whole tree.
+        marker = ${JSON.stringify(ready)}.encode()
+        output = bytearray()
+        def read_output():
+            while block := server.stdout.read(32768):
+                output.extend(block)
+                if marker in output:
+                    return
+                del output[:-65536]
+        prev_term = signal.signal(signal.SIGTERM, on_term)
         try:
-            prev_term = signal.signal(signal.SIGTERM, on_term)
-            limit.start()
-            for line in server.stdout:
-                lines.append(line)
-                if ${JSON.stringify(ready)} in line:
+            server = start_owned_subprocess(
+                [sys.executable, *sys.argv[2:]], cwd=sys.argv[1], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                bufsize=0, start_new_session=os.name != "nt", exit_notice_path=exited, termination_grace=.1,
+                env=dict(os.environ, ALEXANDRIA_DATA_DIR=data, ALEXANDRIA_HOST="127.0.0.1", ALEXANDRIA_PORT="0"))
+            with server.stdout:
+                try:
+                    deadline = time.monotonic() + 180
+                    reader = threading.Thread(target=read_output, daemon=True)
+                    reader.start()
+                    while reader.is_alive() and not stopped and not os.path.exists(exited):
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        reader.join(min(.05, remaining))
+                    timed_out = time.monotonic() >= deadline
+                finally:
+                    release_owned_subprocess(server)
+                reader.join(timeout=1)
+                if not timed_out and not reader.is_alive() and marker in output:
                     return True
         finally:
-            limit.cancel()
-            stop_server()
-            server.wait()
-            if prev_term is not None:
-                signal.signal(signal.SIGTERM, prev_term)
-        print("${user} does not start:", *lines[-15:])
+            signal.signal(signal.SIGTERM, prev_term)
+            if stopped:
+                raise SystemExit(128 + signal.SIGTERM)
+        print("${user} does not start:", *output.decode(errors="replace").splitlines(keepends=True)[-15:])
         return False
 def gpu_calculates():
     import torch
@@ -236,7 +246,11 @@ def gpu_calculates():
 check("Python", lambda: True)
 for name in ${JSON.stringify(packages)}:
     check(name, lambda: loads(name))
-check("${user}", program_starts)
+sys.path.insert(0, ${JSON.stringify(app)})
+try:
+    check("${user}", program_starts)
+finally:
+    sys.path.pop(0)
 check("the GPU", gpu_calculates)
 check("llama_cpp", lambda: loads("llama_cpp"))
 `
@@ -294,7 +308,13 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
   if (ondata && log.length) {
     ondata({ raw: log.join("\r\n") + "\r\n" })
   }
-  return answers.length ? JSON.parse(answers.pop()) : null
+  try {
+    const answer = answers.length ? JSON.parse(answers.pop()) : null
+    return typeof answer?.version === "string" && answer.version ? answer : null
+  } catch (_) {
+    // An earlier answer may cover only the first few packages.
+    return null
+  }
 }
 
 // Stop cannot end a method of this file. Pinokio drops this object at Stop, and
@@ -307,12 +327,21 @@ function ensure_run(kernel) {
 }
 const is_over = (run, kernel) => Boolean(kernel) && kernel.memory?.local?.[installer] !== run
 
-const get_state = ({ folder, renewed }, environment, run, kernel) =>
-  run_probe(environment, environmentProbe, [folder, environment, ...renewed], null, run, kernel)
+const get_state = async ({ folder, renewed }, environment, run, kernel) => {
+  const state = await run_probe(environment, environmentProbe, [folder, environment, ...renewed], null, run, kernel)
+  return typeof state?.torch === "boolean" && Number.isFinite(state.size) && Number.isFinite(state.free) ? state : null
+}
 const get_current = async (place, run, kernel) =>
   !is_over(run, kernel) && fs.existsSync(place.live) ? get_state(place, place.live, run, kernel) : null
-const get_capabilities = (place, environment, ondata, run, kernel) =>
-  run_probe(environment, get_capability_probe(place), place.program, ondata, run, kernel)
+const get_capabilities = async (place, environment, ondata, run, kernel) => {
+  const answer = await run_probe(environment, get_capability_probe(place), place.program, ondata, run, kernel)
+  const works = answer?.works
+  if (!works || typeof works !== "object" || Array.isArray(works)) {
+    return null
+  }
+  return Object.entries(works).every(([name, value]) =>
+    typeof value === "boolean" || (name === "the GPU" && value === null)) ? answer : null
+}
 
 async function remove_folder(folder, ondata, run, kernel) {
   if (is_over(run, kernel)) {
