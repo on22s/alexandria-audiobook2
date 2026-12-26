@@ -2,28 +2,244 @@
 from collections import Counter
 import difflib
 import hashlib
+import re
 import unicodedata
 
 from word_timing import get_word_tokens
+
+# Exact word-boundary resplit and internal repeated/dropped/junk candidate checks
+# adapt ideas from bohdan-natsevych/alexandria-audiobook (drama3, app/clip_check.py),
+# MIT License, Copyright (c) 2026 Finrandojin. They run on the single alignment
+# below rather than a second alignment pass.
 
 MAX_TEXT = 20000
 MAX_TOKENS = 2048
 MAX_CELLS = 1048576
 MAX_BLOCKS = 32
 MAX_SNIPPET = 160
+_REPEATED_PHRASE_MIN_WORDS = 3
+_DROPPED_PHRASE_MIN_WORDS = 2
+_DROPPED_PHRASE_MIN_LETTERS = 8
+_DROPPED_DIGIT_GAP_MAX_WORDS = 4
+_JUNK_WORD_MIN_LETTERS = 3
+_AMOUNT_SCALES = frozenset(('hundred', 'thousand', 'million', 'billion', 'trillion'))
+_CURRENCY_UNITS = frozenset((
+    'dollar', 'dollars', 'cent', 'cents', 'pound', 'pounds', 'pence',
+    'euro', 'euros', 'percent', 'degree', 'degrees',
+))
+_CURRENCY_MODIFIERS = frozenset((
+    'us', 'canadian', 'australian', 'hong', 'kong', 'new', 'zealand',
+    'singapore', 'taiwan', 'british',
+))
+_CURRENCY_UNIT_WORDS = _CURRENCY_UNITS | _CURRENCY_MODIFIERS
+_KNOWN_WORD_BOUNDARY_VARIANTS = frozenset((
+    (('all', 'right'), ('alright',)),
+    (('alright',), ('all', 'right')),
+))
+# Contractions written out, so "do not" and "don't" have the same letters. The
+# endings 'd and 's have two readings each, so there are two passes.
+_IRREGULAR_CONTRACTIONS = {
+    "won't": 'willnot', "can't": 'cannot', "shan't": 'shallnot', "let's": 'letus',
+}
+_CONTRACTION_ENDINGS = tuple(
+    {"n't": 'not', "'m": 'am', "'re": 'are', "'ve": 'have', "'ll": 'will', **unclear}
+    for unclear in ({"'d": 'would', "'s": 'is'}, {"'d": 'had', "'s": 'has'}))
+# Whisper writes a sound it did not take for speech as [Music], (sighs) or *laughs*.
+_SOUND_NOTE = re.compile(r'\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|\*[^*]{1,80}\*')
 _NUMBER_WORDS = frozenset(('zero one two three four five six seven eight nine ten eleven twelve '
     'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty '
     'seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth '
     'seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth '
     'seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth sixtieth seventieth '
     'eightieth ninetieth hundredth thousandth millionth billionth half quarter point').split())
+_COMMON_FUNCTION_WORDS = frozenset("""
+a an the and or but nor so yet for of to in on at by from with without into onto upon
+is am are was were be been being have has had having do does did doing will would shall should
+can could may might must
+i me my mine myself you your yours yourself he him his himself she her hers herself
+it its itself we us our ours ourselves they them their theirs themselves
+this that these those there here who whom whose which what when where why how
+not no yes if then than as because while although though until unless since whether
+all any both each few more most other some such only own same too very just also even ever never
+always please thanks thank hello hi hey oh ah um umm hmm huh eh well okay ok like yeah alright
+uhh err ugh mhm yep yup nope nah hmph phew wow whoa oops
+right know mean much watching subscribe subscribed subtitle subtitles transcription bye goodbye
+dont isnt arent wasnt werent doesnt didnt wouldnt couldnt shouldnt im ive id
+youre theyre weve hes shes thats theres whats youve theyve whos heres wheres whens hows
+theyd youd theyll youll itll itd thatll thatd wouldve couldve shouldve havent hasnt hadnt mustnt neednt aint oclock maam
+и в не на что это как но он она они мы вы его её ее их из по от для или был была было были
+быть чтобы когда только уже ещё еще очень меня тебя здесь сейчас потом может можно через
+после перед при без под над про за до со о об к у с а же ли бы да нет ну вот так там тут
+все всё эээ ага угу ладно
+""".split())
+# Keep apostrophes intact for contractions whose unpunctuated spelling is a
+# different English word (he'd/hed, she'd/shed, we'd/wed, he'll/hell,
+# she'll/shell, i'll/ill, won't/wont, can't/cant, let's/lets, why's/whys, shan't).
+_APOSTROPHE_FUNCTION_WORDS = frozenset((
+    "he'd", "she'd", "we'd", "he'll", "she'll", "i'll",
+    "won't", "can't", "let's", "why's", "shan't",
+))
+# Non-English Latin function words stay scoped by language so tokens like
+# German die/war/man or French/Spanish son/pour/par/con/sin/sus/era never hide
+# real English content-word insertions.
+_LANGUAGE_FUNCTION_WORDS = {
+    'de': frozenset("""
+der die das und nicht ich sie ein eine einen einem einer ist sind war waren mit auf für von
+dem den des sich auch noch nach aber oder wie wenn dass wir ihr ihre mein meine sein seine
+durch unter über schon wieder immer doch hier jetzt heute kann können hatte haben wird wurde
+zum zur beim vom ohne gegen zwischen zu im am als es er um bei aus an so man
+äh ähm tja nein doch ja mal halt eben
+""".split()),
+    'fr': frozenset("""
+les des une un dans pour avec plus mais comme tout tous cette sont était étaient elle nous
+vous ils elles leur leurs mon ton son notre votre qui que quoi dont où sur sous chez sans vers
+entre aussi très bien encore toujours jamais rien peut pouvait fait être avoir pas est aux ces
+par peu depuis avant après maintenant le la de du et ou à en se ce il je ne si me te lui y
+euh ben bah oui non bon bref
+""".split()),
+    'es': frozenset("""
+los las una un unos unas del con por para pero como más muy todo toda todos todas esta este
+estos estas ese esa esos esas ella ellos ellas nosotros ustedes cuando donde porque aunque
+hasta desde sobre entre hacia también siempre nunca nada algo quien tiene tienen estaba estaban
+había puede pueden podemos ahora antes después mientras sin sus qué está están era fueron
+el la de en y a que se lo su al es no pues bueno vale claro
+""".split()),
+}
+_LANGUAGE_ALIASES = {
+    'de': 'de', 'german': 'de',
+    'fr': 'fr', 'french': 'fr',
+    'es': 'es', 'spanish': 'es',
+}
+
+
+def _get_function_words(language=None):
+    code = _LANGUAGE_ALIASES.get(language.casefold()) if isinstance(language, str) else None
+    extra = _LANGUAGE_FUNCTION_WORDS.get(code) if code is not None else None
+    if extra is None:
+        return _COMMON_FUNCTION_WORDS
+    return _COMMON_FUNCTION_WORDS | extra
+
+
+def _get_word_characters(tokens):
+    return ''.join(char for token in tokens for char in token if char.isalnum())
+
+
+def _has_alnum(token):
+    return any(char.isalnum() for char in token)
+
+
+def _get_written_out(token, endings):
+    if token in _IRREGULAR_CONTRACTIONS:
+        return _IRREGULAR_CONTRACTIONS[token]
+    for ending, word in endings.items():
+        if token.endswith(ending):
+            return token[:-len(ending)] + word
+    return token
+
+
+def _get_contraction_readings(tokens):
+    return {_get_word_characters(_get_written_out(token, endings) for token in tokens)
+            for endings in _CONTRACTION_ENDINGS}
+
+
+def _is_word_boundary_resplit(reference, hypothesis):
+    """Return True only for exact word-boundary splits, merges, or contractions.
+
+    Rejecting edit tolerance prevents whole short-word substitutions (such as
+    negation, tense, name, Roman-numeral, or CJK swaps) and DP tie-break
+    deletions from masquerading as boundary normalization. Digits, tokens
+    without alphanumeric characters, and leading or trailing underscores are
+    rejected. Contraction tokens expand instead of stripping apostrophes so
+    distinct words such as "he'll"/"hell" or "we're"/"were" never match.
+    """
+    if not reference or not hypothesis or _has_digit(reference + hypothesis):
+        return False
+    if (tuple(reference), tuple(hypothesis)) in _KNOWN_WORD_BOUNDARY_VARIANTS:
+        return True
+    if any(not _has_alnum(token) or token.startswith('_') or token.endswith('_')
+           for token in reference + hypothesis):
+        return False
+    if not any("'" in token for token in reference + hypothesis):
+        return _get_word_characters(reference) == _get_word_characters(hypothesis)
+    return bool(_get_contraction_readings(reference) & _get_contraction_readings(hypothesis))
+
+
+def _get_sound_note_flags(normalized, token_rows):
+    note_spans = [match.span() for match in _SOUND_NOTE.finditer(normalized)]
+    if not note_spans:
+        return [False] * len(token_rows)
+    flags = []
+    note_index = 0
+    for _, start, end in token_rows:
+        while note_index < len(note_spans) and note_spans[note_index][1] <= start:
+            note_index += 1
+        flags.append(note_index < len(note_spans)
+                     and note_spans[note_index][0] <= start
+                     and end <= note_spans[note_index][1])
+    return flags
+
+
+def _is_junk_candidate_word(word, expected_counts, function_words):
+    return (word not in expected_counts
+            and len(_get_word_characters([word])) >= _JUNK_WORD_MIN_LETTERS
+            and word not in _APOSTROPHE_FUNCTION_WORDS
+            and word.replace("'", '') not in function_words)
+
+
+def _is_after_scaled_amount(wanted, index):
+    start = index
+    while start and wanted[start - 1] in _AMOUNT_SCALES:
+        start -= 1
+    return 0 < start < index and _has_digit([wanted[start - 1]])
+
+
+def _get_internal_insert_defect(hypothesis, expected_index, wanted,
+                                observed_from, observed, expected_counts,
+                                function_words, note_flags):
+    # Between two expected words, so a matched word stands on each side.
+    if not 0 < expected_index < len(wanted):
+        return None
+    spoken = [word for offset, word in enumerate(hypothesis)
+              if not note_flags[observed_from + offset]]
+    if not spoken:
+        return None
+    if len(spoken) >= _REPEATED_PHRASE_MIN_WORDS:
+        shared = sum(1 for word in spoken if word in expected_counts)
+        if shared * 2 >= len(spoken):
+            return 'repeated_phrase'
+    # "£250" can come back as "250 pounds", "€20" as "20 euros", "#7" as
+    # "number 7", and "£5 million" as "5 million pounds".
+    if (_has_digit([observed[observed_from - 1], observed[observed_from + len(hypothesis)]])
+            or _is_after_scaled_amount(wanted, expected_index)):
+        return None
+    if any(_is_junk_candidate_word(word, expected_counts, function_words) for word in spoken):
+        return 'junk_insertion'
+    return None
+
+
+def _is_internal_dropped_phrase(region, wanted):
+    start, stop = region['expected_from'], region['expected_to']
+    if not 0 < start < stop < len(wanted):
+        return False
+    # Speech preparation spells "$5.50" as "5 dollars and 50 cents" and
+    # "CAD$5.00" as "5 Canadian dollars". When Whisper writes "$5.50" or "$5"
+    # back, no word is missing from that take.
+    if _has_digit([wanted[start - 1]]):
+        if _has_digit([wanted[stop]]) and stop - start <= _DROPPED_DIGIT_GAP_MAX_WORDS:
+            return False
+        tokens = region['expected_tokens']
+        if (any(word in _CURRENCY_UNITS for word in tokens)
+                and all(word in _CURRENCY_UNIT_WORDS for word in tokens)):
+            return False
+    return (stop - start >= _DROPPED_PHRASE_MIN_WORDS
+            and len(_get_word_characters(region['expected_tokens'])) >= _DROPPED_PHRASE_MIN_LETTERS)
 
 
 class SpeechComparisonUnavailable(ValueError):
     """An explicit comparison bound/notation prevents an honest whole comparison."""
 
 
-def get_comparison_tokens(text):
+def _get_validated_tokens_with_offsets(text):
     if not isinstance(text, str) or len(text) > MAX_TEXT:
         raise SpeechComparisonUnavailable('text_limit')
     if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
@@ -31,28 +247,39 @@ def get_comparison_tokens(text):
     normalized = unicodedata.normalize('NFC', text)
     if any(unicodedata.category(char).startswith('M') for char in normalized):
         raise SpeechComparisonUnavailable('unsupported_combining_notation')
-    tokens = [word for word, _, _ in get_word_tokens(normalized)]
-    if len(tokens) > MAX_TOKENS:
+    token_rows = get_word_tokens(normalized)
+    if len(token_rows) > MAX_TOKENS:
         raise SpeechComparisonUnavailable('token_limit')
-    return tokens
+    return normalized, token_rows
+
+
+def get_comparison_tokens(text):
+    return [word for word, _, _ in _get_validated_tokens_with_offsets(text)[1]]
 
 
 def _get_digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
+def _has_digit(tokens):
+    return any(char.isdigit() for word in tokens for char in word)
+
+
 def _is_numeric(tokens):
-    return any(any(char.isdigit() for char in word) or word in _NUMBER_WORDS for word in tokens)
+    return _has_digit(tokens) or any(word in _NUMBER_WORDS for word in tokens)
 
 
-def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(), ambiguous_expected_regions=()):
+def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
+                          ambiguous_expected_regions=(), language=None):
     """Describe full ordered differences, retaining multiplicity and uncertainty.
 
     Matching-block opcodes are deliberately not labeled minimum-edit WER. Token
     indices refer to NFC comparison tokens, never invented authored offsets.
     Callers keep exact source/expected/raw ASR bytes as separate bound evidence.
     """
-    wanted, observed = get_comparison_tokens(expected), get_comparison_tokens(transcript)
+    wanted = get_comparison_tokens(expected)
+    observed_text, observed_rows = _get_validated_tokens_with_offsets(transcript)
+    observed = [word for word, _, _ in observed_rows]
     if not wanted:
         raise SpeechComparisonUnavailable('empty_expected_speech')
     if (len(wanted) + 1) * (len(observed) + 1) > MAX_CELLS:
@@ -68,6 +295,8 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                    not 0 <= region[0] < region[1] <= len(wanted) for region in ambiguous_expected_regions)):
         raise SpeechComparisonUnavailable('invalid_pronunciation_regions')
     blocks, matched = [], 0
+    function_words = _get_function_words(language)
+    note_flags = _get_sound_note_flags(observed_text, observed_rows)
     expected_counts, observed_counts = Counter(wanted), Counter(observed)
     for kind, left, right, start, end in difflib.SequenceMatcher(None, wanted, observed, autojunk=False).get_opcodes():
         if kind == 'equal':
@@ -84,12 +313,20 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             reasons.append('pronunciation_projection')
         if any(expected_counts[word] > 1 for word in reference):
             reasons.append('repeated_occurrence_anchor')
+        if kind == 'replace' and _is_word_boundary_resplit(reference, hypothesis):
+            reasons.append('word_boundary_normalization')
         repeated = kind == 'insert' and any(observed_counts[word] > expected_counts[word] > 0 for word in hypothesis)
-        blocks.append(dict(kind=kind, expected_from=left, expected_to=right,
+        block = dict(kind=kind, expected_from=left, expected_to=right,
             observed_from=start, observed_to=end, expected=' '.join(reference)[:MAX_SNIPPET],
             observed=' '.join(hypothesis)[:MAX_SNIPPET],
             expected_tokens=reference, observed_tokens=hypothesis,
-            ambiguity=reasons, transcript_repetition=bool(repeated)))
+            ambiguity=reasons, transcript_repetition=bool(repeated))
+        if kind == 'insert':
+            defect = _get_internal_insert_defect(hypothesis, left, wanted,
+                start, observed, expected_counts, function_words, note_flags)
+            if defect:
+                block['internal_defect'] = defect
+        blocks.append(block)
         if kind == 'delete':
             # Keep the full opcode above, while isolating only protected tokens
             # from material deletion evidence. A name/number at the start of a
@@ -107,6 +344,10 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             blocks[-1]['unambiguous_deletions']=[dict(kind=kind,expected_from=begin,
                 expected_to=stop,expected_tokens=wanted[begin:stop],observed_tokens=[])
                 for begin,stop in regions]
+            dropped=[region for region in blocks[-1]['unambiguous_deletions']
+                     if _is_internal_dropped_phrase(region, wanted)]
+            if dropped:
+                blocks[-1].update(internal_defect='dropped_phrase', dropped_phrases=dropped)
     return dict(version=1, expected_sha256=_get_digest(expected), transcript_sha256=_get_digest(transcript),
         expected_words=len(wanted), observed_words=len(observed), matched_words=matched,
         unmatched_expected=len(wanted)-matched, unmatched_observed=len(observed)-matched,
@@ -120,7 +361,9 @@ def get_material_regions(comparison):
 
     Numerical/approved projection ambiguity is not erased or turned into a hard
     failure. Repeated anchors remain reported; an exact repeated insertion can
-    still be corroborated against complete authored multiplicity.
+    still be corroborated against complete authored multiplicity. Internal
+    dropped phrases, repeated phrases and junk insertions are candidates too,
+    so the distinct confirmation model still decides whether a defect is real.
     """
     if comparison['empty_transcript'] or comparison['expected_words'] < 6:
         return []
@@ -129,7 +372,8 @@ def get_material_regions(comparison):
         if block['kind'] == 'delete':
             for region in block['unambiguous_deletions']:
                 missing=len(region['expected_tokens'])
-                if missing >= 3 and missing / comparison['expected_words'] >= .3:
+                if ((missing >= 3 and missing / comparison['expected_words'] >= .3)
+                        or region in block.get('dropped_phrases', ())):
                     result.append(region)
             continue
         # Shared ASR respelling of names can produce long replacement blocks.
@@ -139,7 +383,8 @@ def get_material_regions(comparison):
         if set(block['ambiguity']) - {'repeated_occurrence_anchor'}:
             continue
         missing, extra = len(block['expected_tokens']), len(block['observed_tokens'])
-        if max(missing, extra) >= 3 and max(missing, extra) / comparison['expected_words'] >= .3:
+        if ((max(missing, extra) >= 3 and max(missing, extra) / comparison['expected_words'] >= .3)
+                or block.get('internal_defect')):
             result.append(dict(kind=block['kind'], expected_from=block['expected_from'],
                 expected_to=block['expected_to'], expected_tokens=list(block['expected_tokens']),
                 observed_tokens=list(block['observed_tokens'])))

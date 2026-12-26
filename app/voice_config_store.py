@@ -1,5 +1,6 @@
 """One locked write path for the active voice configuration."""
 
+from json_depth import STATE_MAX_JSON_DEPTH, is_json_depth_exceeded, loads_bounded
 import json
 import os
 import shutil
@@ -28,7 +29,7 @@ def read_voice_config(path):
     if not proof["exists"]:
         return {}
     try:
-        current = json.loads(raw.decode("utf-8"))
+        current = loads_bounded(raw.decode("utf-8"))
     except (ValueError, RecursionError) as exc:
         raise InvalidVoiceConfigError("Voice config could not be decoded") from exc
     if not isinstance(current, dict):
@@ -82,25 +83,8 @@ class VoiceConfigConflict(RuntimeError):
     """A guarded save was based on a stale book or voice snapshot."""
 
 
-_MAX_VOICE_CONFIG_DEPTH = 100
-
-
-def _json_nesting_exceeds(value, limit):
-    """Iteratively (no recursion) whether dict/list nesting exceeds limit."""
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current.values())
-        elif isinstance(current, (list, tuple)):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current)
-    return False
+_MAX_VOICE_CONFIG_DEPTH = STATE_MAX_JSON_DEPTH
+_json_nesting_exceeds = is_json_depth_exceeded
 
 
 def is_voice_config_depth_exceeded(config):

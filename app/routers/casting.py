@@ -3,6 +3,7 @@ import asyncio
 import logging
 import re
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Any, Dict, List, Literal, Optional
@@ -13,7 +14,7 @@ from casting_catalog import (CastingMarkConflict, CastingMarkNotFound, CastingMa
                              save_casting_lifecycle_batch, save_casting_mark, save_casting_mark_batch)
 from core import AppError, DESIGNED_VOICES_DIR, VOICE_LIBRARY_PATH
 
-router = APIRouter()
+router = APIRouter(route_class=ScriptJSONRoute)
 logger = logging.getLogger("AlexandriaUI")
 CASTING_MARKS_PATH = get_casting_marks_path(VOICE_LIBRARY_PATH)
 _VOICE_ID_BODY = r"(persona/[^/\\\r\n]+/[^/\\\r\n]+|designer/[A-Za-z0-9_.-]+)"

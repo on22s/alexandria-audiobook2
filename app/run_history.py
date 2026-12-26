@@ -1,5 +1,6 @@
 """Durable history records for long-running Alexandria tasks."""
 
+from json_depth import SCRIPT_MAX_JSON_DEPTH
 import datetime
 import errno
 import hashlib
@@ -11,8 +12,9 @@ import threading
 from functools import lru_cache
 
 import utils
+from json_metadata import safe_load_json
 from utils import (atomic_json_write, file_lock,
-                   get_unique_id, is_path_inside, safe_load_json, secure_filename)
+                   get_unique_id, is_path_inside, secure_filename)
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +193,7 @@ def _load_run_record(path, *, content=None, expected_id=None):
             return {}
         raw = content
     try:
-        record = safe_load_json(path, default={}, content=raw, raise_on_recursion=True)
+        record = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, content=raw, raise_on_recursion=True)
     except RecursionError:
         logger.warning("Skipping deeply nested run history file %s",
                        _safe_log_name(path))

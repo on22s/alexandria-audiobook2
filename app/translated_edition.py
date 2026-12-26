@@ -49,6 +49,7 @@ current book is refused on read.
 Everything here is a proposal until separately reviewed and admitted; nothing
 in this module approves or publishes a translation.
 """
+from json_depth import SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
 import contextlib
 import errno
 import importlib
@@ -72,7 +73,7 @@ PROPOSALS_DIR = "translation_proposals"
 PROPOSAL_KIND = "translation_proposal"
 PROPOSAL_LABEL = "proposal, not approved"
 
-_MAX_JSON_DEPTH = 100
+_MAX_JSON_DEPTH = STATE_MAX_JSON_DEPTH
 _NAME_SURROGATE_TAG_BIT = 0x20000000
 _CONTROL_PATTERN = re.compile(r"\[[^\]\n]{1,64}\]|<[^>\n]{1,80}>|\{[A-Za-z_][A-Za-z0-9_]*\}|\\[a-zA-Z]+")
 _NUMBER_PATTERN = re.compile(r"\d+(?:[,.]\d+)*")
@@ -91,38 +92,18 @@ def _parse_finite_float(value):
     return number
 
 
-def _json_nesting_exceeds(value, limit=_MAX_JSON_DEPTH):
-    """Iteratively check whether dict/list nesting exceeds ``limit``."""
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current.values())
-        elif isinstance(current, list):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current)
-    return False
-
-
-def _parse_json_bytes(raw_bytes, error_message):
+def _parse_json_bytes(raw_bytes, error_message, *, max_depth=_MAX_JSON_DEPTH):
     """Decode UTF-8 JSON with consistent depth and finite-number bounds."""
     if not isinstance(raw_bytes, (bytes, bytearray)):
         raise ValueError(error_message)
     try:
-        parsed = json.loads(
-            raw_bytes.decode("utf-8"),
+        parsed = loads_bounded(
+            raw_bytes.decode("utf-8"), max_depth=max_depth,
             parse_constant=_reject_nonfinite_constant,
             parse_float=_parse_finite_float,
         )
     except (ValueError, TypeError, UnicodeDecodeError, RecursionError) as error:
         raise ValueError(error_message) from error
-    if _json_nesting_exceeds(parsed, _MAX_JSON_DEPTH):
-        raise ValueError(error_message)
     return parsed
 
 
@@ -615,7 +596,7 @@ def _get_script_rows(script_bytes):
     row therefore means the file was hand-edited or corrupted; refusing loudly
     (Rule 8) beats silently coerce-translating it.
     """
-    rows = _parse_json_bytes(script_bytes, "Saved Script is not valid JSON")
+    rows = _parse_json_bytes(script_bytes, "Saved Script is not valid JSON", max_depth=SCRIPT_MAX_JSON_DEPTH)
     if not isinstance(rows, list) or not rows:
         raise ValueError("Saved Script has no rows")
     for row in rows:

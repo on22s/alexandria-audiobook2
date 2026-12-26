@@ -1,5 +1,5 @@
 """Shared shape validation for uploaded and standalone training metadata."""
-import json
+from json_depth import loads_bounded
 import os
 
 from validation_reporting import get_text_fingerprint
@@ -15,7 +15,7 @@ def get_dataset_metadata(path):
                 if not line:
                     continue
                 try:
-                    entry = json.loads(line)
+                    entry = loads_bounded(line)
                     if not isinstance(entry, dict):
                         raise ValueError("row must be an object")
                     audio = entry.get("audio_filepath") or entry.get("audio", "")

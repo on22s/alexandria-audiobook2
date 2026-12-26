@@ -35,6 +35,7 @@ Security contracts:
   request is dispatched rejects it, and an in-flight fetch always uses its
   own original credentials, with results discarded if the config changed.
 """
+from json_depth import CONFIG_MAX_JSON_DEPTH, loads_bounded
 import copy
 import json
 import os
@@ -316,7 +317,7 @@ class CalibreCatalogService:
         if raw_bytes is None:
             return set()
         try:
-            data = json.loads(raw_bytes.decode("utf-8-sig"))
+            data = loads_bounded(raw_bytes.decode("utf-8-sig"), max_depth=CONFIG_MAX_JSON_DEPTH)
         except (ValueError, RecursionError):
             return set()
         if not isinstance(data, dict):
@@ -405,7 +406,7 @@ class CalibreCatalogService:
         if raw_bytes is None:
             return default
         try:
-            raw = json.loads(raw_bytes.decode("utf-8-sig"))
+            raw = loads_bounded(raw_bytes.decode("utf-8-sig"), max_depth=CONFIG_MAX_JSON_DEPTH)
         except (ValueError, RecursionError):
             return default
         if not isinstance(raw, dict):

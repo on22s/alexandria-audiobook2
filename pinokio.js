@@ -169,12 +169,34 @@ module.exports = {
     }
     const moving = info.exists("app/.env-next")
     const ready = await canStartApp()
-    // The Preparer comes last, when the app and its Whisper are complete.
-    const preparing = bundledWhisper && info.exists(".preparer_env-next")
+    const getRepairText = () => {
+      if (moving) {
+        return "Finish the Python update"
+      }
+      if (!ready) {
+        return "Repair app Python environment"
+      }
+      // Optional environments can lose their own Python without blocking Start.
+      const platform = kernel.platform ?? process.platform
+      const arch = kernel.arch ?? process.arch
+      if (platform === "darwin" && arch === "arm64" && info.exists("mlx_env") &&
+          (!usableFile("mlx_env/bin/python", true) || !usableFile("mlx_env/bin/python3.11", true))) {
+        return "Repair MLX Python environment"
+      }
+      // The Preparer comes last, when the app and its Whisper are complete.
+      if (bundledWhisper && info.exists(".preparer_env-next")) {
+        return "Finish installing the Preparer"
+      }
+      if (platform === "linux" && kernel.gpu === "amd" && info.exists("preparer_env") &&
+          !usableFile("preparer_env/bin/python", true)) {
+        return "Repair the Preparer and bundled Whisper"
+      }
+      return "Repair bundled Whisper installation"
+    }
     const repair = {
       default: moving && !ready,
       icon: "fa-solid fa-triangle-exclamation",
-      text: moving ? "Finish the Python update" : preparing ? "Finish installing the Preparer" : "Repair bundled Whisper installation",
+      text: getRepairText(),
       href: "install.js"
     }
     const start = {

@@ -1,6 +1,6 @@
 """Server-owned cue edits using existing scope guards and book transactions."""
 import hashlib
-import json
+from json_depth import loads_bounded
 import re
 
 from book_state_transaction import apply_book_state_locked
@@ -40,7 +40,7 @@ def parse_sound_design_cue_request(operation, raw):
 def _parse_sound_design_cue_request(operation, raw):
     if not isinstance(raw,bytes) or not 1 <= len(raw) <= MAX_CUE_REQUEST_BYTES:
         raise ValueError('Cue request exceeds its byte limit or is empty')
-    value = json.loads(raw.decode('utf-8'),object_pairs_hook=get_unique_json_object,parse_constant=_nonfinite)
+    value = loads_bounded(raw.decode('utf-8'),object_pairs_hook=get_unique_json_object,parse_constant=_nonfinite)
     keys = ('context_revision','registry_revision','cue_id')
     if operation == 'edit':
         keys += ('anchor_revision','parent_version','chunk_uid','asset_id','asset_sha256','parameters')

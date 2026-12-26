@@ -46,6 +46,7 @@ Book-switch semantics: once the snapshot is bound and the ledger
 for the previewed book/export/destination even if the active book changes;
 the cancel handle stays keyed to the original preview id.
 """
+from json_depth import CONFIG_MAX_JSON_DEPTH
 import hashlib
 import ipaddress
 import json
@@ -319,8 +320,8 @@ def save_server_config(data_dir, base_url, library_id=None, folder_id=None):
 
 def get_server_config(data_dir):
     """Read the non-secret server selection (``{}`` when unconfigured)."""
-    from utils import safe_load_json
-    config = safe_load_json(_config_path(data_dir), {}, raise_on_recursion=True)
+    from json_metadata import safe_load_json
+    config = safe_load_json(_config_path(data_dir), {}, max_depth=CONFIG_MAX_JSON_DEPTH, raise_on_recursion=True)
     return config if isinstance(config, dict) else {}
 
 
@@ -378,7 +379,7 @@ def _validate_ledger_entry(entry):
 
 def _read_ledger_raw(data_dir):
     """Read and shape-validate the ledger without any side effect."""
-    from utils import safe_load_json
+    from json_metadata import safe_load_json
     # A missing ledger is empty. A decoder refusal must stop duplicate checks and writes.
     ledger = safe_load_json(_ledger_path(data_dir), [], raise_on_recursion=True)
     if not isinstance(ledger, list):

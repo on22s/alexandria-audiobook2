@@ -55,7 +55,7 @@ it restores 81.5% of setcx18 and refuses the rest by design.
 The original file is never modified.
 """
 import argparse
-import json
+from json_depth import CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import os
 from core import llm_timeout_seconds
 import re
@@ -172,7 +172,7 @@ def main():
     root = os.path.dirname(APP)
     config_path = get_app_config_path(get_runtime_data_dir(root), root, APP)
     with open(config_path, encoding="utf-8") as handle:
-        config = json.load(handle)
+        config = load_bounded(handle, max_depth=CONFIG_MAX_JSON_DEPTH)
     from lmstudio_settings import get_active_llm_config
     from llm_provider import make_llm_client
     llm = get_active_llm_config(config)
@@ -199,7 +199,7 @@ def main():
                 temperature=0.0, max_tokens=1200)
             content = response.choices[0].message.content or ""
             start = content.find("[")
-            parsed = json.loads(content[start:content.rfind("]") + 1])
+            parsed = loads_bounded(content[start:content.rfind("]") + 1], max_depth=SCRIPT_MAX_JSON_DEPTH)
         except Exception as exc:                            # noqa: BLE001
             print(f"    batch {offset}: failed ({exc}); left unrepaired")
             continue

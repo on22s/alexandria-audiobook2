@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
 from core import get_cast_member_key
+import json_metadata
 from routers import voice_library, voices as voice_routes
 from tests import test_voice_collisions as collisions
 from tests.test_voice_collisions import clone, custom, english, ensemble, lora
@@ -462,7 +463,7 @@ class DamagedFileTests(ApplyCase):
             if os.fspath(path) == str(self.saved_file()):
                 raise PermissionError("private")
             return open(path, *args, **kwargs)
-        with patch.object(utils, "open", deny, create=True):
+        with patch.object(json_metadata, "open", deny, create=True):
             response = self.apply({"ANNA": "anna"}, ["one"])
         row, = response.json()["results"]
         self.assert_row_refused(row, "one", FILE_DAMAGED, file="one.voice_config.json")

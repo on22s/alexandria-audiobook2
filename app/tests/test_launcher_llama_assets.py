@@ -303,7 +303,7 @@ class WhisperAssetVerificationTests(unittest.TestCase):
         # The owner's platform modules load lazily; macOS and Windows each need
         # their own pair, and the Windows pair pulls two more in-repo modules.
         for name in ('subprocess_ownership.py','macos_subprocess_owner.py','macos_subprocess_kernel.py',
-                     'windows_subprocess_owner.py','windows_subprocess_job.py','json_metadata.py'):
+                     'windows_subprocess_owner.py','windows_subprocess_job.py','json_depth.py','json_metadata.py'):
             shutil.copy2(ROOT/'app'/name,self.root/'app'/name)
         self.model.write_bytes(self.content)
         result=subprocess.run([sys.executable,str(helper)],capture_output=True,text=True, env=get_isolated_git_environment())

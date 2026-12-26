@@ -1,6 +1,6 @@
 """Currency contracts for advisory CPU acoustic evidence."""
 import math
-import json
+from json_depth import loads_bounded
 import ntpath
 import os
 import time
@@ -42,7 +42,7 @@ def get_outlier_voice_config(root):
             raw = path.read_bytes()
         except FileNotFoundError:
             return {}
-        voices = json.loads(raw, parse_constant=reject_constant, object_pairs_hook=unique_object)
+        voices = loads_bounded(raw, parse_constant=reject_constant, object_pairs_hook=unique_object)
         if not isinstance(voices, dict):
             raise ValueError('Voice configuration must be an object')
         return voices

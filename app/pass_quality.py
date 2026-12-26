@@ -37,7 +37,8 @@ from speech_policy import MUSIC_CHARS, SCENE_BREAK_MARKER, SPEECH_BREAKS, get_sc
 from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
                            MIN_OUTPUT_SOURCE_RATIO, MAX_OUTPUT_SOURCE_RATIO,
                            get_introduced_non_ascii_letters,
-                           get_unsupported_cyrillic_characters, get_missing_source_runs,
+                           get_unsupported_cyrillic_characters, get_token_diff_spans,
+                           get_missing_runs_from_spans, get_output_length_findings, is_extra_text_finding,
                            is_segment_near_miss)
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
@@ -47,6 +48,7 @@ from bracket_roles import (BRACKET_SHAPES, SYSTEM_SPEAKER, is_bracket_system_row
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
+                            _CJK_OR_HANGUL_FOLLOW,
                             _DASH_ENGLISH_FORMS, _DASH_HEADING_SHAPE, _DASH_TAG_FORMS,
                             _is_closer_shaped as _is_straight_closer_shaped,
                             HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
@@ -9026,7 +9028,11 @@ def _get_single_closer_checkpoint_words(text):
 
 
 def _iter_checkpoint_word_variants(source):
-    """Yield (row words, source words) pairs a matching saved prefix may take."""
+    """Yield (row tokenizer, source words) for each permitted quote spelling.
+
+    Both tokenizers keep real spaces. Only the row cursor can distinguish
+    a new row after CJK punctuation from a space added inside a row.
+    """
     yield get_checkpoint_source_words, get_checkpoint_source_words(source)
     yield get_checkpoint_source_words, get_checkpoint_source_words(
         _CHECKPOINT_CLOSER_BEFORE_PUNCTUATION.sub(' ', source))
@@ -9035,6 +9041,61 @@ def _iter_checkpoint_word_variants(source):
     yield _get_spaced_checkpoint_words, _get_spaced_checkpoint_words(source)
     if _CHECKPOINT_SINGLE_CLOSER_BEFORE_PUNCT.search(source):
         yield _get_single_closer_checkpoint_words, _get_single_closer_checkpoint_words(source)
+
+
+# Latin text never uses these, so they end a row between two Latin names too.
+_CJK_ONLY_STOPS = frozenset("。！？，；：、")
+_CJK_SPLIT_PUNCT = _CJK_ONLY_STOPS | frozenset("…—–―")
+_CJK_ROW_STOPS = _CJK_SPLIT_PUNCT | frozenset(".!?")
+_CJK_ATTACHED_CLOSE = frozenset(_SENTENCE_CLOSERS + "＂】〕〉》］｝〗〙〛›")
+
+
+def _is_cjk_row_boundary(text, end):
+    """An unspaced row can end after punctuation and its closing marks (#3049)."""
+    if not 0 < end < len(text) or text[end] in _CJK_ATTACHED_CLOSE or text[end] in _CJK_ROW_STOPS:
+        return False
+    stop = end
+    while stop and text[stop - 1] in _CJK_ATTACHED_CLOSE:
+        stop -= 1
+    if not stop or text[stop - 1] not in _CJK_ROW_STOPS:
+        return False
+    # Keep a punctuation run together. Dr.Smith stays intact even in a Chinese sentence.
+    while stop and text[stop - 1] in _CJK_ROW_STOPS:
+        if text[stop - 1] in _CJK_ONLY_STOPS:
+            return True
+        stop -= 1
+    return any(text[index].isalpha()
+               and (_CJK_OR_HANGUL_FOLLOW.match(text, index) or text[index] == "々")
+               for index in (stop - 1, end) if index >= 0)
+
+
+def _get_checkpoint_row_end(target, word, offset, saved):
+    """Advance through source words without turning a row break into a space.
+
+    Only the last word of a row can stop inside a source word. Keep the
+    offset there so a long unspaced paragraph never needs a suffix copy.
+    """
+    for index, part in enumerate(saved):
+        if word == len(target) or not target[word].startswith(part, offset):
+            return None
+        offset += len(part)
+        if offset == len(target[word]):
+            word += 1
+            offset = 0
+        elif index + 1 != len(saved) or not _is_cjk_row_boundary(target[word], offset):
+            return None
+    return word, offset
+
+
+def _are_unspaced_checkpoint_marks_matching(rows, cursor, end, source):
+    """Verify retained marks before admitting a new split across source words."""
+    regions = split_outer_quote_regions(source)
+    if not any(region["type"] == "SPOKEN" for region in regions):
+        return True
+    # Quote regions keep literal marks and omit speech delimiters. A token
+    # comparison that strips marks cannot tell which spelling the row used.
+    region_end, roles_match = _get_region_checkpoint_match(rows, cursor, regions)
+    return region_end == end and roles_match
 
 
 def _get_system_checkpoint_end(rows, cursor, source, analysis):
@@ -9070,20 +9131,33 @@ def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None, 
     return end
 
 
-def _get_checkpoint_word_end(rows, cursor, source, model_system):
+def _get_checkpoint_word_end(rows, cursor, source, model_system, *, final=False):
     if model_system:
         source = _fold_segment_text(source)
     for get_words, target in _iter_checkpoint_word_variants(source):
-        consumed = 0
+        if final and cursor == len(rows) and not target:
+            return cursor
+        word = offset = 0
+        unspaced = kept_mark = False
         for pos in range(cursor, len(rows)):
             if not isinstance(rows[pos], dict) or not isinstance(rows[pos].get("text"), str):
                 return None
             text = rows[pos]["text"]
             words = get_words(_fold_segment_text(text) if model_system else text)
-            if words != target[consumed:consumed + len(words)]:
+            position = _get_checkpoint_row_end(target, word, offset, words)
+            if position is None:
                 break
-            consumed += len(words)
-            if consumed == len(target):
+            word, offset = position
+            # A cut inside a word needs the spelling that keeps every
+            # quote boundary. Stripping marks could merge two spoken pauses.
+            if offset and get_words is not _get_spaced_checkpoint_words:
+                break
+            unspaced = unspaced or bool(offset)
+            kept_mark = kept_mark or bool(_CHECKPOINT_QUOTE_MARK.search(text))
+            if word == len(target) and (not final or pos + 1 == len(rows)):
+                if unspaced and kept_mark and not _are_unspaced_checkpoint_marks_matching(
+                        rows, cursor, pos + 1, source):
+                    break
                 return pos + 1
     return None
 
@@ -9415,6 +9489,7 @@ def validate_segment_for_controls(
     unquoted_must_be_narrator=True,
     literal_source_preserving=False,
     source_cut=None,
+    check_added_runs=True,
 ):
     """Run Step 1's fidelity gate for explicit run controls (shared by worker and recovery, Rule 15).
 
@@ -9449,7 +9524,7 @@ def validate_segment_for_controls(
                         model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
                         unquoted_must_be_narrator=unquoted_must_be_narrator,
                         literal_source_preserving=literal_source_preserving,
-                        source_cut=source_cut)
+                        source_cut=source_cut, check_added_runs=check_added_runs)
                     for view in views
                 ]
                 return next((report for report in reports if not report["passed"]), reports[0])
@@ -9458,7 +9533,8 @@ def validate_segment_for_controls(
     quality = validate_segment_quality(
         source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=auto_quote_roles,
         model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
-        unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut)
+        unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
+        check_added_runs=check_added_runs)
     if not quality["passed"] and bracket_roles and model_system and isinstance(entries, list):
         # A rewritten or dropped divider before a SYSTEM row shifts token
         # positions seen by get_system_quote_analysis above (#3271).
@@ -9471,7 +9547,7 @@ def validate_segment_for_controls(
                 auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
                 model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
                 unquoted_must_be_narrator=unquoted_must_be_narrator,
-                literal_source_preserving=False, source_cut=source_cut)
+                literal_source_preserving=False, source_cut=source_cut, check_added_runs=check_added_runs)
             if reconciled_quality["passed"]:
                 quality = reconciled_quality
     if literal_source_preserving:
@@ -10349,7 +10425,7 @@ def _are_exact_system_rows_matching(rows, chunk, analysis, auto_quote_roles, *, 
     return True
 
 
-def _get_region_checkpoint_match(rows, cursor, regions):
+def _get_region_checkpoint_match(rows, cursor, regions, *, source=None):
     """Compare the split before the legacy word check loses quote boundaries.
 
     A row may span successive chunks or split at a bracket paragraph. Compare
@@ -10363,22 +10439,28 @@ def _get_region_checkpoint_match(rows, cursor, regions):
                  else region["text"].split())
         words.extend(parts)
         roles.extend([region["type"]] * len(parts))
-    offset = 0
+    word = offset = 0
     matches = True
+    unspaced = stripped_mark = False
     for pos in range(cursor, len(rows)):
         row = rows[pos]
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
             break
-        saved = (get_checkpoint_source_words(row["text"]) if offset < len(roles) and roles[offset] is None
-                 else row["text"].split())
-        end = offset + len(saved)
-        if not saved or saved != words[offset:end]:
+        strip_quotes = word < len(roles) and roles[word] is None
+        saved = get_checkpoint_source_words(row["text"]) if strip_quotes else row["text"].split()
+        position = _get_checkpoint_row_end(words, word, offset, saved)
+        if not saved or position is None:
             break
-        if not _row_matches_slice_role(row, roles[offset:end], saved if by_word else None):
+        if not _row_matches_slice_role(row, roles[word:word + len(saved)], saved if by_word else None):
             matches = False
-        if end == len(words):
+        word, offset = position
+        unspaced = unspaced or bool(offset)
+        stripped_mark = stripped_mark or (strip_quotes and bool(_CHECKPOINT_QUOTE_MARK.search(row["text"])))
+        if word == len(words):
+            if source is not None and unspaced and stripped_mark and not _are_unspaced_checkpoint_marks_matching(
+                    rows, cursor, pos + 1, source):
+                return None, False
             return pos + 1, matches
-        offset = end
     return None, False
 
 
@@ -10447,10 +10529,7 @@ def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=F
 def _get_saved_range_end(rows, cursor, source, final, *, check_labels=True):
     if not final:
         return _get_ordinary_checkpoint_end(rows, cursor, source, check_labels=check_labels)
-    saved = " ".join(row.get("text", "") for row in rows[cursor:] if isinstance(row, dict))
-    if any(words(saved) == target for words, target in _iter_checkpoint_word_variants(source)):
-        return len(rows)
-    return None
+    return _get_checkpoint_word_end(rows, cursor, source, False, final=True)
 
 
 def _check_ordinary_range_labels(rows, cursor, end, chunks, analyses):
@@ -10485,7 +10564,7 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
     regions = _get_range_checkpoint_regions(chunks, analyses)
     region_matched = False
     if regions is not None:
-        split_end, matches = _get_region_checkpoint_match(rows, cursor, regions)
+        split_end, matches = _get_region_checkpoint_match(rows, cursor, regions, source=source)
         if split_end is not None:
             if not matches or (final and split_end != len(rows)):
                 return None
@@ -10682,7 +10761,8 @@ def _get_control_value(controls, key, default):
     return getattr(controls, key, default)
 
 
-def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *, source_cut=None):
+def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *, source_cut=None,
+                              check_added_runs=True):
     """One chunk's Step 1 gate from explicit run controls (Rule 15).
 
     Recovery and manual recovery both call this, reaching the same
@@ -10700,7 +10780,7 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
         quoted_must_be_spoken=_get_control_value(controls, "quoted_must_be_spoken", True),
         unquoted_must_be_narrator=_get_control_value(controls, "unquoted_must_be_narrator", True),
         literal_source_preserving=bool(_get_control_value(controls, "literal_source_preserving", False)),
-        source_cut=source_cut)
+        source_cut=source_cut, check_added_runs=check_added_runs)
 
 
 def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
@@ -10713,7 +10793,11 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     be the marks' rows, exactly and to the last row. Every other chunk must
     pass the Step 1 gate outright. The near-miss and missing-run allowances
     are not offered here: the worker grants them after retries it does not
-    record, so nothing outside the checkpoint could vouch for them (#3250)."""
+    record, so nothing outside the checkpoint could vouch for them (#3250).
+
+    An added passage does not refuse saved rows. Releases before #3723 accepted
+    one as clean, and a refusal here would discard the whole saved run. New
+    replies and pasted rows still fail on it."""
     if not chunk_rows:
         return False
     if quote_settled:
@@ -10743,7 +10827,8 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
         row = rows[index]
         if row.get("type") != "NARRATOR":
             rows[index] = {**row, "type": "NARRATOR"}
-    if not is_segment_quality_accepted(get_segment_chunk_quality(chunk, rows, analysis, controls)):
+    if not is_segment_quality_accepted(get_segment_chunk_quality(
+            chunk, rows, analysis, controls, check_added_runs=False)):
         return False
     # The exact prefix already admitted retained cut halves. A model
     # fallback must not use a newly accepted literal delimiter to waive
@@ -10752,7 +10837,8 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     if (auto_quote_roles is True and spans and len(spans) == 1 and len(rows) == 1
             and spans[0][:2] in ((-1, len(chunk) - 1), (0, len(chunk))) and rows[0].get("text") == chunk):
         literal = _get_original_analysis(analysis)
-        return is_segment_quality_accepted(get_segment_chunk_quality(chunk, rows, literal, controls))
+        return is_segment_quality_accepted(get_segment_chunk_quality(
+            chunk, rows, literal, controls, check_added_runs=False))
     return True
 
 
@@ -11714,12 +11800,13 @@ def get_marks_reading(source, entries, analysis):
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
                              unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                             model_system=False):
+                             model_system=False, check_added_runs=True):
     """Judge the rows as they are typed, and if they fail in the spelling of the book (#3784)."""
     source_text, entries, quote_analysis = get_marks_reading(source_text, entries, quote_analysis)
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
-                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system)
+                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
+                   check_added_runs=check_added_runs)
     report = _validate_typed_segment_quality(source_text, entries, quote_analysis, **options)
     wrong = (quote_analysis or {}).get("wrong_speech_end")
     if wrong:
@@ -11763,11 +11850,12 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
 def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *,
                                     quoted_must_be_spoken=True,
                                     unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                                    model_system=False):
+                                    model_system=False, check_added_runs=True):
     """Keep the ordinary Step 1 verdict except for a proven pause (#3305)."""
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
-                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system)
+                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
+                   check_added_runs=check_added_runs)
     analysis = quote_analysis
     if (get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is True
             and isinstance(entries, list) and entries):
@@ -11819,7 +11907,7 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
 def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
                               quoted_must_be_spoken=True,
                               unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                              model_system=False):
+                              model_system=False, check_added_runs=True):
     """Fidelity gate for pass 1 output [{type, text}]. Same recall/trigram math
     as the single-pass gate. The book can opt in to SYSTEM as a third type."""
     findings = []
@@ -11859,7 +11947,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
             reports = [_validate_typed_segment_quality(
                 source_text, entries, view, quoted_must_be_spoken=quoted_must_be_spoken,
                 unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
-                auto_quote_roles=auto_quote_roles, model_system=model_system) for view in views]
+                auto_quote_roles=auto_quote_roles, model_system=model_system,
+                check_added_runs=check_added_runs) for view in views]
             return next((report for report in reports if not report["passed"]), reports[0])
         gate_source = quote_analysis.get("system_masked_source", source_text)
         # Fail closed: a row whose stray marks cannot be found is never read
@@ -11888,13 +11977,11 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
         findings.append({"code": "low_ordered_trigram_recall", "value": round(trigram, 4),
                          "minimum": MIN_ORDERED_TRIGRAM_RECALL,
                          "message": "Too many ordered source phrases are absent."})
-    if sc and not MIN_OUTPUT_SOURCE_RATIO <= ratio <= MAX_OUTPUT_SOURCE_RATIO:
-        findings.append({"code": "output_source_ratio", "value": round(ratio, 4),
-                         "minimum": MIN_OUTPUT_SOURCE_RATIO, "maximum": MAX_OUTPUT_SOURCE_RATIO,
-                         "message": "Output length is implausible for the source chunk."})
-    # 90% recall still lets a whole clause disappear (#1921): report it so the
-    # model is asked again with the missing words named.
-    missing_runs = get_missing_source_runs(source_tokens, output_tokens) if sc else []
+    missing_spans, extra_spans = get_token_diff_spans(source_tokens, output_tokens)
+    if not check_added_runs:
+        extra_spans = []
+    findings.extend(get_output_length_findings(sc, ratio, extra_spans))
+    missing_runs = get_missing_runs_from_spans(source_tokens, missing_spans)
     if missing_runs:
         findings.append({"code": "missing_source_run",
                          "value": sum(span["token_count"] for span in missing_runs),
@@ -11961,6 +12048,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
     report = _report(sc, oc, recall, trigram, ratio, findings,
                      quote_gate=quote_gate)
     report["missing_source_spans"] = missing_runs
+    if extra_spans:
+        report["extra_output_spans"] = extra_spans
     if findings:
         report["rejection_evidence"] = get_segment_rejection_evidence(
             source_text, entries, findings, auto_quote_spans=spans,
@@ -12000,7 +12089,7 @@ _ROW_QUOTE_CODES = frozenset({"quote_region_misclassified", "mixed_quote_region"
 _CHUNK_QUOTE_RULES = frozenset({"unresolved_single_boundary", "displayed_object",
                                 "sibling_regions"})
 _COVERAGE_CODES = frozenset({"low_source_token_recall", "low_ordered_trigram_recall",
-                             "output_source_ratio", "missing_source_run"})
+                             "output_source_ratio", "missing_source_run", "extra_output_run"})
 
 
 def get_segment_rejection_evidence(source_text, entries, findings, *, auto_quote_spans=None,
@@ -12061,7 +12150,19 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         walked = True
         regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
         number, offset = _get_first_role_divergence(entries, _get_region_words(source_text, regions))
-    elif code == "output_source_ratio" and _is_above(finding.get("value"), finding.get("maximum")):
+    elif code == "extra_output_run":
+        # The run may repeat words that exist elsewhere. Its output position
+        # identifies the row even then. It has no source offset.
+        walked = True
+        at = finding.get("start_token")
+        if type(at) is int:
+            for index, entry in enumerate(entries, 1):
+                if isinstance(entry, dict):
+                    at -= len(tokens(str(entry.get("text") or "")))
+                    if at < 0:
+                        number = index
+                        break
+    elif is_extra_text_finding(finding):
         # Extra text, not missing text: name the row that adds the most unsourced words.
         number = _get_unsourced_entry_number(source_text, entries)
     elif code in _COVERAGE_CODES:
@@ -12153,11 +12254,6 @@ def _get_placed_rows_end(source_text, entries):
 
 
 _ROW_WORDS = re.compile(r"\w+(?:['’-]\w+)*")
-
-
-def _is_above(value, maximum):
-    return (isinstance(value, (int, float)) and isinstance(maximum, (int, float))
-            and value > maximum)
 
 
 def _get_unsourced_entry_number(source_text, entries):
@@ -21534,6 +21630,9 @@ def _match_displayed_object(text):
 def _matches_region_partition(regions, entries, *, protected_report=(), model_system=False):
     """Match successive rows to exact source slices without splitting protected quotes."""
     index = 0
+    # _match_displayed_object supplies the protected spans in source order.
+    protected = iter(protected_report)
+    span = next(protected, None)
     for region_index, region in enumerate(regions):
         source = region["text"]
         cursor = 0
@@ -21548,10 +21647,13 @@ def _matches_region_partition(regions, entries, *, protected_report=(), model_sy
             if not isinstance(text, str) or not text or not source.startswith(text, cursor):
                 return False
             end = cursor + len(text)
-            if end < len(source) and not source[end].isspace():
+            if end < len(source) and not source[end].isspace() and not _is_cjk_row_boundary(source, end):
                 return False
-            if region_index == 1 and any(start < end < stop for start, stop in protected_report):
-                return False
+            if region_index == 1:
+                while span and span[1] <= end:
+                    span = next(protected, None)
+                if span and span[0] < end:
+                    return False
             cursor = end
             while cursor < len(source) and source[cursor].isspace():
                 cursor += 1

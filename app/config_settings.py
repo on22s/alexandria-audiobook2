@@ -1,7 +1,7 @@
 """Shared config.json models and shape-safe loading boundary."""
 
+from json_depth import CONFIG_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import copy
-import json
 import logging
 import math
 import os
@@ -155,6 +155,9 @@ SegmentationMode = Literal["auto", "quotes", "lexical", "llm"]
 Pass1Format = Literal["ordinary", "compact"]
 # Pass 3 delivery direction (#1258); must match pass_quality.DELIVERY_DIRECTIONS.
 DeliveryDirection = Literal["off", "gaps", "directed", "action_only"]
+# Opt-in per-language dialogue-convention prompt pack (#3406); must match
+# language_prompt_packs.PROMPT_LANGUAGE_MODES.
+PromptLanguage = Literal["off", "auto", "en", "it", "fr", "es", "de", "ru", "zh", "ja", "ko", "pt", "pl"]
 
 
 class ThreePassModelProfile(BaseModel):
@@ -319,6 +322,7 @@ class PromptConfig(BaseModel):
     persona_advanced_prompt: Optional[str] = None
     persona_reference_chars: int = Field(default=12000, ge=12000, le=1_000_000)
     persona_allow_unknown_network_context: bool = False
+    prompt_language: PromptLanguage = "off"
     cast_preset: str = Field(default="default", min_length=1, max_length=80)
     cast_prompt_presets: List[CastPromptPreset] = Field(default_factory=list, max_length=50)
     pass1_preset: str = Field(default="default", min_length=1, max_length=80)
@@ -359,7 +363,7 @@ class PromptPreset(BaseModel):
     builtin: bool = False
 
 
-_MAX_CONFIG_JSON_DEPTH = 250
+_MAX_CONFIG_JSON_DEPTH = CONFIG_MAX_JSON_DEPTH
 
 
 def _reject_json_constant(name):
@@ -378,25 +382,6 @@ def _parse_finite_float(text):
     if not math.isfinite(value):
         raise ValueError("Configuration JSON cannot contain non-finite numbers")
     return value
-
-
-def _json_nesting_exceeds(value, limit=_MAX_CONFIG_JSON_DEPTH):
-    """Return whether container nesting exceeds ``limit`` without recursing."""
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            children = current.values()
-        elif isinstance(current, (list, tuple)):
-            children = current
-        else:
-            continue
-        next_depth = depth + 1
-        if next_depth > limit:
-            return True
-        stack.extend((item, next_depth) for item in children
-                     if isinstance(item, (dict, list, tuple)))
-    return False
 
 
 def _reject_nonfinite(value, *, max_depth=_MAX_CONFIG_JSON_DEPTH):
@@ -462,7 +447,7 @@ class AppConfig(BaseModel):
                 if not isinstance(raw, str) or not raw.strip():
                     raise ValueError("Raw provider request body is required when declared authoritative")
                 try:
-                    parsed = json.loads(raw, parse_constant=_reject_json_constant)
+                    parsed = loads_bounded(raw, max_depth=CONFIG_MAX_JSON_DEPTH, parse_constant=_reject_json_constant)
                 except (TypeError, ValueError, RecursionError) as error:
                     raise ValueError("Raw provider request body is not valid JSON") from error
                 if not isinstance(parsed, dict):
@@ -547,13 +532,11 @@ def load_app_config_result(path: str) -> AppConfigLoadResult:
         return AppConfigLoadResult({}, ())
     try:
         with open(path, "r", encoding="utf-8-sig") as config_file:
-            loaded = json.load(
-                config_file,
+            loaded = load_bounded(
+                config_file, max_depth=CONFIG_MAX_JSON_DEPTH,
                 parse_constant=_reject_config_json_constant,
                 parse_float=_parse_finite_float,
             )
-        if _json_nesting_exceeds(loaded):
-            raise ValueError(f"Configuration JSON nesting exceeds {_MAX_CONFIG_JSON_DEPTH} levels")
     except OSError as exc:
         logger.warning("Could not read %s, using defaults: %s", os.path.basename(path), exc.strerror)
         return AppConfigLoadResult(

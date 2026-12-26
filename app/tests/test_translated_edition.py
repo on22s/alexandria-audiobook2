@@ -1341,7 +1341,7 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
             translated_edition._get_script_rows(b"\xff\xfe")
 
     def test_json_depth_exact_boundary_and_non_bytes_input(self):
-        # Exact depth limit (100) must pass for both dicts and lists; depth 101 must fail.
+        # Exact script depth limit (64) passes for both dicts and lists. Depth 65 must fail.
         def nested_dict(levels):
             val = 1
             for _ in range(levels):
@@ -1354,17 +1354,17 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
                 val = [val]
             return val
 
-        # Outer list (1) + row dict (1) + 98 inner containers = depth 100 (allowed).
+        # Outer list (1) + row dict (1) + 62 inner containers = depth 64 (allowed).
         for kind, make_inner in (("dict", nested_dict), ("list", nested_list)):
-            with self.subTest(kind=kind, depth=100):
+            with self.subTest(kind=kind, depth=64):
                 payload_ok = json.dumps(
-                    [{"text": "Synthetic line.", "extra": make_inner(98)}]
+                    [{"text": "Synthetic line.", "extra": make_inner(62)}]
                 ).encode("utf-8")
                 rows = translated_edition._get_script_rows(payload_ok)
                 self.assertEqual("Synthetic line.", rows[0]["text"])
-            with self.subTest(kind=kind, depth=101):
+            with self.subTest(kind=kind, depth=65):
                 payload_bad = json.dumps(
-                    [{"text": "Synthetic line.", "extra": make_inner(99)}]
+                    [{"text": "Synthetic line.", "extra": make_inner(63)}]
                 ).encode("utf-8")
                 with self.assertRaisesRegex(ValueError, "not valid JSON"):
                     translated_edition._get_script_rows(payload_bad)

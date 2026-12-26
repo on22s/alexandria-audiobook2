@@ -51,6 +51,10 @@ from completed_review_receipt import (REVIEW_ALGORITHM_VERSION, REVIEW_SOURCE_SP
     build_review_fact, save_durable_review_fact, resolve_legacy_review_fact,
     invalidate_flat_review_receipt)
 from llm_bench import ensure_cached_or_benchmarked_concurrency
+from language_prompt_packs import (PROMPT_LANGUAGE_KEY, PROMPT_LANGUAGE_MODES,
+                                   PROMPT_LANGUAGE_PACK_KEY, append_review_pack,
+                                   get_language_pack_fingerprint, is_default,
+                                   resolve_active_language_pack, validate_prompt_language_mode)
 from review_prompts import (REVIEW_SYSTEM_PROMPT, REVIEW_USER_PROMPT,
                             REVIEW_TEMPLATE_FIELDS, validate_active_review_user_prompt)
 from generate_script import LLMGenParams, call_llm_for_entries, call_llm_for_object, print_pronunciation_rule_losses
@@ -69,7 +73,9 @@ from lmstudio_settings import get_failover_llm_config
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
 from generation_checkpoint_shards import remove_generation_shard_checkpoint, get_generation_checkpoint_artifacts
 from voice_config_store import _MAX_VOICE_CONFIG_DEPTH, _json_nesting_exceeds, is_voice_config_depth_exceeded
-from utils import file_lock, atomic_json_write, safe_load_json, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from json_metadata import safe_load_json
+from utils import file_lock, atomic_json_write, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
 from speaker_identity import (get_case_folded,
                               get_normalized_speaker_label,
                               resolve_alias_source,
@@ -95,7 +101,7 @@ VRAM_WARN_THRESHOLD = 0.90  # pause once VRAM usage crosses this fraction
 VRAM_MAX_WAIT = 180         # seconds to wait for headroom before giving up
 VRAM_POLL_INTERVAL = 15     # seconds between checks while waiting
 MAX_REVIEW_SCRIPT_BYTES = 512 * 1024**2
-MAX_REVIEW_JSON_DEPTH = 100
+MAX_REVIEW_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
 # A checkpoint holds the script rows one level deeper than the script itself.
 MAX_REVIEW_CHECKPOINT_DEPTH = MAX_REVIEW_JSON_DEPTH + 1
 
@@ -103,16 +109,11 @@ MAX_REVIEW_CHECKPOINT_DEPTH = MAX_REVIEW_JSON_DEPTH + 1
 def _loads_bounded_json(raw, *, limit=MAX_REVIEW_JSON_DEPTH):
     """Decode JSON and reject container nesting deeper than `limit`."""
     try:
-        parsed = json.loads(raw)
+        return loads_bounded(raw, max_depth=limit)
     except RecursionError as error:
         raise ValueError(
             f"JSON nesting exceeds maximum supported depth ({limit})"
         ) from error
-    if _json_nesting_exceeds(parsed, limit):
-        raise ValueError(
-            f"JSON nesting exceeds maximum supported depth ({limit})"
-        )
-    return parsed
 
 
 def _load_bounded_checkpoint_document(path, *, limit=MAX_REVIEW_CHECKPOINT_DEPTH):
@@ -463,8 +464,31 @@ def _has_bracket_role_entries(entries):
     )
 
 
+def resolve_review_system_prompt(prompts_config, *, source_text=None, cli_language=None,
+                                 labels_only=False):
+    """Resolve the review system prompt and optional active language-pack fingerprint.
+
+    Custom user ``review_system_prompt`` values and labels-only mode are never modified.
+    Setup saves the shipped text with every Save, so a stored copy of it is not an edit.
+    """
+    prompts_config = prompts_config or {}
+    custom = prompts_config.get("review_system_prompt")
+    mode = validate_prompt_language_mode(
+        cli_language if cli_language is not None else prompts_config.get(PROMPT_LANGUAGE_KEY) or "off")
+    if labels_only or mode == "off" or not is_default(custom, (REVIEW_SYSTEM_PROMPT,)):
+        return custom or REVIEW_SYSTEM_PROMPT, None
+    sys_prompt = REVIEW_SYSTEM_PROMPT
+    if not sys_prompt:
+        return custom or sys_prompt, None
+    pack = resolve_active_language_pack(mode, source_text=source_text)
+    if pack is None:
+        return sys_prompt, None
+    return append_review_pack(sys_prompt, pack), get_language_pack_fingerprint(pack)
+
+
 def get_completed_review_fingerprint(config, llm_config, params, args, client, model_name, source_text=None,
-                                      *, entries=(), legacy=False, companions=None):
+                                      *, entries=(), legacy=False, companions=None,
+                                      prompt_language_pack=None):
     generation_config = config.get('generation') or {}
     batch_size, target_chars = get_review_batching(generation_config)
     profiles = []
@@ -522,6 +546,8 @@ def get_completed_review_fingerprint(config, llm_config, params, args, client, m
     # books never resume or reuse a pre-fix checkpoint/receipt (#2989).
     if _has_bracket_role_entries(entries):
         identity['review_bracket_role_rule'] = REVIEW_BRACKET_ROLE_RULE
+    if prompt_language_pack is not None:
+        identity[PROMPT_LANGUAGE_PACK_KEY] = prompt_language_pack
     if not legacy:
         # Bind the current identity to the credential that actually goes on the
         # wire. Rotating a referenced secret must invalidate receipts and
@@ -566,7 +592,8 @@ def _legacy_dispatch_is_equivalent(profile):
 
 
 def get_legacy_review_fingerprint(config, llm_config, params, args, client, model_name,
-                                  source_text=None, *, entries=(), companions=None):
+                                  source_text=None, *, entries=(), companions=None,
+                                  prompt_language_pack=None):
     """The historical credential digest for the current contract, else None.
 
     ``resolve_client_api_key`` replaced the old resolver in the receipt. The old
@@ -585,17 +612,19 @@ def get_legacy_review_fingerprint(config, llm_config, params, args, client, mode
     try:
         historical_digest = get_completed_review_fingerprint(
             config, llm_config, params, args, client, model_name, source_text,
-            entries=entries, legacy=True, companions=companions)
+            entries=entries, legacy=True, companions=companions,
+            prompt_language_pack=prompt_language_pack)
         current_digest = get_completed_review_fingerprint(
             config, llm_config, params, args, client, model_name, source_text,
-            entries=entries, companions=companions)
+            entries=entries, companions=companions,
+            prompt_language_pack=prompt_language_pack)
     except Exception:
         return None
     return historical_digest if historical_digest != current_digest else None
 
 
 def get_review_settings_fingerprint(config, llm_config, params, args, client, model_name,
-                                     source_text, entries):
+                                     source_text, entries, *, prompt_language_pack=None):
     """Direction- and companion-invariant identity of the execution settings.
 
     A backward pass is the same review under a different direction label, and a
@@ -609,7 +638,8 @@ def get_review_settings_fingerprint(config, llm_config, params, args, client, mo
     neutral.alias_registry = None
     neutral.remap_voice_config = None
     return get_completed_review_fingerprint(
-        config, llm_config, params, neutral, client, model_name, source_text, entries=entries)
+        config, llm_config, params, neutral, client, model_name, source_text,
+        entries=entries, prompt_language_pack=prompt_language_pack)
 
 
 REVIEW_EDIT_COUNTERS = ('text_changed', 'speaker_changed', 'instruct_changed', 'annotations_changed',
@@ -4931,6 +4961,9 @@ def main():
     parser.add_argument("--force-review", action="store_true", help="Rerun an unchanged completed review")
     parser.add_argument("--review-pass", choices=("forward", "backward"), default="forward",
                         help="Review direction; only a backward (hindsight) pass changes the review identity")
+    parser.add_argument("--prompt-language", choices=PROMPT_LANGUAGE_MODES, default=None,
+                        help="Override prompts.prompt_language (#3406): opt-in dialogue-convention "
+                             "pack ('off' default, 'auto', or a supported language code)")
     parser.add_argument("--input", help="Path to the script JSON to review (default: ../annotated_script.json)")
     parser.add_argument("--output", help="Where to write the reviewed script (default: same as --input)")
     parser.add_argument("--dedupe-speakers", action="store_true",
@@ -5074,17 +5107,28 @@ def main():
 
     # Load custom review prompts or use defaults from review_prompts.txt
     prompts_config = config.get("prompts") or {}
-    review_sys = prompts_config.get("review_system_prompt") or REVIEW_SYSTEM_PROMPT
+    labels_only = args.labels_only or get_review_labels_only(config)
+    review_source_sample = (
+        "\n".join(e["text"] for e in entries
+                  if isinstance(e, dict) and isinstance(e.get("text"), str))
+        if entries else ""
+    )
+    review_sys, active_prompt_language_pack = resolve_review_system_prompt(
+        prompts_config,
+        source_text=review_source_sample,
+        cli_language=args.prompt_language,
+        labels_only=labels_only,
+    )
     review_usr = prompts_config.get("review_user_prompt") or REVIEW_USER_PROMPT
 
     if literal_policy is not None:
         from literal_prompts import REVIEW_SYSTEM, REVIEW_USER
         review_sys, review_usr = REVIEW_SYSTEM, REVIEW_USER
+        active_prompt_language_pack = None
 
     # Fail before any LLM work on a hand-edited or pre-fix config whose active
     # prompt lost a payload. Labels-only review ignores custom prompts
     # entirely, so it has nothing to validate here.
-    labels_only = args.labels_only or get_review_labels_only(config)
     if not labels_only:
         try:
             validate_active_review_user_prompt(review_usr)
@@ -5111,6 +5155,9 @@ def main():
     banned_tokens = generation_config.get("banned_tokens", [])
 
     # Constant across every batch in both review modes - build once.
+    prompt_language_mode = validate_prompt_language_mode(
+        args.prompt_language if args.prompt_language is not None
+        else prompts_config.get(PROMPT_LANGUAGE_KEY) or "off")
     gen_params = LLMGenParams(
         review_labels_only=labels_only,
         literal_source_preserving=literal_policy is not None,
@@ -5128,6 +5175,7 @@ def main():
         api_retry_limit=llm_config.get("api_retry_limit"),
         **get_llm_retry_delay_settings(llm_config),
         on_api_exhaustion=llm_config.get("on_api_exhaustion", "fail"),
+        prompt_language=prompt_language_mode,
     )
 
     # Users post this log publicly: no endpoint address or model path (#2729).
@@ -5182,9 +5230,11 @@ def main():
     review_source_identity = review_source_snapshot['identity'] if review_source_snapshot is not None else None
     companions = get_review_companion_identity(args)
     receipt_fingerprint = get_completed_review_fingerprint(config, llm_config, gen_params, args, client,
-        model_name, review_source_text, entries=entries, companions=companions)
+        model_name, review_source_text, entries=entries, companions=companions,
+        prompt_language_pack=active_prompt_language_pack)
     legacy_fingerprint = get_legacy_review_fingerprint(config, llm_config, gen_params, args, client,
-        model_name, review_source_text, entries=entries, companions=companions)
+        model_name, review_source_text, entries=entries, companions=companions,
+        prompt_language_pack=active_prompt_language_pack)
     legacy_fingerprints = (() if legacy_fingerprint in (None, receipt_fingerprint)
                            else (legacy_fingerprint,))
     direction = getattr(args, 'review_pass', 'forward')
@@ -5214,14 +5264,16 @@ def main():
     current_output_sha, output_entry_count, output_snapshot_bytes = (
         snapshot if snapshot else (None, None, None))
     settings_fingerprint = get_review_settings_fingerprint(
-        config, llm_config, gen_params, args, client, model_name, review_source_text, entries)
+        config, llm_config, gen_params, args, client, model_name, review_source_text, entries,
+        prompt_language_pack=active_prompt_language_pack)
     backward_fingerprint = None
     if direction == 'forward':
         backward_args = copy.copy(args)
         backward_args.review_pass = 'backward'
         backward_fingerprint = get_completed_review_fingerprint(
             config, llm_config, gen_params, backward_args, client, model_name,
-            review_source_text, entries=entries, companions=companions)
+            review_source_text, entries=entries, companions=companions,
+            prompt_language_pack=active_prompt_language_pack)
     consumed_forward_sha256 = None
     consumed_forward_fingerprint = None
     start_entry_count = len(input_entries)
@@ -5937,7 +5989,8 @@ def main():
     if review_complete:
         completion_fingerprint = get_completed_review_fingerprint(
             config, llm_config, gen_params, args, client, model_name, review_source_text,
-            entries=entries, companions=committed_companions)
+            entries=entries, companions=committed_companions,
+            prompt_language_pack=active_prompt_language_pack)
         save_completed_review_receipt(script_path, output_path, source_sha256,
             committed_output_sha, completion_fingerprint, review_pass=direction)
         if direction == 'backward':

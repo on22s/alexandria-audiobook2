@@ -1281,7 +1281,7 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                  self.assertLogs("readalong_export", level="WARNING") as captured:
                 scripts_library._publish_saved_repair(str(script_path), repaired)
-            self.assertIn("is not valid JSON (RecursionError)", "\n".join(captured.output))
+            self.assertIn("nests deeper than 100 levels", "\n".join(captured.output))
             self.assertEqual(
                 json.dumps(repaired, ensure_ascii=False, indent=2).encode("utf-8"),
                 script_path.read_bytes())
@@ -1293,7 +1293,7 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                     [],
                     readalong_export.get_recorded_source_normalizations(
                         None, str(script_path)))
-            self.assertIn("is not valid JSON (RecursionError)", "\n".join(captured.output))
+            self.assertIn("nests deeper than 100 levels", "\n".join(captured.output))
 
     def test_saved_repair_proceeds_when_records_have_malformed_field_types(self):
         # L1 repair path: a digest-valid companion can carry a record whose

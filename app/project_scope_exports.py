@@ -1,4 +1,5 @@
 """Keep large older deliveries on disk while fencing unchanged pre-scope files."""
+from json_depth import JSONDepthError, loads_bounded
 from contextlib import contextmanager, nullcontext
 import base64
 import contextvars
@@ -144,14 +145,14 @@ def _parse_finite_float(text):
 
 def _parse_book_state(raw):
     try:
-        state = json.loads(raw, parse_constant=_reject_non_finite_constant,
+        state = loads_bounded(raw, parse_constant=_reject_non_finite_constant,
                            parse_float=_parse_finite_float)
     except NonFiniteBookState:
         raise
+    except (JSONDepthError, RecursionError) as error:
+        raise InvalidBookState('Book state JSON is too deeply nested.') from error
     except ValueError as error:
         raise InvalidBookState('Book state is not valid JSON for this reader.') from error
-    except RecursionError as error:
-        raise InvalidBookState('Book state JSON is too deeply nested.') from error
     if not isinstance(state, dict):
         raise InvalidBookState('Invalid book state.')
     return state
@@ -235,7 +236,7 @@ def read_book_state_bounded(root):
         limit=MAX_BOOK_METADATA_BYTES, include_bytes=True)
     if not proof['exists']:
         return {}
-    state = json.loads(raw)
+    state = loads_bounded(raw)
     if not isinstance(state, dict):
         raise ValueError('Invalid book state.')
     return state
@@ -252,7 +253,7 @@ def read_publication_receipts(root, *, include_bytes=False):
 
 
 def _parse_publication_receipts(raw):
-    records = json.loads(raw) if raw is not None else {}
+    records = loads_bounded(raw) if raw is not None else {}
     if not isinstance(records, dict):
         raise ValueError('Export publication receipt ledger needs inspection.')
     for name, receipt in records.items():
@@ -547,7 +548,7 @@ def read_publication_journal(root):
         limit=MAX_PUBLICATION_JOURNAL_BYTES, include_bytes=True)
     if not proof['exists']:
         return None
-    record = json.loads(raw)
+    record = loads_bounded(raw)
     expected = {'version', 'phase', 'target', 'backup', 'staged',
                 'staged_sha256', 'prior', 'prior_existed', 'prior_sha256',
                 'prior_eligible'}
@@ -694,7 +695,7 @@ def read_set_journal(root):
         limit=MAX_PUBLICATION_JOURNAL_BYTES, include_bytes=True)
     if not proof['exists']:
         return None
-    record = json.loads(raw)
+    record = loads_bounded(raw)
     if (not isinstance(record, dict) or record.get('version') not in (2, 3)
             or record.get('phase') not in (*JOURNAL_PHASES, 'settled')
             or not isinstance(record.get('members'), list)
@@ -755,7 +756,7 @@ def _get_export_record_reason(root, name, error):
         return 'folder'
     try:
         _proof, raw = capture_scope_file(root, name, limit=MAX_PUBLICATION_JOURNAL_BYTES, include_bytes=True)
-        version = json.loads(raw)['version']
+        version = loads_bounded(raw)['version']
     except _DAMAGE_ERRORS:
         return 'damaged'
     return 'newer' if type(version) is int and version > _EXPORT_RECORD_VERSION else 'damaged'

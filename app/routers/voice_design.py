@@ -1,3 +1,4 @@
+from json_depth import load_bounded, loads_bounded
 import asyncio
 from contextlib import ExitStack, contextmanager
 import errno
@@ -16,6 +17,7 @@ import threading
 import subprocess
 from typing import Optional
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -54,7 +56,7 @@ from windows_read_only_file import unlink_read_only_file
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 
 
 # Portable seed contract: -1 leaves the engine RNG alone (random draw); a
@@ -151,7 +153,7 @@ def _load_preview_receipt(filename):
     """
     try:
         with open(_preview_receipt_path(filename), encoding="utf-8") as handle:
-            receipt = json.load(handle)
+            receipt = load_bounded(handle)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
@@ -768,7 +770,7 @@ def _load_cleanup_session(token):
     if not directory.is_dir():
         raise ValueError("Cleanup session expired or was removed. Prepare the candidate again.")
     try:
-        session = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+        session = loads_bounded((directory / "session.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise ValueError("Cleanup session is corrupt. Prepare the candidate again.") from error
     try:
@@ -823,7 +825,7 @@ def _remove_cleanup_session(token):
 
 def _cleanup_session_expired(directory):
     try:
-        session = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+        session = loads_bounded((directory / "session.json").read_text(encoding="utf-8"))
         created = session.get("created") if isinstance(session, dict) else None
         if isinstance(created, (int, float)) and not isinstance(created, bool) and math.isfinite(created):
             return time.time() - created > CLEANUP_SECONDS

@@ -1,5 +1,6 @@
 """Verified local and Thunder observations for benchmark fingerprints."""
 
+from json_depth import CONFIG_MAX_JSON_DEPTH
 from concurrent.futures import ThreadPoolExecutor
 
 import json
@@ -21,8 +22,9 @@ from lmstudio_settings import (_ssh_run, get_gpu_name_and_backend,
                                get_remote_lmstudio_status)
 from runtime_info import get_runtime_info, RUNTIME_PACKAGES
 from benchmark_environment_identity import _get_local_worktree_identity
+from json_metadata import safe_load_json
 from utils import (atomic_json_write, file_lock, get_app_storage_path,
-                   get_runtime_data_dir, is_path_inside, safe_load_json)
+                   get_runtime_data_dir, is_path_inside)
 from voicelab_settings import get_voicelab_python
 
 BASELINE_STALE_SECONDS = 24 * 60 * 60
@@ -136,7 +138,7 @@ def _get_voicelab_config_snapshot():
                 return {}
     data_dir = get_runtime_data_dir(_APP_ROOT_DIR)
     config_path = os.path.join(data_dir, "voicelab_config.json")
-    raw = safe_load_json(config_path, default={})
+    raw = safe_load_json(config_path, max_depth=CONFIG_MAX_JSON_DEPTH, default={})
     if not isinstance(raw, dict):
         raw = {}
     return {

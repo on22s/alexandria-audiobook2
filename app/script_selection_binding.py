@@ -4,6 +4,7 @@ The caller must obtain book-state admission while capturing identity and source
 digests, and must publish a binding atomically with its script. This module does
 not infer a binding from an existing unbound script.
 """
+from json_depth import JSONDepthError, is_json_depth_exceeded, SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import hashlib
 import json
 import logging
@@ -56,8 +57,8 @@ def _committed_identity(path, committed):
 def _output_proof_values(new_script):
     from completed_review_receipt import get_review_entries_fingerprint
     try:
-        entries = json.loads(new_script)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError):
+        entries = loads_bounded(new_script, max_depth=SCRIPT_MAX_JSON_DEPTH)
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError, TypeError):
         entries = None
     return (hashlib.sha256(new_script).hexdigest(),
             get_review_entries_fingerprint(entries) if isinstance(entries, list) and entries else None)
@@ -180,9 +181,9 @@ def _read_selection_state(data_dir, *, required, cancel_check=None):
             raise ValueError('Selected source state is missing')
         return {}
     try:
-        state = json.loads(raw, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
+        state = loads_bounded(raw, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid state number')))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise MalformedSelectionState('Selected source state is invalid') from error
     except ValueError as error:
         raise MalformedSelectionState(str(error)) from error
@@ -669,9 +670,9 @@ def _validated_script_entries(script_bytes, *, require_entries=True):
     def reject_constant(value):
         raise ValueError('Nonfinite value in script publication')
     try:
-        entries = json.loads(script_bytes, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
+        entries = loads_bounded(script_bytes, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
                              parse_constant=reject_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid script publication') from error
     if (not isinstance(entries, list) or require_entries and not entries
             or any(not isinstance(row, dict) for row in entries)):
@@ -769,8 +770,8 @@ def parse_script_binding(raw):
     if not isinstance(raw, bytes) or len(raw) > MAX_BINDING_BYTES:
         raise ValueError('Invalid script binding')
     try:
-        binding = json.loads(raw, object_pairs_hook=_unique_pairs)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        binding = loads_bounded(raw, object_pairs_hook=_unique_pairs)
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid script binding') from error
     base = {'version', 'book_token', 'source_sha256', 'source_path_sha256',
             'published_entries_sha256', 'published_script_sha256'}
@@ -876,9 +877,9 @@ def _get_voice_remap(root, name, mapping, remap, expected_sha256):
     def reject_constant(value):
         raise ValueError('Nonfinite value in voice configuration')
     try:
-        config = json.loads(raw, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
+        config = loads_bounded(raw, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
                             parse_constant=reject_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid voice configuration; review was not published') from error
     if not isinstance(config, dict):
         raise ValueError('Invalid voice configuration; review was not published')
@@ -947,9 +948,9 @@ def _add_staged_registry(data_dir, staging, registry, replacements):
         if registry_bytes is None:
             continue
         try:
-            value = json.loads(registry_bytes, object_pairs_hook=_unique_pairs)
+            value = loads_bounded(registry_bytes, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs)
             get_validated_alias_graph(value)
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
             raise ValueError('Invalid staged alias registry') from error
     if staging['after'] is not None:
         replacements[registry.name] = staging['after']
@@ -1025,7 +1026,7 @@ def get_publication_rule_report(data_dir, token):
         if raw is None:
             return [], None
         report_revision = proof['sha256']
-        report = json.loads(raw, object_pairs_hook=_unique_pairs)
+        report = loads_bounded(raw, object_pairs_hook=_unique_pairs)
         if not isinstance(report, dict) or set(report) != {'book_token', 'script_sha256', 'pronunciation_rule_losses'}:
             raise ValueError('Invalid publication warning report')
         if _digest(report['book_token']) != token:
@@ -1161,7 +1162,7 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
             planned, losses = get_publication_plan(
                 manager, rows, _validated_script_entries(old_script),
                 _validated_script_entries(replacements['annotated_script.json']),
-                token, json.loads(voices) if voices is not None else None,
+                token, loads_bounded(voices) if voices is not None else None,
                 speaker_mapping=speaker_mapping, stage_review_voices=stage_review_voices)
             retired_rows = _get_retired_publication_rows(rows, planned)
             if planned is not None:
@@ -1294,7 +1295,7 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                 voice_committed, moved = get_voice_bytes()
             if moved:
                 replacements[voice.name] = voice_committed
-                return json.loads(voice_committed)
+                return loads_bounded(voice_committed)
             replacements.pop(voice.name, None)
             return None
 
@@ -1471,8 +1472,8 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
     try:
         def reject_constant(value):
             raise ValueError('Nonfinite value in generated script')
-        entries = json.loads(script_bytes, parse_float=_finite_float, parse_constant=reject_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        entries = loads_bounded(script_bytes, max_depth=SCRIPT_MAX_JSON_DEPTH, parse_float=_finite_float, parse_constant=reject_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid generated script') from error
     if not isinstance(entries, list) or not entries or any(not isinstance(row, dict) for row in entries):
         raise ValueError('Generated script must be a nonempty list of entries')
@@ -1522,6 +1523,8 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
         state.pop('script_generation_base_sha256', None)
         state['script_generation_published_run_id'] = expected_run_id
         state['script_binding_required'] = True
+        if is_json_depth_exceeded(state):
+            raise ValueError("Selected book state is too deeply nested")
         replacements['state.json'] = json.dumps(state, ensure_ascii=False, indent=2,
                                                  allow_nan=False).encode('utf-8')
         if complete_manifest:
@@ -1531,7 +1534,7 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
             if raw_manifest is None:
                 raise ValueError('Generation publication manifest unavailable')
             try:
-                manifest = json.loads(
+                manifest = loads_bounded(
                     raw_manifest, object_pairs_hook=_unique_pairs,
                     parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid numeric constant')))
                 blocker = (get_three_pass_publication_blocker(

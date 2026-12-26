@@ -4,6 +4,7 @@ This is intentionally not an authorization to switch or restore a book:
 external assets, shared-history merging, missing-file semantics and exact
 scope/undo migration still require a qualified implementation.
 """
+from json_depth import JSONDepthError, loads_bounded
 import hashlib
 import json
 import os
@@ -184,9 +185,9 @@ def inspect_active_book_recovery_candidates(root, *, byte_limit, cancel_check=No
     if state_raw is None:
         raise ValueError('Active book state is missing')
     try:
-        state = json.loads(state_raw, object_pairs_hook=_unique_pairs,
+        state = loads_bounded(state_raw, object_pairs_hook=_unique_pairs,
                            parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid numeric constant')))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid active book state') from error
     if not isinstance(state, dict):
         raise ValueError('Invalid active book state')
@@ -406,9 +407,9 @@ def inspect_active_book_recovery_candidates(root, *, byte_limit, cancel_check=No
         import core
         raw = add('voice_config.json', read=True)
         try:
-            voices = json.loads(raw, object_pairs_hook=_unique_pairs,
+            voices = loads_bounded(raw, object_pairs_hook=_unique_pairs,
                 parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid numeric constant')))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
             raise ValueError('Invalid voice configuration') from error
         if not isinstance(voices, dict):
             raise ValueError('Invalid voice configuration')

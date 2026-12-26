@@ -12,15 +12,15 @@ Numbered reference candidates (book passages for the reference clip only; descri
 {ref_candidates}
 
 Produce a JSON object with two keys: 'description' and 'ref_choice'.
-- 'description': a concise natural-language voice persona describing age, gender, timbre, accent, speaking rate, typical emotional tone, and delivery guidance (2-3 sentences).
-- 'ref_choice': the number of the candidate passage that best captures this character's voice and can be used as a TTS reference. If no numbered candidate is listed or suitable, return 'ref_text' copied exactly from one character line instead.
+- 'description': a concise natural-language voice persona describing age, gender, timbre, accent, speaking rate, typical emotional tone, and delivery guidance (2-3 sentences). Write 'description' in English (for example, "native <Language> speaker" when the book is not in English).
+- 'ref_choice': the number of the candidate passage that best captures this character's voice and can be used as a TTS reference. If no numbered candidate is listed or suitable, return 'ref_text' copied verbatim in the book's language from one character line instead.
 Only output the JSON object and nothing else.
 ---SEPARATOR---
 Compile an audiobook character reference into a final TTS voice persona.
 Use only supported observations. The final description should be practical for voice design.
 Return ONLY one JSON object with keys:
-- description: 2-4 concise sentences using only traits explicitly supported in the reference. Include supported delivery changes. Omit unknown traits rather than supplying defaults.
-- ref_choice: 1-based ref_candidates number, or exact ref_text from one supplied sample line.
+- description: 2-4 concise sentences using only traits explicitly supported in the reference. Include supported delivery changes. Omit unknown traits rather than supplying defaults. Write description in English (for example, "native <Language> speaker" when the book is not in English).
+- ref_choice: 1-based ref_candidates number, or exact ref_text copied verbatim in the book's language from one supplied sample line.
 
 Character reference:
 {character_ref}

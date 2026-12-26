@@ -17,6 +17,7 @@ if __name__ == '__main__':
     from review_startup import install_path_free_excepthook
     install_path_free_excepthook()
 
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, check_json_depth, loads_bounded
 import argparse
 import bisect
 import collections
@@ -478,12 +479,74 @@ def _reject_nonstandard_constant(token):
     raise json.JSONDecodeError("Not a JSON constant", token, 0)
 
 
+_JSON_ARRAY_TOKEN = re.compile(
+    r'[ \t\r\n]*(?:'
+    r'(?P<string>"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")'
+    r'|(?P<number>-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)'
+    r'|(?P<literal>true|false|null)'
+    r'|(?P<punct>[{}\[\]:,])'
+    r')'
+)
+
+
+def _is_json_array_text(text):
+    """Validate RFC 8259 JSON array syntax iteratively without building containers."""
+    stack, state, pos, length = [], "val", 0, len(text)
+    while pos < length:
+        match = _JSON_ARRAY_TOKEN.match(text, pos)
+        if match is None:
+            return not text[pos:].strip(" \t\r\n") and state == "after" and not stack
+        pos = match.end()
+        punct = match.group("punct")
+        if state in ("arr_first", "val"):
+            if state == "arr_first" and punct == "]":
+                stack.pop()
+                state = "after"
+            elif punct == "[":
+                stack.append("[")
+                state = "arr_first"
+            elif punct == "{":
+                stack.append("{")
+                state = "obj_first"
+            elif match.group("string") is not None or match.group("number") is not None or match.group("literal") is not None:
+                state = "after"
+            else:
+                return False
+        elif state in ("obj_first", "obj_key"):
+            if state == "obj_first" and punct == "}":
+                stack.pop()
+                state = "after"
+            elif match.group("string") is not None:
+                state = "colon"
+            else:
+                return False
+        elif state == "colon":
+            if punct != ":":
+                return False
+            state = "val"
+        else:
+            if not stack:
+                return False
+            closing = "]" if stack[-1] == "[" else "}"
+            if punct == closing:
+                stack.pop()
+            elif punct == ",":
+                state = "val" if stack[-1] == "[" else "obj_key"
+            else:
+                return False
+    return state == "after" and not stack
+
+
 def _get_cast_label(item):
     # A bracketed role or quoted nickname can start like JSON. Only reject
     # a complete encoded array or scalar here. Object strings go through the
     # object decoder even when malformed.
     try:
-        json.loads(item, parse_constant=_reject_nonstandard_constant)
+        loads_bounded(item, max_depth=SCRIPT_MAX_JSON_DEPTH, parse_constant=_reject_nonstandard_constant)
+    except JSONDepthError:
+        if not item.lstrip(" \t\r\n").startswith("[") or not _is_json_array_text(item):
+            return {"name": item}
+        raise ValueError("encoded cast entry is not an object") from None
     except json.JSONDecodeError:
         return {"name": item}
     raise ValueError("encoded cast entry is not an object")
@@ -519,7 +582,7 @@ def _parse_cast_value(data, *, mark_mapping_rows=False):
                 raise ValueError("ambiguous cast wrapper")
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
         if any(item.lstrip().startswith("{") for item in data):
-            data = [json.loads(item, object_pairs_hook=tuple) for item in data]
+            data = [loads_bounded(item, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=tuple) for item in data]
         else:
             data = [_get_cast_label(item) for item in data]
     elif (isinstance(data, list) and data and isinstance(data[0], str)
@@ -568,6 +631,7 @@ def parse_cast_list(content, *, _mark_mapping_rows=False):
     text = raw[fence_match.end():] if fenced else raw
     # Preserve object pairs until we know which objects are cast rows.
     # This also keeps two lists under the same wrapper key ambiguous.
+    check_json_depth(text, SCRIPT_MAX_JSON_DEPTH)
     decoder = json.JSONDecoder(object_pairs_hook=tuple)
     rows = []
     pos = 0
@@ -1804,6 +1868,7 @@ def _is_two_rows_reply(content, count):
         return pairs
 
     text = re.sub(r"^```(?:json)?", "", content.strip()).strip()
+    check_json_depth(text, SCRIPT_MAX_JSON_DEPTH)
     decoder, rest = json.JSONDecoder(object_pairs_hook=take_out_rows), []
     while text[:1] in ("{", "["):
         value, end = decoder.raw_decode(text)

@@ -18,12 +18,13 @@ interrupt a call already inside the translator, and every later preview gets
 import asyncio
 import re
 import threading
+from core import BoundedJSONRoute
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from core import DATA_DIR
 import translated_edition
 
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 
 _CANCEL_TOKEN_PATTERN = r"^[0-9a-f]{32}$"
 _CANCEL_TOKENS = {}

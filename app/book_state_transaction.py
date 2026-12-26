@@ -1,4 +1,5 @@
 """Recoverable publication of the active book's flat-file artifact set."""
+from json_depth import JSONDepthError, is_json_depth_exceeded, loads_bounded
 import contextlib
 import asyncio
 import errno
@@ -945,7 +946,7 @@ def decode_book_cleanup_observation(raw, expected_sha256, *, byte_limit, entry_l
             raise ValueError('Cleanup observation integer is too large')
         return int(value)
     try:
-        document = json.loads(raw, object_pairs_hook=_journal_pairs,
+        document = loads_bounded(raw, object_pairs_hook=_journal_pairs,
             parse_int=bounded_integer,
             parse_float=lambda _: (_ for _ in ()).throw(ValueError('Invalid observation number')),
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid observation number')))
@@ -1787,9 +1788,9 @@ def _read_book_journal(path, *, include_raw=False):
     if _book_target_version(path) != before:
         raise ValueError('Active-book journal changed while reading')
     try:
-        data = json.loads(raw, object_pairs_hook=_journal_pairs,
+        data = loads_bounded(raw, object_pairs_hook=_journal_pairs,
                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid journal number')))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError('Invalid active-book transaction') from error
     return (data, before, raw) if include_raw else (data, before)
 
@@ -6582,7 +6583,6 @@ def _parse_finite_snapshot_float(token):
 
 def _loads_snapshot_json(raw, *, label):
     """Parse one snapshot JSON document with finite-number and depth bounds."""
-    from voice_config_store import is_voice_config_depth_exceeded
     def _unique_pairs(pairs):
         result = {}
         for key, value in pairs:
@@ -6591,16 +6591,14 @@ def _loads_snapshot_json(raw, *, label):
             result[key] = value
         return result
     try:
-        parsed = json.loads(
+        parsed = loads_bounded(
             raw,
             object_pairs_hook=_unique_pairs,
             parse_constant=_reject_snapshot_json_constant,
             parse_float=_parse_finite_snapshot_float,
         )
-    except RecursionError as error:
-        raise ValueError(f"{label} JSON is too deeply nested") from error
-    if is_voice_config_depth_exceeded(parsed):
-        raise ValueError(f"{label} JSON is too deeply nested")
+    except (JSONDepthError, RecursionError) as error:
+        raise JSONDepthError(f"{label} JSON is too deeply nested") from error
     return parsed
 
 
@@ -7149,6 +7147,8 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
             if companions:
                 capture_sound_design_companions(data_dir, ACTIVE_CUES, ACTIVE_RENDITIONS,
                                                 expected_book_id=previous_book_id)
+            if is_json_depth_exceeded(state):
+                raise ValueError("Selected book state is too deeply nested")
             state_bytes = json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")
             if len(state_bytes) > MAX_SELECTION_STATE_BYTES:
                 raise ValueError("Selected book state is too large to read back; "

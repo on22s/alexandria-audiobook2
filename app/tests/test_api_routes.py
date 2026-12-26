@@ -39,6 +39,20 @@ class AppRoutesTests(unittest.TestCase):
         self.assertEqual(routes["item"]["methods"], ["POST"])
         self.assertEqual(routes["leaf"]["type"], "APIRoute")
 
+    def test_json_guard_keeps_operations_in_the_public_route_manifest(self):
+        from core import ScriptJSONRoute
+        router = APIRouter(route_class=ScriptJSONRoute)
+
+        @router.post("/sample")
+        def sample(body: dict):
+            return body
+
+        app = FastAPI()
+        app.include_router(router)
+        row = next(row for row in get_app_routes(app) if row["name"] == "sample")
+        self.assertIsInstance(row["route"], ScriptJSONRoute)
+        self.assertEqual("APIRoute", row["type"])
+
     def test_registration_order_is_kept(self):
         names = [route["name"] for route in get_app_routes(make_app())
                  if route["name"] in ("top", "item", "leaf")]

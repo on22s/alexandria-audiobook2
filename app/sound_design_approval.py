@@ -1,6 +1,6 @@
 """Explicit consent to one full mixed candidate and normalized delivery options."""
 from contextlib import contextmanager
-import json
+from json_depth import loads_bounded
 from pathlib import Path
 import subprocess
 
@@ -97,7 +97,7 @@ def get_sound_approval(raw):
     if not isinstance(raw, bytes) or not 1 <= len(raw) <= MAX_APPROVAL_BYTES:
         raise ValueError('Sound approval exceeds its metadata allowance')
     try:
-        document = json.loads(raw, object_pairs_hook=get_unique_json_object,
+        document = loads_bounded(raw, object_pairs_hook=get_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite sound approval')))
     except (UnicodeError, RecursionError) as error:
         raise ValueError('Invalid sound approval') from error

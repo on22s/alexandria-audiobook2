@@ -9,6 +9,8 @@ def get_app_routes(application):
     router as one nested entry in `app.routes`, so walking `app.routes`
     directly would silently skip every route inside it; FastAPI's own
     iter_route_contexts() expands them with their effective paths."""
+    from fastapi.routing import APIRoute
+
     try:
         from fastapi.routing import iter_route_contexts
     except ImportError:  # FastAPI < 0.137: app.routes is already flat
@@ -16,6 +18,9 @@ def get_app_routes(application):
     else:
         pairs = [(context.original_route, context)
                  for context in iter_route_contexts(application.routes)]
-    return [{"route": route, "type": type(route).__name__, "name": view.name,
+    # A request guard can subclass APIRoute. It still serves the same API
+    # operation and belongs in the route manifest and README reference.
+    return [{"route": route, "type": "APIRoute" if isinstance(route, APIRoute) else type(route).__name__,
+             "name": view.name,
              "path": view.path, "methods": sorted(getattr(view, "methods", None) or [])}
             for route, view in pairs]

@@ -2,7 +2,6 @@
 from contextlib import ExitStack
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
+from json_depth import JSONDepthError
 from routers import voices
 
 
@@ -50,18 +50,19 @@ class StoredVoiceJsonTests(unittest.TestCase):
         self.assertEqual(status, response.status_code, response.text)
         return response.json()
 
-    def check_unavailable(self):
+    def check_unavailable(self, status=503):
         self.assertEqual({
             'detail': 'The active script is unavailable. Check the server log and try again.',
             'message_key': 'error.voice.persona_script_unavailable',
-        }, self.check_read('persona/recover', self.persona, 503))
+        }, self.check_read('persona/recover', self.persona, status))
 
     def test_recovery_refuses_deep_malformed_and_unreadable_scripts_then_saves(self):
         original = self.script.read_bytes()
-        for data in (*nested_documents(), b'[[', b'{}'):
-            with self.subTest(prefix=data[:8]):
-                self.script.write_bytes(data)
-                self.check_unavailable()
+        for status, documents in ((409, nested_documents()), (503, (b'[[', b'{}'))):
+            for data in documents:
+                with self.subTest(prefix=data[:8]):
+                    self.script.write_bytes(data)
+                    self.check_unavailable(status)
         self.script.write_bytes(original)
         with patch.object(voices, 'open', create=True, side_effect=PermissionError('private')):
             self.check_unavailable()
@@ -73,15 +74,15 @@ class StoredVoiceJsonTests(unittest.TestCase):
     def test_depth_diagnostics_distinguish_refusal_from_fallback(self):
         self.script.write_bytes(nested_documents()[0])
         with self.assertLogs('AlexandriaUI', level='ERROR') as errors:
-            self.check_unavailable()
+            self.check_unavailable(409)
         error = errors.records[-1].exc_info[1]
         self.assertIsInstance(error, ValueError)
         self.assertEqual('Stored JSON is too deeply nested', str(error))
-        self.assertIsInstance(error.__cause__, RecursionError)
+        self.assertIsInstance(error.__cause__, JSONDepthError)
 
         with self.assertLogs('AlexandriaUI', level='WARNING') as warnings:
             self.check_read('narrator/preview', {'strategy': 'global'}, 404)
-        self.assertIn('Corrupted JSON at annotated_script.json, using default: RecursionError',
+        self.assertIn('Corrupted JSON at annotated_script.json, using default: JSONDepthError',
                       [record.getMessage() for record in warnings.records])
 
     def test_recovery_reads_utf8_even_with_an_ascii_locale(self):
@@ -95,12 +96,8 @@ class StoredVoiceJsonTests(unittest.TestCase):
         self.assertEqual('Warm and measured', json.loads(self.config.read_bytes())['宮']['description'])
 
     def test_recovery_keeps_input_validation_and_journal_faults_separate(self):
-        # This field holds 10,000 characters at most, so Python 3.12 can decode
-        # the nested object and names its missing field instead.
-        not_object = 'Persona output must be a JSON object'
-        nested_object = not_object if sys.version_info < (3, 12) else (
-            'persona description is required and must be a string')
-        for data, detail in zip(nested_documents(1100), (not_object, nested_object), strict=True):
+        detail = 'Persona output must be a JSON object'
+        for data in nested_documents(1100):
             payload = dict(self.persona, persona_json=data.decode())
             self.assertEqual({'detail': detail}, self.check_read('persona/recover', payload, 422))
         journal = self.root / books.JOURNAL

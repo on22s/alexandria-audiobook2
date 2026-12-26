@@ -7,6 +7,7 @@ frame clock (#1379). Word timings are reuse-only (no ASR run).
 import hashlib
 from itertools import pairwise
 import json
+from json_depth import JSONDepthError, loads_bounded
 import math
 import re
 
@@ -343,12 +344,12 @@ def get_validated_sidecar(raw, *, expected_audio_sha256=None):
     if len(raw) > MAX_SIDECAR_BYTES:
         raise ValueError("Sidecar exceeds its size limit.")
     try:
-        doc = json.loads(
+        doc = loads_bounded(
             raw.decode("utf-8"),
             parse_constant=_reject_json_constant,
             parse_float=_parse_finite_float,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError("Sidecar is malformed.") from error
     if not isinstance(doc, dict) or doc.get("schema") != SIDECAR_SCHEMA:
         raise ValueError("Unsupported sidecar schema.")

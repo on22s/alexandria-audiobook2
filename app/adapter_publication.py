@@ -2,6 +2,7 @@
 import os
 import hashlib
 import json
+from json_depth import loads_bounded
 import stat
 import tempfile
 from pathlib import Path
@@ -67,7 +68,7 @@ def get_adapter_checkpoint_generation_recovery_command(models_dir, ignore_journa
         if ignore_journal is not None and journal == Path(ignore_journal):
             continue
         try:
-            data = json.loads(_read_checkpoint_generation_journal_text(journal))
+            data = loads_bounded(_read_checkpoint_generation_journal_text(journal))
             name = data.get('adapter') if isinstance(data, dict) else None
             if (not isinstance(name, str) or name in ('', '.', '..')
                     or '\x00' in name

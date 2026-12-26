@@ -2,6 +2,7 @@ if __name__ == '__main__':
     from review_startup import install_path_free_excepthook
     install_path_free_excepthook()
 
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import os
 from core import AppError, get_member_spelling_list, llm_timeout_seconds
 import sys
@@ -40,9 +41,14 @@ from casting_catalog import get_persona_clone_entry
 from replaced_voice_lines import (get_card_for_new_voice, get_person_words, get_speaking_card, get_speaking_name, get_voice_card_entry,
                                   get_voices_with_kept_names, is_same_person_card, lock_book_lines,
                                   reset_replaced_voice_lines_locked)
-from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
+from json_metadata import safe_load_json
+from utils import atomic_json_write as _atomic_json_write, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
 from validation_reporting import get_log_safe_value
+from language_prompt_packs import (PROMPT_LANGUAGE_KEY, PROMPT_LANGUAGE_MODES,
+                                   append_persona_pack, get_language_pack_fingerprint,
+                                   is_default, resolve_active_language_pack,
+                                   validate_prompt_language_mode)
 from persona_prompts import PERSONA_SYSTEM_PROMPT, PERSONA_USER_PROMPT, PERSONA_ADVANCED_PROMPT
 import persona_ref_check
 from persona_validation import (DESIGN_COUNT_MAX, validate_persona_payload, get_reference_samples,
@@ -1703,7 +1709,7 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
                     payload["shared_voice_context"] = shared_context
             try:
                 for field, text in parts:
-                    payload.setdefault(field, []).append(json.loads(text))
+                    payload.setdefault(field, []).append(loads_bounded(text))
             except json.JSONDecodeError:
                 # A single oversized item may be split by context recovery.
                 # Keep its fragments as escaped text inside a valid outer object.
@@ -2371,6 +2377,27 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
     return merged
 
 
+def resolve_persona_system_prompt(prompts_cfg, *, source_text=None, cli_language=None):
+    """Resolve the persona system prompt and optional active language-pack fingerprint.
+
+    Custom user ``persona_system_prompt`` values are never modified.
+    Setup saves the shipped text with every Save, so a stored copy of it is not an edit.
+    """
+    prompts_cfg = prompts_cfg or {}
+    custom = prompts_cfg.get("persona_system_prompt")
+    mode = validate_prompt_language_mode(
+        cli_language if cli_language is not None else prompts_cfg.get(PROMPT_LANGUAGE_KEY) or "off")
+    if mode == "off" or not is_default(custom, (PERSONA_SYSTEM_PROMPT,)):
+        return custom or PERSONA_SYSTEM_PROMPT, None
+    sys_prompt = PERSONA_SYSTEM_PROMPT
+    if not sys_prompt:
+        return custom or sys_prompt, None
+    pack = resolve_active_language_pack(mode, source_text=source_text)
+    if pack is None:
+        return sys_prompt, None
+    return append_persona_pack(sys_prompt, pack), get_language_pack_fingerprint(pack)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate personas for speakers in annotated script")
     parser.add_argument("--new-only", action="store_true", help="Only speakers without a voice yet (tts.voice_is_set)")
@@ -2389,6 +2416,9 @@ def main():
     parser.add_argument("--ref-text", default="", help="Design --speaker's voice from this line of theirs, keeping its persona description")
     parser.add_argument("--design-count", type=int, default=1,
                         help=f"With --ref-text: design this many voices (1-{DESIGN_COUNT_MAX}), each saved as a candidate")
+    parser.add_argument("--prompt-language", choices=PROMPT_LANGUAGE_MODES, default=None,
+                        help="Override prompts.prompt_language (#3406): opt-in dialogue-convention "
+                             "pack ('off' default, 'auto', or a supported language code)")
     args = parser.parse_args()
     if args.ref_text and (not args.speaker or args.advanced or args.age_group
                           or args.new_only or args.recovered_speaker):
@@ -2417,7 +2447,7 @@ def main():
         book_snapshot = get_book_snapshot(data_dir)
     if args.book_token and get_book_snapshot_token(book_snapshot) != args.book_token:
         raise ValueError("Active book changed before persona generation started")
-    script = json.loads(book_snapshot["script_bytes"])
+    script = loads_bounded(book_snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
     state_targets = get_persona_state_targets(script) if args.advanced or args.state_version else {}
     requested = get_requested_speakers(args)
     if args.state_version:
@@ -2515,7 +2545,12 @@ def main():
     args.persona_allow_unknown_network_context = prompts_cfg.get("persona_allow_unknown_network_context", False)
     args.llm_mode = llm_mode
     args.design_text_range = get_design_text_range(config)
-    persona_system = prompts_cfg.get("persona_system_prompt") or PERSONA_SYSTEM_PROMPT
+    persona_system, _ = resolve_persona_system_prompt(
+        prompts_cfg,
+        source_text="\n".join(e["text"] for e in script
+                              if isinstance(e, dict) and isinstance(e.get("text"), str)),
+        cli_language=args.prompt_language,
+    )
     persona_user = prompts_cfg.get("persona_user_prompt") or PERSONA_USER_PROMPT
     persona_advanced = prompts_cfg.get("persona_advanced_prompt") or PERSONA_ADVANCED_PROMPT
     age_instruction = ""

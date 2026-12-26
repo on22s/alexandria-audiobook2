@@ -1,7 +1,7 @@
 """Deterministic complete-link clustering for Voice Lab speaker identities."""
 
+from json_depth import JSONDepthError, loads_bounded
 import errno
-import json
 import math
 import os
 from pathlib import Path
@@ -101,13 +101,13 @@ def load_cluster_overrides(path: Path | str, narrator: str) -> dict:
     except UnicodeDecodeError as error:
         raise ValueError("cluster overrides file is not valid UTF-8") from error
     try:
-        data = json.loads(
+        data = loads_bounded(
             text,
             object_pairs_hook=_reject_duplicate_json_keys,
             parse_constant=_reject_nonfinite_json_constant,
             parse_float=_parse_finite_json_float,
         )
-    except RecursionError as error:
+    except (JSONDepthError, RecursionError) as error:
         raise ValueError("cluster overrides JSON is too deeply nested") from error
     if not isinstance(data, dict):
         raise ValueError("cluster overrides must be a JSON object")

@@ -2,9 +2,15 @@
 
 import re
 import unicodedata
+from collections import Counter
 from difflib import SequenceMatcher
+from heapq import nsmallest
+from itertools import accumulate, takewhile
+from os.path import commonprefix
 
-from recall_core import tokens as _tokens, ngrams as _ngrams, counter_recall as _counter_recall
+from rapidfuzz.distance import Levenshtein
+
+from recall_core import tokens as _tokens, ngrams as _ngrams, counter_recall as _counter_recall, uses_character_tokens
 from script_preflight import (find_adjacent_duplicate_blocks, find_contained_source_duplicates,
                               get_invalid_entry_fields)
 from speaker_identity import get_normalized_speaker_label
@@ -26,6 +32,9 @@ ACCEPT_TRIGRAM_NEAR_MISS_FLOOR = 0.82
 MAX_MISSING_SPANS = 3
 MIN_MISSING_SPAN_TOKENS = 5
 MISSING_SPAN_PREVIEW_TOKENS = 12
+# SequenceMatcher does one step per pair of EQUAL tokens, so this bounds its time. Real
+# text at the largest chunk size a model profile allows (30,000 characters) stays below 12 million.
+MAX_EQUAL_TOKEN_PAIRS = 20_000_000
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
 
 
@@ -89,8 +98,11 @@ def get_chunk_schema_findings(entries):
     return findings
 
 
-def validate_chunk_quality(source_text, entries, *, literal_source_preserving=False):
-    """Return deterministic metrics and findings without mutating inputs."""
+def validate_chunk_quality(source_text, entries, *, literal_source_preserving=False, check_added_runs=True):
+    """Return deterministic metrics and findings without mutating inputs.
+
+    `check_added_runs=False` is for the assembled book. Each chunk already passed that
+    check, and a refusal there cannot be retried."""
     if type(literal_source_preserving) is not bool:
         raise ValueError("literal_source_preserving must be a boolean")
     findings = get_chunk_schema_findings(entries)
@@ -125,10 +137,13 @@ def validate_chunk_quality(source_text, entries, *, literal_source_preserving=Fa
         findings.append({"code": "low_ordered_trigram_recall", "value": round(trigram_recall, 4),
                          "minimum": MIN_ORDERED_TRIGRAM_RECALL,
                          "message": "Too many ordered source phrases are absent."})
-    if source_count and not MIN_OUTPUT_SOURCE_RATIO <= ratio <= MAX_OUTPUT_SOURCE_RATIO:
-        findings.append({"code": "output_source_ratio", "value": round(ratio, 4),
-                         "minimum": MIN_OUTPUT_SOURCE_RATIO, "maximum": MAX_OUTPUT_SOURCE_RATIO,
-                         "message": "Output length is implausible for the source chunk."})
+    recall_codes = {"low_source_token_recall", "low_ordered_trigram_recall"}
+    low_recall = any(finding.get("code") in recall_codes for finding in findings)
+    missing_spans, extra_spans = (get_token_diff_spans(source_tokens, output_tokens)
+                                  if check_added_runs or low_recall else ([], []))
+    if not check_added_runs:
+        extra_spans = []
+    findings.extend(get_output_length_findings(source_count, ratio, extra_spans))
 
     source_cyrillic = sorted(set(_CYRILLIC_RE.findall(source_text)))
     unsupported = get_unsupported_cyrillic_characters(source_text, output_text)
@@ -159,12 +174,10 @@ def validate_chunk_quality(source_text, entries, *, literal_source_preserving=Fa
                              "message": duplicate["message"],
                              "details": duplicate.get("details", {})})
 
-    recall_codes = {"low_source_token_recall", "low_ordered_trigram_recall"}
-    missing_spans = (_missing_source_spans(source_tokens, output_tokens)
-                     if any(finding.get("code") in recall_codes for finding in findings)
-                     else [])
     report = _report(source_count, output_count, recall, trigram_recall, ratio, findings,
-                     source_cyrillic=source_cyrillic, missing_spans=missing_spans)
+                     source_cyrillic=source_cyrillic, missing_spans=missing_spans if low_recall else [])
+    if extra_spans:
+        report["extra_output_spans"] = extra_spans
     if literal is not None:
         report["literal_source_fidelity"] = literal
     return report
@@ -178,25 +191,64 @@ MIN_MISSING_RUN_DISTINCT_WORDS = 4
 # a run there is measured in characters: roughly a short clause.
 MIN_MISSING_RUN_CHARACTERS = 20
 MIN_MISSING_RUN_DISTINCT_CHARACTERS = 10
+# An unmatched repetition can itself be a duplicated sentence (#3723).
+MIN_EXTRA_REPEATED_WORDS = 10
+MIN_EXTRA_REPEATED_CHARACTERS = 30
+
+
+def get_output_length_findings(source_count, ratio, extra_spans):
+    """The ratio limits the whole reply. A single added clause can fit inside it."""
+    findings = []
+    if source_count and not MIN_OUTPUT_SOURCE_RATIO <= ratio <= MAX_OUTPUT_SOURCE_RATIO:
+        # Keep full precision for retry and rejection evidence (#3274).
+        findings.append({"code": "output_source_ratio", "value": ratio,
+                         "minimum": MIN_OUTPUT_SOURCE_RATIO, "maximum": MAX_OUTPUT_SOURCE_RATIO,
+                         "message": "Output length is implausible for the source chunk."})
+    if extra_spans:
+        findings.append({"code": "extra_output_run",
+                         "start_token": extra_spans[0]["start_token"],
+                         "value": sum(span["token_count"] for span in extra_spans),
+                         "message": "The response adds a passage to the source chunk."})
+    return findings
+
+
+def is_extra_text_finding(finding):
+    if finding.get("code") == "extra_output_run":
+        return True
+    value, maximum = finding.get("value"), finding.get("maximum")
+    return (finding.get("code") == "output_source_ratio"
+            and type(value) in (int, float) and type(maximum) in (int, float) and value > maximum)
+
+
+def _get_run_unit(run, count, *, extra=False):
+    """Measure character scripts separately. Only additions have a repetition cap."""
+    # Keep the original missing-run policy. For additions use the tokenizer's
+    # script test: accented initials are words, and CJK can include digits.
+    by_character = (all(len(token) == 1 for token in run) and any(uses_character_tokens(token) for token in run)
+                    if extra
+                    else all(len(token) == 1 and not token.isascii() for token in run))
+    if by_character:
+        if ((extra and count >= MIN_EXTRA_REPEATED_CHARACTERS)
+                or (count >= MIN_MISSING_RUN_CHARACTERS and len(set(run)) >= MIN_MISSING_RUN_DISTINCT_CHARACTERS)):
+            return "characters"
+    elif (extra and count >= MIN_EXTRA_REPEATED_WORDS) or len(set(run)) >= MIN_MISSING_RUN_DISTINCT_WORDS:
+        return "words"
+    return None
+
+
+def get_missing_runs_from_spans(source_tokens, spans):
+    """Keep the existing Pass 1 distinction between lost text and squashed repetitions."""
+    runs = []
+    for span in spans:
+        start, count = span["start_token"], span["token_count"]
+        unit = _get_run_unit(source_tokens[start:start + count], count)
+        if unit:
+            runs.append({**span, "unit": unit})
+    return runs
 
 
 def get_missing_source_runs(source_tokens, output_tokens):
-    """Missing source spans that are real content, not a squashed repetition.
-
-    Each span gains "unit": "characters" for per-character scripts (whose
-    tokens are single non-ASCII characters), else "words"."""
-    runs = []
-    for span in _missing_source_spans(source_tokens, output_tokens):
-        run = source_tokens[span["start_token"]:span["start_token"] + span["token_count"]]
-        by_character = all(len(token) == 1 and not token.isascii() for token in run)
-        if by_character:
-            if (len(run) < MIN_MISSING_RUN_CHARACTERS
-                    or len(set(run)) < MIN_MISSING_RUN_DISTINCT_CHARACTERS):
-                continue
-        elif len(set(run)) < MIN_MISSING_RUN_DISTINCT_WORDS:
-            continue
-        runs.append({**span, "unit": "characters" if by_character else "words"})
-    return runs
+    return get_missing_runs_from_spans(source_tokens, _missing_source_spans(source_tokens, output_tokens))
 
 
 def is_segment_near_miss(quality):
@@ -255,29 +307,117 @@ def is_trigram_only_near_miss(quality):
 
 
 def _missing_source_spans(source_tokens, output_tokens):
-    """Largest source token runs absent from the output, as retry evidence.
+    return get_token_diff_spans(source_tokens, output_tokens)[0]
 
-    Aligns the two token sequences (SequenceMatcher, autojunk off) and keeps
-    the source side of ``delete``/``replace`` opcodes at least
-    MIN_MISSING_SPAN_TOKENS long. Previews use the recall metric's own
-    normalization (casefolded, punctuation-stripped tokens), not the original
-    source formatting.
-    """
+
+def _get_diff_span(tokens, start, end):
+    return {"start_token": start, "token_count": end - start,
+            "preview": " ".join(tokens[start:min(end, start + MISSING_SPAN_PREVIEW_TOKENS)])}
+
+
+def _is_costly_alignment(source, output):
+    counts = Counter(source)
+    return sum(counts[token] for token in output) > MAX_EQUAL_TOKEN_PAIRS
+
+
+def _get_token_edits(source_tokens, output_tokens):
+    """Yield one alignment in the original token coordinates."""
     if source_tokens == output_tokens:
-        return []
-    matcher = SequenceMatcher(None, source_tokens, output_tokens, autojunk=False)
-    spans = []
-    for tag, source_start, source_end, _output_start, _output_end in matcher.get_opcodes():
-        if tag in ("delete", "replace") and source_end - source_start >= MIN_MISSING_SPAN_TOKENS:
-            spans.append({
-                "start_token": source_start,
-                "token_count": source_end - source_start,
-                "preview": " ".join(source_tokens[
-                    source_start:min(source_end,
-                                     source_start + MISSING_SPAN_PREVIEW_TOKENS)]),
-            })
-    spans.sort(key=lambda span: (-span["token_count"], span["start_token"]))
-    return spans[:MAX_MISSING_SPANS]
+        return
+    start, end, stop = 0, len(source_tokens), len(output_tokens)
+    large = _is_costly_alignment(source_tokens, output_tokens)
+    if large or stop > end:
+        # Avoid comparing long, repeated edges with every copy of themselves.
+        # Even on a short input the longest match can place a repeated suffix
+        # at the start, reporting a large insertion for one extra word.
+        while start < end and start < stop and source_tokens[start] == output_tokens[start]:
+            start += 1
+        while end > start and stop > start and source_tokens[end - 1] == output_tokens[stop - 1]:
+            end -= 1
+            stop -= 1
+        if not large and end != start:
+            # Preserve the original alignment for ordinary replacements.
+            start, end, stop = 0, len(source_tokens), len(output_tokens)
+    source = source_tokens[start:end]
+    output = output_tokens[start:stop]
+    if large and source and len(output) > len(source):
+        # Two insertions can surround an intact, highly repetitive middle.
+        # A complete copy at the first possible position is the matcher's
+        # longest match, with the same tie break. No search inside it is needed.
+        # Recall tokens contain no spaces. Pad both ends to match whole tokens.
+        text = " " + " ".join(output) + " "
+        position = text.find(" " + " ".join(source) + " ")
+        if position >= 0:
+            left = text.count(" ", 0, position)
+            right = left + len(source)
+            yield "insert", start, start, start, start + left
+            yield "insert", end, end, start + right, stop
+            return
+    if large and _is_costly_alignment(source, output):
+        # The single-pass final gate can compare a whole book. The same
+        # matcher that powers word_diff avoids a Python loop over pairs of
+        # repeated tokens in the remaining text. It is only for that: the
+        # shortest edit script can match a common word inside a dropped or added
+        # sentence and split it into runs that are too short to report.
+        opcodes = Levenshtein.opcodes(source, output)
+    else:
+        opcodes = SequenceMatcher(None, source, output, autojunk=False).get_opcodes()
+    for tag, i1, i2, j1, j2 in opcodes:
+        if tag != "equal":
+            yield tag, start + i1, start + i2, start + j1, start + j2
+
+
+def _get_shared_token_prefix(source, output):
+    """Count the shared prefix ending at a token boundary on both sides."""
+    shared = len(commonprefix(("".join(source), "".join(output))))
+    source_ends = takewhile(lambda end: end <= shared, accumulate(map(len, source)))
+    output_ends = takewhile(lambda end: end <= shared, accumulate(map(len, output)))
+    source_counts = {end: count for count, end in enumerate(source_ends, 1)}
+    match = (0, 0)
+    for count, end in enumerate(output_ends, 1):
+        if end in source_counts:
+            match = source_counts[end], count
+    return match
+
+
+def get_token_diff_spans(source_tokens, output_tokens):
+    """Read dropped source spans and extra output runs from the same alignment."""
+    missing, extra = [], []
+    for tag, i1, i2, j1, j2 in _get_token_edits(source_tokens, output_tokens):
+        if tag in ("delete", "replace") and i2 - i1 >= MIN_MISSING_SPAN_TOKENS:
+            missing.append(_get_diff_span(source_tokens, i1, i2))
+        # A replacement has no known boundary between the correction and
+        # the addition. Count net growth, but inspect the entire output hunk.
+        growth = (j2 - j1) - (i2 - i1)
+        if tag not in ("insert", "replace") or growth < MIN_MISSING_SPAN_TOKENS:
+            continue
+        if tag == "replace":
+            # Split compounds next to a correction do not add words to the
+            # source. Count growth only between the unchanged characters.
+            left_source, left_output = _get_shared_token_prefix(source_tokens[i1:i2], output_tokens[j1:j2])
+            i1, j1 = i1 + left_source, j1 + left_output
+            right_source, right_output = _get_shared_token_prefix(
+                [token[::-1] for token in reversed(source_tokens[i1:i2])],
+                [token[::-1] for token in reversed(output_tokens[j1:j2])],
+            )
+            i2, j2 = i2 - right_source, j2 - right_output
+            growth = (j2 - j1) - (i2 - i1)
+            if growth < MIN_MISSING_SPAN_TOKENS:
+                continue
+        run = output_tokens[j1:j2]
+        unit = _get_run_unit(run, growth, extra=True)
+        if unit:
+            extra.append({**_get_diff_span(output_tokens, j1, j2), "unit": unit})
+
+    if extra and "".join(source_tokens) == "".join(output_tokens):
+        # Repeated words can put a match in a different split compound.
+        # The full normalized character sequence still has no added text.
+        extra.clear()
+
+    def largest(spans):
+        return nsmallest(MAX_MISSING_SPANS, spans, key=lambda span: (-span["token_count"], span["start_token"]))
+
+    return largest(missing), largest(extra)
 
 
 def _report(source_count, output_count, recall, trigram_recall, ratio, findings,

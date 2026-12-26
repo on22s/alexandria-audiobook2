@@ -1,9 +1,10 @@
 """Snapshot-bound character review; bounded bodies and filesystem work on workers."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import asyncio
-import json
 from pathlib import Path
 import re
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 import core
 from book_state_transaction import get_snapshot_digest
@@ -19,7 +20,7 @@ from source_evidence import MAX_SOURCE_CHARS, MAX_QUOTE_CHARS, _require_keys, _r
 from json_metadata import get_unique_json_object as _get_unique_object
 from voice_storage import raise_book_record_fault
 
-router = APIRouter(prefix='/api/character_roster')
+router = APIRouter(route_class=ScriptJSONRoute, prefix='/api/character_roster')
 
 
 def _require_revision(value):
@@ -39,7 +40,7 @@ def _get_metadata(root):
     if data['cast'] is not None:
         from three_pass_generate import get_cast_from_data
         try:
-            current = get_cast_from_data(json.loads(data['cast']))
+            current = get_cast_from_data(loads_bounded(data['cast'], max_depth=SCRIPT_MAX_JSON_DEPTH))
         except (ValueError, TypeError):
             raise ValueError('Current cast needs inspection in the cast editor') from None
         cast = [{'name': name, 'aliases': group[1:]}
@@ -87,7 +88,7 @@ def _run_operation(operation, raw=None, selection=None):
     try:
         payload = None
         if raw is not None:
-            payload = json.loads(raw.decode('utf-8'), object_pairs_hook=_get_unique_object)
+            payload = loads_bounded(raw.decode('utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=_get_unique_object)
             keys = ('proposal', 'imported_roster', 'import_id_mapping', 'context_revision') if operation in ('preview', 'apply') else ('expected_revision',)
             if operation == 'source':
                 keys = ('context_revision', 'quote', 'offset')

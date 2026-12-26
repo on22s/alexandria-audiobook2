@@ -1,4 +1,5 @@
 """Compound source-scope publication with one bounded persistent exact undo."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import base64
 import hashlib
 import json
@@ -107,13 +108,13 @@ def apply_source_scope(root, start_entry, expected_revision):
     if prior_scope_cut is not None:
         from project_scope_literal import verify_parent_scope_evidence
         from project_scope_source import get_scope_source_snapshot
-        _source_file, prepared = get_scope_source_snapshot(json.loads(before['state.json']))
-        verify_parent_scope_evidence(prepared, json.loads(before['annotated_script.json']),
+        _source_file, prepared = get_scope_source_snapshot(loads_bounded(before['state.json']))
+        verify_parent_scope_evidence(prepared, loads_bounded(before['annotated_script.json'], max_depth=SCRIPT_MAX_JSON_DEPTH),
                                      prior_scope_cut,
                                      prepared_sha256=plan['source_file']['prepared_text_sha256'])
         if plan.get('scope_cut_evidence') is None:
             raise ValueError('Prior scope cut evidence cannot be reused for an unprovable scope.')
-    state = json.loads(before['state.json'])
+    state = loads_bounded(before['state.json'])
     state['_source_scope'] = plan['source_scope']
     state['_source_scope_exports'] = plan['export_inventory']
     after = {'state.json': _encode(state), 'annotated_script.json': _encode(plan['selected_script']),
@@ -151,7 +152,7 @@ def _get_undo(root):
     proof, raw = capture_scope_file(root, UNDO, include_bytes=True)
     if not proof['exists']:
         raise ValueError('No source-scope undo is available.')
-    undo = json.loads(raw)
+    undo = loads_bounded(raw)
     if (not isinstance(undo, dict) or set(undo) != {'version','book_token','preview_revision',
                 'before','before_sha256','after','guards','voice_artifacts','exports'}
             or type(undo.get('version')) is not int or undo['version'] not in (1, 2)):

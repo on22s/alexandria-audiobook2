@@ -519,7 +519,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             self.assertEqual(0, review_script._remap_voice_config(str(list_vc), {"A": "B"}, strict=False))
 
             # Exact dict depth boundary: limit accepted, limit + 1 rejected
-            depth_limit = getattr(review_script, "MAX_REVIEW_JSON_DEPTH", 100)
+            depth_limit = review_script._MAX_VOICE_CONFIG_DEPTH
             at_limit = _nested_dict(depth_limit)
             over_limit = _nested_dict(depth_limit + 1)
             ok_vc = root / "at_limit_vc.json"
@@ -548,7 +548,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             self.assertIn("ALICE2", staged)
 
     def test_remapped_voice_config_rejects_deep_dict_and_deepcopy_recursion(self):
-        depth_limit = getattr(review_script, "MAX_REVIEW_JSON_DEPTH", 100)
+        depth_limit = review_script._MAX_VOICE_CONFIG_DEPTH
         remapped, moved = review_script._remapped_voice_config(_nested_dict(depth_limit), {"X": "Y"})
         self.assertEqual(0, moved)
         self.assertIsInstance(remapped, dict)

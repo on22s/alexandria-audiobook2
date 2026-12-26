@@ -3,6 +3,7 @@
 Uses the existing task barrier, portable book/file admission and book transaction
 journal. It never changes accepted script, voices, chunks, audio or take history.
 """
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import base64
 import os
 from contextlib import contextmanager
@@ -97,7 +98,7 @@ def _get_character_undo(root, *, require_cast_lock=True):
     proof, raw = capture_scope_file(root, UNDO, include_bytes=True, limit=MAX_UNDO_BYTES)
     if raw is None:
         raise ValueError('No character undo is available')
-    undo = json.loads(raw)
+    undo = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
     _require_keys(undo, ('schema', 'book_token', 'source', 'source_binding', 'before',
                          'before_sha256', 'after_sha256'), 'Character undo')
     if type(undo['schema']) is not int or undo['schema'] != 1:

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
+from json_depth import JSONDepthError
 import utils
 import voice_storage
 from routers import editor, scripts_library, speaker_review
@@ -560,7 +561,7 @@ class BusyStoreTests(unittest.TestCase):
                     self.assertEqual(content, config.read_text())
             with self.subTest(content='deeply nested'):
                 config.write_text('[' * 1000000 + ']' * 1000000)
-                check_refusal(RecursionError)
+                check_refusal(JSONDepthError)
             config.write_bytes(original)
             scripts = str(root / 'scripts')
             listdir = os.listdir

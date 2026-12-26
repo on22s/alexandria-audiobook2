@@ -1336,8 +1336,8 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             **selection, "run_id": claim, "model_name": "fixture-model", "chunk_size": 40000,
             "params": {k: v for k, v in vars(params).items()
                        if not isinstance(v, set) and k not in (
-                           "auto_quote_roles", "bracket_roles", "model_system", "provider_extra_body",
-                           "quotation_style")},
+                           "auto_quote_roles", "bracket_roles", "model_system", "prompt_language",
+                           "provider_extra_body", "quotation_style")},
             "options": options, "settings": settings, "llm_profile": profile,
             "prompts": dict.fromkeys(("segment_system", "segment_user", "instruct_system", "instruct_user")),
             "model_binding": {}, "cast_sha256": None, "keep_scope": "line",

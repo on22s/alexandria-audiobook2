@@ -32,7 +32,7 @@ from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmission
                           get_reasoning_effort_error, is_failover_eligible, read_script_refusal,
                           begin_script_attempt, is_transport_failure, record_script_response)
 from chunk_quality import (validate_chunk_quality, is_trigram_only_near_miss, is_segment_near_miss,
-                           get_near_miss_rank, get_chunk_schema_findings)
+                           get_near_miss_rank, get_chunk_schema_findings, is_extra_text_finding)
 from validation_reporting import format_validation_findings, get_log_safe_value, get_text_fingerprint
 from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT
 from dialogue_spans import apply_dialogue_map
@@ -57,9 +57,9 @@ from script_preflight import (MAX_REPLACEMENT_SHARE, audit_script,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
 from utils import (atomic_json_write, extract_balanced, get_runtime_data_dir,
-                   get_app_config_path, is_generic_speaker, safe_load_json, file_lock,
+                   get_app_config_path, is_generic_speaker, file_lock,
                    is_path_inside)
-from voice_config_store import _json_nesting_exceeds
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, check_json_depth, loads_bounded
 
 
 def get_generation_checkpoint_path(output_path):
@@ -485,54 +485,22 @@ def _get_boundary_overlap(left_entries, right_entries, minimum_words=3):
 # A real reply nests two or three levels. json.loads accepts tens of thousands on
 # Python 3.14 (about 1,000 on 3.10), but the repair, quality and save steps copy
 # entries with Python recursion and fail before depth 500. One limit, one answer (#4116).
-MAX_REPLY_JSON_DEPTH = 100
+MAX_REPLY_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
 
 
 def _json_text_nesting_exceeds(text, limit):
-    """Iteratively check whether JSON container nesting in text exceeds limit."""
-    if isinstance(text, (bytes, bytearray)):
-        if len(text) >= 2 and (
-            text[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in text[:4]
-        ):
-            try:
-                text = text.decode(json.detect_encoding(text), "surrogatepass")
-            except (UnicodeDecodeError, LookupError):
-                return False
-            backslash, quote, opens, closes = "\\", '"', "[{", "]}"
-        else:
-            backslash, quote, opens, closes = 92, 34, (91, 123), (93, 125)
-    else:
-        backslash, quote, opens, closes = "\\", '"', "[{", "]}"
-    depth = 0
-    in_string = False
-    escape = False
-    for item in text:
-        if escape:
-            escape = False
-        elif item == backslash and in_string:
-            escape = True
-        elif item == quote:
-            in_string = not in_string
-        elif not in_string:
-            if item in opens:
-                depth += 1
-                if depth > limit:
-                    return True
-            elif item in closes and depth > 0:
-                depth -= 1
+    try:
+        check_json_depth(text, limit)
+    except JSONDepthError:
+        return True
     return False
 
 
 def load_reply_json(text):
     """json.loads for a model reply; RecursionError when it nests too deep to use."""
-    if isinstance(text, (str, bytes, bytearray)) and _json_text_nesting_exceeds(
-        text, MAX_REPLY_JSON_DEPTH
-    ):
+    if isinstance(text, (str, bytes, bytearray)) and _json_text_nesting_exceeds(text, MAX_REPLY_JSON_DEPTH):
         raise RecursionError(f"Model reply nests deeper than {MAX_REPLY_JSON_DEPTH} levels")
-    value = json.loads(text)
-    if _json_nesting_exceeds(value, MAX_REPLY_JSON_DEPTH):
-        raise RecursionError(f"Model reply nests deeper than {MAX_REPLY_JSON_DEPTH} levels")
-    return value
+    return json.loads(text)
 
 
 def clean_json_string(text):
@@ -1272,6 +1240,9 @@ class LLMGenParams:
     # How Step 1 reads the quotation marks of the book (quotation_style.get_book_style). "" is a book without a clear style
     # or a run saved without one. With None the reader looks for the style itself.
     quotation_style: str | None = field(default=None, compare=False)
+    # Opt-in per-language dialogue-convention prompt pack (#3406). "off" leaves
+    # all prompts, specs, and checkpoint identities unchanged.
+    prompt_language: str = field(default="off", compare=False)
 
 
 
@@ -1584,14 +1555,8 @@ NEAR_MISS_RECALL_THRESHOLD = 0.75
 
 
 def _has_extra_text(findings):
-    for finding in findings:
-        if finding.get("code") == "context_bleed":
-            return True
-        if finding.get("code") == "output_source_ratio":
-            value, maximum = finding.get("value"), finding.get("maximum")
-            if isinstance(value, (int, float)) and isinstance(maximum, (int, float)) and value > maximum:
-                return True
-    return False
+    return any(finding.get("code") == "context_bleed" or is_extra_text_finding(finding)
+               for finding in findings)
 
 
 def _is_near_miss_recall(metrics):
@@ -1649,12 +1614,16 @@ def _build_retry_feedback_message(quality, for_log=False):
     Extra text takes precedence even if the response also dropped a span.
     """
     findings = quality.get("findings", [])
+    codes = {finding.get("code") for finding in findings}
     if _has_extra_text(findings):
-        return ("Remove any text that is not in the source chunk. "
-                "Convert the entire chunk in order, using only the chunk's own text.")
+        message = ("Remove any text that is not in the source chunk. "
+                   "Convert the entire chunk in order, using only the chunk's own text.")
+        if "extra_output_run" in codes:
+            message += " Do not repeat a passage unless the source repeats it."
+            message += _describe_missing_spans(quality.get("missing_source_spans"), for_log)
+        return message
     truncation_codes = {"low_source_token_recall", "low_ordered_trigram_recall",
                         "output_source_ratio"}
-    codes = {finding.get("code") for finding in findings}
     if codes & truncation_codes:
         metrics = quality.get("metrics", {})
         recall = metrics.get("source_token_recall")
@@ -1767,11 +1736,8 @@ def get_transform_metadata(transformed, key="accepted_metadata"):
         raw = json.dumps(metadata, allow_nan=False, ensure_ascii=True, separators=(",", ":"))
         if len(raw.encode("utf-8")) > 65536:
             raise ValueError("Response transform metadata exceeds 64KiB")
-        parsed = json.loads(raw)
-        if _json_nesting_exceeds(parsed, MAX_REPLY_JSON_DEPTH):
-            raise ValueError("Response transform metadata exceeds maximum nesting depth")
-        return parsed
-    except RecursionError as exc:
+        return loads_bounded(raw, max_depth=MAX_REPLY_JSON_DEPTH)
+    except (JSONDepthError, RecursionError) as exc:
         raise ValueError("Response transform metadata exceeds maximum nesting depth") from exc
 
 
@@ -2511,11 +2477,11 @@ def call_llm_for_object(client, model_name, sys_prompt, user_prompt, params,
     """Call the shared reliability pipeline for one JSON object payload."""
     import json
     from response_codecs import ResponseCodec
-    from utils import extract_json_object
+    from json_metadata import extract_bounded_json_object
 
     def extract(text):
         try:
-            parsed = extract_json_object(str(text or ""))
+            parsed = extract_bounded_json_object(str(text or ""))
             return json.dumps(parsed, ensure_ascii=False) if isinstance(parsed, dict) else ""
         except (TypeError, ValueError, json.JSONDecodeError, RecursionError):
             return ""
@@ -2902,7 +2868,7 @@ def _report_near_miss(near_miss, near_miss_out):
     seriesb06 forfeited a book five times over a chunk one of whose halves was
     at 0.8868.
     """
-    if near_miss_out is None or not near_miss:
+    if near_miss_out is None or not near_miss or not is_trigram_only_near_miss(near_miss[0][1]):
         return
     near_miss_out[:] = list(near_miss[0][0])
 
@@ -2916,7 +2882,7 @@ def _accept_near_miss(near_miss, chunk_num, total_chunks):
     to already-accepted chunks). The caller's post-return gate re-checks the
     same is_trigram_only_near_miss condition before committing the chunk.
     """
-    if not near_miss:
+    if not near_miss or not is_trigram_only_near_miss(near_miss[0][1]):
         return []
     entries, quality = near_miss[0]
     print(f"  CHUNK {chunk_num}/{total_chunks} accepted as trigram-only near-miss "
@@ -3350,7 +3316,8 @@ def main():
             print("Dialogue map: no convention detected; entries left unmarked")
     except Exception as exc:                              # noqa: BLE001
         print(f"WARNING: dialogue map failed, entries left unmarked: {str(exc)[:160]}")
-    whole_quality = validate_chunk_quality(book_content, all_entries, literal_source_preserving=gen_params.literal_source_preserving)
+    whole_quality = validate_chunk_quality(book_content, all_entries, check_added_runs=False,
+                                           literal_source_preserving=gen_params.literal_source_preserving)
     preflight = audit_script(all_entries, book_content, is_generic_speaker)
     identity_review = stabilize_speaker_identities(all_entries)["review"]
     final_manifest = build_generation_quality_manifest(

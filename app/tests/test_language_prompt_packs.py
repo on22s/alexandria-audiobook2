@@ -1,0 +1,890 @@
+"""Tests for opt-in per-language prompt packs (#3406 Item #2, PR B)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+import os
+import re
+import sys
+import tempfile
+from types import SimpleNamespace
+from typing import get_args
+import unittest
+from unittest.mock import MagicMock, patch
+
+from hypothesis import example as hyp_example, given, strategies as st
+
+from tests import hypothesis_profile
+import attribution_prompt_variants as apv
+import config_settings
+import default_prompts
+from experimental_prompts import PromptTemplateBraceError, validate_prompt_template_braces
+import generate_personas as gp
+from generate_script import LLMGenParams
+import language_prompt_packs as lpp
+from pass_quality import validate_segment_for_controls, validate_segment_quality
+import persona_prompts
+from pydantic import ValidationError
+from quotation_style import BookMarks, get_plain_copy
+import review_prompts
+import review_script as rs
+from tests.test_review_directional_proof import ProofHarness
+import three_pass_generate as tp
+import three_pass_run_spec as run_spec
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(HERE)
+
+# Synthetic, copyright-free passages covering all 11 supported languages.
+SAMPLES = {
+    "en": (
+        "She paused beside the gate and listened to the rain on the roof. "
+        "“We should leave before the last train departs,” Mara said quietly, "
+        "but Tomas only shook his head and asked whether the road was clear. "
+        "He thought they were safer inside the station for another hour."
+    ),
+    "it": (
+        "Elena si fermò vicino alla porta e ascoltò la pioggia sul tetto della casa. "
+        "«Dobbiamo partire prima che arrivi la sera» disse Marco con calma, "
+        "che non voleva restare in questo paese senza una ragione. "
+        "La sua voce era bassa, ma anche gli altri hanno capito il segnale."
+    ),
+    "fr": (
+        "Claire s'arrêta près de la porte et écouta la pluie sur les toits de la ville. "
+        "«\u00a0Nous devons partir avant que le dernier train ne passe,\u00a0» dit-elle "
+        "avec calme. Mais Luc répondit qu'il était plus sûr d'attendre dans la salle "
+        "avec les autres pour ne pas se perdre."
+    ),
+    "es": (
+        "Ana se detuvo junto a la puerta y escuchó la lluvia sobre el tejado de la casa. "
+        "—Tenemos que salir antes de que oscurezca —dijo ella en voz baja—. "
+        "Pero Mateo respondió que estaba muy oscuro para caminar por el camino "
+        "con todas las maletas y preguntó qué había pensado ella."
+    ),
+    "de": (
+        "Hanna blieb an der Tür stehen und hörte den Regen auf dem Dach der alten Halle. "
+        "„Wir müssen gehen, bevor der letzte Zug fährt“, sagte Erik leise und nahm "
+        "seinen Mantel. Aber sie war nicht sicher, ob der Weg über die Straße "
+        "mit dem Gepäck auch sicher sein würde."
+    ),
+    "ru": (
+        "Анна остановилась у двери и прислушалась к тихому дождю за окном дома. "
+        "— Надо уходить, пока не стемнело, — сказал Иван спокойно и взял сумку. "
+        "— Я не уверен, что дорога сейчас свободна, — ответила она и подумала, "
+        "что лучше немного подождать у станции."
+    ),
+    "zh": (
+        "林明停下脚步，站在门边听着外面的雨声。“我们得在天黑以前出发，”他低声说道。"
+        "“可是车站那边的路还没修好，”周芳回答，心里想着或许再等一个小时会更安全。"
+    ),
+    "ja": (
+        "健は玄関の前で立ち止まり、屋根を打つ雨の音に耳を澄ませた。"
+        "「暗くなる前に出発したほうがいい」と彼は静かに言った。"
+        "「でも駅までの道はまだ滑りやすい」と美咲は答え、もう少し待つべきだと思った。"
+    ),
+    "ko": (
+        "민수는 문 앞에 멈춰 서서 지붕 위로 떨어지는 빗소리를 들었다. "
+        "“어두워지기 전에 출발해야 해.” 그가 조용히 말했다. "
+        "“하지만 역까지 가는 길이 아직 미끄러워.” 지수가 대답했고, "
+        "‘조금 더 기다리는 편이 낫겠어.’ 그녀는 생각했다."
+    ),
+    "pt": (
+        "Pedro parou perto da porta e ouviu a chuva no telhado da casa antiga. "
+        "— Vamos embora antes que escureça — disse ele em voz baixa. "
+        "Mas Ana respondeu que não estava pronto para seguir por este caminho "
+        "com tanta pressa e perguntou para onde eles iriam depois."
+    ),
+    "pl": (
+        "Anna zatrzymała się przy drzwiach i słuchała deszczu na dachu starego domu. "
+        "– Wyjdźmy, zanim się całkiem ściemni – powiedziała cicho. "
+        "Ale Jan odpowiedział, że nie jest pewien, czy droga przez las jest bezpieczna "
+        "i tylko pomyślał, że lepiej poczekać jeszcze chwilę."
+    ),
+}
+
+_FORBIDDEN_RULE7_RE = re.compile(
+    r"(?:quoted\s+thought|thoughts?\s+inside\s+quote|mimick?(?:ed|ry)?)"
+    r"[^.\n]{0,40}\b(?:in|as|are|is|stay|stays|belong|belongs)\s+NARRATOR\b",
+    re.IGNORECASE,
+)
+
+
+class PackContractAndGateTests(unittest.TestCase):
+    def test_all_eleven_codes_shipped_and_config_literal_matches(self):
+        expected = ("en", "it", "fr", "es", "de", "ru", "zh", "ja", "ko", "pt", "pl")
+        self.assertEqual(expected, lpp.SUPPORTED_PACK_CODES)
+        self.assertEqual(expected, tuple(pack.code for pack in lpp.list_language_packs()))
+        self.assertEqual(lpp.PROMPT_LANGUAGE_MODES, get_args(config_settings.PromptLanguage))
+        self.assertEqual("off", config_settings.PromptConfig().prompt_language)
+        with self.assertRaises(ValidationError):
+            config_settings.PromptConfig(prompt_language="xx")
+
+    def test_every_shipped_example_passes_segment_gates_verbatim(self):
+        for pack in lpp.list_language_packs():
+            self.assertTrue(pack.step1_examples_native, pack.code)
+            self.assertTrue(pack.step1_examples_american_copy, pack.code)
+            for variant, examples in (
+                ("native", pack.step1_examples_native),
+                ("american_copy", pack.step1_examples_american_copy),
+            ):
+                for idx, example in enumerate(examples, 1):
+                    with self.subTest(code=pack.code, variant=variant, index=idx):
+                        rows = example.as_rows()
+                        plain = validate_segment_quality(example.source, rows)
+                        self.assertTrue(plain["passed"], (pack.code, variant, idx, plain))
+                        self.assertEqual([], plain.get("findings", []), (pack.code, variant, idx, plain))
+                        literal = validate_segment_for_controls(
+                            example.source, rows, literal_source_preserving=True
+                        )
+                        self.assertTrue(literal["passed"], (pack.code, variant, idx, literal))
+                        self.assertEqual([], literal.get("findings", []), (pack.code, variant, idx, literal))
+
+    def test_step1_example_rows_are_isolated_copies(self):
+        pack = lpp.get_language_pack("fr")
+        first = pack.step1_examples_native[0].as_rows()
+        first[0]["text"] = "MUTATED"
+        second = pack.step1_examples_native[0].as_rows()
+        self.assertNotEqual("MUTATED", second[0]["text"])
+
+    def test_standing_rule_no_pack_puts_quoted_thought_or_mimicry_in_narrator(self):
+        # Validate the detector itself catches a bad wording (Rule 21).
+        self.assertIsNotNone(
+            _FORBIDDEN_RULE7_RE.search("Quoted thought stays NARRATOR.")
+        )
+        self.assertIsNotNone(
+            _FORBIDDEN_RULE7_RE.search("Mimicry should be labeled as NARRATOR.")
+        )
+        for pack in lpp.list_language_packs():
+            with self.subTest(code=pack.code):
+                all_lines = (
+                    pack.step1_rules_en
+                    + pack.step1_rules_american_copy_en
+                    + pack.step2_notes_en
+                    + pack.review_notes_en
+                    + pack.persona_notes_en
+                )
+                for line in all_lines:
+                    self.assertIsNone(_FORBIDDEN_RULE7_RE.search(line), (pack.code, line))
+                joined_native = " ".join(pack.step1_rules_en)
+                joined_am = " ".join(pack.step1_rules_american_copy_en)
+                self.assertIn("SPOKEN", joined_native)
+                self.assertIn("SPOKEN", joined_am)
+                self.assertRegex(joined_native.lower(), r"thought")
+                self.assertRegex(joined_native.lower(), r"mimic")
+                self.assertIn("English", " ".join(pack.persona_notes_en))
+                self.assertIn("ref_text", " ".join(pack.persona_notes_en))
+
+    def test_every_quoted_region_of_an_example_is_a_spoken_row(self):
+        # The segment gates accept «...» or ‘...’ speech labeled NARRATOR.
+        quoted = re.compile(r"«([^»]+)»|„([^“”]+)[“”]|“([^”]+)”|「([^」]+)」|^‘([^’]+)’")
+        checked = set()
+        for pack in lpp.list_language_packs():
+            for example in pack.step1_examples_native + pack.step1_examples_american_copy:
+                spoken = [text for label, text in example.entries if label == "SPOKEN"]
+                for groups in quoted.findall(example.source):
+                    checked.add(pack.code)
+                    with self.subTest(code=pack.code, source=example.source):
+                        self.assertIn("".join(groups).strip(), spoken)
+        self.assertEqual(set(lpp.SUPPORTED_PACK_CODES), checked)
+
+    def test_pack_identity_and_sha256_are_canonical_and_unique(self):
+        digests = set()
+        for pack in lpp.list_language_packs():
+            code, version, digest = lpp.get_language_pack_identity(pack)
+            self.assertEqual(pack.code, code)
+            self.assertEqual(pack.version, version)
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+            self.assertEqual(
+                {"code": code, "version": version, "sha256": digest},
+                lpp.get_language_pack_fingerprint(pack),
+            )
+            digests.add(digest)
+        self.assertEqual(len(lpp.SUPPORTED_PACK_CODES), len(digests))
+        self.assertIsNone(lpp.get_language_pack_identity(None))
+        self.assertIsNone(lpp.get_language_pack_fingerprint(None))
+        fr = lpp.get_language_pack("fr")
+        changed = replace(fr, version="2")
+        self.assertNotEqual(lpp.get_language_pack_sha256(fr), lpp.get_language_pack_sha256(changed))
+        for field in ("step1_examples_native", "step1_examples_american_copy", "step1_rules_en"):
+            changed_field = replace(fr, **{field: ()})
+            self.assertNotEqual(
+                lpp.get_language_pack_sha256(fr),
+                lpp.get_language_pack_sha256(changed_field),
+                field,
+            )
+
+    def test_is_default_matches_blank_and_whitespace_normalized_defaults(self):
+        defaults = ("You produce concise JSON.\nLine two.", "Other default.")
+        self.assertTrue(lpp.is_default(None, defaults))
+        self.assertTrue(lpp.is_default("", defaults))
+        self.assertTrue(lpp.is_default("   \n\t ", defaults))
+        self.assertTrue(lpp.is_default("You produce concise JSON.   Line   two.", defaults))
+        self.assertFalse(lpp.is_default("My custom prompt.", defaults))
+
+    def test_validate_prompt_language_mode_and_lookup(self):
+        self.assertEqual("off", lpp.validate_prompt_language_mode(None))
+        self.assertEqual("off", lpp.validate_prompt_language_mode(""))
+        self.assertEqual("off", lpp.validate_prompt_language_mode("  "))
+        self.assertEqual("fr", lpp.validate_prompt_language_mode(" FR "))
+        self.assertEqual("auto", lpp.validate_prompt_language_mode("AUTO"))
+        for bad in ("xx", "english", 123, True):
+            with self.assertRaises(ValueError):
+                lpp.validate_prompt_language_mode(bad)
+        self.assertIsNone(lpp.get_language_pack("off"))
+        self.assertIsNone(lpp.get_language_pack("auto"))
+        self.assertIsNone(lpp.get_language_pack("xx"))
+        self.assertIsNone(lpp.get_language_pack(None))
+        self.assertEqual("fr", lpp.get_language_pack(" FR ").code)
+        self.assertEqual("ja", lpp.get_language_pack("Ja").code)
+        self.assertEqual("fr", lpp.resolve_book_prompt_language("AUTO", SAMPLES["fr"]))
+        self.assertEqual("off", lpp.resolve_book_prompt_language("AUTO", "Hello."))
+        self.assertEqual("ru", lpp.resolve_book_prompt_language(" RU ", "Hello."))
+
+
+class AutoDetectorTests(unittest.TestCase):
+    def test_detects_all_eleven_languages(self):
+        for code, sample in SAMPLES.items():
+            with self.subTest(code=code):
+                self.assertEqual(code, lpp.detect_book_language(sample))
+
+    def test_returns_empty_for_short_empty_ambiguous_or_mixed_inputs(self):
+        cases = {
+            "empty": "",
+            "whitespace": "   \n\t  ",
+            "none": None,
+            "short_en": "Hello world.",
+            "short_ru": "Привет мир.",
+            "short_ja": "こんにちは。",
+            "short_zh": "你好世界。",
+            "short_ko": "안녕하세요.",
+            "gibberish_latin": "blorp flibber snazz quux zibble twang mumble frazz gribble zorp wumble klang",
+            "too_few_english_words": "blorp flibber snazz the quux zibble twang mumble frazz and gribble zorp wumble",
+            "thinly_spread_english_words": (
+                "blorp flibber snazz quux zibble twang mumble frazz gribble zorp " * 4
+                + "the and that with"
+            ),
+            "chinese_with_some_kana": SAMPLES["zh"] + "她在本子上写了ありがとう。",
+            "arabic": "توقفت عند الباب واستمعت إلى صوت المطر على السطح في المساء الهادئ جدا.",
+            "greek": "Σταμάτησε στην πόρτα και άκουσε τη βροχή στη στέγη του παλιού σπιτιού.",
+            "ukrainian": "Вона зупинилася біля дверей і слухала дощ на даху будинку цієї тихої ночі.",
+            "serbian": (
+                "Ана је стала поред врата и слушала кишу на крову старе куће. "
+                "— Морамо да кренемо пре него што падне мрак — рекао је Марко тихо."
+            ),
+            "macedonian": (
+                "Таа застана покрај вратата и го слушаше дождот на покривот од старата куќа. "
+                "Мораме да тргнеме пред да се стемни, рече тој тивко."
+            ),
+            "bulgarian": (
+                "Тя спря до вратата и слушаше дъжда по покрива на старата къща в тихата вечер. "
+                "— Трябва да тръгнем, преди да се стъмни — каза Иван тихо и взе чантата си."
+            ),
+            "bulgarian_no_hard_sign": (
+                "Тя спря там до вратата или при прозореца и каза, че беше много тихо, "
+                "а после попита дали ще дойде, защото само той знаеше това и когато тя се усмихна."
+            ),
+            "two_stop_hits_with_umlauts": (
+                "der und blörp flübber snäzz qüux zibble twäng mümble fräzz gribble zorp wümble "
+                "klang bleep florp dingle wangle snortle"
+            ),
+            "three_stop_hits_low_density_with_umlauts": (
+                "der die und " + " ".join(f"blörp{i}" for i in range(42))
+            ),
+            "mongolian": (
+                "Тэр хаалганы дэргэд зогсоод хуучин байшингийн дээвэр дээр орох борооны чимээг чагнав. "
+                "Харанхуй болохоос өмнө явах хэрэгтэй гэж тэр намуухан хэлэв."
+            ),
+            "finnish_umlauts": (
+                "Päärynä päättyi yöhön, päivä jäi kylmään säähän, höyry nousi pöydältä hiljaa äkkiä yössä tänään."
+            ),
+            "turkish_umlauts": (
+                "Güneş döndü, gökyüzü büyüdü, yürüyüş sürdü, gülümseyip düşündü, düğüm çözüldü, öykü bitti güzelce."
+            ),
+            "swedish_umlauts": (
+                "Hon stod vid dörren och lyssnade på regnet över taket på det gamla huset. "
+                "Vi måste gå innan mörkret faller, sade han tyst."
+            ),
+            "hungarian_umlauts": (
+                "Megállt az ajtónál, és hallgatta az esőt a régi ház tetején. "
+                "Mennünk kell, mielőtt besötétedik, mondta halkan, és fogta a táskáját."
+            ),
+            "lithuanian_ogonek": (
+                "Žąsis šaukė prie ežero, ąžuolų lapai krito žemyn, vėjas pūtė per žalią mišką tyliai."
+            ),
+            "catalan": (
+                "La Maria es va aturar a la porta i va escoltar la pluja sobre la teulada de la casa vella. "
+                "—Hem de marxar abans que es faci fosc —va dir en Joan en veu baixa, i va agafar la bossa. "
+                "Ella no estava segura que el camí fos lliure i va pensar que era millor esperar una mica més."
+            ),
+            "python_code": (
+                "from pathlib import Path\n"
+                "for item in items:\n"
+                "    if item is not None and item.name != 'this':\n"
+                "        with open(item) as fh:\n"
+                "            if not fh.read() or this_flag and not that_flag:\n"
+                "                return None\n"
+            ),
+            "html_markup": (
+                "<html><body><div class='the and that with from this have were said'>"
+                "<a href='https://example.com/the/and/that/with/from'>12345</a></div></body></html>"
+            ),
+            "urls_only": (
+                "https://example.org/the/and/that/with/from/this/have/were/said "
+                "https://example.net/would/could/their/there/which/about/thought/asked"
+            ),
+            "mixed_zh_ja_comma": (
+                "林明停下脚步看着远方的雨幕想着什么时候才能到达那个古老的车站，"
+                "健は玄関の前で立ち止まって屋根を打つ雨の音に静かに耳を澄ませた"
+            ),
+            "mixed_en_ru": SAMPLES["en"] + "\n" + SAMPLES["ru"],
+            "mixed_zh_ja": SAMPLES["zh"] + "\n" + SAMPLES["ja"],
+            "mixed_en_de": SAMPLES["en"] + "\n" + SAMPLES["de"],
+            "mixed_es_pt": SAMPLES["es"] + "\n" + SAMPLES["pt"],
+        }
+        for label, text in cases.items():
+            with self.subTest(case=label):
+                self.assertEqual("", lpp.detect_book_language(text), (label, text))
+
+    def test_korean_with_minor_kana_loanword_still_detects_korean(self):
+        ko_with_kana = (
+            SAMPLES["ko"]
+            + " 지수는 책상에 놓인 メモ를 집어 들며 잠시 생각에 잠겼다."
+        )
+        self.assertEqual("ko", lpp.detect_book_language(ko_with_kana))
+
+    def test_russian_with_wiki_section_headings_still_detects_russian(self):
+        wiki_ru = "\n".join([
+            "== Глава 1 ==",
+            SAMPLES["ru"],
+            "== Глава 2 ==",
+            SAMPLES["ru"],
+            "== Глава 3 ==",
+            SAMPLES["ru"],
+        ])
+        self.assertEqual("ru", lpp.detect_book_language(wiki_ru))
+
+    def test_foreign_diacritics_do_not_override_stopword_winner(self):
+        text = (
+            "The travelers stayed near the quiet hall for the rain and waited with their bags. "
+            "One visitor carried a tiny brochure labeled für Päärynä, höyry, päivä, äkkiä, yössä, tänään."
+        )
+        self.assertEqual("en", lpp.detect_book_language(text))
+
+    def test_english_notices_around_a_book_do_not_decide_its_language(self):
+        notice = SAMPLES["en"] + "\n"
+        for code, sample in SAMPLES.items():
+            for label, book in (
+                ("marked", notice * 20 + "*** START OF THIS EBOOK ***\n" + (sample + "\n") * 30
+                 + "*** END OF THIS EBOOK ***\n" + notice * 60),
+                ("unmarked", notice * 12 + (sample + "\n") * 400 + notice * 12),
+            ):
+                with self.subTest(code=code, layout=label):
+                    self.assertEqual(code, lpp.detect_book_language(book))
+
+    def test_detection_sample_is_bounded_on_large_books(self):
+        large_en = (SAMPLES["en"] + "\n") * 8000
+        self.assertGreater(len(large_en), 1_000_000)
+        bounded = lpp._get_detection_sample(large_en)
+        self.assertLessEqual(len(bounded), lpp.DETECT_SAMPLE_CHARS + 2)
+        self.assertEqual("en", lpp.detect_book_language(large_en))
+        # Sampling start/middle/end detects mixed books even if the middle differs.
+        mixed_large = (SAMPLES["fr"] + "\n") * 1500 + (SAMPLES["ru"] + "\n") * 2000 + (SAMPLES["fr"] + "\n") * 1500
+        self.assertEqual("", lpp.detect_book_language(mixed_large))
+
+
+class BraceSafetyAndQuoteStyleTests(unittest.TestCase):
+    def test_json_examples_never_break_format_or_brace_validator(self):
+        for pack in lpp.list_language_packs():
+            for american_copy in (False, True):
+                with self.subTest(code=pack.code, american_copy=american_copy):
+                    params = LLMGenParams(
+                        segmentation="llm",
+                        prompt_language=pack.code,
+                        quotation_style="›‹" if american_copy else "",
+                    )
+                    marks = (
+                        BookMarks(text="›Hallo‹", copy="“Hallo”")
+                        if american_copy else None
+                    )
+                    qa = {"marks": marks} if marks else None
+                    payload = "“Hallo”" if american_copy else "›Hallo‹"
+                    sys_prompt, usr_template = tp.get_segment_request_prompts(
+                        params, chunk=payload, quote_analysis=qa, payload_text=payload
+                    )
+                    self.assertIn('{"type":', sys_prompt)
+                    self.assertIn("}", sys_prompt)
+                    # User template stays untouched and valid for str.format and brace validation.
+                    validate_prompt_template_braces(usr_template, ("chunk",), step="Step 1", preset="default")
+                    rendered_user = usr_template.format(chunk="Sample {braces} text.")
+                    self.assertIn("Sample {braces} text.", rendered_user)
+        with self.assertRaises(PromptTemplateBraceError):
+            validate_prompt_template_braces("Bad {json} {chunk}", ("chunk",), step="Step 1", preset="custom")
+
+    def test_quotestyle_american_copy_variant_activates_only_when_payload_rewritten(self):
+        native_disallowed = ("«", "»", "„", "‚", "›", "‹", "「", "」", "『", "』")
+        for pack in lpp.list_language_packs():
+            for ex in pack.step1_examples_american_copy:
+                with self.subTest(code=pack.code, source=ex.source):
+                    for mark in native_disallowed:
+                        self.assertNotIn(mark, ex.source, (pack.code, mark, ex.source))
+
+        # Rewritten German chunk using ›‹ -> “”
+        native_text = "›Wir müssen gehen‹, sagte Erik."
+        copy_text = get_plain_copy(native_text, "›‹")
+        self.assertEqual("“Wir müssen gehen”, sagte Erik.", copy_text)
+        marks = BookMarks(text=native_text, copy=copy_text)
+        qa = {"marks": marks}
+        params = LLMGenParams(segmentation="llm", prompt_language="de", quotation_style="›‹")
+
+        # When payload IS the rewritten American copy, activate american_copy examples/rules.
+        self.assertTrue(lpp.uses_american_copy_payload(params, quote_analysis=qa, payload_text=copy_text))
+        sys_am, _ = tp.get_segment_request_prompts(params, chunk=copy_text, quote_analysis=qa, payload_text=copy_text)
+        self.assertIn("normalized American quotes", sys_am)
+        self.assertIn("“Wir müssen gehen”", sys_am)
+        self.assertNotIn("„Wir müssen gehen“", sys_am)
+
+        # When payload IS the original native marks (live segment_chunk behavior), stay on native pack.
+        self.assertFalse(lpp.uses_american_copy_payload(params, quote_analysis=qa, payload_text=native_text))
+        sys_nat, _ = tp.get_segment_request_prompts(params, chunk=copy_text, quote_analysis=qa, payload_text=native_text)
+        self.assertNotIn("normalized American quotes", sys_nat)
+        self.assertIn("„Wir müssen gehen“", sys_nat)
+
+        # Without quotation_style or marks, stay on native pack.
+        self.assertFalse(lpp.uses_american_copy_payload(
+            LLMGenParams(prompt_language="de"), quote_analysis=qa, payload_text=copy_text
+        ))
+        self.assertFalse(lpp.uses_american_copy_payload(params, quote_analysis=None, payload_text=copy_text))
+
+        # Live segment_chunk sends marks.text, so system prompt matches native marks in the payload.
+        reply = [{"type": "SPOKEN", "text": "Wir müssen gehen"}, {"type": "NARRATOR", "text": ", sagte Erik."}]
+        client = MagicMock()
+        client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(reply)), finish_reason="stop")]
+        )
+        result = tp.segment_chunk(client, "test-model", native_text, params, quote_analysis=qa)
+        self.assertTrue(result)
+        messages = client.chat.completions.create.call_args.kwargs["messages"]
+        self.assertIn("„Wir müssen gehen“", messages[0]["content"])
+        self.assertNotIn("normalized American quotes", messages[0]["content"])
+        self.assertIn(native_text, messages[1]["content"])
+
+
+class ZeroDriftCheckpointAndOverrideTests(unittest.TestCase):
+    def test_off_mode_has_zero_drift_across_prompts_settings_and_run_spec(self):
+        base_seg_sys, base_seg_usr = default_prompts.load_segment_prompts()
+        base_attr_sys, base_attr_usr = default_prompts.load_attribute_prompts()
+        params_off = LLMGenParams(segmentation="llm", prompt_language="off")
+
+        seg_sys, seg_usr = tp.get_segment_request_prompts(params_off, chunk=SAMPLES["fr"])
+        self.assertEqual(base_seg_sys, seg_sys)
+        self.assertEqual(base_seg_usr, seg_usr)
+
+        attr_sys, attr_usr = tp.build_attribute_request(
+            [{"type": "SPOKEN", "text": "Bonjour."}], params_off, ["CLAIRE"]
+        )
+        self.assertEqual(base_attr_sys, attr_sys)
+        self.assertIn("Bonjour.", attr_usr)
+
+        var_sys_off, _ = apv.build_variant_request(
+            "michel2_full", [{"type": "SPOKEN", "text": "Bonjour."}], params_off,
+            ["CLAIRE"], surround={"before": "", "after": ""}
+        )
+        self.assertEqual(apv.builtin_texts("michel2_full")["system"], var_sys_off)
+
+        rev_sys, rev_pack = rs.resolve_review_system_prompt({}, source_text=SAMPLES["fr"])
+        self.assertEqual(review_prompts.REVIEW_SYSTEM_PROMPT, rev_sys)
+        self.assertIsNone(rev_pack)
+
+        per_sys, per_pack = gp.resolve_persona_system_prompt({}, source_text=SAMPLES["fr"])
+        self.assertEqual(persona_prompts.PERSONA_SYSTEM_PROMPT, per_sys)
+        self.assertIsNone(per_pack)
+
+        # Settings dict and canonical run spec omit prompt_language when "off".
+        settings = tp.resolve_three_pass_generation_settings({})
+        self.assertNotIn("prompt_language", settings)
+        self.assertEqual("fr", tp.resolve_three_pass_generation_settings(
+            {"prompts": {"prompt_language": "fr"}})["prompt_language"])
+        self.assertEqual("ru", tp.resolve_three_pass_generation_settings(
+            {"prompts": {"prompt_language": "fr"}}, prompt_language_override="ru")["prompt_language"])
+
+        spec = run_spec.canonical_spec(
+            prepared_text=SAMPLES["fr"], model_name="m", chunk_size=3000, params=params_off, options={}
+        )["spec"]
+        self.assertNotIn("prompt_language", spec["params"])
+        spec_fr = run_spec.canonical_spec(
+            prepared_text=SAMPLES["fr"], model_name="m", chunk_size=3000,
+            params=LLMGenParams(segmentation="llm", prompt_language="fr"), options={}
+        )["spec"]
+        self.assertEqual("fr", spec_fr["params"]["prompt_language"])
+
+        # Step 3 stays strictly English-only regardless of prompt_language.
+        instruct_sys, _ = default_prompts.load_instruct_prompts()
+        self.assertNotIn("LANGUAGE DIALOGUE CONVENTIONS", instruct_sys)
+        self.assertNotIn("LANGUAGE ATTRIBUTION NOTES", instruct_sys)
+
+    def test_active_pack_changes_checkpoint_fingerprint_and_refuses_silent_resume(self):
+        source = SAMPLES["fr"]
+        p_off = LLMGenParams(segmentation="llm", prompt_language="off")
+        p_fr = LLMGenParams(segmentation="llm", prompt_language="fr")
+        p_ru = LLMGenParams(segmentation="llm", prompt_language="ru")
+        p_auto = LLMGenParams(segmentation="llm", prompt_language="auto")
+
+        fp_off = tp.three_pass_fingerprint(source, "test-model", 3000, p_off)
+        fp_fr = tp.three_pass_fingerprint(source, "test-model", 3000, p_fr)
+        fp_ru = tp.three_pass_fingerprint(source, "test-model", 3000, p_ru)
+        fp_auto = tp.three_pass_fingerprint(source, "test-model", 3000, p_auto)
+
+        self.assertEqual(fp_fr["settings_sha256"], fp_auto["settings_sha256"])
+        self.assertEqual(3, len({fp_off["settings_sha256"], fp_fr["settings_sha256"], fp_ru["settings_sha256"]}))
+
+        # Short/ambiguous auto input matches "off" exactly.
+        fp_short_off = tp.three_pass_fingerprint("Hello.", "test-model", 3000, p_off)
+        fp_short_auto = tp.three_pass_fingerprint("Hello.", "test-model", 3000, p_auto)
+        self.assertEqual(fp_short_off["settings_sha256"], fp_short_auto["settings_sha256"])
+
+        # Mutating a pack changes its sha256 and therefore checkpoint identity.
+        fr_pack = lpp.get_language_pack("fr")
+        with patch.object(tp, "resolve_active_language_pack", return_value=replace(fr_pack, version="99")):
+            fp_fr_v99 = tp.three_pass_fingerprint(source, "test-model", 3000, p_fr)
+        self.assertNotEqual(fp_fr["settings_sha256"], fp_fr_v99["settings_sha256"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "script.json")
+            tp._save_three_pass_checkpoint(out_path, fp_off, "segment", [{"type": "NARRATOR", "text": "x"}], 1, [], [])
+            self.assertIsNotNone(tp._load_three_pass_checkpoint(out_path, fp_off, chunk_count=1))
+            self.assertIsNone(tp._load_three_pass_checkpoint(out_path, fp_fr, chunk_count=1))
+            self.assertIsNone(tp._load_three_pass_checkpoint(out_path, fp_ru, chunk_count=1))
+
+        # Review fingerprint also separates off vs active pack.
+        args = SimpleNamespace(
+            context_window=0, context_chars=0, dedupe_speakers=False,
+            alias_registry=None, remap_voice_config=None, review_pass="forward",
+        )
+        llm_cfg = {"base_url": "http://127.0.0.1:1234/v1", "api_key": "sk", "model_name": "m"}
+        cfg = {"llm": llm_cfg, "llm_mode": "local", "generation": {}}
+        rev_off_sys, rev_off_fp = rs.resolve_review_system_prompt({}, source_text=source)
+        rev_fr_sys, rev_fr_fp = rs.resolve_review_system_prompt({"prompt_language": "fr"}, source_text=source)
+        self.assertIn("LANGUAGE REVIEW NOTES (French):", rev_fr_sys)
+        self.assertEqual(lpp.get_language_pack_fingerprint(fr_pack), rev_fr_fp)
+        r_off = rs.get_completed_review_fingerprint(
+            cfg, llm_cfg, LLMGenParams(system_prompt=rev_off_sys), args, None, "m",
+            companions={"aliases": None, "voice": None}, prompt_language_pack=rev_off_fp,
+        )
+        r_fr = rs.get_completed_review_fingerprint(
+            cfg, llm_cfg, LLMGenParams(system_prompt=rev_fr_sys), args, None, "m",
+            companions={"aliases": None, "voice": None}, prompt_language_pack=rev_fr_fp,
+        )
+        self.assertNotEqual(r_off, r_fr)
+        # Labels-only mode never appends review pack notes.
+        lo_sys, lo_fp = rs.resolve_review_system_prompt(
+            {"prompt_language": "fr"}, source_text=source, labels_only=True
+        )
+        self.assertEqual(review_prompts.REVIEW_SYSTEM_PROMPT, lo_sys)
+        self.assertIsNone(lo_fp)
+
+    def test_custom_user_prompts_are_never_modified_by_active_language_packs(self):
+        custom_seg = "CUSTOM SEGMENT SYSTEM"
+        custom_attr = "CUSTOM ATTRIBUTION SYSTEM"
+        custom_rev = "CUSTOM REVIEW SYSTEM"
+        custom_per = "CUSTOM PERSONA SYSTEM"
+
+        p_seg = LLMGenParams(segmentation="llm", prompt_language="fr", segment_system_prompt=custom_seg)
+        seg_sys, _ = tp.get_segment_request_prompts(p_seg, chunk=SAMPLES["fr"])
+        self.assertEqual(custom_seg, seg_sys)
+
+        p_sys = LLMGenParams(segmentation="llm", prompt_language="ru", system_prompt=custom_seg)
+        seg_sys2, _ = tp.get_segment_request_prompts(p_sys, chunk=SAMPLES["ru"])
+        self.assertEqual(custom_seg, seg_sys2)
+
+        p_attr = LLMGenParams(prompt_language="fr", attribute_system_prompt=custom_attr)
+        attr_sys, _ = tp.build_attribute_request([{"type": "SPOKEN", "text": "Oui."}], p_attr, ["CLAIRE"])
+        self.assertEqual(custom_attr, attr_sys)
+
+        var_sys, _ = apv.build_variant_request(
+            "michel2_full", [{"type": "SPOKEN", "text": "Oui."}],
+            LLMGenParams(prompt_language="fr"), ["CLAIRE"],
+            surround={"before": "", "after": ""},
+            texts={"system": custom_attr},
+        )
+        self.assertEqual(custom_attr, var_sys)
+
+        # Default variant with active pack DOES append Step 2 notes.
+        var_sys_fr, _ = apv.build_variant_request(
+            "michel2_full", [{"type": "SPOKEN", "text": "Oui."}],
+            LLMGenParams(prompt_language="fr"), ["CLAIRE"],
+            surround={"before": "", "after": ""},
+        )
+        self.assertIn("LANGUAGE ATTRIBUTION NOTES (French):", var_sys_fr)
+
+        rev_sys, rev_fp = rs.resolve_review_system_prompt(
+            {"prompt_language": "fr", "review_system_prompt": custom_rev}, source_text=SAMPLES["fr"]
+        )
+        self.assertEqual(custom_rev, rev_sys)
+        self.assertIsNone(rev_fp)
+
+        per_sys, per_fp = gp.resolve_persona_system_prompt(
+            {"prompt_language": "fr", "persona_system_prompt": custom_per}, source_text=SAMPLES["fr"]
+        )
+        self.assertEqual(custom_per, per_sys)
+        self.assertIsNone(per_fp)
+
+    def test_ui_saved_shipped_defaults_still_activate_review_and_persona_packs(self):
+        # GET /api/config fills the shipped text and POST /api/config saves it back.
+        for resolve, key, default, header in (
+            (rs.resolve_review_system_prompt, "review_system_prompt", review_prompts.REVIEW_SYSTEM_PROMPT,
+             "LANGUAGE REVIEW NOTES (French):"),
+            (gp.resolve_persona_system_prompt, "persona_system_prompt", persona_prompts.PERSONA_SYSTEM_PROMPT,
+             "LANGUAGE PERSONA NOTES (French):"),
+        ):
+            with self.subTest(prompt=key):
+                saved, fingerprint = resolve({key: default, "prompt_language": "fr"})
+                self.assertTrue(saved.startswith(default.rstrip()))
+                self.assertIn(header, saved)
+                self.assertEqual("fr", fingerprint["code"])
+                edited = default + "\nKeep titles intact."
+                self.assertEqual((edited, None), resolve({key: edited, "prompt_language": "fr"}))
+                # "off" preserves stored whitespace verbatim.
+                self.assertEqual((default + "\n\n", None), resolve({key: default + "\n\n"}))
+
+    def test_review_fingerprints_propagate_language_pack_consistently(self):
+        source = SAMPLES["fr"]
+        args = SimpleNamespace(
+            context_window=0, context_chars=0, dedupe_speakers=False,
+            alias_registry=None, remap_voice_config=None, review_pass="forward",
+        )
+        llm_cfg = {"base_url": "http://127.0.0.1:1234/v1", "api_key": "sk", "model_name": "m"}
+        cfg = {"llm": llm_cfg, "llm_mode": "local", "generation": {}}
+        rev_fr_sys, rev_fr_fp = rs.resolve_review_system_prompt({"prompt_language": "fr"}, source_text=source)
+        params_fr = LLMGenParams(system_prompt=rev_fr_sys, prompt_language="fr")
+
+        fp_with = rs.get_completed_review_fingerprint(
+            cfg, llm_cfg, params_fr, args, None, "m",
+            companions={"aliases": None, "voice": None}, prompt_language_pack=rev_fr_fp,
+        )
+        fp_without = rs.get_completed_review_fingerprint(
+            cfg, llm_cfg, params_fr, args, None, "m",
+            companions={"aliases": None, "voice": None},
+        )
+        self.assertNotEqual(fp_with, fp_without)
+
+        s_with = rs.get_review_settings_fingerprint(
+            cfg, llm_cfg, params_fr, args, None, "m", None, (), prompt_language_pack=rev_fr_fp
+        )
+        s_without = rs.get_review_settings_fingerprint(
+            cfg, llm_cfg, params_fr, args, None, "m", None, ()
+        )
+        self.assertNotEqual(s_with, s_without)
+
+        with open(os.path.join(HERE, "review_script.py"), encoding="utf-8") as fh:
+            rs_src = fh.read()
+        self.assertEqual(5, rs_src.count("prompt_language_pack=active_prompt_language_pack"))
+
+    def test_null_text_entries_do_not_crash_review_or_persona_sample_building(self):
+        rows = [{"type": "SPOKEN", "text": None}, {"type": "NARRATOR", "text": "Bonjour."}]
+        rev_sample = "\n".join(e["text"] for e in rows if isinstance(e, dict) and isinstance(e.get("text"), str))
+        self.assertEqual("Bonjour.", rev_sample)
+        with open(os.path.join(HERE, "review_script.py"), encoding="utf-8") as fh:
+            self.assertIn("isinstance(e.get(\"text\"), str)", fh.read())
+        with open(os.path.join(HERE, "generate_personas.py"), encoding="utf-8") as fh:
+            self.assertIn("isinstance(e.get(\"text\"), str)", fh.read())
+
+
+class PersonaPromptGuidanceTests(unittest.TestCase):
+    def test_persona_prompts_require_english_description_and_native_ref_text(self):
+        sys_p, user_p, adv_p = persona_prompts.load_persona_prompts()
+        self.assertTrue(sys_p)
+        for text, required in (
+            (user_p, ("{speaker}", "{narrator_context}", "{sample_lines}")),
+            (adv_p, ("{character_ref}",)),
+        ):
+            self.assertIn("in English", text)
+            self.assertIn("native <Language> speaker", text)
+            self.assertIn("verbatim in the book's language", text)
+            for placeholder in required:
+                self.assertIn(placeholder, text)
+
+        with open(os.path.join(ROOT, "persona_prompts.txt"), encoding="utf-8") as handle:
+            raw = handle.read()
+        self.assertEqual(2, raw.count("---SEPARATOR---"))
+
+        per_sys, per_fp = gp.resolve_persona_system_prompt({"prompt_language": "ja"}, source_text=SAMPLES["ja"])
+        self.assertIn("LANGUAGE PERSONA NOTES (Japanese):", per_sys)
+        self.assertIn("native Japanese speaker", per_sys)
+        self.assertEqual("ja", per_fp["code"])
+
+
+class RunThreePassAutoResolutionTests(unittest.TestCase):
+    def test_auto_mode_resolves_once_per_book_and_reaches_step1_and_step2(self):
+        source = SAMPLES["fr"]
+        # Construct exact verbatim split of source for Step 1 response.
+        m = re.match(r"^(.*?)(«\u00a0[^»]+\u00a0»)(.*)$", source, re.S)
+        self.assertIsNotNone(m)
+        before, quoted, after = m.groups()
+        spoken_inner = quoted[2:-2]
+        seg_rows = [
+            {"type": "NARRATOR", "text": before.strip()},
+            {"type": "SPOKEN", "text": spoken_inner},
+            {"type": "NARRATOR", "text": after.strip()},
+        ]
+        attr_rows = [{"n": i, "speaker": "CLAIRE" if r["type"] == "SPOKEN" else "NARRATOR"}
+                     for i, r in enumerate(seg_rows)]
+        instruct_rows = [{"n": i, "instruct": "Calm, even tone."} for i in range(len(seg_rows))]
+
+        recorded = []
+        replies = [seg_rows, attr_rows, instruct_rows]
+
+        def create(**kwargs):
+            recorded.append(kwargs["messages"])
+            return SimpleNamespace(
+                choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(replies.pop(0), ensure_ascii=False)),
+                    finish_reason="stop",
+                )],
+                usage=None,
+            )
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        params = LLMGenParams(segmentation="llm", prompt_language="auto", max_tokens=1000)
+        result = tp.run_three_pass(
+            client, "test-model", source, params, chunk_size=6000,
+            cast={"names": ["CLAIRE"], "known_names": ["CLAIRE"], "alias_to_name": {}, "alias_groups": [], "sha256": "0" * 64},
+        )
+        self.assertEqual(len(seg_rows), len(result))
+        self.assertEqual(3, len(recorded))
+        self.assertIn("LANGUAGE DIALOGUE CONVENTIONS (French):", recorded[0][0]["content"])
+        self.assertIn("LANGUAGE ATTRIBUTION NOTES (French):", recorded[1][0]["content"])
+        # Step 3 remains English-only.
+        self.assertNotIn("LANGUAGE DIALOGUE CONVENTIONS", recorded[2][0]["content"])
+        self.assertNotIn("LANGUAGE ATTRIBUTION NOTES", recorded[2][0]["content"])
+
+
+class CompletedReviewReuseTests(ProofHarness):
+    def test_an_unchanged_review_with_a_pack_is_not_paid_for_twice(self):
+        self.cli("forward", extra=("--prompt-language", "fr"))
+        self.assertTrue(self.calls)
+        self.calls.clear()
+        out = self.cli("forward", extra=("--prompt-language", "fr"))
+        self.assertEqual([], self.calls)
+        self.assertIn("No changes since the completed review", out)
+        # Another pack is another prompt, so it runs again.
+        self.cli("forward", extra=("--prompt-language", "es"))
+        self.assertTrue(self.calls)
+
+
+class AutoPlanningTests(unittest.TestCase):
+    def test_admission_and_worker_cut_an_auto_book_alike(self):
+        mixed = "\n\n".join(
+            [SAMPLES["fr"]] * 40 + [SAMPLES["ru"]] * 40 + [SAMPLES["fr"]] * 20 + [SAMPLES["ru"]] * 20
+        )
+        french = "\n\n".join([SAMPLES["fr"]] * 90)
+        for label, text, code in (("mixed", mixed, "off"), ("french", french, "fr")):
+            with self.subTest(book=label):
+                params = LLMGenParams(
+                    segmentation="llm", context_length=4096, max_tokens=4096,
+                    prompt_language="auto", quotation_style="",
+                )
+                self.assertEqual(code, lpp.resolve_book_prompt_language("auto", text))
+                admitted = run_spec.canonical_spec(
+                    prepared_text=text, model_name="m", chunk_size=12000, params=params, options={},
+                    relocate_source_cuts=True,
+                )
+                self.assertEqual(code, admitted["spec"]["params"].get("prompt_language", "off"))
+                auto, fixed = (
+                    tp.get_segment_chunk_digests(tp.get_segment_chunk_records(
+                        text, 12000, replace(params, prompt_language=mode), relocate_source_cuts=True
+                    ))
+                    for mode in ("auto", code)
+                )
+                self.assertEqual(fixed, auto)
+                with patch.object(tp, "_call_segment", side_effect=RuntimeError("reached the model")), \
+                        patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "reached the model"):
+                    tp.run_three_pass(
+                        None, "m", text, params, chunk_size=12000, relocate_source_cuts=True,
+                        run_spec_receipt={**admitted, "prepared_text_sha256": "fixture"},
+                    )
+
+    def test_auto_mode_matches_concrete_code_in_chunk_plan_canonical_spec_and_preflight(self):
+        fr_para = SAMPLES["fr"] + " " + SAMPLES["fr"]
+        ambig_chunk = " ".join(f"Chapitre {i}. Nom{i}, Rue {i * 10}." for i in range(1, 55))
+        book = (fr_para + "\n\n") * 6 + ambig_chunk + "\n\n" + (fr_para + "\n\n") * 6
+        self.assertEqual("fr", lpp.detect_book_language(book))
+        self.assertEqual("", lpp.detect_book_language(ambig_chunk))
+
+        p_auto = LLMGenParams(
+            segmentation="llm", prompt_language="AUTO",
+            context_length=2280, max_tokens=800, hard_max_tokens=800,
+        )
+        p_fr = LLMGenParams(
+            segmentation="llm", prompt_language="fr",
+            context_length=2280, max_tokens=800, hard_max_tokens=800,
+        )
+        rec_auto = tp.get_segment_chunk_records(book, 1400, p_auto, relocate_source_cuts=True)
+        rec_fr = tp.get_segment_chunk_records(book, 1400, p_fr, relocate_source_cuts=True)
+        self.assertEqual(tp.get_segment_chunk_digests(rec_auto), tp.get_segment_chunk_digests(rec_fr))
+
+        admitted = run_spec.canonical_spec(
+            prepared_text=book, model_name="m", chunk_size=1400,
+            params=p_auto, options={}, relocate_source_cuts=True,
+        )
+        self.assertEqual(admitted["spec"]["chunk_digests"], tp.get_segment_chunk_digests(rec_fr))
+
+        settings_auto = tp.resolve_three_pass_generation_settings({"prompts": {"prompt_language": "AUTO"}})
+        settings_fr = tp.resolve_three_pass_generation_settings({"prompts": {"prompt_language": "fr"}})
+        settings_off = tp.resolve_three_pass_generation_settings({})
+        for s in (settings_auto, settings_fr, settings_off):
+            s["segmentation"] = "llm"
+            s["attribute_prompt_variant"] = "michel2_full"
+        pf_auto = tp.build_three_pass_request_preflight(book, settings_auto, 16384, 1)
+        pf_fr = tp.build_three_pass_request_preflight(book, settings_fr, 16384, 1)
+        pf_off = tp.build_three_pass_request_preflight(book, settings_off, 16384, 1)
+        self.assertEqual(pf_fr, pf_auto)
+        self.assertNotEqual(pf_off, pf_auto)
+
+
+class LanguagePackPropertyTests(unittest.TestCase):
+    def test_hypothesis_profile_active(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertTrue(configured)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @given(st.text(max_size=400))
+    @hyp_example("")
+    @hyp_example("https://example.org/the/and/that/with/from/this")
+    @hyp_example("Тя спря до вратата и слушаше дъжда по покрива на старата къща.")
+    @hyp_example("Päärynä päättyi yöhön, päivä jäi kylmään säähän, höyry nousi pöydältä.")
+    def test_detect_book_language_always_returns_empty_or_supported_code(self, text):
+        result = lpp.detect_book_language(text)
+        self.assertIn(result, ("", *lpp.SUPPORTED_PACK_CODES))
+
+    @given(st.sampled_from(lpp.PROMPT_LANGUAGE_MODES), st.text(alphabet=" \t\n", max_size=3))
+    @hyp_example("auto", " ")
+    @hyp_example("off", "")
+    def test_validate_prompt_language_mode_is_case_and_whitespace_idempotent(self, mode, pad):
+        variant = f"{pad}{mode.upper()}{pad}"
+        normalized = lpp.validate_prompt_language_mode(variant)
+        self.assertEqual(mode, normalized)
+        self.assertEqual(normalized, lpp.validate_prompt_language_mode(normalized))
+
+    @given(st.text(max_size=120))
+    @hyp_example("You produce concise JSON.\nLine two.")
+    def test_is_default_matches_whitespace_variants_and_rejects_edits(self, base_text):
+        normalized = " ".join(base_text.split())
+        if not normalized:
+            self.assertTrue(lpp.is_default(base_text, ()))
+        else:
+            spaced = "  " + "\n\t".join(normalized.split(" ")) + "  "
+            self.assertTrue(lpp.is_default(spaced, (base_text,)))
+            self.assertFalse(lpp.is_default(normalized + " EXTRA_USER_EDIT", (base_text,)))
+
+    @given(st.sampled_from(lpp.SUPPORTED_PACK_CODES))
+    def test_get_language_pack_and_sha256_are_deterministic(self, code):
+        pack = lpp.get_language_pack(f" {code.upper()} ")
+        self.assertIsNotNone(pack)
+        self.assertEqual(code, pack.code)
+        self.assertEqual(lpp.get_language_pack_sha256(pack), lpp.get_language_pack_sha256(pack))
+
+
+if __name__ == "__main__":
+    unittest.main()

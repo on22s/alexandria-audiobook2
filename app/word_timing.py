@@ -3,6 +3,7 @@ from collections import Counter
 import difflib
 import hashlib
 import json
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import math
 import os
 from pathlib import Path
@@ -141,7 +142,7 @@ def read_asr_payload(path):
         data = stream.read(MAX_RESULT_BYTES + 1)
     if len(data) > MAX_RESULT_BYTES:
         raise ValueError('ASR timing output exceeds its size limit.')
-    payload = json.loads(data.decode('utf-8'))
+    payload = loads_bounded(data.decode('utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH)
     if not isinstance(payload, dict):
         raise ValueError('Malformed ASR result.')
     return payload

@@ -1,11 +1,12 @@
 """HuggingFace download utilities for built-in LoRA adapters."""
-import json
+from json_depth import load_bounded
 import logging
 import os
 import shutil
 import tempfile
 import time
-from utils import atomic_json_write as _atomic_json_write, file_lock, safe_load_json
+from json_metadata import safe_load_json
+from utils import atomic_json_write as _atomic_json_write, file_lock
 
 logger = logging.getLogger("AlexandriaUI")
 
@@ -102,7 +103,7 @@ def fetch_builtin_manifest(builtin_dir, hf_repo=BUILTIN_LORA_HF_REPO):
         # app-owned catalog repo; a pin would freeze updates.
         cached_path = hf_hub_download(repo_id=hf_repo, filename="manifest.json")  # nosec B615
         with open(cached_path, "r", encoding="utf-8") as f:
-            entries = json.load(f)
+            entries = load_bounded(f)
         entries = _normalize_manifest_entries(entries)
         # Save local copy for offline fallback
         os.makedirs(builtin_dir, exist_ok=True)

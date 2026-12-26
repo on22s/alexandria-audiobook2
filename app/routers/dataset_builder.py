@@ -1,3 +1,4 @@
+from json_depth import JSONDepthError, is_json_depth_exceeded, load_bounded
 import json
 from contextlib import contextmanager
 import hashlib
@@ -13,6 +14,7 @@ import threading
 import time
 from typing import Annotated, Dict, List, Optional
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 import core
@@ -40,7 +42,7 @@ from task_ownership import (ensure_task_resources_available, TaskAdmissionBusy, 
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 _builder_state_locks = {}
 _builder_state_locks_guard = threading.Lock()
 _builder_task_lock = threading.RLock()
@@ -240,25 +242,7 @@ class _MissingBuilderState:
 _MISSING_BUILDER_STATE = _MissingBuilderState()
 
 
-_MAX_BUILDER_STATE_DEPTH = 100
-
-
-def _is_builder_state_depth_exceeded(value, limit=_MAX_BUILDER_STATE_DEPTH):
-    """Iteratively check whether decoded JSON nests past limit."""
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current.values())
-        elif isinstance(current, (list, tuple)):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current)
-    return False
+_is_builder_state_depth_exceeded = is_json_depth_exceeded
 
 
 def _require_builder_project_name(raw_name: str) -> str:
@@ -320,18 +304,17 @@ def _load_builder_state_for_generation(name):
                        key='error.dataset.state_unreadable') from error
     try:
         with source:
-            state = json.load(
+            state = load_bounded(
                 source,
                 parse_constant=_reject_nonfinite_builder_json,
                 parse_float=_parse_finite_builder_float,
             )
-        if _is_builder_state_depth_exceeded(state):
-            raise ValueError("Builder state JSON is too deeply nested")
         if not isinstance(state, dict) or not isinstance(state.get("samples", []), list):
             raise ValueError("Expected a JSON object with a samples list")
     except (OSError, json.JSONDecodeError, ValueError, RecursionError) as error:
         logger.warning("Failed to read builder state '%s' for generation: %s", name, get_safe_error(error))
-        raise AppError(500, "Dataset project state could not be read",
+        status = 409 if isinstance(error, (JSONDepthError, RecursionError)) else 500
+        raise AppError(status, "Dataset project state could not be read",
                        key='error.dataset.state_unreadable') from error
     state.setdefault("description", "")
     state.setdefault("global_seed", "")
@@ -577,13 +560,11 @@ def _load_builder_state(name):
     state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
     try:
         with _open_regular_builder_state(state_path) as f:
-            state = json.load(
+            state = load_bounded(
                 f,
                 parse_constant=_reject_nonfinite_builder_json,
                 parse_float=_parse_finite_builder_float,
             )
-        if _is_builder_state_depth_exceeded(state):
-            raise ValueError("Builder state JSON is too deeply nested")
         if not isinstance(state, dict):
             raise ValueError(f"Expected a JSON object, got {type(state).__name__}")
         if not isinstance(state.get("samples", []), list):

@@ -29,6 +29,7 @@ WHAT THIS DOES NOT DO. It does not stop the duplicates being recreated.
 the annotator emitted, so a later persona run can reintroduce the split. Fixing
 that means canonicalising at write time and is a separate change.
 """
+from json_depth import SCRIPT_MAX_JSON_DEPTH, load_bounded
 import argparse, collections, contextlib, copy, json, os, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -227,7 +228,7 @@ def seed_characters(args):
     audio and does not establish audible identity across a whole book.
     """
     with open(args.config, encoding="utf-8") as source:
-        raw = json.load(source)
+        raw = load_bounded(source)
     nested = isinstance(raw.get("characters"), dict)
     config = raw["characters"] if nested else raw
 
@@ -281,17 +282,17 @@ def main():
         return seed_characters(args)
 
     with open(args.config, encoding="utf-8") as source:
-        raw = json.load(source)
+        raw = load_bounded(source)
     config = raw.get("characters") if isinstance(raw.get("characters"), dict) else raw
     aliases = {}
     if os.path.exists(args.aliases):
         with open(args.aliases, encoding="utf-8") as source:
-            aliases = json.load(source)
+            aliases = load_bounded(source, max_depth=SCRIPT_MAX_JSON_DEPTH)
 
     line_counts = collections.Counter()
     if os.path.exists(args.script):
         with open(args.script, encoding="utf-8") as source:
-            doc = json.load(source)
+            doc = load_bounded(source, max_depth=SCRIPT_MAX_JSON_DEPTH)
         entries = doc if isinstance(doc, list) else (doc.get("entries") or [])
         for e in entries:
             if isinstance(e, dict) and e.get("speaker"):
