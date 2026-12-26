@@ -342,6 +342,17 @@ def _open_lexicon(path, flags):
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
+def read_lexicon_file(path):
+    """Read bounded bytes and descriptor metadata from a regular lexicon file."""
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError("Pronunciation lexicon must be a regular file")
+    with open(path, "rb", opener=_open_lexicon) as fh:
+        info = os.fstat(fh.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("Pronunciation lexicon must be a regular file")
+        return fh.read(MAX_LEXICON_BYTES + 1), info
+
+
 def get_lexicon_source(document):
     """Select structured entries or the usable fields of a flat lexicon."""
     names = document.get("names", document)
@@ -354,15 +365,9 @@ def _load_lexicon(path=None, force=False):
     """Load the cache while the caller holds its lock."""
     path = get_pronunciation_path(path)
     try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            raise OSError("Pronunciation lexicon must be a regular file")
         # Windows st_ctime is creation time. Hash the bytes we parse so an
         # in-place edit with the same size and restored mtime cannot stay cached.
-        with open(path, "rb", opener=_open_lexicon) as fh:
-            info = os.fstat(fh.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError("Pronunciation lexicon must be a regular file")
-            content = fh.read(MAX_LEXICON_BYTES + 1)
+        content, info = read_lexicon_file(path)
         if len(content) > MAX_LEXICON_BYTES:
             raise OSError("Pronunciation lexicon exceeds 1 MiB")
         fingerprint = (info.st_dev, info.st_ino, info.st_size,

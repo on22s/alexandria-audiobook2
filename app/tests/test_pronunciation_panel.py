@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -177,6 +179,25 @@ class PronunciationPanelTests(unittest.TestCase):
                     self.assertEqual(422, result.status_code)
                     self.assertEqual('Pronunciation entries must map spellings to strings.', result.json()['detail'])
                 self.assertEqual(data, self.path.read_bytes())
+
+    def test_editor_refuses_non_regular_lexicons_without_replacing_them(self):
+        raw = self.path.read_bytes()
+        request = {'names': {'Rom': 'Changed'}, 'revision': hashlib.sha256(raw).hexdigest()}
+        real_lstat = os.lstat
+
+        for mode in (stat.S_IFLNK, stat.S_IFIFO):
+            def lstat(path, *args, file_mode=mode, **kwargs):
+                if os.fspath(path) == str(self.path):
+                    return SimpleNamespace(st_mode=file_mode)
+                return real_lstat(path, *args, **kwargs)
+
+            with self.subTest(mode=mode), patch('os.lstat', side_effect=lstat):
+                loaded = self.client.get('/api/pronunciation')
+                saved = self.client.post('/api/pronunciation/save', json=request)
+            for response in (loaded, saved):
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual('Pronunciation file is invalid; repair it before editing.', response.json()['detail'])
+            self.assertEqual(raw, self.path.read_bytes())
 
     def test_save_byte_limit_uses_the_written_line_endings(self):
         # Fill metadata so the UTF-8 document fits exactly with LF, but not with CRLF.

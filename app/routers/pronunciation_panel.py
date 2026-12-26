@@ -65,18 +65,15 @@ def get_pronunciation_document(path=None):
     """Strict editor read; malformed data must not be silently replaced on Save."""
     path = pronunciation.get_pronunciation_path(path)
     try:
-        with open(path, 'rb') as source:
-            raw = source.read(MAX_DOCUMENT_BYTES + 1)
+        raw, _info = pronunciation.read_lexicon_file(path)
+        if len(raw) > MAX_DOCUMENT_BYTES:
+            raise HTTPException(status_code=422, detail='Pronunciation file exceeds the 1 MiB editor limit.')
+        document = json.loads(raw)
     except FileNotFoundError:
         raw = b''
         document = {'names': {}}
-    else:
-        if len(raw) > MAX_DOCUMENT_BYTES:
-            raise HTTPException(status_code=422, detail='Pronunciation file exceeds the 1 MiB editor limit.')
-        try:
-            document = json.loads(raw)
-        except (ValueError, UnicodeError) as error:
-            raise HTTPException(status_code=422, detail='Pronunciation file is invalid; repair it before editing.') from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=422, detail='Pronunciation file is invalid; repair it before editing.') from error
     if not isinstance(document, dict):
         raise HTTPException(status_code=422, detail='Pronunciation file must contain an object.')
     names = pronunciation.get_lexicon_source(document)

@@ -18077,6 +18077,7 @@
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_audition_resolves_a_dynamic_narrator_ensemble_member_like_generation"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_audition_uses_real_dispatch_with_draft_at_production_substitution_stage"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_date_order_choice_is_saved_in_book_state_and_refused_when_stale_or_busy"
+    , "tests.test_pronunciation_panel.PronunciationPanelTests.test_editor_refuses_non_regular_lexicons_without_replacing_them"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_empty_missing_flat_and_invalid_documents"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_failed_engine_stale_row_and_busy_task_never_publish_audio"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_flat_reserved_name_and_multiline_entries_round_trip_without_data_loss"
