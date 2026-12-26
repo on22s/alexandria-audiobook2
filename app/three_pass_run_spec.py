@@ -9,8 +9,9 @@ from urllib.parse import urlsplit
 
 from bracket_roles import MODEL_SYSTEM_KEY
 from generate_script import LLMGenParams, get_failover_request_policy
+from language_prompt_packs import PROMPT_LANGUAGE_KEY
 from quotation_style import QUOTATION_STYLE_KEY
-from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_QUOTE_PLANS, get_context_cut_plan, get_saved_plan_fields,
+from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_QUOTE_PLANS, get_book_language_params, get_context_cut_plan, get_saved_plan_fields,
                                  get_output_estimate_fields, get_quotation_style_fields, get_segment_chunk_digests, get_segment_chunk_records,
                                  three_pass_fingerprint)
 
@@ -97,7 +98,8 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
                    attribution=None, context_rescue=None, provider_request_sha256=None,
                    legacy_runtime=False, relocate_source_cuts=False, count_unspaced_scripts=True):
     """Return the complete resolved spec, worker chunking and exact fingerprint."""
-    resolved_params = params if params is not None else LLMGenParams()
+    resolved_params = get_book_language_params(
+        params if params is not None else LLMGenParams(), prepared_text)
     if relocate_source_cuts and relocate_source_cuts not in (LEGACY_CUT_PLAN, *NATIVE_QUOTE_PLANS):
         from dataclasses import replace
         resolved_params = replace(resolved_params, literal_source_preserving=bool(
@@ -118,7 +120,10 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
                     # The book's bracket choice only off its default (#2808), so
                     # every receipt admitted before it existed still matches.
                     and not (key == "bracket_roles" and value is None)
-                    and not (key == MODEL_SYSTEM_KEY and value is False)}
+                    and not (key == MODEL_SYSTEM_KEY and value is False)
+                    and not (key == PROMPT_LANGUAGE_KEY and (
+                        value in (None, "", "off")
+                        or (isinstance(value, str) and value.strip().lower() == "off")))}
     safe_profile = get_safe_llm_profile(llm_profile)
     spec = redact_secrets({
         'model_name': model_name or '', 'chunk_size': chunk_size,

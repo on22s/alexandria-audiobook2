@@ -155,6 +155,9 @@ SegmentationMode = Literal["auto", "quotes", "lexical", "llm"]
 Pass1Format = Literal["ordinary", "compact"]
 # Pass 3 delivery direction (#1258); must match pass_quality.DELIVERY_DIRECTIONS.
 DeliveryDirection = Literal["off", "gaps", "directed", "action_only"]
+# Opt-in per-language dialogue-convention prompt pack (#3406); must match
+# language_prompt_packs.PROMPT_LANGUAGE_MODES.
+PromptLanguage = Literal["off", "auto", "en", "it", "fr", "es", "de", "ru", "zh", "ja", "ko", "pt", "pl"]
 
 
 class ThreePassModelProfile(BaseModel):
@@ -319,6 +322,7 @@ class PromptConfig(BaseModel):
     persona_advanced_prompt: Optional[str] = None
     persona_reference_chars: int = Field(default=12000, ge=12000, le=1_000_000)
     persona_allow_unknown_network_context: bool = False
+    prompt_language: PromptLanguage = "off"
     cast_preset: str = Field(default="default", min_length=1, max_length=80)
     cast_prompt_presets: List[CastPromptPreset] = Field(default_factory=list, max_length=50)
     pass1_preset: str = Field(default="default", min_length=1, max_length=80)

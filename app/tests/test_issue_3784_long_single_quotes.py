@@ -326,7 +326,9 @@ class SavedCutsTests(unittest.TestCase):
         # A reply that is almost right is better evidence than the marks.
         close = read_rows("+I was goin’ home,", "-Mara said.")
         with mock.patch.object(worker, "segment_chunk", side_effect=lambda *args, near_miss_sink, **options:
-                               near_miss_sink.append((close, {"metrics": {"ordered_trigram_recall": 0.9}})) or []):
+                               near_miss_sink.append((close, {
+                                   "findings": [{"code": "low_ordered_trigram_recall"}],
+                                   "metrics": {"ordered_trigram_recall": 0.89}})) or []):
             self.assertEqual((close, ["near_miss"]), run_step1(whole, get_client([]))[:2])
         # The marks never answer for a request that fits.
         self.assertEqual(([], ["fail"]), run_step1("\n\n".join(parts), get_client("no answer"))[:2])

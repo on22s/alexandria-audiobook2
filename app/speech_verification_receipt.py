@@ -188,8 +188,10 @@ def _is_compact_pass(entry, role):
                 or not 0 <= block['observed_from'] <= block['observed_to'] <= entry['observed_words']
                 or any(not isinstance(block[key],str) or len(block[key]) > 160 for key in ('expected','observed'))
                 or type(block['transcript_repetition']) is not bool
-                or not isinstance(block['ambiguity'],list) or len(block['ambiguity']) > 3
-                or any(reason not in ('numeric_normalization','pronunciation_projection','repeated_occurrence_anchor')
+                or not isinstance(block['ambiguity'],list) or len(block['ambiguity']) > 4
+                or len(set(block['ambiguity'])) != len(block['ambiguity'])
+                or any(reason not in ('numeric_normalization','pronunciation_projection',
+                                      'repeated_occurrence_anchor','word_boundary_normalization')
                        for reason in block['ambiguity'])):
             return False
     return True

@@ -1774,11 +1774,15 @@ class LegacyPartitionTests(unittest.TestCase):
         # copy in chunk 1 made the chunk ends cross and refused the checkpoint.
         paragraphs = [_ledger_paragraph(index) for index in range(4)]
         copied = " ".join(paragraphs[0].split()[1:7]) + "."
+        # Supply two words locally. The copy still spans six tokens, but
+        # only four are extra. A six-word insertion now fails #3723.
+        paragraphs[1] = paragraphs[1].replace("In watch 1 line 3", "watch 0. In watch 1 line 3")
 
         def reply(chunk):
             rows = _sentence_rows_one_word_changed(chunk)
             if chunk == paragraphs[1]:
-                rows.insert(3, {"type": "NARRATOR", "text": copied})
+                self.assertEqual("watch 0.", rows[3]["text"])
+                rows[3]["text"] = copied
             return rows
 
         harness = _Step1CancelHarness("\n\n".join(paragraphs), chunk_size=600)
@@ -1788,9 +1792,15 @@ class LegacyPartitionTests(unittest.TestCase):
         self.assertEqual(4, receipt["chunk_count"])
         self.assertEqual(["clean"] * 3, checkpoint["resolutions"])
         self.assertIn(copied, [row["text"] for row in checkpoint["segmented"]])
-        self.assertEqual([], _refusal_fields(harness, checkpoint))
-        checkpoint.pop("segment_chunk_counts")
-        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        for counts in (True, False):
+            if not counts:
+                checkpoint.pop("segment_chunk_counts")
+            self.assertEqual([], _refusal_fields(harness, checkpoint))
+            # An older release accepted the six-word insertion, so its saved rows still resume.
+            older = json.loads(json.dumps(checkpoint))
+            row = next(row for row in older["segmented"] if row["text"] == copied)
+            row["text"] = copied + " watch 0."
+            self.assertEqual([], _refusal_fields(harness, older))
 
     def test_repeated_paragraphs_are_bounded_by_the_gate_length_band(self):
         # Proves: when no row can be placed (every paragraph is the same text),
@@ -1848,7 +1858,14 @@ class LegacyPartitionTests(unittest.TestCase):
             if chunk.startswith("Dana"):
                 return [{"type": "NARRATOR", "text": chunk}]
             words = [{"type": "NARRATOR", "text": word} for word in chunk.split()]
-            return words + [{"type": "NARRATOR", "text": word} for word in extra] if chunk == long_one else words
+            if chunk == long_one:
+                # Keep all 14 extra rows beyond the last six-word anchor,
+                # with a source word between runs of at most four (#3723).
+                for index in range(4):
+                    group = extra[index * 4:index * 4 + 4]
+                    at = len(words) - 3 + index
+                    words[at:at] = [{"type": "NARRATOR", "text": word} for word in group]
+            return words
 
         chunk_size = max(len(long_one), len(long_three)) + 10
         self.assertGreater(len(long_one) + len(short_two), chunk_size)
@@ -1858,8 +1875,13 @@ class LegacyPartitionTests(unittest.TestCase):
         self.assertTrue(cancelled)
         self.assertEqual(3, receipt["chunk_count"])
         self.assertEqual(["clean", "clean"], checkpoint["resolutions"])
-        self.assertEqual(len(long_one.split()) + len(extra), checkpoint["segment_chunk_counts"][0])
+        count = checkpoint["segment_chunk_counts"][0]
+        self.assertEqual(len(long_one.split()) + len(extra), count)
         checkpoint.pop("segment_chunk_counts")
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        # An older release accepted all 14 words in one run. Those saved rows still resume.
+        checkpoint["segmented"][:count] = [
+            {"type": "NARRATOR", "text": word} for word in (*long_one.split(), *extra)]
         self.assertEqual([], _refusal_fields(harness, checkpoint))
 
 

@@ -1,7 +1,17 @@
 """Ordered transcript evidence retains source, ambiguity and authored repeats."""
+import sys
+import time
 import unittest
+from unittest.mock import patch
+
+from hypothesis import example, given, strategies as st
+
+import speech_verification_compare as comparison_module
 from speech_verification_compare import (get_speech_comparison, get_material_regions,
-    get_corroborated_regions, SpeechComparisonUnavailable)
+    get_corroborated_regions, SpeechComparisonUnavailable, MAX_TEXT, MAX_TOKENS,
+    MAX_CELLS, MAX_BLOCKS)
+from speech_text import get_speech_normalization
+from tests import hypothesis_profile
 
 
 class SpeechVerificationComparisonTests(unittest.TestCase):
@@ -140,3 +150,652 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         self.assertLessEqual(len(block['expected']),160)
         self.assertEqual(100,len(block['expected_tokens']))
         self.assertEqual(100,block['expected_to'])
+
+    def test_word_boundary_resplits_are_tagged_without_rewriting_tokens(self):
+        cases=[
+            ('The calm guide quietly noticed can not beside the garden gate.',
+             'The calm guide quietly noticed cannot beside the garden gate.',
+             ['can','not'],['cannot']),
+            ('The calm guide quietly noticed all right beside the garden gate.',
+             'The calm guide quietly noticed alright beside the garden gate.',
+             ['all','right'],['alright']),
+            ('The calm guide quietly noticed alright beside the garden gate.',
+             'The calm guide quietly noticed all right beside the garden gate.',
+             ['alright'],['all','right']),
+            ('The calm guide quietly noticed well-known beside the garden gate.',
+             'The calm guide quietly noticed wellknown beside the garden gate.',
+             ['well','known'],['wellknown']),
+            ('The calm guide quietly noticed do not beside the garden gate.',
+             "The calm guide quietly noticed don't beside the garden gate.",
+             ['do','not'],["don't"]),
+            ('The calm guide quietly noticed will not beside the garden gate.',
+             "The calm guide quietly noticed won't beside the garden gate.",
+             ['will','not'],["won't"]),
+            ('The calm guide quietly noticed can not beside the garden gate.',
+             "The calm guide quietly noticed can't beside the garden gate.",
+             ['can','not'],["can't"]),
+            ('The calm guide quietly noticed cannot beside the garden gate.',
+             "The calm guide quietly noticed can't beside the garden gate.",
+             ['cannot'],["can't"]),
+            ('The calm guide quietly noticed shall not beside the garden gate.',
+             "The calm guide quietly noticed shan't beside the garden gate.",
+             ['shall','not'],["shan't"]),
+            ('The calm guide quietly noticed let us beside the garden gate.',
+             "The calm guide quietly noticed let's beside the garden gate.",
+             ['let','us'],["let's"]),
+            ("The calm guide quietly noticed I'm beside the garden gate.",
+             'The calm guide quietly noticed I am beside the garden gate.',
+             ["i'm"],['i','am']),
+            ("The calm guide quietly noticed you're beside the garden gate.",
+             'The calm guide quietly noticed you are beside the garden gate.',
+             ["you're"],['you','are']),
+            ("The calm guide quietly noticed we've beside the garden gate.",
+             'The calm guide quietly noticed we have beside the garden gate.',
+             ["we've"],['we','have']),
+            ("The calm guide quietly noticed they'll beside the garden gate.",
+             'The calm guide quietly noticed they will beside the garden gate.',
+             ["they'll"],['they','will']),
+            ("The calm guide quietly noticed he's beside the garden gate.",
+             'The calm guide quietly noticed he is beside the garden gate.',
+             ["he's"],['he','is']),
+            ("The calm guide quietly noticed he's beside the garden gate.",
+             'The calm guide quietly noticed he has beside the garden gate.',
+             ["he's"],['he','has']),
+            ("The calm guide quietly noticed she'd beside the garden gate.",
+             'The calm guide quietly noticed she would beside the garden gate.',
+             ["she'd"],['she','would']),
+            ("The calm guide quietly noticed she'd beside the garden gate.",
+             'The calm guide quietly noticed she had beside the garden gate.',
+             ["she'd"],['she','had']),
+            ("The calm guide quietly noticed O'Brien beside the garden gate.",
+             'The calm guide quietly noticed OBrien beside the garden gate.',
+             ["o'brien"],['obrien']),
+            ('Он тихо сказал не правда возле старого сада сегодня утром.',
+             'Он тихо сказал неправда возле старого сада сегодня утром.',
+             ['не','правда'],['неправда']),
+            ('Der Junge spielte Fußball neben dem alten Tor am Morgen.',
+             'Der Junge spielte Fuß ball neben dem alten Tor am Morgen.',
+             ['fussball'],['fuss','ball']),
+            ('Le chat a dit aujourd hui que tout allait bien.',
+             "Le chat a dit aujourd'hui que tout allait bien.",
+             ['aujourd','hui'],["aujourd'hui"]),
+            ('El guía dijo sin fin que todo estaba bien.',
+             'El guía dijo sinfin que todo estaba bien.',
+             ['sin','fin'],['sinfin']),
+            ('今天 天气 很 好 我们 一起 去 公园 散步 看 花。',
+             '今天天气 很 好 我们 一起 去 公园 散步 看 花。',
+             ['今天','天气'],['今天天气']),
+        ]
+        for source, heard, expected_tokens, observed_tokens in cases:
+            with self.subTest(source=source):
+                result=get_speech_comparison(source,heard)
+                self.assertEqual('review',result['status'])
+                self.assertEqual(1,len(result['differences']))
+                block=result['differences'][0]
+                self.assertEqual('replace',block['kind'])
+                self.assertIn('word_boundary_normalization',block['ambiguity'])
+                self.assertEqual(expected_tokens,block['expected_tokens'])
+                self.assertEqual(observed_tokens,block['observed_tokens'])
+                self.assertEqual(' '.join(expected_tokens)[:160],block['expected'])
+                self.assertEqual(' '.join(observed_tokens)[:160],block['observed'])
+                self.assertEqual([],get_material_regions(result))
+
+    def test_boundary_normalization_rejects_negation_and_multiple_content_changes(self):
+        cases=[
+            ('The door is locked.','The door is unlocked.'),
+            ('Louis greeted Louis.','Louie greeted Louie.'),
+            ('The calm guide quietly noticed cat dog beside the garden gate.',
+             'The calm guide quietly noticed hat fog beside the garden gate.'),
+            ('The calm guide quietly noticed well known beside the garden gate.',
+             'The calm guide quietly noticed wellknownnn beside the garden gate.'),
+            ('The calm guide quietly noticed well known beside the garden gate.',
+             'The calm guide quietly noticed wellknownnnn beside the garden gate.'),
+            ('The calm guide quietly noticed well known beside the garden gate.',
+             'The calm guide quietly noticed wellkzzzz beside the garden gate.'),
+            ('The calm guide quietly noticed well known beside the garden gate.',
+             'The calm guide quietly noticed wellk nownz beside the garden gate.'),
+            ('The calm guide quietly noticed foo bar beside the garden gate.',
+             'The calm guide quietly noticed foob arzz beside the garden gate.'),
+            ('The calm guide quietly noticed cat a dog beside the garden gate.',
+             'The calm guide quietly noticed catad beside the garden gate.'),
+            ('The calm guide quietly noticed x ab beside the garden gate.',
+             'The calm guide quietly noticed xccc beside the garden gate.'),
+            ('Он тихо сказал не правда возле старого сада сегодня утром.',
+             'Он тихо сказал правда возле старого сада сегодня утром.'),
+            ('Он тихо сказал не правда возле старого сада сегодня утром.',
+             'Он тихо сказал даправда возле старого сада сегодня утром.'),
+            ('The calm guide quietly noticed a cat beside the garden gate.',
+             'The calm guide quietly noticed cat beside the garden gate.'),
+        ]
+        for source, heard in cases:
+            with self.subTest(source=source):
+                result=get_speech_comparison(source,heard)
+                self.assertEqual('review',result['status'])
+                self.assertTrue(result['differences'])
+                self.assertFalse(any('word_boundary_normalization' in block['ambiguity']
+                                     for block in result['differences']))
+                self.assertEqual([],get_material_regions(result))
+
+    def test_a_changed_letter_digit_or_semantic_swap_is_not_a_moved_boundary(self):
+        cases=[
+            ('as possible','impossible'),('be able','unable'),('was he','she'),
+            ('he had','head'),('no one','noon'),('him self','herself'),
+            ('Jo Ann','Joan'),('should not','shoulder'),('be all','Beal'),
+            ('all day','alday'),('is no','isok'),('he is','hewas'),
+            ('it is','itwas'),('to be','toby'),('do not','donow'),
+            ('not bad','nowbad'),('no way','okway'),('big no','bigx'),
+            ('can go','canx'),('I am','yam'),('a cat','ocat'),
+            ('mr smith','mrsmyth'),('jo al','joed'),('page iv','pagevi'),
+            ('part ii','partiv'),('chapter ix','chapterxi'),
+            ('aa a bb','aabb'),('ab','a _'),('_ _','__'),('___','a b'),
+            ('a_','a'),('_a','a'),('a_ _b','ab'),('a _ b','ab'),
+            ("he'll",'hell'),("she'll",'shell'),("we'll",'well'),("i'll",'ill'),
+            ("she'd",'shed'),("we'd",'wed'),("we're",'were'),("it's",'its'),
+            ("won't",'wont'),("can't",'cant'),("i'd",'id'),("cat's",'cats'),
+            ("let's",'let is'),("let's",'let has'),
+            ('19 84','1985'),('10 5','105'),('1 5','16'),('1998-05-01','19980501'),
+        ]
+        for expected, heard in cases:
+            with self.subTest(expected=expected,heard=heard):
+                block,=get_speech_comparison(
+                    f'The calm guide quietly noticed {expected} beside the old garden gate.',
+                    f'The calm guide quietly noticed {heard} beside the old garden gate.')['differences']
+                self.assertEqual('replace',block['kind'])
+                self.assertNotIn('word_boundary_normalization',block['ambiguity'])
+        for expected, heard in (('xa a','xa'),('mama a','mama'),('ab','ab _')):
+            with self.subTest(expected=expected,heard=heard):
+                result=get_speech_comparison(
+                    f'The calm guide quietly noticed {expected} beside the old garden gate.',
+                    f'The calm guide quietly noticed {heard} beside the old garden gate.')
+                self.assertFalse(any('word_boundary_normalization' in block['ambiguity']
+                                     for block in result['differences']))
+                self.assertFalse(comparison_module._is_word_boundary_resplit(
+                    expected.split(),heard.split()))
+        for contraction, written, other in [
+                ("I'm",'I am','I was'),("we're",'we are','we were'),("I've",'I have','I had'),
+                ("we'll",'we will','we would'),("he's",'he is','he was'),("he's",'he has','he had'),
+                ("don't",'do not','do'),("can't",'can not','can'),("won't",'will not','want'),
+                ("shan't",'shall not','shall'),("let's",'let us','let is')]:
+            for expected, heard, same in [(contraction,written,True),(written,contraction,True),
+                                          (contraction,other,False),(other,contraction,False)]:
+                with self.subTest(expected=expected,heard=heard):
+                    self.assertIs(same,comparison_module._is_word_boundary_resplit(
+                        expected.lower().split(),heard.lower().split()))
+        self.assertFalse(comparison_module._is_word_boundary_resplit(['a','_','b'],['ab']))
+        self.assertFalse(comparison_module._is_word_boundary_resplit(['ab'],['a','_','b']))
+        self.assertFalse(comparison_module._is_word_boundary_resplit(['!'],['!']))
+        self.assertFalse(comparison_module._is_word_boundary_resplit([],['a']))
+        self.assertFalse(comparison_module._is_word_boundary_resplit(['a'],[]))
+        cjk=get_speech_comparison(
+            '今天 天气 很 好 我们 一起 去 公园 散步 看 花。',
+            '今天天坏 很 好 我们 一起 去 公园 散步 看 花。')
+        self.assertEqual('replace',cjk['differences'][0]['kind'])
+        self.assertNotIn('word_boundary_normalization',cjk['differences'][0]['ambiguity'])
+
+    def test_a_correct_take_written_with_other_number_words_is_not_material(self):
+        rest=' for the lamp and carried it home in the rain.'
+        money=get_speech_normalization('He paid $5.50'+rest)['text']
+        us_money=get_speech_normalization('He paid US$5.50'+rest)['text']
+        money_range=get_speech_normalization('He paid $1.50-$2.00'+rest)['text']
+        big_money=get_speech_normalization('He paid $1,250.50'+rest)['text']
+        cad_whole=get_speech_normalization('He paid CAD$5.00'+rest)['text']
+        us_whole=get_speech_normalization('He paid US$5.00'+rest)['text']
+        au_whole=get_speech_normalization('He paid AU$5.00'+rest)['text']
+        hk_whole=get_speech_normalization('He paid HK$5.00'+rest)['text']
+        nz_whole=get_speech_normalization('He paid NZ$5.00'+rest)['text']
+        sg_whole=get_speech_normalization('He paid SG$5.00'+rest)['text']
+        nt_whole=get_speech_normalization('He paid NT$5.00'+rest)['text']
+        mag_dollar=get_speech_normalization('They paid $5 million'+rest)['text']
+        mag_decimal=get_speech_normalization('They paid $1.25 million'+rest)['text']
+        mag_us=get_speech_normalization('They paid US$5.50 million'+rest)['text']
+        mag_pound=get_speech_normalization('They paid £20 thousand'+rest)['text']
+        mag_euro=get_speech_normalization('They paid €10 billion'+rest)['text']
+        self.assertIn('5 dollars and 50 cents',money)
+        cases=[
+            (money,'He paid $5.50'+rest),
+            (us_money,'He paid $5.50'+rest),
+            (money_range,'He paid $1.50-$2.00'+rest),
+            (big_money,'He paid $1,250.50'+rest),
+            (cad_whole,'He paid $5'+rest),
+            (us_whole,'He paid $5'+rest),
+            (us_whole,'He paid US$5'+rest),
+            (au_whole,'He paid $5'+rest),
+            (hk_whole,'He paid $5'+rest),
+            (nz_whole,'He paid $5'+rest),
+            (sg_whole,'He paid $5'+rest),
+            (nt_whole,'He paid $5'+rest),
+            (mag_dollar,'They paid 5 million dollars'+rest),
+            (mag_dollar,'They paid five million dollars'+rest),
+            (mag_decimal,'They paid 1.25 million dollars'+rest),
+            (mag_us,'They paid 5.50 million US dollars'+rest),
+            (mag_pound,'They paid 20 thousand pounds'+rest),
+            (mag_euro,'They paid 10 billion euros'+rest),
+            ('She paid £5 million'+rest,'She paid 5 million pounds'+rest),
+            ('She paid £5 million'+rest,'She paid five million pounds'+rest),
+            ('She paid £3 hundred thousand'+rest,'She paid 3 hundred thousand pounds'+rest),
+            ('She paid £5 trillion'+rest,'She paid 5 trillion pounds'+rest),
+            ('She paid £5'+rest,'She paid 5 pounds'+rest),
+            ('She paid £12.75'+rest,'She paid 12 pounds and 75 pence'+rest),
+            ('She paid €20'+rest,'She paid 20 euros'+rest),
+            ('She took room #7'+rest,'She took room number 7'+rest),
+            ('The rate was 5%'+rest,'The rate was 5 percent'+rest),
+            ('It stayed at 20°'+rest,'It stayed at 20 degrees'+rest),
+        ]
+        for expected, heard in cases:
+            with self.subTest(heard=heard):
+                result=get_speech_comparison(expected,heard)
+                self.assertEqual('review',result['status'])
+                self.assertFalse(any(block.get('internal_defect') for block in result['differences']))
+                self.assertEqual([],get_material_regions(result))
+                self.assertEqual([],get_corroborated_regions(result,result))
+        for expected, heard in [
+                ('He had 3 brown dogs beside the house and 2 cats behind it.',
+                 'He had 3 beside the house and 2 cats behind it.'),
+                ('He had 3 dogs beside the quiet garden gate and carried them home.',
+                 'He had 3 carried them home dogs beside the quiet garden gate and carried them home.'),
+                ('He had brown dogs 2 cats behind the house today.',
+                 'He had 2 cats behind the house today.'),
+                ('He had three brown dogs seven cats behind the house today.',
+                 'He had three seven cats behind the house today.'),
+                ('He had 5 brown dogs beside the gate 3 cats behind the old stone wall before leaving home today.',
+                 'He had 5 3 cats behind the old stone wall before leaving home today.'),
+                ('He visited 5 Hong Kong temples beside the old stone wall before leaving today.',
+                 'He visited 5 temples beside the old stone wall before leaving today.'),
+                ('She paid £5 million for the quiet garden and carried the keys home at last.',
+                 'She paid £5 million for the quiet for the quiet garden and carried the keys home at last.'),
+                ('She paid £5 million for the lamp and carried it home in the rain.',
+                 'She paid £5 million for the banana lamp and carried it home in the rain.'),
+                ('A hundred men and a million birds crossed the quiet river before dawn.',
+                 'A hundred banana men and a million birds crossed the quiet river before dawn.'),
+                ('One hundred men crossed the quiet river before dawn today.',
+                 'One hundred banana men crossed the quiet river before dawn today.'),
+                ('She saw a million bright stars beside the quiet garden gate before leaving today.',
+                 'She saw a million banana bright stars beside the quiet garden gate before leaving today.'),
+                ('Million million million million million million.',
+                 'Million million million banana million million million.'),
+                ('The million birds crossed the quiet river before dawn.',
+                 'The million banana birds crossed the quiet river before dawn.')]:
+            with self.subTest(heard=heard):
+                self.assertEqual(1,len(get_material_regions(get_speech_comparison(expected,heard))))
+
+    def test_internal_checks_keep_the_short_line_and_uncertain_number_limits(self):
+        for expected, heard, regions in [
+                ('Close the old garden gate.','Close the old banana garden gate.',0),
+                ('Close the old wooden garden gate.','Close the old banana wooden garden gate.',1),
+                ('Close the old wooden garden gate.','Close the old seven wooden garden gate.',0)]:
+            with self.subTest(heard=heard):
+                self.assertEqual(regions,len(get_material_regions(get_speech_comparison(expected,heard))))
+        block,=get_speech_comparison('The calm guide quietly noticed the quiet garden gate.',
+            'The calm guide quietly velvet orbit the noticed the quiet garden gate.')['differences']
+        self.assertEqual(['velvet','orbit','the'],block['observed_tokens'])
+        self.assertEqual('junk_insertion',block['internal_defect'])
+
+    def test_a_written_sound_note_is_not_a_junk_word(self):
+        first,second='She stopped at the old door.','Then she turned and walked slowly back again.'
+        for note in ('[Music]','(sighs)','*laughs*','(...) (...) [Music]','[the old door creaks]'):
+            with self.subTest(note=note):
+                result=get_speech_comparison(f'{first} {second}',f'{first} {note} {second}')
+                self.assertEqual('review',result['status'])
+                self.assertEqual([],get_material_regions(result))
+        bg_src='She stood in the quiet room and waited to hear the footsteps outside the door.'
+        for bg_heard in (
+                'She stood in the quiet room (in the background) and waited to hear the footsteps outside the door.',
+                'She stood in the quiet room (in the background) the and waited to hear the footsteps outside the door.'):
+            with self.subTest(bg_heard=bg_heard):
+                self.assertEqual([],get_material_regions(get_speech_comparison(bg_src,bg_heard)))
+        hall_src='She stood in the quiet hall and waited for the music to fade away.'
+        self.assertEqual([],get_material_regions(get_speech_comparison(
+            hall_src,'She stood in the quiet hall [music in the background] and waited for the music to fade away.')))
+        door_src='She opened the door and walked down the dark hall to the garden gate.'
+        self.assertEqual([],get_material_regions(get_speech_comparison(
+            door_src,'She opened the door and (the door creaks) walked down the dark hall to the garden gate.')))
+        repeat_src=('The calm guide quietly noticed the quiet garden gate beside the old stone wall '
+                    'before leaving today.')
+        repeat_after_note=('The calm guide quietly noticed the quiet garden gate [sighs] '
+                           'the quiet garden gate beside the old stone wall before leaving today.')
+        self.assertEqual('repeated_phrase',
+            get_speech_comparison(repeat_src,repeat_after_note)['differences'][0]['internal_defect'])
+        for heard in (f'{first} Music {second}',f'{first} [Music] Music {second}',
+                      f'{first} Music [Music] {second}',f'{first} [Music] stopped at the old {second}'):
+            with self.subTest(heard=heard):
+                self.assertEqual(1,len(get_material_regions(
+                    get_speech_comparison(f'{first} {second}',heard))))
+        self.assertEqual(1,len(get_material_regions(
+            get_speech_comparison(f'{first} {second}',
+                                  f'{first} [Music] {second}'.replace('slowly ','slowly music ')))))
+        accented=f'{first} Cafe\u0301 cafe\u0301 cafe\u0301. {second}'
+        self.assertEqual([],get_material_regions(get_speech_comparison(accented,
+            accented.replace('She stopped','She [Music] stopped').replace(
+                'Then she','(sighs) Then she'))))
+
+    def test_internal_repeated_phrase_below_global_ratio_is_material(self):
+        source=('The calm guide quietly noticed the quiet garden gate beside the old stone wall '
+                'before leaving today.')
+        heard=('The calm guide quietly noticed the quiet garden gate the quiet garden gate beside '
+               'the old stone wall before leaving today.')
+        result=get_speech_comparison(source,heard)
+        self.assertEqual(1,len(result['differences']))
+        block=result['differences'][0]
+        self.assertEqual('insert',block['kind'])
+        self.assertEqual('repeated_phrase',block['internal_defect'])
+        self.assertEqual(['the','quiet','garden','gate'],block['observed_tokens'])
+        self.assertLess(len(block['observed_tokens'])/result['expected_words'],.3)
+        material=get_material_regions(result)
+        self.assertEqual([dict(kind='insert',expected_from=block['expected_from'],
+            expected_to=block['expected_to'],expected_tokens=[],
+            observed_tokens=['the','quiet','garden','gate'])],material)
+        self.assertEqual(material,get_corroborated_regions(result,result))
+        two_words=get_speech_comparison(source,
+            'The calm guide quietly noticed the quiet garden gate quiet garden beside the old '
+            'stone wall before leaving today.')
+        self.assertEqual([],get_material_regions(two_words))
+        half_overlap=get_speech_comparison(source,
+            'The calm guide quietly noticed the quiet to from the quiet garden gate beside the '
+            'old stone wall before leaving today.')
+        half_block=half_overlap['differences'][0]
+        self.assertEqual('repeated_phrase',half_block['internal_defect'])
+        self.assertEqual(['the','quiet','to','from'],half_block['observed_tokens'])
+        self.assertEqual(1,len(get_material_regions(half_overlap)))
+
+    def test_internal_dropped_phrase_below_global_ratio_is_material(self):
+        source=('The calm guide quietly noticed the quiet garden gate beside the old stone wall '
+                'before leaving today.')
+        heard=('The calm guide quietly noticed the quiet beside the old stone wall before '
+               'leaving today.')
+        result=get_speech_comparison(source,heard)
+        self.assertEqual(1,len(result['differences']))
+        block=result['differences'][0]
+        self.assertEqual('delete',block['kind'])
+        self.assertEqual('dropped_phrase',block['internal_defect'])
+        self.assertEqual(['garden','gate'],block['expected_tokens'])
+        self.assertLess(len(block['expected_tokens'])/result['expected_words'],.3)
+        material=get_material_regions(result)
+        self.assertEqual(1,len(material))
+        self.assertEqual('delete',material[0]['kind'])
+        self.assertEqual(['garden','gate'],material[0]['expected_tokens'])
+        self.assertEqual(block['expected_from'],material[0]['expected_from'])
+        self.assertEqual(material,get_corroborated_regions(result,result))
+        exact_words=get_speech_comparison(source,
+            'The calm guide quietly noticed the quiet garden gate beside the wall before '
+            'leaving today.')
+        exact_material=get_material_regions(exact_words)
+        self.assertEqual(1,len(exact_material))
+        self.assertEqual(['old','stone'],exact_material[0]['expected_tokens'])
+        tail=get_speech_comparison(source,
+            'The calm guide quietly noticed the quiet garden gate beside the old stone wall '
+            'before.')
+        self.assertEqual([],get_material_regions(tail))
+        head=get_speech_comparison(source,
+            'quietly noticed the quiet garden gate beside the old stone wall before leaving '
+            'today.')
+        self.assertEqual([],get_material_regions(head))
+        single=get_speech_comparison(source,
+            'The calm guide quietly noticed the quiet gate beside the old stone wall before '
+            'leaving today.')
+        self.assertEqual([],get_material_regions(single))
+        short_source=('The calm guide quietly noticed the quiet old wall beside the garden gate '
+                      'before leaving today.')
+        short_heard=('The calm guide quietly noticed the quiet beside the garden gate before '
+                     'leaving today.')
+        self.assertEqual([],get_material_regions(
+            get_speech_comparison(short_source,short_heard)))
+        long_single_source=('The calm guide quietly noticed the quiet garden elephant gate '
+                            'beside the old stone wall before leaving today.')
+        long_single_heard=('The calm guide quietly noticed the quiet garden gate beside the old '
+                           'stone wall before leaving today.')
+        self.assertEqual([],get_material_regions(
+            get_speech_comparison(long_single_source,long_single_heard)))
+        lead_num=get_speech_comparison(
+            'twenty five garden gates stood beside the old stone wall before leaving today.',
+            'stood beside the old stone wall before leaving today.')
+        self.assertEqual('dropped_phrase',lead_num['differences'][0]['internal_defect'])
+        self.assertEqual([dict(kind='delete',expected_from=2,expected_to=4,
+            expected_tokens=['garden','gates'],observed_tokens=[])],
+            get_material_regions(lead_num))
+        trail_num=get_speech_comparison(
+            'The calm guide quietly noticed the old stone wall garden gates twenty five.',
+            'The calm guide quietly noticed the old stone wall.')
+        self.assertEqual('dropped_phrase',trail_num['differences'][0]['internal_defect'])
+        self.assertEqual([dict(kind='delete',expected_from=9,expected_to=11,
+            expected_tokens=['garden','gates'],observed_tokens=[])],
+            get_material_regions(trail_num))
+        two_parts=get_speech_comparison(
+            'The calm guide quietly noticed garden gates seven old walls before leaving today.',
+            'The calm guide quietly noticed walls before leaving today.')
+        self.assertEqual([['garden','gates']],
+            [region['expected_tokens'] for region in get_material_regions(two_parts)])
+        lead_digit=get_speech_comparison(
+            '5 garden gates stood beside the old stone wall before leaving today.',
+            'stood beside the old stone wall before leaving today.')
+        self.assertEqual('dropped_phrase',lead_digit['differences'][0]['internal_defect'])
+        self.assertEqual([dict(kind='delete',expected_from=1,expected_to=3,
+            expected_tokens=['garden','gates'],observed_tokens=[])],
+            get_material_regions(lead_digit))
+
+    def test_internal_junk_word_triggers_material_and_slips_do_not(self):
+        source=('The calm guide quietly noticed the quiet garden gate beside the old stone wall '
+                'before leaving today.')
+        heard=('The calm guide quietly noticed the quiet garden banana gate beside the old '
+               'stone wall before leaving today.')
+        result=get_speech_comparison(source,heard)
+        self.assertEqual(1,len(result['differences']))
+        block=result['differences'][0]
+        self.assertEqual('insert',block['kind'])
+        self.assertEqual('junk_insertion',block['internal_defect'])
+        self.assertEqual(['banana'],block['observed_tokens'])
+        self.assertLess(len(block['observed_tokens'])/result['expected_words'],.3)
+        material=get_material_regions(result)
+        self.assertEqual([dict(kind='insert',expected_from=block['expected_from'],
+            expected_to=block['expected_to'],expected_tokens=[],
+            observed_tokens=['banana'])],material)
+        self.assertEqual(material,get_corroborated_regions(result,result))
+        short_junk=get_speech_comparison(source,
+            'The calm guide quietly noticed the quiet garden yak gate beside the old stone wall '
+            'before leaving today.')
+        self.assertEqual('junk_insertion',short_junk['differences'][0]['internal_defect'])
+        self.assertEqual(1,len(get_material_regions(short_junk)))
+        repeated_content=get_speech_comparison(source,
+            'The calm guide quietly noticed garden the quiet garden gate beside the old stone '
+            'wall before leaving today.')
+        self.assertEqual([],get_material_regions(repeated_content))
+        prefix='The calm guide quietly noticed '
+        suffix='the quiet garden gate beside the old stone wall before leaving today.'
+        for slip in ('the','and','you','um','hmm','well','ha',"don't","y'a",
+                     "he'd","she'd","we'd","he'll","she'll","i'll","won't","can't","let's",
+                     "shan't","you've","they've","who's","here's","where's","when's","how's",
+                     "why's","it'll","it'd","that'll","that'd","haven't","could've",
+                     "should've","would've","ain't","o'clock","ma'am",
+                     'uhh','err','ugh','mhm','yep','yup','nope','nah','hmph','phew','wow','whoa','oops'):
+            with self.subTest(slip=slip):
+                comparison=get_speech_comparison(source,prefix+slip+' '+suffix)
+                self.assertEqual([],get_material_regions(comparison))
+                self.assertFalse(any(block.get('internal_defect')
+                                     for block in comparison['differences']))
+        for word in ('die','man','son','war','sin','con','den','era','par','sus','pour',
+                     'hell','shell','wed','shed','hed','ill','wont','cant','lets'):
+            with self.subTest(english_content_word=word):
+                comparison=get_speech_comparison(source,prefix+word+' '+suffix)
+                self.assertEqual('junk_insertion',comparison['differences'][0]['internal_defect'])
+                self.assertEqual(1,len(get_material_regions(comparison)))
+        de_src='Der ruhige Führer schloss das Gartentor vor dem Gehen heute.'
+        for de_slip in ('ähm','nein','die','war','man'):
+            with self.subTest(de_slip=de_slip):
+                self.assertEqual([],get_material_regions(
+                    get_speech_comparison(de_src,de_src.replace('schloss ',f'schloss {de_slip} '),language='German')))
+        self.assertEqual(1,len(get_material_regions(
+            get_speech_comparison(de_src,de_src.replace('schloss ','schloss ähm ')))))
+        fr_src='Le guide calme a fermé la porte du jardin avant de partir.'
+        for fr_slip in ('euh','son','pour','par'):
+            with self.subTest(fr_slip=fr_slip):
+                self.assertEqual([],get_material_regions(
+                    get_speech_comparison(fr_src,fr_src.replace('fermé ',f'fermé {fr_slip} '),language='fr')))
+        self.assertEqual(1,len(get_material_regions(
+            get_speech_comparison(fr_src,fr_src.replace('fermé ','fermé euh ')))))
+        es_src='El guía tranquilo cerró la puerta del jardín antes de salir.'
+        for es_slip in ('pues','con','sin','sus','era'):
+            with self.subTest(es_slip=es_slip):
+                self.assertEqual([],get_material_regions(
+                    get_speech_comparison(es_src,es_src.replace('cerró ',f'cerró {es_slip} '),language='es')))
+        self.assertEqual(1,len(get_material_regions(
+            get_speech_comparison(es_src,es_src.replace('cerró ','cerró pues ')))))
+        ru_src='Он тихо закрыл садовую калитку перед уходом сегодня утром.'
+        for ru_slip in ('эээ','ага','угу','ладно'):
+            with self.subTest(ru_slip=ru_slip):
+                self.assertEqual([],get_material_regions(
+                    get_speech_comparison(ru_src,ru_src.replace('закрыл ',f'закрыл {ru_slip} '))))
+        for transcript in (source+' Thank you.', source+' Thank you for watching.',
+                           'Hello there '+source, 'banana '+source, source+' banana'):
+            with self.subTest(transcript=transcript[:40]):
+                comparison=get_speech_comparison(source,transcript)
+                self.assertEqual([],get_material_regions(comparison))
+
+    def test_healthy_multilingual_lines_stay_no_difference(self):
+        cases=[
+            ('English','The calm guide quietly closed the garden gate before leaving.'),
+            ('Russian','Он тихо закрыл садовую калитку перед уходом сегодня.'),
+            ('German','Der ruhige Führer schloss das Gartentor vor dem Gehen.'),
+            ('French','Le guide calme a fermé la porte du jardin avant de partir.'),
+            ('Spanish','El guía tranquilo cerró la puerta del jardín antes de salir.'),
+            ('Chinese','今天天气很好，我们一起去了公园散步。'),
+        ]
+        for name,text in cases:
+            with self.subTest(language=name):
+                result=get_speech_comparison(text,text)
+                self.assertEqual('no_transcript_difference',result['status'])
+                self.assertEqual([],result['differences'])
+                self.assertEqual([],get_material_regions(result))
+
+    def test_new_checks_use_single_alignment_and_keep_resource_bounds(self):
+        self.assertEqual((20000,2048,1048576,32),
+                         (MAX_TEXT,MAX_TOKENS,MAX_CELLS,MAX_BLOCKS))
+        calls=[]
+        real_matcher=comparison_module.difflib.SequenceMatcher
+        class CountingMatcher(real_matcher):
+            def __init__(self,*args,**kwargs):
+                calls.append(1)
+                super().__init__(*args,**kwargs)
+        with patch.object(comparison_module.difflib,'SequenceMatcher',CountingMatcher):
+            result=get_speech_comparison(
+                'The calm guide quietly noticed the quiet garden gate beside the old stone wall '
+                'before leaving today.',
+                'The calm guide quietly noticed the quiet garden banana gate beside the old stone '
+                'wall before leaving today.')
+            material=get_material_regions(result)
+        self.assertEqual(1,len(calls))
+        self.assertEqual(1,len(material))
+        calls.clear()
+        with patch.object(comparison_module.difflib,'SequenceMatcher',CountingMatcher):
+            resplit=get_speech_comparison(
+                'The calm guide quietly noticed can not beside the garden gate.',
+                'The calm guide quietly noticed cannot beside the garden gate.')
+            self.assertEqual([],get_material_regions(resplit))
+        self.assertEqual(1,len(calls))
+        for source,heard in [('x'*20001,'x'),('a '*2049,'a'),('a '*1024,'a '*1024),
+                             ('','heard'),('bad\ud800','bad'),('\u0301text','text')]:
+            with self.subTest(length=len(source)),self.assertRaises(SpeechComparisonUnavailable):
+                get_speech_comparison(source,heard)
+        source_blocks=' '.join('anchor'+str(i)+' alpha beta' for i in range(40))
+        heard_blocks=' '.join('anchor'+str(i)+' alphabeta' for i in range(40))
+        with self.assertRaisesRegex(SpeechComparisonUnavailable,'block_limit'):
+            get_speech_comparison(source_blocks,heard_blocks)
+
+    def test_word_boundary_check_is_fast_on_max_bounded_input(self):
+        left='a'*9990
+        source=left+' '+'b'*9990
+        heard=left+'b'*9990
+        started=time.monotonic()
+        result=get_speech_comparison(source,heard)
+        elapsed=time.monotonic()-started
+        self.assertLess(elapsed,5.0)
+        self.assertEqual(2,result['expected_words'])
+        self.assertEqual(1,result['observed_words'])
+        block=result['differences'][0]
+        self.assertEqual('replace',block['kind'])
+        self.assertIn('word_boundary_normalization',block['ambiguity'])
+        self.assertEqual([],get_material_regions(result))
+        mutated=get_speech_comparison(source,left+'b'*9988+'cc')
+        self.assertNotIn('word_boundary_normalization',mutated['differences'][0]['ambiguity'])
+
+
+class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    def test_uses_shared_hypothesis_profile(self):
+        configured=hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertTrue(configured)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @given(left=st.text(alphabet='abcdefghij',min_size=2,max_size=5),
+           right=st.text(alphabet='abcdefghij',min_size=2,max_size=5))
+    @example(left='can',right='not')
+    @example(left='al',right='right')
+    def test_resplit_preserves_raw_tokens_and_never_becomes_material(self, left, right):
+        source=f'The calm guide quietly noticed {left} {right} beside the garden gate.'
+        heard=f'The calm guide quietly noticed {left}{right} beside the garden gate.'
+        result=get_speech_comparison(source,heard)
+        self.assertEqual('review',result['status'])
+        self.assertEqual(1,len(result['differences']))
+        block=result['differences'][0]
+        self.assertEqual('replace',block['kind'])
+        self.assertEqual([left,right],block['expected_tokens'])
+        self.assertEqual([left+right],block['observed_tokens'])
+        self.assertIn('word_boundary_normalization',block['ambiguity'])
+        self.assertEqual([],get_material_regions(result))
+
+    @given(left=st.text(alphabet='abcdefghij',min_size=2,max_size=5),
+           right=st.text(alphabet='abcdefghij',min_size=2,max_size=5),
+           position=st.integers(0,9))
+    @example(left='не',right='правда',position=0)
+    @example(left='is',right='no',position=3)
+    @example(left='was',right='he',position=0)
+    def test_resplit_rejects_any_character_mutation(self, left, right, position):
+        joined=left+right
+        index=position%len(joined)
+        letter='z' if joined[index]!='z' else 'y'
+        changed=joined[:index]+letter+joined[index+1:]
+        block,=get_speech_comparison(
+            f'The quiet guests met {left} {right} at our lodge.',
+            f'The quiet guests met {changed} at our lodge.')['differences']
+        self.assertNotIn('word_boundary_normalization',block['ambiguity'])
+
+    @given(prefix=st.sampled_from(('', 'US', 'CAD', 'AU', 'HK', 'NZ', 'SG', 'NT')),
+           dollars=st.integers(1,9999),cents=st.integers(0,99))
+    @example(prefix='',dollars=5,cents=50)
+    @example(prefix='CAD',dollars=5,cents=0)
+    @example(prefix='',dollars=1,cents=0)
+    def test_prepared_money_written_back_as_an_amount_is_never_material(self, prefix, dollars, cents):
+        authored=f'He paid {prefix}${dollars}.{cents:02d} for the lamp and carried it home in the rain.'
+        heard=(f'He paid ${dollars} for the lamp and carried it home in the rain.'
+               if cents==0 else f'He paid ${dollars}.{cents:02d} for the lamp and carried it home in the rain.')
+        result=get_speech_comparison(get_speech_normalization(authored)['text'],heard)
+        self.assertEqual('review',result['status'])
+        self.assertEqual([],get_material_regions(result))
+
+    @given(sign=st.sampled_from([('£','pounds'),('$','dollars'),('€','euros'),('¥','yen')]),
+           amount=st.integers(1,999),
+           scale=st.sampled_from(['','hundred','thousand','million','billion','trillion','hundred thousand']))
+    @example(sign=('£','pounds'),amount=5,scale='million')
+    def test_an_amount_read_with_its_currency_word_is_never_material(self, sign, amount, scale):
+        symbol,word=sign
+        rest=' for the lamp and carried it home in the rain.'
+        spoken=' '.join(filter(None,[str(amount),scale]))
+        result=get_speech_comparison(
+            get_speech_normalization(f'He paid {symbol}{spoken}{rest}')['text'],
+            f'He paid {spoken} {word}{rest}')
+        self.assertEqual([],get_material_regions(result))
+
+    @given(extra=st.lists(st.sampled_from(('velvet','orbit','meadow','silver')),
+                          min_size=1,max_size=3),
+           position=st.integers(1,10))
+    @example(extra=['velvet'],position=5)
+    def test_internal_novel_insertions_become_material_regions(self, extra, position):
+        base=['amber','brisk','cobalt','dusky','ember','fable',
+              'gilded','harbor','ivory','jasmine','kettle','lantern']
+        source=' '.join(base)
+        heard=' '.join(base[:position]+extra+base[position:])
+        result=get_speech_comparison(source,heard)
+        block=result['differences'][0]
+        self.assertEqual('insert',block['kind'])
+        self.assertEqual(extra,block['observed_tokens'])
+        self.assertEqual('junk_insertion',block['internal_defect'])
+        self.assertEqual([dict(kind='insert',expected_from=position,expected_to=position,
+            expected_tokens=[],observed_tokens=extra)],get_material_regions(result))

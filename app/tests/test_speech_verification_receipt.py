@@ -327,6 +327,33 @@ class SpeechVerificationReceiptTests(unittest.TestCase):
                 self.assertIsNone(get_current_speech_verification_receipt(
                     {**self.chunk,'speech_verification':bad},'f'*64))
 
+    def test_word_boundary_normalization_reason_round_trips_in_receipt(self):
+        text='The calm guide quietly noticed well known beside the garden gate.'
+        transcript='The calm guide quietly noticed wellknown beside the garden gate.'
+        report=get_report(self.path,text,transcript,status='review')
+        receipt=get_speech_verification_receipt(report,self.chunk,'f'*64,'take',
+            {**self.input,'text':text})
+        self.assertIn('word_boundary_normalization',
+            receipt['primary']['differences'][0]['ambiguity'])
+        row={**self.chunk,'speech_verification':receipt}
+        current=get_current_speech_verification_receipt(row,'f'*64)
+        self.assertIsNotNone(current)
+        self.assertIn('word_boundary_normalization',
+            current['primary']['differences'][0]['ambiguity'])
+        four=copy.deepcopy(receipt)
+        four['primary']['differences'][0]['ambiguity']=['numeric_normalization',
+            'pronunciation_projection','repeated_occurrence_anchor',
+            'word_boundary_normalization']
+        self.assertIsNotNone(get_current_speech_verification_receipt(
+            {**self.chunk,'speech_verification':four},'f'*64))
+        for ambiguity in (['unknown_reason'],['word_boundary_normalization']*5,
+                          ['word_boundary_normalization']*2):
+            with self.subTest(ambiguity=ambiguity):
+                bad=copy.deepcopy(receipt)
+                bad['primary']['differences'][0]['ambiguity']=ambiguity
+                self.assertIsNone(get_current_speech_verification_receipt(
+                    {**self.chunk,'speech_verification':bad},'f'*64))
+
 
 if __name__ == '__main__':
     unittest.main()
