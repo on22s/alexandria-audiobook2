@@ -159,12 +159,15 @@ class ChosenVoiceTests(unittest.TestCase):
             cards, {"Al": "Alice"}, remaining_speakers={"Alice", "Álice", "Bob"}))
         self.assertEqual((cards, 0), review._remapped_voice_config(
             cards, {"Al": "Alice"}, remaining_speakers={"Alice", "Álice", "Ál", "Bob"}))
-        # The editor distinguishes punctuation. A lookup that still finds the
-        # key Alice must not give Alice. the new card from that key.
+        # The exact join fills Alice's placeholder for both spellings. A
+        # separate saved card under ALICE keeps its old voice for Alice.
         for key in ("Alice", "ALICE"):
             before = {key: self.UNSET, "Al": self.SERENA}
             saved = self.join(before, remaining_speakers={"Alice", "Alice."})
-            self.assertEqual(self.UNSET, saved["Alice."])
+            if key == "Alice":
+                self.assertEqual({"Alice"}, set(saved))
+            else:
+                self.assertEqual(self.UNSET, saved["Alice."])
             self.assertEqual(self.SERENA["voice"], saved["Alice"]["voice"])
         # A protected speaker keeps the card, and does not replace the one that is saved for the narrator.
         cards = {"SYSTEM": self.SERENA, "NARRATOR": self.UNSET}
@@ -321,6 +324,32 @@ class ChosenVoiceTests(unittest.TestCase):
         self.assertEqual(cards, self.join(cards, {"Ann Abell": "Alice"}))
         self.assertEqual({"MR  SNOW": self.CLONE},
                          self.join({"MR  SNOW": self.CLONE, "Al": self.SERENA}, {"Al": "Mr. Snow"}))
+
+    def test_two_joins_into_one_person_use_the_exact_destination_of_the_link(self):
+        cards = {"Al": self.RYAN, "Bob": {"alias_of": "Al"}, "Alice": self.SERENA, "ALICE": self.CLONE}
+        for pairs in itertools.permutations([("Al", "Alice"), ("Bob", "alice")]):
+            with self.subTest(pairs=pairs):
+                saved = self.join(cards, dict(pairs), original_speakers={"Al", "Bob"},
+                                  remaining_speakers={"Alice", "alice"})
+                self.assertEqual(self.SERENA, saved["Alice"])
+                self.assertEqual({"alias_of": "Alice"}, saved["alice"])
+                self.assertEqual(self.CLONE, saved["ALICE"])
+
+    def test_a_broken_group_under_another_spelling_cannot_silence_a_join(self):
+        group = {"type": "ensemble", "members": ["Gone", "Zed"]}
+        cards = {"Al": self.SERENA, "Mr. Snow": group, "Zed": self.RYAN}
+        saved = self.join(cards, {"Al": "MR SNOW"}, original_speakers={"Al", "Mr Snow", "Zed"},
+                          remaining_speakers={"MR SNOW", "Mr Snow", "Zed"})
+        self.assertEqual(self.SERENA, saved["MR SNOW"])
+        self.assertEqual(self.SERENA, saved["Mr Snow"])
+        self.assertEqual(group, saved["Mr. Snow"])
+
+        # A working alternate take can still be selected on a broken card.
+        versioned = {"alias_of": "Gone", "versions": {"solo": {"alias_of": "Zed"}}}
+        saved = self.join({**cards, "Mr. Snow": versioned}, {"Al": "MR SNOW"},
+                          original_speakers={"Al", "Mr Snow", "Zed"}, remaining_speakers={"MR SNOW", "Mr Snow", "Zed"})
+        self.assertEqual(self.SERENA, saved["MR SNOW"])
+        self.assertEqual(versioned, saved["Mr Snow"])
 
     def test_a_surviving_spelling_without_a_voice_shares_the_new_card(self):
         # Neither alice nor Álice had a card. ALICE moves to Bob while Al joins Álice.

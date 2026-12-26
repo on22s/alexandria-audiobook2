@@ -2129,6 +2129,37 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         except AttributeError:  # Generation reports a malformed legacy style on its own line.
             return False
 
+    def get_reachable(starts, edges):
+        pending, seen = list(starts), set()
+        while pending:
+            name = pending.pop()
+            if name not in seen:
+                seen.add(name)
+                pending.extend(edges.get(name, ()))
+        return seen
+
+    def get_saved_references(card):
+        versions = card.get("versions")
+        for version in (None, *(versions if isinstance(versions, dict) else ())):
+            state = get_voice_config_for_version(card, version)
+            alias = get_voice_alias(state)
+            members = get_ensemble_member_names(state) if not alias and voice_category(state) == "ensemble" else None
+            yield version, alias, members
+
+    # A borrower can be renamed in the same review. Follow saved links
+    # before a new spelling can overwrite the card an outside speaker uses.
+    borrowers = {}
+    if by_root.keys() - cfg.keys():
+        for name, card in cfg.items():
+            if isinstance(card, dict):
+                for _, alias, members in get_saved_references(card):
+                    for ref in (alias,) if alias else members or ():
+                        borrowers.setdefault(ref, set()).add(name)
+
+    def is_borrowed(target, names):
+        owners = get_reachable(borrowers.get(target, ()), borrowers)
+        return any(owner not in names and (owner in remaining or owner in sources) for owner in owners)
+
     joined, shared_targets, cards_of_roots = {}, {}, {}
     new_cards = {}
     for root, names in by_root.items():
@@ -2145,7 +2176,11 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                 active = {key for key in get_saved_spellings(cfg, root) if key in remaining.get(key, ())}
                 incoming = {name for name in names if _has_own_voice(name, cfg[name])} if new_spelling else set()
                 choices = active | (incoming or set(names))
-                if (active and get_shared_voice_name(cfg, root, choices) is not None
+                # A link to an exact name joining an active spelling will
+                # follow that join. Check the final links again in get_plan.
+                comparable = {name for name in choices if name in active
+                              or script_joins.get(get_voice_alias(cfg[name])) not in active}
+                if (active and get_shared_voice_name(cfg, root, comparable) is not None
                         and all(can_speak(name) for name in choices)):
                     target = None
                 # Two saved cards that no line uses must not cost the joined
@@ -2162,13 +2197,24 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         # for either, choose once, just as for two joins into Carol.
         if target is None and (person := get_person_key(root)):
             target = new_cards.setdefault(person, root)
-        elif target is not None and remaining.get(target, set()) - {root}:
+        elif target is not None and (remaining.get(target, set()) - {root}
+                                     or (target != root and is_borrowed(target, names))):
+            # A fallback destination can lend its old voice through an exact
+            # link, even when no other line has that speaker's spelling.
             shared_targets[root] = target
             target = root
         cards_of_roots[root] = target or root
         joined.update(dict.fromkeys(names, target or root))
     # An unresolved spelling still in the script needs the same new
     # voice, even if removing a card makes a different fallback possible.
+    for key, speakers in remaining.items():
+        # A broken fallback may still have a saved version the user can select.
+        if not isinstance(cfg[key], dict) or cfg[key].get("versions"):
+            continue
+        for speaker in speakers - {key}:
+            person = get_person_key(speaker)
+            if person in new_cards and is_broken(cfg, key, require_all=False):
+                unbound[speaker] = person
     for speaker, person in unbound.items():
         if person in new_cards:
             cards_of_roots.setdefault(speaker, new_cards[person])
@@ -2281,16 +2327,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                         if key in _CARD_VOICE_FIELDS and key not in VERSION_OVERLAY_EXCLUDED}}
         return state
 
-    def get_reachable(starts, edges):
-        pending, seen = list(starts), set()
-        while pending:
-            name = pending.pop()
-            if name not in seen:
-                seen.add(name)
-                pending.extend(edges.get(name, ()))
-        return seen
-
-    def get_redirects(cards, moves):
+    def get_redirects(cards, moves, owners):
         """Only redirect a link when the destination can take the missing card's place.
 
         The graph includes every saved state. A line ID can move a change and a version
@@ -2307,22 +2344,20 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if any(card.get(key) for key in TIMELINE_KEYS):
                 timed.add(name)
             versions = card.get("versions")
-            for version in (None, *(versions if isinstance(versions, dict) else ())):
-                state = get_voice_config_for_version(card, version)
-                alias = get_voice_alias(state)
+            for version, alias, group_members in get_saved_references(card):
                 if alias:
                     refs = {alias}
                     if (version is not None and get_voice_alias(versions[version])
                             and (alias not in moves or get_person_key(name) != get_person_key(moves[alias]))):
                         saved.add(alias)
-                elif voice_category(state) == "ensemble":
-                    refs = set(get_ensemble_member_names(state))
+                elif group_members is not None:
+                    refs = set(group_members)
                     groups.add(name)
                     members.update(refs)
                     if version is not None:
                         saved_members.update(refs)
                     else:
-                        base_groups[name] = get_ensemble_member_names(state)
+                        base_groups[name] = group_members
                 else:
                     continue
                 edges.setdefault(name, set()).update(refs)
@@ -2337,10 +2372,10 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         # that person. Keeping two voices here would block both spellings.
         for name in required & moves.keys():
             person = get_person_key(moves[name])
-            owners = get_reachable(reverse.get(name, ()), reverse)
-            if person and all(get_person_key(owner) == person for owner in owners):
+            links = get_reachable(reverse.get(name, ()), reverse)
+            if person and all(get_person_key(owner) == person for owner in links):
                 required.remove(name)
-        active = get_reachable(remaining.keys() | cards_of_roots.keys(), edges)
+        active = get_reachable(owners, edges)
         # A surviving spelling can use the source through an exact alias.
         # Moving that link to a different person can split the old speaker.
         for name, target in moves.items():
@@ -2353,8 +2388,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if name in script_joins or cards[name] == cards[target]:
                 continue
             person = get_person_key(target)
-            borrowers = get_reachable(reverse.get(name, ()), reverse) & remaining.keys()
-            if any(get_voice_alias(cfg[owner]) and get_person_key(owner) != person for owner in borrowers):
+            # The other speaker may get a new name in this review too.
+            linked = get_reachable(reverse.get(name, ()), reverse) & owners
+            if any(get_voice_alias(cards[owner]) and get_person_key(owner) != person for owner in linked):
                 required.add(name)
         # A group keeps its members when redirecting one would change
         # its card or combine two parts, even two copies of the same voice.
@@ -2399,6 +2435,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         if changed:
             replaced.add(root)
     old_keys = {speaker: key for key, speakers in remaining.items() for speaker in speakers if cfg[key]}
+    exact_joins = {joined[name] for name in script_joins.keys() & joined.keys()}
     deferred = set()
 
     def get_plan():
@@ -2414,12 +2451,14 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
 
         # A surviving spelling can need a copy of the old voice. When the
         # old voice was a link into the join, its card is now the joined one.
+        # A card that nobody chose a voice for must not win over a chosen voice.
         bindings = {**old_keys, **{speaker: unchanged.get(key, key) for speaker, key in cards_of_roots.items()}}
         for speaker, key in old_keys.items():
-            if speaker not in cards_of_roots and key in replaced and key not in deferred and cards[key] != cfg[key]:
+            if (speaker not in cards_of_roots and key in replaced and key not in deferred and cards[key] != cfg[key]
+                    and (key not in exact_joins or _has_own_voice(key, cfg[key]))):
                 cards[speaker] = cfg[key]
                 bindings[speaker] = speaker
-        gone, missing = get_redirects(cards, redirects)
+        gone, missing = get_redirects(cards, redirects, set(bindings.values()))
         result = {}
         for name, card in cards.items():
             if name in gone:
