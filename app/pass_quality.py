@@ -6194,6 +6194,126 @@ def _split_spelling_gap(source, start, end, tail, head, silent):
     return stop, begin, set(marks).difference(ended, opened, silent)
 
 
+def _get_german_cut_boundary_marks(source, analysis):
+    """-> (carried_close, open_marks) offsets of cut German „…“ boundary marks in `source` (#3790)."""
+    if not isinstance(source, str) or not source or not isinstance(analysis, dict):
+        return None, ()
+    has_initial = bool(analysis.get("initial_depth")) and analysis.get("initial_outer_opener") == "„"
+    has_final = bool(analysis.get("final_depth")) and analysis.get("final_outer_opener") == "„"
+    if not (has_initial or has_final):
+        return None, ()
+    quote_source = analysis.get("system_masked_source", source)
+    if len(quote_source) != len(source):
+        quote_source = source
+    info = analysis
+    if has_initial and "outer_quote_closers" not in analysis and ("“" in quote_source or "”" in quote_source):
+        info = analyze_outer_quote_regions(
+            quote_source,
+            initial_depth=analysis["initial_depth"],
+            initial_outer_opener="„",
+            allow_open_end=bool(analysis.get("final_depth")),
+            earlier_reading=False,
+        )
+    pairs = info.get("outer_quote_pairs") or ()
+    paired_closers = {right for _, right, *_ in pairs}
+    carried_end = None
+    if has_initial:
+        # The incoming speech can use a different closer from the outgoing one.
+        carried_end = next(
+            (pos for pos in info.get("outer_quote_closers") or ()
+             if pos not in paired_closers and 0 <= pos < len(source)),
+            None,
+        )
+    open_marks = []
+    if has_initial:
+        limit = carried_end if carried_end is not None else len(source)
+        first_non_ws = len(quote_source) - len(quote_source.lstrip(" \t"))
+        if first_non_ws + 1 < limit and quote_source[first_non_ws] == "„":
+            open_marks.append(first_non_ws)
+        for blank in _BLANK_LINE.finditer(quote_source, 0, limit):
+            at = blank.end()
+            while at < limit and quote_source[at] in " \t":
+                at += 1
+            if at + 1 < limit and quote_source[at] == "„":
+                open_marks.append(at)
+    if has_final and (not has_initial or carried_end is not None):
+        floor = max(
+            carried_end if carried_end is not None else -1,
+            max(paired_closers, default=-1),
+        ) + 1
+        first_open = quote_source.find("„", floor)
+        if first_open >= 0 and first_open + 1 < len(source):
+            open_marks.append(first_open)
+            for blank in _BLANK_LINE.finditer(quote_source, first_open + 1):
+                at = blank.end()
+                while at < len(source) and quote_source[at] in " \t":
+                    at += 1
+                if at + 1 < len(source) and quote_source[at] == "„":
+                    open_marks.append(at)
+    # A closer at offset zero has no speech text before it in this chunk.
+    carried_close = carried_end if carried_end and quote_source[carried_end] == "“" else None
+    return carried_close, tuple(sorted(set(open_marks)))
+
+
+def _get_german_cut_stripped_rows(source, entries, analysis):
+    """-> copy of `entries` without verified cut German „…“ edge marks, or `entries` unchanged (#3790)."""
+    if not isinstance(entries, list) or not entries:
+        return entries
+    carried_close, open_marks = _get_german_cut_boundary_marks(source, analysis)
+    if carried_close is None and not open_marks:
+        return entries
+
+    def get_alignment_tokens(text):
+        # The regular gate judges omitted inner quotes. For alignment, fold
+        # German and Swiss single marks along with the usual spelling marks.
+        folded = _fold_spelling(_fold_word_text(text)).casefold()
+        return [token for token in _AUTO_WORDS.findall(folded) if token not in ("‚", "‹", "›")]
+
+    marks = dict.fromkeys(open_marks, "„")
+    if carried_close is not None:
+        marks[carried_close] = "“"
+    book_tokens = []
+    unused_opens = set()
+    close_after = None
+    cursor = 0
+    for offset, mark in sorted(marks.items()):
+        book_tokens.extend(get_alignment_tokens(source[cursor:offset]))
+        if mark == "„":
+            unused_opens.add(len(book_tokens))
+        else:
+            close_after = len(book_tokens)
+        cursor = offset + 1
+    book_tokens.extend(get_alignment_tokens(source[cursor:]))
+
+    start = 0
+    changed = False
+    result = []
+    for index, row in enumerate(entries):
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            result.extend(entries[index:])
+            break
+        text = row["text"].strip()
+        row_tokens = get_alignment_tokens(text)
+        end = start + len(row_tokens)
+        # Every earlier row must already account for its share of the book.
+        # Searching ahead would let a repeated phrase borrow a later mark.
+        if book_tokens[start:end] != row_tokens:
+            result.extend(entries[index:])
+            break
+        new_text = text
+        if row_tokens and row.get("type") == "SPOKEN":
+            if text.startswith("„") and start in unused_opens:
+                unused_opens.discard(start)
+                new_text = new_text[1:]
+            if text.endswith("“") and end == close_after:
+                close_after = None
+                new_text = new_text[:-1]
+        changed |= new_text != text
+        result.append(row if new_text == text else {**row, "text": new_text})
+        start = end
+    return result if changed else entries
+
+
 def get_book_spelled_rows(source, entries, analysis):
     """-> `entries` in the spelling of the book, or as they are if they have other words or signs than `source` (#3784).
 
@@ -6202,12 +6322,15 @@ def get_book_spelled_rows(source, entries, analysis):
     has them, and what stands between the words comes from the book. So the gate judges only what can be heard, and
     Step 1 saves the text of the book. A mark that the reply left out stays out if it can end a speech or is an apostrophe.
     """
+    if not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
+        return entries
+    entries = _get_german_cut_stripped_rows(source, entries, analysis)
     spans, _ = _get_auto_quote_gate_spans(analysis.get("system_masked_source", source), analysis, True)
     is_copy = analysis.get("chunk_quote_context", {}).get("is_copy")
     if is_copy:
         # The reply can make narration of the only mark, and then the copy has no speech.
         spans = [(match.start(), match.end(1), None) for match in _COPY_SPEECH.finditer(source)]
-    if not (spans or is_copy) or not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
+    if not (spans or is_copy):
         return entries
     book, rows = _get_spelling_words(source), [_get_spelling_words(row["text"]) for row in entries]
     if [word for word, *_ in book] != [word for row in rows for word, *_ in row]:
@@ -6293,7 +6416,8 @@ def get_book_spelled_rows(source, entries, analysis):
             text = re.sub(r"\s+", " ", text)
         is_same = is_model_system_row(entry, True) or read_words(text) == read_words(entry["text"])
         spelled.append(entry if is_same else {**entry, "text": text})
-    return entries if all(map(operator.is_, spelled, entries)) else spelled
+    spelled = entries if all(map(operator.is_, spelled, entries)) else spelled
+    return _get_german_cut_stripped_rows(source, spelled, analysis)
 
 
 def _split_quote_regions(source_text):
@@ -10424,12 +10548,28 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         return {**report, "passed": False, "findings": [*report["findings"], {
             "code": "quote_region_misclassified", "entry_number": wrong,
             "message": "the row ends or goes on with a speech where the quotation marks do not allow it"}]}
-    if (report["passed"] or not entries
-            or get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True):
+    if report["passed"] or not entries:
+        return report
+    raw_analysis = quote_analysis
+    if (raw_analysis is not None
+            and ((bool(raw_analysis.get("initial_depth")) and raw_analysis.get("initial_outer_opener") == "„")
+                 or (bool(raw_analysis.get("final_depth")) and raw_analysis.get("final_outer_opener") == "„"))):
+        cut_analysis = raw_analysis
+        if model_system and isinstance(entries, list) and any(is_model_system_row(row, True) for row in entries):
+            cut_analysis = get_system_quote_analysis(
+                source_text, entries, raw_analysis, auto_quote_roles=(auto_quote_roles is True))
+        cut_stripped = _get_german_cut_stripped_rows(source_text, entries, cut_analysis)
+        if cut_stripped is not entries:
+            cut_report = _validate_typed_segment_quality(source_text, cut_stripped, quote_analysis, **options)
+            if cut_report["passed"]:
+                return cut_report
+    else:
+        cut_stripped = entries
+    if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True:
         return report
     spelled = get_book_spelled_rows(
-        source_text, entries, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
-    if spelled is entries:
+        source_text, cut_stripped, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
+    if spelled is entries or spelled is cut_stripped:
         return report
     spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
     return spelled_report if spelled_report["passed"] else report
