@@ -490,6 +490,49 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
                 wrong = [dict(rows[0], type="NARRATOR"), *rows[1:]]
                 report = pq.validate_segment_quality(source, wrong, quote_analysis=analysis)
                 self.assertEqual([("quote_region_misclassified", 1)], _codes(report))
+                # Once the outer marks are paired, they cannot extend the
+                # uncertain range over the two narrator rows.
+                paired = dict(analysis, outer_quote_pairs=[(source.index(closer), source.index(opener), ())],
+                              outer_quote_closers=[source.index(opener)])
+                report = pq.validate_segment_quality(source, rows, quote_analysis=paired)
+                self.assertEqual([("quote_region_misclassified", 2), ("quote_region_misclassified", 4)], _codes(report))
+
+    def test_plain_single_quote_wins_a_role_tie_when_the_tag_is_wrong(self):
+        source = "‘Wait here,’ she said. ‘He said “no”,’ he said."
+        rows = _rows(("SPOKEN", "Wait here,"), ("SPOKEN", "she said."),
+                     ("SPOKEN", "He said “no”,"), ("NARRATOR", "he said."))
+        self.assertEqual([("quote_region_misclassified", 2)], _codes(pq.validate_segment_quality(source, rows)))
+
+    def test_only_the_nested_words_as_speech_still_names_the_inner_row(self):
+        source = "‘He said “go”,’ he said. Ben left."
+        rows = _rows(("NARRATOR", "He said"), ("SPOKEN", "go"), ("NARRATOR", "he said. Ben left."))
+        findings, _ = pq._quote_region_findings(source, rows)
+        self.assertIn(("nested_pair_only", 2), [(f.get("rule"), f["entry_number"]) for f in findings])
+
+    def test_start_and_end_on_a_region_separator_use_opposite_sides(self):
+        run = pq._build_region_run([0, 2], ["Wait.", "", "Go."])
+        boundary = len("Wait.")
+        self.assertEqual((0, boundary), pq._run_char_to_pos(run, boundary, is_end=True))
+        self.assertEqual((2, 0), pq._run_char_to_pos(run, boundary))
+
+    def test_literal_match_cannot_start_inside_a_word(self):
+        findings, _ = pq._quote_region_findings("“Women stayed.” Mira said.", _rows(("SPOKEN", "men stayed.")))
+        self.assertEqual([("crosses_quote_boundary", 1)], [(f["code"], f["entry_number"]) for f in findings])
+
+    def test_dashes_allow_a_space_or_row_break(self):
+        for original, speech in (("Wait—go.", ("Wait - go.",)), ("Stay--stay.", ("Stay--", "stay."))):
+            with self.subTest(original=original):
+                source = f"“{original}” Mira said."
+                rows = _rows(*(("SPOKEN", text) for text in speech), ("NARRATOR", "Mira said."))
+                report = pq.validate_segment_quality(source, rows)
+                self.assertTrue(report["passed"], report["findings"])
+
+    def test_single_mark_inside_a_word_is_not_a_row_break(self):
+        for original, left, right in (("It's clear.", "It", "s clear."), ("Re-read.", "Re", "read.")):
+            with self.subTest(original=original):
+                source = f"“{original}” Mira said."
+                rows = _rows(("SPOKEN", left), ("SPOKEN", right), ("NARRATOR", "Mira said."))
+                self.assertIn(("crosses_quote_boundary", 1), _codes(pq.validate_segment_quality(source, rows)))
 
     def test_plain_single_quote_precedes_the_same_words_in_nested_speech(self):
         # Only the second speech gets its own region. The first still has
@@ -526,7 +569,7 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
         # `Go.` is joined to `Wait!` first and stands alone later. The first copy is the row's own.
         self.assertEqual([], codes("“Wait!Go. Stay. Go.” Clara said.", _rows(
             ("SPOKEN", "Wait!"), ("SPOKEN", "Go."), ("SPOKEN", "Stay."), ("SPOKEN", "Go."), ("NARRATOR", "Clara said."))))
-        # Only the literal match can find the first parenthesized copy.
+        # Parentheses around the first copy do not move it to the last position.
         self.assertEqual([], codes("“Wait!(Go.) Stay. (Go.)” Clara said.", _rows(
             ("SPOKEN", "Wait!"), ("SPOKEN", "(Go.)"), ("SPOKEN", "Stay."), ("SPOKEN", "(Go.)"), ("NARRATOR", "Clara said."))))
         # A SYSTEM row uses up its words, so the narration after it can't pass as that speech.
@@ -557,12 +600,99 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
                 rows = _rows(("SPOKEN", left), ("SPOKEN", right), ("NARRATOR", "Mira said."))
                 self.assertIn(("crosses_quote_boundary", 1), _codes(pq.validate_segment_quality(source, rows)))
 
+    def test_glued_sentence_alignment_preserves_earlier_wrapped_and_numbered_rows(self):
+        for left, original, earlier, later in (
+            ("Wait!", "(GO.)", "(Go.)", "(Go.)"),
+            ("Wait!", "(GO.)", "(Go)", "(Go.)"),
+            ("I.", "GO.", "Go.", "Go."),
+            ("Wait.", "2 GO.", "2 Go.", "2 Go."),
+        ):
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                source = f"“{left}{original} Stay put. {later}” Lina said." + extra
+                rows = _rows(("SPOKEN", left), ("SPOKEN", earlier), ("SPOKEN", "Stay put."),
+                             ("SPOKEN", later), ("NARRATOR", "Lina said."))
+                if extra:
+                    rows += _rows(("SPOKEN", "Still talking."))
+                with self.subTest(original=original, earlier=earlier, mode=params.segmentation):
+                    report = tp.validate_segment_for_params(source, rows, params)
+                    self.assertTrue(report["passed"], report["findings"])
+
+    def test_glued_sentence_alignment_preserves_dotted_terms(self):
+        for first, last in (("example", "com"), ("EXAMPLE", "COM")):
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                source = f"“Visit {first}.{last}.” Lina said." + extra
+                control = _rows(("SPOKEN", f"Visit {first}.{last}."))
+                wrong_replies = (
+                    _rows(("SPOKEN", f"Visit {first} {last}.")),
+                    _rows(("SPOKEN", f"Visit {first}"), ("SPOKEN", f"{last}.")),
+                )
+                rest = _rows(("NARRATOR", "Lina said."))
+                if extra:
+                    rest += _rows(("SPOKEN", "Still talking."))
+                self.assertTrue(tp.validate_segment_for_params(source, control + rest, params)["passed"])
+                for rows in wrong_replies:
+                    with self.subTest(first=first, mode=params.segmentation, rows=rows):
+                        report = tp.validate_segment_for_params(source, rows + rest, params)
+                        self.assertFalse(report["passed"])
+                        self.assertIn(("crosses_quote_boundary", 1), _codes(report))
+
+        # A later occurrence with a space cannot authorize that rewrite here.
+        source = "“Visit example.com. Visit example com.” Lina said."
+        rows = _rows(("SPOKEN", "Visit example com."), ("SPOKEN", "Visit example com."), ("NARRATOR", "Lina said."))
+        self.assertFalse(pq.validate_segment_quality(source, rows)["passed"])
+
     def test_token_search_tries_later_prefixes_and_keeps_spoken_regions_separate(self):
         findings, _ = pq._quote_region_findings("“Go slowly. GO NOW.” Mira said.",
                                                _rows(("SPOKEN", "Go now.")))
         self.assertEqual([], findings)
         findings, _ = pq._quote_region_findings("“Go.” Mira said. “Now.”", _rows(("SPOKEN", "Go. Now.")))
         self.assertEqual([1], [finding["entry_number"] for finding in findings])
+
+    def test_a_row_stands_at_its_first_copy_whatever_joins_it(self):
+        # Main accepts these right replies. Skipping the joined copy uses up the later one.
+        cases = (
+            ("“Wait...go now. Please stay. Go now.” Mira said.", ("Wait...", "Go now.", "Please stay.", "Go now.")),
+            ("“Wait...go now. Please stay. Go now.” Mira said.", ("Wait...", "go now", "Please stay.", "Go now.")),
+            ("“Go now. Please stay. Wait....go now.” Mira said.", ("Go now.", "Please stay.", "Wait....", "Go now.")),
+            ("“So did I.go now. Please stay. Go now.” Mira said.", ("So did I.", "Go now.", "Please stay.", "Go now.")),
+            ("“They left.5 men came. Please stay. 5 men came.” Mira said.",
+             ("They left.", "5 men came", "Please stay.", "5 men came.")),
+            ("“(Wait.)go now. Please stay. Go now.” Mira said.", ("(Wait.", "Go now.", "Please stay.", "Go now.")),
+            ("“Wait.’go now. Please stay. Go now.” Mira said.", ("Wait.", "Go now.", "Please stay.", "Go now.")),
+            ("“Stay. Stay.Go. Go.” Mira said.", ("Stay", "Stay", "Go.", "Go.")),
+            # The word check drops the vowel signs, so they don't end a word.
+            ("“रुको...जाओ। ठहरो। जाओ।” Mira said.", ("रुको...", "जाओ", "ठहरो।", "जाओ।")),
+            # This reply copies the source exactly.
+            ("“Stay--stay. Stay.” Mira said.", ("Stay--", "stay.", "Stay.")),
+        )
+        for source, speech in cases:
+            rows = _rows(*(("SPOKEN", text) for text in speech), ("NARRATOR", "Mira said."))
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                reply = rows + (_rows(("SPOKEN", "Still talking.")) if extra else [])
+                with self.subTest(source=source, speech=speech, mode=params.segmentation):
+                    report = tp.validate_segment_for_params(source + extra, reply, params)
+                    self.assertTrue(report["passed"], report["findings"])
+
+    def test_a_joined_copy_in_the_other_role_is_still_refused(self):
+        source = "“Wait...go now. Please stay.” Mira said. Go now. “Go now.” Tom left."
+        rows = _rows(("SPOKEN", "Wait..."), ("SPOKEN", "Go now."), ("SPOKEN", "Please stay."),
+                     ("NARRATOR", "Mira said."), ("NARRATOR", "Go now."), ("SPOKEN", "Go now."), ("NARRATOR", "Tom left."))
+        self.assertTrue(pq.validate_segment_quality(source, rows)["passed"])
+        for index in (1, 4, 5):
+            wrong = [dict(row) for row in rows]
+            wrong[index]["type"] = "NARRATOR" if wrong[index]["type"] == "SPOKEN" else "SPOKEN"
+            with self.subTest(index=index):
+                self.assertIn(("quote_region_misclassified", index + 1), _codes(pq.validate_segment_quality(source, wrong)))
+
+    def test_a_row_does_not_stand_inside_a_longer_word(self):
+        # `men` in `women` is no place for the row, at either edge.
+        for word in ("women", "menace"):
+            source = f"“Men.” She saw {word}. “Stop.” She saw men."
+            rows = _rows(("NARRATOR", "Men."), ("NARRATOR", f"She saw {word}."), ("SPOKEN", "Stop."), ("NARRATOR", "She saw men."))
+            with self.subTest(word=word):
+                self.assertIn(("quote_region_misclassified", 1), _codes(pq.validate_segment_quality(source, rows)))
+        run = pq._build_region_run([0], ["women menace men now"])
+        self.assertEqual(((0, 13), (0, 16)), pq._find_earliest_run_place(run, "Men.", (0, 0)))
 
 
 if __name__ == "__main__":

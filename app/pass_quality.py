@@ -6760,10 +6760,6 @@ def _get_reopened_letter_ranges(source_text):
 
 
 _NON_SPACE = re.compile(r"\S+")
-_ROW_BREAKS = re.escape("".join(sorted(_ROW_END_PUNCTUATION - {"."})))
-# A normalized match must not split a decimal or a sequence of initials.
-_GLUED_ROW_BREAK = re.compile(rf"(?<=[{_ROW_BREAKS}])(?=\w)|(?<=\w\w\.)(?=[^\W\d_])")
-_ROW_FRAGMENTS = re.compile(rf"\S+?(?:{_GLUED_ROW_BREAK.pattern}|(?=\s|$))")
 
 
 class _RegionTokens(NamedTuple):
@@ -6778,7 +6774,8 @@ class _RegionRun(NamedTuple):
     last_region: int
     raw: str
     tokens: _RegionTokens
-    fragments: _RegionTokens | None
+    word_chars: str
+    word_char_offsets: list
     offsets: tuple
     offset_regions: tuple
     offset_ends: tuple
@@ -6832,17 +6829,33 @@ def _get_narrator_outside_with_letters(source_text, source_regions, letter_range
     return merged
 
 
-def _index_region_tokens(text, pattern):
+def _index_region_tokens(text):
     words = []
     spans = []
     word_index = {}
-    for match in pattern.finditer(text):
+    for match in _NON_SPACE.finditer(text):
         word = normalize_text(match.group())
         if word:
             word_index.setdefault(word, []).append(len(words))
             words.append(word)
             spans.append(match.span())
     return _RegionTokens(words, spans, tuple(start for start, _ in spans), word_index)
+
+
+# The characters that `normalize_text` keeps. Combining marks are not among them.
+_ROW_WORD_CHAR = re.compile(r"\w")
+
+
+def _get_word_chars(text):
+    """-> (the word characters of `text` without case, spaces or marks, their offsets in `text`)."""
+    chars = []
+    offsets = []
+    for at, char in enumerate(text):
+        for folded in char.casefold():
+            if _ROW_WORD_CHAR.match(folded):
+                chars.append(folded)
+                offsets.append(at)
+    return "".join(chars), offsets
 
 
 def _build_region_run(region_indices, raw_texts):
@@ -6867,8 +6880,8 @@ def _build_region_run(region_indices, raw_texts):
         offsets[0][2],
         offsets[-1][2],
         run_raw,
-        _index_region_tokens(run_raw, _NON_SPACE),
-        _index_region_tokens(run_raw, _ROW_FRAGMENTS) if _GLUED_ROW_BREAK.search(run_raw) else None,
+        _index_region_tokens(run_raw),
+        *_get_word_chars(run_raw),
         tuple(offsets),
         tuple(item[2] for item in offsets),
         tuple(item[1] for item in offsets),
@@ -6900,7 +6913,8 @@ def _run_char_to_pos(run, char_at, *, is_end=False):
         else bisect.bisect_right(run.offset_ends, char_at)
     )
     base, _end, r_idx = run.offsets[idx]
-    return r_idx, char_at - base
+    # A start on the space between two regions belongs to the next region.
+    return r_idx, max(0, char_at - base)
 
 
 def _find_earliest_token_span(tokens, needle, min_char):
@@ -6926,14 +6940,6 @@ def _find_earliest_run_match(run, needle, part, min_pos):
     if min_char is None:
         return None
     found = _find_earliest_token_span(run.tokens, needle, min_char)
-    if run.fragments is not None:
-        # A sentence break can have no following space. Keep its source
-        # offset so normalized rows can take this copy before a later one.
-        fragments = normalize_text(_GLUED_ROW_BREAK.sub(" ", part)).split()
-        if fragments:
-            alternate = _find_earliest_token_span(run.fragments, fragments, min_char)
-            if alternate is not None and (found is None or alternate[1] < found[1]):
-                found = alternate
     best_start, best_end = found if found is not None else (None, None)
     # A row can end at punctuation without a space (#2991).
     if part:
@@ -6956,12 +6962,59 @@ def _find_earliest_run_match(run, needle, part, min_pos):
     )
 
 
-def _find_earliest_match_in_runs(runs, needle, part, min_pos):
+def _matches_row_joins(raw, start, end, text, regions):
+    """Keep the words within a row joined as in the source, allowing spaces around a dash."""
+    source = raw[start:end]
+    words = normalize_text(text)
+    if (normalize_text(source) != words
+            and normalize_text(source.replace("—", " ").replace("–", " ")) != words):
+        return False
+    # A single mark between word characters can belong to a word. Require
+    # independent evidence for that row before splitting "it's", "re-read"
+    # or a dotted term such as "example.com" whose period the reply dropped.
+    for at in (start - 1, end):
+        if not 0 < at < len(raw) - 1 or raw[at] == " ":
+            continue
+        if not (_ROW_WORD_CHAR.match(raw, at - 1) and _ROW_WORD_CHAR.match(raw, at + 1)):
+            continue
+        dropped_period = at == end and raw[at] == "." and not text.endswith(".")
+        if dropped_period or raw[at] not in _ROW_END_PUNCTUATION:
+            return _region_contains_entry(regions, text)
+    return True
+
+
+def _find_earliest_run_place(run, text, min_pos, *, regions=None):
+    """-> the first `(start_pos, end_pos)` in `run` at `>= min_pos` with the word characters of `text`, or None.
+
+    Only the edges have to fall between words. This finds a row after any joined
+    break (`Wait...go`, `Wait--go`, `(Wait.)go`), however the row spells its marks.
+    For a role match, also check the joins. Exempt rows and the diagnostic
+    walk only need the position.
+    """
+    needle, _ = _get_word_chars(text)
+    min_char = _run_min_char(run, min_pos)
+    if min_char is None or not needle:
+        return None
+    raw, offsets = run.raw, run.word_char_offsets
+    at = run.word_chars.find(needle, bisect.bisect_left(offsets, min_char))
+    while at >= 0:
+        start, end = offsets[at], offsets[at + len(needle) - 1] + 1
+        if (not (start and _ROW_WORD_CHAR.match(raw[start - 1])) and not _ROW_WORD_CHAR.match(raw, end)
+                and (regions is None or _matches_row_joins(raw, start, end, text, regions))):
+            return _run_char_to_pos(run, start, is_end=False), _run_char_to_pos(run, end, is_end=True)
+        at = run.word_chars.find(needle, at + 1)
+    return None
+
+
+def _find_earliest_match_in_runs(runs, item, min_pos, regions):
     """-> earliest-ending `(start_pos, end_pos)` across disjoint ordered `runs` at `>= min_pos`."""
     for run in runs:
         if run.last_region < min_pos[0]:
             continue
-        found = _find_earliest_run_match(run, needle, part, min_pos)
+        found = _find_earliest_run_match(run, item.needle, item.part, min_pos)
+        place = _find_earliest_run_place(run, item.part, min_pos, regions=regions)
+        if place is not None and (found is None or place[1] < found[1]):
+            found = place
         if found is not None:
             return found
     return None
@@ -7032,25 +7085,24 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
 
     def find_expected(item, cur):
         if item.is_spoken:
-            found = _find_earliest_match_in_runs(spoken_runs, item.needle, item.part, cur)
+            found = _find_earliest_match_in_runs(spoken_runs, item, cur, inside)
             if item.is_unadopted_single:
-                alt = _find_earliest_match_in_runs(outside_runs, item.needle, item.part, cur)
+                alt = _find_earliest_match_in_runs(outside_runs, item, cur, outside)
                 if alt is not None and (found is None or alt[1] < found[1]):
                     found = alt
             return found
-        found = _find_earliest_match_in_runs(narrator_runs, item.needle, item.part, cur)
-        if label_runs:
-            label = _find_earliest_match_in_runs(label_runs, item.needle, item.part, cur)
-            # Preserve the existing requirement for a label read as narration.
-            if (label is not None and (found is None or label[1] < found[1])
-                    and _region_contains_entry(narrator_outside, item.text)):
+        found = _find_earliest_match_in_runs(narrator_runs, item, cur, narrator_outside)
+        # Preserve the existing requirement for a label read as narration.
+        if label_runs and _region_contains_entry(narrator_outside, item.text):
+            label = _find_earliest_match_in_runs(label_runs, item, cur, narrator_outside)
+            if label is not None and (found is None or label[1] < found[1]):
                 return label
         return found
 
     def advance_exempt(item, cur):
         if not item.needle or all_run is None:
             return cur
-        found = _find_earliest_run_match(all_run, item.needle, item.part, cur)
+        found = _find_earliest_run_place(all_run, item.text, cur)
         return found[1] if found is not None else cur
 
     cur = (0, 0)
@@ -7082,8 +7134,8 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
             continue
         exp_span = find_expected(item, cur)
         other_runs = outside_runs if item.is_spoken else spoken_runs
-        oth_span = _find_earliest_match_in_runs(other_runs, item.needle, item.part, cur)
-        any_span = _find_earliest_run_match(all_run, item.needle, item.part, cur) if all_run is not None else None
+        oth_span = _find_earliest_match_in_runs(other_runs, item, cur, outside if item.is_spoken else inside)
+        any_span = _find_earliest_run_place(all_run, item.text, cur) if all_run is not None else None
         # A row that lost a quoted pause can also occur intact later. Report
         # the earlier crossing and leave the later copy for its own row.
         if any_span is not None and all(
