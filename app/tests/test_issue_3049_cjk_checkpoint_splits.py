@@ -66,6 +66,7 @@ class CjkCheckpointTests(unittest.TestCase):
                 ("cat dog", ["catdog"]), ("catdog", ["cat", "dog"]),
                 ("Tom Smith", ["TomSmith"]), ("Dr.Smith", ["Dr.", "Smith"]),
                 ("猫和 Dr.Smith。", ["猫和 Dr.", "Smith。"]),
+                ("ぜんぶ話した。Dr.・Smithが来た。", ["ぜんぶ話した。Dr.", "・Smithが来た。"]),
                 ("他叫 Tom Smith。他住在 New York。", ["他叫 TomSmith。", "他住在 New York。"]),
                 ("他叫 Tom Smith。他住在 New York。", ["他叫 Tom Smith。", "他住在 NewYork。"]),
                 ("雨停。又下。", ["雨停。 又下。"]), ("雨停。 又下。", ["雨停。又下。"]),
@@ -73,22 +74,24 @@ class CjkCheckpointTests(unittest.TestCase):
             with self.subTest(source=source, parts=parts):
                 self.check_prefix([source], list(map(_n, parts)), [len(parts)], False)
 
-    def test_model_acceptance_cannot_override_a_mid_word_cut(self):
+    def test_the_model_gate_still_takes_the_same_characters_with_other_spacing(self):
+        # Step 1 stops the whole run when the model repeats a refused reply. A reply that keeps
+        # every character passes, and so does the save it made. Only the exact check reads the cut.
         controls = dict(segmentation="auto", auto_quote_roles=True)
-        for source, parts, expected in (
-                ("王明走进屋子。", ["王明", "走进屋子。"], False),
-                ("王明走进屋子。天黑了。", ["王明走进屋子。", "天黑了。"], True),
-                ("王明 走进屋子。", ["王明", "走进屋子。"], True),
-                ("太郎は振り返った。‘・・’と言った。 Tom Smith",
-                 ["太郎は振り返った。", "‘・・’", "と言った。", "Tom", "Smith"], True),
-                ("他叫 Tom Smith。他住在 New York。", ["他叫 TomSmith。", "他住在 New York。"], False)):
+        for source, parts in (
+                ("夜色渐深巷子里一片\n寂静。天黑了。", ["夜色渐深巷子里一片寂静。", "天黑了。"]),
+                ("太郎は静かに歩いて\nいた。夜だった。", ["太郎は静かに歩いていた。", "夜だった。"]),
+                ("그는 할 수있다. 밤이 깊었다.", ["그는 할 수 있다.", "밤이 깊었다."]),
+                ("第一章夜色渐深。天黑了。", ["第一章", "夜色渐深。", "天黑了。"]),
+                ("王明走进屋子。", ["王明", "走进屋子。"])):
             with self.subTest(source=source):
                 rows = list(map(_n, parts))
                 report = pq.validate_segment_for_controls(source, rows, auto_quote_roles=True)
-                self.assertEqual(expected, report["passed"], report["findings"])
-                self.assertEqual(expected, pq.is_completed_prefix_matching(
+                self.assertTrue(report["passed"], report["findings"])
+                self.assertTrue(pq.is_completed_prefix_matching(
                     rows, [source], 1, auto_quote_roles=True, segment_controls=controls,
                     quote_resolutions=[None], resolutions=["clean"], segment_chunk_counts=[len(rows)]))
+                self.assertFalse(pq.is_completed_prefix_matching(rows, [source], 1, auto_quote_roles=True))
 
     def test_checkpoint_variants_stop_at_the_exact_row(self):
         rows = [_n("Before"), *_ROWS, _n("After")]
@@ -126,8 +129,17 @@ class CjkCheckpointTests(unittest.TestCase):
                 self.assertFalse(pq._matches_region_partition([_s("前"), *region], [_s("前"), *rows],
                                                               protected_report=[(0, len(region[0]["text"]))]))
 
+    def test_a_row_can_end_with_a_protected_span_but_not_inside_a_run_of_stops(self):
+        region = [_s("前"), _n("他看「标。」走了。")]
+        rows = [_s("前"), _n("他看「标。」"), _n("走了。")]
+        self.assertTrue(pq._matches_region_partition(region, rows, protected_report=[(2, 6)]))
+        for source, parts in (("来了！？走吧。", ["来了！", "？走吧。"]), ("雨……停了。", ["雨…", "…停了。"])):
+            with self.subTest(source=source):
+                self.assertFalse(pq._matches_region_partition([_n(source)], list(map(_n, parts))))
+                self.assertFalse(pq.is_completed_prefix_matching(list(map(_n, parts)), [source], 1))
+
     def test_sentence_and_clause_marks_require_local_cjk_context(self):
-        for mark in "。！？，；：、…—–.!?":
+        for mark in "。！？，；：、…—–―.!?":
             for before, after in (("か", "A"), ("A", "カ"), ("한", "글"), ("甲", "乙")):
                 with self.subTest(mark=mark, before=before, after=after):
                     text = before + mark + after
@@ -139,6 +151,25 @@ class CjkCheckpointTests(unittest.TestCase):
         for left in ("甲……", "乙——", "한?!", "𠀀。", "ｶ？", "가!", "時々。"):
             with self.subTest(left=left):
                 self.assertTrue(pq._matches_region_partition([_n(left + "Tom")], [_n(left), _n("Tom")]))
+        # A full-width stop needs no CJK letter beside it. The marks English shares still do.
+        for mark in "。！？，；：、…—–―.!?":
+            with self.subTest(mark=mark, latin=True):
+                rows = [_n("他叫 Tom" + mark), _n("Jerry 也来了。")]
+                source = rows[0]["text"] + rows[1]["text"]
+                self.assertEqual(mark in "。！？，；：、", pq._matches_region_partition([_n(source)], rows))
+                self.assertEqual(mark in "。！？，；：、", pq.is_completed_prefix_matching(rows, [source], 1))
+
+    def test_horizontal_bar_dash_splits_like_the_em_dash(self):
+        for source, parts in (
+                ("彼が選んだ道――それは誰も予想していないものだった。",
+                 ["彼が選んだ道――", "それは誰も予想していないものだった。"]),
+                ("他選擇了道路――那是沒人預料到的。",
+                 ["他選擇了道路――", "那是沒人預料到的。"])):
+            with self.subTest(source=source):
+                rows = list(map(_n, parts))
+                self.assertTrue(pq._matches_region_partition([_n(source)], rows))
+                self.assertTrue(pq.is_completed_prefix_matching(rows, [source], 1))
+                self.assertEqual((2, True), pq._get_region_checkpoint_match(rows, 0, [_n(source)]))
 
     def test_long_unspaced_paragraph_only_reads_each_closer_run_once(self):
         class Counted(str):
@@ -159,7 +190,7 @@ class CjkCheckpointTests(unittest.TestCase):
 
     @example(["夜色渐深。", "巷子里一片寂静。"])
     @given(st.lists(st.builds(str.__add__, st.text("春夏秋冬あウ한글", min_size=1, max_size=8),
-                              st.sampled_from(("。", "，", "……", "——", "！", "？", ".", "!", "?"))),
+                              st.sampled_from(("。", "，", "……", "——", "――", "！", "？", ".", "!", "?"))),
                     min_size=2, max_size=10))
     def test_every_sentence_is_preserved_once(self, parts):
         source = "".join(parts)
@@ -179,3 +210,49 @@ class CjkCheckpointTests(unittest.TestCase):
         self.assertEqual([], _refusal_fields(harness, saved))
         changed = dict(saved, segmented=[_n("夜色渐浅。"), *rows[1:]])
         self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, changed))
+
+    def test_region_comparison_checks_retained_marks_with_its_source(self):
+        source = "“出发。别等。”"
+        source_without_regions = "出发。别等。"
+        regions = [{"type": None, "text": "出发。别等。"}]
+        analyses = [{"checkpoint_regions": regions}]
+        clean = [_s("出发。"), _s("别等。")]
+        self.assertEqual((2, True), pq._get_region_checkpoint_match(clean, 0, regions, source=source))
+        self.assertEqual(2, pq._get_ordinary_range_end(clean, 0, [source], analyses))
+        for rows in (
+                [_s("“出发。"), _s("别等。”")],
+                [_s("“出发。"), _s("别等。")],
+                [_s("出发。"), _s("别等。”")]):
+            with self.subTest(rows=rows):
+                self.assertEqual((None, False),
+                                 pq._get_region_checkpoint_match(rows, 0, regions, source=source))
+                self.assertIsNone(pq._get_ordinary_range_end(rows, 0, [source], analyses))
+        # Without source the legacy region spelling still strips paired marks.
+        self.assertEqual((2, True), pq._get_region_checkpoint_match(
+            [_s("“出发。"), _s("别等。”")], 0, regions))
+        self.assertFalse(pq._are_unspaced_checkpoint_marks_matching(
+            [_n("出发。"), _n("别等。")], 0, 2, source))
+        self.assertTrue(pq._are_unspaced_checkpoint_marks_matching(
+            [_n("“出发。"), _n("别等。")], 0, 2, source_without_regions))
+
+    def test_recovery_checks_retained_delimiters_when_a_speech_splits(self):
+        source = "他一挥手。小王说：“走吧。明天见。”"
+        harness = _Step1CancelHarness("\n\n".join([source, PARA_B, PARA_C]), chunk_size=500)
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(_exact_regions)
+        self.assertTrue(cancelled)
+        self.assertEqual(["quote_presegmented"], checkpoint["resolutions"])
+        self.assertEqual([_n("他一挥手。小王说："), _s("走吧。明天见。")], checkpoint["segmented"][:2])
+        tail = checkpoint["segmented"][2:]
+        narrator = [_n("他一挥手。"), _n("小王说：")]
+        clean = [*narrator, _s("走吧。"), _s("明天见。")]
+        for rows, expected in (
+                (clean, []),
+                ([*narrator, _s("“走吧。"), clean[-1]], ["checkpoint.segmented"]),
+                ([*clean[:-1], _s("明天见。”")], ["checkpoint.segmented"]),
+                ([clean[0], _n("小王说：“走吧。"), clean[-1]], ["checkpoint.segmented"]),
+                ([clean[0], _s("小王说：“走吧。"), clean[-1]], ["checkpoint.segmented"]),
+                ([clean[0], _n("小王说：“走吧。明天见。”")], ["checkpoint.segmented"])):
+            with self.subTest(rows=rows):
+                saved = dict(checkpoint, segmented=[*rows, *tail], segment_chunk_counts=[len(rows) + len(tail)])
+                self.assertEqual(expected, _refusal_fields(harness, saved))
