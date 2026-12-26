@@ -11,6 +11,9 @@ import time
 import unittest
 from unittest.mock import patch
 
+import tests.hypothesis_profile  # noqa: F401 - activate the shared CI profile
+from hypothesis import example, given, strategies as st
+
 import speech_numbers
 import speech_text
 from speech_numbers import (get_book_date_order_status, get_date_order_evidence,
@@ -469,6 +472,31 @@ class BookOrderTests(unittest.TestCase):
                                                for k in ("choice", "order")))
         self.write({"speech_date_order": "ymd"})
         self.assertEqual("auto", get_book_date_order_status(str(self.root))["choice"])
+
+    def test_date_order_is_undetermined_when_the_json_decoder_hits_its_limit(self):
+        self.write({"speech_date_order": "dmy"}, ["12/25/1890"])
+        # Some Python versions can decode the deeply nested examples below.
+        with patch.object(speech_numbers.json, "load", side_effect=RecursionError):
+            self.assertEqual({"choice": "auto", "order": None, "evidence": get_date_order_evidence("")},
+                             get_book_date_order_status(str(self.root)))
+
+    @given(depth=st.integers(min_value=1, max_value=2500))
+    @example(depth=1500)
+    @example(depth=2500)
+    def test_nested_json_without_dates_preserves_the_other_date_source(self, depth):
+        state = self.root / "state.json"
+        script = self.root / "annotated_script.json"
+        for opening, closing in (("[", "]"), ('{"x":', "}")):
+            nested = opening * depth + "0" + closing * depth
+            state.write_text(nested, encoding="utf-8")
+            script.write_text('[{"text":"12/25/1890"}]', encoding="utf-8")
+            self.assertEqual({"choice": "auto", "order": "mdy", "evidence": get_date_order_evidence("12/25/1890")},
+                             get_book_date_order_status(str(self.root)))
+
+            state.write_text('{"speech_date_order":"dmy"}', encoding="utf-8")
+            script.write_text(nested, encoding="utf-8")
+            self.assertEqual({"choice": "dmy", "order": "dmy", "evidence": get_date_order_evidence("")},
+                             get_book_date_order_status(str(self.root)))
 
     def test_speech_preparation_reads_the_book_order_and_lexicon_still_runs_last(self):
         with patch.object(speech_text, "get_book_date_order", return_value="dmy"):
