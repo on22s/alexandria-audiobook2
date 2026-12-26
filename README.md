@@ -159,6 +159,9 @@ docker compose up --build
 - The interface is at `http://localhost:4200`.
 - TTS weights download into a volume the first time you render.
 - Uploads, voice settings, adapters and audio are kept on disk through a bind mount.
+- At startup, the container uses root to give `alexandria` ownership of the mounted folders under `./data/` and the model cache.
+  The app then runs as `alexandria` with UID and GID 1000. The first start after an upgrade may take longer for large folders.
+  On Linux, if your host UID differs from 1000, you may need `sudo` to edit those files.
 
 > **Security:** Compose publishes the port on `127.0.0.1` only. The container itself
 > binds `0.0.0.0`, because Docker needs that for forwarding. If you publish the host port

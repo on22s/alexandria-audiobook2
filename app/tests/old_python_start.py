@@ -41,6 +41,7 @@ NEW_RELEASE_HINT = (
     "If the app only uses an optional package that this check does not install, name it in NOT_INSTALLED in app/tests/old_python_start.py.")
 # What app/requirements.txt does not install on a Linux computer without a GPU. Any other missing package is an error.
 NOT_INSTALLED = {
+    "_winapi": "only Windows has it",
     "argostranslate": "the user adds it for translated editions",
     "bs4": "requirements-preparer.txt",
     "ebooklib": "requirements-preparer.txt",

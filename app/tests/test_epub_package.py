@@ -892,12 +892,39 @@ class EpubPackageHardeningTests(unittest.TestCase):
     def test_deep_chapter_evidence_still_spends_its_text_budget(self):
         pairs = [(('甲乙', 'ch1.xhtml#part', True), ('丙丁', 'ch1.xhtml#part', True))]
         inline = '<b>' * 70 + '甲乙' + '</b>' * 70
-        page = f'<html><body><p>Intro</p><h2 id="part">{inline}</h2><aside>Notes</aside></body></html>'
+        page = (f'<html><head><title id="part">丙丁</title></head><body><p>Intro</p>'
+                f'<h2 id="part">{inline}</h2>Outside<aside>Notes</aside></body></html>')
         evidence = self._make_evidence({'OEBPS/ch1.xhtml': page.encode()})
         # The heading and the fragment each read 71 elements and two characters.
         for budget, expected in ((146, 'utf-8'), (145, None)):
             with self.subTest(budget=budget), patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', budget):
                 self.assertEqual(expected, evidence.get_heading_choice('OEBPS/nav.xhtml', pairs))
+
+    def test_over_budget_chapter_prevents_a_choice_based_on_partial_evidence(self):
+        pairs = [(('甲乙', 'one.xhtml', True), ('丙丁', 'one.xhtml', True)),
+                 (('戊己', 'two.xhtml', True), ('庚辛', 'two.xhtml', True))]
+        first = '<html><body><h2>甲乙</h2></body></html>'.encode()
+        second = '<html><body><h2>庚辛</h2></body></html>'.encode()
+        pages = {'OEBPS/one.xhtml': first, 'OEBPS/two.xhtml': second}
+        with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 3):
+            evidence = self._make_evidence(pages)
+            self.assertEqual('utf-8', evidence.get_heading_choice('OEBPS/nav.xhtml', pairs[:1]))
+            self.assertIsNone(evidence.get_heading_choice('OEBPS/nav.xhtml', pairs))
+            pages['OEBPS/two.xhtml'] = second.replace(b'<h2>', b'<h2> ')
+            self.assertIsNone(self._make_evidence(pages).get_heading_choice('OEBPS/nav.xhtml', pairs))
+
+    def test_oversized_first_contents_list_allows_a_second_navigation_document(self):
+        nav = b'<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+        first = nav + b'<a href="one.xhtml">' * 9 + b'Ignore' + b'</a>' * 9 + b'</nav>'
+        second = nav + b'<a href="two.xhtml">River</a></nav>'
+        raw = self._build_zip([('first.xhtml', first, zipfile.ZIP_STORED, 0),
+                               ('second.xhtml', second, zipfile.ZIP_STORED, 0)])
+        manifest = {name: {'path': name, 'properties': 'nav'} for name in ('first.xhtml', 'second.xhtml')}
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            entries, decisions = _get_epub3_toc_entries(archive, manifest)
+        self.assertEqual([('two.xhtml', None, 'River')], entries)
+        self.assertEqual([('first.xhtml', 'missing_or_malformed_navigation'),
+                          ('second.xhtml', 'selected_epub3_navigation')], decisions)
 
     def test_navigation_work_counts_repeated_text_tails_and_siblings(self):
         # The root, two outer links and their two inner links cost seven

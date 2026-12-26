@@ -44,8 +44,8 @@ def _env_python(env_dir: Path) -> Path:
     return env_dir / "bin" / "python"
 
 
-class PinokioMenuDefaultTests(unittest.TestCase):
-    """Exercise pinokio.js menu() in Node across install, interrupted, broken, and running states."""
+class PinokioMenuFixture(unittest.TestCase):
+    """A temporary checkout with the real launcher and a configurable Python environment."""
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -173,6 +173,8 @@ launcher.menu({}, info).then(
         self.assertIs(False, menu[1].get("default"))
         self.assertFalse(any(item.get("default") for item in menu))
 
+
+class PinokioMenuDefaultTests(PinokioMenuFixture):
     def test_interrupted_install_with_working_app_env_keeps_start_default_and_repair_second(self) -> None:
         env_dir = self._make_venv()
         self._write_file(self.root / "app" / ".whisper-install-pending", "Whisper install in progress or incomplete.\n")
@@ -312,30 +314,50 @@ launcher.menu({}, info).then(
         self._write_file(py_bin, "", executable=True)
         self._assert_repair_first_no_default(self._run_menu())
 
-    def test_fast_paths_skip_python_probe_when_already_ready_or_running(self) -> None:
+    def test_installed_menu_checks_live_python_even_with_whisper_or_an_unfinished_move(self) -> None:
         marker = Path(self.temp.name) / "probe_ran.txt"
         self._make_venv(overrides={"fastapi": f"open({str(marker)!r}, 'w').write('ran')\n"})
 
-        # Complete whisper short-circuits before probing Python.
         self._add_complete_whisper()
         self._assert_start_default_repair_second(self._run_menu(), "Repair bundled Whisper installation")
-        self.assertFalse(marker.exists())
+        self.assertTrue(marker.exists())
+        marker.unlink()
 
-        # Interrupted Preparer with complete whisper short-circuits before probing Python.
         self._write_file(self.root / ".preparer_env-next" / "pyvenv.cfg", "home = x\n")
         self._assert_start_default_repair_second(self._run_menu(), "Finish installing the Preparer")
-        self.assertFalse(marker.exists())
+        self.assertTrue(marker.exists())
+        marker.unlink()
 
-        # Interrupted Python move short-circuits before probing Python.
-        self._write_file(self.root / "app" / ".whisper-install-pending", "pending\n")
         self._write_file(self.root / "app" / ".env-next" / "pyvenv.cfg", "home = x\n")
         self._assert_start_default_repair_second(self._run_menu(), "Finish the Python update")
-        self.assertFalse(marker.exists())
-
-        # Removing .env-next triggers the probe once needed.
-        shutil.rmtree(self.root / "app" / ".env-next")
-        self._assert_start_default_repair_second(self._run_menu(), "Repair bundled Whisper installation")
         self.assertTrue(marker.exists())
+
+    def test_broken_live_python_defaults_to_finish_only_during_a_move(self) -> None:
+        self._make_venv(overrides={"fastapi": "raise ImportError('broken wheel')\n"})
+        self._add_complete_whisper()
+        self._assert_repair_first_no_default(self._run_menu())
+        self._write_file(self.root / "app" / ".env-next" / "pyvenv.cfg", "home = x\n")
+        for pending in (False, True):
+            with self.subTest(whisper_pending=pending):
+                if pending:
+                    self._write_file(self.root / "app" / ".whisper-install-pending", "pending\n")
+                menu = self._run_menu()
+                self.assertEqual(["install.js", "start.js"], [item["href"] for item in menu[:2]])
+                self.assertEqual(["Finish the Python update", "Start"], [item["text"] for item in menu[:2]])
+                self.assertEqual([menu[0]], [item for item in menu if item.get("default")])
+
+    def test_timed_out_import_keeps_start_default(self) -> None:
+        self._make_venv(overrides={"fastapi": "import time\ntime.sleep(60)\n"})
+        # Exercise Node's real timeout and kill signal without waiting ten seconds per case.
+        preload = self._write_file(self.root / "timeout.js", """
+const cp = require('child_process');
+const run = cp.execFile;
+cp.execFile = (file, args, opts, done) => run(file, args, { ...opts, timeout: 100 }, done);
+""")
+        env = {"NODE_OPTIONS": f'--require="{preload.as_posix()}"'}
+        self._assert_start_default_repair_second(self._run_menu(extra_env=env), "Repair bundled Whisper installation")
+        self._write_file(self.root / "app" / ".env-next" / "pyvenv.cfg", "home = x\n")
+        self._assert_start_default_repair_second(self._run_menu(extra_env=env), "Finish the Python update")
 
     def test_running_state_menus_are_preserved(self) -> None:
         marker = Path(self.temp.name) / "probe_ran_while_running.txt"

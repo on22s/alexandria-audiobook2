@@ -1,5 +1,6 @@
 """Recoverable publication and native reader admission for Preparer ZIP families."""
 from contextlib import contextmanager, ExitStack
+import errno
 import hashlib
 import json
 import logging
@@ -10,7 +11,7 @@ import shutil
 import stat
 import tempfile
 
-from alexandria_file_lock import acquire_exclusive_file_lock, release_exclusive_file_lock
+from alexandria_file_lock import acquire_exclusive_file_lock, open_lock_file, release_exclusive_file_lock
 from alexandria_run_manifest import (RunStateError, ZIP_NAME_MAX_BYTES, sync_run_directory,
                                     write_json_atomic, get_file_identity, is_link_or_junction)
 
@@ -119,9 +120,12 @@ def _ensure_locks(output):
             if name in handles:
                 continue
             lock = output.parent / ('.' + name + '.volumes.lock')
-            if lock.is_symlink():
-                raise ZipPublicationError(f'ZIP publication lock is a symlink: {lock}')
-            descriptor = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                descriptor = open_lock_file(lock)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.EINVAL):
+                    raise ZipPublicationError(f'ZIP publication lock must be a regular file without links: {lock}') from error
+                raise
             try:
                 acquire_exclusive_file_lock(descriptor)
             except OSError as error:

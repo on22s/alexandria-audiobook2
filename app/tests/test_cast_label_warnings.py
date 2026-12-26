@@ -172,7 +172,7 @@ vm.runInNewContext(source.slice(source.indexOf('function describeApiError('), so
     response = {results:[{name:'one',count:1,warnings:['<b>labels busy</b>']},
         {name:'bad',count:0,error:'Invalid script name'},
         {name:'busy',count:0,error:'Library busy',message_key:'error.voice.library_busy'}]};
-    await context.submitCastApplyBulk(['one','bad','busy']);
+    await context.submitCastApplyBulk(['one','bad','busy'],'series',()=>true);
     assert(panel.innerHTML.includes('&lt;Biblioteca ocupada&gt;'));
     assert(!panel.innerHTML.includes('Library busy'));
     assert(panel.innerHTML.includes('1 voice applied in total'));

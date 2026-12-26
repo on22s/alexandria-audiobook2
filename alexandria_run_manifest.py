@@ -18,7 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from alexandria_file_lock import acquire_exclusive_file_lock
+from alexandria_file_lock import (acquire_exclusive_file_lock, check_lock_directory,
+                                  is_regular_lock_file, open_lock_file)
 
 
 MANIFEST_NAME = '.run_manifest.json'
@@ -107,6 +108,7 @@ def is_link_or_junction(path):
 def acquire_run_lock(temp_dir):
     """Lock the shared work directory across the parent and its phase children."""
     lock_path = Path(temp_dir).absolute().with_name('.alexandria_preparer.lock')
+    check_lock_directory(lock_path.parent)
     inherited = os.environ.get(LOCK_ENV)
     converted = False
     if os.name == 'nt' and os.environ.get(LOCK_HANDLE_ENV) is not None:
@@ -120,17 +122,18 @@ def acquire_run_lock(temp_dir):
         try:
             fd = int(inherited)
             actual = os.fstat(fd)
-            expected = lock_path.stat()
+            expected = lock_path.lstat()
         except (OSError, ValueError) as error:
             if converted:
                 os.close(fd)
             raise RunStateError('Invalid inherited preparer lock') from error
-        if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
+        if (not is_regular_lock_file(actual) or not is_regular_lock_file(expected)
+                or (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino)):
             if converted:
                 os.close(fd)
             raise RunStateError('Inherited preparer lock points at another file')
         return fd
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    fd = open_lock_file(lock_path)
     try:
         acquire_exclusive_file_lock(fd)
     except OSError as error:

@@ -731,7 +731,6 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         rep = pq.validate_segment_quality(source, bad_reply)
         self.assertFalse(rep["passed"], "SPOKEN->NARRATOR flip with repeated words was wrongly accepted")
 
-    @known_bug('!= None')  # Open bug #3914: "said José." before a full stop not matched to ASCII cast name JOSE
     @given(st.sampled_from([
         p for p in ACCENTED_PEOPLE
         if strip_accents(p.first) != p.first

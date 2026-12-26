@@ -105,6 +105,8 @@ docker compose up --build
 
 如果使用 GTX 900 或 GTX 10 显卡，请在构建前于 `docker-compose.yml` 旁边新建名为 `.env` 的文件，写入 `ALEXANDRIA_PYTORCH=2.14.1-cuda12.6`。RTX 50 请不要这样设置：该镜像不支持 RTX 50。
 
+容器启动时会以 root 身份将 `./data/` 下挂载的目录和模型缓存的所有者改为 `alexandria`。随后，应用以 `alexandria` 用户的身份运行，UID 和 GID 均为 1000。如果目录很大，升级后首次启动可能需要更长时间。在 Linux 上，如果你在宿主机上的 UID 不是 1000，修改这些文件时可能需要使用 `sudo`。
+
 > Compose 默认只发布在 `127.0.0.1`。容器内部绑定 `0.0.0.0`（Docker 转发需要）。如果你把宿主机端口发布到 `0.0.0.0`，请同时设置 `ALEXANDRIA_AUTH_PASSWORD`——见英文页的 [Authentication](README.md#authentication-optional)。如果通过域名访问（例如 `audiobooks.example.com`），还需设置 `ALEXANDRIA_ALLOWED_HOSTS`，否则请求会被拒绝（防 DNS 重绑定）——见英文页的 [Requests from other sites](README.md#requests-from-other-sites)。
 
 ## 首次启动——必读

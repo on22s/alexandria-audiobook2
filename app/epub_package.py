@@ -1321,7 +1321,7 @@ def _prepare_navigation_import(raw, member, report, evidence=None):
             if warning['reason'] == 'ambiguous_navigation_encoding':
                 evidence.on_warning(warning)
     if report is not None:
-        if prepared is not None and not warnings and get_epub_utf8_recovery(raw) is not None:
+        if prepared is not None and prepared != raw and not warnings and get_epub_utf8_recovery(raw) is not None:
             report.apply_row('encoding_warning', resource=member, reason='recovered_utf8', count=1)
         for warning in warnings:
             report.apply_row('encoding_warning', count=1, **warning)

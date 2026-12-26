@@ -517,9 +517,17 @@ class NavigationTextBoundsTests(unittest.TestCase):
                                                   if row['kind'] == 'navigation_target'])
         # Nested headings beside the contents list must not stop the import.
         beside = (nav % '').replace('<body>', '<body>' + '<h2>' * 2000 + 'Edition' + '</h2>' * 2000)
-        raw = _put_member(navigation_epub(nav_body=beside.encode()), 'one.xhtml',
-                          '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>尴尬</h2></body></html>')
-        self.assertEqual('尴尬\n\nRiver\n\nStory ends.', extract(raw)[0])
+        link = '<a href="one.xhtml">尴尬</a>'
+        for title in (link, '<a href="one.xhtml"><h2>尴尬</h2></a>'):
+            with self.subTest(title=title):
+                raw = _put_member(navigation_epub(nav_body=beside.replace(link, title).encode()), 'one.xhtml',
+                                  '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>尴尬</h2></body></html>')
+                self.assertEqual('尴尬\n\nRiver\n\nStory ends.', extract(raw)[0])
+        # A heading can itself hold a link. Check title selection independently
+        # of read-along list repairs for this nonstandard list item.
+        inside = beside.replace(link, f'<h2>{link}</h2>')
+        _, links = alexandria_alignment._get_navigation_headings_and_labels(inside, optional_headings=True)
+        self.assertEqual([('尴尬', 'one.xhtml', True), ('River', 'two.xhtml', True)], links)
 
     def test_legacy_encoding_checks_contents_limits_before_using_label_evidence(self):
         nav = ('<?xml version="1.0" encoding="GBK"?>'
@@ -535,8 +543,7 @@ class NavigationTextBoundsTests(unittest.TestCase):
         )
         for member, raw in books:
             with self.subTest(member=member), patch.object(
-                    alexandria_alignment, '_MAX_NAVIGATION_DEPTH', 3, create=True), patch(
-                    'epub_package._MAX_NAVIGATION_DEPTH', 3, create=True), patch(
+                    alexandria_alignment, '_MAX_NAVIGATION_DEPTH', 3), patch(
                     'epub_package.EpubNavigationEvidence.get_heading_choice',
                     side_effect=AssertionError('over-limit label reached encoding evidence')):
                 text, report = extract(raw)
@@ -588,6 +595,25 @@ class NavigationTextBoundsTests(unittest.TestCase):
                     self.assertNotIn('ambiguous_navigation_encoding', report)
                     self.assertIn('text collection limits', report['readaloud_warning'])
 
+    def test_an_embedded_nav_does_not_hide_oversized_ncx_labels(self):
+        _, (member, book) = self._legacy_navigation_books('windows-1252', 'Café'.encode(), 65)
+        with zipfile.ZipFile(io.BytesIO(book)) as archive:
+            raw = archive.read(member)
+        nav = b'<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc"/>'
+        raw = raw.replace(b'<navMap>', nav + b'<navMap>')
+        self.assertEqual((None, []), alexandria_alignment.get_epub_navigation_import_bytes(raw, member))
+
+    def test_export_keeps_utf8_contents_above_the_limits(self):
+        # Only legacy label recovery needs the limits before export.
+        for member, book in self._legacy_navigation_books('utf-8', 'Café'.encode(), 65):
+            with self.subTest(member=member), zipfile.ZipFile(io.BytesIO(book)) as archive:
+                raw = archive.read(member)
+                self.assertEqual(raw, alexandria_alignment.get_epub_navigation_export_bytes(raw, member))
+                text, report = extract(book)
+                self.assertEqual(UNLABELLED_CHAPTERS, text)
+                self.assertIn((member, 'missing_or_malformed_navigation'), navigation_sources(report))
+                self.assertNotIn('readaloud_warning', report)
+
     def test_legacy_structure_accepts_either_readable_encoding(self):
         # The attribute name is valid XML only under the actual encoding.
         page = ('<?xml version="1.0" encoding="windows-1252"?>'
@@ -612,11 +638,54 @@ class NavigationTextBoundsTests(unittest.TestCase):
                 if depth == 1:
                     self.assertEqual((['Parts'], [('Ÿ', 'one.xhtml', True)]),
                                      alexandria_alignment._get_navigation_headings_and_labels(page))
+                    # The heading costs six visits. The visible TOC needs only four.
+                    with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 5):
+                        self.assertEqual(([], [('Ÿ', 'one.xhtml', True)]),
+                                         alexandria_alignment._get_navigation_headings_and_labels(page))
                 else:
                     with self.assertRaises(alexandria_alignment.EpubMarkupRefusal):
                         alexandria_alignment._get_navigation_headings_and_labels(page)
 
+    def test_replacing_a_damaged_link_cannot_hide_its_original_depth(self):
+        title = 'Часть'.encode() + b' \x92\xe9'
+        for member, book in self._legacy_navigation_books('windows-1251', title, 65):
+            with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                page = archive.read(member).replace(b'<em>', b'<v:em>').replace(b'</em>', b'</v:em>')
+            with self.subTest(member=member), patch.object(
+                    alexandria_alignment, 'get_epub_mixed_navigation_labels',
+                    side_effect=AssertionError('oversized damaged link reached label recovery')):
+                text, report = extract(_put_member(book, member, page))
+                self.assertEqual(UNLABELLED_CHAPTERS, text)
+                self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+
+    def test_repaired_contents_still_have_to_fit_the_limits(self):
+        for depth in (1, 65):
+            for member, book in self._legacy_navigation_books('Windows-1252', b'Morning', depth):
+                with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                    raw = archive.read(member)
+                # The undeclared prefix sits inside a damaged second label.
+                damaged = 'Café Noël été'.encode() + b' caf\xe9 <v:b>x</v:b>'
+                second = (b'</a></li><li><a href="two.xhtml">' + damaged + b'</a>' if member == 'nav.xhtml' else
+                          b'</text></navLabel><content src="one.xhtml"/></navPoint><navPoint><navLabel><text>'
+                          + damaged + b'</text>')
+                first = b'</a>' if member == 'nav.xhtml' else b'</text>'
+                with self.subTest(depth=depth, member=member):
+                    text, report = extract(_put_member(book, member, raw.replace(first, second, 1)))
+                    self.assertEqual(UNLABELLED_CHAPTERS, text)
+                    self.assertEqual(['mixed_navigation_label'] if depth == 1 else [],
+                                     [row['reason'] for row in report['rows'] if row['kind'] == 'encoding_warning'])
+        # Import keeps an ambiguous label, so the fault inside it stays.
+        page = ('<?xml version="1.0" encoding="windows-1252"?><html xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                '<nav epub:type="toc"><a href="one.xhtml">Café Noël<v:b>x</v:b></a><a href="two.xhtml">River ').encode()
+        text, report = extract(navigation_epub(nav_body=page + b'\x92\xe9</a></nav></body></html>'))
+        self.assertEqual(UNLABELLED_CHAPTERS, text)
+        self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+
     def test_malformed_legacy_navigation_does_not_reach_label_recovery(self):
+        # The existing declaration reader still owns an invalid encoding name.
+        declaration = b'<?xml version="1.0" encoding="ISO 8859-1"?><ncx>caf\xc3\xa9</ncx>'
+        self.assertEqual((declaration, []), alexandria_alignment.get_epub_navigation_import_bytes(
+            declaration, 'toc.ncx'))
         for depth in (1, 65):
             for member, book in self._legacy_navigation_books('Windows-1252', 'Café'.encode(), depth):
                 with zipfile.ZipFile(io.BytesIO(book)) as archive:
@@ -639,6 +708,40 @@ class NavigationTextBoundsTests(unittest.TestCase):
                                           navigation_sources(report))
                             self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
 
+    def test_damaged_title_that_holds_the_only_xml_fault_keeps_the_contents(self):
+        # Replacing the title also removes the undeclared entity or prefix.
+        mixed = 'Café Noël été'.encode() + b' caf\xe9 '
+        xhtml = b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
+        dtd = b'<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">'
+        titles = 'Morning\n\nStory begins.\n\nRiver\n\nStory ends.'
+        cases = (
+            (mixed + b'&nbsp;', b'Morning', titles, 'mixed_navigation_title', b'>Navigation<'),
+            (mixed + b'&eacute;', b'Morning', titles, 'mixed_navigation_title', b'>Navigation<'),
+            (b'Contents', mixed + b'<v:b>x</v:b>', UNLABELLED_CHAPTERS, 'mixed_navigation_label', b'>Section 1<'),
+        )
+        for heading, label, expected, reason, repaired in cases:
+            nav = (b'<?xml version="1.0" encoding="windows-1252"?>' + xhtml
+                   + b'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                   b'<head><title>Book</title></head><body><nav epub:type="toc"><h1>' + heading
+                   + b'</h1><ol><li><a href="one.xhtml">' + label
+                   + b'</a></li><li><a href="two.xhtml">River</a></li></ol></nav></body></html>')
+            ncx = (b'<?xml version="1.0" encoding="windows-1252"?>' + dtd + b'<ncx><docTitle><text>' + heading
+                   + b'</text></docTitle><navMap><navPoint><navLabel><text>' + label
+                   + b'</text></navLabel><content src="one.xhtml"/></navPoint><navPoint><navLabel><text>River</text>'
+                   b'</navLabel><content src="two.xhtml"/></navPoint></navMap></ncx>')
+            for member, page, book in (
+                    ('nav.xhtml', nav, navigation_epub(nav_body=nav)),
+                    ('toc.ncx', ncx, _put_member(navigation_epub(
+                        version='2.0', nav_properties=None, nav_in_spine=False, omit_nav_member=True,
+                        include_ncx=True), 'toc.ncx', ncx))):
+                with self.subTest(member=member, reason=reason):
+                    text, report = extract(book)
+                    self.assertEqual(expected, text)
+                    self.assertEqual([reason], [row['reason'] for row in report['rows']
+                                                if row['kind'] == 'encoding_warning'])
+                    self.assertNotIn('readaloud_warning', report)
+                    self.assertIn(repaired, alexandria_alignment.get_epub_navigation_export_bytes(page, member))
+
     def test_sidebar_outside_the_toc_keeps_both_chapter_titles(self):
         sidebar = '<aside>' + '<div>' * 65 + '<p>About this edition.</p>' + '</div>' * 65 + '</aside>'
         toc = ('<nav epub:type="toc"><ol><li><a href="one.xhtml">A Cold Morning</a>'
@@ -656,6 +759,16 @@ class NavigationTextBoundsTests(unittest.TestCase):
                         archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
                 self.assertEqual([('one.xhtml', None, 'A Cold Morning'),
                                   ('two.xhtml', None, 'The Bridge')], entries)
+
+    def test_overlapping_legacy_labels_keep_original_bytes_without_claiming_utf8_recovery(self):
+        links = b'<a href="one.xhtml">' * 9 + 'Café'.encode() + b'</a>' * 9
+        page = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                b'<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">' + links + b'</nav>')
+        self.assertEqual((page, []), alexandria_alignment.get_epub_navigation_import_bytes(page, 'nav.xhtml'))
+        text, report = extract(navigation_epub(nav_body=page, include_ncx=True))
+        self.assertEqual(CHAPTERS, text)
+        self.assertEqual(('toc.ncx', 'selected_epub2_navigation'), navigation_sources(report)[-1])
+        self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
 
     def test_nested_links_do_not_stall_import(self):
         depth = 2048

@@ -15,7 +15,7 @@ import tempfile
 
 from alexandria_run_manifest import (CorpusPairError, get_file_identity,
                                      validate_corpus_pair, write_json_atomic)
-from alexandria_file_lock import acquire_exclusive_file_lock
+from alexandria_file_lock import acquire_exclusive_file_lock, check_lock_directory, open_lock_file
 from alexandria_zip_publication import ensure_zip_family_readable
 
 MAX_JSON_DEPTH = 100
@@ -584,15 +584,19 @@ def main():
     args = parser.parse_args()
     try:
         output_dir = _resolve_path(args.output_dir)
+        check_lock_directory(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        with (output_dir / '.corpus.lock').open('a') as lock:
-            acquire_exclusive_file_lock(lock.fileno())
+        fd = open_lock_file(output_dir / '.corpus.lock', 0o666, append=True)
+        try:
+            acquire_exclusive_file_lock(fd)
             if args.pairs:
                 return run_corpus(_resolve_path(args.repo), args.pairs, output_dir, args.model, args.fallback)
             path = output_dir / 'corpus_attempts.json'
             if not os.path.lexists(path):
                 raise ValueError('No owned corpus attempt index; run with --pairs and --model first')
             return save_corpus_report(_load_json_file(path), output_dir)
+        finally:
+            os.close(fd)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         print(f'Corpus report failed: {_utf8_safe_text(str(error))}', file=sys.stderr, flush=True)
         return 1
