@@ -144,6 +144,19 @@ class IncrementalCastTests(unittest.TestCase):
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             return cast_list.main([str(source), '--out', str(out), *extra])
 
+    def test_incremental_cast_keeps_a_choir_spelling_across_windows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+            first = 'Le chœur se rassemble.\n\n'
+            source.write_text(first + 'Le choeur et Mara.', encoding='utf8')
+            choir = {'name': 'LE CHŒUR', 'aliases': []}
+            client = Client([[choir], [{**choir, 'aliases': ['LE CHOEUR', 'MARA']}]])
+            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', str(len(first))))
+            self.assertEqual(2, len(client.requests))
+            self.assertEqual([{**choir, 'aliases': ['LE CHOEUR']}, {'name': 'MARA', 'aliases': []}],
+                             json.loads(out.read_bytes())['cast'])
+
     def test_malformed_window_retries_only_that_prompt_and_records_actual_discards(self):
         for bad in ('oops', '[{"name":"AL","aliases":false}]', '[{"name":" "}]', None, 42, '[' * 2000):
             with self.subTest(bad=str(bad)[:40]), tempfile.TemporaryDirectory() as directory:

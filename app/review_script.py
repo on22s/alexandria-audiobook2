@@ -74,6 +74,7 @@ from speaker_identity import (get_case_folded,
                               get_normalized_speaker_label,
                               resolve_alias_source,
                               resolve_speaker_label, get_validated_alias_map,
+                              is_group_speaker_label,
                               is_speaker_merge_allowed, get_resolved_speaker_merge_map,
                               get_validated_alias_graph, get_safe_alias_proposals)
 
@@ -1758,7 +1759,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
             raise ValueError(f"Invalid alias registry at {get_safe_file_name(registry_path)}: {e}") from e
 
     initial_registry = get_current_registry()
-    registry = get_resolved_speaker_merge_map(initial_registry)
+    registry = get_resolved_speaker_merge_map(initial_registry, saved=True)
     existing_canonicals = sorted(set(registry.values())) if registry else []
 
     def _resolve_label(name):
@@ -1766,13 +1767,22 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         same normalization generation uses), or None."""
         return resolve_speaker_label(name, samples.keys())
 
-    # Pre-seed forced merges from the alias file for labels present in this script
-    forced_map = {}
-    for actual in speakers:
-        variant = resolve_alias_source(actual, registry, speakers)
-        canonical = registry.get(variant)
-        if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
-            forced_map[actual] = canonical
+    def get_script_merges(stored, proposed=None):
+        resolved = proposed | stored if proposed else stored
+        clean = {}
+        for actual in speakers:
+            variant = resolve_alias_source(actual, resolved, speakers)
+            canonical = resolved.get(variant)
+            if not canonical or actual == canonical:
+                continue
+            # A saved link can keep its old rule, but a punctuation-insensitive
+            # lookup must not extend that rule to a newly matched group.
+            saved = variant in stored and (is_group_speaker_label(variant) or not is_group_speaker_label(actual))
+            if is_speaker_merge_allowed(actual, canonical, saved=saved):
+                clean[actual] = canonical
+        return clean
+
+    forced_map = get_script_merges(registry)
 
     catalog_lines = []
     for sp in speakers:
@@ -1845,14 +1855,10 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         accepted = get_safe_alias_proposals(proposals, speakers, current)
         updated = dict(current)
         updated.update(accepted)
-        resolved = get_resolved_speaker_merge_map(updated)
-        clean = {}
-        for actual in speakers:
-            variant = resolve_alias_source(actual, resolved, speakers)
-            canonical = resolved.get(variant)
-            if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
-                clean[actual] = canonical
-        return updated, clean
+        # Resolve stored chains separately so a proposal cannot inherit their old rule.
+        stored = get_resolved_speaker_merge_map(current, saved=True)
+        resolved = get_resolved_speaker_merge_map(updated) if accepted else {}
+        return updated, get_script_merges(stored, resolved)
 
     alias_identity = None
     alias_bytes = None

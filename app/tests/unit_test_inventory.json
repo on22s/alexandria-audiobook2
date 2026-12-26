@@ -3861,6 +3861,34 @@
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_two_names_with_the_same_last_word_can_be_one_person"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_without_capitals_a_rare_label_joins_nobody_unless_it_is_part_of_the_name"
   ]
+  , "test_cast_group_multilingual": [
+    "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_choir_spelling_does_not_count_as_another_person"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_description_keeps_its_speaker_with_other_articles_and_nouns"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_dot_joins_two_people_only_when_neither_word_has_a_second_reading"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_dot_needs_evidence_for_two_speakers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_joining_word_inside_a_description_does_not_add_a_speaker"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_noun_for_a_person_before_a_dot_is_a_title"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_title_before_a_dot_is_not_a_second_speaker"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_accents_do_not_split_one_group"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_all_faker_international_names_unblocked"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_bare_roles_pair_with_roles_but_can_introduce_a_name"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_cast_saved_before_the_guard_still_loads"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_chinese_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_counted_descriptions_and_appositions_keep_their_speaker_count"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_english_helper_parity_preserved"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_english_protected_labels_do_not_link_descriptions"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_european_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_existing_cast_keeps_its_digest_but_an_edit_cannot_add_a_group_alias"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_incremental_reply_rows_keep_protected_groups_out_of_description_merges"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_individual_non_english_and_control_labels_unblocked"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_japanese_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_joined_adjectives_that_name_two_people_stay_a_group"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_listed_descriptions_need_a_person_in_the_list_to_be_a_group"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_long_multilingual_labels_finish_quickly"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_normalization_invariance_case_nfd_and_silent_chars"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_parse_and_merge_reject_multilingual_group_rows"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_valid_individual_multilingual_cast_rows_pass_unblocked"
+  ]
   , "test_cast_identity_collision_ui": [
     "tests.test_cast_identity_collision_ui.CastIdentityCollisionUiTests.test_loaded_and_saved_cast_rows_render_escaped_and_clear_on_clean_load"
   ]
@@ -3921,10 +3949,15 @@
     , "tests.test_cast_list.CastListTest.test_unparseable_reply_writes_nothing"
   ]
   , "test_cast_list_async_routes": [
-    "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_batch_runs_cast_before_generation_and_keeps_failure_cancel_fences"
+    "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_a_saved_cast_can_keep_but_not_add_or_redirect_group_aliases"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_an_unrelated_edit_keeps_a_saved_group_alias"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_batch_runs_cast_before_generation_and_keeps_failure_cancel_fences"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_both_editors_accept_a_title_that_looks_like_a_name"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_both_editors_accept_only_spelling_changes_to_a_group"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_rejects_invalid_controls_before_scheduling"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_snapshots_shared_saved_controls_and_source_digest"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_delete_waits_for_real_lock_without_blocking_ping"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_editor_reads_legacy_group_alias_but_refuses_a_new_one"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_generation_command_carries_batch_alias_override_and_preflight_cast_identity"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_does_not_report_an_unreadable_cast_list_as_absent"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reads_cast_in_worker_and_preserves_response"
@@ -4565,6 +4598,7 @@
     "tests.test_character_roster.CharacterRosterTests.test_alias_conflicts_protected_labels_and_malformed_imports_are_refused"
     , "tests.test_character_roster.CharacterRosterTests.test_competing_decisions_cannot_steal_or_replace_existing_ids"
     , "tests.test_character_roster.CharacterRosterTests.test_import_requires_explicit_adds_and_returns_detached_records"
+    , "tests.test_character_roster.CharacterRosterTests.test_legacy_group_alias_can_be_read_but_not_proposed"
     , "tests.test_character_roster.CharacterRosterTests.test_merge_preserves_survivor_and_split_allocates_new_identity"
     , "tests.test_character_roster.CharacterRosterTests.test_rename_alias_and_retirement_are_explicit"
     , "tests.test_character_roster.CharacterRosterTests.test_retirement_history_and_decision_identity_lists_refuse_malformed_imports"
@@ -4574,6 +4608,7 @@
   ]
   , "test_character_roster_api": [
     "tests.test_character_roster_api.CharacterRosterApiTests.test_actual_stream_limit_ignores_forged_content_length_and_blocks_worker_dispatch"
+    , "tests.test_character_roster_api.CharacterRosterApiTests.test_approval_keeps_only_group_aliases_from_the_current_cast"
     , "tests.test_character_roster_api.CharacterRosterApiTests.test_book_a_metadata_cannot_authorize_fresh_book_b_undo_or_discard"
     , "tests.test_character_roster_api.CharacterRosterApiTests.test_changed_book_or_cast_refuses_stale_drafts_without_overwrite"
     , "tests.test_character_roster_api.CharacterRosterApiTests.test_current_roster_import_requires_explicit_mapping_retains_tombstones_and_exact_undo"
@@ -11535,6 +11570,7 @@
     , "tests.test_incremental_cast.IncrementalCastTests.test_finish_metadata_stays_private_and_only_one_line_names_a_refused_label"
     , "tests.test_incremental_cast.IncrementalCastTests.test_full_prompt_overflow_is_refused_without_dropping_roster"
     , "tests.test_incremental_cast.IncrementalCastTests.test_generated_merge_sequences_preserve_every_nonconflicting_identity"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_incremental_cast_keeps_a_choir_spelling_across_windows"
     , "tests.test_incremental_cast.IncrementalCastTests.test_incremental_completion_metadata_does_not_invent_observations"
     , "tests.test_incremental_cast.IncrementalCastTests.test_incremental_main_keeps_established_name_and_adds_new_character_when_alias_collides"
     , "tests.test_incremental_cast.IncrementalCastTests.test_interrupted_finish_reasons_preserve_previous_complete_cast"
@@ -15117,6 +15153,7 @@
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_protected_merges_are_refused_but_legacy_edges_stay_readable"
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_shared_reader_policy_has_same_limits_without_mutating_inputs"
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_silent_only_alias_rows_are_dropped_before_save"
+    , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_unrelated_save_keeps_a_legacy_multilingual_alias_path"
   ]
   , "test_manual_llm": [
     "tests.test_manual_llm.ManualClientTests.test_a_manual_profile_is_never_on_this_gpu"
@@ -15995,8 +16032,13 @@
     , "tests.test_nickname_regressions.OptionalMarkNameWordTests.test_dotted_capital_i_is_a_plain_i_in_a_name"
     , "tests.test_nickname_regressions.OptionalMarkNameWordTests.test_vocalised_and_plain_spellings_match_each_other"
     , "tests.test_nickname_regressions.OptionalMarkNameWordTests.test_vocalised_arabic_and_hebrew_names_are_one_word"
+    , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_a_new_link_does_not_carry_another_spelling_of_a_group"
+    , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_a_saved_group_link_covers_other_punctuation_of_that_group"
     , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_actual_nickname_cli_publishes_character_alias_without_narrator_aliases"
+    , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_actual_review_dedupe_applies_a_legacy_multilingual_alias"
     , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_actual_review_dedupe_ignores_protected_registry_and_model_proposals"
+    , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_an_unrelated_proposal_keeps_the_saved_chain_to_a_group"
+    , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_review_reloads_saved_chains_and_guards_new_aliases_under_lock"
     , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_shared_review_guard_blocks_every_reserved_narrator_in_both_directions"
     , "tests.test_nickname_regressions.SharedNameContextEvidenceTests.test_two_full_names_reach_discovery_but_one_ambiguous_name_is_not_two_characters"
   ]
@@ -18405,6 +18447,19 @@
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_in_another_spelling_save_the_text_of_the_book"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_pass_and_are_saved_whole"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"
+  ]
+  , "test_property_cast_group_multilingual": [
+    "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_a_count_of_one_wins_over_a_crowd_noun"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_individual_multilingual_names_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_japanese_given_names_with_a_joining_character_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_chinese_names_always_blocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_cjk_names_always_blocked_in_both_helpers"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_katakana_foreign_names_with_middle_dot_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_mandarin_count_stops_at_a_possessor"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_multilingual_groups_always_flagged_and_block_merges"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_russian_numbered_speakers_are_one_person"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_single_source_agreement_and_case_invariance"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_comma_adjunct": [
     "tests.test_property_comma_adjunct.CommaAdjunctPropertyTests.test_patterns_match_linear_reference_and_legacy_forms"
@@ -24900,6 +24955,7 @@
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_real_checkpoint_prefix_missing_native_types"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_real_completed_checkpoint_script_alignment"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_requires_explicit_consent_and_fresh_preview"
+    , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_review_apply_cannot_extend_a_saved_group_alias_path"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_transport_caps_reasoning_adaptation_and_no_retries"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_unique_reference_matching_and_evidence_bounds"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_wrong_checkpoint_source_and_type_rejected"

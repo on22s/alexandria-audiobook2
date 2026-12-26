@@ -254,6 +254,32 @@ class SpeakerReviewApiTests(unittest.TestCase):
                     self.assertFalse(any(item['can_apply'] for item in stale['candidates'][0]['apply_directions']))
                 self.assertEqual(before_script, Path(c.SCRIPT_PATH).read_bytes())
 
+    def test_review_apply_cannot_extend_a_saved_group_alias_path(self):
+        for existing, status in (({'众人': 'ALICE0'}, 409), ({'众人': 'ALLY', 'ALLY': 'ALICE0'}, 409),
+                                 ({'众人': 'OTHER'}, 200),
+                                 ({'UNKNOWN': 'OTHER'}, 200)):
+            with self.subTest(existing=existing):
+                selection = fixture('protected_path')
+                save(c.CHARACTER_ALIASES_PATH, existing)
+                preview = self.preview(selection)
+                run_id = self.start(selection, preview)
+                report = self.client.get('/api/speaker_review/' + run_id).json()
+                candidate, = report['candidates']
+                direction = next(item for item in candidate['apply_directions'] if item['alias'] == 'ALICE0')
+                self.assertEqual(status == 200, direction['can_apply'])
+                before = Path(c.CHARACTER_ALIASES_PATH).read_bytes()
+                response = self.client.post('/api/speaker_review/' + run_id + '/apply', json={
+                    'snapshot': preview['snapshot'], 'candidate_id': candidate['id'],
+                    'alias': 'ALICE0', 'canonical': 'AL0'})
+                self.assertEqual(status, response.status_code, response.text)
+                if status == 409:
+                    self.assertIn('众人', direction['apply_refusal'])
+                    self.assertIn('众人', response.json()['detail'])
+                    self.assertEqual(before, Path(c.CHARACTER_ALIASES_PATH).read_bytes())
+                else:
+                    self.assertEqual(existing | {'ALICE0': 'AL0'},
+                                     json.loads(Path(c.CHARACTER_ALIASES_PATH).read_bytes()))
+
     def test_legacy_alias_chain_across_the_accent_fold_previews(self):
         # L2: an old registry main read as one chain must still preview, and
         # the redundant fold edge is shown as a review row instead of a 500.

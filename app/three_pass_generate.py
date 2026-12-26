@@ -673,10 +673,11 @@ def load_cast(path):
     return {**cast, "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def is_cast_alias_allowed(alias, name):
+def is_cast_alias_allowed(alias, name, *, saved=False):
     """May ``alias`` be another name for cast member ``name``? Narration,
-    UNKNOWN and group labels never merge into a character (#1913)."""
-    return is_speaker_merge_allowed(alias, name) and alias != "UNKNOWN"
+    UNKNOWN and group labels never merge into a character (#1913).
+    ``saved``: the cast is on disk already, so only the rule before #3588 may refuse it."""
+    return is_speaker_merge_allowed(alias, name, saved=saved) and alias != "UNKNOWN"
 
 
 def get_cast_identity_collisions(names, alias_to_name):
@@ -719,10 +720,12 @@ def get_cast_identity_collisions(names, alias_to_name):
     return sorted(rows, key=lambda row: (row["kind"], row["variants"]))
 
 
-def get_cast_from_data(data):
+def get_cast_from_data(data, *, saved=True, kept=frozenset()):
     """The one cast validator, for a file (load_cast) and an edited list (the
-    app's PUT /api/cast_list) alike. Returns load_cast's dict without the
-    file hash, which only a file has.
+    app's POST /api/cast_list) alike. Returns load_cast's dict without the
+    file hash, which only a file has. Readers keep the alias rules that
+    admitted existing casts. Builds and edits pass saved=False (#3588). An edit
+    also passes the pairs already on disk as ``kept``; those keep the old rule.
 
     Duplicate labels are refused only when main refused them (the same label
     twice after trim/upper/silent-removal); an accent-only collision main
@@ -756,7 +759,7 @@ def get_cast_from_data(data):
         names.append(name)
         groups.append([name] + aliases)
         for alias in aliases:
-            if not is_cast_alias_allowed(alias, name):
+            if not is_cast_alias_allowed(alias, name, saved=saved or (alias, name) in kept):
                 raise ValueError(f"protected cast alias: {alias} -> {name}")
             if alias in alias_to_name and alias_to_name[alias] != name:
                 raise ValueError(f"duplicate cast alias ownership: {alias}")
@@ -767,6 +770,14 @@ def get_cast_from_data(data):
     return {"names": names, "alias_groups": groups, "alias_to_name": alias_to_name,
             "known_names": frozenset(names) | frozenset(alias_to_name),
             "identity_collisions": get_cast_identity_collisions(names, alias_to_name)}
+
+
+def get_cast_alias_pairs(data):
+    """The (alias, name) pairs of a cast file that generation reads, or none if it refuses the file."""
+    try:
+        return frozenset(get_cast_from_data(data)["alias_to_name"].items())
+    except (TypeError, ValueError):
+        return frozenset()
 
 
 def default_instruct(entry):

@@ -8,7 +8,7 @@ import json
 from urllib.parse import urlsplit
 
 from speaker_identity import (get_normalized_speaker_label,
-                              get_validated_alias_graph,
+                              get_saveable_alias_graph,
                               is_speaker_merge_allowed)
 
 SCHEMA = 1
@@ -232,7 +232,7 @@ def require_alias_pair(candidate, reviews, alias, canonical, current):
             raise ValueError('Both review modes must agree on the same identity before applying')
     if alias in current:
         raise ValueError('This label already has a saved alias; use the alias editor to change it')
-    updated = get_validated_alias_graph({**current, alias: canonical})
+    updated = get_saveable_alias_graph({**current, alias: canonical}, previous=current, retain_protected=True)
     # The full resolved chain must also stay out of protected targets.
     from speaker_identity import get_resolved_speaker_merge_map
     resolved = get_resolved_speaker_merge_map(updated)
