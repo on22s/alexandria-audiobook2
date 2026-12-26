@@ -18,6 +18,9 @@ import sys
 from threading import Lock
 
 _CALLS = ('stat', 'lstat', 'fstat')
+# The installer and wrappers can outlive a reload of this module.
+_KEEP_LOCK = globals().get('_KEEP_LOCK') or Lock()
+_KEPT_CALL_MARKER = globals().get('_KEPT_CALL_MARKER') or object()
 # The standard library asks these sets what a call supports (shutil.copystat).
 _SUPPORT_SETS = ('supports_dir_fd', 'supports_fd', 'supports_follow_symlinks')
 
@@ -41,18 +44,16 @@ def get_kept_stat_result(info):
                          'st_ctime_ns': info.st_birthtime_ns})
 
 
-# Reload must recognize the wrappers already installed on os and share their lock.
-if '_KEEP_LOCK' not in globals():
-    _KEEP_LOCK = Lock()
+class _KeptCall:
+    """One replaced call. Like the built-in, it never binds as a method of a class that stores it."""
+    _marker = _KEPT_CALL_MARKER
 
-    class _KeptCall:
-        """One replaced call. Like the built-in, it never binds as a method of a class that stores it."""
-        def __init__(self, call):
-            self._call = call
-            functools.update_wrapper(self, call)
+    def __init__(self, call):
+        self._call = call
+        functools.update_wrapper(self, call)
 
-        def __call__(self, *args, **kwargs):
-            return get_kept_stat_result(self._call(*args, **kwargs))
+    def __call__(self, *args, **kwargs):
+        return get_kept_stat_result(self._call(*args, **kwargs))
 
 
 def ensure_windows_file_identity():
@@ -62,7 +63,7 @@ def ensure_windows_file_identity():
     with _KEEP_LOCK:
         for name in _CALLS:
             call = getattr(os, name)
-            if isinstance(call, _KeptCall):
+            if getattr(type(call), '_marker', None) is _KEPT_CALL_MARKER:
                 continue
             kept_call = _KeptCall(call)
             for supported in (getattr(os, group) for group in _SUPPORT_SETS):
