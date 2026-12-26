@@ -37,7 +37,8 @@ from speech_policy import MUSIC_CHARS, SCENE_BREAK_MARKER, SPEECH_BREAKS, get_sc
 from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
                            MIN_OUTPUT_SOURCE_RATIO, MAX_OUTPUT_SOURCE_RATIO,
                            get_introduced_non_ascii_letters,
-                           get_unsupported_cyrillic_characters, get_missing_source_runs,
+                           get_unsupported_cyrillic_characters, get_token_diff_spans,
+                           get_missing_runs_from_spans, get_output_length_findings, is_extra_text_finding,
                            is_segment_near_miss)
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
@@ -9488,6 +9489,7 @@ def validate_segment_for_controls(
     unquoted_must_be_narrator=True,
     literal_source_preserving=False,
     source_cut=None,
+    check_added_runs=True,
 ):
     """Run Step 1's fidelity gate for explicit run controls (shared by worker and recovery, Rule 15).
 
@@ -9522,7 +9524,7 @@ def validate_segment_for_controls(
                         model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
                         unquoted_must_be_narrator=unquoted_must_be_narrator,
                         literal_source_preserving=literal_source_preserving,
-                        source_cut=source_cut)
+                        source_cut=source_cut, check_added_runs=check_added_runs)
                     for view in views
                 ]
                 return next((report for report in reports if not report["passed"]), reports[0])
@@ -9531,7 +9533,8 @@ def validate_segment_for_controls(
     quality = validate_segment_quality(
         source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=auto_quote_roles,
         model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
-        unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut)
+        unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
+        check_added_runs=check_added_runs)
     if not quality["passed"] and bracket_roles and model_system and isinstance(entries, list):
         # A rewritten or dropped divider before a SYSTEM row shifts token
         # positions seen by get_system_quote_analysis above (#3271).
@@ -9544,7 +9547,7 @@ def validate_segment_for_controls(
                 auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
                 model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
                 unquoted_must_be_narrator=unquoted_must_be_narrator,
-                literal_source_preserving=False, source_cut=source_cut)
+                literal_source_preserving=False, source_cut=source_cut, check_added_runs=check_added_runs)
             if reconciled_quality["passed"]:
                 quality = reconciled_quality
     if literal_source_preserving:
@@ -10758,7 +10761,8 @@ def _get_control_value(controls, key, default):
     return getattr(controls, key, default)
 
 
-def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *, source_cut=None):
+def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *, source_cut=None,
+                              check_added_runs=True):
     """One chunk's Step 1 gate from explicit run controls (Rule 15).
 
     Recovery and manual recovery both call this, reaching the same
@@ -10776,7 +10780,7 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
         quoted_must_be_spoken=_get_control_value(controls, "quoted_must_be_spoken", True),
         unquoted_must_be_narrator=_get_control_value(controls, "unquoted_must_be_narrator", True),
         literal_source_preserving=bool(_get_control_value(controls, "literal_source_preserving", False)),
-        source_cut=source_cut)
+        source_cut=source_cut, check_added_runs=check_added_runs)
 
 
 def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
@@ -10789,7 +10793,11 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     be the marks' rows, exactly and to the last row. Every other chunk must
     pass the Step 1 gate outright. The near-miss and missing-run allowances
     are not offered here: the worker grants them after retries it does not
-    record, so nothing outside the checkpoint could vouch for them (#3250)."""
+    record, so nothing outside the checkpoint could vouch for them (#3250).
+
+    An added passage does not refuse saved rows. Releases before #3723 accepted
+    one as clean, and a refusal here would discard the whole saved run. New
+    replies and pasted rows still fail on it."""
     if not chunk_rows:
         return False
     if quote_settled:
@@ -10819,7 +10827,8 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
         row = rows[index]
         if row.get("type") != "NARRATOR":
             rows[index] = {**row, "type": "NARRATOR"}
-    if not is_segment_quality_accepted(get_segment_chunk_quality(chunk, rows, analysis, controls)):
+    if not is_segment_quality_accepted(get_segment_chunk_quality(
+            chunk, rows, analysis, controls, check_added_runs=False)):
         return False
     # The exact prefix already admitted retained cut halves. A model
     # fallback must not use a newly accepted literal delimiter to waive
@@ -10828,7 +10837,8 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     if (auto_quote_roles is True and spans and len(spans) == 1 and len(rows) == 1
             and spans[0][:2] in ((-1, len(chunk) - 1), (0, len(chunk))) and rows[0].get("text") == chunk):
         literal = _get_original_analysis(analysis)
-        return is_segment_quality_accepted(get_segment_chunk_quality(chunk, rows, literal, controls))
+        return is_segment_quality_accepted(get_segment_chunk_quality(
+            chunk, rows, literal, controls, check_added_runs=False))
     return True
 
 
@@ -11790,12 +11800,13 @@ def get_marks_reading(source, entries, analysis):
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
                              unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                             model_system=False):
+                             model_system=False, check_added_runs=True):
     """Judge the rows as they are typed, and if they fail in the spelling of the book (#3784)."""
     source_text, entries, quote_analysis = get_marks_reading(source_text, entries, quote_analysis)
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
-                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system)
+                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
+                   check_added_runs=check_added_runs)
     report = _validate_typed_segment_quality(source_text, entries, quote_analysis, **options)
     wrong = (quote_analysis or {}).get("wrong_speech_end")
     if wrong:
@@ -11839,11 +11850,12 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
 def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *,
                                     quoted_must_be_spoken=True,
                                     unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                                    model_system=False):
+                                    model_system=False, check_added_runs=True):
     """Keep the ordinary Step 1 verdict except for a proven pause (#3305)."""
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
-                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system)
+                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
+                   check_added_runs=check_added_runs)
     analysis = quote_analysis
     if (get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is True
             and isinstance(entries, list) and entries):
@@ -11895,7 +11907,7 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
 def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
                               quoted_must_be_spoken=True,
                               unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                              model_system=False):
+                              model_system=False, check_added_runs=True):
     """Fidelity gate for pass 1 output [{type, text}]. Same recall/trigram math
     as the single-pass gate. The book can opt in to SYSTEM as a third type."""
     findings = []
@@ -11935,7 +11947,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
             reports = [_validate_typed_segment_quality(
                 source_text, entries, view, quoted_must_be_spoken=quoted_must_be_spoken,
                 unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
-                auto_quote_roles=auto_quote_roles, model_system=model_system) for view in views]
+                auto_quote_roles=auto_quote_roles, model_system=model_system,
+                check_added_runs=check_added_runs) for view in views]
             return next((report for report in reports if not report["passed"]), reports[0])
         gate_source = quote_analysis.get("system_masked_source", source_text)
         # Fail closed: a row whose stray marks cannot be found is never read
@@ -11964,13 +11977,11 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
         findings.append({"code": "low_ordered_trigram_recall", "value": round(trigram, 4),
                          "minimum": MIN_ORDERED_TRIGRAM_RECALL,
                          "message": "Too many ordered source phrases are absent."})
-    if sc and not MIN_OUTPUT_SOURCE_RATIO <= ratio <= MAX_OUTPUT_SOURCE_RATIO:
-        findings.append({"code": "output_source_ratio", "value": round(ratio, 4),
-                         "minimum": MIN_OUTPUT_SOURCE_RATIO, "maximum": MAX_OUTPUT_SOURCE_RATIO,
-                         "message": "Output length is implausible for the source chunk."})
-    # 90% recall still lets a whole clause disappear (#1921): report it so the
-    # model is asked again with the missing words named.
-    missing_runs = get_missing_source_runs(source_tokens, output_tokens) if sc else []
+    missing_spans, extra_spans = get_token_diff_spans(source_tokens, output_tokens)
+    if not check_added_runs:
+        extra_spans = []
+    findings.extend(get_output_length_findings(sc, ratio, extra_spans))
+    missing_runs = get_missing_runs_from_spans(source_tokens, missing_spans)
     if missing_runs:
         findings.append({"code": "missing_source_run",
                          "value": sum(span["token_count"] for span in missing_runs),
@@ -12037,6 +12048,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
     report = _report(sc, oc, recall, trigram, ratio, findings,
                      quote_gate=quote_gate)
     report["missing_source_spans"] = missing_runs
+    if extra_spans:
+        report["extra_output_spans"] = extra_spans
     if findings:
         report["rejection_evidence"] = get_segment_rejection_evidence(
             source_text, entries, findings, auto_quote_spans=spans,
@@ -12076,7 +12089,7 @@ _ROW_QUOTE_CODES = frozenset({"quote_region_misclassified", "mixed_quote_region"
 _CHUNK_QUOTE_RULES = frozenset({"unresolved_single_boundary", "displayed_object",
                                 "sibling_regions"})
 _COVERAGE_CODES = frozenset({"low_source_token_recall", "low_ordered_trigram_recall",
-                             "output_source_ratio", "missing_source_run"})
+                             "output_source_ratio", "missing_source_run", "extra_output_run"})
 
 
 def get_segment_rejection_evidence(source_text, entries, findings, *, auto_quote_spans=None,
@@ -12137,7 +12150,19 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         walked = True
         regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
         number, offset = _get_first_role_divergence(entries, _get_region_words(source_text, regions))
-    elif code == "output_source_ratio" and _is_above(finding.get("value"), finding.get("maximum")):
+    elif code == "extra_output_run":
+        # The run may repeat words that exist elsewhere. Its output position
+        # identifies the row even then. It has no source offset.
+        walked = True
+        at = finding.get("start_token")
+        if type(at) is int:
+            for index, entry in enumerate(entries, 1):
+                if isinstance(entry, dict):
+                    at -= len(tokens(str(entry.get("text") or "")))
+                    if at < 0:
+                        number = index
+                        break
+    elif is_extra_text_finding(finding):
         # Extra text, not missing text: name the row that adds the most unsourced words.
         number = _get_unsourced_entry_number(source_text, entries)
     elif code in _COVERAGE_CODES:
@@ -12229,11 +12254,6 @@ def _get_placed_rows_end(source_text, entries):
 
 
 _ROW_WORDS = re.compile(r"\w+(?:['’-]\w+)*")
-
-
-def _is_above(value, maximum):
-    return (isinstance(value, (int, float)) and isinstance(maximum, (int, float))
-            and value > maximum)
 
 
 def _get_unsourced_entry_number(source_text, entries):

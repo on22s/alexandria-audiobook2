@@ -13,13 +13,17 @@ _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 _CHARACTER_TOKEN_SCRIPTS = ("CJK", "HIRAGANA", "KATAKANA", "HANGUL", "THAI")
 
 
+def uses_character_tokens(word):
+    return any(unicodedata.name(char, "").startswith(_CHARACTER_TOKEN_SCRIPTS)
+               for char in word)
+
+
 def tokens(text):
     normalized = unicodedata.normalize(
         "NFC", remove_silent_word_characters(text)).casefold()
     out = []
     for word in _TOKEN_RE.findall(normalized):
-        if any(unicodedata.name(char, "").startswith(_CHARACTER_TOKEN_SCRIPTS)
-               for char in word):
+        if uses_character_tokens(word):
             out.extend(char for char in word if char.isalnum())
         else:
             out.append(word)

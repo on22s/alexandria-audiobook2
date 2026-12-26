@@ -39,6 +39,7 @@ from llm_provider import (make_llm_client, make_run_client, get_effective_author
                           SERVING_EFFORT_LEVELS)
 from llm_request_budget import get_prompt_token_estimate
 
+from chunk_quality import is_segment_near_miss
 from qwen_align import is_scene_quote_policy
 from judge_reason_log import record_judge_run
 from generate_script import (call_llm_for_entries, get_chunk_rejection_evidence, split_into_chunks,
@@ -2104,7 +2105,7 @@ def _has_missing_run(quality):
 
 
 def _accept_segment_near_miss(near_miss):
-    if not near_miss:
+    if not near_miss or not is_segment_near_miss(near_miss[0][1]):
         return []
     entries, quality = near_miss[0]
     codes = {finding.get("code") for finding in quality.get("findings") or []}
@@ -4566,7 +4567,7 @@ def rescue_chunk_with_context(client, model_name, chunks, index, params,
                   f"{window}-char surrounding context (clean pass)")
             _record_resolution(resolution_sink, f"context_rescue:{window}")
             return seg
-        if near_miss:
+        if near_miss and is_segment_near_miss(near_miss[0][1]):
             trig = near_miss[0][1]["metrics"]["ordered_trigram_recall"]
             best = (best_near_miss[0][1]["metrics"]["ordered_trigram_recall"]
                     if best_near_miss else -1.0)

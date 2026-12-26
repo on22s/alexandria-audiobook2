@@ -1502,8 +1502,9 @@ class ContextBleedTests(unittest.TestCase):
     def test_the_leaked_row_is_named(self):
         self.assertTrue(self.validate([narrator(self.CHUNK)])["passed"])
         report = self.validate([narrator(self.CHUNK), narrator(self.BEFORE)])
-        self.assertEqual(["context_bleed"], [finding["code"] for finding in report["findings"]])
-        self.assertNotIn("entry_number", report["findings"][0])
+        self.assertEqual(["extra_output_run", "context_bleed"], [finding["code"] for finding in report["findings"]])
+        for finding in report["findings"]:
+            self.assertNotIn("entry_number", finding)
         line, record = evidence_for(report, "context_bleed")
         self.assertEqual({"rule": "context_bleed", "check": "context_bleed", "entry_number": 2,
                           "entry_type": "NARRATOR", "span": self.BEFORE, "offset": None}, record)

@@ -32,7 +32,7 @@ from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmission
                           get_reasoning_effort_error, is_failover_eligible, read_script_refusal,
                           begin_script_attempt, is_transport_failure, record_script_response)
 from chunk_quality import (validate_chunk_quality, is_trigram_only_near_miss, is_segment_near_miss,
-                           get_near_miss_rank, get_chunk_schema_findings)
+                           get_near_miss_rank, get_chunk_schema_findings, is_extra_text_finding)
 from validation_reporting import format_validation_findings, get_log_safe_value, get_text_fingerprint
 from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT
 from dialogue_spans import apply_dialogue_map
@@ -1552,14 +1552,8 @@ NEAR_MISS_RECALL_THRESHOLD = 0.75
 
 
 def _has_extra_text(findings):
-    for finding in findings:
-        if finding.get("code") == "context_bleed":
-            return True
-        if finding.get("code") == "output_source_ratio":
-            value, maximum = finding.get("value"), finding.get("maximum")
-            if isinstance(value, (int, float)) and isinstance(maximum, (int, float)) and value > maximum:
-                return True
-    return False
+    return any(finding.get("code") == "context_bleed" or is_extra_text_finding(finding)
+               for finding in findings)
 
 
 def _is_near_miss_recall(metrics):
@@ -1617,12 +1611,16 @@ def _build_retry_feedback_message(quality, for_log=False):
     Extra text takes precedence even if the response also dropped a span.
     """
     findings = quality.get("findings", [])
+    codes = {finding.get("code") for finding in findings}
     if _has_extra_text(findings):
-        return ("Remove any text that is not in the source chunk. "
-                "Convert the entire chunk in order, using only the chunk's own text.")
+        message = ("Remove any text that is not in the source chunk. "
+                   "Convert the entire chunk in order, using only the chunk's own text.")
+        if "extra_output_run" in codes:
+            message += " Do not repeat a passage unless the source repeats it."
+            message += _describe_missing_spans(quality.get("missing_source_spans"), for_log)
+        return message
     truncation_codes = {"low_source_token_recall", "low_ordered_trigram_recall",
                         "output_source_ratio"}
-    codes = {finding.get("code") for finding in findings}
     if codes & truncation_codes:
         metrics = quality.get("metrics", {})
         recall = metrics.get("source_token_recall")
@@ -2867,7 +2865,7 @@ def _report_near_miss(near_miss, near_miss_out):
     seriesb06 forfeited a book five times over a chunk one of whose halves was
     at 0.8868.
     """
-    if near_miss_out is None or not near_miss:
+    if near_miss_out is None or not near_miss or not is_trigram_only_near_miss(near_miss[0][1]):
         return
     near_miss_out[:] = list(near_miss[0][0])
 
@@ -2881,7 +2879,7 @@ def _accept_near_miss(near_miss, chunk_num, total_chunks):
     to already-accepted chunks). The caller's post-return gate re-checks the
     same is_trigram_only_near_miss condition before committing the chunk.
     """
-    if not near_miss:
+    if not near_miss or not is_trigram_only_near_miss(near_miss[0][1]):
         return []
     entries, quality = near_miss[0]
     print(f"  CHUNK {chunk_num}/{total_chunks} accepted as trigram-only near-miss "
@@ -3315,7 +3313,8 @@ def main():
             print("Dialogue map: no convention detected; entries left unmarked")
     except Exception as exc:                              # noqa: BLE001
         print(f"WARNING: dialogue map failed, entries left unmarked: {str(exc)[:160]}")
-    whole_quality = validate_chunk_quality(book_content, all_entries, literal_source_preserving=gen_params.literal_source_preserving)
+    whole_quality = validate_chunk_quality(book_content, all_entries, check_added_runs=False,
+                                           literal_source_preserving=gen_params.literal_source_preserving)
     preflight = audit_script(all_entries, book_content, is_generic_speaker)
     identity_review = stabilize_speaker_identities(all_entries)["review"]
     final_manifest = build_generation_quality_manifest(
