@@ -139,7 +139,9 @@ def system_has_gpu():
 
     if shutil.which("nvidia-smi"):
         try:
-            r = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=5)
+            r = subprocess.run(
+                ["nvidia-smi", "-L"], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=5)
             if r.returncode == 0 and r.stdout.strip():
                 return True, "NVIDIA"
         except (OSError, subprocess.TimeoutExpired):
@@ -148,7 +150,9 @@ def system_has_gpu():
     rocm_smi = shutil.which("rocm-smi") or "/opt/rocm/bin/rocm-smi"
     if os.path.exists(rocm_smi):
         try:
-            r = subprocess.run([rocm_smi, "--showproductname"], capture_output=True, text=True, timeout=5)
+            r = subprocess.run(
+                [rocm_smi, "--showproductname"], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=5)
             if r.returncode == 0 and r.stdout.strip():
                 return True, "AMD/ROCm"
         except (OSError, subprocess.TimeoutExpired):
