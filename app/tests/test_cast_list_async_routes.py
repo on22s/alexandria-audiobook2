@@ -114,6 +114,11 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
             {'name': 'АЛЕКСАНДР ПЕТРОВ', 'aliases': ['АЛЕКСАНДР И. ПЕТРОВ']},
             {'name': '福尔摩斯', 'aliases': ['夏洛克・福尔摩斯']},
             {'name': '晶子', 'aliases': ['与謝野・晶子']},
+            {'name': '春子', 'aliases': ['二人の母親である春子']},
+            {'name': '康成', 'aliases': ['川端・康成']},
+            {'name': 'ИВАН', 'aliases': ['1-Й СТРАЖНИК']},
+            {'name': '王五', 'aliases': ['一名观众']},
+            {'name': '原田', 'aliases': ['原田と呼ばれた男']},
         ]
         saved = await self.client.post('/api/cast_list', json={'cast': corrected})
         self.assertEqual(200, saved.status_code)

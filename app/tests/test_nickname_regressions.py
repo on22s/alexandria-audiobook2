@@ -385,6 +385,49 @@ class ReservedNarratorAliasTests(unittest.TestCase):
             client.chat.completions.create.assert_called_once()
             assert_file_lock_released(str(registry))
 
+    def test_actual_review_dedupe_applies_a_legacy_multilingual_alias(self):
+        import review_script
+
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = Path(tmp) / "aliases.json"
+            original = json.dumps({"众人": "张三"}, ensure_ascii=False).encode()
+            registry.write_bytes(original)
+            entries = [{"speaker": "众人", "text": "We can start now."},
+                       {"speaker": "村民们", "text": "So can we."},
+                       {"speaker": "张三", "text": "Please do."}]
+            with patch.object(review_script, "call_llm_for_object", return_value={"村民们": "张三"}) as model, \
+                    redirect_stdout(io.StringIO()):
+                result = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(registry))
+            self.assertIn('"众人": "张三"', model.call_args.args[3])
+            self.assertEqual(({"众人": "张三"}, 1, [(0, "speaker", "张三")]), result)
+            self.assertEqual(original, registry.read_bytes())
+
+    def test_review_reloads_saved_chains_and_guards_new_aliases_under_lock(self):
+        import review_script
+
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = Path(tmp) / "aliases.json"
+            registry.write_text(json.dumps({"众人": "张三"}))
+            current = {"众人": "老李", "老李": "李四", "守卫": "NARRATOR", "CROWD": "李四"}
+            entries = [{"speaker": name, "text": "Please wait."}
+                       for name in ("众人", "村民们", "守卫", "CROWD", "小李", "李四", "阿明")]
+
+            def propose(*args, **kwargs):
+                registry.write_text(json.dumps(current))
+                # A competing group proposal for the same alias must not displace a valid one.
+                return {"村民们": "李四", "小李": "李四", "小李 ": "众人", "阿明": "众人"}
+
+            staging = {}
+            with patch.object(review_script, "call_llm_for_object", side_effect=propose), \
+                    redirect_stdout(io.StringIO()):
+                result = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(registry),
+                                                       registry_staging=staging)
+            self.assertEqual(({"众人": "李四", "小李": "李四"}, 2,
+                              [(0, "speaker", "李四"), (4, "speaker", "李四")]), result)
+            self.assertEqual(registry.read_bytes(), staging["before"])
+            self.assertEqual(current | {"小李": "李四"}, json.loads(staging["after"]))
+            assert_file_lock_released(str(registry))
+
     def test_actual_review_dedupe_ignores_protected_registry_and_model_proposals(self):
         import copy
         import review_script

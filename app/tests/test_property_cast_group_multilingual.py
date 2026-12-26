@@ -62,7 +62,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     def test_uses_shared_hypothesis_profile(self):
         """Every property test in this module stays on the shared CI profile."""
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(8, len(configured), sorted(configured))
+        self.assertEqual(10, len(configured), sorted(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
@@ -119,6 +119,8 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     @example(name="Александр И. Петров", pad="", use_nfd=True, use_shy=False)
     @example(name="威廉・莎士比亚", pad=" ", use_nfd=False, use_shy=True)
     @example(name="芥川・龍之介", pad="", use_nfd=False, use_shy=False)
+    @example(name="川端・康成", pad=" ", use_nfd=True, use_shy=True)
+    @example(name="二人の母親である春子", pad="", use_nfd=False, use_shy=False)
     def test_individual_multilingual_names_stay_unblocked(self, name, pad, use_nfd, use_shy):
         variant = unicodedata.normalize("NFD", name) if use_nfd else name
         if use_shy:
@@ -142,6 +144,29 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
             self.assertTrue(guard(person + "们"), person)
         self.assertTrue(speaker_identity.is_speaker_merge_allowed(person, "ALIAS"))
         self.assertFalse(speaker_identity.is_speaker_merge_allowed(people, "ALIAS"))
+
+    @given(number=st.integers(1, 99), noun=st.sampled_from(("гость", "стражник", "голос", "купец московский")),
+           use_nfd=st.booleans(), upper=st.booleans())
+    @example(number=1, noun="гость", use_nfd=False, upper=False)
+    @example(number=2, noun="стражник", use_nfd=True, upper=True)
+    def test_russian_numbered_speakers_are_one_person(self, number, noun, use_nfd, upper):
+        def get_label(text):
+            text = text.upper() if upper else text
+            return unicodedata.normalize("NFD", text) if use_nfd else text
+        one, both = get_label(f"{number}-й {noun}"), get_label(f"{number}-й {noun} и {number + 1}-й {noun}")
+        for guard in (speaker_identity.is_group_speaker_label, cast_list._is_cast_group_or_plural_label):
+            self.assertFalse(guard(one), one)
+            self.assertTrue(guard(both), both)
+
+    @given(noun=st.sampled_from(("观众", "群众", "听众", "民众", "老百姓", "官兵", "觀眾")),
+           one=st.sampled_from(("一名", "一位", "一个", "一個")), many=st.sampled_from(("两名", "几位", "一群", "所有")),
+           adjective=st.sampled_from(("", "年轻的", "非常勇敢的", "受傷的")))
+    @example(noun="观众", one="一名", many="两名", adjective="")
+    def test_a_count_of_one_wins_over_a_crowd_noun(self, noun, one, many, adjective):
+        for guard in (speaker_identity.is_group_speaker_label, cast_list._is_cast_group_or_plural_label):
+            self.assertFalse(guard(one + adjective + noun), one + adjective + noun)
+            self.assertTrue(guard(many + adjective + noun), many + adjective + noun)
+            self.assertTrue(guard(noun), noun)
 
     @given(
         left=KANJI_NAMES_ST,

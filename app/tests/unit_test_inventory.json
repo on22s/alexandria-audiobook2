@@ -15740,7 +15740,9 @@
     , "tests.test_nickname_regressions.OptionalMarkNameWordTests.test_vocalised_and_plain_spellings_match_each_other"
     , "tests.test_nickname_regressions.OptionalMarkNameWordTests.test_vocalised_arabic_and_hebrew_names_are_one_word"
     , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_actual_nickname_cli_publishes_character_alias_without_narrator_aliases"
+    , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_actual_review_dedupe_applies_a_legacy_multilingual_alias"
     , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_actual_review_dedupe_ignores_protected_registry_and_model_proposals"
+    , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_review_reloads_saved_chains_and_guards_new_aliases_under_lock"
     , "tests.test_nickname_regressions.ReservedNarratorAliasTests.test_shared_review_guard_blocks_every_reserved_narrator_in_both_directions"
     , "tests.test_nickname_regressions.SharedNameContextEvidenceTests.test_two_full_names_reach_discovery_but_one_ambiguous_name_is_not_two_characters"
   ]
@@ -18113,13 +18115,15 @@
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"
   ]
   , "test_property_cast_group_multilingual": [
-    "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_individual_multilingual_names_stay_unblocked"
+    "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_a_count_of_one_wins_over_a_crowd_noun"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_individual_multilingual_names_stay_unblocked"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_japanese_given_names_with_a_joining_character_stay_unblocked"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_chinese_names_always_blocked"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_cjk_names_always_blocked_in_both_helpers"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_katakana_foreign_names_with_middle_dot_stay_unblocked"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_mandarin_count_stops_at_a_possessor"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_multilingual_groups_always_flagged_and_block_merges"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_russian_numbered_speakers_are_one_person"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_single_source_agreement_and_case_invariance"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_uses_shared_hypothesis_profile"
   ]

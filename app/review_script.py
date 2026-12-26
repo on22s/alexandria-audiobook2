@@ -1758,7 +1758,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
             raise ValueError(f"Invalid alias registry at {get_safe_file_name(registry_path)}: {e}") from e
 
     initial_registry = get_current_registry()
-    registry = get_resolved_speaker_merge_map(initial_registry)
+    registry = get_resolved_speaker_merge_map(initial_registry, saved=True)
     existing_canonicals = sorted(set(registry.values())) if registry else []
 
     def _resolve_label(name):
@@ -1766,13 +1766,18 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         same normalization generation uses), or None."""
         return resolve_speaker_label(name, samples.keys())
 
-    # Pre-seed forced merges from the alias file for labels present in this script
-    forced_map = {}
-    for actual in speakers:
-        variant = resolve_alias_source(actual, registry, speakers)
-        canonical = registry.get(variant)
-        if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
-            forced_map[actual] = canonical
+    def get_script_merges(stored, proposed=None):
+        resolved = proposed | stored if proposed else stored
+        clean = {}
+        for actual in speakers:
+            variant = resolve_alias_source(actual, resolved, speakers)
+            canonical = resolved.get(variant)
+            if (canonical and actual != canonical
+                    and is_speaker_merge_allowed(actual, canonical, saved=variant in stored)):
+                clean[actual] = canonical
+        return clean
+
+    forced_map = get_script_merges(registry)
 
     catalog_lines = []
     for sp in speakers:
@@ -1845,14 +1850,10 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         accepted = get_safe_alias_proposals(proposals, speakers, current)
         updated = dict(current)
         updated.update(accepted)
-        resolved = get_resolved_speaker_merge_map(updated)
-        clean = {}
-        for actual in speakers:
-            variant = resolve_alias_source(actual, resolved, speakers)
-            canonical = resolved.get(variant)
-            if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
-                clean[actual] = canonical
-        return updated, clean
+        # Resolve stored chains separately so a proposal cannot inherit their old rule.
+        stored = get_resolved_speaker_merge_map(current, saved=True)
+        resolved = get_resolved_speaker_merge_map(updated) if accepted else {}
+        return updated, get_script_merges(stored, resolved)
 
     alias_identity = None
     alias_bytes = None

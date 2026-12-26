@@ -1079,8 +1079,12 @@ _ZH_TRANSCRIPTION_SYLLABLES = frozenset(
     "阿埃艾爱愛奥奧安昂巴贝貝比宾賓波布查丹德迪顿頓多尔爾法菲夫弗福格哈赫华華吉杰傑卡凯凱科克肯拉莱萊兰蘭"
     "雷勒莉丽麗里利廉卢盧罗羅洛马馬玛瑪梅米姆娜尼诺諾帕佩普乔喬契萨薩莎史斯索塔特托瓦威维維沃希亚亞伊约約泽澤兹茲")
 _HAN_NAME_PART_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
-_JA_FAMILY_NAME_RE = re.compile(r"[\u4e00-\u9fff々]{1,2}[田川野藤本橋村木山崎谷原井島坂沢澤松林森池口岡辺部下中上]")
-_JA_GIVEN_NAME_RE = re.compile(r"[\u4e00-\u9fff]{1,2}[子郎介助馬花美香奈恵雄彦一夫治也太輝菜乃]")
+# 金子 is a surname, but 子 by itself is a common ending for given names.
+_JA_FAMILY_NAME_RE = re.compile(r"(?:金子|[\u4e00-\u9fff々]{1,2}[田川野藤本橋村木山崎谷原井島坂沢澤松林森池口岡辺部下中上水浦尾保内])")
+_JA_GIVEN_NAME_RE = re.compile(r"[\u4e00-\u9fff]{1,2}[子郎介助馬花美香奈恵雄彦一夫治也太輝菜乃里]")
+_JA_FULL_NAME_RE = re.compile(_JA_FAMILY_NAME_RE.pattern + _JA_GIVEN_NAME_RE.pattern)
+_JA_HONORIFIC_ENDINGS = ("さん", "さま", "ちゃん", "くん", "様", "君", "氏")
+_JA_EXPLICIT_SINGLE_COUNT_RE = re.compile(r"(?<![0-9一二三四五六七八九十百千])(?:ひとり|[一1][人名])$")
 _HAS_CJK_OR_KANA_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 _HAS_LATIN_OR_CYRILLIC_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
 _MULTILINGUAL_PAREN_TAG_RE = re.compile(
@@ -1099,12 +1103,17 @@ _CJK_CONJUNCTION_RE = re.compile(r"以及|および|及び|ならびに|並び�
 _ZH_PERSON_START_RE = re.compile(
     "[王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭何高林罗羅郑鄭梁谢謝宋唐许許韩韓冯馮邓鄧曹彭曾肖蕭萧田董袁潘于蒋蔣蔡余杜"
     "叶葉程苏蘇魏吕呂丁任沈姚卢盧姜崔钟鐘谭譚陆陸汪范金石廖贾賈韦韋付方白邹鄒孟熊秦邱江尹薛闫閻段雷侯龙龍史陶黎贺賀顾顧毛郝龚龔"
-    "邵万萬钱錢严嚴覃武戴莫孔向汤湯关關鲁魯施洪倪老小阿他她我你]|欧阳|歐陽|司马|司馬|诸葛|諸葛|上官")
+    "邵万萬钱錢严嚴覃武戴莫孔向汤湯关關鲁魯施洪倪老小阿他她我你]|欧阳|歐陽|司马|司馬|诸葛|諸葛|上官"
+    "|[一两兩二三四五六七八九十几幾1-9][个個名位]")
 _ZH_PERSON_END_RE = re.compile("(?:[兵士人尚王后母父亲親长長师師爷爺]|公主|女儿|女兒|儿子|兒子|孩子|[男女][子孩])$")
 _ZH_WORD_WITH_CONJUNCTION_RE = re.compile(
     "(?<=[温溫柔缓緩祥随隨谐諧共饱飽总總调調])和|和[尚善蔼藹睦气氣国國平]|(?<=[埃普])及|及[时時格]|(?<=[参參])[与與]|[与與][謝谢]野")
 _CJK_PAIR_ATOMS = frozenset("他她我你男女父母兄弟姐妹")
-_JA_HIRAGANA_NAMES = frozenset("さくら ひなた たろう はなこ じろう みさき あかり あおい ゆき はるか まこと".split())
+# と also ties a clause to one noun: 花子と話していた男, 原田と呼ばれた男. A verb stands right before the last noun then.
+# 美つ子 is a name.
+_JA_CLAUSE_NOUN_RE = re.compile(
+    "(?![一-龯々][ぁ-ん][子枝江美代]$)[一-龯々][ぁ-ん]*[うくぐすつぬふぶむるただ][一-龯々ァ-ヺー]+$")
+_JA_HIRAGANA_NAMES = frozenset("さくら ひなた たろう はなこ じろう みさき あかり あおい ゆき はるか まこと 赤ずきん".split())
 _JA_MAX_HIRAGANA_NAME = max(map(len, _JA_HIRAGANA_NAMES))
 _JA_HIRAGANA_RA_PLURALS = frozenset(
     "かれら ぼくら おれら わしら きみら おまえら やつら あいつら こいつら そいつら こどもら ひとら おとこら おんなら これら それら あれら".split()
@@ -1114,7 +1123,7 @@ _JA_PLURAL_STEMS = tuple(
     "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 弟子 男子 女子 王子 親 者 奴 我".split()
 )
 # Match whole labels here. 藤原親子 and 金子達 are names.
-_CJK_EXACT_GROUP_WORDS = frozenset("皆 众 衆 親子 子達 两个 兩個 甲乙 丙丁 军民 軍民 僧俗 一男一女".split())
+_CJK_EXACT_GROUP_WORDS = frozenset("皆 众 衆 親子 子達 两个 兩個 甲乙 丙丁 军民 軍民 僧俗 一男一女 父母 爸爸妈妈 爸爸媽媽 师兄弟 師兄弟".split())
 _ZH_HOUSEHOLD_RE = re.compile(r"一家(?:[两兩二三四五六七八九十几幾2-9]|[1-9]\d+)口人?")
 _JA_TACHI_WORDS = frozenset({"いたち", "かまいたち", "おいたち", "ついたち"})
 _JA_ONE_RELATIVE_RE = re.compile("お?(?:[母父](?:親|さん|上)?|親|祖[母父]|乳母|妻|夫|師匠?|主人|隊長)")   # 二人の母
@@ -1122,8 +1131,12 @@ _JA_ONE_RELATIVE_RE = re.compile("お?(?:[母父](?:親|さん|上)?|親|祖[母
 # A count in a possessor, such as 两位警察, does not count the head noun.
 _ZH_COUNTED_ADJECTIVES = frozenset((
     "年轻 年輕 年老 年幼 年长 年長 高大 矮小 受伤 受傷 勇敢 聪明 聰明 美丽 美麗 漂亮 英俊 强壮 強壯 "
-    "疲惫 疲憊 疲倦 愤怒 憤怒 陌生 可爱 可愛 著名 善良 忠诚 忠誠 穿制服 穿黑衣 穿白衣"
+    "疲惫 疲憊 疲倦 愤怒 憤怒 陌生 可爱 可愛 著名 善良 忠诚 忠誠 穿制服 穿黑衣 穿白衣 "
+    "热心 熱心 普通 幸运 幸運 刚到 剛到 退休 已经退休 已經退休 红头发 紅頭髮 经验丰富 經驗豐富"
 ).split())
+# These nouns name a crowd, but 一名观众 and 女观众 are one person.
+_ZH_SINGLE_COUNT_RE = re.compile("[一1][个個名位]")
+_ZH_CROWD_NOUN_RE = re.compile("(?:老百姓|官兵|[群民听聽观觀会會教帮幫][众眾])$")
 _ZH_DEGREE_RE = re.compile("^(?:很|非常|十分|最|更|比较|比較|特别|特別)")
 _CJK_GROUP_SUFFIX_WORDS = tuple((
     "众人 眾人 人群 群众 群眾 大家 大伙儿 大伙 大夥兒 大夥 所有人 全部人 全员 全員 全体 全體 "
@@ -1140,7 +1153,7 @@ _CJK_GROUP_SUFFIX_WORDS = tuple((
 ).split())
 _CJK_COUNT_CLASSIFIER_PREFIX_RE = re.compile(
     r"^(?:(?:两|兩|二|三|四|五|六|七|八|九|十|百|千|万|萬|几|幾|数|數|多|[2-9]|[1-9]\d+)(?:个|個|名|位(?!尼|中将|少将|局|殿|入道))"
-    r"|(?:一群|一伙|一夥|一帮|一幫|一队|一隊|一班|一众|一眾|一对|一對|全体|全體|所有|全部|各位|诸位|諸位|複数|大勢|多数))"
+    r"|(?:一群|一伙|一夥|一帮|一幫|一[队隊班](?![队隊班]?(?:[长長]|主任))|一众|一眾|一对|一對|全体|全體|所有(?!者)|全部|各位|诸位|諸位|複数|大勢|多数))"
     r"(?=[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff])"
 )
 _CJK_DIGIT_OR_PAIR_PREFIX_RE = re.compile(
@@ -1149,7 +1162,7 @@ _CJK_DIGIT_OR_PAIR_PREFIX_RE = re.compile(
 )
 _CJK_LIANG_PREFIX_RE = re.compile("^[两兩][人男女老少村民士兵侍卫衛护護强強盗盜贼賊孩丫和道仆僕商官将將僧姐妹兄弟]")   # Not 两广总督.
 _CJK_ZHONG_PREFIX_RE = re.compile(
-    r"^[众眾诸諸](?:人|将|將|兵|僧|官|臣|贼|賊|匪|徒|弟子|村民|宾客|賓客|护卫|護衛|侍卫|侍衛|卫兵|衛兵|士兵|丫鬟|位|兄弟|姐妹|长老|長老|百姓|乡亲|鄉親)"
+    r"^[众眾诸諸](?:人|将|將|兵|僧|官|大?臣|贼|賊|匪|徒|弟子|村民|宾客|賓客|护卫|護衛|侍卫|侍衛|卫兵|衛兵|士兵|丫鬟|位|兄弟|姐妹|长老|長老|百姓|乡亲|鄉親)"
 )
 _JA_PLURAL_NO_PREFIXES = frozenset(
     "二人 三人 四人 五人 六人 七人 八人 九人 十人 数人 何人 ふたり さんにん よにん 二名 三名 四名 五名 数名 複数 大勢 多く すべて 全て 多数".split()
@@ -1158,6 +1171,7 @@ _JA_DIGIT_NO_PREFIX_RE = re.compile(r"^(?:[2-9]|[1-9]\d+)[人名]$")
 
 _EU_WORD_RE = re.compile(r"[^\W\d_]+|\d+")
 _EU_CONJUNCTIONS = frozenset({"et", "und", "и"})
+_DE_NOBLE_TITLES = frozenset("furst furstin graf grafin herzog herzogin konig konigin prinz prinzessin".split())
 _EU_PERSONAL_TITLES = frozenset((
     "mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt monsieur mme madame mlle mademoiselle herr frau fraulein fraeulein "
     "senor senora senorita don dona signor signora senhor senhora "
@@ -1286,7 +1300,17 @@ def has_group_speaker_separator(name):
     if len(parts) == 2 and _JA_FAMILY_NAME_RE.fullmatch(parts[0]) and _JA_GIVEN_NAME_RE.fullmatch(parts[1]):
         return False
     if all(_HAN_NAME_PART_RE.fullmatch(part) for part in parts):
-        return not any(len(_ZH_TRANSCRIPTION_SYLLABLES.intersection(part)) >= 2 for part in parts)
+        if any(len(_ZH_TRANSCRIPTION_SYLLABLES.intersection(part)) >= 2 for part in parts):
+            return False
+        # A dot can separate a title and name or an unfamiliar family and given
+        # name. Require evidence of a standalone speaker on each side.
+        return all(
+            _ZH_PERSON_START_RE.match(part) or _ZH_PERSON_END_RE.search(part)
+            or part.endswith("者")
+            or _JA_FAMILY_NAME_RE.fullmatch(part) or _JA_GIVEN_NAME_RE.fullmatch(part)
+            or _JA_FULL_NAME_RE.fullmatch(part)
+            for part in parts
+        )
     return True
 
 
@@ -1301,13 +1325,14 @@ def _has_cjk_top_level_conjunction(text):
     # Only inspect the neighbors of each conjunction. A long label can contain many of them.
     first_owner = max(text.find("的"), text.find("の"))
     person_noun = _ZH_PERSON_END_RE.search(text)
+    clause = _JA_CLAUSE_NOUN_RE.search(text)
     for match in _CJK_CONJUNCTION_RE.finditer(text):
         conj = match.group(0)
         start, end = match.span()
         if not start or end == len(text) or start < first_owner:
             continue
         spaced = text[start - 1].isspace() and text[end].isspace()
-        if conj in ("以及", "および", "及び", "ならびに", "並びに") or spaced:
+        if conj in ("以及", "および", "及び", "ならびに", "並びに") or (spaced and conj != "と"):
             return True
         left, right = start, end
         while left and text[left - 1].isspace():
@@ -1315,6 +1340,13 @@ def _has_cjk_top_level_conjunction(text):
         while right < len(text) and text[right].isspace():
             right += 1
         if conj == "と":
+            if clause and right <= clause.start():
+                continue
+            if spaced:
+                return True
+            if (text.endswith(_JA_HONORIFIC_ENDINGS, 0, left)
+                    and text.endswith(_JA_HONORIFIC_ENDINGS, right)):
+                return True
             # An internal と is common in one name. Require a known name on each hiragana side.
             left_name = left <= _JA_MAX_HIRAGANA_NAME and text[:left] in _JA_HIRAGANA_NAMES
             right_name = len(text) - right <= _JA_MAX_HIRAGANA_NAME and text[right:] in _JA_HIRAGANA_NAMES
@@ -1330,11 +1362,11 @@ def _has_cjk_top_level_conjunction(text):
     return False
 
 
-def _has_counted_zh_modifier(prefix):
+def _has_counted_zh_modifier(prefix, count_pattern=_CJK_COUNT_CLASSIFIER_PREFIX_RE):
     """Follow adjectives back to their count. Stop at the first possible owner."""
     for modifier in reversed(prefix.split("的")):
         modifier = modifier.strip()
-        count = _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(modifier)
+        count = count_pattern.match(modifier)
         if count:
             modifier = modifier[count.end():]
         if not all(_ZH_DEGREE_RE.sub("", word) in _ZH_COUNTED_ADJECTIVES
@@ -1357,6 +1389,8 @@ def _is_cjk_group_speaker_label(text):
         if right:
             if _has_counted_zh_modifier(left):
                 return True
+            if _ZH_CROWD_NOUN_RE.fullmatch(right) and _has_counted_zh_modifier(left, _ZH_SINGLE_COUNT_RE):
+                return False
             head = right
     if "之" in head[1:-1]:
         head = head.rsplit("之", 1)[1]
@@ -1364,8 +1398,11 @@ def _is_cjk_group_speaker_label(text):
         left, right = head.rsplit("の", 1)
         left, right = left.strip(), right.strip()
         if left and right:
+            role, separator, name = right.partition("である")
             if ((left in _JA_PLURAL_NO_PREFIXES or _JA_DIGIT_NO_PREFIX_RE.match(left))
-                    and not _JA_ONE_RELATIVE_RE.fullmatch(right)):
+                    and "を" not in right  # 三人の子を持つ母
+                    and not (_JA_ONE_RELATIVE_RE.fullmatch(role) and (not separator or name))
+                    and not _JA_EXPLICIT_SINGLE_COUNT_RE.search(right)):
                 return True
             head = right
     if not head:
@@ -1386,6 +1423,9 @@ def _is_cjk_group_speaker_label(text):
         stem = head[:-2] if head.endswith("ども") else head[:-1]
         if stem.endswith(_JA_PLURAL_STEMS):
             return True
+    if ((_ZH_SINGLE_COUNT_RE.match(head) and _ZH_CROWD_NOUN_RE.search(head))
+            or (head[0] in "男女" and _ZH_CROWD_NOUN_RE.fullmatch(head, 1))):
+        return False
     if not head.startswith("第") and any(head.endswith(word) for word in _CJK_GROUP_SUFFIX_WORDS):
         return True
     if _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(head) or _CJK_DIGIT_OR_PAIR_PREFIX_RE.match(head):
@@ -1413,15 +1453,6 @@ def _is_european_group_speaker_label(text):
         return False
     raw_words = [match.group(0).lower() for match in matches]
     folded_words = [_fold_eu_word(word) for word in raw_words]
-    if len(folded_words) >= 3:
-        for i in range(1, len(folded_words) - 1):
-            word = folded_words[i]
-            if text.startswith((".", "．"), matches[i].end()):
-                continue
-            if word in _EU_CONJUNCTIONS and (folded_words[i - 1], folded_words[i + 1]) != ("von", "zu"):
-                return True
-            if word == "y" and folded_words[i + 1] in _ES_PERSON_STARTS:
-                return True
     prep_index = len(folded_words)
     for i in range(1, len(folded_words) - 1):
         if folded_words[i] in _EU_PREPOSITIONS or folded_words[i] == "der":
@@ -1429,8 +1460,33 @@ def _is_european_group_speaker_label(text):
             break
     head_raw = raw_words[:prep_index]
     head_folded = folded_words[:prep_index]
-    if not head_folded:
-        return False
+    if len(folded_words) >= 3:
+        for i in range(1, len(folded_words) - 1):
+            # Compare the word as written: й folds to и, and 1-й гость is one guest.
+            word = raw_words[i]
+            if word not in _EU_CONJUNCTIONS and word != "y":
+                continue
+            if text.startswith((".", "．"), matches[i].end()):
+                continue
+            if prep_index < i and folded_words[i + 1] in _EU_PREPOSITIONS:
+                continue  # LE ROI DE FRANCE ET DE NAVARRE
+            if prep_index + 1 < i and i == len(raw_words) - 2:
+                # A compound title can end in two place names or two children's names.
+                if (word == "und" and folded_words[prep_index] == "von"
+                        and not _DE_NOBLE_TITLES.isdisjoint(head_folded)
+                        and folded_words[-1] not in _DE_NOBLE_TITLES):
+                    continue
+                if (word in ("et", "y") and folded_words[prep_index] == "de"
+                        and head_folded[-1] in ("madre", "padre", "mere", "pere")):
+                    continue
+            # Two initials before a surname, except Я ("I") as in Я и Пётр.
+            if (word == "и" and i == 1 and len(raw_words) == 3 and len(raw_words[-1]) > 1
+                    and raw_words[0] != "я" and re.fullmatch("[а-яё]", raw_words[0])):
+                continue
+            if word in _EU_CONJUNCTIONS and (folded_words[i - 1], folded_words[i + 1]) != ("von", "zu"):
+                return True
+            if word == "y" and folded_words[i + 1] in _ES_PERSON_STARTS:
+                return True
     if prep_index < len(folded_words) and folded_words[prep_index] in _EU_PARTITIVE_PREPOSITIONS:
         if head_folded[-1] in _EU_PARTITIVE_QUANTIFIERS:
             return True
@@ -1525,7 +1581,7 @@ def is_speaker_merge_allowed(variant, canonical, *, saved=False):
     Protected labels are compared by the same NFC/casefold/word identity the
     alias index uses, so ``UN-KNOWN``/``un known`` cannot be used as a spelling
     variant to launder a merge into UNKNOWN (#2203-adjacent reserved-edge bug).
-    ``saved`` is for a cast on disk: it keeps the group rule it was saved under.
+    ``saved`` keeps the old group rule for stored cast and registry aliases.
     """
     protected_keys = {_identity_key(name) for name in (
         "NARRATOR", "NARRATION", "NARRATIVE", "UNKNOWN")}
@@ -1623,12 +1679,13 @@ def get_joined_names(mapping):
     return joined
 
 
-def get_resolved_speaker_merge_map(mapping):
+def get_resolved_speaker_merge_map(mapping, *, saved=False):
     """Flatten alias chains; omit cycles and every alias leading into one.
 
     Every edge is checked with is_speaker_merge_allowed, not only the two
     endpoints (#1801): resolution stops before a protected narrator/group
     edge, so flattening cannot launder one. An unprotected prefix survives.
+    Use the original group rule when applying an already saved registry.
     """
     mapping = get_validated_alias_map(mapping)
     _, cyclic = _get_alias_roots(mapping)
@@ -1645,14 +1702,14 @@ def get_resolved_speaker_merge_map(mapping):
         current = target = variant
         while True:   # terminates: variants outside `cyclic` reach a root
             canonical = mapping[current]
-            if not is_speaker_merge_allowed(current, canonical):
+            if not is_speaker_merge_allowed(current, canonical, saved=saved):
                 break
             target = canonical
             following = _get_alias_chain_source(canonical, index)
             if following is None or following == current:
                 break
             current = following
-        if target != variant and is_speaker_merge_allowed(variant, target):
+        if target != variant and is_speaker_merge_allowed(variant, target, saved=saved):
             resolved[variant] = target
     return resolved
 
