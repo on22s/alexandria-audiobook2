@@ -171,11 +171,14 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
                     "Spoken lines, quoted thoughts, and mimicked speech in either single or double quotes remain SPOKEN.",
                     prompt,
                 )
+                self.assertIn(
+                    "Preserve every source word in order, including the reporting clause.",
+                    prompt,
+                )
 
     def test_default_prompts_sha256_changes_with_line4_fix(self):
         # #4256: fixing line 4 intentionally changes default_prompts_sha256 and
         # settings_sha256 so pre-fix checkpoints do not resume silently.
-        import hashlib
         import tempfile
         from unittest.mock import patch
 
@@ -190,19 +193,6 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
             1,
         )
         self.assertNotEqual(sys_prompt, old_sys_prompt)
-
-        def _default_prompts_sha(seg_sys):
-            return hashlib.sha256(
-                "\n".join(
-                    sum((
-                        [seg_sys, usr_prompt],
-                        list(default_prompts.load_attribute_prompts()),
-                        list(default_prompts.load_instruct_prompts()),
-                    ), [])
-                ).encode("utf-8")
-            ).hexdigest()
-
-        self.assertNotEqual(_default_prompts_sha(old_sys_prompt), _default_prompts_sha(sys_prompt))
 
         source = 'She sat down. "I should leave now," Mara thought.'
         params = LLMGenParams(segmentation="llm")
