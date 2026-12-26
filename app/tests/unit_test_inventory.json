@@ -3819,6 +3819,7 @@
   ]
   , "test_cast_group_multilingual": [
     "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_choir_spelling_does_not_count_as_another_person"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_description_keeps_its_speaker_with_other_articles_and_nouns"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_dot_joins_two_people_only_when_neither_word_has_a_second_reading"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_dot_needs_evidence_for_two_speakers"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_joining_word_inside_a_description_does_not_add_a_speaker"

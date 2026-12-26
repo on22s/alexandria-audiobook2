@@ -1165,7 +1165,9 @@ _JA_NA_ADJECTIVES = frozenset((
     "大柄 小柄 細身 長身 色白 色黒 病弱 屈強 寡黙 聡明 優雅 上品 下品 親切 正直 純粋 乱暴 残忍 冷淡 気弱 勝気 能天気"
 ).split())
 # 若い and 静かで describe. あおい and まい can be names, so a short modifier needs a kanji.
-_JA_LISTED_MODIFIER_RE = re.compile("(?=.*[一-龯]|.{4})[一-龯々ぁ-んァ-ヺー]+[いくてでのなうぐすつぬふぶむる]|[ぁ-ん]*[一-龯々][一-龯々ぁ-ん]*た")
+_JA_LISTED_MODIFIER_RE = re.compile(
+    "(?=.*[一-龯]|.{4})[一-龯々ぁ-んァ-ヺー]+(?:[いくてでのなうぐすつぬふぶむる]|くも)|[ぁ-ん]*[一-龯々][一-龯々ぁ-ん]*た"
+)
 _JA_REPEATED_MODIFIER_RE = re.compile(r"([ぁ-んァ-ヺー]{2})\1")
 _ZH_WORD_WITH_CONJUNCTION_RE = re.compile(
     "(?<=[温溫柔缓緩祥随隨谐諧共饱飽总總调調])和|和[尚善蔼藹睦气氣国國平服事]|(?<=高)跟鞋|"
@@ -1263,7 +1265,7 @@ _EU_CONJUNCTIONS = frozenset(_COORDINATION_DEGREE_WORDS)
 _FR_APPOSITIVE_OCCUPATIONS = frozenset((
     "acteur architecte artisan auteur boucher charpentier cuisinier dramaturge ecrivain historien musicien peintre poete sculpteur"
 ).split())
-_FR_SINGULAR_DETERMINERS = frozenset("le la un une ce cet cette".split())
+_FR_SINGULAR_DETERMINERS = frozenset("le la l un une ce cet cette".split())
 _FR_PERSON_STARTS = frozenset((
     "mon ma ton ta son sa notre votre leur lui elle eux elles moi toi nous vous celui celle "
     "frere soeur pere mere fils fille roi reine prince princesse acteur actrice danseur danseuse"
@@ -1273,10 +1275,14 @@ _FR_PERSON_NAMES = frozenset((
     "andre jose rene jean paul pierre jacques louis bernard rose marie anne louise jeanne francoise dupont durant durand martin"
 ).split())
 # A pair of adjectives beside one of these nouns describes that person, also without an article: HOMME GRAND ET MINCE.
-_FR_PERSON_NOUNS = frozenset("homme femme garcon fille fillette vieillard enfant dame demoiselle officier".split())
+_FR_PERSON_NOUNS = frozenset((
+    "homme femme garcon fille fillette vieillard enfant dame demoiselle officier soldat policier serveur serveuse servante "
+    "marin matelot paysan paysanne etudiant etudiante medecin moine pretre"
+).split())
 _DE_PERSON_NOUNS = frozenset((
     "mann frau junge madchen kind herr dame greis greisin knabe bursche ritter reiter konig konigin wirt wirtin bauer "
-    "bauerin soldat magd diener dienerin fremder bettler hexe zwerg"
+    "bauerin soldat magd diener dienerin fremder bettler hexe zwerg wachter koch kochin lehrer lehrerin handler polizist "
+    "arzt arztin nachbar nachbarin matrose kellner kellnerin"
 ).split())
 _RU_ADJECTIVE_PREFIXES = _COORDINATION_DEGREE_WORDS["и"] | frozenset((
     "один одна этот эта тот та мой моя твой твоя наш наша ваш ваша некий некая самый самая самое наиболее"
@@ -1292,6 +1298,7 @@ _EU_RELATION_NOUNS = frozenset((
     "fils fille mere pere frere soeur oncle tante cousin cousine epouse neveu niece veuve ami amie "
     "hijo hija madre padre hermano hermana tio tia abuelo abuela primo prima nieto nieta sobrino sobrina viuda amigo amiga"
 ).split())
+_DE_KIN_ENDINGS = ("sohn", "tochter", "mutter", "vater", "bruder", "schwester", "enkel", "enkelin", "neffe", "nichte", "onkel", "tante")
 _DE_FAMILY_NAMES = frozenset("muller meyer meier schmidt schmitt schneider schulz schultz fischer weber wagner becker hoffmann".split())
 _DE_PERSON_NAMES = _DE_FAMILY_NAMES | frozenset("hans grete peter karl klaus otto max anna fritz heinz werner helga".split())
 _DE_ORDINAL_STEMS = ("erst", "zweit", "dritt", "viert", "funft", "sechst", "siebt", "acht", "neunt", "zehnt")
@@ -1659,13 +1666,19 @@ def _belongs_to_one_person(words, folded, index, prep_index):
     if prep_index >= index:
         return False
     head, prep, following = folded[prep_index - 1], folded[prep_index], folded[index + 1]
-    if (prep in ("de", "von", "des") and head in _EU_RELATION_NOUNS
+    if (prep == "de" and index == len(words) - 2 and folded[index - 1] in _FR_PERSON_NAMES and following in _FR_PERSON_NAMES
+            and folded[0] in _FR_SINGULAR_DETERMINERS):
+        return True  # LE CHIEN DE JEAN ET MARIE
+    if (prep in ("de", "von", "des") and (head in _EU_RELATION_NOUNS or prep != "de" and head.endswith(_DE_KIN_ENDINGS))
             and folded[0] not in _FR_PLURAL_DETERMINERS):  # LES FILS DE JEAN ET MARIE
         if index == len(words) - 2:
             return following not in _EU_GROUP_STARTS
         # DER SOHN DES GRAFEN UND DER GRÄFIN, but DER SOHN DES GRAFEN UND DER WIRT.
         return (prep == "des" and index == len(words) - 3
                 and (following == "des" or following == "der" and folded[-1].endswith("in")))
+    if (prep == "von" and index == len(words) - 2 and (folded[0] in ("der", "ein") or folded[0] in ("die", "eine") and head.endswith("in"))
+            and _DE_NOBLE_TITLES.isdisjoint(folded[:prep_index])):
+        return following not in _DE_PERSON_NOUNS and following not in _DE_NOBLE_TITLES  # DER LEHRER VON MAX UND MORITZ
     if prep not in _EU_ATTRIBUTE_PREPOSITIONS:
         return False
     if words[index] == "und" and following in ("dem", "den", "einem", "einen", "einer"):
@@ -1679,9 +1692,12 @@ def _belongs_to_one_person(words, folded, index, prep_index):
         # A second speaker is in the nominative: ЧЕЛОВЕК В ШЛЯПЕ И ИВАН, but В ШЛЯПЕ И ОЧКАХ.
         right = words[index + 1]
         return right not in _RU_NAMES_IN_Y and (right.endswith(("е", "и", "х", "м", "й", "ю", "го"))
-                                                or prep == "без" and right.endswith(("ов", "ок", "ог")))
+                                                or prep == "без")
     if words[index] == "und" and index < len(words) - 2:
-        return False  # UND HAUPTMANN WEBER
+        # MIT HUT UND LANGEM MANTEL, but not UND HAUPTMANN WEBER.
+        return (prep == "mit" and index == len(words) - 3 and following not in _DE_PERSON_NAMES
+                and (following.endswith("em") or index == prep_index + 3
+                     and folded[prep_index + 1].endswith(("em", "en", "er")) and following.endswith(("en", "er"))))
     return not (following in _DE_PERSON_NOUNS or following in _DE_PERSON_NAMES or following in _FR_PERSON_NOUNS
                 or following in _FR_PERSON_STARTS or following in _FR_PERSON_NAMES)
 
@@ -1725,6 +1741,8 @@ def _has_coordinated_adjectives(words, folded, index, listed):
         if left in _DE_PERSON_NAMES and right in _DE_PERSON_NAMES:
             return False
         if not after_right:
+            if right in _DE_PERSON_NOUNS or right in _EU_RELATION_NOUNS or right in _EU_COLLECTIVE_OR_PLURAL_HEADS:
+                return False
             if (position == 3 and article in ("ein", "eine")) or (position == 2 and folded[0] in _DE_PERSON_NOUNS):
                 return True
             return words == ["der", "dichter", "und", "denker"]
@@ -1741,7 +1759,7 @@ def _has_coordinated_adjectives(words, folded, index, listed):
             endings = ("en",)
         elif article == "ein":
             endings = ("er", "es")
-        elif article in ("der", "die", "das", "eine"):
+        elif article in ("der", "die", "das", "eine", "dieser", "diese", "dieses", "jener", "jene", "jenes"):
             endings = ("e",)
         else:
             return False
@@ -1761,9 +1779,10 @@ def _has_coordinated_adjectives(words, folded, index, listed):
     if position == 2 and after_right == 1:
         return left not in _FR_PERSON_STARTS and right not in _FR_PERSON_NAMES
     if position >= 3 and not (left in _FR_PERSON_NAMES and right in _FR_PERSON_NAMES):
+        # A trailing physical description can start with À, AU, or AUX.
         return after_right == 0 or (
             after_right >= 2 and left not in _FR_PERSON_NAMES and right not in _FR_PERSON_NAMES
-            and words[right_at + 1] in ("de", "d", "du", "des"))
+            and words[right_at + 1] in ("de", "d", "du", "des", "à", "au", "aux"))
     return False
 
 

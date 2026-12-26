@@ -665,10 +665,13 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                 "Женщина в плаще и маске", "Старик с бородой и тростью",
                 "L'enfant sans père et mère", "Солдат без шапки и сапог", "Der Hüter von Recht und Ordnung",
                 "Mann groß und schlank", "Officier sévère et froid", "陽気、大柄な船乗り",
+                "厳しくも、優しい先生", "怖くも、憎めない男",
                 # Adjectives without an article, or in a list of three.
                 "Homme grand et mince", "Jeune et belle femme", "Vieil homme sage et prudent", "Junger und schöner Mann",
                 "Große und schlanke Frau", "Ein großer, schlanker und blonder Mann", "Un jeune, beau et riche marquis",
                 "Высокий, худой и бледный юноша", "Один старый и мудрый монах",
+                "Une femme calme et souriante aux cheveux gris", "Un homme vieux et fatigué au visage pâle",
+                "Une jeune femme brune et élégante à lunettes",
                 # The parents or friends of one person.
                 "Der Sohn von Hans und Grete", "Le fils de Jean et Marie", "La hija de Juan y María", "Сын Ивана и Марии",
                 "Дочь короля и королевы", "Der Sohn des Königs und der Königin",
@@ -689,7 +692,34 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                 "Die Frau in Rot und ein Kind", "Graf von Bonn und Ritter", "Der Mann mit Hut und Peter",
                 "Peter und Werner Mann", "Der Wirt mit der Narbe und Hauptmann Weber",
                 "客人、热情的主人", "Les femmes grandes et minces", "Die Männer mit Hut und Mantel",
+                "厳しくも、優しい先生たち", "二人の厳しくも、優しい先生", "厳しい先生、優しい先生",
+                "Les femmes calmes et souriantes aux cheveux gris", "Une femme calme et sa sœur aux cheveux gris",
+                "Une femme calme et Marie aux cheveux gris",
                 "张三、马虎的学生", "老师、好客的主人", "田中、陽気な男", "弟、歌う姉"):
+            for spelling in (label, label.upper()):
+                with self.subTest(label=spelling):
+                    self.assertTrue(speaker_identity.is_group_speaker_label(spelling))
+                    self.assertTrue(cast_list._is_cast_group_or_plural_label(spelling))
+
+    def test_a_description_keeps_its_speaker_with_other_articles_and_nouns(self):
+        for label in (
+                "L'homme grand et mince", "L\u2019homme sévère et froid", "L'étrange et belle dame", "L'inconnu pâle et silencieux",
+                "L'homme heureux et très puissant", "Soldat grand et mince", "Le chien de Jean et Marie",
+                "Dieser große und starke Mann", "Jene alte und kluge Frau", "Großer und starker Wächter",
+                "Der Großvater von Hans und Grete", "Die Schwiegermutter von Paul und Lisa", "Der Lehrer von Max und Moritz",
+                "Die Lehrerin von Max und Moritz", "Der Mann mit Hut und langem Mantel", "Der Mann mit rotem Bart und blauen Augen",
+                "Человек без имени и лица", "Незнакомец без шляпы и зонта"):
+            for spelling in (label, label.upper()):
+                with self.subTest(label=spelling):
+                    self.assertFalse(speaker_identity.is_group_speaker_label(spelling))
+                    self.assertFalse(cast_list._is_cast_group_or_plural_label(spelling))
+        for label in (
+                "L'homme et la femme", "L'homme et sa femme", "L'homme et jeune femme", "L'oncle Paul et Pierre", "L'un et l'autre",
+                "Le marin Lucien et Odile dans la cour",
+                "Frau Müller und Tochter", "Herr Schmidt und Sohn", "König Ludwig und Königin", "Frau Krause und Kinder",
+                "Der Mann mit Hut und Bettler", "Der Mann mit rotem Bart und Peter Weber", "Fischer und Walter Krause",
+                "Die Kinder von Paul und Lisa", "Die Freundinnen von Paul und Lisa", "Der Graf von Bonn und Ritter",
+                "Der Wirt von Bonn und Bettler", "Die Hunde von Hans und Grete"):
             for spelling in (label, label.upper()):
                 with self.subTest(label=spelling):
                     self.assertTrue(speaker_identity.is_group_speaker_label(spelling))
