@@ -125,6 +125,29 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         self.assertEqual(selected, validation.get_ref_choice_candidates(lines, max_chars=high)[1])
         self.assertEqual(selected, validation.get_design_text_candidates(lines, max_chars=high)[1])
 
+    def test_basic_generation_needs_a_whole_reference_unless_recovering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = [{"speaker": "ALICE", "text": "12.5"}]
+            saved = {"ALICE": {"description": "Calm voice.", "ref_text": "Saved line."}}
+            book, voices = Path(tmp, "annotated_script.json"), Path(tmp, "voice_config.json")
+            book.write_text(json.dumps(script))
+            voices.write_text(json.dumps(saved))
+            engine = FakeEngine(tmp)
+            config = {"tts": {"design_text_max_chars": 3}}
+            reply = Mock(return_value={"description": "Bright voice.", "ref_text": "Invented."})
+            args = ["--speaker", "ALICE"]
+            with self.assertRaisesRegex(RuntimeError, "ALICE"):
+                run_main(tmp, args, engine=engine, config=config, reply=reply)
+            reply.assert_not_called()
+            self.assertEqual([], engine.texts)
+            self.assertEqual(saved, json.loads(voices.read_text()))
+
+            run_main(tmp, [*args, "--recovered-speaker", "ALICE"], engine=engine, config=config)
+            self.assertEqual(["Saved line."], engine.texts)
+            book.write_text(json.dumps(script + [{"speaker": "ALICE", "text": "Go!"}]))
+            run_main(tmp, args, engine=engine, config=config, reply=reply)
+            self.assertEqual(["Saved line.", "Go!"], engine.texts)
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."
@@ -512,6 +535,55 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual([expected], validation.get_ref_choice_candidates([line]))
 
+    def test_spoken_cut_checks_for_continuation_after_a_period(self):
+        sentence = "灯" * 121 + " Hi."
+        partial = sentence + " Walk to "
+        for suffix in ("12.5 miles away。", "Mr.Smith for help。"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual([sentence], validation.get_ref_choice_candidates([partial + suffix]))
+        complete = sentence + " Walk to us."
+        self.assertEqual(500, validation.get_spoken_length(complete))
+        self.assertEqual([complete], validation.get_ref_choice_candidates([complete + " Wait。"]))
+
+    def test_character_cut_checks_for_continuation_after_a_period(self):
+        for fragment, continuation in (("12.", "5 miles."), ("Mr.", "Smith called.")):
+            with self.subTest(fragment=fragment):
+                prefix = "Wait. Next is " + fragment
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + continuation, len(prefix), latest_boundary=True))
+                first = "Next is " + fragment
+                self.assertEqual("Next is", validation.get_bounded_sample(first + continuation, len(first)))
+
+    def test_no_space_fallback_does_not_keep_a_partial_number_or_name(self):
+        prefix = "灯" * 124 + "，"
+        for token in ("12.5", "Mr.Smith"):
+            with self.subTest(token=token):
+                self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + token]))
+                self.assertEqual("Wait", validation.get_bounded_sample("Wait\t" + token, 8))
+                self.assertEqual([], validation.get_reference_samples({"sample_lines": [token]}, 3))
+                self.assertEqual([], validation.get_design_text_candidates([token], 1, 3))
+                self.assertEqual([token], validation.get_design_text_candidates([token], 1, len(token)))
+
+    def test_sentence_closer_must_fit_and_be_followed_by_whitespace(self):
+        for ending in ('."', "?”", "!)", ".]"):
+            with self.subTest(ending=ending):
+                prefix = "Wait. Come back" + ending
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + " Next.", len(prefix), latest_boundary=True))
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + "Next.", len(prefix), latest_boundary=True))
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + " Next.", len(prefix) - 1, latest_boundary=True))
+
+    def test_cjk_sentence_end_at_the_cut_needs_no_following_space(self):
+        for mark in "。！？":
+            with self.subTest(mark=mark):
+                prefix = "等一下。走吧" + mark
+                line = prefix + "」明天见。"
+                self.assertEqual(prefix, validation.get_bounded_sample(line, len(prefix), latest_boundary=True))
+                self.assertEqual(prefix + "」", validation.get_bounded_sample(
+                    line, len(prefix) + 1, latest_boundary=True))
+
     def test_word_ending_exactly_at_the_spoken_limit_is_kept(self):
         prefix = "The " + "한" * 124
         self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + " next"]))
@@ -742,6 +814,14 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.sampled_from([".", "!", "?"]), st.sampled_from(["", '"', "”", ")", "]"]),
+           st.characters(categories=("Lu", "Ll", "Nd")))
+    @example(".", "", "5")
+    def test_character_limit_cannot_turn_internal_punctuation_into_a_sentence_end(self, mark, closer, letter):
+        prefix = "Wait. Take 12" + mark + closer
+        self.assertEqual("Wait.", validation.get_bounded_sample(
+            prefix + letter, len(prefix), latest_boundary=True))
+
     @given(st.sampled_from(["灯", "か", "カ", "한"]), st.integers(1, 499))
     @example("灯", 216)
     def test_dense_prefix_before_punctuation_fills_but_never_exceeds_the_budget(self, letter, count):

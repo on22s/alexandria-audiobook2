@@ -90,7 +90,7 @@ def get_reference_samples(character_ref, max_chars=2000):
         if not isinstance(line, str) or not line.strip():
             continue
         text = get_bounded_sample(line.strip(), max_chars)
-        if not get_unsafe_text_controls(text) and text not in samples:
+        if text and not get_unsafe_text_controls(text) and text not in samples:
             samples.append(text)
     return samples
 
@@ -100,16 +100,24 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
 
     The first sentence end is used unless ``latest_boundary`` asks for the last
     one that fits, which keeps as much of a long line as the limit allows.
+    Return an empty string if a cut at an internal period leaves no whole word.
     """
     if len(text) <= max_chars:
         return text
-    import re
-    # A CJK sentence end needs no following space; a Latin one does, so the
-    # point in "3.14" or "Mr.Smith" is not taken for one.
-    ends = list(re.finditer(r"[.!?](?:[\"’”])?(?=\s|$)|[。！？](?:[」』”])?", text[:max_chars]))
-    if ends:
-        return text[:(ends[-1] if latest_boundary else ends[0]).end()]
     prefix = text[:max_chars]
+    # Check the original text after each ASCII ending, including any closer.
+    # The prefix may end at the period in "3.14" or "Mr.Smith".
+    matches = re.finditer(r"""(?P<cjk>[。！？][」』”]?)|[.!?]["'’”)\]}]?""", prefix)
+    ends = [match.end() for match in matches if match["cjk"] or text[match.end()].isspace()]
+    if ends:
+        return prefix[:ends[-1] if latest_boundary else ends[0]]
+    if prefix.endswith(".") and text[max_chars].isalnum():
+        # A hard cut would still keep half a dotted token. Back up to a word
+        # break, including the start of a token beside unspaced CJK text.
+        end = len(prefix) - 1
+        while end and not (prefix[end - 1].isspace() or is_unspaced_char(prefix[end - 1])):
+            end -= 1
+        return prefix[:end].rstrip()
     return prefix.rsplit(" ", 1)[0].rstrip()
 
 
@@ -143,7 +151,7 @@ def get_design_text_candidates(lines, min_chars=DESIGN_TEXT_MIN_CHARS, max_chars
         if not isinstance(line, str) or not line.strip():
             continue
         text = get_bounded_sample(line.strip(), max_chars, latest_boundary=True)
-        if not get_unsafe_text_controls(text) and text not in bounded:
+        if text and not get_unsafe_text_controls(text) and text not in bounded:
             bounded.append(text)
     in_range = [text for text in bounded if min_chars <= len(text) <= max_chars]
     if in_range:

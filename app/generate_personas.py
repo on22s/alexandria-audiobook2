@@ -2840,6 +2840,8 @@ def main():
             ref_candidates = get_ref_choice_candidates(
                 lines, *args.design_text_range,
                 narration_lines=_collect_ref_narration(script, speaker))
+            candidates = get_design_text_candidates(lines, *args.design_text_range)
+            allowed_ref_texts = set(candidates) | set(ref_candidates)
 
             user_prompt = persona_user.format(
                 speaker=speaker,
@@ -2858,6 +2860,10 @@ def main():
                 parsed = get_recovered_persona(voice_config[speaker], args.age_group)
                 voice_config[speaker] = parsed
                 print(f"Using recovered persona for {speaker}; skipping the LLM request.")
+            elif not allowed_ref_texts:
+                print(f"No usable reference passage for {speaker} within the design limits.")
+                failures.append(speaker)
+                continue
             else:
                 params = _persona_params(messages[0]["content"], lm_status.get("context_length"),
                                          llm_cfg, 400, 0.3)
@@ -2887,9 +2893,7 @@ def main():
             # The design text must be one of the character's own lines inside
             # the Voice Design length range (#1232), or one of the numbered
             # candidate passages. A recovered persona keeps the user's text.
-            candidates = get_design_text_candidates(lines, *args.design_text_range)
-            allowed_ref_texts = set(candidates) | set(ref_candidates)
-            if not recovered and allowed_ref_texts and ref_text not in allowed_ref_texts:
+            if not recovered and ref_text not in allowed_ref_texts:
                 ref_text = ref_candidates[0] if ref_candidates else candidates[0]
             if not ref_text:
                 ref_text = pick_ref_text(lines, args.design_text_range)
