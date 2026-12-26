@@ -10,6 +10,7 @@ import io
 import json
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import generate_script as gs
 import pass_quality as pq
@@ -478,6 +479,17 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
         rows = _rows(("NARRATOR", "Mara:"), ("SPOKEN", "Wait here."), ("NARRATOR", "The rain fell."))
         self.assertEqual([("crosses_quote_boundary", 1)], _codes(pq.validate_segment_quality(source, rows)))
 
+    def test_printed_label_keeps_a_later_letter_in_narration(self):
+        source = "Mara: “Wait.”\n\nMara smiled. The note read:\n\n“Home now.”"
+        rows = _rows(("NARRATOR", "Mara:"), ("SPOKEN", "Wait."), ("NARRATOR", "Mara smiled. The note read: Home now."))
+        report = pq.validate_segment_quality(source, rows)
+        self.assertTrue(report["passed"], report["findings"])
+
+    def test_row_with_quote_marks_still_consumes_its_words(self):
+        rows = _rows(("SPOKEN", "“Go.”"), ("SPOKEN", "Go."), ("SPOKEN", "Stay."))
+        report = pq.validate_segment_quality("“Go.” Go. “Stay.”", rows)
+        self.assertEqual([("mixed_quote_region", 1), ("quote_region_misclassified", 2)], _codes(report))
+
     def test_carried_guillemets_in_either_direction_still_check_the_first_speech(self):
         rows = _rows(("SPOKEN", "Nein."), ("NARRATOR", "Arthur nickte."), ("SPOKEN", "Nein."),
                      ("NARRATOR", "Arthur nickte."), ("NARRATOR", "Sie wartete lange."))
@@ -494,8 +506,9 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
                 # uncertain range over the two narrator rows.
                 paired = dict(analysis, outer_quote_pairs=[(source.index(closer), source.index(opener), ())],
                               outer_quote_closers=[source.index(opener)])
-                report = pq.validate_segment_quality(source, rows, quote_analysis=paired)
-                self.assertEqual([("quote_region_misclassified", 2), ("quote_region_misclassified", 4)], _codes(report))
+                for confirmed in (paired, dict(analysis, unverified_quote_split=False)):
+                    report = pq.validate_segment_quality(source, rows, quote_analysis=confirmed)
+                    self.assertEqual([("quote_region_misclassified", 2), ("quote_region_misclassified", 4)], _codes(report))
 
     def test_plain_single_quote_wins_a_role_tie_when_the_tag_is_wrong(self):
         source = "‘Wait here,’ she said. ‘He said “no”,’ he said."
@@ -520,7 +533,8 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
         self.assertEqual([("crosses_quote_boundary", 1)], [(f["code"], f["entry_number"]) for f in findings])
 
     def test_dashes_allow_a_space_or_row_break(self):
-        for original, speech in (("Wait—go.", ("Wait - go.",)), ("Stay--stay.", ("Stay--", "stay."))):
+        for original, speech in (("Wait—go.", ("Wait - go.",)), ("Wait–go.", ("Wait - go.",)),
+                                 ("Stay--stay.", ("Stay--", "stay."))):
             with self.subTest(original=original):
                 source = f"“{original}” Mira said."
                 rows = _rows(*(("SPOKEN", text) for text in speech), ("NARRATOR", "Mira said."))
@@ -640,6 +654,66 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
         source = "“Visit example.com. Visit example com.” Lina said."
         rows = _rows(("SPOKEN", "Visit example com."), ("SPOKEN", "Visit example com."), ("NARRATOR", "Lina said."))
         self.assertFalse(pq.validate_segment_quality(source, rows)["passed"])
+
+    def test_glued_sentence_fallback_does_not_cut_urls_or_decimals(self):
+        cases = (
+            ("Visit https://example.com now.", "Visit https", "example.com now."),
+            ("Visit https://example.com now.", "Visit https://", "example.com now."),
+            ("Visit https://example.com?mode=short now.", "Visit https://example.com?", "MODE=SHORT now."),
+            ("Visit https://example.com/page.", "Visit https", "example.com/page."),
+            ("Visit https://example.com/page.", "Visit https://", "example.com/page."),
+            ("Stay 12.5 meters away.", "STAY 12.", "5 meters away."),
+            ("IT COST 3.14 THEN.", "It cost 3.", "14 then."),
+            ("It cost 3.\u206014 then.", "IT COST 3.", "14 then."),
+            ("Use v2.0.1 now.", "Use V2.", "0.1 now."),
+            ("Visit example.com.", "Visit EXAMPLE.", "COM."),
+            ("Read Scope::value now.", "Read Scope", "value now."),
+            ("Play rock-’n’-roll.", "Play rock", "’n’-roll."),
+        )
+        for text, first, last in cases:
+            for extra, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                with self.subTest(text=text, first=first, mode=params.segmentation):
+                    source = f"“{text}” Mira said." + extra
+                    tail = _rows(("NARRATOR", "Mira said."))
+                    if extra:
+                        tail += _rows(("SPOKEN", "Still talking."))
+                    intact = _rows(("SPOKEN", text)) + tail
+                    broken = _rows(("SPOKEN", first), ("SPOKEN", last)) + tail
+                    self.assertTrue(tp.validate_segment_for_params(source, intact, params)["passed"])
+                    report = tp.validate_segment_for_params(source, broken, params)
+                    self.assertFalse(report["passed"])
+                    self.assertTrue(any(code == "crosses_quote_boundary" for code, _ in _codes(report)))
+
+    def test_ambiguous_join_checks_legacy_evidence_once_per_run(self):
+        text = " ".join(["blue.net"] * 40)
+        run = pq._build_region_run([0], [text])
+        with patch.object(pq, "_region_contains_entry", wraps=pq._region_contains_entry) as check:
+            contains = pq._make_region_check([text])
+            self.assertIsNone(pq._find_earliest_run_place(run, "blue", (0, 0), contains=contains))
+        check.assert_called_once()
+
+    def test_url_protection_ends_before_the_next_joined_sentences(self):
+        for mark in ("!", "..."):
+            with self.subTest(mark=mark):
+                source = f"“Visit https://example.com. WAIT{mark}go.” Mira said."
+                rows = _rows(("SPOKEN", "Visit https://example.com."), ("SPOKEN", f"Wait{mark}"),
+                             ("SPOKEN", "Go."), ("NARRATOR", "Mira said."))
+                report = pq.validate_segment_quality(source, rows)
+                self.assertTrue(report["passed"], report["findings"])
+
+    def test_opening_quote_after_dashes_still_requires_role_evidence(self):
+        source = "“THE BOAT WAS OLD——‘GO NOW.” Mira said."
+        rows = _rows(("SPOKEN", "The boat was old—"), ("SPOKEN", "Go now."), ("NARRATOR", "Mira said."))
+        self.assertIn(("crosses_quote_boundary", 1), _codes(pq.validate_segment_quality(source, rows)))
+
+    def test_a_looped_row_is_looked_up_once_per_role(self):
+        source = " ".join(["“It’s late.” He’s here."] * 20)
+        rows = _rows(*[("SPOKEN", "It"), ("NARRATOR", "He")] * 20)
+        with patch.object(pq, "_region_contains_entry", wraps=pq._region_contains_entry) as contains:
+            findings, _ = pq._quote_region_findings(source, rows)
+        self.assertEqual(40, len(findings))
+        # Two distinct rows, two roles each, including the diagnostic pass.
+        self.assertLessEqual(contains.call_count, 4)
 
     def test_token_search_tries_later_prefixes_and_keeps_spoken_regions_separate(self):
         findings, _ = pq._quote_region_findings("“Go slowly. GO NOW.” Mira said.",
