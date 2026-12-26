@@ -564,8 +564,54 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                 self.assertEqual([], validation.get_design_text_candidates([token], 1, 3))
                 self.assertEqual([token], validation.get_design_text_candidates([token], 1, len(token)))
 
+    def test_spoken_cut_keeps_only_the_prefix_before_a_partial_dotted_token(self):
+        prefix = "灯" * 124
+        self.assertEqual(496, validation.get_spoken_length(prefix))
+        for suffix in ("12.59公里。", "Mr.Smith到了。", "U.S.A.到了。"):
+            with self.subTest(suffix=suffix):
+                line = prefix + suffix + "x" * 300
+                self.assertEqual([prefix], validation.get_ref_choice_candidates([line]))
+
+    def test_abbreviations_and_continuing_ellipses_do_not_end_a_sentence(self):
+        for partial, following in (("Raise the U.S.A.", "flag."), ("Ask Mr.", "Smith for it."),
+                                   ("I think...", "we should leave.")):
+            with self.subTest(partial=partial):
+                prefix = "Wait. " + partial
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + " " + following, len(prefix), latest_boundary=True))
+        for end in ("He was in the U.S.A.", "He paused..."):
+            prefix = "Wait. " + end
+            self.assertEqual(prefix, validation.get_bounded_sample(
+                prefix + " He left.", len(prefix), latest_boundary=True))
+        prefix = "Wait. Ask Mr. Smith for it."
+        line = prefix + " " * 300 + "Then go."
+        self.assertEqual(["Wait."], validation.get_reference_samples(
+            {"sample_lines": [line]}, len(prefix)))
+        self.assertEqual([prefix], validation.get_design_text_candidates([line], 1, len(prefix)))
+
+    def test_cut_next_to_an_ellipsis_keeps_all_or_none_of_the_dots(self):
+        for prefix in ("灯" * 7, "Wait"):
+            for offset in range(5):
+                with self.subTest(prefix=prefix, offset=offset):
+                    expected = prefix if offset < 3 else prefix + "..."
+                    self.assertEqual(expected, validation.get_bounded_sample(
+                        prefix + "...Wait。", len(prefix) + offset, latest_boundary=True))
+
+    def test_numbered_preview_and_saved_reference_stop_before_the_dotted_token(self):
+        prefix = "灯" * 124
+        line = prefix + "12.59公里。" + "x" * 300
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp, "annotated_script.json")
+            book.write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
+            Path(tmp, "voice_config.json").write_text("{}")
+            engine = FakeEngine(tmp)
+            run_main(tmp, ["--speaker", "ALICE"], engine=engine,
+                     reply=lambda *args, **kwargs: {"description": "Calm voice.", "ref_choice": 1})
+            saved = json.loads(Path(tmp, "voice_config.json").read_text())["ALICE"]
+            self.assertEqual(([prefix], prefix), (engine.texts, saved["ref_text"]))
+
     def test_sentence_closer_must_fit_and_be_followed_by_whitespace(self):
-        for ending in ('."', "?”", "!)", ".]"):
+        for ending in ('."', "?”", "!)", ".]", '.")', ".”)"):
             with self.subTest(ending=ending):
                 prefix = "Wait. Come back" + ending
                 self.assertEqual(prefix, validation.get_bounded_sample(
@@ -577,12 +623,15 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_cjk_sentence_end_at_the_cut_needs_no_following_space(self):
         for mark in "。！？":
-            with self.subTest(mark=mark):
-                prefix = "等一下。走吧" + mark
-                line = prefix + "」明天见。"
-                self.assertEqual(prefix, validation.get_bounded_sample(line, len(prefix), latest_boundary=True))
-                self.assertEqual(prefix + "」", validation.get_bounded_sample(
-                    line, len(prefix) + 1, latest_boundary=True))
+            prefix = "等一下。走吧" + mark
+            for closers in ("」", "」』"):
+                line = prefix + closers + "明天见。"
+                for count in range(len(closers) + 1):
+                    with self.subTest(mark=mark, closers=closers, count=count):
+                        self.assertEqual(prefix + closers[:count], validation.get_bounded_sample(
+                            line, len(prefix) + count, latest_boundary=True))
+        # Only the CJK mark can end a sentence without a following space.
+        self.assertEqual("走吧！", validation.get_bounded_sample("走吧！!明天见。", 4, latest_boundary=True))
 
     def test_word_ending_exactly_at_the_spoken_limit_is_kept(self):
         prefix = "The " + "한" * 124
@@ -814,6 +863,21 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.lists(st.text(alphabet="aBéñ0123456789", min_size=1, max_size=10),
+                    min_size=2, max_size=4).map(".".join))
+    @example("12.59")
+    @example("Mr.Smith")
+    @example(".59")
+    @example("U.S.A.")
+    @example("Dr.Garci\u0301a")
+    @example("x" * 300 + ".net")
+    def test_fallback_avoids_every_internal_cut_in_a_dotted_token(self, token):
+        for prefix in ("", "灯" * 5, "Wait\t"):
+            text = prefix + token + "到了。"
+            for offset in range(1, len(token)):
+                self.assertEqual(prefix.rstrip(), validation.get_bounded_sample(text, len(prefix) + offset), offset)
+            self.assertEqual(prefix + token, validation.get_bounded_sample(text, len(prefix + token)))
+
     @given(st.sampled_from([".", "!", "?"]), st.sampled_from(["", '"', "”", ")", "]"]),
            st.characters(categories=("Lu", "Ll", "Nd")))
     @example(".", "", "5")

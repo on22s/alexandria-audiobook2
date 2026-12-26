@@ -10,6 +10,7 @@ import unicodedata
 from bisect import bisect_right
 
 from audio_validation import _count_speech_units
+from qwen_align import CLOSERS, split_sentences
 from utils import get_unsafe_text_controls
 
 
@@ -95,30 +96,71 @@ def get_reference_samples(character_ref, max_chars=2000):
     return samples
 
 
+_REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<ascii>[.!?]+))[{re.escape(CLOSERS)}]*")
+# Give the sentence splitter context beyond the cut without parsing a whole book.
+_REFERENCE_LOOKAHEAD = 256
+
+
+def _is_dotted_token_char(char):
+    return not is_unspaced_char(char) and (
+        char.isalnum() or unicodedata.category(char).startswith("M"))
+
+
+def _get_reference_word_cut(text, limit):
+    """Back up before a dotted token even if the cut falls between two letters or digits."""
+    prefix = text[:limit]
+    if prefix.endswith(".") and text[limit] == ".":
+        return prefix.rstrip(".").rstrip()
+
+    if _is_dotted_token_char(text[limit]) or text[limit] == ".":
+        start = limit
+        while start and (prefix[start - 1] == "." or _is_dotted_token_char(prefix[start - 1])):
+            if prefix.endswith("..", 0, start):  # An ellipsis separates tokens.
+                return prefix[:start]
+            start -= 1
+        if "." in prefix[start:]:
+            return prefix[:start].rstrip()
+
+        # The first dot may still be ahead. Check the rest of this segment
+        # and distinguish an internal dot from a sentence's final period.
+        right = limit
+        while right < len(text) and _is_dotted_token_char(text[right]):
+            right += 1
+        if right + 1 < len(text) and text[right] == "." and _is_dotted_token_char(text[right + 1]):
+            return prefix[:start].rstrip()
+    return prefix.rsplit(" ", 1)[0].rstrip()
+
+
 def get_bounded_sample(text, max_chars, latest_boundary=False):
     """Return ``text`` cut to at most ``max_chars``, at a sentence end when possible.
 
     The first sentence end is used unless ``latest_boundary`` asks for the last
     one that fits, which keeps as much of a long line as the limit allows.
-    Return an empty string if a cut at an internal period leaves no whole word.
+    Return an empty string if avoiding a partial dotted token leaves no text.
     """
     if len(text) <= max_chars:
         return text
     prefix = text[:max_chars]
-    # Check the original text after each ASCII ending, including any closer.
-    # The prefix may end at the period in "3.14" or "Mr.Smith".
-    matches = re.finditer(r"""(?P<cjk>[。！？][」』”]?)|[.!?]["'’”)\]}]?""", prefix)
-    ends = [match.end() for match in matches if match["cjk"] or text[match.end()].isspace()]
-    if ends:
-        return prefix[:ends[-1] if latest_boundary else ends[0]]
-    if prefix.endswith(".") and text[max_chars].isalnum():
-        # A hard cut would still keep half a dotted token. Back up to a word
-        # break, including the start of a token beside unspaced CJK text.
-        end = len(prefix) - 1
-        while end and not (prefix[end - 1].isspace() or is_unspaced_char(prefix[end - 1])):
-            end -= 1
-        return prefix[:end].rstrip()
-    return prefix.rsplit(" ", 1)[0].rstrip()
+    window = text[:max_chars + _REFERENCE_LOOKAHEAD]
+    ascii_ends = None
+    boundary = None
+    for match in _REFERENCE_END.finditer(prefix):
+        end = match.end()
+        if match["ascii"]:
+            if not text[end].isspace():
+                continue
+            if ascii_ends is None:
+                ascii_ends = {stop for _, stop in split_sentences(window)}
+            if end not in ascii_ends:
+                continue
+            if match["ascii"].endswith("..") and window[end:].lstrip()[:1].islower():
+                continue
+        boundary = end
+        if not latest_boundary:
+            break
+    if boundary is not None:
+        return prefix[:boundary]
+    return _get_reference_word_cut(text, max_chars)
 
 
 DESIGN_TEXT_MIN_CHARS = 12
