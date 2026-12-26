@@ -826,6 +826,9 @@ class ReviewTests(unittest.TestCase):
 
     # The same for libraries, as "code: what it changes".
     LIBRARY_CHANGES = {
+        'Shares one local helper between its standalone and package imports': (
+            '_local_flat_module.ensure_flat_module_alias: sys.meta_path',
+            '_local_flat_module.ensure_flat_module_alias: sys.modules'),
         'Adds a folder of this repository to the places that Python imports from': (
             'alexandria_alignment._ensure_head_body_decision: sys.path',
             'alexandria_run_manifest._ensure_app_modules_importable: sys.path',
@@ -1569,6 +1572,7 @@ class RenderTrace:
     """Record which app code runs while a render is active."""
 
     AUDIO_TYPES = ('AudioSegment', 'Tensor', 'array', 'memoryview', 'ndarray')
+    RELOAD_LOOKUP = '_local_flat_module._ReloadFinder.find_spec'
     # They run in place of os.stat, os.lstat and os.fstat on Windows, and change only a volume number and a time.
     FILE_CALLS = {'windows_file_identity._KeptCall', 'windows_file_identity.get_kept_stat_result',
                   'windows_file_identity.get_kept_volume_number'}
@@ -1598,6 +1602,11 @@ class RenderTrace:
         if key is None:
             return
         self.ran.add(key)
+        if key == self.RELOAD_LOOKUP:
+            # A normal import passes no target and the reload finder must decline it.
+            if frame.f_locals['target'] is not None or (event == 'return' and value is not None):
+                self.escaped[key] = 'import lookup during render'
+            return
         if self.is_outside(key):
             self.add_samples(key, frame, event, value)
         elif event == 'call' and key not in self.covered:
@@ -1685,6 +1694,58 @@ class RenderTraceTests(unittest.TestCase):
         self.assertLessEqual(RenderTrace.FILE_CALLS, {key.removesuffix('.__call__') for key in trace.ran})
         self.assertEqual({}, escaped)
         self.assertEqual(set(), trace.samples)
+
+    def test_a_render_after_package_reload_traces_file_calls_and_imports(self):
+        probe = r'''
+import importlib
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+app_path = str(Path('app').resolve())
+sys.path[:] = [entry for entry in sys.path if entry != app_path]
+from app import loaded_module_code, silent_word_characters, windows_file_identity
+
+sys.path.insert(0, app_path)
+from tests.test_take_code_identity import RenderTrace, RenderTraceTests
+from tests.test_windows_file_identity import PYTHON_312, SimulatedWindows
+
+with SimulatedWindows(with_own_numbers=True):
+    calls = (os.stat, os.lstat, os.fstat)
+    for module in (windows_file_identity, loaded_module_code, silent_word_characters):
+        assert importlib.reload(module) is module
+    with patch.object(windows_file_identity, 'sys', PYTHON_312):
+        windows_file_identity.ensure_windows_file_identity()
+    assert (os.stat, os.lstat, os.fstat) == calls
+    trace, escaped = RenderTraceTests().trace_renders('custom', modes=('single',))
+assert RenderTrace.FILE_CALLS <= {key.removesuffix('.__call__') for key in trace.ran}
+assert '_local_flat_module._ReloadFinder.find_spec' in trace.ran
+assert not escaped, escaped
+assert not trace.samples, trace.samples
+
+with RenderTrace() as reload_trace:
+    importlib.reload(silent_word_characters)
+assert '_local_flat_module._ReloadFinder.find_spec' in reload_trace.escaped
+'''
+        env = dict(os.environ, PYTHONIOENCODING='utf-8')
+        env.pop('PYTHONOPTIMIZE', None)
+        result = subprocess.run([sys.executable, '-c', probe], cwd=APP.parent, env=env,
+                                capture_output=True, encoding='utf-8', timeout=120)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_the_trace_rejects_a_reload_target_or_a_returned_spec(self):
+        from types import SimpleNamespace
+        from _local_flat_module import _ReloadFinder
+
+        # A successful reload supplies both. Either one alone must trigger review.
+        for event, target, value in (('call', identity, None), ('return', None, identity.__spec__)):
+            with self.subTest(event=event):
+                trace = RenderTrace()
+                frame = SimpleNamespace(f_code=_ReloadFinder.find_spec.__code__,
+                                        f_locals={'target': target}, f_back=None)
+                trace(frame, event, value)
+                self.assertIn('_local_flat_module._ReloadFinder.find_spec', trace.escaped)
 
     def test_the_trace_reports_code_that_the_identity_misses(self):
         missed = 'speech_text.verbalize_symbols'
