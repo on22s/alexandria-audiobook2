@@ -804,3 +804,74 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                 resp = client.post("/api/voices/Hero/candidates", json=body)
                 self.assertEqual(200, resp.status_code, resp.text)
                 config_path.write_bytes(before_config)
+
+    def test_voice_configs_refuse_invalid_json_values_before_locking(self):
+        bad_configs = (
+            b'{"x":NaN}', b'{"x":Infinity}', b'{"x":-Infinity}', b'{"x":1e400}',
+            b'{"x":[0,{"y":[NaN]}]}', b'{"x":{"y":[Infinity]}}', b'{"x":[-Infinity]}',
+            br'{"\uD800":1}', br'{"x":"\uDFFF"}',
+            br'{"x":[{"a\uD800b":1}]}', br'{"x":[{"y":"a\uD800b"}]}',
+        )
+        valid = br'{"x":[true,false,null,1.25,-1e300,{"\uD83D\uDE00":"\uD83D\uDE00"}]}'
+        for route, key in (("versions", "version_id"), ("candidates", "candidate_id")):
+            stack, _root, client, chunks, config = self._voice_route_fixture()
+            with stack:
+                before = config.read_bytes(), chunks.read_bytes()
+                url = f"/api/voices/Hero/{route}"
+                prefix = ('{"' + key + '":"new","config":').encode()
+                headers = {"Content-Type": "application/json"}
+                for raw in bad_configs:
+                    with self.subTest(route=route, raw=raw), \
+                            patch.object(voices, "ensure_book_state", wraps=voices.ensure_book_state) as admission, \
+                            patch.object(voices, "file_lock", wraps=voices.file_lock) as lock:
+                        response = client.post(url, content=prefix + raw + b'}', headers=headers)
+                        self.assertEqual(422, response.status_code, response.text)
+                        self.assertEqual(["body", "config"], response.json()["detail"][0]["loc"])
+                        self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
+                        admission.assert_not_called()
+                        lock.assert_not_called()
+                response = client.post(url, content=prefix + valid + b'}', headers=headers)
+                self.assertEqual(200, response.status_code, response.text)
+                saved = json.loads(config.read_bytes())["Hero"][route]
+                item = saved["new"] if route == "versions" else saved[0]
+                self.assertEqual(json.dumps(json.loads(valid)["x"]), json.dumps(item["x"]))
+
+    @given(wrappers=st.lists(st.booleans(), max_size=92),
+           bad=st.sampled_from([float("nan"), float("inf"), -float("inf"), "\ud800", {"\udfff": 1}]))
+    @example(wrappers=[True, False], bad=float("nan"))
+    @example(wrappers=[False, True], bad={"\ud800": 1})
+    def test_voice_config_rejects_invalid_leaves_at_any_allowed_depth(self, wrappers, bad):
+        value = bad
+        for as_list in wrappers:
+            value = [0, value] if as_list else {"other": True, "value": value}
+        for model, ids in ((voices.VoiceVersionRequest, {"version_id": "v"}),
+                           (voices.VoiceCandidateRequest, {"candidate_id": "c", "version_id": "v"})):
+            with self.assertRaises(ValueError):
+                model(**ids, config={"extra": value})
+
+    def test_candidate_select_refuses_only_archives_over_the_saved_depth_limit(self):
+        for version_id in (None, "v1"):
+            for depth in (100, 101, 102):
+                # The archive adds a list and a candidate object below the card.
+                extra = json.loads(_nested(depth - (6 if version_id else 4)))
+                card = {"type": "custom", "voice": "Ryan", "description": "Warm", "extra": extra,
+                        "candidates": [{"candidate_id": "new", "type": "custom", "voice": "Serena"}]}
+                saved = {"versions": {version_id: card}} if version_id else card
+                stack, root, client, chunks, config = self._voice_route_fixture(extra_voice=saved)
+                with stack, self.subTest(version_id=version_id, depth=depth):
+                    token = books.get_book_snapshot_token(
+                        books.get_book_snapshot(str(root), allow_missing_script=True, include_voices=False))
+                    before = config.read_bytes(), chunks.read_bytes()
+                    response = client.post("/api/voices/Hero/candidates/new/select",
+                                           json={"book_token": token, "version_id": version_id})
+                    if depth > 100:
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual("error.book.chunk_snapshot_unreadable", response.json()["message_key"])
+                        self.assertNotIn(str(root), response.text)
+                        self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
+                    else:
+                        self.assertEqual(200, response.status_code, response.text)
+                        hero = read_voice_config(config)["Hero"]
+                        selected = hero["versions"][version_id] if version_id else hero
+                        self.assertEqual("Serena", selected["voice"])
+                        self.assertEqual(extra, selected["candidates"][-1]["extra"])
