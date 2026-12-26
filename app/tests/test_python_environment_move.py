@@ -80,19 +80,38 @@ console.log(JSON.stringify(build(require, {exports: {}}, root)({packages: [], us
         probe = probe.split('check("the GPU"')[0]
         program = """
 import os, subprocess, sys, time
-helper = subprocess.Popen([sys.executable, '-S', '-c', 'import time; time.sleep(8)'],
+from pathlib import Path
+helper_code = '''
+import signal, sys, time
+from pathlib import Path
+def on_term(*_):
+    print('ready!', file=sys.stderr, flush=True)
+    sys.exit(0)
+if sys.argv[1].endswith('cleanup_output'):
+    signal.signal(signal.SIGTERM, on_term)
+Path('helper_ready').touch()
+time.sleep(8)
+'''
+helper = subprocess.Popen([sys.executable, '-S', '-c', helper_code, sys.argv[1]],
                           start_new_session=os.name != 'nt')
 with open('pids', 'w') as stream:
     print(os.getpid(), helper.pid, file=stream)
-if sys.argv[1] == 'failure':
+while not Path('helper_ready').exists():
+    time.sleep(.01)
+if sys.argv[1].startswith('failure'):
     sys.exit('startup failed')
-if sys.argv[1] == 'success':
+if sys.argv[1].startswith('success'):
     print('ready!', file=sys.stderr, flush=True)
+if sys.argv[1] == 'success_then_exit':
+    sys.exit(0)
 time.sleep(8)
 """
-        for mode in ('timeout', 'failure', 'success'):
+        modes = ['timeout', 'failure', 'success', 'success_then_exit']
+        if sys.platform == 'linux':
+            modes.extend(('failure_cleanup_output', 'timeout_cleanup_output'))
+        for mode in modes:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
-                script = probe.replace('time.monotonic() + 180', 'time.monotonic() + 1') if mode == 'timeout' else probe
+                script = probe.replace('time.monotonic() + 180', 'time.monotonic() + 1') if mode.startswith('timeout') else probe
                 started = time.monotonic()
                 result = subprocess.run([sys.executable, '-S', '-c', script, folder, '-S', '-c', program, mode],
                                         text=True, capture_output=True, check=True, timeout=15)
@@ -106,9 +125,11 @@ time.sleep(8)
                         pass
                 self.assertEqual([], alive)
                 self.assertLess(elapsed, 5)
-                self.assertEqual(mode == 'success', json.loads(result.stdout.splitlines()[-1])['works']['app'])
-                if mode == 'failure':
+                self.assertEqual(mode.startswith('success'), json.loads(result.stdout.splitlines()[-1])['works']['app'])
+                if mode.startswith('failure'):
                     self.assertIn('startup failed', result.stdout)
+                if mode.endswith('cleanup_output'):
+                    self.assertIn('ready!', result.stdout)
 
 
 @unittest.skipIf(os.name == 'nt', 'the stand-in interpreters are POSIX scripts')
@@ -274,17 +295,33 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
                     self.assertEqual({}, self.versions())
 
     @hypothesis_profile.ACTIVE_SETTINGS
-    @given(st.text(max_size=40))
-    @example('3.1')
-    def test_truncated_final_answer_cannot_activate_an_environment(self, suffix):
+    @given(st.text(max_size=40), st.one_of(st.none(), st.integers(min_value=1, max_value=10)),
+           st.sampled_from(('', '\n', '\r\n', '\npackage exited\n')))
+    @example('3.1', None, '')
+    @example('', 6, '')
+    @example('', 6, '\r\n')
+    @example('', 6, '\npackage exited\n')
+    def test_truncated_final_answer_cannot_activate_an_environment(self, suffix, cut, ending):
         self._reset_app_envs()
         self.environment('.env-next', '3.14')
         python = self.app / '.env-next' / 'bin' / 'python'
         broken = '{"version": ' + json.dumps(suffix)[:-1]
-        python.write_text(python.read_text() + f"printf '%s' {shlex.quote(broken)}\n")
+        if cut is not None:
+            broken = broken[:cut]
+        python.write_text(python.read_text() + f"printf '%s' {shlex.quote(broken + ending)}\n")
         done = self.activate()
         self.assertEqual(self.plan('.env-next', '3.12', again=True), done.get('value'), done)
         self.assertIn('not complete', done['shown'])
+        self.assertEqual({}, self.versions())
+
+    def test_output_limit_invalidates_an_earlier_answer(self):
+        script = self.root / 'python_environment.js'
+        script.write_text(script.read_text().replace('maxBuffer: 16 * 1024 * 1024', 'maxBuffer: 1024'))
+        self.environment('.env-next', '3.14')
+        python = self.app / '.env-next' / 'bin' / 'python'
+        python.write_text(python.read_text() + "printf '%2048s' x\n")
+        done = self.activate()
+        self.assertEqual(self.plan('.env-next', '3.12', again=True), done.get('value'), done)
         self.assertEqual({}, self.versions())
 
     def test_first_install_builds_aside_and_becomes_the_environment(self):

@@ -18578,6 +18578,7 @@
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_old_leftover_that_cannot_go_costs_no_download"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_older_environment_stays_in_use_until_the_new_one_is_complete"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_older_set_is_no_help_for_these"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_output_limit_invalidates_an_earlier_answer"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_package_that_crashes_the_old_python_does_not_let_an_empty_environment_in"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_packages_wait_for_pytorch"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_preparer_environment_counts_because_the_same_update_renews_it"

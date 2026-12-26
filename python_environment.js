@@ -227,11 +227,16 @@ def program_starts():
                         if remaining <= 0:
                             break
                         reader.join(min(.05, remaining))
-                    timed_out = time.monotonic() >= deadline
+                    # The Preparer can write its help and exit before the reader
+                    # runs. Give buffered output one poll before stopping helpers.
+                    remaining = deadline - time.monotonic()
+                    if reader.is_alive() and not stopped and remaining > 0:
+                        reader.join(min(.05, remaining))
+                    started = time.monotonic() < deadline and not reader.is_alive() and marker in output
                 finally:
                     release_owned_subprocess(server)
                 reader.join(timeout=1)
-                if not timed_out and not reader.is_alive() and marker in output:
+                if started:
                     return True
         finally:
             signal.signal(signal.SIGTERM, prev_term)
@@ -302,11 +307,17 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
   if (is_over(run, kernel)) {
     return null
   }
-  const lines = (result.stdout || "").trim().split("\n")
-  const answers = lines.filter(line => line.startsWith('{"version"'))
-  const log = lines.filter(line => line && !answers.includes(line))
+  const lines = (result.stdout || "").trim().split(/\r?\n/)
+  // A cut can fall inside the version key, even before a final log message.
+  // An earlier answer cannot describe the checks that followed it.
+  const prefix = '{"version"'
+  const answers = lines.filter(line => line && (line.startsWith(prefix) || prefix.startsWith(line)))
+  const log = lines.filter(line => line && !line.startsWith(prefix))
   if (ondata && log.length) {
     ondata({ raw: log.join("\r\n") + "\r\n" })
+  }
+  if (result.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+    return null
   }
   try {
     const answer = answers.length ? JSON.parse(answers.pop()) : null
