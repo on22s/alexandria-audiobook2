@@ -1277,6 +1277,39 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
                 self.assert_reset(rows[1], book.rows)
                 self.assert_kept(book, rows[2], book.rows[2], "Carol")
 
+    def test_an_unfinished_alternate_card_cannot_silence_a_finished_voice(self):
+        # A recording or a voice with saved changes is worth as much as a plain
+        # preset. The last two books link to the unfinished card, which joins too.
+        design = {"type": "design", "description": "Warm.", "seed": 5}
+        clone, group, adapter = ({"type": "clone", "ref_audio": "", "ref_text": ""}, {"type": "ensemble", "members": []},
+                                 {"type": "lora", "adapter_id": "", "adapter_path": ""})
+        changing = [{**SERENA, "versions": {"older": PRESET}}, {**SERENA, "versions": {"older": PRESET},
+                    "version_timeline": [{"from_index": 3, "version_id": "older"}]}]
+        join = {"Bob": "Carol"}
+        books = [("CAROL", {"CAROL": card, "Bob": voice}, join)
+                 for card in (clone, group, adapter) for voice in (CLONE, design, *changing)]
+        books += [("Dan", {"CAROL": {"alias_of": "Dan"}, "Dan": card, "Bob": SERENA}, {**join, "Dan": "Carol"})
+                  for card in (group, adapter)]
+        for other, cards, registry in books:
+            with self.subTest(cards=cards):
+                entries = [{"speaker": speaker, "text": text} for speaker, text in (
+                    ("Bob", "Good morning."), ("Zed", "Hello."), (other, "Welcome."), ("Zed", "Over here."), ("Bob", "Come in."))]
+                book = self.seed_book(entries, {**cards, "Zed": PRESET})
+                clip = book.root / CLONE["ref_audio"]
+                clip.parent.mkdir(parents=True, exist_ok=True)
+                clip.write_bytes(b"RIFF-SYNTH")
+                self.review_through_route(book, entries, registry=registry)
+                rows = book.manager.load_chunks()
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual("Carol", rows[0]["speaker"])
+                _refuse_unusable_voices(rows, [0, 2, 4], voices=saved)
+                for index in (0, 2, 4):
+                    key, selected, _ = get_chunk_render_voice_selection(saved, rows[index]["speaker"], rows[index], index)
+                    wanted, before, _ = get_chunk_render_voice_selection(cards, "Bob", rows[index], index)
+                    self.assertEqual(before[wanted], selected[key])
+                for index in (0, 4):
+                    self.assert_kept(book, rows[index], book.rows[index], "Carol")
+
     def test_an_unfinished_card_cannot_decide_between_two_join_destinations(self):
         entries = [{"speaker": speaker, "text": text} for speaker, text in (
             ("MR SNOW", "Hello."), ("Zed", "Welcome."), ("Bob", "Good morning."),

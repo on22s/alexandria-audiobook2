@@ -2225,9 +2225,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if (target not in (None, root) and destinations[get_person_words(root)] == 1
                     and is_unfinished(target) and not is_borrowed(target, names)):
                 preset = next((name for name in names if name in script_joins and name not in protected
-                               and isinstance(cfg[name], dict) and voice_category(cfg[name]) == "custom"
-                               and not get_voice_alias(cfg[name])
-                               and not any(cfg[name].get(key) for key in ("versions", *TIMELINE_KEYS))
+                               and isinstance(cfg[name], dict) and not get_voice_alias(cfg[name])
                                and can_speak(name)), None)
             new_spelling = original_speakers is not None and root not in original_speakers and root not in cfg
             unused = new_spelling and not (remaining.get(target, set()) - {root})
@@ -2345,8 +2343,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                           if (name in moves or own is None or name in remaining and name not in protected)
                           and _has_own_voice(name, cfg[name]) and can_speak(name)
                           and not speaks_through(cfg[name], root)), None)
-        if voice is None and root in unfinished_fallbacks:
-            voice = cfg[unfinished_fallbacks[root]]
+        if root in unfinished_fallbacks and (voice is None or linked is not None and _is_voice_missing(linked, is_usable)):
+            # The link of the old card may lead to an unfinished card that joins too.
+            voice, linked = cfg[unfinished_fallbacks[root]], None
         # A link through a joined card can come back to its owner on a later line.
         # Keep a working source even if its voice is the default.
         if voice is None:

@@ -21127,6 +21127,7 @@
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_a_voice_that_cannot_speak_here_does_not_replace_a_finished_line"
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_a_whole_review_waits_once_for_a_busy_adapter_list"
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_an_exact_link_into_a_crossed_join_does_not_block_the_new_spelling"
+    , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_an_unfinished_alternate_card_cannot_silence_a_finished_voice"
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_an_unfinished_alternate_card_cannot_silence_a_working_preset"
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_an_unfinished_card_cannot_decide_between_two_join_destinations"
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_an_unfinished_voice_gives_way_to_the_joined_voice_for_every_spelling"
