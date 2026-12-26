@@ -2551,7 +2551,7 @@ class TTSEngine:
             ref_audio_path = _resolve_asset_path(ref_audio_path)
         # Hash and decode one captured reference, resolving historical adapter
         # directories under publication admission before reading their bytes.
-        ref_audio_path, audio_bytes = get_adapter_asset_snapshot(ref_audio_path)
+        ref_audio_path, audio_bytes = get_adapter_asset_snapshot(ref_audio_path, recording=True)
         digest = hashlib.sha256(audio_bytes).hexdigest()
         # Admission always precedes hits, including a resident-family change.
         model = self._init_local_clone()
@@ -4539,7 +4539,7 @@ class TTSEngine:
                 ref_audio = _resolve_asset_path(ref_audio)
 
             try:
-                ref_audio, reference_bytes = get_adapter_asset_snapshot(ref_audio)
+                ref_audio, reference_bytes = get_adapter_asset_snapshot(ref_audio, recording=True)
             except FileNotFoundError:
                 print(f"Warning: Reference audio not found for '{speaker}': {get_safe_file_name(ref_audio)}")
                 apply_tts_failure(f"Reference audio not found for '{speaker}': {ref_audio}", "missing_asset",

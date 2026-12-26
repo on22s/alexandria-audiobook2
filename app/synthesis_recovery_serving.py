@@ -467,7 +467,7 @@ def capture_native_clone_serving_identity(engine, request):
                 raise RecoveryIdentityUnavailable('overridden_clone_engine_method')
         try:
             # Reference admission precedes model loading, as in ordinary cloning.
-            _resolved, reference_bytes = get_adapter_asset_snapshot(request.ref_audio_path)
+            _resolved, reference_bytes = get_adapter_asset_snapshot(request.ref_audio_path, recording=True)
             model = engine._init_local_clone()
             _ensure_class(model, 'qwen_tts.inference.qwen3_tts_model', 'Qwen3TTSModel')
         except (ImportError, AttributeError, ValueError, OSError, TypeError, KeyError) as error:

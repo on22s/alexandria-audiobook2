@@ -240,7 +240,7 @@ def _validate_asset_file(info, limit):
         raise ValueError('Voice asset exceeds the size limit')
 
 
-def get_bounded_asset_file_info(path):
+def get_bounded_asset_file_info(path, *, recording=False):
     """Return a regular file's metadata and byte limit without following its final link."""
     suffix = os.path.splitext(path)[1].lower()
     if suffix in ('.safetensors', '.bin'):
@@ -249,15 +249,18 @@ def get_bounded_asset_file_info(path):
         limit = MAX_ADAPTER_JSON_BYTES
     else:
         limit = MAX_VOICE_ASSET_BYTES
+    # Audio decoders recognize a WAV even when it has a weight file's suffix.
+    if recording:
+        limit = min(limit, MAX_VOICE_ASSET_BYTES)
 
     info = os.stat(path, follow_symlinks=False)
     _validate_asset_file(info, limit)
     return info, limit
 
 
-def _read_asset_file(path, consume):
+def _read_asset_file(path, consume, *, recording):
     """Feed one regular file to a byte buffer or digest, one block at a time."""
-    before, limit = get_bounded_asset_file_info(path)
+    before, limit = get_bounded_asset_file_info(path, recording=recording)
     flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
              | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     fd = os.open(path, flags)
@@ -284,7 +287,7 @@ def _read_asset_file(path, consume):
         os.close(fd)
 
 
-def _read_adapter_asset(asset_path, consume):
+def _read_adapter_asset(asset_path, consume, *, recording):
     """Keep the family lock through the last byte of a renamed adapter asset."""
     from pathlib import Path
     from adapter_checkpoint_transaction import ensure_adapter_checkpoint
@@ -307,23 +310,23 @@ def _read_adapter_asset(asset_path, consume):
             if (os.path.commonpath([str(current), parent]) != str(current)
                     or os.path.normcase(parent) != os.path.normcase(str(resolved.parent))):
                 raise ValueError('Adapter reference must be a regular file inside its bundle')
-            _read_asset_file(resolved, consume)
+            _read_asset_file(resolved, consume, recording=recording)
             return str(resolved)
-    _read_asset_file(asset_path, consume)
+    _read_asset_file(asset_path, consume, recording=recording)
     return asset_path
 
 
-def get_adapter_asset_snapshot(asset_path):
+def get_adapter_asset_snapshot(asset_path, *, recording=False):
     """Capture the resolved path and the exact bytes used for playback."""
     data = io.BytesIO()
-    resolved = _read_adapter_asset(asset_path, data.write)
+    resolved = _read_adapter_asset(asset_path, data.write, recording=recording)
     return resolved, data.getvalue()
 
 
-def get_adapter_asset_sha256(asset_path):
+def get_adapter_asset_sha256(asset_path, *, recording=False):
     """Hash the same snapshot without buffering the recording."""
     digest = hashlib.sha256()
-    _read_adapter_asset(asset_path, digest.update)
+    _read_adapter_asset(asset_path, digest.update, recording=recording)
     return digest.hexdigest()
 
 

@@ -79,6 +79,15 @@ class TtsReferenceCacheTests(unittest.TestCase):
         self.assertTrue(torch.equal(third[0].ref_code, torch.arange(8).reshape(2, 4)))
         self.assertEqual(24000, third[0].ref_spk_embedding[1].item())
 
+    def test_a_recording_named_like_weights_still_obeys_the_recording_limit_on_a_cache_hit(self):
+        recording = self.reference.rename(self.root / 'reference.bin')
+        self.voices['A']['ref_audio'] = str(recording)
+        self.engine._get_clone_prompt('A', self.voices)
+        with patch('voice_manifest.MAX_VOICE_ASSET_BYTES', recording.stat().st_size - 1):
+            with self.assertRaisesRegex(ValueError, 'size limit'):
+                self.engine._get_clone_prompt('A', self.voices)
+        self.assertEqual(1, len(self.model.calls))
+
     def test_transcript_variant_reuses_pristine_float64_preparation(self):
         stereo = np.column_stack((np.linspace(-.17, .19, 2400), np.linspace(.12, -.13, 2400)))
         sf.write(self.reference, stereo, 24000, subtype='DOUBLE')

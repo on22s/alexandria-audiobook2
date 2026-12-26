@@ -2073,13 +2073,19 @@ def _save_delivery_clip_catalogue(row, clip, staging, design, receipt):
         current = next((item for item in manifest if item.get("id") == row["id"]), None)
         if current is None or any(current.get(key) != row.get(key) for key in DESIGN_IDENTITY_KEYS):
             _refuse_changed_design()
+        try:
+            reference = get_voice_asset_sha256("designed_voices/" + current["filename"])
+        except TimeoutError:  # the route answers that the Designer is busy
+            raise
+        except (OSError, ValueError):
+            _refuse_delivery_clip_record(DeliveryClipRecordError("reference_unreadable"))
         created = _publish_delivery_clip(staging, receipt, name)
         try:
             clips = current.get("delivery_clips")
             current["delivery_clips"] = {**(clips if isinstance(clips, dict) else {}), clip: {
                 "filename": name, "description": design.description, "phrase": design.phrase, "seed": row["seed"],
                 "language": receipt["language"], "sha256": receipt["sha256"],
-                "for_sha256": get_voice_asset_sha256("designed_voices/" + current["filename"])}}
+                "for_sha256": reference}}
             _save_manifest(DESIGNED_VOICES_MANIFEST, manifest)
         except BaseException:
             if created and not _is_catalogued_clip_file(name):

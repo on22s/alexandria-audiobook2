@@ -270,6 +270,21 @@ class ChosenVoiceTests(unittest.TestCase):
                 with self.subTest(voice["type"]):
                     self.assertEqual(self.UNSET, self.join({"Alice": dict(self.UNSET), "Al": voice}, is_usable=partial(review._is_voice_usable, config={}))["Alice"])
 
+    def test_an_oversized_reference_does_not_displace_a_usable_joined_voice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            small = Path(folder, "small.wav")
+            small.write_bytes(b"fit")
+            is_usable = partial(review._is_voice_usable, config={})
+            for suffix in (".wav", ".bin"):
+                with self.subTest(suffix=suffix), unittest.mock.patch("voice_manifest.MAX_VOICE_ASSET_BYTES", 3):
+                    large = Path(folder, "large" + suffix)
+                    large.write_bytes(b"over")
+                    cards = {"Alice": dict(self.UNSET),
+                             "Al": {**self.CLONE, "ref_audio": str(large)},
+                             "Allie": {**self.CLONE, "ref_audio": str(small)}}
+                    remapped = self.join(cards, {"Al": "Alice", "Allie": "Alice"}, is_usable=is_usable)
+                    self.assertEqual(str(small), remapped["Alice"]["ref_audio"])
+
     def test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over(self):
         with tempfile.TemporaryDirectory() as folder:
             wav, adapter = Path(folder, "a.wav"), Path(folder, "lora_models", "a")

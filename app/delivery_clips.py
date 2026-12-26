@@ -233,7 +233,7 @@ def get_voice_asset_sha256(value):
     from tts import _resolve_asset_path
     from voice_manifest import get_adapter_asset_sha256
     path = value if os.path.isabs(value) else _resolve_asset_path(value)
-    return get_adapter_asset_sha256(path)
+    return get_adapter_asset_sha256(path, recording=True)
 
 
 def _get_clip_dir_path(value):
@@ -251,7 +251,7 @@ _view_digests_lock = threading.Lock()
 
 def _get_file_key(path):
     from voice_manifest import get_bounded_asset_file_info
-    info, _ = get_bounded_asset_file_info(path)
+    info, _ = get_bounded_asset_file_info(path, recording=True)
     return path, info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns
 
 

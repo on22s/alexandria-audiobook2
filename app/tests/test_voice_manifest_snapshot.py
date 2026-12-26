@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from hypothesis import example, given, strategies as st
 from delivery_clips import get_voice_asset_sha256
 from tests import hypothesis_profile  # noqa: F401 - use the shared CI profile
 from tests.test_support import skip_unless_symlink
+from utils import file_lock
 import voice_manifest as manifest
 
 
@@ -63,6 +65,19 @@ class VoiceAssetSnapshotTests(unittest.TestCase):
         (self.current / 'nested').symlink_to(self.root, target_is_directory=True)
         with self.assertRaises(ValueError):
             manifest.get_adapter_asset_snapshot(self.saved / 'nested' / target.name)
+        (self.current / 'real').mkdir()
+        (self.current / 'real' / 'ref.wav').write_bytes(b'inside')
+        (self.current / 'linked').symlink_to(self.current / 'real', target_is_directory=True)
+        with self.assertRaises(ValueError):
+            manifest.get_adapter_asset_snapshot(self.saved / 'linked' / 'ref.wav')
+
+    def test_an_unverifiable_bundle_boundary_prevents_reading(self):
+        (self.current / 'ref.wav').write_bytes(b'voice')
+        # A Windows path on another drive has no common path with the bundle.
+        with patch.object(os.path, 'commonpath', side_effect=ValueError('different drives')), \
+                patch.object(os, 'read', side_effect=AssertionError('read without containment')):
+            with self.assertRaisesRegex(ValueError, 'different drives'):
+                manifest.get_adapter_asset_snapshot(self.saved / 'ref.wav')
 
     def test_non_regular_files_and_pipes_without_a_writer_do_not_block(self):
         with self.assertRaises(ValueError):
@@ -137,6 +152,28 @@ sys.exit('accepted a FIFO')
         with self.assertRaises(OSError):
             os.fstat(opened[0])
 
+    def test_binary_open_and_name_recheck_without_nofollow(self):
+        asset = self.plain / 'ref.wav'
+        data = b'\r\n\x1avoice'
+        asset.write_bytes(data)
+        other = self.plain / 'other.wav'
+        other.write_bytes(data)
+        binary = 1 << 29
+
+        def open_binary(path, flags):
+            self.assertEqual(os.O_RDONLY | binary, flags)
+            return os.open(path, os.O_RDONLY | getattr(os, 'O_BINARY', 0))
+
+        # Simulate the available flags, but open and read a real descriptor.
+        platform = SimpleNamespace(path=os.path, O_RDONLY=os.O_RDONLY, O_BINARY=binary, open=open_binary,
+                                   stat=os.stat, fstat=os.fstat, lstat=os.lstat, read=os.read, close=os.close)
+        with patch.object(manifest, 'os', platform):
+            self.assertEqual(data, manifest.get_adapter_asset_snapshot(asset)[1])
+            with patch.object(platform, 'lstat', return_value=other.lstat()), \
+                    patch.object(platform, 'read', side_effect=AssertionError('read after name swap')):
+                with self.assertRaisesRegex(ValueError, 'changed while opening'):
+                    manifest.get_adapter_asset_snapshot(asset)
+
     @given(data=st.binary(max_size=128), limit=st.integers(min_value=1, max_value=96))
     @example(data=b'1234', limit=4)
     @example(data=b'12345', limit=4)
@@ -173,6 +210,41 @@ sys.exit('accepted a FIFO')
             with self.subTest(reader=reader), patch.object(os, 'read', side_effect=[b'wh', b'']):
                 with self.assertRaisesRegex(ValueError, 'changed'):
                     reader(str(asset))
+
+    def test_same_size_rewrite_while_reading_is_refused(self):
+        asset = self.plain / 'ref.wav'
+        real_read = os.read
+
+        def rewrite(fd, size):
+            block = real_read(fd, size)
+            if block:
+                asset.write_bytes(b'other')
+                os.utime(asset, ns=(2 * 10**18, 2 * 10**18))
+            return block
+
+        for reader in (manifest.get_adapter_asset_snapshot, get_voice_asset_sha256):
+            asset.write_bytes(b'whole')
+            os.utime(asset, ns=(10**18, 10**18))
+            with self.subTest(reader=reader), patch.object(os, 'read', rewrite):
+                with self.assertRaisesRegex(ValueError, 'changed while reading'):
+                    reader(str(asset))
+
+    def test_the_family_stays_locked_while_its_asset_is_read(self):
+        (self.current / 'ref.wav').write_bytes(b'voice')
+        real_read = os.read
+        busy = []
+
+        def read(fd, size):
+            try:
+                with file_lock(str(self.models / 'manifest.json'), timeout=0):
+                    busy.append(False)
+            except TimeoutError:
+                busy.append(True)
+            return real_read(fd, size)
+
+        with patch.object(os, 'read', read):
+            self.assertEqual(b'voice', manifest.get_adapter_asset_snapshot(self.saved / 'ref.wav')[1])
+        self.assertEqual({True}, set(busy))
 
     def test_growth_past_the_limit_stops_after_one_extra_byte(self):
         asset = self.plain / 'ref.wav'

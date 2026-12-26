@@ -30,6 +30,7 @@ from speech_verification_receipt import get_speech_verification_chunk_digest
 from take_retention import make_retained_take
 from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_generation_model_binding import config as gen_config
+from tests.test_support import can_symlink
 from timeline_anchors import resolve_timeline_anchors
 import tts
 from voice_manifest import get_adapter_asset_snapshot
@@ -335,7 +336,7 @@ class FileReadingEngine(RecordingEngine):
 
     def _get_clone_prompt(self, speaker, voices):
         card = voices[speaker]
-        path, recording = get_adapter_asset_snapshot(tts._resolve_asset_path(card["ref_audio"] or ""))
+        path, recording = get_adapter_asset_snapshot(tts._resolve_asset_path(card["ref_audio"] or ""), recording=True)
         if not card["ref_text"] or not recording:
             raise ValueError("no reference")
         return path, card["ref_text"]
@@ -375,13 +376,22 @@ class JoinAgreesWithDispatchTests(unittest.TestCase):
             "recording is a folder": {**clone, "ref_audio": "designed_voices"}, "recording in a renamed adapter": {**clone, "ref_audio": "lora_models/before/ref_sample.wav"},
             "path outside the book": {**clone, "ref_audio": "../a.wav"}, "adapter": lora, "adapter renamed": {**lora, "adapter_path": "lora_models/before"},
             "adapter gone": {**lora, "adapter_path": "lora_models/gone"}, "adapter half there": {**lora, "adapter_path": "lora_models/half"},
-            "adapter not picked": {**lora, "adapter_path": ""}, "design": design}
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": folder}):
+            "adapter not picked": {**lora, "adapter_path": ""}, "design": design,
+            "recording too large": {**clone, "ref_audio": "designed_voices/large.wav"},
+            "large renamed recording": {**clone, "ref_audio": "lora_models/before/large.bin"}}
+        if can_symlink():
+            voices["recording is a link"] = {**clone, "ref_audio": "designed_voices/linked.wav"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": folder}), \
+                patch("voice_manifest.MAX_VOICE_ASSET_BYTES", 8):
             for name in ("designed_voices", "lora_models/a", "lora_models/half"):
                 Path(folder, name).mkdir(parents=True)
             for name in ("designed_voices/a.wav", "lora_models/half/adapter_config.json", *(f"lora_models/a/{name}" for name in GENERATION_FILES)):
                 Path(folder, name).write_bytes(b"RIFF")
             Path(folder, "designed_voices/empty.wav").write_bytes(b"")
+            Path(folder, "designed_voices/large.wav").write_bytes(b"RIFF large")
+            Path(folder, "lora_models/a/large.bin").write_bytes(b"RIFF large")
+            if "recording is a link" in voices:
+                Path(folder, "designed_voices/linked.wav").symlink_to(Path(folder, "designed_voices/a.wav"))
             Path(folder, "lora_models/manifest.json").write_text(json.dumps([{"id": "a", "previous_ids": ["before"]}]), encoding="utf-8")
             seen = set()
             for mode in ("local", "external"):

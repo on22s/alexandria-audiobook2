@@ -1451,7 +1451,7 @@ def _serve_review_audio(adapter_id: str, session_id: str, label: str, probe_id: 
     if not is_path_inside(path, LORA_MODELS_DIR):
         raise HTTPException(status_code=404, detail="Audio not found")
     try:
-        _resolved, audio = get_adapter_asset_snapshot(path)
+        _resolved, audio = get_adapter_asset_snapshot(path, recording=True)
     except (OSError, ValueError) as error:
         raise HTTPException(status_code=404, detail="Audio not found") from error
     # Stream a captured file so later renames cannot invalidate the response.

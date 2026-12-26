@@ -6390,6 +6390,7 @@
     , "tests.test_delivery_clip_design.FreezeTests.test_a_symlink_with_the_clip_s_bytes_is_refused_not_reused"
     , "tests.test_delivery_clip_design.FreezeTests.test_a_version_freezes_against_its_own_reference"
     , "tests.test_delivery_clip_design.FreezeTests.test_an_empty_file_a_crash_left_under_the_clip_name_is_replaced"
+    , "tests.test_delivery_clip_design.FreezeTests.test_freeze_names_a_reference_that_the_reader_refuses"
     , "tests.test_delivery_clip_design.FreezeTests.test_freeze_publishes_catalogues_and_binds_the_preview"
     , "tests.test_delivery_clip_design.FreezeTests.test_freeze_publishes_without_hard_links"
     , "tests.test_delivery_clip_design.FreezeTests.test_freeze_refusals_leave_no_file_and_no_record"
@@ -27417,7 +27418,8 @@
     , "tests.test_tts_output_boundary.TtsOutputBoundaryTests.test_normal_unicode_cases_still_publish_measured_pcm_inside_output"
   ]
   , "test_tts_reference_cache": [
-    "tests.test_tts_reference_cache.TtsReferenceCacheTests.test_both_retained_tiers_obey_actual_small_byte_and_count_budgets"
+    "tests.test_tts_reference_cache.TtsReferenceCacheTests.test_a_recording_named_like_weights_still_obeys_the_recording_limit_on_a_cache_hit"
+    , "tests.test_tts_reference_cache.TtsReferenceCacheTests.test_both_retained_tiers_obey_actual_small_byte_and_count_budgets"
     , "tests.test_tts_reference_cache.TtsReferenceCacheTests.test_cancelled_hit_and_cancellation_after_provider_cannot_skip_admission"
     , "tests.test_tts_reference_cache.TtsReferenceCacheTests.test_concurrent_labels_admit_only_one_shared_provider_preparation"
     , "tests.test_tts_reference_cache.TtsReferenceCacheTests.test_failed_new_prompt_and_cache_copy_memory_error_leave_no_partial_retention"
@@ -28752,6 +28754,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_whose_files_are_only_half_there_does_not_take_over"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_an_oversized_reference_does_not_displace_a_usable_joined_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_damaged_cards_and_names_without_a_card_change_nothing_else"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_groups_and_links_of_other_characters_follow_the_join"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_her_own_unfinished_voice_gives_way_but_a_link_does_not"
@@ -29049,7 +29052,9 @@
     , "tests.test_voice_manifest_shape.VoiceManifestShapeTests.test_real_profiler_process_rejects_mixed_rows_without_traceback"
   ]
   , "test_voice_manifest_snapshot": [
-    "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_each_asset_limit_applies_before_reading"
+    "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_an_unverifiable_bundle_boundary_prevents_reading"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_binary_open_and_name_recheck_without_nofollow"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_each_asset_limit_applies_before_reading"
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_file_that_grows_before_open_is_refused_before_reading"
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_growth_past_the_limit_stops_after_one_extra_byte"
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_links_to_regular_files_are_refused_before_open"
@@ -29057,8 +29062,10 @@
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_only_complete_files_within_the_limit_are_returned"
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_open_flags_descriptor_type_and_cleanup"
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_regular_file_swapped_before_open_is_not_read"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_same_size_rewrite_while_reading_is_refused"
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_short_read_cannot_return_a_partial_recording_or_digest"
     , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_snapshot_and_delivery_digest_use_all_bytes_of_the_resolved_file"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_the_family_stays_locked_while_its_asset_is_read"
   ]
   , "test_voice_mutation_event_loop": [
     "tests.test_voice_mutation_event_loop.VoiceMutationEventLoopTests.test_all_entry_mutations_yield_while_a_real_file_lock_is_held"

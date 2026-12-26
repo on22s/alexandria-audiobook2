@@ -41,7 +41,7 @@ from routers import voice_design
 from routers import voices as voice_routes
 from speaker_traits import CHILD_AGE_GROUPS, UNANCHORED_AGES
 from tests.test_delivery_clips import delivery_book
-from tests.test_support import create_test_symlink_or_skip
+from tests.test_support import can_symlink, create_test_symlink_or_skip
 
 
 SEED = 733
@@ -582,6 +582,7 @@ class VoiceStorageTests(unittest.TestCase):
             original = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
             for target, method, error, status, key in (
                     (voice_routes, "file_lock", TimeoutError(), 409, "error.voice.design.busy"),
+                    (delivery_clips, "get_voice_asset_sha256", TimeoutError(), 409, "error.voice.design.busy"),
                     (voice_routes, "_save_manifest", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full"),
                     (voice_routes.shutil, "copy2", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full")):
                 with self.subTest(method=method), patch.object(target, method, side_effect=error):
@@ -750,6 +751,30 @@ class FreezeTests(unittest.TestCase):
             response = book.freeze(third_preview, phrase="breathing")
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual(b"other bytes", taken.read_bytes())
+
+    def test_freeze_names_a_reference_that_the_reader_refuses(self):
+        cases = ["missing", "too large"]
+        if can_symlink():
+            cases.append("link")
+        for label in cases:
+            with self.subTest(label), design_book() as book:
+                preview = book.preview_file()
+                reference = book.designed / "ada_1.wav"
+                size = reference.stat().st_size
+                if label == "missing":
+                    reference.unlink()
+                elif label == "link":
+                    target = reference.rename(book.designed / "other.wav")
+                    reference.symlink_to(target)
+                before = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
+                limit = size - 1 if label == "too large" else size
+                with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", limit), \
+                        patch.object(voice_routes, "_publish_delivery_clip", wraps=voice_routes._publish_delivery_clip) as publish:
+                    response = book.freeze(preview)
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual("error.voice.delivery_clip_reference_unreadable", response.json()["message_key"])
+                publish.assert_not_called()
+                self.assertEqual(before, (book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)))
 
     def test_two_freezes_of_one_preview_publish_one_file(self):
         # Score-1 L1: both freezes are staged, then both look for the clip file
