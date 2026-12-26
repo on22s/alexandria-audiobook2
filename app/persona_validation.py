@@ -7,6 +7,7 @@ Finrandojin).
 
 import re
 import unicodedata
+from bisect import bisect_right
 
 from audio_validation import _count_speech_units
 from utils import get_unsafe_text_controls
@@ -109,7 +110,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if ends:
         return text[:(ends[-1] if latest_boundary else ends[0]).end()]
     prefix = text[:max_chars]
-    return prefix.rsplit(" ", 1)[0] if " " in prefix else prefix
+    return prefix.rsplit(" ", 1)[0].rstrip()
 
 
 DESIGN_TEXT_MIN_CHARS = 12
@@ -242,11 +243,14 @@ def _is_over_target(text, min_chars, max_chars):
 def _get_bounded_passage(line, min_chars, max_chars):
     """Cut a line to the design range, and to the speech length that range allows a Latin line."""
     text = get_bounded_sample(line, max_chars, latest_boundary=True)
-    spoken, longest = get_spoken_length(text), max(max_chars, DESIGN_TEXT_MAX_CHARS)
-    if spoken <= longest:
+    longest = max(max_chars, DESIGN_TEXT_MAX_CHARS)
+    if get_spoken_length(text) <= longest:
         return text
-    limit = max(min_chars, len(text) * longest // spoken)
-    return get_bounded_sample(text, limit, latest_boundary=True)
+    # Measure source prefixes so NFC composition never changes the cut offset.
+    # A space after the last word marks its end but is trimmed before speech.
+    limit = bisect_right(range(1, len(text) + 1), longest,
+                         key=lambda end: get_spoken_length(text[:end].rstrip()))
+    return get_bounded_sample(text, max(min_chars, limit), latest_boundary=True)
 
 
 def _order_ref_candidates(candidates, max_candidates, min_chars, max_chars):

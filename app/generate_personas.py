@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import hashlib
 from contextlib import nullcontext, suppress
+from decimal import Decimal
 from functools import partial
 from book_state_transaction import (ensure_book_state, get_book_snapshot,
                                     require_book_snapshot_current, get_book_snapshot_token)
@@ -1432,7 +1433,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
 
     print(f"Persona generated and preview saved for {speaker}: {get_safe_file_name(dest_path)}")
     if ref_check["status"] == "review":
-        percent = int(ref_check["score"] * 100)
+        percent = int(Decimal(str(ref_check["score"])) * 100)
         print(f"Check the voice preview for {speaker}: speech recognition matched only "
               f"{percent}% of its text. Listen to it, and generate the voice "
               "again if words are wrong or missing.")

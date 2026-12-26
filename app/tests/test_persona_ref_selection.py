@@ -107,6 +107,24 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 saved = json.loads(Path(tmp, "voice_config.json").read_text())["ALICE"]
                 self.assertEqual(saved["ref_text"], selected)
 
+    def test_basic_generation_keeps_the_second_passage_cut_at_two_spaces(self):
+        selected = "Bring the  other lantern"
+        high = len(selected) + 2
+        lines = ["Keep the gate shut.", selected + "  afterwards"]
+        script = [{"speaker": "ALICE", "text": line} for line in lines]
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "annotated_script.json").write_text(json.dumps(script))
+            Path(tmp, "voice_config.json").write_text("{}")
+            engine = FakeEngine(tmp)
+            run_main(tmp, ["--speaker", "ALICE"], engine=engine,
+                     config={"tts": {"design_text_max_chars": high}},
+                     reply=lambda *args, **kwargs: {"description": "Bright voice.", "ref_choice": 2})
+            self.assertEqual([selected], engine.texts)
+            saved = json.loads(Path(tmp, "voice_config.json").read_text())["ALICE"]
+            self.assertEqual(selected, saved["ref_text"])
+        self.assertEqual(selected, validation.get_ref_choice_candidates(lines, max_chars=high)[1])
+        self.assertEqual(selected, validation.get_design_text_candidates(lines, max_chars=high)[1])
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."
@@ -472,10 +490,10 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                     self.assertLessEqual(validation.get_spoken_length(text), validation.REF_TEXT_MAX_CHARS)
                     self.assertLessEqual(len(text), 110)
         speech = "灯笼在门边亮着。" * 40
-        for text in validation.get_ref_choice_candidates([speech]):
-            self.assertLessEqual(validation.get_spoken_length(text), validation.DESIGN_TEXT_MAX_CHARS)
-            self.assertLess(len(text), 140)
-            self.assertTrue(speech.startswith(text) and text.endswith("。"))
+        # Each sentence costs 29 units. Exactly 17 fit in the 500-unit budget.
+        candidates = validation.get_ref_choice_candidates([speech])
+        self.assertEqual(["灯笼在门边亮着。" * 17], candidates)
+        self.assertLessEqual(validation.get_spoken_length(candidates[0]), validation.DESIGN_TEXT_MAX_CHARS)
         # Two 60-character lines would speak past the target, so they stay apart.
         apart = ["灯笼在门边亮着呀，" * 6 + "快来看看。", "今晚别出门好不好，" * 6 + "听话好吗。"]
         self.assertCountEqual(apart, validation.get_ref_choice_candidates(apart))
@@ -484,6 +502,53 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         self.assertEqual(12, len(long_range))
         self.assertTrue(all(120 <= len(text) <= 140 for text in long_range), [len(text) for text in long_range])
         self.assertGreaterEqual(len(validation.get_ref_choice_candidates([speech], 200, 500)[0]), 192)
+
+    def test_long_passages_end_at_the_last_sentence_inside_both_limits(self):
+        english = "The lantern burns by the gate. "
+        chinese = "灯笼在门边亮着。"
+        for line, expected in ((english * 40, (english * 16).rstrip()),
+                               (chinese * 25 + "……" * 80 + "。", chinese * 17),
+                               ("a" * 200 + "。" + "灯" * 299, "a" * 200 + "。")):
+            with self.subTest(expected=expected):
+                self.assertEqual([expected], validation.get_ref_choice_candidates([line]))
+
+    def test_word_ending_exactly_at_the_spoken_limit_is_kept(self):
+        prefix = "The " + "한" * 124
+        self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + " next"]))
+        self.assertEqual(["The"], validation.get_ref_choice_candidates([prefix + "s next"]))
+
+    def test_spoken_budget_stays_at_the_design_cap_for_smaller_character_limits(self):
+        cap = validation.DESIGN_TEXT_MAX_CHARS
+        self.assertEqual(500, cap)
+        for high in (80, 125, 140, cap):
+            with self.subTest(high=high):
+                self.assertEqual(["灯" * min(high, 125)],
+                                 validation.get_ref_choice_candidates(["灯" * 150], 12, high))
+        kana = unicodedata.normalize("NFD", "ガ")
+        self.assertEqual([kana * 125], validation.get_ref_choice_candidates([kana * 150]))
+
+    def test_exactly_260_spoken_units_outrank_a_shorter_line(self):
+        short, target = "灯" * 64 + "。。。", "灯" * 65
+        self.assertEqual([target, short], validation.get_ref_choice_candidates([short, target]))
+
+    def test_joined_and_single_target_passages_keep_book_order_in_each_group(self):
+        for suffix in ("", "7"):
+            with self.subTest(suffix=suffix):
+                first, second = "Z" * 130 + suffix, "A" * 129 + suffix
+                middle = "M" * 270 + suffix
+                last, end = "C" * 130 + suffix, "B" * 129 + suffix
+                self.assertEqual([first + " " + second, middle, last + " " + end],
+                                 validation.get_ref_choice_candidates(
+                                     [first, second, middle, last, end], max_candidates=3))
+
+    def test_all_four_groups_fill_the_candidate_list_in_priority_order(self):
+        # Even two short lines exceed the join target, so all twelve stay separate.
+        clean = [tag * 270 for tag in "ZCA"]
+        short = [tag * 180 for tag in "ZCA"]
+        hard = [line + "7" for line in clean]
+        hard_short = [line + "7" for line in short]
+        lines = hard_short + hard + short + clean
+        self.assertEqual(clean + short + hard + hard_short, validation.get_ref_choice_candidates(lines))
 
     def test_spoken_length_uses_the_weights_of_the_audio_duration_checks(self):
         for text, length in (("Hello there.", 12), ("Мы выходим.", 11), ("世界", 8), ("かな", 8),
@@ -677,6 +742,14 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.sampled_from(["灯", "か", "カ", "한"]), st.integers(1, 499))
+    @example("灯", 216)
+    def test_dense_prefix_before_punctuation_fills_but_never_exceeds_the_budget(self, letter, count):
+        line = letter * count + "。" * (500 - count)
+        # Each letter costs four units. Only the remaining units can hold punctuation.
+        expected = letter * min(count, 125) + "。" * max(0, 500 - 4 * count)
+        self.assertEqual([expected], validation.get_ref_choice_candidates([line]))
+
     @given(
         st.lists(st.sampled_from([
             "Hi.", "No.", "Room 42 is upstairs.", "Keep the gate shut until I return.",
