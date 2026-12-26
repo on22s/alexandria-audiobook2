@@ -15,6 +15,8 @@ import uuid
 import unicodedata
 from functools import lru_cache
 
+from json_depth import JSONDepthError, STATE_MAX_JSON_DEPTH, check_json_depth, loads_bounded
+
 logger = logging.getLogger(__name__)
 
 
@@ -309,12 +311,17 @@ def _extract_json_object_with_work(text, work_budget):
         return None, 0
 
     try:
-        parsed = json.loads(text)
-        return (parsed if isinstance(parsed, dict) else None), len(text)
-    except RecursionError:
-        return None, len(text)
-    except json.JSONDecodeError:
+        check_json_depth(text, STATE_MAX_JSON_DEPTH)
+    except JSONDepthError:
         pass
+    else:
+        try:
+            parsed = json.loads(text)
+            return (parsed if isinstance(parsed, dict) else None), len(text)
+        except RecursionError:
+            return None, len(text)
+        except json.JSONDecodeError:
+            pass
 
     # work starts at the characters the failed full-text json.loads examined.
     work = len(text)
@@ -343,7 +350,7 @@ def _extract_json_object_with_work(text, work_budget):
         if work > work_budget:
             return None, work
         try:
-            return json.loads(span), work
+            return loads_bounded(span, max_depth=STATE_MAX_JSON_DEPTH), work
         except RecursionError:
             return None, work
         except json.JSONDecodeError:
@@ -399,7 +406,8 @@ def secure_filename(filename: str) -> str:
 
 # --- Atomic JSON write (write-to-temp + rename) ---
 
-def safe_load_json(path, default=None, *, content=None, record_diagnostics=True, raise_on_recursion=False):
+def safe_load_json(path, default=None, *, content=None, record_diagnostics=True,
+                   raise_on_recursion=False, max_depth=STATE_MAX_JSON_DEPTH):
     """Load JSON from `path`, returning `default` if missing, empty, or corrupted.
 
     Optional binary `content` is an already validated snapshot, parsed without
@@ -420,10 +428,10 @@ def safe_load_json(path, default=None, *, content=None, record_diagnostics=True,
         return default
     try:
         if content is None:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        else:
-            data = json.loads(content.decode('utf-8'))
+            with open(path, "rb") as f:
+                content = f.read()
+        check_json_depth(content, max_depth)
+        data = json.loads(content.decode('utf-8'))
     except (OSError, json.JSONDecodeError, ValueError, RecursionError) as e:
         if raise_on_recursion and isinstance(e, RecursionError):
             raise

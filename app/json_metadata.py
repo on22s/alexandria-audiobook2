@@ -40,7 +40,8 @@ def safe_load_json(path, default=None, *, content=None, record_diagnostics=True,
                 content = stream.read()
         check_json_depth(content, max_depth)
         return utils.safe_load_json(path, default, content=content,
-                                    record_diagnostics=record_diagnostics, raise_on_recursion=True)
+                                    record_diagnostics=record_diagnostics, raise_on_recursion=True,
+                                    max_depth=max_depth)
     except (OSError, UnicodeError, JSONDepthError, RecursionError) as error:
         if raise_on_recursion and isinstance(error, RecursionError):
             raise

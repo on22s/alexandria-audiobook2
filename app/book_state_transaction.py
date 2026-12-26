@@ -217,6 +217,13 @@ def get_book_fault_response(error):
     refusal = get_file_refusal(error)
     if refusal is not None:
         return BookFaultResponse(409, refusal.message, refusal.key, refusal.values)
+    if isinstance(error, JSONDepthError):
+        return BookFaultResponse(
+            409,
+            "Saved book state is unreadable. Reload or switch books before continuing; "
+            "saved progress and audio have been preserved.",
+            "error.book.chunk_snapshot_unreadable",
+        )
     if isinstance(error, (OSError, RecursionError)):
         return BookFaultResponse(409, BOOK_STORAGE_FAILURE_DETAIL)
     return None

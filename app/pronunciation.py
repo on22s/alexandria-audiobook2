@@ -57,6 +57,7 @@ import stat
 import threading
 import unicodedata
 
+from json_depth import STATE_MAX_JSON_DEPTH, check_json_depth
 from silent_word_characters import remove_silent_word_characters
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -382,6 +383,7 @@ def _load_lexicon(path=None, force=False):
     if not force and _cache["path"] == path and _cache["fingerprint"] == fingerprint:
         return dict(_cache["entries"])
     try:
+        check_json_depth(content, STATE_MAX_JSON_DEPTH)
         raw = json.load(io.StringIO(content.decode("utf-8-sig")))
     except (ValueError, OSError, RecursionError) as error:
         # Retain nonblocking generation, but make the failed lexicon visible.

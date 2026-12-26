@@ -1614,6 +1614,14 @@ class RenderTrace:
             while caller is not None:
                 owner = self.get_key(caller.f_code)
                 if owner in self.covered:
+                    # json_depth.loads_bounded is shared with uncovered route callers that pass
+                    # their own json.loads hooks (e.g. object_pairs_hook). Keep walking so an
+                    # uncovered hook is blamed on the actual caller, never on loads_bounded itself.
+                    if (owner == 'json_depth.loads_bounded'
+                            and any(getattr(cb, '__code__', None) is frame.f_code
+                                    for cb in caller.f_locals.get('kwargs', {}).values())):
+                        caller = caller.f_back
+                        continue
                     self.escaped[key] = owner
                 if owner in self.covered or self.is_outside(owner):
                     return

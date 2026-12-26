@@ -113,3 +113,16 @@ def is_json_depth_exceeded(value, limit=STATE_MAX_JSON_DEPTH):
         else:
             frames.pop()
     return False
+
+
+# Standalone scripts and launcher helpers deploy json_depth by itself. Missing
+# optional identity code must not break imports; take_code_identity refuses
+# when the stamp is absent.
+try:
+    from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+except ModuleNotFoundError as error:
+    if error.name != "loaded_module_code":
+        raise
+    _LOADED_RECOVERY_CODE_SHA256 = None
+else:
+    _LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()
