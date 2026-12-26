@@ -82,6 +82,74 @@ def _preflight_member_specs(draw):
 class EpubPackagePropertyTests(unittest.TestCase):
     """Universal invariants for #4166 bounds, preflight, and fuzzy heading pruning."""
 
+    @example(depth=65, ncx=True)
+    @example(depth=62, ncx=False)
+    @example(depth=63, ncx=False)
+    @given(depth=st.integers(0, 85), ncx=st.booleans())
+    def test_legacy_label_recovery_starts_only_within_the_contents_depth_limit(self, depth, ncx):
+        label = '<em>' * depth + 'Ÿ' + '</em>' * depth
+        if ncx:
+            member = 'toc.ncx'
+            page = (f'<ncx><navMap><navPoint><navLabel><text>{label}</text></navLabel>'
+                    '<content src="c.xhtml"/></navPoint></navMap></ncx>')
+            levels = 5 + depth
+        else:
+            member = 'nav.xhtml'
+            page = ('<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">'
+                    f'<a href="c.xhtml">{label}</a></nav></body></html>')
+            levels = 2 + depth
+        raw = ('<?xml version="1.0" encoding="windows-1251"?>' + page).encode()
+        # Without an entity declaration, neither XML reading can supply labels at any depth.
+        malformed = raw.replace('Ÿ'.encode(), b'&nbsp;')
+        self.assertEqual((None, []), alexandria_alignment.get_epub_navigation_import_bytes(malformed, member))
+        prepared, warnings = alexandria_alignment.get_epub_navigation_import_bytes(raw, member)
+        if levels > 64:
+            self.assertEqual((None, []), (prepared, warnings))
+        else:
+            self.assertIsNotNone(prepared)
+            self.assertIn('Её'.encode(), prepared)
+            self.assertEqual([{'resource': member, 'reason': 'ambiguous_navigation_encoding'}], warnings)
+
+    @example(title='One', after='About this publication.')
+    @given(title=_NON_ASCII_STR, after=_NON_ASCII_STR)
+    def test_only_text_inside_the_toc_counts_towards_its_budget(self, title, after):
+        # Five elements fit with the title. Text following </em> is part
+        # of the label, but text following </nav> belongs to the page.
+        for inside, outside in (('', after), (after, '')):
+            page = ('<html xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                    f'<nav epub:type="toc"><ol><li><a href="c.xhtml"><em>{title}</em>{inside}</a>'
+                    f'</li></ol></nav>{outside}</body></html>')
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w') as archive:
+                archive.writestr('nav.xhtml', page)
+            with zipfile.ZipFile(data) as archive, patch.object(
+                    alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 5 + len(title)):
+                entries, _ = epub_package._get_epub3_toc_entries(
+                    archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
+            self.assertEqual(None if inside else [('c.xhtml', None, title)], entries)
+
+    @example(depth=2000, title='a' * 20, hidden=False)
+    @example(depth=9, title='甲', hidden=True)
+    @example(depth=8, title='乙', hidden=False)
+    @given(depth=st.integers(1, 40), title=_NON_ASCII_STR, hidden=st.booleans())
+    def test_nested_link_limit_preserves_shallow_labels_or_skips_whole_toc(self, depth, title, hidden):
+        suffix = '<em aria-hidden="true">omit</em>' if hidden else ''
+        links = (f'<a href="c1.xhtml">{title}{suffix}' * depth + '</a>' * depth)
+        nav = ('<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+               f'<a href="part.xhtml">Part</a>{links}</nav>')
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as archive:
+            archive.writestr('nav.xhtml', nav)
+        with zipfile.ZipFile(data) as archive:
+            entries, decisions = epub_package._get_epub3_toc_entries(
+                archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
+        if depth > 8:
+            self.assertIsNone(entries)
+            self.assertEqual([('nav.xhtml', 'missing_or_malformed_navigation')], decisions)
+        else:
+            self.assertEqual([('part.xhtml', None, 'Part')]
+                             + [('c1.xhtml', None, title * n) for n in range(depth, 0, -1)], entries)
+
     @example(label_text='甲乙丙', target_text='甲乙丙丁戊', current_best=0.0)
     @example(label_text='甲乙丙丁戊', target_text='甲乙丙', current_best=0.0)
     @example(label_text='甲乙丙丁', target_text='甲乙丙戊', current_best=0.75)
@@ -101,21 +169,31 @@ class EpubPackagePropertyTests(unittest.TestCase):
             self.assertTrue(allowed)
 
     @example(
+        layout_depth=0,
         headings=['甲乙丙'],
         anchors={},
         pairs=[('甲乙丙丁戊', '己庚辛甲乙', None)],
     )
     @example(
+        layout_depth=0,
         headings=['甲乙丙丁戊'],
         anchors={},
         pairs=[('甲乙丙', '己庚辛甲乙', None)],
     )
     @example(
+        layout_depth=0,
         headings=['己庚'],
         anchors={'a1': '甲乙丙丁戊'},
         pairs=[('Ch 1 甲乙丙丁', 'Ch 1 己庚辛甲', 'a1')],
     )
+    @example(
+        layout_depth=80,
+        headings=['尴尬'],
+        anchors={},
+        pairs=[('尴尬', '灏村艾', None)],
+    )
     @given(
+        layout_depth=st.integers(0, 100),
         headings=st.lists(_NON_ASCII_STR, min_size=1, max_size=4),
         anchors=st.dictionaries(st.sampled_from(('a1', 'a2')), _NON_ASCII_STR, max_size=2),
         pairs=st.lists(
@@ -129,10 +207,13 @@ class EpubPackagePropertyTests(unittest.TestCase):
         ),
     )
     def test_heading_choice_matches_unpruned_reference_within_budget(
-        self, headings, anchors, pairs
+        self, layout_depth, headings, anchors, pairs
     ):
-        body_parts = [f'<h2>{h}</h2>' for h in headings]
-        body_parts.extend(f'<p id="{fid}">{txt}</p>' for fid, txt in anchors.items())
+        # Inline markup inside a heading or a linked element never changes its text.
+        inline, end = '<b>' * layout_depth, '</b>' * layout_depth
+        body_parts = [f'<h2>{inline}{h}{end}</h2>' for h in headings]
+        body_parts.extend(f'<p id="{fid}">{inline}{txt}{end}</p>' for fid, txt in anchors.items())
+        body_parts.append('<aside>' + '<div>' * layout_depth + 'Edition' + '</div>' * layout_depth + '</aside>')
         page = (
             '<?xml version="1.0" encoding="utf-8"?>'
             f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{"".join(body_parts)}</body></html>'
