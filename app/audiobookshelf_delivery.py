@@ -320,7 +320,7 @@ def save_server_config(data_dir, base_url, library_id=None, folder_id=None):
 def get_server_config(data_dir):
     """Read the non-secret server selection (``{}`` when unconfigured)."""
     from utils import safe_load_json
-    config = safe_load_json(_config_path(data_dir), {})
+    config = safe_load_json(_config_path(data_dir), {}, raise_on_recursion=True)
     return config if isinstance(config, dict) else {}
 
 

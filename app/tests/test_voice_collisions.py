@@ -710,6 +710,19 @@ class CastTests(CastCase):
         self.assertEqual(409, response.status_code)
         self.assertEqual(before, self.library.read_bytes())
 
+    def test_matching_refuses_when_the_aliases_are_too_deep(self):
+        self.write_library(Elizabeth=RYAN)
+        self.write_book({}, ["LIZZY"])
+        aliases = self.root / "aliases.json"
+        for raw, status in ((b'{"LIZZY":"Elizabeth"}', 200),
+                            (b'{"LIZZY":"Elizabeth","extra":' + get_deep_json_array() + b'}', 409)):
+            aliases.write_bytes(raw)
+            with self.subTest(status=status), api_client(voice_library.router) as client:
+                response = client.post("/api/voice_library/match", json={"name": "series"})
+                self.assertEqual(status, response.status_code)
+                if status == 200:
+                    self.assertEqual(["Elizabeth"], [row["match"]["key"] for row in response.json()["proposals"]])
+
     def test_a_cast_cannot_give_one_person_two_voices(self):
         self.write_library(hero=RYAN, other=ERIC)
         pair, two = ["Jose", "JOSE"], {"Jose": "hero", "JOSE": "other"}

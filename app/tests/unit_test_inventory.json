@@ -345,6 +345,7 @@
   , "test_alias_registry_admission": [
     "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_alias_edit_survives_a_failed_prune_without_reviving_old_evidence"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_busy_book_file_lock_is_translated_without_writing"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_editor_does_not_show_a_registry_that_is_too_deep_as_empty"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_editor_returns_flat_aliases_while_busy_or_awaiting_recovery"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_foreign_task_claim_refuses_before_book_lock"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_interrupted_alias_edit_prunes_before_the_registry_changes"
@@ -1508,6 +1509,7 @@
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_config_rejects_nonstring_api_key_without_echo"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_config_rollback_retries_a_windows_sharing_violation"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_config_stores_key_in_credential_store_only"
+    , "tests.test_audiobookshelf_routes.AbsRouteTests.test_deep_server_config_is_not_reported_as_unconfigured"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_discard_refuses_missing_and_non_unknown_records"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_discard_requires_confirmation_and_releases_unknown"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_failed_key_save_keeps_cancel_and_the_live_preview"
@@ -3303,6 +3305,7 @@
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_keeps_the_surviving_reading_across_delete_reload_and_undo"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_limits_flags_to_valid_single_rows_and_keeps_the_named_speaker"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_lists_each_grouped_reading_without_a_whole_row_choice"
+    , "tests.test_bracket_roles.HtmlContextTests.test_editor_shows_but_does_not_edit_lines_when_the_script_is_too_deep"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_text_edits_preserve_the_other_uid_without_flagging_a_replacement"
     , "tests.test_bracket_roles.HtmlContextTests.test_html_evidence_and_malformed_attribute_separators"
     , "tests.test_bracket_roles.HtmlContextTests.test_implicit_ends_need_a_fitting_parent"
@@ -3887,6 +3890,7 @@
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_snapshots_shared_saved_controls_and_source_digest"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_delete_waits_for_real_lock_without_blocking_ping"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_generation_command_carries_batch_alias_override_and_preflight_cast_identity"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_does_not_report_an_unreadable_cast_list_as_absent"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reads_cast_in_worker_and_preserves_response"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reports_accent_identity_collisions_and_keeps_other_payloads_unchanged"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_refusals_and_missing_list_preserve_existing_behavior"
@@ -4357,7 +4361,8 @@
     , "tests.test_chapter_export.FilenameTemplateTests.test_tokens_inside_inserted_values_are_not_re_expanded"
     , "tests.test_chapter_export.FilenameTemplateTests.test_unknown_fields_and_empty_titles_still_yield_a_name"
     , "tests.test_chapter_export.MalformedChapterManifestTests.test_corrupt_previous_rows_render_complete_audio_then_reuse_it"
-    , "tests.test_chapter_export.MalformedChapterManifestTests.test_deep_manifest_requires_explicit_full_export"
+    , "tests.test_chapter_export.MalformedChapterManifestTests.test_deep_manifest_preserves_existing_chapter_exports"
+    , "tests.test_chapter_export.MalformedChapterManifestTests.test_default_export_rechecks_the_manifest_before_publication"
     , "tests.test_chapter_export.MalformedChapterManifestTests.test_http_listing_and_zip_reject_corrupt_whole_set_without_rewriting_manifest"
     , "tests.test_chapter_export.RouteTests.test_export_can_require_every_speaker_ready"
     , "tests.test_chapter_export.RouteTests.test_preview_rejects_the_same_invalid_padding_as_export"
@@ -6217,6 +6222,10 @@
     , "tests.test_dedup_source_boundary.DedupSourceBoundaryTests.test_outside_symlink_metadata_and_audio_refuse_before_dispatch"
     , "tests.test_dedup_source_boundary.DedupSourceBoundaryTests.test_safe_nested_and_internal_symlink_audio_keeps_exact_archive_metadata"
     , "tests.test_dedup_source_boundary.DedupSourceBoundaryTests.test_safe_nested_audio_keeps_exact_archive_metadata"
+  ]
+  , "test_deep_json_readers": [
+    "tests.test_deep_json_readers.DeepJsonReaderTests.test_every_reader_that_uses_its_default_was_reviewed"
+    , "tests.test_deep_json_readers.DeepJsonReaderTests.test_the_scan_exempts_only_unconditional_refusals"
   ]
   , "test_deepseek_alignment_processes": [
     "tests.test_deepseek_alignment_processes.AlignmentProcessTests.test_cleanup_refuses_the_wrapper_process_group"
@@ -28711,6 +28720,7 @@
     , "tests.test_voice_collisions.CastTests.test_a_cast_that_fits_is_applied_as_before"
     , "tests.test_voice_collisions.CastTests.test_applying_a_cast_preserves_voices_when_book_metadata_is_too_deep"
     , "tests.test_voice_collisions.CastTests.test_many_books_refuse_only_the_book_that_would_split"
+    , "tests.test_voice_collisions.CastTests.test_matching_refuses_when_the_aliases_are_too_deep"
     , "tests.test_voice_collisions.CastTests.test_saving_a_cast_requires_a_readable_active_book_identity"
     , "tests.test_voice_collisions.CastTests.test_what_a_cast_leaves_behind_is_refused_when_audio_starts"
     , "tests.test_voice_collisions.MessageTests.test_every_step_uses_the_words_on_the_screen"

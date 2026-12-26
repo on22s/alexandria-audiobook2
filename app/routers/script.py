@@ -7476,18 +7476,20 @@ async def find_nicknames_resume():
 @router.get("/api/character_aliases")
 async def get_character_aliases(include_reasons: bool = False):
     """Return the current alias map { alias: canonical }."""
-    if include_reasons:
-        try:
-            return await asyncio.to_thread(_get_alias_editor)
-        except (OSError, ValueError, RecursionError):
-            # A busy or unrecovered book cannot supply evidence. The flat
-            # registry is independent and still safe to read as usual.
-            return {'aliases': _get_visible_aliases(), 'discovered_aliases': []}
-    return _get_visible_aliases()
+    with translate_book_storage_errors():
+        if include_reasons:
+            try:
+                return await asyncio.to_thread(_get_alias_editor)
+            except (OSError, ValueError):
+                # A busy or unrecovered book cannot supply evidence. The flat
+                # registry is independent and still safe to read as usual.
+                return {'aliases': _get_visible_aliases(), 'discovered_aliases': []}
+        return _get_visible_aliases()
 
 
-def _get_visible_aliases(*, raise_on_recursion=False):
-    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={}, raise_on_recursion=raise_on_recursion)
+def _get_visible_aliases():
+    # The page saves the whole map back, so an unreadable one must not look empty.
+    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={}, raise_on_recursion=True)
     if not isinstance(aliases, dict):
         return {}
     # Hide identity rows (NAME -> NAME) — they're inert and only clutter the editor.
@@ -7524,7 +7526,7 @@ async def save_character_aliases(aliases: Dict[str, str]):
             # Prune first so a crash cannot leave evidence for a removed pair.
             # Check the old map too in case an earlier prune failed.
             try:
-                previous = _get_visible_aliases(raise_on_recursion=True)
+                previous = _get_visible_aliases()
                 unchanged = {k: v for k, v in cleaned.items() if previous.get(k) == v}
                 save_alias_reasons(CHARACTER_ALIASES_PATH, unchanged)
             except (OSError, ValueError, RecursionError) as error:
@@ -7602,7 +7604,7 @@ def get_saved_cast_identity_collisions(document):
 
 def get_current_cast_list():
     _, path = get_current_cast_list_target()
-    document = safe_load_json(path, default=None)
+    document = safe_load_json(path, default=None, raise_on_recursion=True)
     if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
         return {"cast": None}
     provenance = document.get("provenance") or {}
@@ -7621,7 +7623,8 @@ async def get_cast_list():
 
     Includes identity_collisions when validation reports accent-fold conflicts.
     """
-    return await asyncio.to_thread(get_current_cast_list)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(get_current_cast_list)
 
 
 def save_current_cast_list(update: CastListUpdate):

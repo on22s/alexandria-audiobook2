@@ -148,6 +148,20 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
                 self.assertEqual(200, response.status_code)
                 self.assertEqual(before, reasons.read_bytes())
 
+    def test_editor_does_not_show_a_registry_that_is_too_deep_as_empty(self):
+        # The page saves the whole map that it was given, so an empty answer would erase the registry.
+        with self.fixture() as (_, aliases, client):
+            for query in ('', '?include_reasons=true'):
+                with self.subTest(query=query):
+                    self.assertIn('EXISTING', client.get('/api/character_aliases' + query).text)
+            before = b'{"EXISTING":"ROOT","extra":' + get_deep_json_array() + b'}'
+            aliases.write_bytes(before)
+            for query in ('', '?include_reasons=true'):
+                with self.subTest(query=query):
+                    response = client.get('/api/character_aliases' + query)
+                    self.assertEqual(409, response.status_code)
+                    self.assertEqual(before, aliases.read_bytes())
+
     def test_save_succeeds_after_normal_recovery(self):
         with self.fixture() as (root, aliases, client):
             journal = self._leave_journal(root)
