@@ -1072,6 +1072,9 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
         if "persona_state" in previous:
             # Saving over a state version keeps its server-owned state (C5).
             config["persona_state"] = previous["persona_state"]
+        if is_json_depth_exceeded(config, STATE_MAX_JSON_DEPTH - 3):
+            # A request without a config copies the saved card two levels deeper.
+            raise JSONDepthError("Saved voice is nested too deeply to copy into a version")
         age = previous.get("age_group", request.age_group) if "persona_state" in previous and "age_group" not in request.model_fields_set else request.age_group
         updated = {**current, "versions": {**_versions,
                     request.version_id: {**config, "age_group": age}}}

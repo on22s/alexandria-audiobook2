@@ -313,7 +313,17 @@ def _extract_json_object_with_work(text, work_budget):
     try:
         check_json_depth(text, STATE_MAX_JSON_DEPTH)
     except JSONDepthError:
-        pass
+        # json.loads reads a whole-reply array as "no object", and a truncated
+        # deep JSON object must not hand back an inner object. Stray opening
+        # brackets or braces in prose never balance as a JSON document and stay
+        # recoverable.
+        body = text.strip()
+        if body.startswith('[') and extract_balanced(body, '[', ']') == body:
+            return None, 2 * len(text)
+        if body.startswith('{') and body[1:].lstrip()[:1] == '"':
+            balanced = extract_balanced(body, '{', '}', search_from=0)
+            if balanced is None or balanced == body:
+                return None, 2 * len(text)
     else:
         try:
             parsed = json.loads(text)

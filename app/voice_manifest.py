@@ -7,13 +7,14 @@ import os
 import re
 import stat
 
-from json_depth import STATE_MAX_JSON_DEPTH, load_bounded
+from json_depth import CONFIG_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, load_bounded
 
 
 def get_voice_manifest(path):
     """Read a list of object rows without filtering or changing legacy fields."""
-    data = load_bounded(path, max_depth=STATE_MAX_JSON_DEPTH,
-                        max_bytes=MAX_ADAPTER_JSON_BYTES, encoding="utf-8")
+    # Match core._load_manifest: a list that the library accepts must stay
+    # readable here, or one deep row hides every voice.
+    data = load_bounded(path, max_depth=CONFIG_MAX_JSON_DEPTH, encoding="utf-8")
     if not isinstance(data, list):
         raise ValueError("manifest must contain a JSON list")
     for index, row in enumerate(data, 1):
@@ -199,8 +200,7 @@ def get_adapter_alias_registry(models_dir):
     if os.path.islink(path) or not os.path.isfile(path):
         raise ValueError('unsafe adapter ID alias registry')
     return get_validated_adapter_alias_registry(
-        load_bounded(path, max_depth=STATE_MAX_JSON_DEPTH,
-                     max_bytes=MAX_ADAPTER_JSON_BYTES, encoding='utf-8'))
+        load_bounded(path, max_depth=STATE_MAX_JSON_DEPTH, encoding='utf-8'))
 
 
 def get_reserved_adapter_ids(mapping):

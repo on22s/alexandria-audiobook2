@@ -4341,8 +4341,8 @@ class ProjectManager:
                     [(row, segment) for row, segment, _ in timeline], pause_defaults, cancel_check)
             except ExportCancelled:
                 return False, "Export cancelled"
-            except ExportQualityError:
-                raise
+            except (ExportQualityError, RecursionError):
+                raise  # A JSONDepthError is a ValueError too, but it must stop the export.
             except ValueError as exc:
                 return False, str(exc)
             out_dir = os.path.join(self.root_dir, CHAPTER_EXPORT_DIR)

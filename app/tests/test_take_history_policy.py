@@ -140,7 +140,7 @@ class TakeHistoryPolicyTests(unittest.TestCase):
                 for call in calls:
                     response = call()
                     self.assertEqual(response.status_code, 409, response.text)
-                    self.assertIn('nested', response.text)
+                    self.assertIn('Saved book state is unreadable', response.text)
                     self.assertEqual(chunks.read_bytes(), raw)
                     self.assertEqual(status.read_bytes() if journal else None, status_before)
                     self.assertEqual((root/'voicelines/line.wav').read_bytes(), audio)
