@@ -37,8 +37,14 @@ _EMOJI_JOINER_RE = re.compile("[\uFE0E\uFE0F\u20E3]|(?<=[\uFE0F\u2190-\u2BFF\U00
 # "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
 _ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
 _LEADING_DOTS_RE = re.compile(r"\A(?:[ \t\r\n]|\.(?!\d))+")
+# Try each chain of nonempty domain labels once, never inside a label or
+# after a label and dot. A second dot starts a new chain. Skip to the first
+# word boundary within the chain (as in "-site.org" or "éabc.site.org").
+# Any domain starting later would also match there. Only presence matters.
 _URL_RE = re.compile(
-    r"(?:https?://|https?//|www\.)\S+|\b(?:[a-z0-9-]+\.)+"
+    r"(?:https?://|https?//|www\.)\S+|"
+    r"(?<![a-z0-9-])(?<![a-z0-9-]\.)(?:\B[a-z0-9-]\.?)*"
+    r"\b(?:[a-z0-9-]+\.)+"
     r"(?:[a-z]{2,63}|xn--[a-z0-9-]+)(?![a-z0-9-])"
     r"(?:/[a-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?",
     re.IGNORECASE)
