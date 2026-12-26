@@ -1,9 +1,10 @@
 """Match Editor readings to their script occurrences before a row loses its text."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH
 from functools import lru_cache
 
 from chunk_status_journal import get_chunk_state_file_version
 from project import get_saved_chunk_layouts, group_into_chunks
-from utils import safe_load_json
+from json_metadata import safe_load_json
 
 
 @lru_cache(maxsize=1)
@@ -13,7 +14,7 @@ def _get_script_html_choices(path, version):
     Returns one index per chunk layout of a saved book, today's first. An empty
     list means that the script has no flagged entry.
     """
-    script = safe_load_json(path, [], raise_on_recursion=True)
+    script = safe_load_json(path, [], max_depth=SCRIPT_MAX_JSON_DEPTH, raise_on_recursion=True)
     if not any(isinstance(row, dict) and row.get("html_choice") for row in script):
         return []
     if not all(isinstance(row, dict) for row in script):

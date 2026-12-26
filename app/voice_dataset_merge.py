@@ -1,5 +1,6 @@
 """Deterministic, provenance-preserving merges for confirmed voice datasets."""
 
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import contextlib
 import hashlib
 import io
@@ -26,7 +27,7 @@ MAX_METADATA_BYTES = 16 * 1024 * 1024
 MAX_MERGE_MANIFEST_BYTES = MAX_METADATA_BYTES
 MAX_REF_TEXT_BYTES = 1 * 1024 * 1024
 MAX_AUDIO_MEMBER_BYTES = 64 * 1024 * 1024
-MAX_JSON_DEPTH = 64
+MAX_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
 TEMP_PREFIX = ".merge-"
 # zipfile passes on each decompressor's own error. A build can lack lzma, and only 3.14 has zstd.
 DAMAGED_ARCHIVE_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) + tuple(
@@ -45,34 +46,15 @@ def _parse_finite_float(raw: str) -> float:
     return value
 
 
-def _ensure_json_depth(value, max_depth: int = MAX_JSON_DEPTH) -> None:
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            if depth >= max_depth:
-                raise ValueError("JSON nesting depth exceeds limit")
-            for child in current.values():
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
-        elif isinstance(current, list):
-            if depth >= max_depth:
-                raise ValueError("JSON nesting depth exceeds limit")
-            for child in current:
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
-
-
 def _loads_json_strict(text: str):
     try:
-        value = json.loads(
-            text,
+        value = loads_bounded(
+            text, max_depth=MAX_JSON_DEPTH,
             parse_constant=_reject_nonfinite_json,
             parse_float=_parse_finite_float,
         )
     except (json.JSONDecodeError, RecursionError, ValueError) as error:
         raise ValueError(str(error)) from error
-    _ensure_json_depth(value)
     return value
 
 

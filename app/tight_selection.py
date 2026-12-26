@@ -1,4 +1,5 @@
 """Plan one selection row. Separate build directories from gate lengths."""
+from json_depth import loads_bounded
 from datetime import datetime
 import hashlib
 import json
@@ -41,7 +42,7 @@ def get_selection_input(trained_zip, source_dir, seed):
 
 
 def _read_receipt(path):
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=get_unique_json_object)
+    return loads_bounded(path.read_text(encoding="utf-8"), object_pairs_hook=get_unique_json_object)
 
 
 def get_build_key(identity, seed):

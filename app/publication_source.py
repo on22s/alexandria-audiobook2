@@ -2,6 +2,7 @@
 import hashlib
 import base64
 import json
+from json_depth import JSONDepthError, loads_bounded
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 
@@ -43,8 +44,8 @@ def get_publication_source_document(raw):
     """Validate a bounded companion; cover pixels are rechecked before export."""
     _require(isinstance(raw, bytes) and len(raw) <= MAX_PUBLICATION_SOURCE_BYTES)
     try:
-        doc = json.loads(raw)
-    except RecursionError as error:
+        doc = loads_bounded(raw)
+    except (JSONDepthError, RecursionError) as error:
         raise ValueError('Source publication provenance is too deeply nested') from error
     _require(isinstance(doc, dict) and set(doc) == {'version', 'binding', 'candidates'}
              and type(doc['version']) is int and doc['version'] == 1)

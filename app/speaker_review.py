@@ -244,7 +244,7 @@ def require_alias_pair(candidate, reviews, alias, canonical, current):
 def make_reviewer(profile):
     """One SDK call per mode: no hidden transport, schema, quality, or API retries."""
     from llm_provider import make_llm_client
-    from utils import extract_json_object
+    from json_metadata import extract_bounded_json_object
     clean = dict(profile)
     # Request-owned limits must not be overridden by custom provider JSON.
     controlled = {'model', 'messages', 'max_tokens', 'max_completion_tokens', 'n', 'stream',
@@ -263,7 +263,7 @@ def make_reviewer(profile):
             extra_body={'reasoning_effort': mode})
         if len(response.choices) != 1 or response.choices[0].finish_reason != 'stop':
             raise ValueError('Model did not return one complete verdict')
-        value = extract_json_object(response.choices[0].message.content or '')
+        value = extract_bounded_json_object(response.choices[0].message.content or '')
         validate_verdict(value)
         return {'same_identity': value['same_identity'], 'reason': value['reason']}
     return client, review

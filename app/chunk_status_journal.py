@@ -1,4 +1,5 @@
 """Durable per-UID render updates; callers hold the chunks-file lock."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import copy
 from collections import Counter
 import hashlib
@@ -75,8 +76,10 @@ def _decode_json(raw, what):
     startup or a route.
     """
     try:
-        return json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        return loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
+    except RecursionError as error:
+        raise ValueError(f"Chunk status {what} is too deeply nested; saved progress was preserved") from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError(f"Chunk status {what} is invalid") from error
 
 

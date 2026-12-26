@@ -17,6 +17,15 @@ const handle_errors = errorsStop => [
   { event: "/errno /i", break: errorsStop }
 ]
 
+// Keep every base interpreter in the project's .python directory. Pinokio's
+// Reset Cache can delete uv's default directory, and a system upgrade can
+// remove a Python that uv found on PATH.
+const get_python_env = directory => ({
+  UV_PYTHON_INSTALL_DIR: directory,
+  UV_PYTHON_PREFERENCE: "only-managed"
+})
+const appleSilicon = "platform === 'darwin' && arch === 'arm64'"
+
 // The app and the Preparer have an environment each, so adding pyannote cannot
 // replace a package that the app or Voice Lab needs. Only Linux with an AMD card
 // has preparer_env. All commands run in the app folder, so "venv" is seen from there.
@@ -108,15 +117,12 @@ const get_environment_steps = name => {
       ...only_if(`local.venv !== '${venv}'`, `exists('app/${venv}')`),
       ...install_packages(environment, venv, false)
     }, {
-      // Keep the Python beside the app. uv's own folder is part of Pinokio's
-      // cache, and the reset button for that cache would delete it.
       id: make,
       ...only_if("!exists('app/' + local.venv)"),
       method: "shell.run",
       params: {
         path: "app",
-        // Without "only-managed", uv takes a Python of the system instead.
-        env: { UV_PYTHON_INSTALL_DIR: "../.python", UV_PYTHON_PREFERENCE: "only-managed" },
+        env: get_python_env("../.python"),
         message: "uv venv --python {{local.python}} --relocatable {{local.venv}}",
         on: handle_errors(errorsStop)
       }
@@ -231,19 +237,27 @@ module.exports = {
   }, {
     // An mlx_env built from Pinokio's default Python 3.10 can never install
     // transformers 5.x; rebuild it rather than retrying inside it.
-    when: "{{platform === 'darwin' && arch === 'arm64' && exists('mlx_env') && !exists('mlx_env/bin/python3.11')}}",
+    when: `{{${appleSilicon} && exists('mlx_env') && !exists('mlx_env/bin/python3.11')}}`,
     method: "fs.rm",
     params: { path: "mlx_env" }
+  }, {
+    // Refresh the interpreter link even on Update. An existing 3.11 may
+    // still point into the cache. Keep its installed packages.
+    when: `{{${appleSilicon}}}`,
+    method: "shell.run",
+    params: {
+      env: get_python_env(".python"),
+      message: "uv venv --python 3.11 --relocatable --allow-existing mlx_env"
+    }
   }, {
     // Optional Apple MLX TTS (#1442): its own env, because mlx-audio needs
     // its own transformers version (5.21, Python >= 3.11). The models are
     // AA2's own Qwen repos, shared with local mode, fetched here so the first
     // render does not stall on a large download.
-    when: "{{platform === 'darwin' && arch === 'arm64'}}",
+    when: `{{${appleSilicon}}}`,
     method: "shell.run",
     params: {
       venv: "mlx_env",
-      venv_python: "3.11",
       // One command: Pinokio runs each entry of a list, even after a failure.
       message: [
         "uv pip install -r requirements-mlx.txt",

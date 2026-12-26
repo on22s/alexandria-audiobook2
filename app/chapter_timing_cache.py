@@ -1,4 +1,5 @@
 """Content-bound, disposable clip timing facts; never a waveform replacement."""
+from json_depth import loads_bounded
 from dataclasses import dataclass
 import hashlib
 import importlib.metadata
@@ -87,7 +88,7 @@ def _load_records(path, policy, byte_limit):
             raw = stream.read(size + 1)
         if len(raw) > size:
             return {}
-        document = json.loads(raw)
+        document = loads_bounded(raw)
         body = document['body']
         if body['policy'] != policy or document['sha256'] != _digest(body):
             return {}

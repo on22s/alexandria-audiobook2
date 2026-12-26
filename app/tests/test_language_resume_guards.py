@@ -151,6 +151,7 @@ class StopGateChainTests(unittest.TestCase):
                 shutil.copy2(ROOT/'app/experiments/stop_gate_completion.py',root/'app/experiments/stop_gate_completion.py')
                 shutil.copy2(ROOT/'app/experiments/ljspeech_completion.py',root/'app/experiments/ljspeech_completion.py')
                 shutil.copy2(ROOT/'app/adapter_artifacts.py',root/'app/adapter_artifacts.py')
+                shutil.copy2(ROOT/'app/json_depth.py',root/'app/json_depth.py')
                 corpus=root/'ab_test_runtime/corpora/hifitts/9017';corpus.mkdir(parents=True)
                 (corpus/'metadata.csv').write_text('CPU fixture');(corpus/'split.json').write_text('{}')
                 work=root/'ab_test_runtime/hifitts_9017_eval';(work/'adapter').mkdir(parents=True)

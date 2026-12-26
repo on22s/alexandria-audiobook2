@@ -1,4 +1,4 @@
-import json
+from json_depth import CONFIG_MAX_JSON_DEPTH, loads_bounded
 import asyncio
 import logging
 import os
@@ -11,6 +11,7 @@ import uuid
 from typing import List, Optional, Literal
 from urllib.parse import unquote
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SecretStr, model_validator
@@ -48,7 +49,7 @@ from alexandria_zip_publication import (JOURNAL_SUFFIX, MANIFEST_SUFFIX, ensure_
                                        get_zip_archive_family, ZipPublicationError)
 
 
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 logger = logging.getLogger("AlexandriaUI")
 
 
@@ -309,7 +310,7 @@ def get_missing_preparer_packages(interpreter: str) -> Optional[List[str]]:
         result = subprocess.run([interpreter, os.path.join(BASE_DIR, "preparer_speaker_packages.py")],
                                 capture_output=True, text=True, timeout=20, check=True,
                                 env=get_preparer_subprocess_env(None))
-        missing = json.loads(result.stdout)
+        missing = loads_bounded(result.stdout)
         return missing if isinstance(missing, list) else None
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         logger.warning("The packages of the Preparer's Python are unknown: %s", error)
@@ -523,7 +524,7 @@ def _read_manifest_volume_keys(
         return None
     try:
         text = raw.decode("utf-8")
-        document = json.loads(
+        document = loads_bounded(
             text,
             object_pairs_hook=_reject_duplicate_json_keys,
             parse_constant=_reject_nonfinite_json_constant,
@@ -741,7 +742,7 @@ async def preparer_start(
     """Upload audio (and optionally a source EPUB/TXT) and run the preparer
     to generate a voice training dataset."""
     try:
-        config = PreparerConfig(**json.loads(config_json))
+        config = PreparerConfig(**loads_bounded(config_json, max_depth=CONFIG_MAX_JSON_DEPTH))
     except Exception as e:
         # Pydantic echoes the offending input, which may be an absolute host
         # path. Keep that in the log; the body gets only field + reason.
@@ -980,7 +981,7 @@ async def preparer_batch_upload_start(
 ):
     """Reserve the batch before staging and publishing selected files."""
     try:
-        request = BatchPreparerRequest(**json.loads(config_json))
+        request = BatchPreparerRequest(**loads_bounded(config_json, max_depth=CONFIG_MAX_JSON_DEPTH))
     except (TypeError, ValueError) as exc:
         # Same redaction as the single-book route: validation errors can echo
         # absolute paths supplied in the config.

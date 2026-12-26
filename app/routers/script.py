@@ -1,3 +1,4 @@
+from json_depth import SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded, load_bounded, loads_bounded
 from book_state_transaction import ensure_saved_book_state, reuse_book_state
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
 from script_recovery_facts import get_saved_script_recovery_manifest
@@ -42,6 +43,7 @@ from math import ceil
 from typing import Any, Dict, List, Literal, Optional
 from xml.sax.saxutils import quoteattr
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from review_startup import (ReviewStartupTrace, CURRENT as REVIEW_STARTUP, read_trace, get_failure_log_path,
@@ -137,6 +139,7 @@ from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cu
 from quotation_style import QUOTATION_STYLE_KEY, respell_marks
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
+from json_metadata import safe_load_json
 from utils import file_lock, is_nonverbal_text, is_path_inside
 from ruby_text import RUBY_TAG, RubyCollector
 from alexandria_alignment import (
@@ -172,7 +175,7 @@ from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub
                           preflight_retained_members, validate_retained_member_name)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
-from project_scope_files import capture_scope_file
+from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
 from source_upload_publication import (create_source_upload_stage, publish_completed_upload,
                                      publish_retained_epub_upload, get_retained_epub_name)
 
@@ -243,13 +246,13 @@ from core import (
 from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
-from utils import atomic_json_write, safe_load_json, secure_filename
+from utils import atomic_json_write, secure_filename
 from voice_storage import (raise_book_fault as _raise_script_book_fault, raise_book_record_fault,
                            translate_book_storage_errors, translate_voice_storage_errors)
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=ScriptJSONRoute)
 MAX_SCRIPT_BATCH_ITEMS = 1000
 MAX_MANUAL_REPLY_CHARACTERS = 2 * 1024 * 1024
 MAX_UPLOAD_STORAGE_BYTES = 8 * 1024**3
@@ -2359,7 +2362,7 @@ def _get_script_ingest_status(expected_book_token=None):
     try:
         proof, raw = capture_scope_file(DATA_DIR, relative, limit=4 * 1024 * 1024, include_bytes=True)
         if proof.get('exists'):
-            document = json.loads(raw)
+            document = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
             get_cast_from_data(document['cast'])
             cast = {'status': 'available', 'count': len(document['cast'])}
     except FileNotFoundError:
@@ -3325,7 +3328,7 @@ def get_book_preflight_result(job_id):
     """Read only the latest bounded preflight receipt, bound to its exact job."""
     if not re.fullmatch(r"[0-9a-f]{32}", job_id):
         raise HTTPException(status_code=400, detail="Invalid preflight job.")
-    receipt = safe_load_json(os.path.join(DATA_DIR, "script_preflight.json"), {})
+    receipt = safe_load_json(os.path.join(DATA_DIR, "script_preflight.json"), {}, max_depth=SCRIPT_MAX_JSON_DEPTH)
     if not isinstance(receipt, dict) or receipt.get("job_id") != job_id:
         raise HTTPException(status_code=409, detail="This preflight result is no longer current.")
     response = dict(receipt)
@@ -3700,6 +3703,8 @@ def _snapshot_script_sync(request):
         if not isinstance(checkpoint, dict):
             raise HTTPException(status_code=409, detail="The run has not written a checkpoint yet.")
         entries = completed_script_prefix(checkpoint)
+        if _exceeds_json_depth(entries):
+            _raise_unreadable_annotated_script()
         if not entries:
             raise HTTPException(status_code=409, detail='Nothing is fully finished yet - Step 3 has not completed a window.')
         if any(os.path.lexists(path) for path in (dest, *_get_saved_book_companions(dest))):
@@ -5188,7 +5193,7 @@ def _strict_json(raw):
                 raise ValueError('duplicate JSON key in generation artifact')
             result[key] = value
         return result
-    return json.loads(raw.decode('utf-8'), object_pairs_hook=unique,
+    return loads_bounded(raw.decode('utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=unique,
                       parse_constant=lambda _: (_ for _ in ()).throw(
                           ValueError('invalid numeric constant')))
 
@@ -7388,8 +7393,8 @@ def _start_contextual_review(request, background_tasks, claim_id):
     total_entries = 0
     try:
         with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
-            loaded_entries = json.load(f)
-        if not isinstance(loaded_entries, list) or _exceeds_json_depth(loaded_entries):
+            loaded_entries = load_bounded(f, max_depth=SCRIPT_MAX_JSON_DEPTH)
+        if not isinstance(loaded_entries, list):
             raise ValueError("Annotated script must be a bounded JSON list")
         entries = loaded_entries
         total_entries = len(loaded_entries)
@@ -7496,7 +7501,7 @@ async def get_character_aliases(include_reasons: bool = False):
 
 def _get_visible_aliases():
     # The page saves the whole map back, so an unreadable one must not look empty.
-    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={}, raise_on_recursion=True)
+    aliases = safe_load_json(CHARACTER_ALIASES_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
     if not isinstance(aliases, dict):
         return {}
     # Hide identity rows (NAME -> NAME) — they're inert and only clutter the editor.
@@ -7511,7 +7516,7 @@ def _get_alias_editor():
         saved = get_alias_reasons(CHARACTER_ALIASES_PATH, aliases)
         discoveries = []
         if saved:
-            entries = safe_load_json(SCRIPT_PATH, default=[])
+            entries = safe_load_json(SCRIPT_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, default=[])
             key = get_nickname_book_key(DATA_DIR, SCRIPT_PATH, entries) if entries else None
             if key:
                 discoveries = [dict(variant=variant, canonical=row['canonical'], evidence=row['evidence'])
@@ -7616,7 +7621,7 @@ def get_saved_cast_identity_collisions(document):
 
 def get_current_cast_list():
     _, path = get_current_cast_list_target()
-    document = safe_load_json(path, default=None, raise_on_recursion=True)
+    document = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default=None, raise_on_recursion=True)
     if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
         return {"cast": None}
     provenance = document.get("provenance") or {}
@@ -7647,7 +7652,7 @@ def save_current_cast_list(update: CastListUpdate):
         # Read the provenance being carried forward under the same lock as the
         # write, or a delete or build between them is overwritten by stale data.
         with file_lock(path):
-            previous = safe_load_json(path, default={}, raise_on_recursion=True)
+            previous = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
             collisions = save_cast_list(path, update.cast, provenance, lock=False, kept=get_cast_alias_pairs(previous))
@@ -8648,7 +8653,7 @@ def save_batch_bracket_choice(job):
     model_system = is_model_system_allowed(job)
     with file_lock(path):
         try:
-            meta = json.loads(Path(path).read_bytes())
+            meta = loads_bounded(Path(path).read_bytes(), max_depth=SCRIPT_MAX_JSON_DEPTH)
         except FileNotFoundError:
             meta = None
         if meta is not None and not isinstance(meta, dict):
@@ -8895,7 +8900,7 @@ async def generate_script_batch_resume():
                          "Batch script generation")
 
 
-_MAX_ANNOTATED_SCRIPT_JSON_DEPTH = 64
+_MAX_ANNOTATED_SCRIPT_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
 _JSON_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
 
@@ -8912,29 +8917,20 @@ def _parse_finite_json_float(token):
 
 def _exceeds_json_depth(value, max_depth=_MAX_ANNOTATED_SCRIPT_JSON_DEPTH, *, reject_surrogates=False):
     """Iteratively reject deeply nested JSON (and optionally lone surrogates) (#4080, #4081)."""
-    if reject_surrogates and isinstance(value, str) and _JSON_SURROGATE_RE.search(value):
+    if is_json_depth_exceeded(value, max_depth):
         return True
-    if not isinstance(value, (list, dict)):
+    if not reject_surrogates:
         return False
-    stack = [(value, 1)]
+    stack = [value]
     while stack:
-        item, depth = stack.pop()
-        if depth > max_depth:
-            return True
+        item = stack.pop()
         if isinstance(item, dict):
-            for key, child in item.items():
-                if reject_surrogates and isinstance(key, str) and _JSON_SURROGATE_RE.search(key):
-                    return True
-                if isinstance(child, (list, dict)):
-                    stack.append((child, depth + 1))
-                elif reject_surrogates and isinstance(child, str) and _JSON_SURROGATE_RE.search(child):
-                    return True
-        else:
-            for child in item:
-                if isinstance(child, (list, dict)):
-                    stack.append((child, depth + 1))
-                elif reject_surrogates and isinstance(child, str) and _JSON_SURROGATE_RE.search(child):
-                    return True
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str) and _JSON_SURROGATE_RE.search(item):
+            return True
     return False
 
 
@@ -8956,7 +8952,12 @@ def _read_annotated_script_document():
     """Read and explicitly UTF-8 decode annotated_script.json, or return (None, None) if missing (#4081)."""
     try:
         with open(SCRIPT_PATH, "rb") as stream:
-            script_bytes = stream.read()
+            size = os.fstat(stream.fileno()).st_size
+            if size > MAX_SCRIPT_BYTES:
+                _raise_unreadable_annotated_script()
+            script_bytes = stream.read(size + 1)
+        if len(script_bytes) != size:
+            _raise_unreadable_annotated_script()
     except FileNotFoundError:
         return None, None
     except OSError as exc:
@@ -8964,8 +8965,8 @@ def _read_annotated_script_document():
             raise
         _raise_unreadable_annotated_script(exc)
     try:
-        entries = json.loads(
-            script_bytes.decode("utf-8"),
+        entries = loads_bounded(
+            script_bytes, encoding="utf-8", max_depth=SCRIPT_MAX_JSON_DEPTH,
             parse_constant=_reject_json_constant,
             parse_float=_parse_finite_json_float,
         )
@@ -9258,7 +9259,7 @@ def get_delivery_retry_instruct_context(snapshot):
     """Use generation provenance, never today's optional prose setting."""
     name = Path(three_pass_manifest_path("annotated_script.json")).as_posix()
     raw = snapshot["artifacts"].get(name)
-    manifest = json.loads(raw) if raw is not None else {}
+    manifest = loads_bounded(raw) if raw is not None else {}
     if not isinstance(manifest, dict) or not isinstance(manifest.get("telemetry", {}), dict):
         raise ValueError("Invalid generation context provenance; delivery retry was not started.")
     # Legacy generations predate this optional control and have no surround.

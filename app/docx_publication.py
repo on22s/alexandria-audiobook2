@@ -1,4 +1,5 @@
 """Publish confirmed DOCX originals and receipts before their selectable text."""
+from json_depth import loads_bounded
 import json
 import logging
 import os
@@ -70,7 +71,7 @@ def capture_docx_group(path, *, byte_limit=MAX_ARCHIVE + MAX_TEXT + 65536, cance
                 raise ValueError('Duplicate DOCX receipt field')
             result[key] = value
         return result
-    receipt = json.loads(payloads['receipt'], object_pairs_hook=unique)
+    receipt = loads_bounded(payloads['receipt'], object_pairs_hook=unique)
     fields = {'policy', 'policy_text', 'original_sha256', 'text_sha256', 'warnings',
               'preview_digest', 'version', 'filenames', 'uploaded_filename', 'confirmed'}
     if (not isinstance(receipt, dict) or set(receipt) != fields

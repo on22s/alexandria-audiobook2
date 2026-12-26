@@ -1,5 +1,5 @@
 """Bounded candidate inventory and explicit revision-bound private-stage discard."""
-import json
+from json_depth import loads_bounded
 from pathlib import Path
 
 from adapter_publication import sync_adapter_directory
@@ -43,7 +43,7 @@ def list_sound_candidates(root, *, cancel_check=None):
                 _, raw = capture_scope_file(root,relative+'/candidate.json',include_bytes=True,
                                              limit=MAX_CANDIDATE_METADATA,cancel_check=check)
                 if raw is not None:
-                    value = json.loads(raw,object_pairs_hook=get_unique_json_object)
+                    value = loads_bounded(raw,object_pairs_hook=get_unique_json_object)
                     document = get_sound_candidate_document(raw,value.get('candidate_revision') if isinstance(value,dict) else None)
                     binding = document['binding']; plan = binding['pcm_plan']
                     row.update(status='metadata_ready',candidate_revision=document['candidate_revision'],

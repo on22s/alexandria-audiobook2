@@ -14,6 +14,7 @@ import copy
 from datetime import datetime, timezone
 import hashlib
 import json
+from json_depth import loads_bounded
 import os
 import re
 import stat
@@ -478,7 +479,7 @@ def _read_candidate_events(root):
         events = []
         for line in data.splitlines():
             try:
-                event = json.loads(line.decode("ascii"))
+                event = loads_bounded(line.decode("ascii"))
                 if _is_safe_event(event):
                     events.append(event)
             except (ValueError, TypeError, RecursionError):

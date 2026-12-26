@@ -5,6 +5,7 @@ if __name__ == '__main__':
     from review_startup import install_path_free_excepthook
     install_path_free_excepthook()
 
+from json_depth import CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import argparse
 from script_recovery_facts import three_pass_checkpoint_path, three_pass_manifest_path
 from script_recovery_guard import (RECOVERY_CAST_INVALIDATED_DETAIL, SCRIPT_PATH_NAME,
@@ -100,8 +101,9 @@ from review_script import normalize_text
 from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
+from json_metadata import safe_load_json
 from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
-                   atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
+                   atomic_json_write, is_nonverbal_text, file_lock)
 from review_startup import (get_safe_file_name, get_safe_load_error, get_path_free_text, record_run_refusal,
                             RunRefusal)
 
@@ -148,8 +150,8 @@ def load_default_model_profiles(path=None):
     path = path or DEFAULT_MODEL_PROFILES_PATH
     try:
         with open(path, encoding="utf-8") as handle:
-            loaded = json.load(handle)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            loaded = load_bounded(handle, max_depth=CONFIG_MAX_JSON_DEPTH)
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"Cannot load three-pass model profiles from {get_safe_file_name(path)}: {exc}") from exc
     if not isinstance(loaded, dict) or any(not isinstance(profile, dict)
                                            for profile in loaded.values()):
@@ -667,7 +669,7 @@ def load_cast(path):
     with open(path, "rb") as handle:
         raw = handle.read()
     try:
-        cast = get_cast_from_data(json.loads(raw.decode("utf-8")))
+        cast = get_cast_from_data(loads_bounded(raw.decode("utf-8"), max_depth=SCRIPT_MAX_JSON_DEPTH))
     except ValueError as exc:
         raise ValueError(f"cast file {get_safe_file_name(path)}: {exc}") from exc
     return {**cast, "sha256": hashlib.sha256(raw).hexdigest()}
@@ -4986,7 +4988,7 @@ def _load_admitted_manifest(output_path, receipt):
                 raise ValueError('startup digest changed')
         if pin is None:
             return None
-        manifest = json.loads(raw, object_pairs_hook=_unique_pairs) if raw is not None else None
+        manifest = loads_bounded(raw, object_pairs_hook=_unique_pairs) if raw is not None else None
         if isinstance(manifest, dict) and spec_digest(manifest) == pin:
             return manifest
     except (OSError, ValueError, RecursionError):
@@ -5061,7 +5063,7 @@ def _refuse_checkpoint_replay_over_edited_publication(output_path):
     if raw is None:
         return  # Older checkpoints have no publication receipt.
     try:
-        value = json.loads(raw, object_pairs_hook=_unique_pairs,
+        value = loads_bounded(raw, object_pairs_hook=_unique_pairs,
                            parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid numeric constant')))
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise RuntimeError('Generation manifest is invalid; saved progress was preserved.') from error
@@ -6810,7 +6812,7 @@ def load_three_pass_completion_manifest(path):
     from script_selection_binding import _unique_pairs
     try:
         raw = Path(path).read_bytes()
-        manifest = json.loads(
+        manifest = loads_bounded(
             raw, object_pairs_hook=_unique_pairs,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid numeric constant')))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:

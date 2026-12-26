@@ -9,7 +9,7 @@ Review marks live in casting_marks.json in the data dir (flat JSON, like the
 voice library). Casting a voice uses the existing candidate routes; this module
 only builds the clone entry, in one place for both sources.
 """
-import json
+from json_depth import SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import logging
 import os
 import re
@@ -17,7 +17,8 @@ import uuid
 from datetime import datetime, timezone
 
 from casting_tags import get_voice_tags
-from utils import atomic_json_write, character_voice_seed, file_lock, is_path_inside, safe_load_json
+from json_metadata import safe_load_json
+from utils import atomic_json_write, character_voice_seed, file_lock, is_path_inside
 
 MAX_VOICES = 20000
 MAX_META_BYTES = 64 * 1024
@@ -54,7 +55,7 @@ def _read_meta(path):
     with open(path, 'rb') as handle:
         if os.fstat(handle.fileno()).st_size > MAX_META_BYTES:
             raise ValueError('meta.json is too large')
-        meta = json.loads(handle.read().decode('utf-8'))
+        meta = loads_bounded(handle.read().decode('utf-8'))
     if not isinstance(meta, dict):
         raise ValueError('meta.json is not an object')
     return meta
@@ -172,7 +173,7 @@ def _load_marks_document(marks_path):
         return {}
     try:
         with open(marks_path, 'r', encoding='utf-8') as handle:
-            data = json.load(handle)
+            data = load_bounded(handle, max_depth=SCRIPT_MAX_JSON_DEPTH)
     except (OSError, ValueError) as error:
         raise CastingMarksCorrupt(f'casting marks are unreadable: {error}') from error
     if not isinstance(data, dict):

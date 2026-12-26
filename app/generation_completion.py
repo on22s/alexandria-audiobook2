@@ -1,6 +1,6 @@
 """Read artifact-bound evidence that single-pass book generation finished."""
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import hashlib
-import json
 from pathlib import Path
 from source_encoding import get_decoded_source_text, get_normalized_source_newlines
 
@@ -40,9 +40,9 @@ def get_generation_input(path, *, owning_root=None):
 def get_generation_completion_error(output_path, input_path):
     try:
         output = Path(output_path)
-        manifest = json.loads(Path(str(output) + '.generation_quality.json').read_text(encoding='utf-8'))
+        manifest = loads_bounded(Path(str(output) + '.generation_quality.json').read_text(encoding='utf-8'))
         output_bytes = output.read_bytes()
-        entries = json.loads(output_bytes.decode('utf-8'))
+        entries = loads_bounded(output_bytes.decode('utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH)
         if not isinstance(entries, list) or not entries or any(not isinstance(row, dict) for row in entries):
             return 'Output is not a nonempty script entry list'
         if not isinstance(manifest, dict) or manifest.get('status') != 'complete':

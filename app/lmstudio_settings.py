@@ -12,6 +12,7 @@ managed over SSH instead of the local `lms` CLI (see apply_remote_lmstudio_setti
 """
 
 import json
+from json_depth import CONFIG_MAX_JSON_DEPTH, loads_bounded
 import hashlib
 import ipaddress
 import re
@@ -522,7 +523,7 @@ def predigest_identity_matches(raw, config, section):
     the saved section can be relabelled and reused.
     """
     try:
-        stored = json.loads(raw)
+        stored = loads_bounded(raw, max_depth=CONFIG_MAX_JSON_DEPTH)
     except (TypeError, ValueError):
         return False
     current = get_benchmark_identity(config, section)

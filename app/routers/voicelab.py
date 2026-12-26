@@ -2,6 +2,7 @@ from voice_manifest import is_adapter_named
 import asyncio
 import logging
 import json
+from json_depth import loads_bounded
 import os
 import hashlib
 import shutil
@@ -12,6 +13,7 @@ import time
 import zipfile
 from typing import Dict, List, Literal, Optional
 
+from core import BoundedJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
 from pydantic import field_validator
@@ -50,7 +52,8 @@ from core import (
 from device_utils import get_cuda_device_index, normalize_device
 from review_startup import get_exception_evidence, get_path_free_text, get_safe_error
 from training_preflight import get_training_vram_error, get_training_disk_error
-from utils import atomic_json_write, file_lock, safe_load_json
+from json_metadata import safe_load_json
+from utils import atomic_json_write, file_lock
 from voicelab_language import (
     QWEN_TRAINING_LANGUAGES,
     get_merged_source_labels,
@@ -68,7 +71,7 @@ import diagnostics as diagnostics_module
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=BoundedJSONRoute)
 
 
 ## ── Voice Lab: end-to-end audiobook → named LoRA pipeline ─────────────────────
@@ -121,8 +124,8 @@ def _run_profiler_preflight(command: list[str], env: dict) -> dict:
     report = {}
     for line in reversed(lines):
         try:
-            candidate = json.loads(line)
-        except json.JSONDecodeError:
+            candidate = loads_bounded(line)
+        except ValueError:
             continue
         if isinstance(candidate, dict) and "status" in candidate:
             report = candidate
@@ -249,14 +252,14 @@ def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto", *,
             record_failure('voicelab_probe_unavailable', task='voicelab', resource=rocm_python,
                            exit_code=result.returncode, level=logging.WARNING)
             return {}
-        report = json.loads(lines[-1])
+        report = loads_bounded(lines[-1])
         if check_llama_cpp and report.get("deps", {}).get("llama_cpp"):
             llama_ok, llama_err = _probe_llama_cpp(rocm_python)
             report["deps"]["llama_cpp"] = llama_ok
             if llama_err:
                 report["llama_cpp_error"] = llama_err
         return report
-    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+    except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         record_failure('voicelab_probe_failed', error, task='voicelab', resource=rocm_python,
                        level=logging.WARNING)
         return {}

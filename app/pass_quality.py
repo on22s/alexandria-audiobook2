@@ -47,6 +47,7 @@ from bracket_roles import (BRACKET_SHAPES, SYSTEM_SPEAKER, is_bracket_system_row
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
+                            _CJK_OR_HANGUL_FOLLOW,
                             _DASH_ENGLISH_FORMS, _DASH_HEADING_SHAPE, _DASH_TAG_FORMS,
                             _is_closer_shaped as _is_straight_closer_shaped,
                             HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
@@ -9026,7 +9027,11 @@ def _get_single_closer_checkpoint_words(text):
 
 
 def _iter_checkpoint_word_variants(source):
-    """Yield (row words, source words) pairs a matching saved prefix may take."""
+    """Yield (row tokenizer, source words) for each permitted quote spelling.
+
+    Both tokenizers keep real spaces. Only the row cursor can distinguish
+    a new row after CJK punctuation from a space added inside a row.
+    """
     yield get_checkpoint_source_words, get_checkpoint_source_words(source)
     yield get_checkpoint_source_words, get_checkpoint_source_words(
         _CHECKPOINT_CLOSER_BEFORE_PUNCTUATION.sub(' ', source))
@@ -9035,6 +9040,61 @@ def _iter_checkpoint_word_variants(source):
     yield _get_spaced_checkpoint_words, _get_spaced_checkpoint_words(source)
     if _CHECKPOINT_SINGLE_CLOSER_BEFORE_PUNCT.search(source):
         yield _get_single_closer_checkpoint_words, _get_single_closer_checkpoint_words(source)
+
+
+# Latin text never uses these, so they end a row between two Latin names too.
+_CJK_ONLY_STOPS = frozenset("。！？，；：、")
+_CJK_SPLIT_PUNCT = _CJK_ONLY_STOPS | frozenset("…—–―")
+_CJK_ROW_STOPS = _CJK_SPLIT_PUNCT | frozenset(".!?")
+_CJK_ATTACHED_CLOSE = frozenset(_SENTENCE_CLOSERS + "＂】〕〉》］｝〗〙〛›")
+
+
+def _is_cjk_row_boundary(text, end):
+    """An unspaced row can end after punctuation and its closing marks (#3049)."""
+    if not 0 < end < len(text) or text[end] in _CJK_ATTACHED_CLOSE or text[end] in _CJK_ROW_STOPS:
+        return False
+    stop = end
+    while stop and text[stop - 1] in _CJK_ATTACHED_CLOSE:
+        stop -= 1
+    if not stop or text[stop - 1] not in _CJK_ROW_STOPS:
+        return False
+    # Keep a punctuation run together. Dr.Smith stays intact even in a Chinese sentence.
+    while stop and text[stop - 1] in _CJK_ROW_STOPS:
+        if text[stop - 1] in _CJK_ONLY_STOPS:
+            return True
+        stop -= 1
+    return any(text[index].isalpha()
+               and (_CJK_OR_HANGUL_FOLLOW.match(text, index) or text[index] == "々")
+               for index in (stop - 1, end) if index >= 0)
+
+
+def _get_checkpoint_row_end(target, word, offset, saved):
+    """Advance through source words without turning a row break into a space.
+
+    Only the last word of a row can stop inside a source word. Keep the
+    offset there so a long unspaced paragraph never needs a suffix copy.
+    """
+    for index, part in enumerate(saved):
+        if word == len(target) or not target[word].startswith(part, offset):
+            return None
+        offset += len(part)
+        if offset == len(target[word]):
+            word += 1
+            offset = 0
+        elif index + 1 != len(saved) or not _is_cjk_row_boundary(target[word], offset):
+            return None
+    return word, offset
+
+
+def _are_unspaced_checkpoint_marks_matching(rows, cursor, end, source):
+    """Verify retained marks before admitting a new split across source words."""
+    regions = split_outer_quote_regions(source)
+    if not any(region["type"] == "SPOKEN" for region in regions):
+        return True
+    # Quote regions keep literal marks and omit speech delimiters. A token
+    # comparison that strips marks cannot tell which spelling the row used.
+    region_end, roles_match = _get_region_checkpoint_match(rows, cursor, regions)
+    return region_end == end and roles_match
 
 
 def _get_system_checkpoint_end(rows, cursor, source, analysis):
@@ -9070,20 +9130,33 @@ def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None, 
     return end
 
 
-def _get_checkpoint_word_end(rows, cursor, source, model_system):
+def _get_checkpoint_word_end(rows, cursor, source, model_system, *, final=False):
     if model_system:
         source = _fold_segment_text(source)
     for get_words, target in _iter_checkpoint_word_variants(source):
-        consumed = 0
+        if final and cursor == len(rows) and not target:
+            return cursor
+        word = offset = 0
+        unspaced = kept_mark = False
         for pos in range(cursor, len(rows)):
             if not isinstance(rows[pos], dict) or not isinstance(rows[pos].get("text"), str):
                 return None
             text = rows[pos]["text"]
             words = get_words(_fold_segment_text(text) if model_system else text)
-            if words != target[consumed:consumed + len(words)]:
+            position = _get_checkpoint_row_end(target, word, offset, words)
+            if position is None:
                 break
-            consumed += len(words)
-            if consumed == len(target):
+            word, offset = position
+            # A cut inside a word needs the spelling that keeps every
+            # quote boundary. Stripping marks could merge two spoken pauses.
+            if offset and get_words is not _get_spaced_checkpoint_words:
+                break
+            unspaced = unspaced or bool(offset)
+            kept_mark = kept_mark or bool(_CHECKPOINT_QUOTE_MARK.search(text))
+            if word == len(target) and (not final or pos + 1 == len(rows)):
+                if unspaced and kept_mark and not _are_unspaced_checkpoint_marks_matching(
+                        rows, cursor, pos + 1, source):
+                    break
                 return pos + 1
     return None
 
@@ -10349,7 +10422,7 @@ def _are_exact_system_rows_matching(rows, chunk, analysis, auto_quote_roles, *, 
     return True
 
 
-def _get_region_checkpoint_match(rows, cursor, regions):
+def _get_region_checkpoint_match(rows, cursor, regions, *, source=None):
     """Compare the split before the legacy word check loses quote boundaries.
 
     A row may span successive chunks or split at a bracket paragraph. Compare
@@ -10363,22 +10436,28 @@ def _get_region_checkpoint_match(rows, cursor, regions):
                  else region["text"].split())
         words.extend(parts)
         roles.extend([region["type"]] * len(parts))
-    offset = 0
+    word = offset = 0
     matches = True
+    unspaced = stripped_mark = False
     for pos in range(cursor, len(rows)):
         row = rows[pos]
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
             break
-        saved = (get_checkpoint_source_words(row["text"]) if offset < len(roles) and roles[offset] is None
-                 else row["text"].split())
-        end = offset + len(saved)
-        if not saved or saved != words[offset:end]:
+        strip_quotes = word < len(roles) and roles[word] is None
+        saved = get_checkpoint_source_words(row["text"]) if strip_quotes else row["text"].split()
+        position = _get_checkpoint_row_end(words, word, offset, saved)
+        if not saved or position is None:
             break
-        if not _row_matches_slice_role(row, roles[offset:end], saved if by_word else None):
+        if not _row_matches_slice_role(row, roles[word:word + len(saved)], saved if by_word else None):
             matches = False
-        if end == len(words):
+        word, offset = position
+        unspaced = unspaced or bool(offset)
+        stripped_mark = stripped_mark or (strip_quotes and bool(_CHECKPOINT_QUOTE_MARK.search(row["text"])))
+        if word == len(words):
+            if source is not None and unspaced and stripped_mark and not _are_unspaced_checkpoint_marks_matching(
+                    rows, cursor, pos + 1, source):
+                return None, False
             return pos + 1, matches
-        offset = end
     return None, False
 
 
@@ -10447,10 +10526,7 @@ def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=F
 def _get_saved_range_end(rows, cursor, source, final, *, check_labels=True):
     if not final:
         return _get_ordinary_checkpoint_end(rows, cursor, source, check_labels=check_labels)
-    saved = " ".join(row.get("text", "") for row in rows[cursor:] if isinstance(row, dict))
-    if any(words(saved) == target for words, target in _iter_checkpoint_word_variants(source)):
-        return len(rows)
-    return None
+    return _get_checkpoint_word_end(rows, cursor, source, False, final=True)
 
 
 def _check_ordinary_range_labels(rows, cursor, end, chunks, analyses):
@@ -10485,7 +10561,7 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
     regions = _get_range_checkpoint_regions(chunks, analyses)
     region_matched = False
     if regions is not None:
-        split_end, matches = _get_region_checkpoint_match(rows, cursor, regions)
+        split_end, matches = _get_region_checkpoint_match(rows, cursor, regions, source=source)
         if split_end is not None:
             if not matches or (final and split_end != len(rows)):
                 return None
@@ -21534,6 +21610,9 @@ def _match_displayed_object(text):
 def _matches_region_partition(regions, entries, *, protected_report=(), model_system=False):
     """Match successive rows to exact source slices without splitting protected quotes."""
     index = 0
+    # _match_displayed_object supplies the protected spans in source order.
+    protected = iter(protected_report)
+    span = next(protected, None)
     for region_index, region in enumerate(regions):
         source = region["text"]
         cursor = 0
@@ -21548,10 +21627,13 @@ def _matches_region_partition(regions, entries, *, protected_report=(), model_sy
             if not isinstance(text, str) or not text or not source.startswith(text, cursor):
                 return False
             end = cursor + len(text)
-            if end < len(source) and not source[end].isspace():
+            if end < len(source) and not source[end].isspace() and not _is_cjk_row_boundary(source, end):
                 return False
-            if region_index == 1 and any(start < end < stop for start, stop in protected_report):
-                return False
+            if region_index == 1:
+                while span and span[1] <= end:
+                    span = next(protected, None)
+                if span and span[0] < end:
+                    return False
             cursor = end
             while cursor < len(source) and source[cursor].isspace():
                 cursor += 1

@@ -4,6 +4,7 @@ Imports for optional cue inspection stay inside the read/validate functions so
 ordinary book selection without a manifest needs no audio decoder imports.
 """
 import json
+from json_depth import loads_bounded
 from pathlib import Path
 
 from json_metadata import get_metadata_json_bytes, get_unique_json_object
@@ -68,7 +69,7 @@ def get_sound_design_registry(raw):
     if not isinstance(raw, bytes) or not 1 <= len(raw) <= MAX_REGISTRY_BYTES:
         raise ValueError('Cue registry exceeds its byte limit or is empty')
     try:
-        document = json.loads(raw.decode('utf-8'), object_pairs_hook=get_unique_json_object,
+        document = loads_bounded(raw.decode('utf-8'), object_pairs_hook=get_unique_json_object,
                               parse_constant=_refuse_nonfinite)
         get_sound_design_registry_bytes(document)
     except (UnicodeError, ValueError, TypeError, RecursionError):

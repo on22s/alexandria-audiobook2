@@ -1,4 +1,5 @@
 """Snapshot-bound word comparison against the current book's source."""
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import copy
 import hashlib
 import json
@@ -164,8 +165,8 @@ def _get_saved_script_strip_front_matter(data_dir, origin):
             raise ValueError('Source preparation settings are unavailable.') from error
         if meta_proof.get('exists') and meta_raw is not None:
             try:
-                meta = json.loads(meta_raw)
-            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as error:
+                meta = loads_bounded(meta_raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
+            except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError, ValueError) as error:
                 raise ValueError('Source preparation settings are unavailable.') from error
             if not isinstance(meta, dict):
                 raise ValueError('Source preparation settings are unavailable.')
@@ -304,7 +305,7 @@ def get_selected_source_words(source, source_sha256, strip_front_matter, proof):
 @lru_cache(maxsize=1)
 def _get_cached_diff(snapshot, sources, entries_json):
     """Keep only the winning diff for one verified comparison. First wins ties."""
-    entries = json.loads(entries_json)
+    entries = loads_bounded(entries_json, max_depth=SCRIPT_MAX_JSON_DEPTH)
     return min(((index, word_diff(text, entries)) for index, text in enumerate(sources)),
                key=lambda item: len(item[1]['hunks']))
 
@@ -312,8 +313,8 @@ def _get_cached_diff(snapshot, sources, entries_json):
 def _script_comparison_words(script_bytes):
     """The published script's comparison words, or None when unreadable."""
     try:
-        rows = json.loads(script_bytes)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError):
+        rows = loads_bounded(script_bytes, max_depth=SCRIPT_MAX_JSON_DEPTH)
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError, TypeError):
         return None
     if not isinstance(rows, list) or not rows:
         return None

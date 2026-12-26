@@ -129,7 +129,7 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
                 return loads(value,*args,**kwargs)
 
             with patch.object(lora,'LORA_DATASETS_DIR',str(root)), \
-                 patch.object(lora.json,'loads',side_effect=paused_loads):
+                 patch.object(json,'loads',side_effect=paused_loads):
                 result = await self._upload_while_paused(lora.router,'/api/lora/upload_dataset','dataset.zip',document,attempted,release,worker_ids)
             self.assertEqual(
                 {'status':'uploaded','dataset_id':'dataset','sample_count':10,'metadata_count':10},

@@ -1,6 +1,6 @@
 """Owned book/take capture and exact export PCM for a private sound mix."""
 from contextlib import contextmanager
-import json
+from json_depth import CONFIG_MAX_JSON_DEPTH, loads_bounded
 import math
 from pathlib import Path
 import time
@@ -48,7 +48,7 @@ def ensure_sound_design_audio_capture(root, directory, expected_context, *,
         proof,raw=capture_scope_file(root,'config.json',include_bytes=True,limit=2*1024**2,cancel_check=check)
         if proof!=snapshot['binding']['files']['config.json']:
             raise ValueError('Sound settings changed before capture')
-        config=json.loads(raw,object_pairs_hook=get_unique_json_object) if raw is not None else {}
+        config=loads_bounded(raw, max_depth=CONFIG_MAX_JSON_DEPTH, object_pairs_hook=get_unique_json_object) if raw is not None else {}
         if not isinstance(config,dict) or not isinstance(config.get('tts',{}),dict):
             raise ValueError('Invalid sound pause settings')
         settings=config.get('tts',{})

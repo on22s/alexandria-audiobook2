@@ -1,4 +1,5 @@
 """Bounded session evidence; reading it never probes or decodes a delivery."""
+from json_depth import loads_bounded
 import copy
 import hashlib
 import json
@@ -113,7 +114,7 @@ def get_export_input_revision(root, book_token, capture=None):
         if not state_info.get('exists') or state_raw is None:
             return unavailable
         else:
-            state = json.loads(state_raw)
+            state = loads_bounded(state_raw)
         if not isinstance(state, dict):
             return unavailable
         if '_source_scope' not in state:

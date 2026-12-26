@@ -1,5 +1,5 @@
 """Durable registration evidence for completed batch-trained adapters."""
-import json
+from json_depth import load_bounded
 import math
 import os
 import re
@@ -38,7 +38,7 @@ def get_batch_registration_intent(models_dir, dataset_id):
     if not os.path.exists(path):
         return None
     with open(path, encoding='utf-8') as handle:
-        record = json.load(handle)
+        record = load_bounded(handle)
     if (not isinstance(record, dict) or type(record.get('version')) is not int or record['version'] != 1
             or record.get('dataset_id') != dataset_id
             or not isinstance(record.get('adapter_id'), str)
@@ -81,7 +81,7 @@ def get_batch_registration_entry(models_dir, dataset_id, source):
     validate_adapter_artifacts(adapter, require_training_meta=True)
     weights_sha = get_file_sha256(os.path.join(adapter, 'adapter_model.safetensors'))
     with open(os.path.join(adapter, 'training_meta.json'), encoding='utf-8') as handle:
-        metadata = json.load(handle)
+        metadata = load_bounded(handle)
     if not isinstance(metadata, dict):
         raise ValueError('Malformed pending registration training metadata')
     expected = record.get('checkpoint_sha256') or metadata.get('checkpoint_sha256')
@@ -188,7 +188,7 @@ def restart_incomplete_batch_registration(models_dir, dataset_id, source, adapte
         if os.path.islink(prior):
             raise ValueError('Batch history record must not be a symlink')
         with open(prior, encoding='utf-8') as handle:
-            if json.load(handle) != record:
+            if load_bounded(handle) != record:
                 raise ValueError('Batch intent history conflicts with recovery evidence')
     else:
         atomic_json_write(record, prior, allow_nonatomic_fallback=False)

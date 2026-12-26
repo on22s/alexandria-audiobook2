@@ -9,7 +9,7 @@ from pathlib import Path
 from script_recovery_facts import (get_saved_script_recovery_manifest, has_selected_source_checkpoint,
                                    has_selected_source_state, is_checkpoint_from_different_source,
                                    three_pass_manifest_path)
-from utils import safe_load_json
+from json_metadata import safe_load_json
 
 RECOVERY_CAST_INVALIDATED = 'script_generation_roster_cast_invalidated'
 RECOVERY_CAST_INVALIDATED_DETAIL = (

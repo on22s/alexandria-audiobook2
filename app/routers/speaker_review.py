@@ -1,4 +1,5 @@
 """Native, explicitly started speaker-label reviews and individually approved aliases."""
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
 import asyncio
 import contextlib
 import copy
@@ -13,6 +14,7 @@ import stat
 import time
 from typing import Literal
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
@@ -32,9 +34,8 @@ from speaker_review import (SCHEMA, SOURCE_REVISION, PROMPT, MODES, MAX_PAIRS, M
     validate_verdict, make_reviewer)
 from utils import atomic_json_write, file_lock
 from task_ownership import (acquire_task_slot, ensure_task_ownership_directory, TaskOwnershipBusy)
-from voice_config_store import is_voice_config_depth_exceeded
 
-router = APIRouter(prefix='/api/speaker_review', tags=['speaker_review'])
+router = APIRouter(route_class=ScriptJSONRoute, prefix='/api/speaker_review', tags=['speaker_review'])
 TASK = 'speaker_review'
 LIMITS = {'max_pairs': MAX_PAIRS, 'max_attempts': MAX_ATTEMPTS, 'modes': list(MODES)}
 MAX_INPUT_BYTES = 128 * 1024 * 1024
@@ -137,13 +138,11 @@ def _has_lone_surrogate(value):
     return False
 
 
-def _loads_json(raw):
+def _loads_json(raw, *, max_depth=SCRIPT_MAX_JSON_DEPTH):
     try:
-        parsed = json.loads(raw, parse_constant=_reject_non_finite, parse_float=_parse_finite_float)
-    except RecursionError:
+        parsed = loads_bounded(raw, max_depth=max_depth, parse_constant=_reject_non_finite, parse_float=_parse_finite_float)
+    except (JSONDepthError, RecursionError):
         raise ValueError('Review input JSON is too deeply nested') from None
-    if is_voice_config_depth_exceeded(parsed):
-        raise ValueError('Review input JSON is too deeply nested')
     if _has_lone_surrogate(parsed):
         raise ValueError('Review input JSON must not contain lone surrogates')
     return parsed
@@ -165,7 +164,7 @@ def _load_review_config():
     _require_plain_optional_file(core.CONFIG_PATH)
     try:
         return load_app_config(core.CONFIG_PATH)
-    except RecursionError:
+    except (JSONDepthError, RecursionError):
         raise ValueError('Review input JSON is too deeply nested') from None
 
 
@@ -308,7 +307,7 @@ def _inputs_locked(reference_name=None, *, recover=True, pending_detail=None):
             safe = _require_saved_book_name(reference_name)
             paths.append(os.path.join(core.SCRIPTS_DIR, safe + '.json'))
         state_raw = _read_bytes(Path(core.DATA_DIR) / 'state.json', missing=True)
-        state = _loads_json(state_raw) if state_raw else {}
+        state = _loads_json(state_raw, max_depth=STATE_MAX_JSON_DEPTH) if state_raw else {}
         input_path = state.get('input_file_path') if isinstance(state, dict) else None
         if isinstance(input_path, str) and input_path and _is_plain_regular_file(input_path):
             paths.append(input_path)
@@ -364,7 +363,7 @@ def _source_data(source, state, script_raw, checkpoint):
 
 def _capture_locked(selection):
     state_raw = _read_bytes(Path(core.DATA_DIR) / 'state.json', missing=True)
-    state = _loads_json(state_raw) if state_raw is not None else {}
+    state = _loads_json(state_raw, max_depth=STATE_MAX_JSON_DEPTH) if state_raw is not None else {}
     if not isinstance(state, dict):
         raise ValueError('Book state must be an object')
     script_raw = _read_bytes(core.SCRIPT_PATH, missing=True)
@@ -561,7 +560,7 @@ def _options():
     sources = []
     with _inputs_locked():
         state_raw = _read_bytes(Path(core.DATA_DIR) / 'state.json', missing=True)
-        state = _loads_json(state_raw) if state_raw else {}
+        state = _loads_json(state_raw, max_depth=STATE_MAX_JSON_DEPTH) if state_raw else {}
         if not isinstance(state, dict):
             raise ValueError('Invalid book state')
         script_raw = _read_bytes(core.SCRIPT_PATH, missing=True)

@@ -1,6 +1,6 @@
 """Bounded owned take decoding with the Editor's pinned Pydub PCM choices."""
 import io
-import json
+from json_depth import loads_bounded
 import re
 from pathlib import Path
 
@@ -45,7 +45,7 @@ def load_sound_design_take(root, relative, *, cancel_check=None, max_pcm_bytes=M
                 input_source=source,cancellation_errors=(ExportCancelled,AudioGenerationCancelled))
         raw=run(['ffprobe','-v','error','-select_streams','a:0','-show_entries',
             'stream=sample_rate,channels,sample_fmt,bits_per_sample,codec_name','-of','json','fd:'],65536)
-        document=json.loads(raw,object_pairs_hook=get_unique_json_object,
+        document=loads_bounded(raw,object_pairs_hook=get_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite take metadata')))
         streams=document.get('streams') if isinstance(document,dict) else None
         if not isinstance(streams,list) or len(streams)!=1 or not isinstance(streams[0],dict):

@@ -7,6 +7,7 @@ probing runs a bounded owned subprocess that only reports import
 presence and CUDA devices — it never loads the model, never performs
 inference, and never downloads anything (unknown stays not-ready).
 """
+from json_depth import loads_bounded
 import hashlib
 import json
 import logging
@@ -462,7 +463,7 @@ def _get_model_json(path):
     if len(raw) != size or len(raw) > _MAX_CONFIG_BYTES:
         raise ValueError("Qwen model metadata changed or exceeds its bound.")
     try:
-        return json.loads(raw.decode("utf-8"))
+        return loads_bounded(raw.decode("utf-8"))
     except (ValueError, RecursionError) as error:
         raise ValueError("Qwen model metadata is unreadable.") from error
 
@@ -1078,8 +1079,8 @@ def _read_worker_result(result_path, max_result_bytes):
     if len(data) > max_result_bytes:
         raise ValueError("Qwen alignment result exceeds its size limit.")
     try:
-        doc = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        doc = loads_bounded(data.decode("utf-8"))
+    except ValueError as error:
         raise ValueError("Qwen alignment result is malformed.") from error
     if not isinstance(doc, dict) or doc.get("ok") is not True:
         message = _sanitize_worker_message(doc.get("error")) if isinstance(doc, dict) else None
@@ -1105,7 +1106,7 @@ def _read_worker_error(result_path):
     try:
         with Path(result_path).open("rb") as stream:
             data = stream.read(1024**2 + 1)
-        doc = json.loads(data.decode("utf-8"))
+        doc = loads_bounded(data.decode("utf-8"))
         message = doc.get("error") if isinstance(doc, dict) else None
         return _sanitize_worker_message(message)
     except Exception:

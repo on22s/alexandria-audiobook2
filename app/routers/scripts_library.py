@@ -1,3 +1,4 @@
+from json_depth import STATE_MAX_JSON_DEPTH, is_json_depth_exceeded, SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from book_state_transaction import ensure_saved_book_state
 from chunk_status_journal import get_chunk_status_journal_path
 from generation_checkpoint_shards import get_generation_checkpoint_artifacts
@@ -19,6 +20,7 @@ from book_state_transaction import (ExportTransactionError, allow_damaged_export
 from publication_source import (get_publication_source_path, get_publication_source_capture,
                                 get_saved_publication_source_bytes)
 
+from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -60,8 +62,9 @@ from editor_poll_snapshot import get_snapshot_digest
 from completed_review_receipt import get_review_entries_fingerprint
 from speaker_repair import apply_speaker_selections, build_speaker_review
 from content_repair import apply_content_selections, build_content_review
+from json_metadata import safe_load_json
 from utils import (atomic_json_write, backup_file_with_timestamp, file_lock,
-                   get_timestamped_backup_path, is_generic_speaker, safe_load_json,
+                   get_timestamped_backup_path, is_generic_speaker,
                    secure_filename)
 from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
@@ -76,29 +79,8 @@ from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditio
 
 
 logger = logging.getLogger("AlexandriaUI")
-router = APIRouter()
+router = APIRouter(route_class=ScriptJSONRoute)
 _DEFAULT_GET_SAVED_BOOK_ID = _get_saved_book_id
-_MAX_SCRIPT_JSON_DEPTH = 64
-
-
-def _check_json_depth(value, max_depth: int = _MAX_SCRIPT_JSON_DEPTH) -> None:
-    """Reject deeply nested JSON containers iteratively before recursive deepcopy or encoding."""
-    frames = [iter((value,))]
-    while frames:
-        try:
-            item = next(frames[-1])
-        except StopIteration:
-            frames.pop()
-            continue
-        if type(item) is dict:
-            children = iter(item.values())
-        elif type(item) is list:
-            children = iter(item)
-        else:
-            continue
-        if len(frames) > max_depth:
-            raise RecursionError('JSON nesting exceeds maximum depth.')
-        frames.append(children)
 
 
 def _capture_saved_book_metadata(safe_name: str):
@@ -110,8 +92,7 @@ def _capture_saved_book_metadata(safe_name: str):
             limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True,
         )
         if meta_raw is not None:
-            raw_value = safe_load_json(meta_path, default=None, content=meta_raw, raise_on_recursion=True)
-            _check_json_depth(raw_value)
+            raw_value = safe_load_json(meta_path, max_depth=SCRIPT_MAX_JSON_DEPTH, default=None, content=meta_raw, raise_on_recursion=True)
             metadata = raw_value if isinstance(raw_value, dict) else {}
         else:
             metadata = {}
@@ -460,13 +441,15 @@ class ScriptSaveRequest(BaseModel):
 def validate_book_json_bytes(raw, expected_type, status_code, label):
     """Refuse corrupt stored JSON before a book transaction publishes anything."""
     try:
-        value = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        limit = SCRIPT_MAX_JSON_DEPTH if expected_type is list else STATE_MAX_JSON_DEPTH
+        value = loads_bounded(raw, max_depth=limit)
+    except (ValueError, RecursionError) as error:
         raise HTTPException(status_code=status_code,
                             detail=f"{label} contains malformed JSON; repair the file before continuing.") from error
     if not isinstance(value, expected_type):
         shape = "an entry list" if expected_type is list else "an object"
         raise HTTPException(status_code=status_code, detail=f"{label} must contain {shape}.")
+    return value
 
 
 def _saved_repair_binding(path, old_bytes, new_bytes):
@@ -561,7 +544,7 @@ def _saved_book_strip_front_matter(active_state, script_bytes, source_path):
     """Capture the book's own strip_front_matter policy for .meta.json."""
     from literal_policy import get_literal_policy
     try:
-        entries = json.loads(script_bytes)
+        entries = loads_bounded(script_bytes, max_depth=SCRIPT_MAX_JSON_DEPTH)
         policy = get_literal_policy(entries)
     except (ValueError, TypeError, UnicodeError, RecursionError):
         entries, policy = None, None
@@ -582,7 +565,7 @@ def _saved_book_strip_front_matter(active_state, script_bytes, source_path):
                 SCRIPTS_DIR, f'{Path(member_name).stem}.meta.json',
                 limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True)
             if raw_meta is not None:
-                loaded_meta = json.loads(raw_meta)
+                loaded_meta = loads_bounded(raw_meta, max_depth=SCRIPT_MAX_JSON_DEPTH)
                 if isinstance(loaded_meta, dict) and type(loaded_meta.get('strip_front_matter')) is bool:
                     return loaded_meta['strip_front_matter']
         except (OSError, ValueError, TypeError, RecursionError):
@@ -612,7 +595,7 @@ def _save_script_sync(request):
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=409, detail=(
                 'Active script requires inspection; existing files were preserved.')) from error
-        validate_book_json_bytes(script_bytes, list, 422, "Active script")
+        active_entries = validate_book_json_bytes(script_bytes, list, 422, "Active script")
         try:
             active_state = _read_selection_state(DATA_DIR, required=False)
             bracket_roles = get_book_bracket_roles(active_state)
@@ -641,7 +624,7 @@ def _save_script_sync(request):
                     selected['source_sha256'], source_path=selected['source_path'])
                 if hashlib.sha256(script_bytes).hexdigest() != published_script_hash:
                     raise ValueError('Changed script has no verified edit provenance')
-                if parse_script_binding(binding_raw)['published_entries_sha256'] != get_review_entries_fingerprint(json.loads(script_bytes)):
+                if parse_script_binding(binding_raw)['published_entries_sha256'] != get_review_entries_fingerprint(active_entries):
                     raise ValueError('Script binding entry fingerprint is inconsistent')
         except (OSError, ValueError, TypeError, RecursionError) as error:
             raise HTTPException(status_code=409, detail=(
@@ -817,11 +800,10 @@ def _load_script_sync(request: ScriptLoadRequest):
         except (OSError, ValueError, TypeError, RecursionError) as error:
             raise HTTPException(status_code=409, detail=(
                 'Saved script identity requires inspection; existing files were preserved.')) from error
-        validate_book_json_bytes(script_bytes, list, 400, "Saved script")
+        load_entries = validate_book_json_bytes(script_bytes, list, 400, "Saved script")
         script_sha256 = script_info.get('sha256') if script_info.get('exists') else None
         if script_sha256 is None:
             script_sha256 = hashlib.sha256(script_bytes).hexdigest()
-        load_entries = json.loads(script_bytes)
         if request.expected_revision is not None:
             try:
                 from collection_overview import compute_saved_book_revision
@@ -933,6 +915,8 @@ def _load_script_sync(request: ScriptLoadRequest):
         state.pop(MODEL_SYSTEM_KEY, None)
         if model_system:
             state[MODEL_SYSTEM_KEY] = True
+        if is_json_depth_exceeded(state):
+            _refuse_inspection("Active book state requires inspection; existing files were preserved.")
         replacements = {os.path.relpath(SCRIPT_PATH, DATA_DIR): script_bytes,
                         "state.json": json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")}
         if _ledger_raw is not None:
@@ -1069,8 +1053,7 @@ def _preflight_saved_script_sync(name: str, request: ScriptPreflightRequest):
         safe_name = _require_saved_book_name(name)
         script_bytes = _capture_saved_script_bytes(f"{safe_name}.json", name=name)
         try:
-            entries = json.loads(script_bytes.decode("utf-8"))
-            _check_json_depth(entries)
+            entries = loads_bounded(script_bytes.decode("utf-8"), max_depth=SCRIPT_MAX_JSON_DEPTH)
         except (ValueError, RecursionError) as exc:
             raise HTTPException(status_code=422, detail=f"Saved script '{name}' is not valid JSON.") from exc
         if not isinstance(entries, list):
@@ -1132,8 +1115,7 @@ def get_repair_script_snapshot(path):
     """Parse and hash the same captured script bytes for preview and apply."""
     script_bytes = _capture_saved_script_bytes(os.path.basename(path))
     try:
-        entries = json.loads(script_bytes.decode("utf-8"))
-        _check_json_depth(entries)
+        entries = loads_bounded(script_bytes.decode("utf-8"), max_depth=SCRIPT_MAX_JSON_DEPTH)
     except (ValueError, RecursionError) as exc:
         _raise_invalid_repair_script(exc)
     if not isinstance(entries, list):

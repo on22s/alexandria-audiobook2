@@ -26,7 +26,7 @@ class HiFiTTSCompletionTests(unittest.TestCase):
         self.corpus=self.root/'ab_test_runtime/corpora/hifitts/9017';self.work=self.root/'ab_test_runtime/hifitts_9017_eval'
         self.split,self.build=write_hifitts_fixture(self.root,self.corpus,self.work)
         (self.root/'run_chains/lib').mkdir(parents=True);(self.root/'app/experiments').mkdir(parents=True)
-        for relative in ('run_chains/lib/stage.sh','run_chains/lib/server_cleanup.sh','app/experiments/ljspeech_completion.py','app/experiments/stop_gate_completion.py','app/adapter_artifacts.py'):shutil.copyfile(REPO/relative,self.root/relative)
+        for relative in ('run_chains/lib/stage.sh','run_chains/lib/server_cleanup.sh','app/experiments/ljspeech_completion.py','app/experiments/stop_gate_completion.py','app/adapter_artifacts.py','app/json_depth.py'):shutil.copyfile(REPO/relative,self.root/relative)
         source=Path(os.environ.get('HIFITTS_SOURCE',str(REPO/'run_chains/hifitts_9017_20260913.sh')));shutil.copyfile(source,self.root/'run_chains/chain.sh')
         gate=self.work/'stop_check/verify_adapter_stops.json';gate.parent.mkdir();gate.write_text('{"passed":true}')
         queue=self.root/'gpu_job.sh';queue.write_text('#!/bin/bash\nshift\nexec "$@"\n');queue.chmod(0o755)

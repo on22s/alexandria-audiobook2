@@ -39,6 +39,7 @@ the process survives to restore prior bytes.
 import errno
 import hashlib
 import json
+from json_depth import JSONDepthError, STATE_MAX_JSON_DEPTH, loads_bounded
 import logging
 import os
 import re
@@ -375,7 +376,6 @@ def get_readaloud_timing_preference(data_dir):
     there), but its charset is still bounded so persisted state is
     always a safe token.
     """
-    import json as _json
     path = os.path.join(data_dir, "readalong_timing.json")
     try:
         data = read_bounded_metadata_bytes(path)
@@ -390,7 +390,7 @@ def get_readaloud_timing_preference(data_dir):
         return {"timing_mode": "auto", "timing_device": "auto",
                 "timing_language": None}
     try:
-        raw = _json.loads(data.decode("utf-8"))
+        raw = loads_bounded(data.decode("utf-8"))
     except (ValueError, UnicodeError, RecursionError) as error:
         raise ValueError(
             "Persisted timing preference is corrupt (unreadable JSON); "
@@ -511,8 +511,8 @@ def get_validated_epub_receipt(raw):
     if not isinstance(raw, bytes) or not raw or len(raw) > 1024 * 16:
         raise ValueError("EPUB read-aloud receipt is empty or oversized.")
     try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        doc = loads_bounded(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, JSONDepthError, RecursionError) as error:
         raise ValueError("EPUB read-aloud receipt is malformed.") from error
     if not isinstance(doc, dict):
         raise ValueError("EPUB read-aloud receipt is malformed.")
@@ -1807,24 +1807,7 @@ def get_retained_epub_candidate_path(source_txt, cancel_check=None, *, origin_ha
 # re-serializes one near the recursion limit. Without this bound the only
 # limit is the decoder's, which runs about two stack frames deeper than that
 # write (#2459).
-_MAX_JSON_DOCUMENT_DEPTH = 100
-
-
-def _is_nested_deeper_than(value, limit):
-    """Whether a decoded JSON value nests more than `limit` containers.
-
-    The top-level object is depth 1. The walk keeps its own stack, so the
-    check cannot itself reach the recursion limit.
-    """
-    pending = [(value, 1)]
-    while pending:
-        item, depth = pending.pop()
-        children = item.values() if isinstance(item, dict) else item
-        if depth > limit:
-            return True
-        pending.extend((child, depth + 1) for child in children
-                       if isinstance(child, (dict, list)))
-    return False
+_MAX_JSON_DOCUMENT_DEPTH = STATE_MAX_JSON_DEPTH
 
 
 def _read_bounded_json_document(path, cancel_check):
@@ -1849,7 +1832,9 @@ def _read_bounded_json_document(path, cancel_check):
     if raw is None:
         return None, None
     try:
-        doc = json.loads(raw)
+        doc = loads_bounded(raw)
+    except JSONDepthError:
+        return None, f"nests deeper than {_MAX_JSON_DOCUMENT_DEPTH} levels"
     except (ValueError, RecursionError) as error:
         # UnicodeDecodeError and json.JSONDecodeError are ValueErrors, and the
         # integer-string conversion limit raises a plain ValueError, so every
@@ -1857,8 +1842,6 @@ def _read_bounded_json_document(path, cancel_check):
         return None, f"is not valid JSON ({error.__class__.__name__})"
     if not isinstance(doc, dict):
         return None, "is not a JSON object"
-    if _is_nested_deeper_than(doc, _MAX_JSON_DOCUMENT_DEPTH):
-        return None, f"nests deeper than {_MAX_JSON_DOCUMENT_DEPTH} levels"
     return doc, None
 
 

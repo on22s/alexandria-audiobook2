@@ -1,4 +1,5 @@
 """Kernel task leases coordinate admission and stale-state recovery across servers."""
+from json_depth import load_bounded
 from contextlib import contextmanager
 import errno
 import hashlib
@@ -123,7 +124,7 @@ def _load_task_resources(path):
     try:
         with path.open('rb') as source:
             source.seek(1)
-            value = json.load(source)['resources']
+            value = load_bounded(source)['resources']
         if isinstance(value, list) and all(isinstance(item, str) and os.path.isabs(item) for item in value):
             return {get_task_resource_path(item) for item in value}
     except (OSError, ValueError, KeyError, TypeError):

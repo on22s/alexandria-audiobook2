@@ -337,7 +337,7 @@ class VoiceSuggestionValidationTests(unittest.TestCase):
                         if "Jos\\u00e9" in raw:
                             self.assertTrue(any("Jos\u00e9" in item["msg"] for item in detail), detail)
                         if kind == "deep":
-                            self.assertIn("<nested>", json.dumps(detail))
+                            self.assertIn("JSON nesting exceeds maximum supported depth", detail[0]["msg"])
             self.assertEqual(before, {path: path.read_bytes() for path in tracked})
         # Also cover bytes, BaseException with surrogate, and list depth cap directly.
         self.assertEqual(r"\xff\xfe", app_module._sanitize_validation_detail(b"\xff\xfe"))
