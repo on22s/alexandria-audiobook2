@@ -2123,6 +2123,17 @@ _NESTED_CLOSERS = frozenset(closer for pairs in (PAIRED, [spec[1:3] for spec in 
                             for _, closer in pairs)
 
 
+# Local curly elisions (`give ‘em a hand`, `rock ‘n roll`, `rock ‘n’ roll`,
+# #3322) shared with `pass_quality` (Rule 15).
+LOCAL_ELISION_RE = re.compile(r"(?<=[A-Za-z] )‘(?:(?:em|n)(?= [a-z])|n(?=’))")
+# Additional dash-line-only elision boundaries (`Get ‘em — said the boys’.`,
+# `He said “I saw ‘em” — said Ann.`), never used in `pass_quality` (#3322).
+_SECONDARY_ELISION_RE = re.compile(
+    rf"(?<=[A-Za-z] )‘(?:em|n)(?=[!?,.;:…]?(?:[{HORIZONTAL_SPACE}]+[—–]"
+    rf"|[{re.escape(''.join(sorted(_NESTED_CLOSERS - {'’'})))}]))"
+)
+
+
 def get_nested_quote_matcher(text, *, secondary=False):
     """Return a typed matcher for one bounded slice of source text.
 
@@ -2153,6 +2164,8 @@ def get_nested_quote_matcher(text, *, secondary=False):
             closes = bool(stack and mark in pairs[opener] and pos not in english)
             if (mark not in marks
                     or (mark == "’" and (opener != "‘" or text[pos + 1:pos + 2].isalnum()))
+                    or (secondary and mark == "‘" and opener != "‚"
+                        and (LOCAL_ELISION_RE.match(text, pos) or _SECONDARY_ELISION_RE.match(text, pos)))
                     or ((mark in ('"', '＂', '“') or secondary and mark == "”")
                         and is_inch_mark(text, pos, mark, secondary and closes, opener=opener))):
                 if not stack:
@@ -4200,7 +4213,7 @@ def _split_dash_line_with_break(text, start, end):
 _QUOTE_TURN_GAP = re.compile(rf"([,;:.!?…]*)[{HORIZONTAL_SPACE}]*({_DASH_MARK_PATTERN})?[{HORIZONTAL_SPACE}]*")
 
 
-def _get_quote_first_reading(masked, close, stopped, parts):
+def _get_quote_first_reading(masked, close, stopped, parts, *, later_quotes=()):
     """-> the parts of a turn that begins with a quotation, or None if the reply must choose them.
 
     The quotation can be the whole speech (`— « Va ! » dit Paul, et il
@@ -4220,7 +4233,43 @@ def _get_quote_first_reading(masked, close, stopped, parts):
         return parts
     if _DASH_MARK_RE.search(masked, gap.end(), limit):
         return None  # A later dash can resume the speech.
+    if any(start >= gap.end() for start, _ in later_quotes):
+        return None  # A later quote can resume the speech or name a title.
     return [("SPOKEN", parts[0][1], gap.end(1)), ("NARRATOR", gap.end(), limit)]
+
+
+def get_inner_stop(text, start, end):
+    """-> the last character of this quotation before its closing marks (`,` in `“Go,”`)."""
+    return text[start:end].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))[-1:]
+
+
+def _rstrip_index(text, end, chars):
+    """-> `end` stepped back past any trailing characters in `chars` without slicing from 0."""
+    while end > 0 and text[end - 1] in chars:
+        end -= 1
+    return end
+
+
+def _has_quotation_with_its_own_tag(line, nested, parts):
+    """Does a quotation that begins a new sentence of this line have a reporting clause of its own?
+
+    `—her mother’s hat—and went. “Good-bye,” she said.` can be a wrapped line
+    of narration. In `— Il a crié « Au feu ! » dit Paul.` the words before the
+    quotation introduce it, so the clause reports the whole turn.
+    """
+    trim = HORIZONTAL_SPACE + ","
+    tagged = {_rstrip_index(line, end, trim)
+              for (role, _, end), (following, _, _) in zip(parts, parts[1:], strict=False)
+              if role == "SPOKEN" and following == "NARRATOR"}
+    for start, end in nested:
+        before = _rstrip_index(line, start, HORIZONTAL_SPACE)
+        if not before or line[before - 1] not in ".!?…—–":
+            continue
+        # The verb of the clause can be unknown (`“Who is it?” she asked, trembling.`).
+        if end in tagged or (not tagged and get_inner_stop(line, start, end) in tuple(",!?…")
+                             and line[end:].lstrip(HORIZONTAL_SPACE)[:1].islower()):
+            return True
+    return False
 
 
 def get_dash_line_reading(text, start, end):
@@ -4252,11 +4301,13 @@ def get_dash_line_reading(text, start, end):
     parts, ambiguous, first, tails = _split_dash_line_with_break(masked, 0, len(masked))
     if not masked[:spans[0][0]].strip(HORIZONTAL_SPACE):
         a, b = spans[0]
-        stopped = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))[-1:] in tuple(".,!?…")
-        settled = _get_quote_first_reading(masked, b, stopped, parts)
+        stopped = get_inner_stop(line, a, b) in tuple(".,!?…")
+        settled = _get_quote_first_reading(masked, b, stopped, parts, later_quotes=spans[1:])
         if settled is None:
             return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
         parts = settled
+    elif _has_quotation_with_its_own_tag(line, spans, parts):
+        return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
     return ([(role, start + a, start + b) for role, a, b in parts], ambiguous,
             (start + first[0], start + first[1]) if first else None,
             [(start + a, start + b) for a, b in tails],
