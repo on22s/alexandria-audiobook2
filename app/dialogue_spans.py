@@ -562,7 +562,7 @@ _DASH_SUBJECT_VERBS = (
     f"{_GERMAN_REPORTING_VERBS}|"
     # Polish
     "powiedział|powiedziała|powiedzieli|odparł|odparła|odpowiedział|"
-    "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|"
+    "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|wyjaśniła|"
     "zawołał|zawołała|szepnął|szepnęła|krzyknął|krzyknęła|rzekł|rzekła"
 )
 _DASH_ENGLISH_VERBS = (
@@ -581,7 +581,7 @@ _DASH_ANCHOR_VERBS = _DASH_ENGLISH_VERBS + "|" + (
     # Spanish (preterite, imperfect, present)
     # First-person forms are speech in a dash line (`— ..., digo, ...`), so
     # they are deliberately absent (#2329 finding 2).
-    "dijo|decía|decíamos|decían|dice|dijeron|dicen|"
+    "dijo|decía|decíamos|decían|dice|dijeron|dicen|contó|"
     "díjole|díjoles|díjome|díjote|díjose|"
     "respondió|respondía|respondían|responde|respondieron|responden|"
     "contestó|contestaba|contestaban|contesta|contestaron|contestan|"
@@ -2113,6 +2113,108 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     if _is_glued_opener_shaped(text, next_position):
         return False
     return _is_closer_shaped(text, next_position)
+
+
+_NESTED_MARK_RE = re.compile("[" + re.escape("".join(sorted(
+    _PAIRED_MARKS | {c for _, op, cl, _ in _OTHER_PAIRED_SPECS for c in (op, cl)}))) + "]")
+
+
+_NESTED_CLOSERS = frozenset(closer for pairs in (PAIRED, [spec[1:3] for spec in _OTHER_PAIRED_SPECS])
+                            for _, closer in pairs)
+
+
+def get_nested_quote_matcher(text, *, secondary=False):
+    """Return a typed matcher for one bounded slice of source text.
+
+    At an opener, return the closing index or -1 for a broken pair. An
+    orphan closer also gives -1. Other characters give None. The evidence
+    reader handles single quotes separately, including their apostrophes.
+    """
+    pairs = {key: set(value) for key, value in _CLOSERS_BY_OPENER.items()}
+    directions = [get_guillemet_direction(text)]
+    if secondary:
+        for _, opener, closer, _ in _OTHER_PAIRED_SPECS:
+            pairs.setdefault(opener, set()).add(closer)
+        directions.append(_chevron_direction(text, "‹", "›"))
+    marks = set(pairs).union(*pairs.values())
+    for _, closer in directions:
+        pairs.pop(closer, None)
+    english = classify_german_high_marks(text)[1] if "„" in text else ()
+    # The top opener determines the next step. If a walk fails, every
+    # still-open level will fail again from the same mark (#3926).
+    lost = set()
+
+    def find_close(start):
+        stack = []
+        levels = []
+        for pos in range(start, len(text)):
+            mark = text[pos]
+            opener = stack[-1] if stack else None
+            closes = bool(stack and mark in pairs[opener] and pos not in english)
+            if (mark not in marks
+                    or (mark == "’" and (opener != "‘" or text[pos + 1:pos + 2].isalnum()))
+                    or ((mark in ('"', '＂', '“') or secondary and mark == "”")
+                        and is_inch_mark(text, pos, mark, secondary and closes, opener=opener))):
+                if not stack:
+                    return None
+                continue
+            if stack:
+                if (pos, opener) in lost:
+                    break
+                levels[-1].append((pos, opener))
+                if closes:
+                    stack.pop()
+                    levels.pop()
+                    if not stack:
+                        return pos
+                    continue
+            if mark not in pairs:
+                break
+            stack.append(mark)
+            levels.append([])
+        lost.update(*levels)
+        return -1
+
+    return find_close
+
+
+def _mask_inner_quotes(text):
+    """Also locate the first unmatched mark and the first real broken quote.
+
+    A lone `‘` or `’` can be an apostrophe (`‘em`), so it does not break a
+    paired quotation by itself.
+    """
+    if not _NESTED_MARK_RE.search(text):
+        return text, [], None, None
+    find_close = get_nested_quote_matcher(text, secondary=True)
+    spans = []
+    chars = list(text)
+    pos = 0
+    unmatched = broken = None
+    while pos < len(text):
+        close = find_close(pos)
+        if close is None or close < 0:
+            if close is not None:
+                if unmatched is None:
+                    unmatched = pos
+                if broken is None and text[pos] not in ("‘", "’"):
+                    broken = pos
+            pos += 1
+            continue
+        spans.append((pos, close + 1))
+        chars[pos:close + 1] = "x" * (close + 1 - pos)
+        pos = close + 1
+    return "".join(chars), spans, unmatched, broken
+
+
+def get_masked_inner_quotes(text):
+    """Hide complete quoted passages, including their dashes and tags.
+
+    Return the equal-length mask and half-open spans in this line or
+    quotation body. None in place of the spans signals an unmatched mark.
+    """
+    masked, spans, unmatched, _broken = _mask_inner_quotes(text)
+    return masked, spans if unmatched is None else None
 
 
 def _has_non_inch_high_mark(text, start, end, inches):
@@ -4095,6 +4197,72 @@ def _split_dash_line_with_break(text, start, end):
     return parts, unverified, first_break, unverified_ranges
 
 
+_QUOTE_TURN_GAP = re.compile(rf"([,;:.!?…]*)[{HORIZONTAL_SPACE}]*({_DASH_MARK_PATTERN})?[{HORIZONTAL_SPACE}]*")
+
+
+def _get_quote_first_reading(masked, close, stopped, parts):
+    """-> the parts of a turn that begins with a quotation, or None if the reply must choose them.
+
+    The quotation can be the whole speech (`— « Va ! » dit Paul, et il
+    sortit.`) or its first words (`— «Лалку» читал Вася, — сказал он.`). Only
+    a tag right after it, or a dash before that tag, settles which one.
+    """
+    gap = _QUOTE_TURN_GAP.match(masked, close)
+    limit = len(masked.rstrip(HORIZONTAL_SPACE + "\r"))
+    if gap.end() >= limit:
+        return parts
+    tagged = len(parts) > 1
+    if tagged and parts[0][2] > gap.end(1):
+        return None if stopped else parts
+    if not tagged:
+        return None
+    if gap.group(2):
+        return parts
+    if _DASH_MARK_RE.search(masked, gap.end(), limit):
+        return None  # A later dash can resume the speech.
+    return [("SPOKEN", parts[0][1], gap.end(1)), ("NARRATOR", gap.end(), limit)]
+
+
+def get_dash_line_reading(text, start, end):
+    """Split a line outside nested quotes and return original source offsets.
+
+    The last value lists the nested quotes. None says that the marks do not
+    settle the line, so the reply chooses its boundaries.
+    """
+    line = text[start:end]
+    masked, spans, _unmatched, broken = _mask_inner_quotes(line)
+    if broken is not None:
+        # A missing mark can put any later tag inside the speech. Keep the
+        # known opening before the first possible tag or lost mark, and let
+        # the reply choose only the tail.
+        _, _, first, _ = _split_dash_line_with_break(masked, 0, broken)
+        tail = start + (first[1] if first else broken)
+        return [("SPOKEN", start, end)], True, (start, tail), [(tail, end)], None
+    if not spans:
+        # A lone ‘ can be an apostrophe (`‘em`).
+        return (*_split_dash_line_with_break(text, start, end), [])
+    # A stop just inside the closing mark ends the speech before a tag
+    # (`« Va ! » dit Paul.`). Leave it visible in the closing mark's place.
+    chars = list(masked)
+    for a, b in spans:
+        body = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))
+        if body[-1:] in tuple(",!?…") or body.endswith("..."):
+            chars[b - 1] = "…" if body.endswith("...") else body[-1]
+    masked = "".join(chars)
+    parts, ambiguous, first, tails = _split_dash_line_with_break(masked, 0, len(masked))
+    if not masked[:spans[0][0]].strip(HORIZONTAL_SPACE):
+        a, b = spans[0]
+        stopped = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))[-1:] in tuple(".,!?…")
+        settled = _get_quote_first_reading(masked, b, stopped, parts)
+        if settled is None:
+            return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
+        parts = settled
+    return ([(role, start + a, start + b) for role, a, b in parts], ambiguous,
+            (start + first[0], start + first[1]) if first else None,
+            [(start + a, start + b) for a, b in tails],
+            [(start + a, start + b) for a, b in spans])
+
+
 def split_dash_line(text, start, end):
     """Split one dash-opened line body into (parts, ambiguous).
 
@@ -4105,7 +4273,7 @@ def split_dash_line(text, start, end):
     reporting-verb tag evidence. Single shared rule for `dialogue_spans` and
     `pass_quality` (#2329).
     """
-    parts, ambiguous, _break, _ranges = _split_dash_line_with_break(text, start, end)
+    parts, ambiguous, _break, _ranges, _quotes = get_dash_line_reading(text, start, end)
     return parts, ambiguous
 
 
@@ -4125,7 +4293,7 @@ def dash_line_opening_prefixes(text, convention=None, weak_dash=None, *, ambiguo
     """Return the speech before each line's first interior break."""
     prefixes = []
     for match in iter_dash_lines(text, convention, weak_dash):
-        _parts, ambiguous, first_break, _ranges = _split_dash_line_with_break(
+        _parts, ambiguous, first_break, _ranges, _quotes = get_dash_line_reading(
             text, match.start(1), match.end(1))
         if ambiguous_only and not ambiguous:
             continue
@@ -4152,7 +4320,7 @@ def dash_line_unverified_tails(text, convention=None, weak_dash=None):
     """
     ranges = []
     for match in iter_dash_lines(text, convention, weak_dash):
-        _parts, ambiguous, _break, tails = _split_dash_line_with_break(
+        _parts, ambiguous, _break, tails, _quotes = get_dash_line_reading(
             text, match.start(1), match.end(1))
         if ambiguous:
             ranges.extend(tails)
@@ -4173,7 +4341,7 @@ def dash_line_unverified_ranges(text, convention=None, weak_dash=None):
     """
     ranges = []
     for match in iter_dash_lines(text, convention, weak_dash):
-        _parts, ambiguous, first_break, tails = _split_dash_line_with_break(
+        _parts, ambiguous, first_break, tails, _quotes = get_dash_line_reading(
             text, match.start(1), match.end(1))
         if not ambiguous:
             continue
