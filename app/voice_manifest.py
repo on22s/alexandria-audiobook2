@@ -340,11 +340,17 @@ def _get_saved_adapter_asset_path(family, parts):
 
 
 def get_saved_recording_file_info(asset_path):
-    """Inspect the saved recording for a join with an unavailable adapter list."""
+    """Inspect the saved recording for a join with an unavailable adapter list.
+
+    Return None only if the adapter folder is missing and may have been renamed."""
     family, parts = _get_adapter_asset_location(asset_path, for_join=True)
     if family is not None:
         asset_path = _get_saved_adapter_asset_path(family, parts)
-    return get_bounded_asset_file_info(asset_path, recording=True)
+        try:
+            (family / parts[0]).lstat()
+        except FileNotFoundError:
+            return None
+    return get_bounded_asset_file_info(asset_path, recording=True)[0]
 
 
 @contextmanager

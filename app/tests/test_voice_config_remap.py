@@ -1,6 +1,7 @@
 """Voice-config remap is order-independent for chains and fails loud on cycles."""
 import contextlib
 import copy
+import errno
 from functools import partial
 import io
 import itertools
@@ -261,7 +262,7 @@ class ChosenVoiceTests(unittest.TestCase):
             busy = set()
             with unittest.mock.patch("voice_manifest.ensure_adapter_asset_file_info", side_effect=TimeoutError) as wait:
                 for name in ("old_a", "old_b"):
-                    self.assertTrue(review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, name, "ref_sample.wav"))}, {}, busy))
+                    self.assertIsNone(review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, name, "ref_sample.wav"))}, {}, busy))
             self.assertEqual(({os.path.normcase(os.path.realpath(folder))}, 1), (busy, wait.call_count))
 
     def test_a_busy_join_checks_each_recording_before_saving_the_winner(self):
@@ -296,6 +297,101 @@ class ChosenVoiceTests(unittest.TestCase):
                             self.assertEqual(str(first if data == b"RIFF" else alternate), saved["Alice"].get("ref_audio"))
                             self.assertEqual(1, wait.call_count)
 
+    def test_a_busy_join_prefers_a_verified_voice_to_a_missing_recording(self):
+        import adapter_checkpoint_transaction as checkpoint
+        from utils import file_lock
+
+        with tempfile.TemporaryDirectory() as folder:
+            models = Path(folder).resolve() / "lora_models"
+            self.save_adapter(models / "current")
+            nested = models / "current/refs"
+            nested.mkdir()
+            (nested / "empty.wav").touch()
+            (nested / "good.wav").write_bytes(b"RIFF")
+            working = Path(folder, "working.wav")
+            working.write_bytes(b"RIFF")
+            manifest = models / "manifest.json"
+            manifest.write_text('[{"id":"current","previous_ids":["old"]}]', encoding="utf-8")
+            config = Path(folder, "voices.json")
+            check = partial(checkpoint.ensure_adapter_checkpoint, timeout=0)
+            names = {"Al": "Alice", "Allie": "Alice"}
+            with file_lock(str(manifest)), unittest.mock.patch.object(checkpoint, "ensure_adapter_checkpoint", side_effect=check):
+                old_good = str(models / "old/refs/good.wav")
+                for path in (nested / "gone.wav", models / "deleted/refs/gone.wav", models / "old/refs/empty.wav", old_good):
+                    for cached in (False, True):
+                        with self.subTest(path=path, cached=cached):
+                            is_usable = partial(review._is_voice_usable, config={}, busy_folders=set())
+                            if cached:
+                                self.assertTrue(is_usable({**self.CLONE, "ref_audio": str(nested / "good.wav")}))
+                            cards = {"Alice": self.UNSET, "Al": {**self.CLONE, "ref_audio": str(path)},
+                                     "Allie": {**self.CLONE, "ref_audio": str(working)}}
+                            config.write_text(json.dumps(cards), encoding="utf-8")
+                            review._remap_voice_config(str(config), names, is_usable=is_usable)
+                            self.assertEqual(str(working), json.loads(config.read_text(encoding="utf-8"))["Alice"].get("ref_audio"))
+                kept = self.join({"Alice": self.UNSET, "Al": {**self.CLONE, "ref_audio": old_good}},
+                                 is_usable=partial(review._is_voice_usable, config={}, busy_folders=set()))
+                self.assertEqual(old_good, kept["Alice"].get("ref_audio"))
+            self.assertTrue(review._is_voice_usable(kept["Alice"], {}))
+
+    def test_a_join_keeps_the_first_unresolved_voice_only_if_every_member_can_still_speak(self):
+        def usability(card):
+            return {"old.wav": None, "other.wav": None, "empty.wav": False}.get(card.get("ref_audio"), True)
+
+        names = {"Al": "Alice", "Allie": "Alice"}
+        group = {"type": "ensemble", "members": ["Bob", "Carol"]}
+        cards = {"Alice": {"voice": "Aiden", "seed": -1}, "Al": group, "Bob": {**self.CLONE, "ref_audio": "old.wav"},
+                 "Carol": self.RYAN, "Allie": {**self.CLONE, "ref_audio": "other.wav"}}
+        self.assertEqual(group, self.join(cards, names, is_usable=usability)["Alice"])
+        self.assertEqual(self.SERENA, self.join({**cards, "Allie": self.SERENA}, names, is_usable=usability)["Alice"])
+        invalid = {**cards, "Carol": {**self.CLONE, "ref_audio": "empty.wav"}}
+        self.assertEqual(cards["Allie"], self.join(invalid, names, is_usable=usability)["Alice"])
+
+    def test_a_missing_recording_does_not_take_over_while_the_adapter_list_is_busy(self):
+        """Only a missing adapter folder can mean a new name. A file that is gone from its folder is gone."""
+        import adapter_checkpoint_transaction as checkpoint
+        from adapter_publication import NAMING_PUBLICATION_JOURNAL
+        from utils import file_lock
+
+        with tempfile.TemporaryDirectory() as folder:
+            models = Path(folder).resolve() / "lora_models"
+            self.save_adapter(models / "now")
+            (models / "now/takes").mkdir()
+            manifest = models / "manifest.json"
+            manifest.write_text('[{"id":"now","previous_ids":["old"]}]', encoding="utf-8")
+            good = Path(folder, "good.wav")
+            for recording in (good, models / "loose.wav"):
+                recording.write_bytes(b"RIFF")
+            quick_check = partial(checkpoint.ensure_adapter_checkpoint, timeout=0)
+            (models / NAMING_PUBLICATION_JOURNAL).write_text("{}", encoding="utf-8")
+            for name, expected in (("now/gone.wav", False), ("now/takes/gone.wav", False), ("now/lost/gone.wav", False),
+                                   ("gone.wav", False), ("loose.wav", True), ("old/ref_sample.wav", None),
+                                   ("old/takes/ref.wav", None)):
+                for busy in (set(), {os.path.normcase(str(models))}):
+                    with self.subTest(name, cached=bool(busy)), file_lock(str(manifest)), \
+                            unittest.mock.patch.object(checkpoint, "ensure_adapter_checkpoint", side_effect=quick_check):
+                        cards = {"Alice": self.UNSET, "Al": {**self.CLONE, "ref_audio": str(models / name)},
+                                 "Allie": {**self.CLONE, "ref_audio": str(good)}}
+                        is_usable = partial(review._is_voice_usable, config={}, busy_folders=busy)
+                        joined = self.join(cards, {"Al": "Alice", "Allie": "Alice"}, is_usable=is_usable)
+                        self.assertEqual(str(models / name if expected else good), joined["Alice"].get("ref_audio"))
+                        self.assertIs(is_usable(cards["Al"]), expected)
+
+    def test_a_list_in_another_folder_does_not_claim_a_recording_in_a_subfolder(self):
+        from voice_manifest import get_adapter_asset_family
+        with tempfile.TemporaryDirectory() as folder:
+            library = Path(folder).resolve() / "library"
+            self.save_adapter(library / "now/takes")
+            (library / "manifest.json").write_text("[{", encoding="utf-8")
+            self.assertIsNone(get_adapter_asset_family(str(library / "now/takes/ref_sample.wav")))
+            self.assertTrue(review._is_voice_usable({**self.CLONE, "ref_audio": str(library / "now/takes/ref_sample.wav")}, {}))
+
+    def test_a_network_share_that_does_not_answer_keeps_the_voice(self):
+        card = {**self.CLONE, "ref_audio": str(Path("share", "ref.wav").resolve())}
+        for error, kept in ((errno.ETIMEDOUT, True), (errno.EIO, False)):
+            with self.subTest(error), unittest.mock.patch("voice_manifest.get_bounded_asset_file_info",
+                                                        side_effect=OSError(error, os.strerror(error))):
+                self.assertIs(review._is_voice_usable(card, {}), kept)
+
     def test_nested_recordings_wait_only_once_for_the_same_adapter_list(self):
         import adapter_checkpoint_transaction as checkpoint
         from delivery_clips import get_voice_asset_sha256
@@ -326,7 +422,7 @@ class ChosenVoiceTests(unittest.TestCase):
                             checkpoint, "ensure_adapter_checkpoint", side_effect=quick_check) as wait:
                         self.assertTrue(is_usable({**self.CLONE, "ref_audio": str(nested)}))
                         if aliases:
-                            self.assertTrue(is_usable({**self.CLONE, "ref_audio": str(models / "old/sub/ref_sample.wav")}))
+                            self.assertIsNone(is_usable({**self.CLONE, "ref_audio": str(models / "old/sub/ref_sample.wav")}))
                         self.assertFalse(is_usable({**self.CLONE, "ref_audio": str(models.parent / "missing.wav")}))
                         cards = {"Alice": self.UNSET, "Al": {**self.CLONE, "ref_audio": str(empty)},
                                  "Allie": {**self.CLONE, "ref_audio": str(alternate)}}
@@ -455,6 +551,13 @@ class ChosenVoiceTests(unittest.TestCase):
             self.assertTrue(review._is_voice_usable({**self.CLONE, "ref_audio": nested}, {}))
             with self.assertRaises(ValueError):
                 get_adapter_asset_snapshot(nested, recording=True)
+
+            # The link itself can also be the only folder named lora_models.
+            models.rename(Path(folder, "library"))
+            models.symlink_to(Path(folder, "library"), target_is_directory=True)
+            self.assertTrue(review._is_voice_usable({**self.CLONE, "ref_audio": str(models / "now/real/ref.wav")}, {}))
+            with self.assertRaises(ValueError):
+                get_adapter_asset_snapshot(str(models / "now/real/ref.wav"), recording=True)
 
     def test_a_damaged_or_waiting_adapter_list_does_not_cost_a_voice_its_recording(self):
         """A join keeps the recording even while publication or a damaged list blocks playback."""
