@@ -14,7 +14,7 @@ from audio_take_history import _ensure_metadata_depth
 from take_retention import (KEY as RETAINED_TAKE_KEY, get_retained_audio_paths,
     get_retained_take_bytes, MAX_BOOK_RECEIPT_BYTES)
 
-FIELDS = frozenset(("status", "audio_path", "audio_revision", "take", "error", "drift", "outlier", "pronunciation_receipt", "synthesis_receipt",
+FIELDS = frozenset(("status", "_prior_done", "audio_path", "audio_revision", "take", "error", "drift", "outlier", "pronunciation_receipt", "synthesis_receipt",
                     "speech_verification", "speech_verification_failure", "speech_verification_recheck", "speech_retry_attempts", "take_publication", RETAINED_TAKE_KEY))
 logger = logging.getLogger(__name__)
 
@@ -121,10 +121,54 @@ class ChunkStatusJournal:
         self._versions = None
         self._rows = None
         self._by_uid = None
+        self._uid_index = None
         self._audio_references = None
         self._sequence = 0
         self._prefix = None
         self._compacted = False
+
+    @staticmethod
+    def get_row_for_save(row):
+        """Expire recovery evidence when the render ends, including on a full edit."""
+        if "_prior_done" in row and row.get("status") != "generating":
+            row = row.copy()
+            del row["_prior_done"]
+        return row
+
+    class RecoveryChanged(Exception):
+        """The selected voice or recording changed before the status write."""
+
+        def __init__(self, indices):
+            super().__init__("Interrupted recording changed before recovery")
+            self.indices = indices
+
+    @staticmethod
+    def get_recovery_fields(manager, row, chunks, journal):
+        """Return fields and an optional final check for this locked UID transition."""
+        from publication_chunks import get_interrupted_chunk_statuses, get_prior_done_evidence
+        from timeline_anchors import build_uid_index, resolve_timeline_anchors
+
+        starting = row.get("status") != "generating"
+        # Null rules out recovery, even with an old publication proof. A
+        # missing key identifies renders started before we recorded this.
+        fallback = {"_prior_done": None} if starting else {"status": "pending"}
+        if starting and row.get("status") != "done":
+            return fallback, None
+        if journal is None:
+            positions = build_uid_index(chunks)
+        else:
+            # get_row has just loaded both under the same file lock.
+            chunks, positions = journal._rows, journal._uid_index
+        try:
+            index = positions[row["uid"]]
+            if starting:
+                voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), uid_index=positions)
+                return {"_prior_done": get_prior_done_evidence(manager, row, index, voices)}, None
+            decisions = get_interrupted_chunk_statuses(manager, chunks, only_index=index, uid_index=positions)
+            return {"status": decisions[index]}, decisions.ensure_current if decisions[index] == "done" else None
+        except (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
+            # Unavailable evidence prevents restoration, never a fresh render.
+            return fallback, None
 
     def _get_versions(self):
         return (get_chunk_state_file_version(self.snapshot),
@@ -198,12 +242,16 @@ class ChunkStatusJournal:
                 if not compacted:
                     if uid not in by_uid:
                         raise ValueError("Chunk status journal UID is missing")
-                    by_uid[uid].update(changes)
+                    by_uid[uid] = self.get_row_for_save({**by_uid[uid], **changes})
             if complete != journal:
                 logger.warning("Ignoring uncommitted trailing chunk status bytes: %s", self.path)
                 if prefix is None:
                     prefix = complete
+        rows = list(by_uid.values())
         self._rows, self._by_uid = rows, by_uid
+        # Status deltas cannot move lines. Rebuild once per snapshot, never
+        # copy every row to resolve a voice timeline for a single UID.
+        self._uid_index = {uid: index for index, uid in enumerate(by_uid)}
         self._audio_references = Counter(
             get_chunk_audio_key(self.snapshot, path) for row in rows
             for path in (row.get("audio_path"), *get_retained_audio_paths(row)))
@@ -268,7 +316,7 @@ class ChunkStatusJournal:
                 or not set(changes).issubset(FIELDS)):
             raise ValueError("Invalid chunk status update")
         previous = self._by_uid[uid]
-        updated = {**previous, **copy.deepcopy(changes)}
+        updated = self.get_row_for_save({**previous, **copy.deepcopy(changes)})
         retained_bytes = self._retained_bytes - get_retained_take_bytes(previous) + get_retained_take_bytes(updated)
         if retained_bytes > MAX_BOOK_RECEIPT_BYTES:
             raise ValueError('Prior-take metadata is full. Disable automatic history before editing more lines.')
@@ -283,8 +331,10 @@ class ChunkStatusJournal:
         for path in after_paths:
             self._audio_references[get_chunk_audio_key(self.snapshot, path)] += 1
         self._retained_bytes = retained_bytes
-        self._by_uid[uid].update(copy.deepcopy(changes))
-        return copy.deepcopy(self._by_uid[uid])
+        # Keep the shared object in the ordered rows and the UID index.
+        previous.clear()
+        previous.update(updated)
+        return copy.deepcopy(updated)
 
     def save_compacted(self, rows, save_snapshot=None, before_replace=None):
         """Journal the target hash before atomically replacing the snapshot."""

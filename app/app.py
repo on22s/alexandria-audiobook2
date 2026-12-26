@@ -81,18 +81,26 @@ def reset_stuck_chunks():
     if not chunks:
         return 0
 
+    from chunk_status_journal import ChunkStatusJournal
     from publication_chunks import get_interrupted_chunk_statuses
-    pending_count = 0
-    restored_count = 0
-    for index, target in get_interrupted_chunk_statuses(project_manager, chunks).items():
-        chunks[index]["status"] = target
-        if target == "done":
-            restored_count += 1
-        else:
-            pending_count += 1
-    reset_count = pending_count + restored_count
+    decisions = get_interrupted_chunk_statuses(project_manager, chunks)
+    reset_count = len(decisions)
     if reset_count:
-        project_manager.save_chunks(chunks)
+        for index, target in decisions.items():
+            chunks[index]["status"] = target
+        # Each veto removes at least one stale take. Keep the other lines
+        # eligible and check them again at the next snapshot replacement.
+        while "done" in decisions.values():
+            try:
+                project_manager.save_chunks(chunks, before_replace=decisions.ensure_current)
+                break
+            except ChunkStatusJournal.RecoveryChanged as error:
+                for index in error.indices:
+                    chunks[index]["status"] = decisions[index] = "pending"
+        else:
+            project_manager.save_chunks(chunks)
+        restored_count = sum(target == "done" for target in decisions.values())
+        pending_count = reset_count - restored_count
         if pending_count:
             print(f"Startup: reset {pending_count} stuck 'generating' chunk(s) to 'pending'")
         if restored_count:

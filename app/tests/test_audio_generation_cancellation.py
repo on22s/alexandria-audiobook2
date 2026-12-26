@@ -30,12 +30,13 @@ class AudioGenerationCancellationTests(unittest.TestCase):
             config = root/'config.json'
             config.write_text(json.dumps({'tts': {'mode': 'local', 'parallel_workers': 1}}))
             manager = ProjectManager(tmp)
+            (root / "voicelines" / "previous").mkdir()
             (root/'voice_config.json').write_text(json.dumps({'NARRATOR': {'type': 'custom', 'voice': 'Ryan'}}))
             rows = []
             for i in range(count):
-                sf.write(root/f'prior-{i}.wav', np.full(2400, .1), 24000)
+                sf.write(root/f'voicelines/previous/prior-{i}.wav', np.full(2400, .1), 24000)
                 rows.append(dict(id=i, uid=f'line-{i}', speaker='NARRATOR', text=f'Synthetic line {i}.',
-                    instruct='', status='done', audio_path=f'prior-{i}.wav', audio_revision=f'prior-revision-{i}', error=None))
+                    instruct='', status='done', audio_path=f'voicelines/previous/prior-{i}.wav', audio_revision=f'prior-revision-{i}', error=None))
             manager.save_chunks(rows); rows = copy.deepcopy(manager.load_chunks())
             state = copy.deepcopy(core.process_state)
             for entry in state.values(): entry['running'] = False

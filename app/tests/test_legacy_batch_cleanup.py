@@ -80,7 +80,7 @@ class LegacyBatchCleanupTests(unittest.TestCase):
             saved = manager.load_chunks()
             refs = list(published)
             for i in (0, 1):
-                self.assertEqual("pending", saved[i]["status"])
+                self.assertEqual("done", saved[i]["status"])
                 self.assertEqual(refs[i], saved[i]["audio_path"])
                 self.assertEqual({"keep": "ABC"[i]}, saved[i]["custom"])
                 self.assertEqual(120, saved[i]["pause_after"])
@@ -438,7 +438,7 @@ class LegacyBatchCleanupTests(unittest.TestCase):
             for rel, data in published.items():
                 self.assertEqual(data, (root / rel).read_bytes())
             saved = manager.load_chunks()
-            self.assertEqual(["pending", "pending"], [saved[i]["status"] for i in (0, 1)])
+            self.assertEqual(["done", "done"], [saved[i]["status"] for i in (0, 1)])
 
     def test_unprintable_secondary_repr_preserves_original_engine_error(self):
         # A secondary exception whose __repr__ throws but whose __str__ is
@@ -543,8 +543,8 @@ class LegacyBatchCleanupTests(unittest.TestCase):
     def test_healthy_owner_retires_stages_and_restores_owned_done(self):
         # With a real healthy AudioGenerationOwner active, a partial-write
         # engine failure must retire the owned stages and the owned reset
-        # must restore the rows' original done status (not the unowned
-        # pending reset), preserving published audio and references.
+        # must restore the rows' original done status, preserving published
+        # audio and references.
         from audio_generation_owner import (AudioGenerationOwner,
                                             ensure_audio_generation_owner,
                                             get_audio_generation_owner,
