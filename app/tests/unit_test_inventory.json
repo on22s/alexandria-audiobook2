@@ -13042,6 +13042,18 @@
     , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_two_saves_of_different_books_at_the_same_moment_both_work"
     , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_without_a_limit_a_step_still_refuses_at_once"
   ]
+  , "test_issue_3914_accented_name_period": [
+    "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_accent_match_requires_the_resolved_speaker_to_be_a_direct_cast_name"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_combining_stress_mark_alias_source_matches_main_key_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_continuation_tag_with_accented_name_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_cyrillic_greek_turkish_and_punctuated_accented_names_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_folded_initial_or_abbreviation_does_not_overrule_a_valid_reply"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_issue_3914_reproducer_jose_matches_ascii_cast_before_period"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_period_guard_still_blocks_initials_aliases_partials_abbreviations_and_distinct_letters"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_period_needs_a_complete_tag_before_using_the_accent_match"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_quoted_nickname_then_surname_with_verblike_word_keeps_speaker_open"
+    , "tests.test_issue_3914_accented_name_period.AccentedNameBeforePeriodTests.test_reverse_direction_plain_tag_matches_accented_cast_before_period"
+  ]
   , "test_issue_3942_editor_idle_cancel": [
     "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_keeps_only_a_take_that_would_be_made_again"
     , "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_leaves_a_line_that_another_server_changed_meanwhile"
@@ -18188,6 +18200,13 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
+  ]
+  , "test_property_issue_3914_accented_name": [
+    "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_non_accent_distinct_characters_never_fold_before_period"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_partial_multiword_cast_name_still_blocked_before_period"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_period_tag_matches_non_period_tag_for_accent_variant_cast_names"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_title_abbreviations_never_fold_onto_accented_cast_names"
+    , "tests.test_property_issue_3914_accented_name.AccentedNamePeriodPropertyTests.test_uses_the_shared_profile"
   ]
   , "test_property_json_depth": [
     "tests.test_property_json_depth.JsonDepthRuleTests.test_scanned_depth_is_the_depth_of_the_parsed_document"
