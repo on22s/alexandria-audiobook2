@@ -16,7 +16,7 @@ _SENTENCE = st.lists(_SAFE_WORDS, min_size=4, max_size=8).map(lambda ws: " ".joi
 
 _SOURCE_DIVIDERS = st.sampled_from((
     "***", "* * *", "＊ ＊ ＊", "_", "__", "___", "_ _ _",
-    "〇 〇 〇", "〇〇〇", "〇\u3000〇\u3000〇", "---", "◇", "◆", "⁂",
+    "〇 〇 〇", "〇〇〇", "〇\u3000〇\u3000〇", "---", "◇", "◆", "⁂", "[──✦──]", "(* * *)",
 ))
 _REWRITE_DIVIDERS = st.sampled_from((
     None, "***", "**_", "* * *", "_", "__", "___", "____",
@@ -42,6 +42,8 @@ class DividerPropertyTests(unittest.TestCase):
              source_div="***", edit="**_", with_system=True)
     @example(first="Alice walked to the door.", second="Bob opened the window.",
              source_div="***", edit="〇", with_system=False)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="[──✦──]", edit=None, with_system=True)
     @example(first="Alice walked to the door.", second="Bob opened the window.",
              source_div="__", edit=None, with_system=True)
     @example(first="Alice walked to the door.", second="Bob opened the window.",

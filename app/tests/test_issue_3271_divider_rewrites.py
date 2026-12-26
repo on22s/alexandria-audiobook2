@@ -1,7 +1,9 @@
 """Step 1 scene-divider symbol rewrites and drops (#3271). Synthetic text only."""
 import copy
+import json
 import unittest
 from dataclasses import replace
+from pathlib import Path
 
 import pass_quality as pq
 import three_pass_generate as worker
@@ -562,6 +564,69 @@ class DividerRestoreTests(unittest.TestCase):
                          self.run_step1(source, rows, params))
         self.assertFalse(self.run_step1(source, rows, replace(params, unquoted_must_be_narrator=True)))
 
+    def test_a_quoted_symbol_stays_spoken_on_its_side_of_a_dropped_divider(self):
+        first, last = "Wind rose.", "Rain reached the pier."
+        for mode in ("auto", "llm"):
+            params = LLMGenParams(segmentation=mode, unquoted_must_be_narrator=False)
+            for glyph in ("★", "★★", "❤", "○", "©", "®", "™", "♫", "…", "→", "[──✦──]"):
+                for before in (True, False):
+                    with self.subTest(mode=mode, glyph=glyph, before=before):
+                        middle = ["***", f"“{glyph}”"]
+                        expected = _rows(("NARRATOR", "***"), ("SPOKEN", glyph))
+                        if not before:
+                            middle.reverse()
+                            expected.reverse()
+                        source = "\n\n".join([first, *middle, last])
+                        rows = _rows(("NARRATOR", first), ("SPOKEN", glyph), ("NARRATOR", last))
+                        self.assertEqual([rows[0], *expected, rows[2]], self.run_step1(source, rows, params))
+
+    def test_a_restored_divider_leaves_opening_punctuation_with_the_next_sentence(self):
+        for first, last in (("灯灭了。", "（铃响了。）"), ("The rain fell.", "(The fog lifted.)"),
+                            ("The rain fell.", "(The fog lifted [by noon].)")):
+            for gap in ("", " ", "\n"):
+                with self.subTest(first=first, last=last, gap=gap):
+                    source = f"{first}\n\n***\n\n{last}"
+                    rows = _rows(("NARRATOR", first + gap + last))
+                    saved = self.run_step1(source, rows, LLMGenParams(segmentation="auto"))
+                    self.assertEqual(1, len(saved))
+                    self.assertEqual([first, "***", last], [line for line in saved[0]["text"].splitlines() if line])
+        # With the quote control off, the row keeps the opening quote too.
+        params = LLMGenParams(segmentation="llm", quoted_must_be_spoken=False)
+        source = "Rain fell.\n\n***\n\n«The fog lifted.»"
+        rows = _rows(("NARRATOR", "Rain fell.«The fog lifted.»"))
+        self.assertEqual(_rows(("NARRATOR", source)), self.run_step1(source, rows, params))
+
+    def test_a_wrapped_ornament_beside_a_quoted_sign_keeps_one_pause(self):
+        from project import group_into_chunks
+
+        first, last = "The sign read “Gate closed.”", "Rain reached the pier."
+        for ornament in ("[──✦──]", "(── ✦ ──)", "【──✦──】", "[***]", "[◆]", "<──────>"):
+            source = f"{first}\n\n{ornament}\n\n{last}"
+            for edit in (None, "**_", "[◆]", ornament):
+                with self.subTest(ornament=ornament, edit=edit):
+                    mid = [] if edit is None else [("NARRATOR", edit)]
+                    rows = _rows(("NARRATOR", first), *mid, ("NARRATOR", last))
+                    saved = self.run_step1(source, rows, LLMGenParams(segmentation="auto"))
+                    self.assertEqual(_rows(("NARRATOR", first), ("NARRATOR", ornament), ("NARRATOR", last)), saved)
+                    chunks = group_into_chunks([{"speaker": "NARRATOR", "text": row["text"]} for row in saved])
+                    self.assertEqual([first, last], [chunk["text"] for chunk in chunks])
+                    self.assertGreater(chunks[0]["pause_after"], 0)
+                    self.assertIsNone(chunks[1].get("pause_after"))
+
+    def test_brackets_do_not_make_words_quotes_or_cues_into_dividers(self):
+        rows = _rows(("NARRATOR", "Rain fell."), ("NARRATOR", "**_"), ("NARRATOR", "Snow fell."))
+        for line in ("[──Chapter 3──]", "[──✦──)", "[♪──♪]", "[──?──]", "[〇]", "[〇〇]", "[]", "“──✦──”", "「──✦──」"):
+            with self.subTest(line=line):
+                source = f"Rain fell.\n\n{line}\n\nSnow fell."
+                self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
+
+    def test_an_interior_divider_needs_matching_words_on_both_sides(self):
+        source = "Rain fell.\n\n***\n\nSnow melted."
+        for first, last in (("Rain stopped.", "Snow melted."), ("Rain fell.", "Ice melted.")):
+            with self.subTest(first=first, last=last):
+                rows = _rows(("NARRATOR", first), ("NARRATOR", last))
+                self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
+
     def test_literal_mode_checks_the_words_after_the_divider_is_restored(self):
         for mode in ("auto", "llm"):
             params = LLMGenParams(segmentation=mode, literal_source_preserving=True)
@@ -623,6 +688,57 @@ class DividerRestoreTests(unittest.TestCase):
             _rows(("NARRATOR", "__"), ("SYSTEM", 'HP "+10'), ("SPOKEN", "Bob walked opened."), ("NARRATOR", "Door slowly bob.")),
             auto_quote_roles=True, bracket_roles={"angle": "speech"}, model_system=True)
         self.assertTrue(report["passed"], report["findings"])
+
+
+class DividerRecoveryTests(unittest.TestCase):
+    def test_a_legacy_paste_saves_the_book_divider_without_changing_the_reply(self):
+        from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryLegacyGateTests
+
+        first, last = ("NARRATOR", "Wind rose over the pier."), ("NARRATOR", "Rain reached the pier.")
+        for edit in (None, "〇", "**_", "***"):
+            with self.subTest(edit=edit):
+                fixture = ManualRecoveryLegacyGateTests()
+                self.addCleanup(fixture.doCleanups)
+                root, path = fixture._legacy(f"{first[1]}\n\n***\n\n{last[1]}")
+                mid = [] if edit is None else [("NARRATOR", edit)]
+                rows = _rows(first, *mid, last)
+                untouched = copy.deepcopy(rows)
+                result = fixture._apply(root, path, rows)
+                self.assertTrue(result["accepted"], result)
+                saved = json.loads(Path(worker.three_pass_checkpoint_path(path)).read_bytes())
+                self.assertEqual(_rows(first, ("NARRATOR", "***"), last), saved["segmented"])
+                self.assertEqual(untouched, rows)
+
+    def test_a_paste_with_changed_words_leaves_the_checkpoint_intact(self):
+        from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryLegacyGateTests
+
+        fixture = ManualRecoveryLegacyGateTests()
+        self.addCleanup(fixture.doCleanups)
+        root, path = fixture._legacy("Wind rose over the pier.\n\n***\n\nRain reached the pier.")
+        checkpoint = Path(worker.three_pass_checkpoint_path(path))
+        original = checkpoint.read_bytes()
+        rows = _rows(("NARRATOR", "Wind rose over the pier."), ("NARRATOR", "〇"), ("NARRATOR", "Everyone left."))
+        self.assertFalse(fixture._apply(root, path, rows)["accepted"])
+        self.assertEqual(original, checkpoint.read_bytes())
+
+    def test_a_recorded_paste_counts_the_restored_row_and_offers_resume(self):
+        from routers import script
+        from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryAgreementTests
+
+        fixture = ManualRecoveryAgreementTests()
+        self.addCleanup(fixture.doCleanups)
+        first = "The wind rose across the harbor as the keeper checked each of the brass lanterns on the wall."
+        last = "Heavy rain reached the pier before the watchman locked the gate and turned back up the road."
+        source = f"{first}\n\n[──✦──]\n\n{last}"
+        path, token, chunk = fixture._failed_segment(source)
+        self.assertEqual(source, chunk)
+        rows = _rows(("NARRATOR", first), ("NARRATOR", last))
+        result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+        self.assertTrue(result["accepted"], result)
+        saved = json.loads(path.read_bytes())
+        self.assertEqual(_rows(("NARRATOR", first), ("NARRATOR", "[──✦──]"), ("NARRATOR", last)), saved["segmented"])
+        self.assertEqual([3], saved["segment_chunk_counts"])
+        self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
 
 
 if __name__ == "__main__":

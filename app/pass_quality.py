@@ -41,7 +41,7 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-from bracket_roles import (SYSTEM_SPEAKER, is_bracket_system_row, is_model_system_allowed, is_model_system_row,
+from bracket_roles import (BRACKET_SHAPES, SYSTEM_SPEAKER, is_bracket_system_row, is_model_system_allowed, is_model_system_row,
                            is_segment_type_allowed)
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
@@ -6202,6 +6202,7 @@ _DIVIDER_SIGNS = frozenset(SPEECH_BREAKS + "＊∗⁎⁑⁂※＿")
 _DIVIDER_RULE_CHARS = frozenset("-–—―‒−－~～〜=≡#+·・･")
 _DIVIDER_ESCAPE_TARGETS = frozenset("*_-~=#")
 _DIVIDER_VARIATION_SELECTORS = frozenset("\ufe0e\ufe0f")
+_DIVIDER_WRAPPERS = dict(itertools.chain.from_iterable(BRACKET_SHAPES.values())) | {"(": ")", "（": "）", "{": "}"}
 
 
 def _is_divider_only_text(text, *, for_source=False):
@@ -6211,9 +6212,17 @@ def _is_divider_only_text(text, *, for_source=False):
     cleaned = unicodedata.normalize("NFC", remove_silent_word_characters(text)).strip()
     if not cleaned or "\n" in cleaned or "\r" in cleaned:
         return False
+    # Check the symbols inside a printed frame, but ask the speech rule
+    # about the whole line. Brackets can also enclose a message or a cue.
+    closer = _DIVIDER_WRAPPERS.get(cleaned[0])
+    signs = cleaned
+    if closer:
+        if cleaned[-1] != closer:
+            return False
+        signs = cleaned[1:-1].strip()
     symbol = zero = rule = 0
     escaped = False
-    for index, char in enumerate(cleaned):
+    for index, char in enumerate(signs):
         if escaped:
             escaped = False
             if char not in _DIVIDER_ESCAPE_TARGETS:
@@ -6224,7 +6233,7 @@ def _is_divider_only_text(text, *, for_source=False):
             escaped = True
             continue
         elif char in _DIVIDER_VARIATION_SELECTORS:
-            if index == 0 or cleaned[index - 1].isspace():
+            if index == 0 or signs[index - 1].isspace():
                 return False
             continue
         if char == "〇":
@@ -6238,24 +6247,30 @@ def _is_divider_only_text(text, *, for_source=False):
             return False
     if escaped:
         return False
-    if not for_source:
+    if not for_source and not closer:
         return True
     # A row of ideographic zeros has word tokens. Keep its exact spelling,
     # even though the voice does not treat a numeral as an ornament.
     if zero:
-        return zero >= 2 or rule >= 2
+        return not closer and (zero >= 2 or rule >= 2)
     return (symbol > 0 or rule >= 3) and is_scene_break_ornament(cleaned)
+
+
+def _get_divider_quote_spans(analysis):
+    if not analysis:
+        return ()
+    return (
+        *((left, right) for left, right, *_ in analysis.get("outer_quote_pairs", ())),
+        *((left, right) for _, left, right, _ in analysis.get("adopted_single_quote_spans", ())),
+        *((left, right) for left, right, *_ in analysis.get("single_speeches", ())),
+    )
 
 
 def _is_span_inside_quote(source_text, start, end, analysis):
     """True when `source_text[start:end]` lies inside an outer quotation."""
     if not analysis:
         return False
-    spans = (
-        *((left, right) for left, right, *_ in analysis.get("outer_quote_pairs", ())),
-        *((left, right) for _, left, right, _ in analysis.get("adopted_single_quote_spans", ())),
-        *((left, right) for left, right, *_ in analysis.get("single_speeches", ())),
-    )
+    spans = _get_divider_quote_spans(analysis)
     if any(left < start and end <= right for left, right in spans):
         return True
     if analysis.get("initial_depth") and not _BLANK_LINE.search(source_text, 0, start):
@@ -6264,8 +6279,8 @@ def _is_span_inside_quote(source_text, start, end, analysis):
     return False
 
 
-def _get_source_divider_lines(source_text, quote_analysis=None):
-    """-> `(non_div_source_tokens, [(tok_pos, line_start, stripped_line), ...])`."""
+def _get_source_divider_lines(source_text, quote_analysis, spoken_symbols):
+    """Return alignment tokens, divider positions, and exact quoted symbol rows."""
     candidates, offset = [], 0
     for raw_line in source_text.splitlines(keepends=True):
         stripped = raw_line.strip()
@@ -6274,7 +6289,7 @@ def _get_source_divider_lines(source_text, quote_analysis=None):
             candidates.append((start, start + len(stripped), stripped))
         offset += len(raw_line)
     if not candidates:
-        return None, ()
+        return None, (), set()
     analysis = quote_analysis
     if (not analysis or "outer_quote_pairs" not in analysis) and any(
             char in source_text for char in (_QUOTE_CHARS | _SINGLE_QUOTE_MARKS)):
@@ -6282,14 +6297,27 @@ def _get_source_divider_lines(source_text, quote_analysis=None):
     surviving = [item for item in candidates
                  if not _is_span_inside_quote(source_text, item[0], item[1], analysis)]
     if not surviving:
-        return None, ()
+        return None, (), set()
+    # Word tokenization erases symbols such as a quoted star. Give an exact
+    # spoken symbol its own alignment token so a nearby divider cannot take
+    # its row, and a dropped divider stays on the correct side of the speech.
+    quoted = {}
+    if spoken_symbols:
+        for left, right in _get_divider_quote_spans(analysis):
+            if left >= 0 and (text := source_text[left + 1:right].strip()) in spoken_symbols:
+                quoted[left + 1, right] = text
+    events = [(start, end, text, True) for start, end, text in surviving]
+    events.extend((start, end, text, False) for (start, end), text in quoted.items())
     non_div_tokens, dividers, cursor = [], [], 0
-    for start, end, stripped in surviving:
+    for start, end, stripped, is_divider in sorted(events):
         non_div_tokens.extend(tokens(source_text[cursor:start]))
-        dividers.append((len(non_div_tokens), start, stripped))
+        if is_divider:
+            dividers.append((len(non_div_tokens), start, stripped))
+        else:
+            non_div_tokens.append(stripped)
         cursor = end
     non_div_tokens.extend(tokens(source_text[cursor:]))
-    return non_div_tokens, dividers
+    return non_div_tokens, dividers, set(quoted.values())
 
 
 def _insert_dividers_in_text(text, insertions):
@@ -6311,7 +6339,8 @@ def _insert_dividers_in_text(text, insertions):
     out = text
     for local_pos in sorted(grouped, reverse=True):
         cut = token_ends[local_pos - 1]
-        while cut < len(out) and not out[cut].isspace() and not out[cut].isalnum() and out[cut] != "_":
+        while (cut < len(out) and not out[cut].isspace() and not out[cut].isalnum() and out[cut] != "_"
+               and unicodedata.category(out[cut]) not in {"Ps", "Pi"}):
             cut += 1
         middle = "\n\n".join(grouped[local_pos])
         out = f"{out[:cut].rstrip()}\n\n{middle}\n\n{out[cut:].lstrip()}"
@@ -6349,7 +6378,8 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             or any(not isinstance(row, dict) or not isinstance(row.get("text"), str) or not row["text"].strip()
                    for row in entries)):
         return entries
-    non_div_source, dividers = _get_source_divider_lines(source_text, quote_analysis=quote_analysis)
+    spoken_symbols = {row["text"].strip() for row in entries if row.get("type") == "SPOKEN" and not tokens(row["text"])}
+    non_div_source, dividers, quoted_symbols = _get_source_divider_lines(source_text, quote_analysis, spoken_symbols)
     if not dividers:
         return entries
 
@@ -6362,7 +6392,12 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     out_non_div, descriptors, blocked_out_positions = [], [], set()
     for row in entries:
         text, eligible = row["text"], can_be_divider_row(row)
-        if _is_divider_only_text(text, for_source=False):
+        if row.get("type") == "SPOKEN" and text.strip() in quoted_symbols:
+            # Keep even a music cue or an ellipsis on its side of the pause.
+            cur = len(out_non_div)
+            out_non_div.append(text.strip())
+            descriptors.append(("regular", cur, cur + 1, False))
+        elif _is_divider_only_text(text, for_source=False):
             cur = len(out_non_div)
             row_toks = tokens(text)
             # A quoted blank can immediately follow a missing divider. Its
