@@ -110,7 +110,7 @@ def _capture_saved_book_metadata(safe_name: str):
             limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True,
         )
         if meta_raw is not None:
-            raw_value = safe_load_json(meta_path, default=None, content=meta_raw)
+            raw_value = safe_load_json(meta_path, default=None, content=meta_raw, raise_on_recursion=True)
             _check_json_depth(raw_value)
             metadata = raw_value if isinstance(raw_value, dict) else {}
         else:

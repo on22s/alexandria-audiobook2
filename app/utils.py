@@ -399,7 +399,7 @@ def secure_filename(filename: str) -> str:
 
 # --- Atomic JSON write (write-to-temp + rename) ---
 
-def safe_load_json(path, default=None, *, content=None, record_diagnostics=True):
+def safe_load_json(path, default=None, *, content=None, record_diagnostics=True, raise_on_recursion=False):
     """Load JSON from `path`, returning `default` if missing, empty, or corrupted.
 
     Optional binary `content` is an already validated snapshot, parsed without
@@ -412,6 +412,9 @@ def safe_load_json(path, default=None, *, content=None, record_diagnostics=True)
     case already gets. Callers that want the raw value regardless of type
     (e.g. to distinguish a missing file from a non-dict one themselves) should
     pass default=None, which skips this check entirely.
+
+    Set raise_on_recursion when excessive nesting must stop the operation
+    even if other malformed JSON can use the default.
     """
     if content is None and not os.path.exists(path):
         return default
@@ -421,7 +424,9 @@ def safe_load_json(path, default=None, *, content=None, record_diagnostics=True)
                 data = json.load(f)
         else:
             data = json.loads(content.decode('utf-8'))
-    except (OSError, json.JSONDecodeError, ValueError) as e:
+    except (OSError, json.JSONDecodeError, ValueError, RecursionError) as e:
+        if raise_on_recursion and isinstance(e, RecursionError):
+            raise
         logger.warning('Corrupted/unreadable JSON; using default (%s)', type(e).__name__)
         if record_diagnostics:
             from review_startup import record_failure
