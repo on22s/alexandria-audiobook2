@@ -97,6 +97,11 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           analyze_outer_quote_regions, split_outer_quote_regions,
                           QUOTE_MARKS, QUOTE_PRESEGMENTED, QUOTE_PRESEGMENTED_REPAIRED,
                           QUOTE_PRESEGMENTED_CONTINUATION, QUOTE_FORCED)
+from language_prompt_packs import (PROMPT_LANGUAGE_KEY, PROMPT_LANGUAGE_MODES,
+                                   PROMPT_LANGUAGE_PACK_KEY, append_step1_pack, append_step2_pack,
+                                   get_language_pack, get_language_pack_fingerprint,
+                                   resolve_active_language_pack, resolve_book_prompt_language,
+                                   uses_american_copy_payload, validate_prompt_language_mode)
 from quotation_style import get_book_style, is_book_style, QUOTATION_STYLE_KEY, respell_marks
 from review_script import normalize_text
 from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
@@ -246,7 +251,8 @@ def resolve_three_pass_generation_settings(config, chunk_size_override=None,
                                            segmentation_override=None,
                                            pass1_format_override=None,
                                            delivery_direction_override=None,
-                                           bracket_roles=None, model_system=False):
+                                           bracket_roles=None, model_system=False,
+                                           prompt_language_override=None):
     """Resolve model-profile-sensitive settings shared by runtime and preflight.
 
     `bracket_roles` is the book's own choice (#2808), not a config value. Its
@@ -293,6 +299,9 @@ def resolve_three_pass_generation_settings(config, chunk_size_override=None,
         settings[MODEL_SYSTEM_KEY] = True
     if roles := get_bracket_roles(bracket_roles):
         settings["bracket_roles"] = roles
+    prompt_language = resolve_prompt_language_mode(config, prompt_language_override)
+    if prompt_language != "off":
+        settings[PROMPT_LANGUAGE_KEY] = prompt_language
     from experimental_prompts import resolve_experimental_prompt
     if settings["pass1_format"] == "compact":
         system, user = resolve_experimental_prompt(config, "pass1_compact")
@@ -304,6 +313,23 @@ def resolve_three_pass_generation_settings(config, chunk_size_override=None,
         if system is not None:
             settings.update(instruct_system_prompt=system, instruct_user_prompt_template=user)
     return settings
+
+
+def resolve_prompt_language_mode(config, cli_value=None):
+    """-> the opt-in prompt-language mode (#3406): CLI override, else prompts.prompt_language, else 'off'."""
+    value = (cli_value if cli_value is not None
+             else (config.get("prompts") or {}).get(PROMPT_LANGUAGE_KEY) or "off")
+    return validate_prompt_language_mode(value)
+
+
+def get_book_language_params(params, source_text):
+    """-> params with prompt_language normalized and 'auto' resolved against the whole book,
+    so admission, preflight, planning and the worker size and send the same prompts (#3406)."""
+    raw = getattr(params, PROMPT_LANGUAGE_KEY, "off")
+    resolved = resolve_book_prompt_language(raw, source_text)
+    if resolved == raw:
+        return params
+    return copy_run_params(params, prompt_language=resolved)
 
 
 def resolve_delivery_direction(config, cli_value=None):
@@ -392,7 +418,8 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         delivery_direction=generation_settings.get("delivery_direction", "off"),
         bracket_roles=generation_settings.get("bracket_roles"),
         model_system=is_model_system_allowed(generation_settings),
-        quotation_style=generation_settings.get(QUOTATION_STYLE_KEY))
+        quotation_style=generation_settings.get(QUOTATION_STYLE_KEY),
+        prompt_language=generation_settings.get(PROMPT_LANGUAGE_KEY, "off"))
     params.segment_system_prompt, params.segment_user_prompt_template = resolve_three_pass_prompt(
         config, "pass1")
     params.instruct_system_prompt, params.instruct_user_prompt_template = resolve_three_pass_prompt(
@@ -911,6 +938,7 @@ def build_attribute_request(frozen_batch, params, roster,
     body in evidence blocks; None or empty strings leave the prompt exactly as
     it was."""
     sys_prompt, usr_template = load_attribute_prompts()
+    has_custom_system = bool(params.attribute_system_prompt or params.system_prompt)
     if params.attribute_system_prompt:
         sys_prompt = params.attribute_system_prompt
     elif params.system_prompt:
@@ -919,6 +947,10 @@ def build_attribute_request(frozen_batch, params, roster,
         usr_template = params.attribute_user_prompt_template
     elif params.user_prompt_template:
         usr_template = params.user_prompt_template
+    if not has_custom_system:
+        lang_mode = validate_prompt_language_mode(getattr(params, PROMPT_LANGUAGE_KEY, "off"))
+        if lang_mode not in ("off", "auto"):
+            sys_prompt = append_step2_pack(sys_prompt, get_language_pack(lang_mode))
     neighbor_contexts = neighbor_contexts or [{} for _ in frozen_batch]
     batch_json = json.dumps([
         {"n": i, "type": e["type"], "text": e["text"], **neighbor_contexts[i]}
@@ -1733,9 +1765,10 @@ def get_segment_user_prompt(prompt, analysis):
             "only for context. Do not return it.\n" + tail + "\n\n" + prompt)
 
 
-def get_segment_request_prompts(params, *, chunk=None, quote_analysis=None):
+def get_segment_request_prompts(params, *, chunk=None, quote_analysis=None, payload_text=None):
     """Resolve the ordinary Pass 1 request for generation and budget estimates."""
     sys_prompt, usr_template = load_segment_prompts()
+    has_custom_system = bool(params.segment_system_prompt or params.system_prompt)
     if params.segment_system_prompt:
         sys_prompt = params.segment_system_prompt
     elif params.system_prompt:
@@ -1744,6 +1777,15 @@ def get_segment_request_prompts(params, *, chunk=None, quote_analysis=None):
         usr_template = params.segment_user_prompt_template
     elif params.user_prompt_template:
         usr_template = params.user_prompt_template
+    if not has_custom_system:
+        lang_mode = validate_prompt_language_mode(getattr(params, PROMPT_LANGUAGE_KEY, "off"))
+        if lang_mode not in ("off", "auto"):
+            active_pack = get_language_pack(lang_mode)
+            if active_pack is not None:
+                sys_prompt = append_step1_pack(
+                    sys_prompt, active_pack,
+                    american_copy=uses_american_copy_payload(
+                        params, quote_analysis=quote_analysis, payload_text=payload_text))
     sys_prompt = apply_segment_gate_controls(sys_prompt, params, chunk=chunk, quote_analysis=quote_analysis)
     if getattr(params, "literal_source_preserving", False):
         from literal_prompts import get_literal_system_prompt
@@ -2061,9 +2103,11 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
     (same mechanism call_llm_for_entries uses for single-pass). Returns [] on
     exhaustion."""
     quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
-    sys_prompt, usr_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
     marks = quote_analysis.get("marks")
-    user_prompt = get_segment_user_prompt(usr_template.format(chunk=marks.text if marks else chunk), quote_analysis)
+    payload_text = marks.text if marks else chunk
+    sys_prompt, usr_template = get_segment_request_prompts(
+        params, chunk=chunk, quote_analysis=quote_analysis, payload_text=payload_text)
+    user_prompt = get_segment_user_prompt(usr_template.format(chunk=payload_text), quote_analysis)
     if params.segmentation == "lexical":
         quote_analysis = classify_lexical_quote_regions(chunk, quote_analysis)
     attempts = []
@@ -3292,6 +3336,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
 
     Auto quotes are read here as they were before #2928, #3784 and #3803. A saved book is cut again when it resumes, and
     those cuts must be the ones it was saved with."""
+    params = get_book_language_params(params, source_text)
     relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
     binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
     context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
@@ -4162,7 +4207,9 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         reasoning_effort=settings.get("reasoning_effort"),
         reasoning_allowance=settings.get("reasoning_allowance", 0),
         bracket_roles=settings.get("bracket_roles"), model_system=is_model_system_allowed(settings),
-        quotation_style=settings.get(QUOTATION_STYLE_KEY))
+        quotation_style=settings.get(QUOTATION_STYLE_KEY),
+        prompt_language=settings.get(PROMPT_LANGUAGE_KEY, "off"))
+    params = get_book_language_params(params, source_text)
     if "relocate_source_cuts" in settings:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(settings["relocate_source_cuts"]))
     instruct_context_chars = settings.get("instruct_context_chars", 0)
@@ -4427,9 +4474,11 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
     the output still covers ONLY the target chunk. Captures a trigram-only
     near-miss into near_miss_sink like the normal segment path. Returns
     [{type,text}] or []."""
-    sys_prompt, _ = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
     marks = quote_analysis.get("marks")
-    user_prompt = _get_rescue_user_prompt(marks.text if marks else chunk, before, after)
+    payload_text = marks.text if marks else chunk
+    sys_prompt, _ = get_segment_request_prompts(
+        params, chunk=chunk, quote_analysis=quote_analysis, payload_text=payload_text)
+    user_prompt = _get_rescue_user_prompt(payload_text, before, after)
 
     def validate(entries):
         # Fidelity gate PLUS a context-bleed guard: a target-correct output that
@@ -4753,6 +4802,12 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
             settings["delivery_direction"] = params.delivery_direction
             settings["delivery_direction_prompts_sha256"] = hashlib.sha256("\n".join(
                 load_instruct_prompts(params.delivery_direction)).encode("utf-8")).hexdigest()
+        # Only when a language pack is active (#3406), so "off" leaves
+        # default_prompts_sha256 and settings_sha256 byte-identical.
+        active_pack = resolve_active_language_pack(
+            getattr(params, PROMPT_LANGUAGE_KEY, "off"), source_text=source_text)
+        if active_pack is not None:
+            settings[PROMPT_LANGUAGE_PACK_KEY] = get_language_pack_fingerprint(active_pack)
         # Only off the default (#2808), so a book that keeps narration resumes
         # unchanged; a changed choice restarts instead of mixing rows.
         if getattr(params, "bracket_roles", None):
@@ -5264,7 +5319,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         style = get_run_quotation_style(source_text, plan, params, saved and saved["fingerprint"])
     else:
         style = params.quotation_style
-    params = copy_run_params(params, quotation_style=style, auto_quote_roles=(
+    params = copy_run_params(get_book_language_params(params, source_text), quotation_style=style, auto_quote_roles=(
         get_auto_quote_policy(plan) if plan is not None else params.auto_quote_roles))
     if getattr(params, "cast_aliases", False):
         params = copy_run_params(params, cast_alias_groups=(cast or {}).get("alias_groups"))
@@ -7116,6 +7171,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                         help="Override generation.three_pass_delivery_direction (#1258): off "
                              "(the default instruct notes), gaps (adds performed gaps), "
                              "directed (action + delivery + gap) or action_only")
+    parser.add_argument("--prompt-language", choices=PROMPT_LANGUAGE_MODES, default=None,
+                        help="Override prompts.prompt_language (#3406): opt-in dialogue-convention "
+                             "pack ('off' default, 'auto', or a supported language code)")
     parser.add_argument("--segmentation", choices=SEGMENTATION_MODES, default=None,
                         help="Override generation.three_pass_segmentation: auto "
                              "(shown to users as 'Quote marks first, model for the rest'; "
@@ -7313,7 +7371,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                    config, args.chunk_size, segmentation_override=args.segmentation,
                                    pass1_format_override=args.pass1_format,
                                    delivery_direction_override=args.delivery_direction,
-                                   bracket_roles=args.bracket_roles, model_system=args.model_system))
+                                   bracket_roles=args.bracket_roles, model_system=args.model_system,
+                                   prompt_language_override=args.prompt_language))
     except ValueError as exc:
         print(f"Error: {get_path_free_text(exc)}")
         sys.exit(1)
@@ -7466,6 +7525,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             if not args.relocate_source_cuts:
                 relocate = saved_plan
             count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
+    # The samples that preflight reads can be too short to detect the book's language.
+    params = get_book_language_params(params, book)
     params.auto_quote_roles = get_auto_quote_policy(relocate)
     try:
         params.quotation_style = get_run_quotation_style(

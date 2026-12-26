@@ -1240,6 +1240,9 @@ class LLMGenParams:
     # How Step 1 reads the quotation marks of the book (quotation_style.get_book_style). "" is a book without a clear style
     # or a run saved without one. With None the reader looks for the style itself.
     quotation_style: str | None = field(default=None, compare=False)
+    # Opt-in per-language dialogue-convention prompt pack (#3406). "off" leaves
+    # all prompts, specs, and checkpoint identities unchanged.
+    prompt_language: str = field(default="off", compare=False)
 
 
 

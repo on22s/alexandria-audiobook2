@@ -785,3 +785,43 @@ The PC-98 Light and PC-98 Dark themes (#3490) bundle two 16-dot bitmap-based fon
 ```sh
 python -m fontTools.subset unifont-18.0.02.otf --unicodes="U+3000-303F,U+3400-4DBF,U+4E00-9FFF,U+FF00-FFEF,U+2212,U+2248,U+2264-2265" --flavor=woff2 --no-hinting --name-IDs='*' --output-file=unifont-han.woff2
 ```
+
+---
+
+## Ris8TR/Scriptorium
+
+- Source: https://github.com/Ris8TR/Scriptorium (commit `c0c7132`)
+- Licence: MIT
+- Used in: `app/language_prompt_packs.py` and `persona_prompts.txt`
+
+The opt-in per-language dialogue-convention pack structure, the `is_default()`
+unedited-default comparison helper, and the guidance to write persona
+`description` in English while keeping `ref_text` verbatim in the book's
+language are adapted from Ris8TR/Scriptorium. No translated prompt text or
+Scriptorium examples were copied verbatim; all pack rules and few-shot examples
+in `app/language_prompt_packs.py` are original synthetic text obeying AA2's
+verbatim word-preservation gates and quoted-thought/mimicry rules.
+
+```
+MIT License
+
+Copyright (c) 2026 Finrandojin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

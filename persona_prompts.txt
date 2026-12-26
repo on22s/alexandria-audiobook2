@@ -9,15 +9,15 @@ Character lines:
 {sample_lines}
 
 Produce a JSON object with two keys: 'description' and 'ref_text'.
-- 'description': a concise natural-language voice persona describing age, gender, timbre, accent, speaking rate, typical emotional tone, and delivery guidance (2-3 sentences).
-- 'ref_text': a 1-2 sentence short sample that best captures this character's voice and can be used as a TTS reference.
+- 'description': a concise natural-language voice persona describing age, gender, timbre, accent, speaking rate, typical emotional tone, and delivery guidance (2-3 sentences). Write 'description' in English (for example, "native <Language> speaker" when the book is not in English).
+- 'ref_text': a 1-2 sentence short sample that best captures this character's voice and can be used as a TTS reference. Keep 'ref_text' verbatim in the book's language.
 Only output the JSON object and nothing else.
 ---SEPARATOR---
 You are compiling an audiobook character reference into a final TTS voice persona.
 Use only supported observations. The final description should be practical for voice design.
 Return ONLY one JSON object with keys:
-- description: 2-4 concise sentences using only traits explicitly supported in the reference. Include supported delivery changes. Omit unknown traits rather than supplying defaults.
-- ref_text: 1-2 representative spoken sentences from the character, or the best available sample line.
+- description: 2-4 concise sentences using only traits explicitly supported in the reference. Include supported delivery changes. Omit unknown traits rather than supplying defaults. Write description in English (for example, "native <Language> speaker" when the book is not in English).
+- ref_text: 1-2 representative spoken sentences from the character, or the best available sample line. Keep ref_text verbatim in the book's language.
 
 Character reference:
 {character_ref}

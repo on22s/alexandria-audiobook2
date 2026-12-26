@@ -510,6 +510,16 @@ def build_variant_request(variant, frozen_batch, params, roster, alias_groups=No
                 f"LAST LINES OF THE PREVIOUS PASSAGE, with their speakers:\n{tail or '(none)'}"
                 "\n\n") + body
     from three_pass_generate import append_cast_alias_evidence
+    from language_prompt_packs import (append_step2_pack, get_language_pack,
+                                       validate_prompt_language_mode)
+    # Never alter custom user-provided system prompts.
+    has_custom_system = bool(
+        (texts or {}).get("system") or getattr(params, "attribute_system_prompt", None)
+    )
+    if not has_custom_system:
+        lang_mode = validate_prompt_language_mode(getattr(params, "prompt_language", "off"))
+        if lang_mode not in ("off", "auto"):
+            sys_prompt = append_step2_pack(sys_prompt, get_language_pack(lang_mode))
     return sys_prompt, append_cast_alias_evidence(body, params, alias_groups)
 
 

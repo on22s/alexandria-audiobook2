@@ -4805,6 +4805,26 @@
             ],
             "title": "Persona User Prompt"
           },
+          "prompt_language": {
+            "default": "off",
+            "enum": [
+              "off",
+              "auto",
+              "en",
+              "it",
+              "fr",
+              "es",
+              "de",
+              "ru",
+              "zh",
+              "ja",
+              "ko",
+              "pt",
+              "pl"
+            ],
+            "title": "Prompt Language",
+            "type": "string"
+          },
           "review_labels_only": {
             "default": false,
             "title": "Review Labels Only",
