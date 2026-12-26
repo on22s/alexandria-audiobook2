@@ -1099,7 +1099,7 @@ _ZH_FULL_NAME_RE = re.compile(
     f"(?:(?:{_ZH_COMPOUND_SURNAME})[一-龯]{{1,2}}|(?![老小阿他她我你]|高[校中]生)[一-龯]{{3}})"
 )
 _JA_PERSON_NAME_RE = re.compile(r"[一-龯々ぁ-ん]{1,2}[子郎介助馬美香奈恵雄彦一夫治也太輝菜乃里樹司平夏織衣]")
-_ZH_DOT_SURNAMES = frozenset("王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭郑鄭谢謝杜曹钱錢关關")
+_ZH_DOT_SURNAMES = frozenset("王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭郑鄭谢謝杜曹钱錢关關崔贺賀")
 _ZH_SHORT_NAME_RE = re.compile(f"[{''.join(sorted(_ZH_DOT_SURNAMES))}][一-龯]")
 _INDEXED_SPEAKER_RE = re.compile(r"[一-龯々]+(?:[A-Za-zＡ-Ｚａ-ｚ甲乙丙丁]|\d+)")
 _JA_HONORIFIC_ENDINGS = ("さん", "さま", "ちゃん", "くん", "様", "君", "氏")
@@ -1129,7 +1129,23 @@ _ZH_WORD_WITH_CONJUNCTION_RE = re.compile(
     "(?<=[温溫柔缓緩祥随隨谐諧共饱飽总總调調])和|和[尚善蔼藹睦气氣国國平服事]|(?<=高)跟鞋|"
     "(?<=[埃普])及|及[时時格]|(?<=[参參])[与與]|[与與][謝谢]野")
 _CJK_PAIR_ATOMS = frozenset("他她我你男女父母兄弟姐妹")
-_CJK_DOT_ROLES = _CJK_PAIR_ATOMS | {"娘", "息子", "王子", "姫", "王妃", "公主"}
+# 弟子 and 上司 end like given names. 王爷 and 程序员 start with family names.
+# Check whole roles before names. Keep names like 李老师, 周树人 and 王大人.
+_CJK_DOT_ROLES = _CJK_PAIR_ATOMS | frozenset((
+    "娘 姫 王 公主 師匠 部下 新婦 新娘 英雄 仲介 紹介 弟子 大弟子 皇太子 御曹司 御曹子 貴公子 叫花子 小伙子 未婚夫 未婚妻 "
+    "太太 老太太 姨太太 消防夫 郵便夫 配達夫 掃除夫 潜水夫 炭坑夫 馬車夫 马车夫 "
+    "董事长 董事長 武状元 武狀元 武举人 武舉人 武教头 武教頭 龙骑兵 龍騎兵 雷达兵 雷達兵 段子手 "
+    "关系人 關係人 江湖人 许愿人 許願人 付款人 毛皮商 石油工 钟点工 鐘點工 汤药师 湯藥師 万元户 萬元戶"
+).split())
+_CJK_DOT_ROLE_RE = re.compile(
+    "[一-龯々ぁ-ん]{1,2}[りえてっの]子|[一二三四五六七八九十贵]?公子|高[个個]子"
+    "|[男女妻儿兒息養养義义双雙継继実实嫡庶迷捨売皇太巫天嫂侄婶嬸主瞎瘸胖骗騙疯瘋傻汉漢]子"
+    "|[上宮宫行国國郡祭神法官]司|[新侍货貨伴女情牛]郎"
+    "|[丈大前亡主姐姊妹姑姨懦莽农農渔漁水车車坑火轿轎樵屠船更挑纤縴伙牧脚腳太]夫"
+    "|王[后妃爷爺子女族者母父兄弟上侯公将將国國储儲]|[孙孫](?:[弟息]?子|[女儿兒娘媳婿])"
+    "|[马馬][夫贼賊方丁主喰子倌]|[胡朱]人|周公|曹[长長士]"
+    "|[一-龯]{2}[员員匠家]|[一-龯][匠艺藝][师師]|高[材考]生|[一-龯]衣人|[金银銀]店主"
+)
 # と also ties a clause to one noun: 花子と話していた男, 原田と呼ばれた男. A verb stands right before the last noun then.
 # 美つ子 is a name.
 _JA_CLAUSE_NOUN_RE = re.compile(
@@ -1158,7 +1174,8 @@ _ZH_COUNTED_ADJECTIVES = frozenset((
     "年轻 年輕 年老 年幼 年长 年長 高大 矮小 受伤 受傷 勇敢 聪明 聰明 美丽 美麗 漂亮 英俊 强壮 強壯 "
     "疲惫 疲憊 疲倦 愤怒 憤怒 陌生 可爱 可愛 著名 善良 忠诚 忠誠 穿制服 穿黑衣 穿白衣 "
     "热心 熱心 普通 幸运 幸運 刚到 剛到 退休 已经退休 已經退休 红头发 紅頭髮 经验丰富 經驗豐富 身着和服 身著和服 "
-    "温柔 溫柔 体贴 體貼 温和 溫和 高个子 高個子 长头发 長頭髮"
+    "温柔 溫柔 体贴 體貼 温和 溫和 高个子 高個子 长头发 長頭髮 严肃 嚴肅 认真 認真 威猛 沉默 冷酷 "
+    "白发 白髮 长须 長鬚 胖胖的 和气 和氣 贪婪 貪婪 狡猾"
 ).split())
 # These nouns name a crowd, but 一名观众 and 女观众 are one person.
 _ZH_SINGLE_COUNT_RE = re.compile("[一1][个個名位]")
@@ -1166,6 +1183,7 @@ _ZH_CROWD_NOUN_RE = re.compile("(?:老百姓|官兵|[群民听聽观觀会會教
 _ZH_ADJECTIVE_PREFIX_RE = re.compile("^(?:很|非常|十分|最|更|比较|比較|特别|特別|刚刚|剛剛)")
 _ZH_COLORED_FEATURE_RE = re.compile("(?:长着|長著)?[红紅棕褐黄黃黑白蓝藍绿綠灰](?:色)?(?:眼睛|头发|頭髮)")
 _ZH_DURATIVE_MODIFIER_RE = re.compile(r"[一-龯][着著][一-龯]+")
+_ZH_COORDINATED_MODIFIER_RE = re.compile(r"(?![一二两兩三四五六七八九十百千几幾][个個名位群队隊班])[一-龯]+")
 _ZH_CLOTHING_RE = re.compile(r"(?:穿|戴)[一-龯]{0,4}(?:裙|衣|服|帽子|眼镜|眼鏡)")
 _CJK_GROUP_SUFFIX_WORDS = tuple((
     "众人 眾人 人群 群众 群眾 大家 大伙儿 大伙 大夥兒 大夥 所有人 全部人 全员 全員 全体 全體 "
@@ -1207,13 +1225,18 @@ _FR_APPOSITIVE_OCCUPATIONS = frozenset((
 _FR_DESCRIPTORS = frozenset((
     "jeune vieux vieil vieille grand grande petit petite gros grosse maigre mince beau bel belle sage fort forte aveugle "
     "bon bonne nouveau nouvel nouvelle puissant puissante genereux genereuse riche pauvre gentil gentille doux douce "
-    "brave noble loyal loyale fier fiere courageux courageuse juste cruel cruelle sale barbu blond blonde timide"
+    "brave noble loyal loyale fier fiere courageux courageuse juste cruel cruelle sale barbu blond blonde timide calme attentif attentive "
+    "honnete charmant charmante souriant souriante mechant mechante ruse rusee elegant elegante hautain hautaine respectable "
+    "triste silencieux silencieuse brun brune"
 ).split())
+_FR_SINGULAR_DETERMINERS = frozenset("le la un une ce cet cette".split())
+_RU_APPOSITIVE_ROLES = frozenset("король королева князь княгиня рыцарь врач доктор профессор солдат брат сестра".split())
 _RU_ADJECTIVE_ENDINGS = (("ый", "ий", "ой"), ("ая", "яя"), ("ое", "ее"))
 _RU_ORDINAL_RE = re.compile("(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят)(?:ый|ой|ий|ая|яя|ое|ее)")
 # These pairs describe two people: СТАРШИЙ И МЛАДШИЙ БРАТ, DIE KLEINE UND GROSSE SCHWESTER.
 _EU_CONTRASTING_STEMS = (("старш", "младш"), ("стар", "молод"), ("лев", "прав"), ("высок", "низк"), ("толст", "тонк"),
-                         ("klein", "gro"), ("alt", "jung"), ("petit", "grand"), ("vieux", "jeune"), ("vieille", "jeune"))
+                         ("klein", "gro"), ("alt", "jung"), ("petit", "grand"), ("vieux", "jeune"), ("vieille", "jeune"),
+                         ("bon", "mechant"), ("gentil", "mechant"))
 _DE_NOBLE_TITLES = frozenset("furst furstin graf grafin herzog herzogin konig konigin prinz prinzessin".split())
 _EU_PERSONAL_TITLES = frozenset((
     "mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt monsieur mme madame mlle mademoiselle herr frau fraulein fraeulein "
@@ -1328,6 +1351,8 @@ _EU_GROUP_STARTS = (_EU_LEADING_WORDS | _DE_PLURAL_DETERMINERS | _FR_PLURAL_DETE
 
 def _get_dot_speaker_kind(part):
     """Require the same kind of speaker on both sides of an ambiguous dot."""
+    if part in _CJK_DOT_ROLES or _CJK_DOT_ROLE_RE.fullmatch(part):
+        return "role"
     if part in _JA_STANDALONE_SURNAMES:
         return "surname"
     if part.endswith(_JA_HONORIFIC_ENDINGS) or _INDEXED_SPEAKER_RE.fullmatch(part):
@@ -1374,9 +1399,9 @@ def has_group_speaker_separator(name):
     parts = [part.strip() for part in _MIDDLE_DOT_RE.split(text)]
     if len(parts) < 2:
         return False
-    if all(part in _CJK_DOT_ROLES for part in parts) or all(part in _ZH_DOT_SURNAMES for part in parts):
+    if all(part in _ZH_DOT_SURNAMES for part in parts):
         return True
-    if any(_FOREIGN_NAME_PART_RE.search(part) for part in parts):
+    if any(_FOREIGN_NAME_PART_RE.search(part) and part not in _CJK_DOT_ROLES for part in parts):
         return False
     if all(_HAN_NAME_PART_RE.fullmatch(part) for part in parts):
         if any(len(_ZH_TRANSCRIPTION_SYLLABLES.intersection(part)) >= 2 for part in parts):
@@ -1438,6 +1463,10 @@ def _has_cjk_top_level_conjunction(text):
 
 
 def _is_zh_description(modifier):
+    if modifier.startswith("又"):
+        # 又高又瘦 describes one subject. 又一位 introduces another count.
+        terms = modifier[1:].split("又")
+        return len(terms) >= 2 and all(_ZH_COORDINATED_MODIFIER_RE.fullmatch(term) for term in terms)
     words = [_ZH_ADJECTIVE_PREFIX_RE.sub("", word.strip()) for word in re.split("而且|而|且|又|、", modifier)]
     return all(word in _ZH_COUNTED_ADJECTIVES or _ZH_COLORED_FEATURE_RE.fullmatch(word)
                or _ZH_DURATIVE_MODIFIER_RE.fullmatch(word) or _ZH_CLOTHING_RE.fullmatch(word) for word in words)
@@ -1538,10 +1567,16 @@ def _fold_eu_word(word):
 def _has_coordinated_adjectives(words, index):
     # Two adjectives describe one noun. Check agreement where inflection marks it.
     left, conjunction, right = words[index - 1:index + 2]
+    if conjunction == "et":
+        left, right = _fold_eu_word(left), _fold_eu_word(right)
     if any((left.startswith(a) and right.startswith(b)) or (left.startswith(b) and right.startswith(a))
            for a, b in _EU_CONTRASTING_STEMS):
         return False
-    if conjunction == "и" and len(words) in (4, 5):
+    if conjunction == "и":
+        # An explicit role can head the adjective phrase before a longer name.
+        role_with_name = index == 1 and len(words) > 5 and words[3] in _RU_APPOSITIVE_ROLES
+        if len(words) not in (4, 5) and not role_with_name:
+            return False
         # Two ordinals count separate speakers even before a singular noun.
         # So does a plural last word after two first names: ДМИТРИЙ И ВАСИЛИЙ ПЕТРОВЫ.
         noun = words[0] if index == len(words) - 2 else words[index + 2]
@@ -1558,9 +1593,9 @@ def _has_coordinated_adjectives(words, index):
         # DIE MUTTER UND TOCHTER KELLER: -er and -es mark an adjective only after "ein".
         endings = ("er", "es") if words[0] == "ein" else ("e",)
         return any(left.endswith(end) and right.endswith(end) for end in endings)
-    if (conjunction == "et" and words[0] in ("le", "la", "un", "une")
+    if (conjunction == "et" and words[0] in _FR_SINGULAR_DETERMINERS
             and ((index == 2 and len(words) == 5) or (index >= 3 and index == len(words) - 2))):
-        return _fold_eu_word(left) in _FR_DESCRIPTORS and _fold_eu_word(right) in _FR_DESCRIPTORS
+        return left in _FR_DESCRIPTORS and right in _FR_DESCRIPTORS
     return False
 
 

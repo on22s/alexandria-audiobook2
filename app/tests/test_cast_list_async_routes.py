@@ -146,6 +146,18 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                             else:
                                 self.assertEqual(cast, json.loads(path.read_bytes())['cast'])
 
+    async def test_both_editors_accept_a_title_that_looks_like_a_name(self):
+        registry = self.cast_path.with_name('aliases.json')
+        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+            for alias, name in (('上司・田中太郎', '田中太郎'), ('丈夫・王建国', '王建国'), ('程序员・李小明', '李小明')):
+                with self.subTest(alias=alias):
+                    result = await self.client.post('/api/character_aliases', json={alias: name})
+                    self.assertEqual(200, result.status_code, result.text)
+                    cast = [{'name': name, 'aliases': [alias]}]
+                    result = await self.client.post('/api/cast_list', json={'cast': cast})
+                    self.assertEqual(200, result.status_code, result.text)
+                    self.assertEqual(cast, json.loads(self.cast_path.read_bytes())['cast'])
+
     async def test_an_unrelated_edit_keeps_a_saved_group_alias(self):
         registry = self.cast_path.with_name('aliases.json')
         with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):

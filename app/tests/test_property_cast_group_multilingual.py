@@ -160,8 +160,9 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
 
     @given(noun=st.sampled_from(("观众", "群众", "听众", "民众", "老百姓", "官兵", "觀眾")),
            one=st.sampled_from(("一名", "一位", "一个", "一個")), many=st.sampled_from(("两名", "几位", "一群", "所有")),
-           adjective=st.sampled_from(("", "年轻的", "非常勇敢的", "受傷的")))
+           adjective=st.sampled_from(("", "年轻的", "非常勇敢的", "受傷的", "又高又瘦的", "又累又饿的")))
     @example(noun="观众", one="一名", many="两名", adjective="")
+    @example(noun="观众", one="一位", many="两位", adjective="又高又瘦的")
     def test_a_count_of_one_wins_over_a_crowd_noun(self, noun, one, many, adjective):
         for guard in (speaker_identity.is_group_speaker_label, cast_list._is_cast_group_or_plural_label):
             self.assertFalse(guard(one + adjective + noun), one + adjective + noun)

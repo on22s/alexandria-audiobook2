@@ -2239,7 +2239,9 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
             if alias_key in contested_in:
                 dropped.append((alias, name, "contested in an earlier window"))
                 continue
-            if not is_cast_alias_allowed(alias, "CHARACTER"):
+            # A protected group spelling can still name this same group.
+            if not (is_cast_alias_allowed(alias, "CHARACTER")
+                    or is_cast_alias_allowed(alias, name)):
                 dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))
                 continue
             if (alias_key in canonical_by_key
@@ -2247,7 +2249,8 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
                     and alias_key not in disputed_prior_keys):
                 dropped.append((alias, name, "it is another character's name"))
                 continue
-            if not _is_build_alias_allowed(alias, "CHARACTER"):
+            if not (_is_build_alias_allowed(alias, "CHARACTER")
+                    or _is_build_alias_allowed(alias, name)):
                 dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))     # get_cast_with_held_aliases may add it.
                 continue
             if alias_key in contested_claims:
@@ -2264,7 +2267,12 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     for name, aliases in accepted_by_name.items():
         # Protected groups (e.g. THE TWINS) still require a retry for two
         # people, even though the speaker guard also blocks each single merge.
-        too_many = name in group_names and len(existing_keys_by_name[name]) >= 2
+        person_keys = {
+            get_speaker_identity_key(alias)
+            for alias in (*by_name[name]["aliases"], *aliases)
+            if is_cast_alias_allowed(alias, "CHARACTER")
+        } if name in group_names else set()
+        too_many = len(person_keys) >= 2
         if aliases and too_many:
             group_refused = True
         for alias in aliases:

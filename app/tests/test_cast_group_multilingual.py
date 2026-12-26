@@ -445,6 +445,20 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Dupont, Boucher et Anne": True,
             "boucher et poète": True,
             "温柔、体贴的妻子": False,
+            "严肃、认真的老师": False,
+            "高大、威猛的将军": False,
+            "两位高大、威猛的将军": True,
+            "沉默、冷酷的杀手": False,
+            "白发、长须的老人": False,
+            "胖胖的、和气的老板": False,
+            "贪婪、狡猾的商人": False,
+            "将军、威猛的士兵": True,
+            "张莉、认真的老师": True,
+            "一位又高又瘦的观众": False,
+            "两位又高又瘦的观众": True,
+            "一位又一位又一位的观众": True,
+            "一位又两位又三位的观众": True,
+            "两位又高又瘦的记者的女儿": False,
             "两位温柔、体贴的妻子": True,
             "穿红裙、戴帽子的女人": False,
             "高个子、长头发的男人": False,
@@ -460,6 +474,20 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Un grand et généreux roi": False,
             "Le vieil et aveugle musicien": False,
             "Une femme belle et riche": False,
+            "Une infirmière calme et attentive": False,
+            "Le brave et honnête homme": False,
+            "Un homme barbu et souriant": False,
+            "Le méchant et rusé renard": False,
+            "Une dame élégante et hautaine": False,
+            "Le vieux et respectable docteur": False,
+            "Une petite et charmante fille": False,
+            "Un homme triste et silencieux": False,
+            "Une femme grande et brune": False,
+            "Le brave et le lâche": True,
+            "Le bon et méchant frère": True,
+            "Le gentil et méchant frère": True,
+            "Cette infirmière calme et attentive": False,
+            "Une infirmière calme et sa collègue": True,
             "Une jeune fille blonde et timide": False,
             "Un vieil homme sale et barbu": False,
             "Molière, acteur et dramaturge": False,
@@ -472,6 +500,10 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Der Vater und Sohn": True,
             "Ein alter und blinder Mann mit Hut": False,
             "Старый и мудрый король Артур": False,
+            "Старый и мудрый король Артур Пендрагон": False,
+            "Молодой и храбрый рыцарь сэр Альберт": False,
+            "Больной и усталый врач Иван Петров": False,
+            "Старший и младший брат в серых плащах": True,
             "Человек высокий и худой": False,
             "Злой и страшный серый волк": False,
             "Юрий и Григорий Орловы": True,
@@ -499,10 +531,34 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
         for label in ("松平・太郎", "相馬・花子", "朝比奈・花子", "松平・さくら", "鈴木一郎・山田商事社長",
                       "小林・直人・健", "太郎・花子・田中", "課長補佐・鈴木・一郎", "大学教授･张爱玲"):
             self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
-        for label in ("生徒会長・副会長", "坂本龍馬・近藤勇太", "王建国・李大明", "欧阳锋・诸葛亮",
+        for role in ("弟子", "売り子", "御曹司", "皇太子"):
+            for name in ("鈴木一郎", "藤原千花", "田中明"):
+                for label in (f"{role}・{name}", f"{name}・{role}"):
+                    with self.subTest(label=label):
+                        self.assertFalse(speaker_identity.is_group_speaker_label(label))
+                        self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, name))
+        for label in ("師匠・弟子", "御曹司・売り子", "生徒会長・副会長", "坂本龍馬・近藤勇太", "王建国・李大明", "欧阳锋・诸葛亮",
                       "佐々木小次郎・宮本武蔵", "太郎・花子・次郎", "王・李", "直人・健太", "刘备・关羽",
                       "美咲・陽菜", "母・娘", "王子・姫"):
             self.assertTrue(speaker_identity.is_group_speaker_label(label), label)
+
+    def test_a_noun_for_a_person_before_a_dot_is_a_title(self):
+        # These end or start like a name: 弟子 like 花子, 上司 like 健司, 王爷 and 程序员 like 王伟 and 程蝶衣.
+        for titles, names in (("王子 皇太子 弟子 息子 養子 女の子 踊り子 貴公子 農夫 配達夫 亡夫 上司 宮司 新郎 英雄 孫娘 孫弟子 馬子 曹長",
+                               "鈴木一郎 太郎 花子 健司"),
+                              ("丈夫 妻子 儿子 弟子 公子 大夫 农夫 未婚夫 新郎 太太 老太太 王爷 王妃 孙女 马夫 程序员 董事长 史学家 武状元 "
+                               "金店主 石油工 高材生 林务员 黄衣人 关系人 叫花子", "李小明 王伟 张爱玲 周树人 欧阳锋")):
+            for title in titles.split():
+                for name in names.split():
+                    with self.subTest(title=title, name=name):
+                        label = f"{title}・{name}"
+                        self.assertFalse(speaker_identity.is_group_speaker_label(label))
+                        self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+                        self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, name))
+        for pair in ("花子・美智子", "和夫・健司", "次郎・健太郎", "王伟・李娜", "李夫人・王大人", "陈大夫・张队长", "陈太太・李太太",
+                     "孙悟空・李小明", "周树人・李小明", "崔磊・贺宁", "程蝶衣・王小明", "徹子・総司", "和夫・信夫",
+                     "李老师・王医生", "李师师・黄药师", "上司・部下", "新郎・新婦", "丈夫・妻子", "未婚夫・未婚妻"):
+            self.assertTrue(speaker_identity.is_group_speaker_label(pair), pair)
 
     def test_joined_adjectives_that_name_two_people_stay_a_group(self):
         for label in ("Старший и младший брат", "Старшая и младшая сестра", "Молодой и старый солдат", "Дмитрий и Василий Петровы", "Евгений и Аркадий Стругацкие", "Рая и Тая Ивановы",
@@ -516,6 +572,26 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             self.assertFalse(speaker_identity.is_speaker_merge_allowed(accented, "MARIE"), accented)
         self.assertFalse(speaker_identity.is_speaker_merge_allowed("LES ÉLÈVES", "LES-ELEVES"))
         self.assertFalse(speaker_identity.is_speaker_merge_allowed("カ＆カ", "ガ＆ガ"))
+
+    def test_a_choir_spelling_does_not_count_as_another_person(self):
+        row = {"name": "LE CHŒUR", "aliases": ["LE CHOEUR", "MARA", "LES GARDES"]}
+        reply = cast_list.parse_cast_list(json.dumps([row], ensure_ascii=False))
+        named, described, _ = cast_list._get_reply_rows(reply, [], [], {}, "Le chœur et le choeur.")
+        self.assertEqual([], described)
+        merged, dropped, _ = cast_list.merge_cast_window([], named)
+        self.assertEqual([{"name": "LE CHŒUR", "aliases": ["LE CHOEUR"]}], merged)
+        self.assertEqual({"MARA", "LES GARDES"}, {alias for alias, _, _ in dropped})
+        self.assertEqual((merged, dropped, frozenset()), cast_list.merge_cast_window(merged, named))
+
+        other = {"name": "LE CHOEUR", "aliases": []}
+        conflict, dropped, contested, _, _ = cast_list._resolve_cast_window([other], named, frozenset())
+        self.assertEqual([other, {"name": "LE CHŒUR", "aliases": []}], conflict)
+        self.assertIn(("LE CHOEUR", "LE CHŒUR", "it is another character's name"), dropped)
+        self.assertEqual((conflict, dropped, contested), cast_list.merge_cast_window([other], named))
+
+        row["aliases"].append("LEO")
+        _, _, _, refusal, _ = cast_list._resolve_cast_window([], [row], frozenset())
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
 
     def test_a_dot_needs_evidence_for_two_speakers(self):
         for dot in ("・", "･"):

@@ -402,6 +402,16 @@ class ReservedNarratorAliasTests(unittest.TestCase):
             self.assertEqual(({"众人": "张三"}, 1, [(0, "speaker", "张三")]), result)
             self.assertEqual(original, registry.read_bytes())
 
+    def test_a_new_link_does_not_carry_another_spelling_of_a_group(self):
+        import review_script
+
+        with tempfile.TemporaryDirectory() as tmp:
+            entries = [{"speaker": name, "text": "Please wait."} for name in ("太郎・花子", "太郎 花子", "健司")]
+            with patch.object(review_script, "call_llm_for_object", return_value={"太郎 花子": "健司"}), \
+                    redirect_stdout(io.StringIO()):
+                result = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(Path(tmp) / "aliases.json"))
+            self.assertEqual(({"太郎 花子": "健司"}, 1, [(1, "speaker", "健司")]), result)
+
     def test_review_reloads_saved_chains_and_guards_new_aliases_under_lock(self):
         import review_script
 
