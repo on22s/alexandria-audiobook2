@@ -10,15 +10,17 @@ import logging
 import os
 from pathlib import Path
 import time
+import unicodedata
 import uuid
 
 from persona_validation import is_unspaced_char
 from review_startup import get_safe_error
-from speech_verification_compare import MAX_CELLS, SpeechComparisonUnavailable, get_comparison_tokens
+from speech_verification_compare import (MAX_CELLS, MAX_TEXT, SpeechComparisonUnavailable,
+                                         get_comparison_tokens)
 import whisper_cpp_runtime
 import word_timing
 
-_NON_SPACED_CJK_CODES = frozenset({"zh", "ja", "yue"})
+_NO_WORD_SPLIT_CODES = frozenset({"zh", "ja", "yue", "auto"})
 _LOGGER = logging.getLogger("AlexandriaUI")
 
 REF_MATCH_MIN = 0.8
@@ -76,7 +78,7 @@ def _normalize_language(language):
     key = cleaned.split("-", 1)[0]
     code = _LANGUAGE_CODES.get(cleaned) or _LANGUAGE_CODES.get(key)
     if code is None:
-        code = key if key.isalpha() and 2 <= len(key) <= 3 else "auto"
+        code = key if key.isascii() and key.isalpha() and 2 <= len(key) <= 3 else "auto"
     return code, code != "en"
 
 
@@ -146,7 +148,7 @@ def _get_multilingual_asr_options(language_code):
         if flag == "--language":
             index += 2
             continue
-        if language_code in _NON_SPACED_CJK_CODES:
+        if language_code in _NO_WORD_SPLIT_CODES:
             if flag == "--max-len":
                 index += 2
                 continue
@@ -197,9 +199,13 @@ def _get_spoken_tokens(text):
 
     Whisper punctuates Chinese and Japanese differently from the book, and
     --max-len 1 splits CJK with spaces, so a whole phrase token would score zero.
+    NFC comes first so a kana and its separate voicing mark (U+3099) stay one character.
     """
+    if not isinstance(text, str) or len(text) > MAX_TEXT:
+        raise SpeechComparisonUnavailable("text_limit")
+    normalized = unicodedata.normalize("NFC", text)
     return get_comparison_tokens(
-        "".join(f" {char} " if is_unspaced_char(char) else char for char in text))
+        "".join(f" {char} " if is_unspaced_char(char) else char for char in normalized))
 
 
 def score_reference_transcript(expected_text, transcript):

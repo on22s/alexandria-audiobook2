@@ -56,7 +56,8 @@ def validate_persona_payload(payload, ref_candidates=None):
         # The prompt lets a model copy a passage when no number suits it, and a
         # pasted recovery answer has no numbered list: usable text beats a bad number.
         text = payload.get("ref_text")
-        if not isinstance(text, str) or not text.strip() or (candidates and text not in candidates):
+        stripped = text.strip() if isinstance(text, str) else ""
+        if not stripped or (candidates and stripped not in candidates):
             raise
         choice = None
     if choice is not None:
@@ -211,13 +212,30 @@ def _get_spread_items(items, limit):
     return [items[index] for index in indices]
 
 
-def _order_ref_candidates(candidates, max_candidates):
+def _get_ref_target_bounds(min_chars, max_chars):
+    """-> (shortest, longest) target reference length inside the configured design range."""
+    target_max = min(max_chars, max(min_chars, REF_TEXT_MAX_CHARS))
+    target_min = min(target_max, max(min_chars, REF_TEXT_MIN_CHARS))
+    return target_min, target_max
+
+
+def _order_ref_candidates(candidates, max_candidates, target_min=0):
+    """Fill the list from target-length passages before shorter ones within clean and hard groups.
+
+    Each tier is spread over the book by itself so a main character's many short
+    lines cannot push out longer passages.
+    """
     clean = [text for text in candidates if not is_hard_to_hear(text)]
     hard = [text for text in candidates if is_hard_to_hear(text)]
-    selected = _get_spread_items(clean, max_candidates)
-    remaining = max_candidates - len(selected)
-    if remaining > 0:
-        selected.extend(_get_spread_items(hard, remaining))
+    selected = []
+    for group in (clean, hard):
+        tiers = ([text for text in group if len(text) >= target_min],
+                 [text for text in group if len(text) < target_min]) if target_min > 0 else (group,)
+        for tier in tiers:
+            remaining = max_candidates - len(selected)
+            if remaining <= 0:
+                return selected
+            selected.extend(_get_spread_items(tier, remaining))
     return selected
 
 
@@ -230,8 +248,7 @@ def _build_ref_passages(lines, min_chars, max_chars):
         if text and not get_unsafe_text_controls(text):
             ordered.append(text)
     seen = set()
-    target_max = min(max_chars, max(min_chars, REF_TEXT_MAX_CHARS))
-    target_min = min(target_max, max(min_chars, REF_TEXT_MIN_CHARS))
+    target_min, target_max = _get_ref_target_bounds(min_chars, max_chars)
     preferred = []
     short_singles = []
     for pos, text in enumerate(ordered):
@@ -279,25 +296,26 @@ def get_ref_choice_candidates(lines, min_chars=DESIGN_TEXT_MIN_CHARS, max_chars=
     """Return candidate passages for index-based persona reference selection.
 
     Target-length passages (single lines or adjacent joins toward 260-340 chars)
-    come first in book order, followed by shorter single lines and shorter joins.
-    Long candidate lists are spread across that order, and hard-to-hear passages
-    (digits, codes, mixed scripts) are placed last. Clean nearby narration is used
-    only when the speaker has no clean dialogue candidate in the configured design
-    range.
+    fill the list first, spread over the book. Shorter single lines and shorter
+    joins only take remaining slots, and hard-to-hear passages (digits, codes,
+    mixed scripts) follow in the same two-tier order. Clean nearby narration is
+    used only when the speaker has no clean dialogue candidate in the configured
+    design range.
     """
     limit = REF_CANDIDATES_MAX if max_candidates is None else max(1, int(max_candidates))
+    target_min, _ = _get_ref_target_bounds(min_chars, max_chars)
     dialogue = _build_ref_passages(lines, min_chars, max_chars)
     clean_dialogue = [text for text in dialogue
                       if min_chars <= len(text) <= max_chars and not is_hard_to_hear(text)]
     if clean_dialogue:
-        return _order_ref_candidates(dialogue, limit)
+        return _order_ref_candidates(dialogue, limit, target_min)
     if narration_lines:
         narration = _build_ref_passages(narration_lines, min_chars, max_chars)
         clean_narration = [text for text in narration
                            if min_chars <= len(text) <= max_chars and not is_hard_to_hear(text)]
         if clean_narration:
-            return _get_spread_items(clean_narration, limit)
-    return _order_ref_candidates(dialogue, limit)
+            return _order_ref_candidates(clean_narration, limit, target_min)
+    return _order_ref_candidates(dialogue, limit, target_min)
 
 
 def format_ref_choice_candidates(candidates):

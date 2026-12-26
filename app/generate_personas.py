@@ -684,14 +684,9 @@ def select_persona_context(lines, narrator_context, context_lines=DEFAULT_CONTEX
     return sample_text, intro_blob
 
 
-def _collect_narrator_context(script, speaker, window=4):
-    """Gather unique narrator lines within `window` entries (before and after) of any appearance.
-
-    - Scans both before and after each appearance.
-    - Looks at all appearances, not just the first.
-    - Accepts the supported narrator labels.
-    """
-    context_lines = []
+def _collect_narrator_entries(script, speaker, window=4):
+    """Gather unique nearest-first (index, text) narrator lines within `window` entries of any appearance."""
+    context_entries = []
     seen_lines = set()
     window = max(1, int(window or 4))
 
@@ -715,17 +710,26 @@ def _collect_narrator_context(script, speaker, window=4):
                 if is_narrator_label(entry_speaker) and entry_text:
                     if entry_text not in seen_lines:
                         seen_lines.add(entry_text)
-                        context_lines.append(entry_text)
-                        if len(context_lines) >= window:
-                            return context_lines
+                        context_entries.append((j, entry_text))
+                        if len(context_entries) >= window:
+                            return context_entries
 
-    return context_lines
+    return context_entries
+
+
+def _collect_narrator_context(script, speaker, window=4):
+    """Gather unique narrator lines within `window` entries (before and after) of any appearance.
+
+    - Scans both before and after each appearance.
+    - Looks at all appearances, not just the first.
+    - Accepts the supported narrator labels.
+    """
+    return [text for _, text in _collect_narrator_entries(script, speaker, window)]
 
 
 def _collect_ref_narration(script, speaker):
     """The narration near a speaker, in book order, so joined passages read as the book does."""
-    near = set(_collect_narrator_context(script, speaker, REF_NARRATION_REACH))
-    return [text for text in dict.fromkeys(_entry_text(entry) for entry in script) if text in near]
+    return [text for _, text in sorted(_collect_narrator_entries(script, speaker, REF_NARRATION_REACH))]
 
 
 def _persona_params(system_prompt, context_length, llm_config, max_tokens, temperature):
@@ -945,11 +949,14 @@ def request_persona_with_evidence(client, model_name, system_prompt, build_promp
 def request_basic_persona(client, model_name, system_prompt, persona_user, speaker, evidence,
                           ref_candidates, params):
     """Ask for one basic persona, showing numbered passages only while they cost no evidence."""
-    listed = list(ref_candidates)
+    uses_ref_candidates = "{ref_candidates" in persona_user
+    listed = list(ref_candidates) if uses_ref_candidates else []
+    shown = list(listed)
 
     def build_prompt(parts, show_candidates=True):
         # A split request leaves the list out: it repeats lines, and would crowd out the evidence.
-        numbered = listed if show_candidates and parts == evidence else []
+        numbered = listed if show_candidates and uses_ref_candidates and parts == evidence else []
+        shown[:] = numbered
         return persona_user.format(
             speaker=speaker,
             narrator_context="\n".join(text for kind, text in parts if kind == "narrator_context")
@@ -964,7 +971,7 @@ def request_basic_persona(client, model_name, system_prompt, persona_user, speak
             prompt = builder()
         return prompt
 
-    build_prompt.ref_candidates = ref_candidates
+    build_prompt.ref_candidates = shown
     build_prompt.ensure_prompt = ensure_shorter_list
     build_prompt.build_minimal_source_prompt = partial(build_prompt, show_candidates=False)
     return request_persona_with_evidence(
@@ -1416,6 +1423,10 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         _cleanup_owned_previews(root, generated_paths)
 
     print(f"Persona generated and preview saved for {speaker}: {get_safe_file_name(dest_path)}")
+    if ref_check["status"] == "review":
+        print(f"Check the voice preview for {speaker}: speech recognition matched only "
+              f"{ref_check['score']:.0%} of its text. Listen to it, and generate the voice "
+              "again if words are wrong or missing.")
     return True
 
 
@@ -1651,14 +1662,15 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
             raise PersonaContextRecoveryError("No safe source dialogue sample for persona compilation")
         reference_sample = ref_choice_candidates[0]
         active_ref_candidates = list(ref_choice_candidates)
+        shown_ref_candidates = list(ref_choice_candidates)
         allowed_reference_samples = list(dict.fromkeys(reference_samples + ref_choice_candidates))
 
         def validate_compiled(payload):
             try:
                 return validate_compiled_persona_payload(
-                    payload, allowed_reference_samples, ref_candidates=ref_choice_candidates)
+                    payload, allowed_reference_samples, ref_candidates=shown_ref_candidates)
             except ValueError:
-                result = validate_persona_payload(payload, ref_candidates=ref_choice_candidates)
+                result = validate_persona_payload(payload, ref_candidates=shown_ref_candidates)
                 if result["ref_text"] not in source_samples:
                     raise
                 # A real line outside the length range: keep the persona and
@@ -1698,7 +1710,11 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
             # The numbered list repeats source lines. Split requests leave it out,
             # so it never costs evidence, voice cues or extra calls.
             if active_ref_candidates and repeat_context and parts == evidence:
-                payload["ref_candidates"] = list(active_ref_candidates)
+                shown = list(active_ref_candidates)
+                payload["ref_candidates"] = shown
+            else:
+                shown = []
+            shown_ref_candidates[:] = shown
             if repeat_context and include_cue_context:
                 payload["source_cue_ledger"] = source_cues
             reference = json.dumps(payload, ensure_ascii=False)

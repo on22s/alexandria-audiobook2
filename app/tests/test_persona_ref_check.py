@@ -1,10 +1,13 @@
 """Known-answer controls for whisper.cpp persona reference-clip verification."""
 
 import array
+import contextlib
+import io
 import json
 import math
 import os
 import tempfile
+import unicodedata
 import unittest
 import wave
 from pathlib import Path
@@ -175,6 +178,8 @@ class ReferenceClipVerifyTests(unittest.TestCase):
                 ("我们明天早上出发记得带上雨伞。", "我们明天早上出发记得带上雨衣。", 0.9),
                 ("明日の朝、出発しますから、傘を忘れないで。",
                  "明日の朝出発しますから傘を忘れないで", 1.0),
+                (unicodedata.normalize("NFD", "ガラスの扉がゆっくり開いた。"),
+                 "ガラスの扉がゆっくり開いた。", 1.0),
                 ("明日の朝、出発しますから、傘を忘れないで。",
                  "明 日 の 朝 出 発 し ま す か ら 傘 を 忘 れ な い で", 1.0),
                 ("Мы выходим утром, друг.", "Мы выходим утром друг.", 1.0)):
@@ -183,6 +188,12 @@ class ReferenceClipVerifyTests(unittest.TestCase):
                     ref_check.score_reference_transcript(expected, heard)["score"], least)
         self.assertLess(ref_check.score_reference_transcript(
             "我们明天早上出发，记得带上雨伞。", "他在河边看见一只白鸟")["score"], 0.3)
+        nfc_ja = "おはようございます。ありがとうございます。"
+        nfd_ja = unicodedata.normalize("NFD", nfc_ja)
+        self.assertEqual(1.0, ref_check.score_reference_transcript(nfd_ja, nfc_ja)["score"])
+        self.assertEqual(1.0, ref_check.score_reference_transcript(nfc_ja, nfd_ja)["score"])
+        with self.assertRaises(ref_check.SpeechComparisonUnavailable):
+            ref_check.score_reference_transcript(None, "word")
         with patch.object(ref_check, "MAX_CELLS", 10):
             with self.assertRaises(ref_check.SpeechComparisonUnavailable):
                 ref_check.score_reference_transcript("one two three four", "one two three four")
@@ -190,7 +201,7 @@ class ReferenceClipVerifyTests(unittest.TestCase):
     def test_multilingual_options_drop_cjk_word_splits_and_guard_language_flag(self):
         with patch.object(ref_check.word_timing, "get_asr_options",
                           return_value=["--language", "en", "--max-len", "1", "--split-on-word"]):
-            for code in ("zh", "ja", "yue"):
+            for code in ("zh", "ja", "yue", "auto"):
                 opts = ref_check._get_multilingual_asr_options(code)
                 self.assertNotIn("--max-len", opts)
                 self.assertNotIn("--split-on-word", opts)
@@ -425,7 +436,8 @@ class ReferenceClipSelectionTests(unittest.TestCase):
 
     def test_language_names_become_whisper_codes(self):
         for name, expected in (("English", "en"), ("en-US", "en"), ("zh_CN", "zh"),
-                               ("Klingon", "auto"), ("Auto", "auto"), (None, "en")):
+                               ("Klingon", "auto"), ("Auto", "auto"), ("中文", "auto"),
+                               ("日本語", "auto"), ("рус", "auto"), (None, "en")):
             with self.subTest(name=name):
                 self.assertEqual(expected, ref_check.get_reference_runtime(self.root, name)[1])
 
@@ -469,6 +481,27 @@ class PersonaPreviewReferenceIntegrationTests(unittest.TestCase):
             self.assertGreaterEqual(trim.call_count, 1)
             with wave.open(str(preview), "rb") as stream:
                 self.assertLess(stream.getnframes(), source_frames)
+
+    def test_a_clip_that_says_other_words_is_named_in_the_task_log(self):
+        """With one take the clip is kept, so the log is the only place where the user can see it."""
+        words = "The lantern burns quietly."
+        for available, heard, told in ((True, "The lantern falls over.", True),
+                                       (True, words, False),
+                                       (False, words, False)):
+            with self.subTest(available=available, heard=heard), tempfile.TemporaryDirectory() as tmp:
+                clip = str(constant_wav_bytes(Path(tmp, "source.wav"), 4000))
+                engine = SimpleNamespace(
+                    generate_voice_design=lambda _clip=clip, **kwargs: (_clip, None))
+                config, log = {}, io.StringIO()
+                runtime = {"available": available, "binary": "b", "model": "m"}
+                with patch.object(ref_check, "get_reference_runtime", return_value=(runtime, "en")), \
+                     patch.object(ref_check, "transcribe_reference_clip", return_value=heard), \
+                     contextlib.redirect_stdout(log):
+                    self.assertTrue(personas._save_generated_preview(
+                        tmp, engine, config, "ALICE", "Warm voice.", words))
+                self.assertEqual(told, "Check the voice preview for ALICE" in log.getvalue())
+                self.assertEqual(told, "matched only 50%" in log.getvalue())
+                self.assertNotIn("falls over", log.getvalue())
 
     def test_save_generated_preview_survives_unavailable_verifier_byte_exact(self):
         with tempfile.TemporaryDirectory() as tmp:
