@@ -40,14 +40,14 @@ CHILD_MARK = "ALEXANDRIA_CLI_UTF8_CHILD"
 SAMPLE_UTF8 = "caf\u00e9 \u201cquote\u201d \u2192 \u7530\u4e2d\u2122"
 INVALID_UTF8 = b"\x81\xff"
 
-TARGET_FILES = {
-    "env_doctor.py": {"fixed": 1, "deferred": {}},
-    "gpu_stats.py": {"fixed": 2, "deferred": {"system_has_gpu": 2}},
-    "tools/triage_label_audit.py": {"fixed": 1, "deferred": {}},
-    "tools/build_whisper.py": {"fixed": 1, "deferred": {}},
-    "tools/windows_export_staging_qualification.py": {"fixed": 5, "deferred": {}},
-    "tools/deptry/test_deptry_config.py": {"fixed": 3, "deferred": {}},
-    "tools/diagnostics/windows_import_checks.py": {"fixed": 6, "deferred": {}},
+TEXT_CALL_COUNTS = {
+    "env_doctor.py": 1,
+    "gpu_stats.py": 4,
+    "tools/triage_label_audit.py": 1,
+    "tools/build_whisper.py": 1,
+    "tools/windows_export_staging_qualification.py": 5,
+    "tools/deptry/test_deptry_config.py": 3,
+    "tools/diagnostics/windows_import_checks.py": 6,
 }
 SUBPROCESS_TEXT_FUNCS = frozenset({
     "subprocess.run",
@@ -76,27 +76,18 @@ def _load_module(name, path, extra_sys_path=None):
 
 
 def _iter_text_subprocess_calls(rel_path):
-    """Yield (func_name, enclosing_fn, call_node, kw_dict) for text subprocess calls."""
+    """Yield the callee, call and keywords for each text subprocess."""
     tree = ast.parse((ROOT / rel_path).read_text(encoding="utf-8"), filename=rel_path)
-
-    def walk(node, enclosing):
-        next_enclosing = node.name if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else enclosing
-        if isinstance(node, ast.Call):
-            callee = ast.unparse(node.func)
-            if callee in SUBPROCESS_TEXT_FUNCS:
-                kws = {kw.arg: kw.value for kw in node.keywords if kw.arg is not None}
-                text_mode = (
-                    (isinstance(kws.get("text"), ast.Constant) and kws["text"].value is True)
-                    or (isinstance(kws.get("universal_newlines"), ast.Constant)
-                        and kws["universal_newlines"].value is True)
-                    or "encoding" in kws
-                )
-                if text_mode:
-                    yield callee, enclosing, node, kws
-        for child in ast.iter_child_nodes(node):
-            yield from walk(child, next_enclosing)
-
-    yield from walk(tree, None)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        callee = ast.unparse(node.func)
+        if callee not in SUBPROCESS_TEXT_FUNCS:
+            continue
+        kws = {kw.arg: kw.value for kw in node.keywords if kw.arg is not None}
+        if ("encoding" in kws or any(isinstance(kws.get(name), ast.Constant) and kws[name].value is True
+                                     for name in ("text", "universal_newlines"))):
+            yield callee, node, kws
 
 
 def _constant_str(node):
@@ -252,6 +243,22 @@ class LegacyLocaleSubprocessTests(unittest.TestCase):
         with _answer_subprocess(gpu_stats.subprocess, "run", lambda _cmd, _opts: (rocm_stdout, nv_stderr, 0)):
             self.assertEqual(card, gpu_stats.run_rocm_smi_json(["--showuse"], timeout=10))
 
+    def test_system_has_gpu_falls_back_after_non_ascii_nvidia_error(self):
+        payload = SAMPLE_UTF8.encode("utf-8") + INVALID_UTF8
+
+        def answer(command, options):
+            self.assertEqual(5, options["timeout"])
+            if command == ["nvidia-smi", "-L"]:
+                return b"", payload, 1
+            self.assertEqual([sys.executable, "--showproductname"], command)
+            return payload, b"", 0
+
+        with patch.object(gpu_stats.platform, "system", return_value="Windows"), \
+                patch.object(gpu_stats.shutil, "which", return_value=sys.executable), \
+                _answer_subprocess(gpu_stats.subprocess, "run", answer) as run:
+            self.assertEqual((True, "AMD/ROCm"), gpu_stats.system_has_gpu())
+            self.assertEqual(2, run.call_count)
+
     def test_triage_label_audit_gh_open_items_decodes_utf8_titles_and_error_stderr(self):
         item = {"number": 4051, "title": SAMPLE_UTF8, "labels": []}
         stdout = json.dumps([[item]], ensure_ascii=False).encode("utf-8") + b"\n"
@@ -349,16 +356,13 @@ class LegacyLocaleSubprocessTests(unittest.TestCase):
             case = deptry_tests.DeptryExitCodeTests("test_check_fails_when_deptry_exits_with_usage_error")
             case.test_check_fails_when_deptry_exits_with_usage_error()
 
-    def test_all_sixteen_fixed_call_sites_decode_non_utf8_bytes_at_runtime(self):
+    def test_text_call_sites_decode_non_utf8_bytes_at_runtime(self):
         """Exercise the exact literal text-decoding kwargs of every fixed call site across all 7 files."""
         payload = SAMPLE_UTF8.encode("utf-8") + INVALID_UTF8 + b"\n"
         source = f"import sys; sys.stdout.buffer.write({payload!r}); sys.stderr.buffer.write({payload!r})"
         checked = 0
-        for rel_path, spec in TARGET_FILES.items():
-            deferred_fns = set(spec["deferred"])
-            for callee, enclosing, node, kws in _iter_text_subprocess_calls(rel_path):
-                if enclosing in deferred_fns:
-                    continue
+        for rel_path in TEXT_CALL_COUNTS:
+            for callee, node, kws in _iter_text_subprocess_calls(rel_path):
                 if callee == "subprocess.Popen":
                     continue
                 call_kwargs = {}
@@ -385,21 +389,18 @@ class LegacyLocaleSubprocessTests(unittest.TestCase):
                         self.assertIn(SAMPLE_UTF8, completed.stderr)
                         self.assertIn("\ufffd", completed.stderr)
                 checked += 1
-        # 16 fixed calls plus the 2 already-UTF-8 subprocess.run calls in windows_export_staging_qualification.py.
-        self.assertEqual(18, checked)
+        # The interactive Popen in the Windows export check is covered by the AST contract only.
+        self.assertEqual(sum(TEXT_CALL_COUNTS.values()) - 1, checked)
 
 
 class SubprocessEncodingContractTests(unittest.TestCase):
     """AST contract for all 7 CLI/tool files named in #4051."""
 
-    def test_every_non_take_identity_text_subprocess_call_declares_utf8_replace(self):
-        for rel_path, spec in TARGET_FILES.items():
-            fixed_count = 0
-            deferred_counts = {}
-            for callee, enclosing, node, kws in _iter_text_subprocess_calls(rel_path):
-                if enclosing in spec["deferred"]:
-                    deferred_counts[enclosing] = deferred_counts.get(enclosing, 0) + 1
-                    continue
+    def test_every_text_subprocess_call_declares_utf8_replace(self):
+        for rel_path, expected in TEXT_CALL_COUNTS.items():
+            calls = list(_iter_text_subprocess_calls(rel_path))
+            self.assertEqual(expected, len(calls), rel_path)
+            for callee, node, kws in calls:
                 with self.subTest(file=rel_path, line=node.lineno, callee=callee):
                     self.assertEqual(
                         "utf-8",
@@ -411,9 +412,6 @@ class SubprocessEncodingContractTests(unittest.TestCase):
                         _constant_str(kws.get("errors")),
                         f"{rel_path}:{node.lineno} {callee} must pass errors='replace'",
                     )
-                fixed_count += 1
-            self.assertEqual(spec["fixed"], fixed_count, f"unexpected fixed count in {rel_path}")
-            self.assertEqual(spec["deferred"], deferred_counts, f"unexpected deferred count in {rel_path}")
 
     def test_python_child_invocations_configure_utf8_environment(self):
         captured_env = {}
@@ -506,6 +504,26 @@ class SubprocessEncodingPropertyTests(unittest.TestCase):
         with patch.object(env_doctor.subprocess, "run", side_effect=fake_run):
             self.assertEqual({"pkg": version}, env_doctor.probe_interpreter(sys.executable, ["pkg"]))
 
+    @given(stdout=RAW_NOISE, stderr=RAW_NOISE, code=st.sampled_from([0, 1]))
+    @example(stdout=SAMPLE_UTF8.encode("utf-8"), stderr=INVALID_UTF8, code=0)
+    @example(stdout=b"\xe3\x80\x80", stderr=INVALID_UTF8, code=0)  # Ideographic space.
+    @example(stdout=INVALID_UTF8, stderr=b"", code=0)
+    @example(stdout=INVALID_UTF8, stderr=b"", code=1)
+    def test_system_has_gpu_requires_success_and_nonblank_output(self, stdout, stderr, code):
+        def fake_run(command, **options):
+            return subprocess.CompletedProcess(
+                command, code, _decode_as_legacy_pipe(stdout, options), _decode_as_legacy_pipe(stderr, options)
+            )
+
+        present = code == 0 and bool(stdout.decode("utf-8", "replace").strip())
+        with patch.object(gpu_stats.platform, "system", return_value="Windows"), \
+                patch.object(gpu_stats.shutil, "which", return_value=sys.executable) as which, \
+                patch.object(gpu_stats.subprocess, "run", side_effect=fake_run) as run:
+            self.assertEqual((True, "NVIDIA") if present else (False, None), gpu_stats.system_has_gpu())
+            self.assertEqual(1 if present else 2, run.call_count)
+            which.side_effect = lambda name: sys.executable if name == "rocm-smi" else None
+            self.assertEqual((True, "AMD/ROCm") if present else (False, None), gpu_stats.system_has_gpu())
+
     @given(noise=RAW_NOISE, label=UNICODE_TEXT, util=st.integers(min_value=0, max_value=100))
     @example(noise=INVALID_UTF8, label=SAMPLE_UTF8, util=37)
     def test_gpu_stats_non_take_identity_helpers_survive_arbitrary_bytes(self, noise, label, util):
@@ -595,7 +613,7 @@ class SubprocessEncodingPropertyTests(unittest.TestCase):
 
     def test_hypothesis_properties_use_shared_profile(self):
         found = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(3, len(found))
+        self.assertEqual(4, len(found))
         for name, configured in found.items():
             self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, configured, name)
 
