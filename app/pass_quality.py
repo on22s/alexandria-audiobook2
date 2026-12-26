@@ -6490,7 +6490,8 @@ def _get_divider_pause_counts(rows):
         for line in text.splitlines():
             words = [word for word, _, _ in _get_divider_words(line)]
             if not words:
-                if _is_divider_only_text(line) or (offset and is_scene_break_ornament(line)):
+                is_pause = is_scene_break_ornament(line) if offset else _is_divider_only_text(line)
+                if is_pause:
                     counts[offset] += 1
                 continue
             parts = _DIVIDER_PAUSES.split(get_scene_break_text(line))
@@ -6571,7 +6572,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 drops.append((cursor, end, remaining))
         return replacements, drops
 
-    edits, insertions, covered, missing = defaultdict(list), defaultdict(list), set(), []
+    repairs = {}
     for src_pos, pos in mapped:
         lo, hi = gap(typed, pos, len(reply))
         result = _get_divider_slots(source_text, gap(book, src_pos, len(source_text)), by_word[src_pos],
@@ -6580,38 +6581,74 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             continue
         slots, splits = result
         changes = get_edits(slots)
-        if changes is None:
-            continue
-        covered.add(pos)
-        replacements, drops = changes
+        if changes is not None:
+            repairs[pos] = (*changes, splits)
+
+    def has_moved_divider(heard):
+        # A wrapped line belongs to its paragraph. Only a separate row makes
+        # punctuation alone (like an ellipsis) count as a pause.
+        unquoted = "".join(" " if at in quote_marks else c for at, c in enumerate(source_text))
+        printed = _get_divider_pause_counts(_BLANK_LINE.split(unquoted))
+        if heard is None or printed is None:
+            return True
+        # Even a divider read as text ("〇 〇 〇") can be retyped as a pause
+        # in the same place. Count each printed divider at least once.
+        for at, dividers in by_word.items():
+            printed[at] = max(printed[at], len(dividers))
+
+        # Splitting a quotation can put its punctuation on a row of its own.
+        # Credit that pause only when the signs still match between the same words.
+        quotes = _PAIRED_QUOTE_CHARS | _SINGLE_QUOTE_MARKS | {"‹", "›"}
+        quoted = {bisect.bisect_left(word_starts, at) for at, c in enumerate(source_text) if c in quotes}
+        places = _map_divider_source_positions(book_words, reply_words, printed.keys() | quoted)
+        allowed = {pos: at for at, pos in places}
+        for pos, count in heard.items():
+            if pos in repairs:
+                continue
+            at = allowed.get(pos)
+            if at is None:
+                return True
+            if count <= printed[at]:
+                continue
+            if at not in quoted:
+                return True
+            signs = [_get_gap_signs(text, *gap(words, place, len(text)))[0]
+                     for text, words, place in ((source_text, book, at), (reply, typed, pos))]
+            original, actual = ("".join(c for c in part if c not in quotes) for part in signs)
+            if original != actual:
+                return True
+        return False
+
+    heard = None
+    moved = False
+    if any(drops for _, drops, _ in repairs.values()):
+        heard = _get_divider_pause_counts(row["text"] for row in entries)
+        moved = has_moved_divider(heard)
+    edits, insertions = defaultdict(list), defaultdict(list)
+    for pos, (replacements, drops, splits) in repairs.items():
+        displaced = moved and bool(drops)
         for index, left, right, divider in replacements:
+            # A partial run can still contain the right sign. Keep it in place
+            # unless a token needs repair (e.g. "**_"). A leading sign has
+            # no preceding words to pause after.
+            if displaced:
+                if heard is None or tokens(reply[left:right]) == tokens(divider):
+                    continue
+                if any(heard) and not heard[pos] and is_scene_break_ornament(divider):
+                    continue
             edits[index].append((left, right, divider))
+        if displaced:
+            continue
         for left, right in splits:
             index = row_at(left)
             if left <= right and index == row_at(right) and eligible(index) and "\n" not in reply[left:right]:
                 edits[index].append((left, right, ""))
-        missing.extend(drops)
-
-    def has_moved_divider():
-        # The listener hears a pause in any row and with any sign. If two words
-        # have more pauses between them than in the book, one of them moved.
-        unquoted = "".join(" " if at in quote_marks else c for at, c in enumerate(source_text))
-        heard = _get_divider_pause_counts(row["text"] for row in entries)
-        printed = _get_divider_pause_counts(unquoted.splitlines())
-        if heard is None or printed is None:
-            return True
-        allowed = {pos: printed[at] for at, pos in _map_divider_source_positions(book_words, reply_words, printed)}
-        return any(count > allowed.get(pos, 0) for pos, count in heard.items() if pos not in covered)
-
-    # Keep a displaced pause where the reply put it instead of adding a second one.
-    if missing and has_moved_divider():
-        missing.clear()
-    for left, right, dividers in missing:
-        index = row_at(right)
-        if left == 0 or right == len(reply) or row_at(left) != index:
-            insertions[len(entries) if right == len(reply) else index].extend(dividers)
-        elif eligible(index):
-            edits[index].append((left, right, "\n\n".join(dividers)))
+        for left, right, dividers in drops:
+            index = row_at(right)
+            if left == 0 or right == len(reply) or row_at(left) != index:
+                insertions[len(entries) if right == len(reply) else index].extend(dividers)
+            elif eligible(index):
+                edits[index].append((left, right, "\n\n".join(dividers)))
 
     rebuilt = []
     for index, row in enumerate(entries):
