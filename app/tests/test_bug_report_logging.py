@@ -13,10 +13,12 @@ from unittest.mock import Mock, patch
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 
 import core
 import utils
 import review_startup
+from tests import hypothesis_profile  # noqa: F401 - activate the shared CI profile
 
 
 SECRET = "SECRET_SENTINEL_7654321"
@@ -86,6 +88,40 @@ class BugReportLoggingTests(unittest.TestCase):
         self.assertIn("safe_load_json", output)
         self.assertIn("resource_id", output)
         self.assert_private(output)
+
+    def test_json_recursion_records_the_same_failure_as_corrupt_json(self):
+        target = self.root / (SECRET + ".json")
+        target.write_text("{}", encoding="utf-8")
+        default = {"keep": [1]}
+        with self.assertLogs(utils.logger, level="WARNING") as legacy, \
+                self.capture_failure("json_load_failed", "storage", target, "RecursionError"):
+            with patch.object(json, "load", side_effect=RecursionError(PRIVATE)):
+                self.assertIs(utils.safe_load_json(target, default), default)
+        self.assertEqual({"keep": [1]}, default)
+        self.assertEqual(["WARNING:utils:Corrupted/unreadable JSON; using default (RecursionError)"], legacy.output)
+
+    @given(depth=st.integers(1, 3000), array=st.booleans(), snapshot=st.booleans())
+    @example(depth=1500, array=True, snapshot=False)
+    @example(depth=1500, array=False, snapshot=True)
+    @example(depth=100_000, array=True, snapshot=True)
+    @example(depth=100_000, array=False, snapshot=False)
+    def test_nested_json_of_the_wrong_shape_always_preserves_the_default(self, depth, array, snapshot):
+        # Python 3.14 can decode deeper inputs. Either a shape mismatch or a
+        # decoder refusal must return this call's default without changing it.
+        start, end = (b"[", b"]") if array else (b'{"a":', b"}")
+        content = start * depth + b"0" + end * depth
+        target = self.root / SECRET
+        if snapshot:
+            target.write_bytes(b"{}" if array else b"[]")
+        else:
+            target.write_bytes(content)
+        default = {"keep": [1]} if array else [{"keep": 1}]
+        with self.assertLogs(utils.logger, level="WARNING") as legacy, self.assertNoLogs("AlexandriaDiagnostics"):
+            result = utils.safe_load_json(target, default, content=content if snapshot else None,
+                                          record_diagnostics=False)
+        self.assertIs(result, default)
+        self.assertEqual({"keep": [1]} if array else [{"keep": 1}], default)
+        self.assert_private("\n".join(legacy.output))
 
     def test_json_unreadable_preserves_default_and_records_stack(self):
         target = self.root / SECRET

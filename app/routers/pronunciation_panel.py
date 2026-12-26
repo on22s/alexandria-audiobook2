@@ -495,7 +495,7 @@ def save_date_order(request):
         # Preparation must not change under a render that already prepared its text.
         if is_task_running('audio', process_state):
             raise HTTPException(status_code=409, detail='Audio is generating; change the date order after it finishes.')
-        state = safe_load_json(state_path, default={})
+        state = safe_load_json(state_path, default={}, raise_on_recursion=True)
         if not isinstance(state, dict):
             raise HTTPException(status_code=422, detail=INVALID_STATE_DETAIL)
         updated = {key: value for key, value in state.items() if key != DATE_ORDER_KEY}

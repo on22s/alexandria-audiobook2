@@ -1104,7 +1104,7 @@ def _load_character_ref(ref_dir, speaker):
         "sample_lines": [],
         "observations": [],
     }
-    return safe_load_json(path, default=default)
+    return safe_load_json(path, default=default, raise_on_recursion=True)
 
 
 def _append_character_ref(ref_dir, speaker, batch_number, character_data):
@@ -1292,7 +1292,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
     preview_dir = None
     try:
         if book_id is None:
-            state = safe_load_json(os.path.join(root, "state.json"), default={})
+            state = safe_load_json(os.path.join(root, "state.json"), default={}, raise_on_recursion=True)
             book_id = state.get("active_book_id") or "active_book"
         book_key = sanitize_filename(book_id) + "_" + hashlib.sha256(
             str(book_id).encode("utf-8")).hexdigest()[:16]
@@ -1726,7 +1726,7 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
     if not selected_speakers:
         return failures
     if book_id is None:
-        state = safe_load_json(os.path.join(root, "state.json"), default={})
+        state = safe_load_json(os.path.join(root, "state.json"), default={}, raise_on_recursion=True)
         book_id = state.get("active_book_id") or "active_book"
     # Bound the whole generated reference below the existing 200-character
     # persona audit limit, including its generation directory and JSON suffix.

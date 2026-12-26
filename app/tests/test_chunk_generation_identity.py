@@ -14,6 +14,7 @@ import numpy as np
 import soundfile as sf
 from project import ProjectManager
 from gpu_stats import is_oom_failure
+from tests.test_support import get_deep_json_array
 
 class ChunkGenerationIdentityTests(unittest.TestCase):
     def test_oom_classifier_requires_allocation_evidence(self):
@@ -77,6 +78,34 @@ class ChunkGenerationIdentityTests(unittest.TestCase):
         samples,rate=sf.read(Path(manager.root_dir)/row['audio_path']);self.assertEqual((4000,16000),(len(samples),rate))
         self.assertAlmostEqual({'A':0.1,'B':0.2,'C':0.3}[text[0]],float(samples.mean()),places=3)
         self.assertEqual({'keep':text[0]},row['custom']);self.assertEqual(120,row['pause_after']);self.assertIsNone(row['drift'])
+
+    def test_deep_script_blocks_literal_render_admission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = self.get_manager(Path(tmp))
+            Path(manager.script_path).write_bytes(get_deep_json_array())
+            with self.assertRaises(RecursionError):
+                manager.ensure_literal_render_inputs(manager.load_chunks(), [1])
+
+    def test_deep_voice_config_stops_single_and_batch_before_synthesis(self):
+        nested = get_deep_json_array()
+        for mode in ('single', 'batch'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                manager = self.get_manager(Path(tmp))
+                Path(manager.voice_config_path).write_bytes(
+                    b'{"B":{"type":"custom","voice":"Ryan"},"extra":' + nested + b'}')
+                with patch.object(manager, 'engine', spec=['generate_voice', 'generate_batch']) as engine:
+                    engine.generate_voice.return_value = False
+                    engine.generate_batch.return_value = {'completed': [], 'failed': [(1, 'unexpected render')]}
+                    if mode == 'single':
+                        manager.generate_chunk_audio(1)
+                    else:
+                        with self.assertRaises(RecursionError):
+                            manager.generate_chunks_batch([1], batch_size=1)
+                    engine.generate_voice.assert_not_called()
+                    engine.generate_batch.assert_not_called()
+                row = manager.load_chunks()[1]
+                self.assertIsNone(row['audio_path'])
+                self.assertNotEqual('done', row['status'])
 
     def test_single_and_native_batch_preserve_identity_after_insert_delete_or_conversion_edit(self):
         for mode in ('single','native'):

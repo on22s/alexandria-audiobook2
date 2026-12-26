@@ -725,7 +725,11 @@ def _ensure_editor_html_sources(index, expected_uid, *, new_text=None, deleting=
 
 def _get_editor_chunk_views(chunks, book_token):
     views = []
-    choices = get_editor_html_choices(chunks, get_active_html_choices(SCRIPT_PATH))
+    try:
+        active_choices = get_active_html_choices(SCRIPT_PATH)
+    except RecursionError:
+        active_choices = []  # The lines still show, without reading labels. Edits refuse.
+    choices = get_editor_html_choices(chunks, active_choices)
     for index, chunk in enumerate(chunks):
         view = get_speech_verification_chunk_view(chunk, book_token, project_manager.get_chunk_audio_path)
         view.pop('html_choice', None)
@@ -1318,7 +1322,7 @@ async def drift_check_endpoint(request: DriftCheckRequest, background_tasks: Bac
         try:
             from tts import _resolve_asset_path
             chunks = project_manager.load_chunks()
-            voice_config = safe_load_json(project_manager.voice_config_path, default={}) or {}
+            voice_config = safe_load_json(project_manager.voice_config_path, default={}, raise_on_recursion=True) or {}
             report = voice_drift.check_voice_drift(
                 chunks, voice_config, project_manager.root_dir, python_bin, threshold,
                 indices=indices, resolve_alias=project_manager._resolve_alias,
@@ -1930,7 +1934,8 @@ async def get_abs_config():
 
 def _get_abs_config_sync():
     import audiobookshelf_delivery as delivery
-    config = delivery.get_server_config(DATA_DIR)
+    with translate_book_storage_errors():
+        config = delivery.get_server_config(DATA_DIR)
     try:
         key_present, key_status = _read_abs_key_presence(config.get('base_url'))
     except delivery.DeliveryError as error:
@@ -1945,7 +1950,8 @@ async def list_abs_libraries(base_url: Annotated[Optional[str], Query(max_length
 
 def _list_abs_libraries_sync(base_url):
     import audiobookshelf_delivery as delivery
-    config = delivery.get_server_config(DATA_DIR)
+    with translate_book_storage_errors():
+        config = delivery.get_server_config(DATA_DIR)
     try:
         server = delivery._validate_base_url(base_url or config.get('base_url'))
         token = delivery.get_api_key(server)

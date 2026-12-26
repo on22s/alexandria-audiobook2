@@ -12,7 +12,7 @@ import wave
 
 import voice_drift
 from project import ProjectManager
-from tests.test_support import can_symlink
+from tests.test_support import can_symlink, get_deep_json_array
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -98,6 +98,36 @@ class VoiceDriftBoundaryTests(unittest.TestCase):
             self.assertEqual(['u0', 'u2'], [row['uid'] for row in saved])
             self.assertTrue(all(row['drift']['flagged'] for row in saved))
             self.assertEqual(original, results)
+
+    def test_deep_voice_config_preserves_previous_drift_score(self):
+        from fastapi import BackgroundTasks
+        from routers import editor
+        import core
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager, rows, _ = self.prepare_manager(Path(tmp))
+            rows[0].update(audio_path='first.wav', drift={'score': 0.2, 'flagged': True})
+            before = json.dumps(rows).encode()
+            Path(manager.chunks_path).write_bytes(before)
+            nested = get_deep_json_array()
+            Path(manager.voice_config_path).write_bytes(
+                b'{"A":{"type":"clone","ref_audio":"original.wav"},"extra":' + nested + b'}')
+            state = {'running': False, 'logs': []}
+
+            async def invoke():
+                background = BackgroundTasks()
+                await editor.drift_check_endpoint(editor.DriftCheckRequest(), background)
+                await background()
+
+            with patch.dict(editor.process_state, drift_check=state), \
+                 patch.object(core, 'DATA_DIR', tmp), \
+                 patch.object(editor, 'project_manager', manager), \
+                 patch.object(editor, 'load_app_config', return_value={}), \
+                 patch.object(editor, '_load_voicelab_config', return_value={}), \
+                 patch.object(voice_drift, 'get_speaker_model_python', return_value=sys.executable):
+                asyncio.run(invoke())
+            self.assertEqual(before, Path(manager.chunks_path).read_bytes())
+            self.assertIn('Voice-drift check error', '\n'.join(state['logs']))
 
     def test_endpoint_logs_incomplete_persistence_without_success_summary(self):
         from fastapi import BackgroundTasks

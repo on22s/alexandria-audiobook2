@@ -7,9 +7,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import generate_personas as personas
+from tests.test_support import get_deep_json_array
 
 
 class PersonaBatchTests(unittest.TestCase):
+    def test_appending_to_a_deep_character_reference_preserves_prior_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(personas._character_ref_path(tmp, 'Hero'))
+            nested = get_deep_json_array()
+            before = b'{"features":["old"],"extra":' + nested + b'}'
+            path.write_bytes(before)
+            with self.assertRaises(RecursionError):
+                personas._append_character_ref(tmp, 'Hero', 1, {'features': ['new']})
+            self.assertEqual(before, path.read_bytes())
+
     def test_advanced_fallback_honors_context_lines_and_existing_maximum(self):
         for requested, expected in ((1, 1), (50, 50), (500, 200)):
             with self.subTest(requested=requested), tempfile.TemporaryDirectory() as tmp:

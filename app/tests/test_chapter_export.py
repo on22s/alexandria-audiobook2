@@ -15,6 +15,7 @@ from unittest.mock import patch
 import numpy as np
 from tests.export_quality_assertions import stable_chapter_evidence
 from tests.export_staging_assertions import delivery_names
+from tests.test_support import get_deep_json_array
 import soundfile as sf
 from fastapi import HTTPException
 
@@ -681,6 +682,57 @@ class MalformedChapterManifestTests(unittest.TestCase):
                  {"chapters": [{"index": 0, "file": "01 - Chapter 1.wav"}, "bad"]},
                  {"chapters": [{"index": 0, "file": "01 - Chapter 1.wav"},
                                {"index": 0, "file": "02 - Chapter 2.wav"}]}, ["bad-root"])
+
+    def test_deep_manifest_preserves_existing_chapter_exports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manager, chunks = _project(tmp)
+            with patch.object(manager, "load_chunks", return_value=chunks):
+                self.assertTrue(manager.export_chapters(fmt="wav")[0])
+                output = Path(tmp, CHAPTER_EXPORT_DIR)
+                path = output / "manifest.json"
+                valid_manifest = path.read_bytes()
+                nested = get_deep_json_array()
+                unreadable = valid_manifest.rstrip()[:-1] + b',"extra":' + nested + b"}"
+                path.write_bytes(unreadable)
+                before = {name: (output / name).read_bytes() for name in delivery_names(self, output)}
+                _tone(Path(tmp, "voicelines", "c0.wav"), 0.9, hz=440)
+
+                for options in ({"changed_only": True}, {}):
+                    with self.subTest(options=options), self.assertRaises(RecursionError):
+                        manager.export_chapters(fmt="wav", **options)
+                with patch("chapter_timing_cache.ensure_chapter_timing_facts", return_value=None):
+                    with self.assertRaises(RecursionError):
+                        manager.export_chapters(fmt="wav")
+
+                self.assertEqual(before, {name: (output / name).read_bytes()
+                                          for name in delivery_names(self, output)})
+                path.write_bytes(valid_manifest)
+                self.assertTrue(manager.export_chapters(fmt="wav")[0])
+                chapter = "01 - Chapter 1.wav"
+                self.assertNotEqual(before[chapter], (output / chapter).read_bytes())
+
+    def test_default_export_rechecks_the_manifest_before_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manager, chunks = _project(tmp)
+            output = Path(tmp, CHAPTER_EXPORT_DIR)
+            path = output / "manifest.json"
+            with patch.object(manager, "load_chunks", return_value=chunks):
+                self.assertTrue(manager.export_chapters(fmt="wav")[0])
+                chapter = output / "01 - Chapter 1.wav"
+                before = chapter.read_bytes()
+                _tone(Path(tmp, "voicelines", "c0.wav"), 0.9, hz=440)
+                publish = manager._apply_chapter_export_plans
+                deep = b'{"extra":' + get_deep_json_array() + b'}'
+
+                def replace_after_planning(*args, **kwargs):
+                    path.write_bytes(deep)
+                    return publish(*args, **kwargs)
+
+                with patch.object(manager, "_apply_chapter_export_plans", replace_after_planning):
+                    with self.assertRaises(RecursionError):
+                        manager.export_chapters(fmt="wav")
+                self.assertEqual(deep, path.read_bytes())
+                self.assertEqual(before, chapter.read_bytes())
 
     def test_corrupt_previous_rows_render_complete_audio_then_reuse_it(self):
         timing_cases = ({"chapters": [{"index": 0, "file": "01 - Chapter 1.wav"}]},

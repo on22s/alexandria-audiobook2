@@ -2846,7 +2846,7 @@ class ProjectManager:
         with self._literal_policy_lock:
             current = version()
             if current != self._literal_script_version:
-                script = safe_load_json(self.script_path)
+                script = safe_load_json(self.script_path, raise_on_recursion=True)
                 policy = ensure_literal_narration(script) if isinstance(script, list) else None
                 if current != version():
                     raise ValueError("Narration script changed during literal admission")
@@ -2968,7 +2968,7 @@ class ProjectManager:
             # atomic_json_write's write-temp+rename makes plain reads safe even
             # while app.py's voice_library endpoints hold file_lock(voice_config_path)
             # for a read-modify-write — no extra locking needed here.
-            voice_config = safe_load_json(self.voice_config_path, default={})
+            voice_config = safe_load_json(self.voice_config_path, default={}, raise_on_recursion=True)
             voice_config = resolve_timeline_anchors(voice_config)
 
             if chunk.get("pronunciation_rules"):
@@ -3900,10 +3900,11 @@ class ProjectManager:
         os.makedirs(out_dir, exist_ok=True)
         with file_lock(os.path.join(self.root_dir, ".chapter-export")):
             _reclaim_export_staging(self.root_dir)
-            if chapters is not None:
-                manifest_path = os.path.join(out_dir, "manifest.json")
-                if os.path.lexists(manifest_path):
-                    manifest = safe_load_json(manifest_path, None)
+            # Another export can replace the manifest between planning and this lock.
+            manifest_path = os.path.join(out_dir, "manifest.json")
+            if os.path.lexists(manifest_path):
+                manifest = safe_load_json(manifest_path, None, raise_on_recursion=True)
+                if chapters is not None:
                     rows = get_chapter_export_rows(manifest)
                     if (not isinstance(manifest, dict) or
                             not isinstance(manifest.get("chapters"), list) or
@@ -4178,7 +4179,7 @@ class ProjectManager:
             if not path or not os.path.isfile(full_path):
                 return None
         out_dir = os.path.join(self.root_dir, CHAPTER_EXPORT_DIR)
-        manifest = safe_load_json(os.path.join(out_dir, "manifest.json"), {})
+        manifest = safe_load_json(os.path.join(out_dir, "manifest.json"), {}, raise_on_recursion=True)
         if manifest.get("chapter_plan_version") != options["chapter_plan_version"]:
             return None
         previous = get_current_chapter_rows(manifest)
@@ -4213,7 +4214,8 @@ class ProjectManager:
         result = self._export_chapters(*args, **kwargs, mastering=mastering,
                                        export_quality=export_quality)
         if result and result[0] and (mastering_callback or export_quality_callback):
-            manifest = safe_load_json(os.path.join(self.root_dir, CHAPTER_EXPORT_DIR, 'manifest.json'), {})
+            manifest = safe_load_json(os.path.join(self.root_dir, CHAPTER_EXPORT_DIR, 'manifest.json'), {},
+                                      raise_on_recursion=True)
             for row in get_chapter_export_rows(manifest):
                 filename = CHAPTER_EXPORT_DIR + '/' + row['file']
                 report = row.get('export_quality_report')
@@ -4326,7 +4328,8 @@ class ProjectManager:
                 return False, str(exc)
             out_dir = os.path.join(self.root_dir, CHAPTER_EXPORT_DIR)
             os.makedirs(out_dir, exist_ok=True)
-            manifest = safe_load_json(os.path.join(out_dir, "manifest.json"), {})
+            manifest = safe_load_json(os.path.join(out_dir, "manifest.json"), {},
+                                      raise_on_recursion=True)
             previous = get_current_chapter_rows(manifest)
             result = self._apply_chapter_export_plans(
                 plans, chunks, options, pause_defaults, previous, chapters,
@@ -4353,7 +4356,7 @@ class ProjectManager:
             lambda selected: indexed.get_source_fingerprint(selected, self.get_chunk_audio_path),
             book=source_snapshot.chunks)
         out_dir = os.path.join(self.root_dir, CHAPTER_EXPORT_DIR)
-        manifest = safe_load_json(os.path.join(out_dir, "manifest.json"), {})
+        manifest = safe_load_json(os.path.join(out_dir, "manifest.json"), {}, raise_on_recursion=True)
         previous = get_current_chapter_rows(manifest)
         from chapter_export_quality import get_chapter_durations_ms
         durations = get_chapter_durations_ms(plans, indexed.pairs, pause_defaults, cancel_check)
@@ -4902,7 +4905,7 @@ class ProjectManager:
         # atomic_json_write's write-temp+rename makes plain reads safe even
         # while app.py's voice_library endpoints hold file_lock(voice_config_path)
         # for a read-modify-write — no extra locking needed here.
-        voice_config = safe_load_json(self.voice_config_path, default={})
+        voice_config = safe_load_json(self.voice_config_path, default={}, raise_on_recursion=True)
         uid_index = build_uid_index(chunks)
         voice_config = resolve_timeline_anchors(voice_config, uid_index=uid_index)
 

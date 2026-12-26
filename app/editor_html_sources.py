@@ -13,7 +13,7 @@ def _get_script_html_choices(path, version):
     Returns one index per chunk layout of a saved book, today's first. An empty
     list means that the script has no flagged entry.
     """
-    script = safe_load_json(path, [])
+    script = safe_load_json(path, [], raise_on_recursion=True)
     if not any(isinstance(row, dict) and row.get("html_choice") for row in script):
         return []
     if not all(isinstance(row, dict) for row in script):

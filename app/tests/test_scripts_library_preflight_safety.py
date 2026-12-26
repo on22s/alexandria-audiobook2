@@ -735,6 +735,7 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
             '{"book_id": "ok", "nested": ' + "[" * 100 + "0" + "]" * 100 + "}",
             "[" * 100 + "]" * 100,
             "[" * 2000 + "]" * 2000,
+            '{"a":' * 100_000 + "0" + "}" * 100_000,
         ):
             with self.subTest(deep_meta_len=len(deep_meta)):
                 meta_path.write_text(deep_meta, encoding="utf-8")
@@ -810,7 +811,7 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
         self.assertEqual("dmy", state.get("speech_date_order"))
 
         # Absent speech_date_order clears stale state.json entry, and non-dict / non-string / empty-sanitized book_id fall back to safe_name.
-        for bad_meta in ("[]", json.dumps({"book_id": 123}), json.dumps({"book_id": "..."})):
+        for bad_meta in ("{", "[]", json.dumps({"book_id": 123}), json.dumps({"book_id": "..."})):
             with self.subTest(bad_meta=bad_meta):
                 meta_path.write_text(bad_meta, encoding="utf-8")
                 with patch.object(scripts_library, "process_state", {}):

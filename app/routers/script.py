@@ -3936,7 +3936,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         }
         if not require_recovery:
             # The book's own bracket choice (#2808); Retry reads the run's below.
-            book_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {})
+            book_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {}, raise_on_recursion=True)
             if is_model_system_allowed(book_state):
                 options[MODEL_SYSTEM_KEY] = True
             if bracket_roles := get_book_bracket_roles(book_state):
@@ -4006,7 +4006,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             # checkpoint, so neither is blocked and both still clear the marker.
             if (require_recovery or resumes_checkpoint) and get_fenced_recovery_status(DATA_DIR) is not None:
                 _refuse_cast_invalidated_recovery()
-            current_state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
+            current_state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {}, raise_on_recursion=True)
             has_active_recovery = (
                 not explicit_discard
                 and current_state.get("script_generation_input_file") == input_file
@@ -4017,7 +4017,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             reads_recovery = resumes_checkpoint or require_recovery or has_active_recovery
             saved_receipt = _load_recovery_receipt(get_recovery_state()) if reads_recovery else None
             if require_recovery:
-                stored = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
+                stored = safe_load_json(os.path.join(DATA_DIR, "state.json"), {}, raise_on_recursion=True)
                 stored = (stored.get("script_generation_options") or {}) if isinstance(stored, dict) else {}
                 if stored.get("literal_source_preserving") is True:
                     options["literal_source_preserving"] = True
@@ -4210,7 +4210,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     restore[os.path.relpath(manifest_path, DATA_DIR)] = prior_admission_manifest
                 apply_book_state_locked(DATA_DIR, restore, drop)
 
-            state = safe_load_json(state_path, {})
+            state = safe_load_json(state_path, {}, raise_on_recursion=True)
             if isinstance(state, dict):
                 # Retry reads these instead of the current form. Otherwise a
                 # changed checkbox would invalidate the resume fingerprint.
@@ -7476,18 +7476,20 @@ async def find_nicknames_resume():
 @router.get("/api/character_aliases")
 async def get_character_aliases(include_reasons: bool = False):
     """Return the current alias map { alias: canonical }."""
-    if include_reasons:
-        try:
-            return await asyncio.to_thread(_get_alias_editor)
-        except (OSError, ValueError, RecursionError):
-            # A busy or unrecovered book cannot supply evidence. The flat
-            # registry is independent and still safe to read as usual.
-            return {'aliases': _get_visible_aliases(), 'discovered_aliases': []}
-    return _get_visible_aliases()
+    with translate_book_storage_errors():
+        if include_reasons:
+            try:
+                return await asyncio.to_thread(_get_alias_editor)
+            except (OSError, ValueError):
+                # A busy or unrecovered book cannot supply evidence. The flat
+                # registry is independent and still safe to read as usual.
+                return {'aliases': _get_visible_aliases(), 'discovered_aliases': []}
+        return _get_visible_aliases()
 
 
 def _get_visible_aliases():
-    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={})
+    # The page saves the whole map back, so an unreadable one must not look empty.
+    aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={}, raise_on_recursion=True)
     if not isinstance(aliases, dict):
         return {}
     # Hide identity rows (NAME -> NAME) — they're inert and only clutter the editor.
@@ -7602,7 +7604,7 @@ def get_saved_cast_identity_collisions(document):
 
 def get_current_cast_list():
     _, path = get_current_cast_list_target()
-    document = safe_load_json(path, default=None)
+    document = safe_load_json(path, default=None, raise_on_recursion=True)
     if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
         return {"cast": None}
     provenance = document.get("provenance") or {}
@@ -7621,7 +7623,8 @@ async def get_cast_list():
 
     Includes identity_collisions when validation reports accent-fold conflicts.
     """
-    return await asyncio.to_thread(get_current_cast_list)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(get_current_cast_list)
 
 
 def save_current_cast_list(update: CastListUpdate):
@@ -7631,11 +7634,11 @@ def save_current_cast_list(update: CastListUpdate):
         # Read the provenance being carried forward under the same lock as the
         # write, or a delete or build between them is overwritten by stale data.
         with file_lock(path):
-            previous = safe_load_json(path, default={})
+            previous = safe_load_json(path, default={}, raise_on_recursion=True)
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
             collisions = save_cast_list(path, update.cast, provenance, lock=False)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc
     result = {"status": "saved", "count": len(update.cast)}
     if collisions:

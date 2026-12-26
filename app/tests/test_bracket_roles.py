@@ -38,7 +38,7 @@ from tests import test_book_state_transaction as book_state_tests
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
-from tests.test_support import HANG_SECONDS
+from tests.test_support import HANG_SECONDS, get_deep_json_array
 
 GOLDEN = Path(__file__).parent / "fixtures" / "bracket_roles_default_golden.json"
 ALL_SPEECH = dict.fromkeys(br.BRACKET_SHAPES, "speech")
@@ -1865,6 +1865,18 @@ class HtmlContextTests(unittest.TestCase):
                 layouts = get_active_html_choices(editor.SCRIPT_PATH)
                 self.assertEqual(count, len(layouts))
                 self.assertEqual(count, len(get_editor_html_choices(group_into_chunks([row]), layouts)))
+
+    def test_editor_shows_but_does_not_edit_lines_when_the_script_is_too_deep(self):
+        """An edit must not go ahead before the readings are bound to their rows."""
+        from project import group_into_chunks
+        rows = [{"text": "Ready.", "speaker": "MARA", "html_choice": {"model": "html", "role": "speech"}}]
+        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+            Path(editor.SCRIPT_PATH).write_bytes(json.dumps(rows).encode()[:-1] + b"," + get_deep_json_array() + b"]")
+            view, = editor._get_editor_chunk_views(group_into_chunks(rows), "book")
+            self.assertEqual("Ready.", view["text"])
+            self.assertNotIn("html_choice", view)
+            with self.assertRaises(RecursionError):
+                editor._ensure_editor_html_sources(0, "u0", new_text="Set.")
 
     def test_editor_keeps_a_reading_on_a_line_cut_at_a_drawn_dash(self):
         """A flagged line saved before #3768 is cut at the dash."""

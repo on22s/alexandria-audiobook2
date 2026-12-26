@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from cast_list import get_cast_list_path, save_cast_list
 from routers import script
+from tests.test_support import get_deep_json_array
 from three_pass_generate import get_cast_from_data
 from utils import atomic_json_write, file_lock
 
@@ -141,6 +142,21 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await asyncio.to_thread(holder.join, 3)
             self.assertFalse(holder.is_alive())
+
+    async def test_get_does_not_report_an_unreadable_cast_list_as_absent(self):
+        self.cast_path.write_bytes(b'{"cast":[],"extra":' + get_deep_json_array() + b'}')
+        response = await self.client.get('/api/cast_list')
+        self.assertEqual(409, response.status_code)
+        self.cast_path.unlink()
+        self.assertEqual({'cast': None}, (await self.client.get('/api/cast_list')).json())
+
+    async def test_save_refuses_to_drop_unreadable_cast_provenance(self):
+        nested = get_deep_json_array()
+        before = b'{"provenance":{"model":"original"},"cast":[],"extra":' + nested + b'}'
+        self.cast_path.write_bytes(before)
+        response = await self.client.post('/api/cast_list', json={'cast': CAST})
+        self.assertEqual(400, response.status_code)
+        self.assertEqual(before, self.cast_path.read_bytes())
 
     async def test_save_waits_for_real_lock_without_blocking_ping(self):
         # A build writes while holding the lock the save is waiting for. The
