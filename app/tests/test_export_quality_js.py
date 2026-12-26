@@ -84,10 +84,14 @@ assert.equal(reads,0);
     def test_actual_editor_snapshot_identity_refresh_invalidates_rendered_cards(self):
         self.run_js(r'''
 await context.loadExportQualityReports();const container=document.getElementById('export-quality-reports');assert.equal(container.children.length,2);
-body.appendChild(new Element('tbody',{id:'chunks-table-body'}));context.loadChunksTimer=null;context.chunkSnapshotRevision=null;context.cachedChunks=[];
+const table=body.appendChild(new Element('table',{id:'chunks-table-body'}));
+table.tHead=table.appendChild(new Element('thead'));table.rows=[table.tHead.appendChild(new Element('tr'))];
+table.insertAdjacentHTML=(where,html)=>{assert.equal(where,'beforeend');table.appendChild(new Element('tbody')).innerHTML=html;};
+context.loadChunksTimer=null;context.chunkSnapshotRevision=null;context.cachedChunks=[];
 context.API.get=async()=>({book_token:'c'.repeat(64),revision:'r',full:true,chunks:[],changed_ids:[],total:0});
 const start=core.indexOf('async function refreshChunkSnapshot('),end=core.indexOf('\n        window.toggleChunkExpand',start);vm.runInContext(core.slice(start,end),context);await context.refreshChunkSnapshot(true);
 assert.equal(container.children.length,0);assert.equal(context.chunkSnapshotBookToken,'c'.repeat(64));
+assert.strictEqual(table.children[0],table.tHead);assert.match(table.children[1].innerHTML,/No chunks found/);
 ''')
 
     def test_stale_async_book_settings_and_terminal_reconnect_cannot_restore_old_cards(self):

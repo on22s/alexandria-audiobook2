@@ -998,12 +998,17 @@
             control.removeAttribute('title');
             let wrapper = helpDisabledWrappers.get(control);
             const disabled = control.matches(':disabled');
+            // The Editor puts the delivery label immediately before its field.
+            // Looking up labels across the document and measuring visibility per
+            // line forces layout after each insertion in a clone-only book.
+            const lineLabel = disabled && control.classList.contains('chunk-instruct')
+                && control.previousElementSibling?.control === control ? control.previousElementSibling : null;
             if (wrapper && (!disabled || (!helpLabelAttributes.has(wrapper) && control.parentElement !== wrapper) || !wrapper.isConnected)) {
                 removeItemHelp(control);
                 wrapper = null;
             }
             if (disabled && !wrapper) {
-                wrapper = Array.from(control.labels || []).find(label =>
+                wrapper = lineLabel || Array.from(control.labels || []).find(label =>
                     !helpTipOwners.has(label) && !label.hasAttribute('onclick') &&
                     !Array.from(label.querySelectorAll('a[href],button,select,textarea,input')).some(item => item !== control));
                 if (wrapper) {
@@ -1026,10 +1031,10 @@
             }
             const trigger = wrapper || control;
             if (wrapper) {
-                wrapper.tabIndex = isHelpVisible(control) && isHelpVisible(wrapper) ? 0 : -1;
+                wrapper.tabIndex = lineLabel || (isHelpVisible(control) && isHelpVisible(wrapper)) ? 0 : -1;
                 wrapper.setAttribute('role', 'group');
                 wrapper.setAttribute('aria-label', control.getAttribute('aria-label') ||
-                    control.labels?.[0]?.textContent?.trim() || control.textContent.trim() || text);
+                    lineLabel?.textContent.trim() || control.labels?.[0]?.textContent?.trim() || control.textContent.trim() || text);
                 const descriptions = [helpLabelAttributes.get(wrapper)?.['aria-describedby'], control.getAttribute('aria-describedby'), helpDescriptions.get(wrapper)].filter(Boolean).join(' ');
                 if (descriptions && wrapper.getAttribute('aria-describedby') !== descriptions) { wrapper.setAttribute('aria-describedby', descriptions); }
                 else if (!descriptions && wrapper.hasAttribute('aria-describedby')) { wrapper.removeAttribute('aria-describedby'); }
@@ -1047,11 +1052,24 @@
         }
 
         function renderHelpTips(root = document) {
+            // A tab or theme change can also reach the table through an ancestor.
+            // Enabled row controls use the delegated hover and focus handlers.
+            if (root.closest?.('#chunks-table-body')) {
+                if (root.matches(':disabled') || helpDisabledWrappers.has(root)) { renderItemHelp(root); }
+                root.querySelectorAll('textarea[disabled]').forEach(renderItemHelp);
+                return;
+            }
             if (root.nodeType === 1 && root.matches(HELP_ITEMS)) { renderItemHelp(root); }
-            root.querySelectorAll?.(HELP_ITEMS).forEach(renderItemHelp);
+            root.querySelectorAll?.(HELP_ITEMS).forEach(control => {
+                if (!control.closest('#chunks-table-body')) { renderItemHelp(control); }
+            });
         }
 
         function getHelpTrigger(target) {
+            if (target?.closest?.('#chunks-table-body')) {
+                const item = target.closest(HELP_ITEMS) || target.closest('label')?.control;
+                if (item && !item.hasAttribute('data-help-covered')) { renderItemHelp(item); }
+            }
             const direct = target?.closest?.('[data-help-tip]');
             if (direct) { return direct; }
             const label = target?.closest?.('label');
@@ -1131,6 +1149,18 @@
             window._helpObserver = new MutationObserver(records => {
                 if (activeHelp && (!activeHelp.isConnected || !activeHelp.getClientRects().length)) { cancelHelp(); }
                 for (const record of records) {
+                    if (record.target.closest?.('#chunks-table-body')) {
+                        if (record.type === 'attributes') {
+                            if (record.attributeName === 'disabled' || helpDisabledWrappers.has(record.target)) {
+                                renderItemHelp(record.target);
+                            }
+                        } else {
+                            for (const node of record.addedNodes) {
+                                if (node.nodeType === 1 && node.isConnected) { renderHelpTips(node); }
+                            }
+                        }
+                        continue;
+                    }
                     if (record.type === 'attributes') {
                         renderHelpTips(record.target);
                         continue;

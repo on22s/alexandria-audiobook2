@@ -10214,16 +10214,92 @@
                     return;
                 }
             }
-            tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            scrollEditorChunkRowIntoView(tr);
             tr.classList.add('table-info');
             setTimeout(() => { tr.classList.remove('table-info'); }, 2000);
         }
 
         // --- Editor Tab ---
+        function scrollEditorChunkRowIntoView(row) {
+            // While a long smooth jump crosses unmeasured batches, their
+            // heights can change enough to leave the target off screen.
+            row.scrollIntoView({behavior: 'instant', block: 'center'});
+        }
+
         let isPlayingSequence = false;
         let playbackSequenceEpoch = 0;
         let sequencePauseTimer = null;
         const SEQUENCE_READY_TIMEOUT_MS = 10000;
+        // Keep one entry per recorded line in sequence order. Only nearby or
+        // requested lines need the browser's native media controls.
+        window._chunkPlayerObserver = typeof IntersectionObserver === 'undefined' ? null : createChunkPlayerObserver();
+
+        function createChunkPlayerObserver() {
+            // Replacing native controls during a fast scroll forces a style pass
+            // on every frame. Keep only the last transition for each player.
+            const pending = new Map();
+            let timer;
+            return new IntersectionObserver(entries => {
+                for (const {target, isIntersecting} of entries) {
+                    if ((isIntersecting && target.tagName === 'BUTTON')
+                            || (!isIntersecting && target.tagName === 'AUDIO')) {
+                        pending.set(target, isIntersecting);
+                    } else {
+                        pending.delete(target);
+                    }
+                }
+                clearTimeout(timer);
+                if (pending.size) { timer = setTimeout(updatePlayers, 120); }
+            }, {rootMargin: '400px 0px'});
+
+            function updatePlayers() {
+                for (const [target, isIntersecting] of pending) {
+                    if (!target.isConnected) { window._chunkPlayerObserver.unobserve(target); continue; }
+                    if (document.activeElement === target) { continue; }
+                    if (isIntersecting) {
+                        ensureChunkAudio(target);
+                    } else if (target.preload === 'none' && target.paused && !target.readyState) {
+                        // Scrolling past a line must not accumulate unused players.
+                        const button = target._chunkPlayButton;
+                        button.dataset.src = target.getAttribute('src');
+                        // The detached button missed any language changes.
+                        applyUiCatalog(button);
+                        window._chunkPlayerObserver.unobserve(target);
+                        target.replaceWith(button);
+                        window._chunkPlayerObserver.observe(button);
+                    }
+                }
+                pending.clear();
+            }
+        }
+
+        function getChunkPlayerMarkup(id, src) {
+            return `<button type="button" class="chunk-audio btn btn-sm btn-outline-secondary" data-help-key="playEditorReviewLine" data-id="${id}" data-src="${escapeHtml(src)}" style="width: 200px; height: 30px;" onclick="if (selectEditorReviewLineById(${id}, false)) { playEditorReviewLine(); }">${uiMessageMarkup('editor.inspector.play-line', 'Play line')}</button>`;
+        }
+
+        function getChunkPlayerSource(player) {
+            return player?.dataset?.src || player?.getAttribute?.('src');
+        }
+
+        function ensureChunkAudio(player) {
+            if (!player?.dataset?.src) { return player; }
+            const audio = document.createElement('audio');
+            audio.className = 'chunk-audio';
+            audio.dataset.id = player.dataset.id;
+            audio.controls = true;
+            audio.preload = 'none';
+            audio.src = player.dataset.src;
+            audio.style.cssText = player.style.cssText;
+            audio.setAttribute('onplay', `stopOthers(${player.dataset.id})`);
+            audio._chunkPlayButton = player;
+            const focused = document.activeElement === player;
+            window._chunkPlayerObserver?.unobserve(player);
+            player.replaceWith(audio);
+            window._chunkPlayerObserver?.observe(audio);
+            if (focused) { audio.focus({preventScroll: true}); }
+            return audio;
+        }
+
         let isRenderingAll = false;
         let chunkSnapshotBookToken = null;
         let cachedChunks = []; // Cache to track changes
@@ -10325,6 +10401,8 @@
         function applyDriftFilter() {
             const only = document.getElementById('chk-drift-only');
             const flaggedOnly = !!(only && only.checked);
+            // A filtered batch can be empty and must not reserve its old height.
+            document.getElementById('chunks-table-body')?.classList.toggle('drift-only', flaggedOnly);
             document.querySelectorAll('#chunks-table-body tr[data-id]').forEach(tr => {
                 applyRowDriftFilter(tr, flaggedOnly);
             });
@@ -10390,7 +10468,8 @@
             // Update action area (button/progress)
             const actionContainer = tr.querySelector('.chunk-actions');
             if (actionContainer) {
-                const existingBtn = actionContainer.querySelector('button');
+                const button = actionContainer.querySelector('button');
+                const existingBtn = button?.dataset?.src ? null : button;
                 const existingProgress = actionContainer.querySelector('.tp');
 
                 if (chunk.status === 'generating') {
@@ -10424,30 +10503,34 @@
                 // status. A pause-only save leaves that identity untouched and
                 // must not interrupt playback; 'generating' with valid audio
                 // keeps the old take listenable. Only a cleared path removes it.
-                const existingAudio = actionContainer.querySelector('audio.chunk-audio');
+                const existingAudio = actionContainer.querySelector('.chunk-audio');
                 if (chunk.audio_path) {
                     const path = encodeURI(`/${chunk.audio_path}`);
-                    const currentSrc = existingAudio?.getAttribute?.('src');
+                    const currentSrc = getChunkPlayerSource(existingAudio);
                     // Legacy rows have no revision. Keep their original cache
                     // buster while the audio path remains the same.
                     const newSrc = !chunk.audio_revision && currentSrc?.startsWith(`${path}?t=`)
                         ? currentSrc : `${path}?t=${encodeURIComponent(chunk.audio_revision || Date.now())}`;
-                    if (existingAudio) {
+                    if (existingAudio?.dataset?.src) {
+                        existingAudio.dataset.src = newSrc;
+                    } else if (existingAudio) {
                         if (currentSrc !== newSrc) {
                             existingAudio.src = newSrc;
                             existingAudio.load?.();
                         }
                     } else {
                         const existingNoAudio = actionContainer.querySelector('.text-muted');
-                        const audioHtml = `<audio class="chunk-audio" data-id="${chunk.id}" controls src="${newSrc}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>`;
+                        const audioHtml = getChunkPlayerMarkup(chunk.id, newSrc);
                         if (existingNoAudio) { existingNoAudio.outerHTML = audioHtml; }
                         else if (typeof actionContainer.insertAdjacentHTML === 'function') { actionContainer.insertAdjacentHTML('beforeend', audioHtml); }
+                        window._chunkPlayerObserver?.observe(actionContainer.querySelector('.chunk-audio'));
                     }
                 } else {
                     // A semantic edit can downgrade a previously rendered row to
                     // pending with no audio. Stop and remove the stale player so
                     // neither the table nor the inspector can play the old take.
                     if (existingAudio) {
+                        window._chunkPlayerObserver?.unobserve(existingAudio);
                         try { existingAudio.pause?.(); existingAudio.removeAttribute?.('src'); existingAudio.load?.(); } catch (error) {}
                         try { existingAudio.remove?.(); } catch (error) {}
                     }
@@ -10625,9 +10708,12 @@
             invalidateEditorIntegrity();
             ++deliveryReviewView;
             try {
+                const status = document.getElementById('chunk-load-status');
+                if (status && (forceFullRedraw || !cachedChunks.length || chunkSnapshotBook !== currentBookFilename)) {
+                    status.innerHTML = uiMessageMarkup('core.editor.loading', 'Loading chunks...');
+                }
                 if (window._voiceRosterStartupPending) { await window._voiceRosterStartupPending; }
                 const chunks = await ensureChunkRefresh(forceFullRedraw);
-                const status = document.getElementById('chunk-load-status');
                 if (status) { status.innerHTML = ''; }
                 void refreshEditorIntegrity();
                 void refreshRuntimeEstimate();
@@ -10640,8 +10726,8 @@
                 // A first load that fails would otherwise leave the loading row
                 // in place, so the table reads "Loading chunks..." forever while
                 // the only explanation sits in the status line above it.
-                const tbody = document.getElementById('chunks-table-body');
-                const placeholder = tbody && tbody.children && tbody.children.length === 1 ? tbody.children[0] : null;
+                const table = document.getElementById('chunks-table-body');
+                const placeholder = table?.rows?.[1];
                 const refused = e.status === 409 || e.status === 400 || e.status === 422;
                 const message = refused
                     ? t('core.editor.prerequisite-refused', 'Editor is unavailable for the selected source. {reason} Open Script to review the source and publish its script before editing.', {reason: describeApiError(e)})
@@ -10776,11 +10862,12 @@
                 loadChunksTimer = null;
             }
 
-            const tbody = document.getElementById('chunks-table-body');
+            const table = document.getElementById('chunks-table-body');
 
             // Show loading only if empty
-            if (tbody.children.length === 0 || (tbody.children.length === 1 && tbody.children[0].children.length === 1)) {
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center">${escapeHtml(t('core.editor.loading', 'Loading chunks...'))}</td></tr>`;
+            if (!table.rows[1]?.dataset.uid) {
+                table.replaceChildren(table.tHead);
+                table.insertAdjacentHTML('beforeend', `<tbody><tr><td colspan="6" class="text-center">${escapeHtml(t('core.editor.loading', 'Loading chunks...'))}</td></tr></tbody>`);
                 forceFullRedraw = true;
             }
 
@@ -10833,14 +10920,17 @@
                 state: total > 0 && completed === total ? 'done' : 'running',
             });
             if (chunks.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center">${escapeHtml(t('core.editor.no-chunks', 'No chunks found. Please generate script first.'))}</td></tr>`;
+                window._chunkPlayerObserver?.disconnect();
+                table.replaceChildren(table.tHead);
+                table.insertAdjacentHTML('beforeend', `<tbody><tr><td colspan="6" class="text-center">${escapeHtml(t('core.editor.no-chunks', 'No chunks found. Please generate script first.'))}</td></tr></tbody>`);
                 cacheChunkSnapshot(chunks, refreshBook, snapshot);
                 window.renderEditorQualityInbox?.();
                 return chunks;
             }
 
             const playing = sameBook && !forceFullRedraw && (isPlayingSequence || isAudioPlaying());
-            const mounted = Array.from(tbody.children);
+            // The native rows collection spans all batches, after the header.
+            const mounted = Array.from(table.rows).slice(1);
             const sameRows = !forceFullRedraw &&
                                 cachedChunks.length === chunks.length &&
                                 mounted.length === chunks.length &&
@@ -10880,8 +10970,8 @@
                     else { await new Promise(resolve => setTimeout(resolve, 0)); }
                 };
                 const activeField = document.activeElement;
-                tbody.setAttribute('aria-busy', 'true');
-                tbody.inert = true;
+                table.setAttribute('aria-busy', 'true');
+                table.inert = true;
                 try {
                     const editorFields = [
                         ['.chunk-text', 'text'], ['.chunk-instruct', 'instruct'],
@@ -10890,7 +10980,7 @@
                     const drafts = new Map();
                     if (sameBook) {
                         const previous = new Map(cachedChunks.map(chunk => [String(chunk.id), chunk]));
-                        const previousRows = Array.from(tbody.querySelectorAll?.('.chunk-row') || []);
+                        const previousRows = Array.from(table.querySelectorAll?.('.chunk-row') || []);
                         for (const [rowIndex, row] of previousRows.entries()) {
                             if (rowIndex && rowIndex % renderBatchSize === 0) {
                                 await yieldRender();
@@ -10913,7 +11003,7 @@
                         }
                     }
                     // Keep an unchanged audition when rebuilding the surrounding rows.
-                    const playingAudio = Array.from(document.querySelectorAll('#chunks-table-body .chunk-audio'))
+                    const playingAudio = Array.from(document.querySelectorAll('#chunks-table-body audio.chunk-audio'))
                         .find(audio => !audio.paused && !audio.ended);
                     const playingChunk = playingAudio
                         ? cachedChunks.find(chunk => String(chunk.id) === playingAudio.dataset.id) : null;
@@ -10935,7 +11025,7 @@
                             + (cloneDeliveryExternalOff ? ' disabled' : '');
 
                         const audioPlayer = chunk.audio_path ?
-                            `<audio class="chunk-audio" data-id="${chunk.id}" controls src="${encodeURI(`/${chunk.audio_path}`)}?t=${encodeURIComponent(chunk.audio_revision || Date.now())}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>` :
+                            getChunkPlayerMarkup(chunk.id, `${encodeURI(`/${chunk.audio_path}`)}?t=${encodeURIComponent(chunk.audio_revision || Date.now())}`) :
                             `<span class="text-muted small">${uiMessageMarkup('core.editor.no-audio', 'No audio')}</span>`;
 
                         const actionArea = chunk.status === 'generating' ?
@@ -10945,7 +11035,7 @@
                         return `
                             <tr data-id="${chunk.id}" data-uid="${escapeHtml(chunk.uid)}" data-book-token="${escapeHtml(snapshot.book_token)}" data-render-state="${window.getChunkRowState?.(chunk) || 'pending'}" data-clone-ignores-delivery="${chunk.clone_ignores_delivery === true ? 'true' : 'false'}" class="chunk-row">
                                 <td class="text-center align-middle" style="white-space:nowrap;">
-                                    <button type="button" class="chunk-action-btn" onclick="selectEditorReviewLineById(${chunk.id})" title="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}" aria-label="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}"><i class="fas fa-magnifying-glass"></i></button><button class="chunk-action-btn chunk-toggle-btn" onclick="toggleChunkExpand(this)" title="${escapeHtml(t('core.editor.expand', 'Expand/collapse'))}"><i class="fas fa-chevron-down"></i></button><button class="chunk-action-btn" onclick="insertChunkAfter(${chunk.id})" title="${escapeHtml(t('core.editor.insert-line', 'Insert line below'))}"><i class="fas fa-plus"></i></button><button class="chunk-action-btn" onclick="deleteChunk(${chunk.id})" title="${escapeHtml(t('core.editor.delete-line', 'Delete line'))}"><i class="fas fa-trash" style="color:#dc3545;"></i></button><button class="chunk-action-btn" onclick="voiceChangesHere(${chunk.id})" title="${escapeHtml(t('core.editor.voice-change', 'Voice changes here: from this line on, this character sounds different (time skip, older)'))}"><i class="fas fa-user-clock"></i></button>${document.getElementById('reproducible-takes')?.checked === true ? `<button class="chunk-action-btn" onclick="differentTake(${chunk.id})" title="${escapeHtml(t('core.editor.different-take', 'Different take: render this line again with a new seed'))}"><i class="fas fa-dice"></i></button>` : ''}
+                                    <button type="button" class="chunk-action-btn" onclick="selectEditorReviewLineById(${chunk.id})" aria-label="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}"><i class="fas fa-magnifying-glass"></i></button><button class="chunk-action-btn chunk-toggle-btn" onclick="toggleChunkExpand(this)" aria-label="${escapeHtml(t('core.editor.expand', 'Expand/collapse'))}"><i class="fas fa-chevron-down"></i></button><button class="chunk-action-btn" onclick="insertChunkAfter(${chunk.id})" aria-label="${escapeHtml(t('core.editor.insert-line', 'Insert line below'))}"><i class="fas fa-plus"></i></button><button class="chunk-action-btn" onclick="deleteChunk(${chunk.id})" aria-label="${escapeHtml(t('core.editor.delete-line', 'Delete line'))}"><i class="fas fa-trash" style="color:#dc3545;"></i></button><button class="chunk-action-btn" onclick="voiceChangesHere(${chunk.id})" aria-label="${escapeHtml(t('core.editor.voice-change', 'Voice changes here: from this line on, this character sounds different (time skip, older)'))}"><i class="fas fa-user-clock"></i></button>${document.getElementById('reproducible-takes')?.checked === true ? `<button class="chunk-action-btn" onclick="differentTake(${chunk.id})" aria-label="${escapeHtml(t('core.editor.different-take', 'Different take: render this line again with a new seed'))}"><i class="fas fa-dice"></i></button>` : ''}
                                 </td>
                                 <td>${buildSpeakerSelect(chunk)}</td>
                                 <td><label class="visually-hidden" for="chunk-text-${chunk.id}">${escapeHtml(t('core.editor.text-line', 'Text for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-text-${chunk.id}" class="form-control form-control-sm chunk-text" rows="2" onchange="updateChunk(${chunk.id}, 'text', this.value)">${escapeHtml(chunk.text)}</textarea></td>
@@ -10981,18 +11071,24 @@
                     const syncPublishedFailures = (start, end) => {
                         if (typeof failedChunkEdits === 'undefined' || !failedChunkEdits.size) { return; }
                         for (let i = start; i < end; i++) {
-                            const row = tbody.children[i];
+                            const row = table.rows[i + 1];
                             const key = chunkEditKey(row.dataset.uid, row.dataset.bookToken);
                             if (failedChunkEdits.has(key)) { syncChunkRowFailureMarker(row, key); }
                         }
                     };
-                    if (range) { range.selectNodeContents(tbody); }
-                    else { tbody.innerHTML = ''; }
+                    if (range) { range.selectNodeContents(table); }
+                    else {
+                        window._chunkPlayerObserver?.disconnect();
+                        table.replaceChildren(table.tHead);
+                    }
                     for (let offset = 0; offset < chunks.length; offset += renderBatchSize) {
-                        const html = chunks.slice(offset, offset + renderBatchSize).map(renderChunk).join('');
+                        // One row group per yield lets the browser skip distant
+                        // batches without tracking thousands of layout boundaries.
+                        const batch = chunks.slice(offset, offset + renderBatchSize);
+                        const html = `<tbody class="chunk-batch" style="--lines:${batch.length}">${batch.map(renderChunk).join('')}</tbody>`;
                         if (fragment) { fragment.append(range.createContextualFragment(html)); }
                         else {
-                            tbody.insertAdjacentHTML('beforeend', html);
+                            table.insertAdjacentHTML('beforeend', html);
                             syncPublishedFailures(offset, Math.min(offset + renderBatchSize, chunks.length));
                         }
                         if (offset + renderBatchSize < chunks.length) {
@@ -11002,14 +11098,15 @@
                         }
                     }
                     if (fragment) {
-                        tbody.replaceChildren(fragment);
+                        window._chunkPlayerObserver?.disconnect();
+                        table.replaceChildren(table.tHead, fragment);
                         syncPublishedFailures(0, chunks.length);
                     }
                     cacheChunkSnapshot(chunks, refreshBook, snapshot);
-                    tbody.inert = false;
+                    table.inert = false;
                     for (const chunk of chunks) {
                         const draft = drafts.get(chunk.uid);
-                        const row = draft && tbody.querySelector(`tr[data-id="${chunk.id}"]`);
+                        const row = draft && table.querySelector(`tr[data-id="${chunk.id}"]`);
                         if (!row) { continue; }
                         for (const saved of draft.controls) {
                             const field = row.querySelector(saved.selector);
@@ -11034,7 +11131,7 @@
                         if (draft.expanded) { window.toggleChunkExpand(row.querySelector('.chunk-toggle-btn')); }
                     }
                     if (retainedChunk) {
-                        const replacement = tbody.querySelector(`audio.chunk-audio[data-id="${retainedChunk.id}"]`);
+                        const replacement = table.querySelector(`.chunk-audio[data-id="${retainedChunk.id}"]`);
                         if (replacement) {
                             playingAudio.dataset.id = String(retainedChunk.id);
                             playingAudio.setAttribute('onplay', `stopOthers(${retainedChunk.id})`);
@@ -11051,13 +11148,17 @@
                             playingAudio.load();
                         }
                     }
+                    if (document.getElementById('chk-drift-only')?.checked) { applyDriftFilter(); }
+                    if (window._chunkPlayerObserver) {
+                        table.querySelectorAll('button.chunk-audio').forEach(button => window._chunkPlayerObserver.observe(button));
+                    }
                 } finally {
-                    tbody.inert = false;
+                    table.inert = false;
                     if (sameBook && document.activeElement === document.body && activeField?.isConnected
-                            && isCurrentBook(snapshot.book_token) && tbody.contains(activeField)) {
+                            && isCurrentBook(snapshot.book_token) && table.contains(activeField)) {
                         activeField.focus({preventScroll: true});
                     }
-                    tbody.setAttribute('aria-busy', 'false');
+                    table.setAttribute('aria-busy', 'false');
                 }
             }
 
@@ -11369,7 +11470,7 @@
             };
             const getTrim = (chunkId) => trimPlan.get(chunkId) || null;
             const isPlayable = (audio) => {
-                if (!audio.getAttribute('src')) { return false; }
+                if (!getChunkPlayerSource(audio)) { return false; }
                 const chunkId = getAudioId(audio);
                 return playableIds === null || playableIds.has(chunkId);
             };
@@ -11488,19 +11589,19 @@
                 if (!isCurrentSequence()) { return; }
                 const audios = Array.from(document.querySelectorAll('.chunk-audio'));
                 while (currentIndex < audios.length && !isPlayable(audios[currentIndex])) {
-                    if (audios[currentIndex].getAttribute('src')) {
+                    if (getChunkPlayerSource(audios[currentIndex])) {
                         skippedCount++;
                         skippedSinceLastPlayed = true;
                     }
                     currentIndex++;
                 }
                 if (currentIndex >= audios.length) { finish(); return; }
-                const audio = audios[currentIndex];
+                const audio = ensureChunkAudio(audios[currentIndex]);
                 const chunkId = getAudioId(audio);
                 const tr = audio.closest('tr');
                 document.querySelectorAll('tr').forEach(r => r.classList.remove('table-primary'));
                 tr.classList.add('table-primary');
-                tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                scrollEditorChunkRowIntoView(tr);
 
                 const ready = () => {
                     if (!isCurrentSequence()) { return; }
@@ -11554,7 +11655,8 @@
                     audio.addEventListener('error', onError);
                     audio._clearSequenceAttempt = clearReady;
                     readyTimer = setTimeout(skipUnready, SEQUENCE_READY_TIMEOUT_MS);
-                    if (audio.networkState === undefined || audio.networkState === 0) {
+                    if (audio.preload !== 'auto' || audio.networkState === undefined || audio.networkState === 0) {
+                        audio.preload = 'auto';
                         try { audio.load(); } catch (error) {}
                     }
                 } else {
@@ -13075,8 +13177,8 @@
                     // Refresh editor chunks when script generation or review completes
                     if ((taskName === 'script' || taskName === 'review') && status.logs.some(l => l.includes("completed successfully"))) {
                         // Clear cached chunks table so next load shows fresh data
-                        const tbody = document.getElementById('chunks-table-body');
-                        if (tbody) { tbody.innerHTML = ''; }
+                        const table = document.getElementById('chunks-table-body');
+                        if (table) { window._chunkPlayerObserver?.disconnect(); table.replaceChildren(table.tHead); }
                         // If editor tab is visible, refresh immediately
                         if (document.getElementById('editor-tab').style.display !== 'none') {
                             loadChunks();

@@ -10,7 +10,10 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readF
 const fields={},timers=new Map(),errors=[],updates=[];let timerId=0,draws=0,playing=false;
 const element=id=>fields[id]||(fields[id]={value:'',style:{},children:[],attributes:{},setAttribute(name,value){this.attributes[name]=String(value);},getAttribute(name){return this.attributes[name]??null;},removeAttribute(name){delete this.attributes[name];}});
 const body=element('chunks-table-body');let html='';
-Object.defineProperty(body,'innerHTML',{get:()=>html,set:value=>{html=value;draws++;body.children=[...value.matchAll(/<tr data-id="(\d+)"/g)].map(match=>({dataset:{id:match[1],uid:(value.slice(match.index).match(/data-uid="([^"]*)"/)||[])[1],bookToken:(value.slice(match.index).match(/data-book-token="([^"]*)"/)||[])[1]},children:[{},{},{},{},{},{}]}));if(!body.children.length){body.children=[{children:[{}]}];}}});
+body.tHead={};
+Object.defineProperty(body,'rows',{get:()=>[body.tHead,...body.children]});
+body.replaceChildren=header=>{assert.strictEqual(header,body.tHead);body.innerHTML='';};
+Object.defineProperty(body,'innerHTML',{get:()=>html,set:value=>{html=value;draws++;body.children=[...value.matchAll(/<tr data-id="(\d+)"/g)].map(match=>({dataset:{id:match[1],uid:(value.slice(match.index).match(/data-uid="([^"]*)"/)||[])[1],bookToken:(value.slice(match.index).match(/data-book-token="([^"]*)"/)||[])[1]},children:[{},{},{},{},{},{}]}));if(!body.children.length&&value){body.children=[{dataset:{},children:[{}]}];}}});
 body.insertAdjacentHTML=(position,value)=>{assert.equal(position,'beforeend');body.innerHTML=html+value;};
 const ctx={URLSearchParams,window:null,currentBookFilename:'A',console:{log:()=>{},error:(...args)=>errors.push(args)},document:{getElementById:element,querySelector:()=>null,querySelectorAll:()=>[]},API:{},Date,
  setTimeout:(callback,delay)=>{const id=++timerId;timers.set(id,{callback,delay});return id;},clearTimeout:id=>timers.delete(id),
@@ -466,6 +469,81 @@ assert.equal(mounted[0].style.display,'none');assert.equal(mounted[1].style.disp
 assert(mounted.every((row,i)=>row===body.children[i]));
 ''')
 
+    def test_recorded_book_shows_loading_and_defers_native_players(self):
+        self.run_js(r'''
+const status=element('chunk-load-status'),gate=deferred(),rows=Array.from({length:61},(_,i)=>
+    ({...chunk(i,'done'),audio_path:'voice lines/'+i+'.wav',audio_revision:'take #'+i}));
+ctx.API.get=()=>gate.promise;
+let yielded=false,filtered=0;
+ctx.applyDriftFilter=()=>{filtered=body.children.length;};
+ctx.scheduler={yield:async()=>{
+    yielded=true;
+    element('chk-drift-only').checked=true;
+    assert.match(status.innerHTML,/Loading chunks/);
+    assert(body.children.length>0&&body.children.length<rows.length);
+    assert(body.innerHTML.includes('line 0'));
+    assert(!body.innerHTML.includes('<audio'));
+    await turn();
+}};
+const loading=ctx.loadChunks();
+assert.match(status.innerHTML,/Loading chunks/);
+gate.resolve(rows);
+await loading;
+assert.deepEqual(errors,[]);assert(yielded);assert.equal(status.innerHTML,'');
+assert.equal(filtered,rows.length,'apply the active filter to later batches too');
+assert.deepStrictEqual(ids(),rows.map(r=>String(r.id)));
+assert.deepStrictEqual([...body.innerHTML.matchAll(/<tbody class="chunk-batch" style="--lines:(\d+)"/g)].map(m=>+m[1]),[20,20,20,1]);
+assert.equal((body.innerHTML.match(/data-src="/g)||[]).length,rows.length);
+assert(body.innerHTML.includes('/voice%20lines/60.wav?t=take%20%2360'));
+assert(!body.innerHTML.includes('<audio'));
+for(const [tag] of body.innerHTML.matchAll(/<button class="chunk-action-btn[^>]*>/g)){
+    assert(tag.includes('aria-label='),tag);
+}
+''')
+
+    def test_editor_scroll_releases_only_unused_players_and_keeps_updated_sources(self):
+        self.run_js(r'''
+let enter, timer, locale = 'en';
+function flush(){if(timer){const run=timer;timer=null;run();}}
+const observed=new Set();
+ctx.IntersectionObserver=class {
+    constructor(fn){enter=(target,isIntersecting,settle=true)=>{fn([{target,isIntersecting}]);if(settle){flush();}};}
+    observe(target){observed.add(target);}
+    unobserve(target){observed.delete(target);}
+};
+// Install the real observer in a separate context to exercise its callbacks.
+const view={window:{},IntersectionObserver:ctx.IntersectionObserver, document:{createElement:tag=>player(tag)},
+    applyUiCatalog(button){button.locale=locale;},
+    setTimeout(fn){timer=fn;return 1;},clearTimeout(){timer=null;}};
+function player(tag){
+    return {tagName:tag.toUpperCase(),dataset:{},style:{},paused:true,readyState:0,isConnected:true,
+        setAttribute(name,value){this[name]=value;},getAttribute(name){return this[name];},
+        replaceWith(next){assert.strictEqual(this,current);this.isConnected=false;next.isConnected=true;current=next;}};
+}
+vm.runInNewContext(source.slice(source.indexOf('window._chunkPlayerObserver ='),source.indexOf('let isRenderingAll =')),view);
+const button=player('button');let current=button;
+button.dataset={id:'17',src:'/first.wav?t=1'};
+enter(button,true,false);
+assert.strictEqual(current,button);
+enter(button,false);
+assert.strictEqual(current,button,'a passing row must not create a player');
+enter(button,true);
+const audio=current;
+assert.equal(audio.tagName,'AUDIO');assert(audio.controls);assert.equal(audio.preload,'none');
+assert.equal(audio.src,button.dataset.src);assert.equal(audio.onplay,'stopOthers(17)');
+assert.equal(audio.dataset.id,'17');assert.deepEqual([...observed],[audio]);
+audio.src='/next.wav?t=2';
+view.document.activeElement=audio;enter(audio,false);assert.strictEqual(current,audio);
+view.document.activeElement=null;audio.paused=false;enter(audio,false);assert.strictEqual(current,audio);
+locale='ja';
+audio.paused=true;enter(audio,false);assert.strictEqual(current,button);
+assert.equal(button.locale,'ja','a remounted button keeps the current language');
+assert.deepEqual([...observed],[button]);
+enter(button,true);assert.equal(current.src,'/next.wav?t=2');
+current.preload='metadata';enter(current,false);assert.equal(current.tagName,'AUDIO');
+enter(button,true);assert.equal(current.tagName,'AUDIO','ignore a detached observer target');
+''')
+
     def test_large_snapshot_yields_and_preserves_exact_all_row_scope(self):
         self.run_js(r'''
 const batches=[];ctx.scheduler={yield:async()=>{assert.strictEqual(body.inert,true);assert.strictEqual(body.getAttribute('aria-busy'),'true');batches.push(ids().length);await turn();}};
@@ -625,7 +703,7 @@ ctx.scheduler = {yield: turn};
 ctx.document.createDocumentFragment = () => ({parts: [], append(value) { this.parts.push(value); }});
 ctx.document.createRange = () => ({selectNodeContents(node) { assert.strictEqual(node, body); }, createContextualFragment: html => html});
 const committed = [];
-body.replaceChildren = fragment => { body.innerHTML = fragment.parts.join(''); committed.push(body.innerHTML); };
+body.replaceChildren = (header,fragment) => { assert.strictEqual(header,body.tHead);body.innerHTML = fragment?.parts.join('')||''; if(fragment){committed.push(body.innerHTML);} };
 const rows = Array.from({length: 45}, (_, i) => chunk(i));
 rows[0] = {...rows[0], status: 'done', audio_path: 'discarded.wav'};
 ctx.API.get = async () => rows;
@@ -815,6 +893,8 @@ function classes(){const values=new Set();return{contains:k=>values.has(k),add:k
 function control(value){return{value:String(value),options:[{value:'Narrator'}],appendChild(option){this.options.push(option);},style:{},scrollHeight:100,selectionStart:1,selectionEnd:4,selectionDirection:'forward',focus(){document.activeElement=this;},setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d;}};}
 let rows=[],markup='',data;
 const tbody={setAttribute(name,value){this[name]=value;},insertAdjacentHTML(position,value){assert.equal(position,'beforeend');this.innerHTML=markup+value;},get children(){return rows;},querySelectorAll:()=>rows,querySelector:selector=>rows.find(row=>selector.includes('"'+row.dataset.id+'"'))};
+Object.defineProperty(tbody,'rows',{get:()=>[{},...rows]});
+tbody.replaceChildren=()=>{tbody.innerHTML='';};
 Object.defineProperty(tbody,'innerHTML',{get:()=>markup,set(value){markup=value;document.activeElement=document.body;rows=[];
 for(const m of value.matchAll(/<tr data-id="(\d+)"[\s\S]*?<\/tr>/g)){
  const html=m[0],fields={'.chunk-text':control(html.match(/<textarea[^>]*class="[^"]*chunk-text[^"]*"[^>]*>([\s\S]*?)<\/textarea>/)[1]),'.chunk-instruct':control(html.match(/<textarea[^>]*class="[^"]*chunk-instruct[^"]*"[^>]*>([\s\S]*?)<\/textarea>/)[1]),'.chunk-pause-after':control(html.match(/chunk-pause-after[^>]*value="([^"]*)"/)[1]),'select':control('Narrator')};
@@ -855,18 +935,19 @@ function parseRows(html) {
     body.innerHTML = html;
     const tags = [...html.matchAll(/<tr [^>]+class="([^"]*)">/g)];
     for (const [i, row] of body.children.entries()) {
+        if (!row.dataset.id) { continue; } // Loading placeholder
         const names = new Set(tags[i][1].split(' '));
         row.classList = {contains: name => names.has(name), add: name => names.add(name), remove: name => names.delete(name)};
     }
 }
 body.insertAdjacentHTML = (_, html) => {
-    const existing = body.children.filter(row => row.dataset);
+    const existing = body.children.filter(row => row.dataset.id);
     parseRows(body.innerHTML + html);
     body.children.splice(0, existing.length, ...existing);
 };
 ctx.document.createDocumentFragment = () => ({parts: [], append(value) { this.parts.push(value); }});
 ctx.document.createRange = () => ({selectNodeContents() {}, createContextualFragment: html => html});
-body.replaceChildren = fragment => parseRows(fragment.parts.join(''));
+body.replaceChildren = (header,fragment) => parseRows(fragment?.parts.join('')||'');
 const fail = (uid, token) => ctx.setFailedChunkEdits(ctx.chunkEditKey(uid, token), 0, uid, token, ['text'], Error('refused'), 1);
 const marked = i => body.children[i].classList.contains('text-danger');
 fail('row-0', 'fixture-token');
