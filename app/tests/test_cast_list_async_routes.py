@@ -76,7 +76,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(collision, result['identity_collisions'])
         with patch('three_pass_generate.get_cast_from_data', wraps=get_cast_from_data) as validate:
             saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
-        validate.assert_called_once_with(accent)
+        validate.assert_called_once_with(accent, saved=False)
         self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision}, saved)
         # Case/punctuation variants main itself collapsed are not fold rows, and
         # their payload is exactly the pre-#2468 shape a consumer already reads.
@@ -97,6 +97,21 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('identity_collisions', refused)
         self.cast_path.unlink()
         self.assertEqual({'cast': None}, (await self.client.get('/api/cast_list')).json())
+
+    async def test_editor_reads_legacy_group_alias_but_refuses_a_new_one(self):
+        legacy = [{'name': '张三', 'aliases': ['众人']}]
+        atomic_json_write({'cast': legacy}, self.cast_path)
+        original = self.cast_path.read_bytes()
+        self.assertEqual(legacy, (await self.client.get('/api/cast_list')).json()['cast'])
+        edit = [{'name': '张三', 'aliases': ['村民们']}]
+        refused = await self.client.post('/api/cast_list', json={'cast': edit})
+        self.assertEqual(400, refused.status_code)
+        self.assertIn('protected cast alias', refused.json()['detail'])
+        self.assertEqual(original, self.cast_path.read_bytes())
+        corrected = [{'name': '张三', 'aliases': ['老张']}]
+        saved = await self.client.post('/api/cast_list', json={'cast': corrected})
+        self.assertEqual(200, saved.status_code)
+        self.assertEqual(corrected, (await self.client.get('/api/cast_list')).json()['cast'])
 
     async def test_get_reads_cast_in_worker_and_preserves_response(self):
         entered, release, threads = threading.Event(), threading.Event(), []

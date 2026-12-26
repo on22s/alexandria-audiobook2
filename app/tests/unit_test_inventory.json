@@ -3897,6 +3897,7 @@
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_rejects_invalid_controls_before_scheduling"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_snapshots_shared_saved_controls_and_source_digest"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_delete_waits_for_real_lock_without_blocking_ping"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_editor_reads_legacy_group_alias_but_refuses_a_new_one"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_generation_command_carries_batch_alias_override_and_preflight_cast_identity"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reads_cast_in_worker_and_preserves_response"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reports_accent_identity_collisions_and_keeps_other_payloads_unchanged"
