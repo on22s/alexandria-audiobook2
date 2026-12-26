@@ -1061,6 +1061,74 @@ class DividerRestoreTests(unittest.TestCase):
                     expected = _rows(("NARRATOR", f"{first}\n\n{pair}\n\n{second}"), ("NARRATOR", last))
                     self.assertEqual(expected, self.run_step1(source, dropped, params))
 
+    def test_an_inline_rewrite_does_not_add_a_pause_when_the_divider_moved(self):
+        from project import DEFAULT_PAUSE_MS, group_into_chunks
+
+        first, second, last = "The lantern went dark.", "Mara closed the window.", "The bell struck midnight."
+        source = f"{first}\n\n***\n\n{second}\n\n{last}"
+        for sign in ("★", "©", "---", "—"):
+            rows = _rows(("NARRATOR", f"{first} {sign} {second}"), ("NARRATOR", "***"), ("NARRATOR", last))
+            for mode in ("auto", "llm", "lexical"):
+                with self.subTest(sign=sign, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    saved = self.run_step1(source, rows, params)
+                    self.assertEqual(rows, saved)
+                    chunks = group_into_chunks([{"speaker": row["type"], "text": row["text"]} for row in saved])
+                    self.assertEqual([DEFAULT_PAUSE_MS, None], [chunk.get("pause_after") for chunk in chunks])
+                    self.assertEqual(_rows(("NARRATOR", f"{first}\n\n***\n\n{second}"), ("NARRATOR", last)),
+                                     self.run_step1(source, [rows[0], rows[-1]], params))
+
+        # The same three stars can be inline text in a continuing clause.
+        clause = "Fog covered the river\n\n***\n\nand held until dawn."
+        rows = _rows(("NARRATOR", "Fog covered the river *** and held until dawn."), ("NARRATOR", "***"),
+                     ("NARRATOR", last))
+        self.assertEqual(rows, self.run_step1(f"{clause}\n\n{last}", rows, LLMGenParams()))
+
+        leading = _rows(("NARRATOR", f"◆ {first} ★ {second}"), ("NARRATOR", last))
+        expected = _rows(("NARRATOR", f"◆ {first}\n\n***\n\n{second}"), ("NARRATOR", last))
+        self.assertEqual(expected, self.run_step1(source, leading, LLMGenParams()))
+
+        prior = "John had already crossed the bridge."
+        leading = _rows(("NARRATOR", "…"), ("NARRATOR", f"{first} ★ {second}"), ("NARRATOR", last))
+        for mode in ("auto", "llm", "lexical"):
+            with self.subTest(mode=mode, previous_chunk=True):
+                params = LLMGenParams(segmentation=mode)
+                _, analysis = pq.iter_chunk_quote_analyses(
+                    [prior, source], auto_quote_roles=worker.get_segment_auto_quote_policy(params), style="")
+                saved = worker.segment_chunk(
+                    get_client(leading), "stub", source, params, max_retries=0, quote_analysis=analysis)
+                self.assertEqual(leading, saved)
+                chunks = group_into_chunks([
+                    {"speaker": row["type"], "text": row["text"]}
+                    for row in [*_rows(("NARRATOR", prior)), *saved]
+                ])
+                self.assertEqual([DEFAULT_PAUSE_MS, None], [chunk.get("pause_after") for chunk in chunks])
+
+    def test_a_moved_divider_preserves_the_rest_of_a_run_in_a_long_chunk(self):
+        first, second = "Rain fell on the pier.", "Snow covered the boats."
+        last = " ".join(f"The watchman copied line {n} before the bell rang." for n in range(1, 13))
+        for moved, kept in (("***", ("___",)), ("***", ("◆", "___")), ("***", ("___", "◆")),
+                            ("***", ("⁂", "〇 〇 〇")), ("___", ("◆",))):
+            source = "\n\n".join((first, moved, *kept, second, last))
+            rows = _rows(("NARRATOR", first), *(("NARRATOR", sign) for sign in kept), ("NARRATOR", second),
+                         ("NARRATOR", moved), ("NARRATOR", last))
+            for mode in ("auto", "llm", "lexical"):
+                with self.subTest(moved=moved, kept=kept, mode=mode):
+                    self.assertEqual(rows, self.run_step1(source, rows, LLMGenParams(segmentation=mode)))
+
+    def test_a_matching_sign_only_counts_in_its_own_run(self):
+        first, second, third, last = "The sun went down.", "Evening came.", "The stars rose.", "The wind blew."
+        source = "\n\n".join((first, "***", "___", "◆", second, third, "___", last))
+        rows = _rows(("NARRATOR", first), ("NARRATOR", "___"), ("NARRATOR", "◆"), ("NARRATOR", second),
+                     ("NARRATOR", "***"), ("NARRATOR", third), ("NARRATOR", "**_"), ("NARRATOR", last))
+        expected = [*rows[:-2], *_rows(("NARRATOR", "___")), rows[-1]]
+        self.assertEqual(expected, pq.get_divider_reconciled_rows(source, rows))
+        self.assertEqual(expected, self.run_step1(source, rows, LLMGenParams()))
+
+        changed = [*_rows(("NARRATOR", "The moon went down.")), *rows[1:]]
+        self.assertIs(changed, pq.get_divider_reconciled_rows(source, changed))
+        self.assertFalse(self.run_step1(source, changed, LLMGenParams()))
+
     def test_a_moved_pause_still_allows_an_independent_divider_rewrite(self):
         for printed, typed in (("___", "**_"), ("---", "◆")):
             with self.subTest(printed=printed, typed=typed):
@@ -1255,6 +1323,24 @@ class DividerRecoveryTests(unittest.TestCase):
                 self.assertEqual(expected, json.loads(path.read_bytes())["segmented"])
                 self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
 
+    def test_a_moved_divider_leaves_the_divider_that_the_reply_kept_in_its_run(self):
+        from routers import script
+        from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryAgreementTests
+
+        first, second, last = "Rain fell on the pier.", "Snow covered the boats.", "The wind blew."
+        for kept in (("___",), ("◆", "___"), ("___", "◆"), ("⁂", "〇 〇 〇")):
+            source = "\n\n".join((first, "***", *kept, second, last))
+            rows = _rows(("NARRATOR", first), *(("NARRATOR", sign) for sign in kept), ("NARRATOR", second),
+                         ("NARRATOR", "***"), ("NARRATOR", last))
+            with self.subTest(kept=kept), ExitStack() as stack:
+                self.assertEqual(rows, pq.get_divider_reconciled_rows(source, rows))
+                fixture = ManualRecoveryAgreementTests()
+                stack.callback(fixture.doCleanups)
+                path, token, _ = fixture._failed_segment(source)
+                result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+                self.assertTrue(result["accepted"], result)
+                self.assertEqual(rows, json.loads(path.read_bytes())["segmented"])
+
     def test_recorded_paste_keeps_a_moved_standalone_speech_break(self):
         from project import DEFAULT_PAUSE_MS, EXPLICIT_SILENCE_MS, group_into_chunks
         from routers import script
@@ -1309,6 +1395,59 @@ class DividerRecoveryTests(unittest.TestCase):
         self.assertEqual([first, f"{second} {third}", last], [chunk["text"] for chunk in chunks])
         self.assertEqual([True, True, False], [bool(chunk.get("pause_after")) for chunk in chunks])
         self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
+
+    def test_both_pastes_keep_a_moved_pause_without_rewriting_the_inline_sign(self):
+        from routers import script
+        from tests.test_issue_3250_3098_step1_recovery import (
+            ManualRecoveryAgreementTests,
+            ManualRecoveryLegacyGateTests,
+        )
+
+        first, second, last = "The lantern went dark.", "Mara closed the window.", "The bell struck midnight."
+        source = f"{first}\n\n***\n\n{second}\n\n{last}"
+        rows = _rows(("NARRATOR", f"{first} ★ {second}"), ("NARRATOR", "***"), ("NARRATOR", last))
+        with ExitStack() as stack:
+            raw = ManualRecoveryLegacyGateTests()
+            stack.callback(raw.doCleanups)
+            root, script_path = raw._legacy(source)
+            result = raw._apply(root, script_path, rows)
+            self.assertTrue(result["accepted"], result)
+            path = Path(worker.three_pass_checkpoint_path(script_path))
+            self.assertEqual(rows, json.loads(path.read_bytes())["segmented"])
+
+        recorded = ManualRecoveryAgreementTests()
+        self.addCleanup(recorded.doCleanups)
+        path, token, admitted = recorded._failed_segment(source)
+        self.assertEqual(source, admitted)
+        result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(rows, json.loads(path.read_bytes())["segmented"])
+        self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
+
+    def test_a_leading_sign_can_pause_after_the_previous_chunk_in_recorded_paste(self):
+        from project import DEFAULT_PAUSE_MS, group_into_chunks
+        from routers import script
+        from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryAgreementTests
+
+        prefix = " ".join(f"The watchman copied line {n} before the bell rang." for n in range(1, 13))
+        first, second, last = "The lantern went dark.", "Mara closed the window.", "The bell struck midnight."
+        source = f"{first}\n\n***\n\n{second}\n\n{last}"
+        for mark in ("◆", "…"):
+            with self.subTest(mark=mark), ExitStack() as stack:
+                fixture = ManualRecoveryAgreementTests()
+                stack.callback(fixture.doCleanups)
+                harness, path, token, old = fixture._failed_step1_in_control(f"{prefix}\n\n{source}", first)
+                stack.callback(harness.close)
+                self.assertEqual(1, old["chunks_done"])
+                self.assertEqual(source, old["failed"]["source"])
+                rows = _rows(("NARRATOR", mark), ("NARRATOR", f"{first} — {second}"), ("NARRATOR", last))
+                result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+                self.assertTrue(result["accepted"], result)
+                saved = json.loads(Path(path).read_bytes())["segmented"]
+                self.assertEqual([*old["segmented"], *rows], saved)
+                chunks = group_into_chunks([{"speaker": row["type"], "text": row["text"]} for row in saved])
+                self.assertEqual([DEFAULT_PAUSE_MS], [c["pause_after"] for c in chunks if c.get("pause_after")])
+                self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
 
     def test_a_paste_with_a_moved_inline_divider_does_not_add_a_pause(self):
         from tests.test_issue_3250_3098_step1_recovery import ManualRecoveryLegacyGateTests
