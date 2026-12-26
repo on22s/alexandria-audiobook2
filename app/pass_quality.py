@@ -6272,8 +6272,14 @@ def _get_german_cut_stripped_rows(source, entries, analysis):
     carried_close, open_marks = _get_german_cut_boundary_marks(source, analysis)
     if carried_close is None and not open_marks:
         return entries
+
+    def get_gap_tokens(text):
+        # Keep words and punctuation, allowing changes in spacing and spelling.
+        return _AUTO_WORDS.findall(_fold_spelling(_fold_word_text(text)).casefold())
+
     unused_opens = set(open_marks)
     cursor = 0
+    unplaced_tokens = []
     changed = False
     result = []
     for row in entries:
@@ -6283,10 +6289,16 @@ def _get_german_cut_stripped_rows(source, entries, analysis):
         raw_text = row["text"]
         text = raw_text.strip()
         placed = _match_source_slice(source, text, cursor)
-        if placed is not None:
-            start, end = placed
-            cursor = end
-        if row.get("type") != "SPOKEN" or placed is None:
+        # A later repeat can match only if preceding rows cover the gap.
+        # Leave an unmatched row for the ordinary gate without moving the cursor.
+        if placed is None or get_gap_tokens(source[cursor:placed[0]]) != unplaced_tokens:
+            unplaced_tokens.extend(get_gap_tokens(text))
+            result.append(row)
+            continue
+        start, end = placed
+        cursor = end
+        unplaced_tokens.clear()
+        if row.get("type") != "SPOKEN":
             result.append(row)
             continue
         new_text = text

@@ -12946,6 +12946,7 @@
   ]
   , "test_issue_3790_german_cut_closing_mark": [
     "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_cut_opener_after_speech_with_a_different_closer"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_cut_opener_does_not_remove_the_opener_of_an_earlier_complete_quote"
     , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_english_and_non_german_opening_mark_never_treated_as_closer"
     , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_closing_mark_accepted_across_auto_llm_lexical_and_direct_gate"
     , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_closing_mark_variants_split_trailing_comma_reopened_system_and_multiline"
@@ -12953,6 +12954,8 @@
     , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_inch_mark_inside_carried_speech_is_preserved_not_stripped"
     , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_issue_3790_repro_all_five_conventions_accept_in_one_request"
     , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_negative_cases_mixed_narration_wrong_role_later_quote_mid_speech_and_empty_body"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_repeated_narration_cannot_undo_an_earlier_verified_closer"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_spelling_differences_in_preceding_rows_keep_the_cut_closer_in_place"
     , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_wrapped_row_before_exact_repeat_keeps_both_rows_in_order"
   ]
   , "test_issue_3803_turn_after_a_pause": [

@@ -59,6 +59,12 @@ class GermanCutQuotePropertyTests(unittest.TestCase):
         report = pq.validate_segment_quality(chunks[1], rows, quote_analysis=analysis, auto_quote_roles=auto_roles)
         self.assertTrue(report["passed"], report["findings"])
         self.assertEqual([rows[0], rows[0], rows[2]], pq.get_book_spelled_rows(chunks[1], rows, analysis))
+        misplaced = [rows[1], rows[0], rows[2]]
+        report = pq.validate_segment_quality(
+            chunks[1], misplaced, quote_analysis=analysis, auto_quote_roles=auto_roles,
+        )
+        self.assertFalse(report["passed"])
+        self.assertIs(misplaced, pq.get_book_spelled_rows(chunks[1], misplaced, analysis))
 
     @given(phrase=_PHRASE, auto_roles=st.booleans())
     @example(phrase="Ich komme", auto_roles=True)

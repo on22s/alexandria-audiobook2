@@ -138,22 +138,67 @@ class GermanCutClosingMarkTests(unittest.TestCase):
             chunks_split[1], rows_split, quote_analysis=bare, auto_quote_roles=True,
         )["passed"])
 
+    def test_spelling_differences_in_preceding_rows_keep_the_cut_closer_in_place(self):
+        for source, reply in (
+            ("Warte — wirklich!", "Warte - wirklich!"),
+            ("Warte … wirklich!", "Warte ... wirklich!"),
+            ("rück die Kiste!", "Rück die Kiste!"),
+            ("bis zum Tor!", "bis zum Tor !"),
+            ("bis zum Tor.", "bis zum Tor ."),
+            ("Warte,", "Warte ,"),
+        ):
+            chunks = ["Mara sagte: „Geh nicht", f"{source} Es ist spät. Jetzt komm.“ Sie ging."]
+            rows = [
+                {"type": "SPOKEN", "text": reply},
+                {"type": "SPOKEN", "text": "Es ist spät."},
+                {"type": "SPOKEN", "text": "Jetzt komm.“"},
+                {"type": "NARRATOR", "text": "Sie ging."},
+            ]
+            for mode in ("auto", "llm", "lexical"):
+                analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=(mode == "auto")))[1]
+                with self.subTest(reply=reply, mode=mode):
+                    calls, result = _run_segment(chunks[1], analysis, rows, segmentation=mode)
+                    self.assertEqual(1, calls)
+                    self.assertEqual("Jetzt komm." if mode == "auto" else "Jetzt komm.“", result[2]["text"])
+
+    def test_repeated_narration_cannot_undo_an_earlier_verified_closer(self):
+        chunks = ["Mara sagte: „Warte", "Dann geh.“ sie ging. Sie ging."]
+        rows = [
+            {"type": "SPOKEN", "text": "Dann geh.“"},
+            {"type": "NARRATOR", "text": "Sie ging."},
+            {"type": "NARRATOR", "text": "Sie ging."},
+        ]
+        for mode in ("auto", "llm", "lexical"):
+            analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=(mode == "auto")))[1]
+            with self.subTest(mode=mode):
+                calls, result = _run_segment(chunks[1], analysis, rows, segmentation=mode)
+                self.assertEqual(1, calls)
+                expected = copy.deepcopy(rows)
+                if mode == "auto":
+                    expected[0]["text"] = "Dann geh."
+                self.assertEqual(expected, result)
+
     def test_wrapped_row_before_exact_repeat_keeps_both_rows_in_order(self):
-        repeated = ["Mara sagte: „Warte", "am\nTor. am Tor.“ Sie ging."]
         repeated_rows = [
             {"type": "SPOKEN", "text": "am Tor."},
             {"type": "SPOKEN", "text": "am Tor.“"},
             {"type": "NARRATOR", "text": "Sie ging."},
         ]
-        for mode in ("auto", "llm", "lexical"):
-            analysis = list(pq.iter_chunk_quote_analyses(repeated, auto_quote_roles=(mode == "auto")))[1]
-            with self.subTest(repeated_mode=mode):
-                calls, result = _run_segment(repeated[1], analysis, repeated_rows, segmentation=mode)
-                self.assertEqual(1, calls)
-                expected = copy.deepcopy(repeated_rows)
-                if mode == "auto":
-                    expected[1]["text"] = "am Tor."
-                self.assertEqual(expected, result)
+        for first in ("am\nTor.", "am Tor.", "Am Tor."):
+            repeated = ["Mara sagte: „Warte", f"{first} am Tor.“ Sie ging."]
+            for mode in ("auto", "llm", "lexical"):
+                analysis = list(pq.iter_chunk_quote_analyses(repeated, auto_quote_roles=(mode == "auto")))[1]
+                with self.subTest(first=first, mode=mode):
+                    calls, result = _run_segment(repeated[1], analysis, repeated_rows, segmentation=mode)
+                    self.assertEqual(1, calls)
+                    expected = copy.deepcopy(repeated_rows)
+                    if mode == "auto":
+                        expected[1]["text"] = "am Tor."
+                    self.assertEqual(expected, result)
+                    misplaced = [repeated_rows[1], repeated_rows[0], repeated_rows[2]]
+                    calls, result = _run_segment(repeated[1], analysis, misplaced, segmentation=mode)
+                    self.assertEqual(2, calls)
+                    self.assertFalse(result)
 
     def test_german_cut_opening_mark_at_chunk_end_is_stripped_and_accepted(self):
         chunks = ["Mara turned. „Wait for me", "by the gate.“ He left."]
@@ -200,6 +245,21 @@ class GermanCutClosingMarkTests(unittest.TestCase):
         spelled_mid = pq.get_book_spelled_rows(chunks_both[1], rows_mid, a_mid)
         self.assertEqual("by the gate.", spelled_mid[0]["text"])
         self.assertEqual("Come", spelled_mid[2]["text"])
+
+    def test_cut_opener_does_not_remove_the_opener_of_an_earlier_complete_quote(self):
+        chunks = ["Mara sagte: „Warte", "am\nTor.“ Sie rief: „am Tor.“ Dann sagte sie: „Ich", "komme.“"]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        rows = [
+            {"type": "SPOKEN", "text": "am Tor.“"},
+            {"type": "NARRATOR", "text": "Sie rief:"},
+            {"type": "SPOKEN", "text": "„am Tor.“"},
+            {"type": "NARRATOR", "text": "Dann sagte sie:"},
+            {"type": "SPOKEN", "text": "„Ich"},
+        ]
+        spelled = pq.get_book_spelled_rows(chunks[1], rows, analysis)
+        self.assertEqual("am Tor.", spelled[0]["text"])
+        self.assertEqual("„am Tor.“", spelled[2]["text"])
+        self.assertEqual("Ich", spelled[4]["text"])
 
     def test_cut_opener_after_speech_with_a_different_closer(self):
         mixed = ["Mara sagte: „Warte", "am Tor.” Dann sagte sie: „Ich komme", "gleich.“"]
