@@ -41,7 +41,7 @@ from routers import voice_design
 from routers import voices as voice_routes
 from speaker_traits import CHILD_AGE_GROUPS, UNANCHORED_AGES
 from tests.test_delivery_clips import delivery_book
-from tests.test_support import create_test_symlink_or_skip
+from tests.test_support import can_symlink, create_test_symlink_or_skip
 
 
 SEED = 733
@@ -577,11 +577,15 @@ class VoiceStorageTests(unittest.TestCase):
             self.assertEqual(original, (book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)))
 
     def test_freeze_reports_manifest_timeout_and_full_disk_after_cleanup(self):
+        import voice_manifest
         with design_book() as book:
             preview = book.preview_file()
             original = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
             for target, method, error, status, key in (
                     (voice_routes, "file_lock", TimeoutError(), 409, "error.voice.design.busy"),
+                    (voice_manifest, "get_bounded_asset_file_info", TimeoutError(), 409, "error.voice.design.busy"),
+                    (voice_manifest, "get_bounded_asset_file_info", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full"),
+                    (delivery_clips, "get_voice_asset_sha256", TimeoutError(), 409, "error.voice.design.busy"),
                     (voice_routes, "_save_manifest", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full"),
                     (voice_routes.shutil, "copy2", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full")):
                 with self.subTest(method=method), patch.object(target, method, side_effect=error):
@@ -750,6 +754,76 @@ class FreezeTests(unittest.TestCase):
             response = book.freeze(third_preview, phrase="breathing")
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual(b"other bytes", taken.read_bytes())
+
+    def test_freeze_names_a_reference_that_the_reader_refuses(self):
+        cases = ["missing", "too large"]
+        if can_symlink():
+            cases.append("link")
+        for label in cases:
+            with self.subTest(label), design_book() as book:
+                preview = book.preview_file()
+                reference = book.designed / "ada_1.wav"
+                size = reference.stat().st_size
+                if label == "missing":
+                    reference.unlink()
+                elif label == "link":
+                    target = reference.rename(book.designed / "other.wav")
+                    reference.symlink_to(target)
+                else:  # Only the reference crosses the limit. The preview still fits.
+                    with reference.open("ab") as audio:
+                        audio.write(b"x")
+                before = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
+                with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size), \
+                        patch.object(voice_routes, "_publish_delivery_clip", wraps=voice_routes._publish_delivery_clip) as publish:
+                    response = book.freeze(preview)
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual("error.voice.delivery_clip_reference_unreadable", response.json()["message_key"])
+                publish.assert_not_called()
+                self.assertEqual(before, (book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)))
+
+    def test_freeze_checks_preview_size_before_decoding_or_saving(self):
+        with design_book() as book:
+            preview = book.preview_file()
+            path = book.designed / "previews" / preview
+            reference = book.designed / "ada_1.wav"
+            with wave.open(str(reference), "wb") as audio:
+                audio.setparams((1, 2, 24000, 0, "NONE", ""))
+                audio.writeframes(b"\x00\x10" * 1200)
+            size = path.stat().st_size
+            self.assertLess(reference.stat().st_size, size)
+            before = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
+            copy_preview = voice_routes.shutil.copy2
+
+            def copy_grown_preview(source, staging):
+                copied = copy_preview(source, staging)
+                with Path(staging).open("ab") as audio:
+                    audio.write(b"x")
+                return copied
+
+            with patch.object(audio_validation, "validate_generated_audio",
+                              wraps=audio_validation.validate_generated_audio) as decode, \
+                    patch.object(voice_design, "_verify_staged_preview", wraps=voice_design._verify_staged_preview) as verify:
+                with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size - 1), \
+                        patch.object(voice_routes.shutil, "copy2", wraps=copy_preview) as copy:
+                    refused = book.freeze(preview)
+                self.assertEqual(422, refused.status_code, refused.text)
+                self.assertEqual("error.voice.delivery_clip_unreadable", refused.json()["message_key"])
+                copy.assert_not_called()
+                verify.assert_not_called()
+                decode.assert_not_called()
+                self.assertEqual(before, (book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)))
+                with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size):
+                    with patch.object(voice_routes.shutil, "copy2", side_effect=copy_grown_preview):
+                        refused = book.freeze(preview)
+                    self.assertEqual(422, refused.status_code, refused.text)
+                    self.assertEqual("error.voice.delivery_clip_unreadable", refused.json()["message_key"])
+                    verify.assert_not_called()
+                    decode.assert_not_called()
+                    self.assertEqual(before, (book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)))
+                    accepted = book.freeze(preview)
+                self.assertEqual(200, accepted.status_code, accepted.text)
+                verify.assert_called_once()
+                decode.assert_called_once()
 
     def test_two_freezes_of_one_preview_publish_one_file(self):
         # Score-1 L1: both freezes are staged, then both look for the clip file
@@ -1365,7 +1439,7 @@ class DesignerLifecycleTests(unittest.TestCase):
                     TestClient(app) as client:
                 response = client.post("/api/generate_batch", json={"indices": [0, 1]})
             self.assertEqual(409, response.status_code, response.text)
-            self.assertIn("chunk 1 (ALICE whisper: the clip file is missing)", response.json()["detail"])
+            self.assertIn("chunk 1 (ALICE whisper: the clip file is missing or unreadable)", response.json()["detail"])
             schedule.assert_not_called()
 
 

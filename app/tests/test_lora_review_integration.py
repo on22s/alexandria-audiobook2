@@ -138,6 +138,26 @@ class ReviewIntegrationTests(unittest.TestCase):
 
 
 class ReviewAudioProxyTests(unittest.TestCase):
+    def test_review_playback_checks_the_recording_limit_even_for_a_weight_suffix(self):
+        from unittest import mock
+        from fastapi import HTTPException
+        with tempfile.TemporaryDirectory() as models, tempfile.TemporaryDirectory() as reviews:
+            recording = os.path.join(models, "sample.bin")
+            _write(recording, b"RIFF")
+            paths = {role: {"probe_0": recording} for role in ("production", "candidate")}
+            session = er.create_session(reviews, "voice", "cand1", "a" * 64,
+                                        [{"id": "probe_0", "text": "Test.", "seed": 1}], paths)
+            with mock.patch.object(lora, "EVALUATION_REVIEWS_DIR", reviews), \
+                    mock.patch.object(lora, "LORA_MODELS_DIR", models):
+                with mock.patch("voice_manifest.MAX_VOICE_ASSET_BYTES", 3), self.assertRaises(HTTPException) as error:
+                    lora._serve_review_audio("voice", session["session_id"], "A", "probe_0")
+                self.assertEqual(404, error.exception.status_code)
+                with mock.patch("voice_manifest.MAX_VOICE_ASSET_BYTES", 4):
+                    response = lora._serve_review_audio("voice", session["session_id"], "A", "probe_0")
+                self.addCleanup(os.remove, response.path)
+                with open(response.path, "rb") as snapshot:
+                    self.assertEqual(b"RIFF", snapshot.read())
+
     def test_proxy_streams_in_range_file_and_blocks_escapes(self):
         from unittest import mock
         from fastapi import HTTPException

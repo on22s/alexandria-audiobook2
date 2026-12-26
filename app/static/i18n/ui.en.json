@@ -1103,7 +1103,7 @@
   "delivery.reason.clip_invalid": "the clip record is incomplete",
   "delivery.reason.clip_missing": "the voice has no such clip at this line",
   "delivery.reason.clip_stale": "the clip was made for a different reference",
-  "delivery.reason.file_missing": "the clip file is missing",
+  "delivery.reason.file_missing": "the clip file is missing or unreadable",
   "delivery.reason.lines_invalid": "the saved delivery clip assignments are malformed",
   "delivery.reason.narrator": "narrator lines cannot use delivery clips",
   "delivery.reason.not_clone": "only clone voices can use delivery clips",

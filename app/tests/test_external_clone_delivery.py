@@ -125,6 +125,21 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
                     # The request's own live check is what the editor box reads.
                     self.assertEqual('supported', self.state('delivery'))
 
+    def test_an_oversized_recording_named_like_weights_never_reaches_the_server(self):
+        recording = self.root / 'reference.bin'
+        Path(self.config['Riley']['ref_audio']).rename(recording)
+        self.config['Riley']['ref_audio'] = str(recording)
+        size = recording.stat().st_size
+        engine = self.engine('delivery')
+        for path in ('single', 'batch'):
+            with self.subTest(path=path):
+                with patch('voice_manifest.MAX_VOICE_ASSET_BYTES', size - 1):
+                    self.assertFalse(self.render(engine, path, 'Whisper.'))
+                self.assertEqual([], self.calls())
+                with patch('voice_manifest.MAX_VOICE_ASSET_BYTES', size):
+                    self.assertTrue(self.render(engine, path, 'Whisper.'))
+                self.assertEqual(1, len(self.calls()))
+
     def test_instruct_text_server_receives_delivery_under_its_own_name(self):
         engine = self.engine('alias')
         for path in ('single', 'batch'):

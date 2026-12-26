@@ -6809,7 +6809,7 @@
   "delivery.reason.clip_invalid": "クリップの登録情報が不完全です",
   "delivery.reason.clip_missing": "この行の音声には指定したクリップがありません",
   "delivery.reason.clip_stale": "別の参照音声で作成したクリップです",
-  "delivery.reason.file_missing": "クリップのファイルが見つかりません",
+  "delivery.reason.file_missing": "クリップのファイルが見つからないか、読み込めません",
   "delivery.reason.lines_invalid": "保存済みの演技クリップの割り当ての形式が正しくありません",
   "delivery.reason.narrator": "ナレーターの行では演技クリップを使用できません",
   "delivery.reason.not_clone": "演技クリップはクローン音声でのみ使用できます",
