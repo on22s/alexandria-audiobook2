@@ -12,6 +12,7 @@ import operator
 import re
 import unicodedata
 from collections import Counter, defaultdict, deque
+from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -25,9 +26,11 @@ from qwen_align import (CLOSERS as _SENTENCE_CLOSERS, DOTTED_TITLE_PREFIXES,
                         TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS,
                         is_rank_name_join, split_sentences)
 from review_script import normalize_text
+from scene_breaks import is_scene_break_ornament
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
                                     remove_silent_word_characters_with_offsets)
+from speech_policy import MUSIC_CHARS, SCENE_BREAK_MARKER, SPEECH_BREAKS, get_scene_break_text
 # Import the fidelity thresholds and introduced-character check from the
 # single-pass gate so pass 1 tracks any recalibration there automatically
 # (e.g. the 0.84->0.82 near-miss floor history) instead of drifting.
@@ -39,7 +42,7 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-from bracket_roles import (SYSTEM_SPEAKER, is_bracket_system_row, is_model_system_allowed, is_model_system_row,
+from bracket_roles import (BRACKET_SHAPES, SYSTEM_SPEAKER, is_bracket_system_row, is_model_system_allowed, is_model_system_row,
                            is_segment_type_allowed)
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
@@ -6314,6 +6317,542 @@ def _get_german_cut_stripped_rows(source, entries, analysis):
     return result if changed else entries
 
 
+# A reply can use other symbols or Markdown escapes for a divider (#3271).
+# Keep quotation marks, sentence punctuation and music cues out of this repair.
+_DIVIDER_SIGNS = frozenset(SPEECH_BREAKS + "＊∗⁎⁑⁂※＿")
+_DIVIDER_RULE_CHARS = frozenset("-–—―‒−－~～〜=≡#+·・･")
+_DIVIDER_ESCAPE_TARGETS = frozenset("*_-~=#")
+_DIVIDER_VARIATION_SELECTORS = frozenset("\ufe0e\ufe0f")
+_DIVIDER_WRAPPERS = dict(itertools.chain.from_iterable(BRACKET_SHAPES.values())) | {"(": ")", "（": "）", "{": "}"}
+_DIVIDER_FRAME_EDGE = re.compile(
+    rf"(?=[{re.escape(''.join(_DIVIDER_WRAPPERS))}])|(?<=[{re.escape(''.join(_DIVIDER_WRAPPERS.values()))}])")
+# One ornament can hold several signs, e.g. "* * *". The voice makes one pause of them.
+_DIVIDER_PAUSES = re.compile(rf"{SCENE_BREAK_MARKER}(?:\s*{SCENE_BREAK_MARKER})*")
+
+
+def _is_divider_only_text(text, *, for_source=False):
+    """True when a single line holds only scene-divider symbols (#3271)."""
+    if not isinstance(text, str):
+        return False
+    cleaned = unicodedata.normalize("NFC", remove_silent_word_characters(text)).strip()
+    if not cleaned or "\n" in cleaned or "\r" in cleaned:
+        return False
+    # Check the symbols inside a printed frame, but ask the speech rule
+    # about the whole line. Brackets can also enclose a message or a cue.
+    closer = _DIVIDER_WRAPPERS.get(cleaned[0])
+    signs = cleaned
+    if closer:
+        if cleaned[-1] != closer:
+            return False
+        signs = cleaned[1:-1].strip()
+    symbol = zero = rule = 0
+    escaped = False
+    for index, char in enumerate(signs):
+        if escaped:
+            escaped = False
+            if char not in _DIVIDER_ESCAPE_TARGETS:
+                return False
+        elif char.isspace():
+            continue
+        elif char == "\\":
+            escaped = True
+            continue
+        elif char in _DIVIDER_VARIATION_SELECTORS:
+            if index == 0 or signs[index - 1].isspace():
+                return False
+            continue
+        if char == "〇":
+            zero += 1
+        elif char in _DIVIDER_RULE_CHARS:
+            rule += 1
+        elif char not in MUSIC_CHARS and (char in _DIVIDER_SIGNS or "\u2500" <= char <= "\u27bf"
+                                          or unicodedata.category(char) == "So"):
+            symbol += 1
+        else:
+            return False
+    if escaped:
+        return False
+    if not for_source and not closer:
+        return True
+    # A row of ideographic zeros has word tokens. Keep its exact spelling,
+    # even though the voice does not treat a numeral as an ornament.
+    if zero:
+        return not closer and (zero >= 2 or rule >= 2)
+    return (symbol > 0 or rule >= 3) and is_scene_break_ornament(cleaned)
+
+
+def _get_divider_quote_spans(analysis):
+    if not analysis:
+        return ()
+    return (
+        *((left, right) for left, right, *_ in analysis.get("outer_quote_pairs", ())),
+        *((left, right) for _, left, right, _ in analysis.get("adopted_single_quote_spans", ())),
+        *((left, right) for left, right, *_ in analysis.get("single_speeches", ())),
+    )
+
+
+def _is_span_inside_quote(source_text, start, end, analysis):
+    """True when `source_text[start:end]` lies inside an outer quotation."""
+    if not analysis:
+        return False
+    spans = _get_divider_quote_spans(analysis)
+    if any(left < start and end <= right for left, right in spans):
+        return True
+    if analysis.get("initial_depth") and not _BLANK_LINE.search(source_text, 0, start):
+        closers = analysis.get("outer_quote_closers", ())
+        return not closers or start < closers[0]
+    return False
+
+
+def _get_source_divider_lines(source_text, quote_analysis, reply):
+    """Locate scene breaks and the quote delimiters a model may have removed."""
+    candidates, offset = [], 0
+    for line in source_text.splitlines(keepends=True):
+        text = line.strip()
+        if text and _is_divider_only_text(text, for_source=True):
+            start = offset + len(line) - len(line.lstrip())
+            candidates.append((start, start + len(text), text))
+        offset += len(line)
+    if not candidates:
+        return (), set()
+    analysis = quote_analysis
+    if (not analysis or "outer_quote_pairs" not in analysis) and any(
+            char in source_text for char in (_QUOTE_CHARS | _SINGLE_QUOTE_MARKS)):
+        analysis = analyze_outer_quote_regions(source_text, earlier_reading=False)
+    breaks = [item for item in candidates if not _is_span_inside_quote(source_text, item[0], item[1], analysis)]
+    omitted = {at for left, right in _get_divider_quote_spans(analysis)
+               if source_text[left:right + 1] not in reply for at in (left, right)}
+    return breaks, omitted
+
+
+def _get_divider_words(text):
+    """Return the word anchors and their original spans. Keep names like user_name intact.
+
+    A run made entirely of underscores or ideographic zeros can itself be a divider.
+    Leave it in the gap, where the book decides whether it is literal.
+    """
+    folded, starts, ends = _get_folded_word_offsets(text)
+    words = []
+    for match in re.finditer(r"\w+", folded):
+        word = match.group()
+        if not word.strip("_〇"):
+            continue
+        parts = tokens(word)
+        if len(parts) == 1:
+            words.append((parts[0], starts[match.start()], ends[match.end() - 1]))
+        else:
+            # tokens() counts the characters of a CJK word separately.
+            words.extend((char.casefold(), starts[at], ends[at]) for at, char in enumerate(word, match.start())
+                         if char.isalnum())
+    return words
+
+
+def _get_gap_signs(text, start, stop, omitted=(), *, fold_stops=False):
+    """Compare punctuation by spelling while keeping the full original span of each sign."""
+    signs, spans = [], []
+    at = start
+    while at < stop:
+        char = text[at]
+        if char.isspace() or at in omitted:
+            at += 1
+            continue
+        end = at + 1
+        # Never cut before a combining mark, a variation selector or inside a joined emoji.
+        while end < stop and (unicodedata.category(text[end]).startswith("M") or text[end] == "\u200d"
+                              or text[end - 1] == "\u200d" or "\U0001f3fb" <= text[end] <= "\U0001f3ff"):
+            end += 1
+        if char in _QUOTE_CHARS:
+            sign = '"'
+        elif char in _SINGLE_QUOTE_MARKS:
+            sign = "'"
+        elif char in "-–—―‒−":
+            if char == "-" and end < stop and text[end] == "-":
+                end += 1
+            sign = "-"
+        elif char == "⋯":
+            sign = "..."
+        elif unicodedata.category(char).startswith("P"):
+            sign = unicodedata.normalize("NFKC", char)
+        else:
+            sign = text[at:end].rstrip("\ufe0e\ufe0f")
+        if fold_stops and sign and not sign.strip(".?!。"):
+            # A question can end in "?!", "!?" or "...?". Compare the
+            # whole run as one unit, with its span in the original text.
+            sign = "?"
+            if signs and signs[-1] == "?" and at == spans[-1][1]:
+                spans[-1] = (spans[-1][0], end)
+                at = end
+                continue
+        signs.append(sign)
+        spans.extend([(at, end)] * len(sign))
+        at = end
+    return "".join(signs), spans
+
+
+def _get_divider_slots(source, source_gap, breaks, quote_marks, reply, reply_gap, spoken_starts):
+    """Reserve the book's signs before, between and after the breaks, in order.
+
+    Only the spans left between those reservations may be replaced. The same
+    rule covers a separate row, a joined line and a break inside a sentence.
+    """
+    lo, hi = reply_gap
+    first, last = source_gap
+    runs, regions, cursor = [], [], first
+    for start, end, text in breaks:
+        if runs and not source[cursor:start].strip():
+            runs[-1].append(text)
+        else:
+            regions.append((cursor, start))
+            runs.append([text])
+        cursor = end
+    regions.append((cursor, last))
+
+    def get_matches(fold_stops):
+        # Read the outside edges inward. In "© ©" for "*** ©" only
+        # the last copy can be the literal one, even across a row boundary.
+        signs, spans = _get_gap_signs(reply, lo, hi, fold_stops=fold_stops)
+        matched, start = [], 0
+        for index, (left, right) in enumerate(regions):
+            # A title can keep its marks while a speech on the other side
+            # of the break loses them.
+            for omit in ((), quote_marks):
+                part, places = _get_gap_signs(source, left, right, omit, fold_stops=fold_stops)
+                if index == 0:
+                    pos = 0
+                    if fold_stops and part.endswith("?") and not signs.startswith(part):
+                        part, places = part[:-1], places[:-1]
+                elif index == len(runs):
+                    pos = len(signs) - len(part)
+                else:
+                    pos = signs.find(part, start)
+                    # With the same glyph in speech and narration, the
+                    # quoted copy belongs to the speaker between the breaks.
+                    if pos >= 0 and part and omit:
+                        at = bisect.bisect_left(spoken_starts, spans[pos][0])
+                        if at < len(spoken_starts):
+                            speech = bisect.bisect_left(spans, (spoken_starts[at],))
+                            if signs.startswith(part, speech):
+                                pos = speech
+                if pos >= start and signs.startswith(part, pos):
+                    break
+            else:
+                return None
+            start = pos + len(part)
+            matched.append((pos, start, places))
+        return matched, signs, spans
+
+    result = get_matches(False) or get_matches(True)
+    if result is None:
+        return None
+    matched, signs, spans = result
+
+    slots, splits = [], []
+    for i, (start, stop, places) in enumerate(matched):
+        # Restore line boundaries between literal signs as well ("© © ⁂").
+        if places and i == 0 and "\n" in source[first:places[0][0]]:
+            splits.append((lo, spans[start][0]))
+        for n in range(1, len(places)):
+            if "\n" in source[places[n - 1][1]:places[n][0]]:
+                splits.append((spans[start + n - 1][1], spans[start + n][0]))
+        if i == len(runs):
+            if places and "\n" in source[places[-1][1]:last]:
+                splits.append((spans[stop - 1][1], hi))
+            break
+        right = matched[i + 1][0]
+        # A longer cluster (e.g. "???" for "?") still ends the same sentence.
+        while stop < right and signs[stop] in ".?!。":
+            stop += 1
+        # Multiple normalized characters can come from one mark, e.g. an ellipsis.
+        if any(0 < k < len(signs) and (spans[k - 1] == spans[k] or
+               (signs[k - 1:k + 1] == "__" and spans[k - 1][1] == spans[k][0])) for k in (stop, right)):
+            return None
+        left_at = spans[stop - 1][1] if stop else lo
+        right_at = spans[right][0] if right < len(spans) else hi
+        slots.append((left_at, right_at, runs[i]))
+    return slots, splits
+
+
+def _map_divider_source_positions(non_div_source, out_non_div, positions):
+    """Map the gaps between matching words, including the two ends of the chunk."""
+    if non_div_source == out_non_div:
+        return [(pos, pos) for pos in positions]
+    blocks = [b for b in SequenceMatcher(
+        None, non_div_source, out_non_div, autojunk=False).get_matching_blocks() if b.size > 0]
+    mapped, source_len, out_len = [], len(non_div_source), len(out_non_div)
+    for src_pos in positions:
+        out_pos = None
+        if src_pos == 0:
+            if source_len == 0 or (blocks and blocks[0].a == 0 and blocks[0].b == 0):
+                out_pos = 0
+        elif src_pos == source_len:
+            if blocks and blocks[-1].a + blocks[-1].size == source_len and blocks[-1].b + blocks[-1].size == out_len:
+                out_pos = out_len
+        else:
+            for b in blocks:
+                if b.a < src_pos < b.a + b.size:
+                    out_pos = b.b + (src_pos - b.a)
+                    break
+        if out_pos is not None:
+            mapped.append((src_pos, out_pos))
+    return mapped
+
+
+def _get_divider_pause_counts(rows, *, starts_after_text=False):
+    """Count pauses by the number of words before them, regardless of speaker."""
+    from utils import is_nonverbal_text
+
+    counts, offset = Counter(), 0
+    for text in rows:
+        # Speech attaches a nonverbal row (even "…") to the preceding words.
+        # The same punctuation inside a longer row need not make a pause.
+        if (offset or starts_after_text) and text.strip() and is_nonverbal_text(text):
+            counts[offset] += 1
+            continue
+        for line in text.splitlines():
+            words = [word for word, _, _ in _get_divider_words(line)]
+            if not words:
+                is_pause = (is_scene_break_ornament(line) if offset or starts_after_text
+                            else _is_divider_only_text(line))
+                if is_pause:
+                    counts[offset] += 1
+                continue
+            parts = _DIVIDER_PAUSES.split(get_scene_break_text(line))
+            if len(parts) > 1:
+                groups = [[word for word, _, _ in _get_divider_words(part)] for part in parts]
+                if [word for group in groups for word in group] != words:
+                    return None  # The speech reading changed the anchors on this line.
+                position = offset
+                for group in groups[:-1]:
+                    position += len(group)
+                    counts[position] += 1
+            offset += len(words)
+    return counts
+
+
+def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, unquoted_must_be_narrator=True):
+    """Restore a divider only in the gap between its matching words, preserving row ownership."""
+    if (not isinstance(source_text, str) or not isinstance(entries, list) or not entries
+            or any(not isinstance(row, dict) or not isinstance(row.get("text"), str) or not row["text"].strip()
+                   for row in entries)):
+        return entries
+    reply = "\n".join(row["text"] for row in entries)
+    breaks, quote_marks = _get_source_divider_lines(source_text, quote_analysis, reply)
+    if not breaks:
+        return entries
+
+    starts, spoken_starts, offset = [], [], 0
+    for row in entries:
+        starts.append(offset)
+        if row.get("type") == "SPOKEN":
+            spoken_starts.append(offset)
+        offset += len(row["text"]) + 1
+
+    def row_at(at):
+        return bisect.bisect_right(starts, at) - 1
+
+    def eligible(index):
+        role = entries[index].get("type")
+        return role == "NARRATOR" or (not unquoted_must_be_narrator and role == "SPOKEN")
+
+    book, typed = _get_divider_words(source_text), _get_divider_words(reply)
+    by_word = defaultdict(list)
+    word_starts = [start for _, start, _ in book]
+    for item in breaks:
+        by_word[bisect.bisect_left(word_starts, item[0])].append(item)
+    book_words = [word for word, _, _ in book]
+    reply_words = [word for word, _, _ in typed]
+    mapped = _map_divider_source_positions(book_words, reply_words, by_word)
+    if not mapped:
+        return entries
+
+    def gap(words, pos, size):
+        return (words[pos - 1][2] if pos else 0, words[pos][1] if pos < len(words) else size)
+
+    def get_edits(slots):
+        # Validate the whole gap before making any edits. Never consume
+        # an extra line, a word, a cue or a role that cannot hold a break.
+        replacements, drops = [], []
+        for begin, end, dividers in slots:
+            remaining = deque(dividers)
+            cursor = begin
+            for line in re.finditer(r"[^\r\n]+", reply[begin:end]):
+                text = line.group().strip()
+                if not text:
+                    continue
+                left, cursor = begin + line.start(), begin + line.end()
+                index = row_at(left)
+                if not eligible(index):
+                    return None
+                # Two adjacent dividers can share a line. Each complete
+                # frame and each unframed run must pass the same check.
+                parts = [part for part in _DIVIDER_FRAME_EDGE.split(text) if part.strip()]
+                if len(parts) > len(remaining) or not all(map(_is_divider_only_text, parts)):
+                    return None
+                printed = "\n\n".join(remaining.popleft() for _ in parts)
+                replacements.append((index, left, cursor, printed))
+            if remaining:
+                drops.append((cursor, end, remaining))
+        return replacements, drops
+
+    repairs = {}
+    for src_pos, pos in mapped:
+        lo, hi = gap(typed, pos, len(reply))
+        result = _get_divider_slots(source_text, gap(book, src_pos, len(source_text)), by_word[src_pos],
+                                    quote_marks, reply, (lo, hi), spoken_starts)
+        if result is None:
+            continue
+        slots, splits = result
+        changes = get_edits(slots)
+        if changes is not None:
+            repairs[pos] = (*changes, splits, src_pos)
+
+    from utils import is_nonverbal_text
+
+    previous_tail = ((quote_analysis or {}).get("chunk_quote_context") or {}).get("previous_tail")
+    starts_after_text = not is_nonverbal_text(previous_tail)
+
+    def get_moved_divider_positions(heard):
+        # A wrapped line belongs to its paragraph. Only a separate row makes
+        # punctuation alone (like an ellipsis) count as a pause.
+        unquoted = "".join(" " if at in quote_marks else c for at, c in enumerate(source_text))
+        printed = _get_divider_pause_counts(_BLANK_LINE.split(unquoted), starts_after_text=starts_after_text)
+        if heard is None or printed is None:
+            return None
+        # Even a divider read as text ("〇 〇 〇") can be retyped as a pause
+        # in the same place. Count each printed divider at least once.
+        for at, dividers in by_word.items():
+            printed[at] = max(printed[at], len(dividers))
+
+        # Splitting a quotation can put its punctuation on a row of its own.
+        # Credit that pause only when the signs still match between the same words.
+        quotes = _PAIRED_QUOTE_CHARS | _SINGLE_QUOTE_MARKS | {"‹", "›"}
+        quoted = {bisect.bisect_left(word_starts, at) for at, c in enumerate(source_text) if c in quotes}
+        places = _map_divider_source_positions(book_words, reply_words, printed.keys() | quoted)
+        allowed = {pos: at for at, pos in places}
+        moved = set()
+        for pos, count in heard.items():
+            if pos in repairs:
+                continue
+            at = allowed.get(pos)
+            if at is not None and count <= printed[at]:
+                continue
+            if at is None or at not in quoted:
+                moved.add(pos)
+                continue
+            signs = [_get_gap_signs(text, *gap(words, place, len(text)))[0]
+                     for text, words, place in ((source_text, book, at), (reply, typed, pos))]
+            original, actual = ("".join(c for c in part if c not in quotes) for part in signs)
+            if original != actual:
+                moved.add(pos)
+        return moved
+
+    if not repairs:
+        return entries
+    heard = _get_divider_pause_counts((row["text"] for row in entries), starts_after_text=starts_after_text)
+    moved_positions = get_moved_divider_positions(heard)
+    moved = moved_positions is None or bool(moved_positions)
+    if moved and book_words != reply_words:
+        # A symbol correction must not mask a changed word at the quality gate.
+        return entries
+
+    def get_gap_tokens(text, words, pos):
+        left, right = gap(words, pos, len(text))
+        return Counter(tokens(text[left:right]))
+
+    # A leading sign needs a preceding chunk to make a pause. A moved
+    # divider can itself carry tokens (e.g. "___").
+    audible_move = False
+    moved_tokens = Counter()
+    for pos in moved_positions or ():
+        if pos or starts_after_text:
+            audible_move = True
+        moved_tokens.update(get_gap_tokens(reply, typed, pos))
+
+    # Ideographic zeros can be spoken, so a relocated numeral divider may
+    # occupy no pause. Limit repairs to zeros that the reply actually lacks.
+    zeros_left = source_text.count("〇") - reply.count("〇")
+
+    def reserve_zeros(change):
+        nonlocal zeros_left
+        if change > max(0, zeros_left):
+            return False
+        zeros_left -= change
+        return True
+
+    # A later replacement may remove the only copy of a moved numeral.
+    # Count those removals before spending any zeros, in either gap order.
+    additions = []
+    edits, insertions = defaultdict(list), defaultdict(list)
+    for pos, (replacements, drops, splits, src_pos) in repairs.items():
+        displaced = moved and bool(drops)
+        if displaced:
+            # Match equal tokens in this gap before assigning corrections.
+            # If "***" moved out of "***", "___", keep the surviving "___".
+            printed = get_gap_tokens(source_text, book, src_pos)
+            kept = get_gap_tokens(reply, typed, pos)
+            missing, extra = printed - kept, kept - printed
+            relocated = missing & moved_tokens
+            missing -= relocated
+            moved_tokens -= relocated
+        # Even a complete rewrite can turn an inline sign into a second pause.
+        protect_gap = audible_move and (pos > 0 or starts_after_text) and not heard[pos]
+        for index, left, right, divider in replacements:
+            if protect_gap and is_scene_break_ornament(divider):
+                continue
+            if displaced:
+                # Correct a partial run only when that fixes a token mismatch.
+                before, after = Counter(tokens(reply[left:right])), Counter(tokens(divider))
+                removed, added = before - after, after - before
+                if heard is None or before == after or not (removed <= extra and added <= missing):
+                    continue
+            change = divider.count("〇") - reply[left:right].count("〇")
+            if change > 0:
+                additions.append((index, left, right, False, [(divider, change)]))
+            else:
+                zeros_left -= change
+                edits[index].append((left, right, divider))
+            if displaced:
+                missing.subtract(added)
+                extra.subtract(removed)
+        if displaced:
+            continue
+        for left, right in splits:
+            index = row_at(left)
+            if left <= right and index == row_at(right) and eligible(index) and "\n" not in reply[left:right]:
+                edits[index].append((left, right, ""))
+        for left, right, dividers in drops:
+            index = row_at(right)
+            separate = left == 0 or right == len(reply) or row_at(left) != index
+            if not separate and not eligible(index):
+                continue
+            additions.append((index, left, right, separate, [(text, text.count("〇")) for text in dividers]))
+
+    for index, left, right, separate, candidates in additions:
+        dividers = [text for text, change in candidates if reserve_zeros(change)]
+        if not dividers:
+            continue
+        if separate:
+            insertions[len(entries) if right == len(reply) else index].extend(dividers)
+        else:
+            edits[index].append((left, right, "\n\n".join(dividers)))
+
+    rebuilt = []
+    for index, row in enumerate(entries):
+        rebuilt.extend({"type": "NARRATOR", "text": text} for text in insertions[index])
+        text, at, pieces = row["text"], 0, []
+        # Cut each piece out of the reply itself. White space that is trimmed
+        # beside one divider must not move the place of the next.
+        for start, end, middle in sorted(edits[index]):
+            kept = text[at:start - starts[index]]
+            pieces.extend((kept.strip() if pieces else kept.rstrip(), middle))
+            at = end - starts[index]
+        if pieces:
+            text = "\n\n".join(filter(None, (*pieces, text[at:].lstrip())))
+        rebuilt.append({**row, "text": text} if text != row["text"] else row)
+    rebuilt.extend({"type": "NARRATOR", "text": text} for text in insertions[len(entries)])
+    return rebuilt if rebuilt != entries else entries
+
+
 def get_book_spelled_rows(source, entries, analysis):
     """-> `entries` in the spelling of the book, or as they are if they have other words or signs than `source` (#3784).
 
@@ -6321,10 +6860,12 @@ def get_book_spelled_rows(source, entries, analysis):
     hears that, and it says nothing about the words, the voices or the borders between the rows. Those stay as the reply
     has them, and what stands between the words comes from the book. So the gate judges only what can be heard, and
     Step 1 saves the text of the book. A mark that the reply left out stays out if it can end a speech or is an apostrophe.
+    A scene divider that the reply left out comes back as a row, so the result can have more rows (#3271).
     """
     if not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
         return entries
     entries = _get_german_cut_stripped_rows(source, entries, analysis)
+    entries = get_divider_reconciled_rows(source, entries, analysis)
     spans, _ = _get_auto_quote_gate_spans(analysis.get("system_masked_source", source), analysis, True)
     is_copy = analysis.get("chunk_quote_context", {}).get("is_copy")
     if is_copy:
@@ -8884,6 +9425,7 @@ def validate_segment_for_controls(
 
     source_text, entries, quote_analysis = get_marks_reading(source_text, entries, quote_analysis)
     gate_entries = entries
+    base_analysis = quote_analysis
     if bracket_roles and isinstance(entries, list):
         if (bracket_roles.get("angle", "narration") != "narration" and "<" in source_text
                 and "html_lines" not in (quote_analysis or {})
@@ -8893,6 +9435,7 @@ def validate_segment_for_controls(
         elif quote_analysis is None:
             quote_analysis = analyze_outer_quote_regions(
                 source_text, auto_quote_roles=auto_quote_roles, earlier_reading=False)
+        base_analysis = quote_analysis
         if model_system:
             quote_analysis = get_system_quote_analysis(
                 source_text, entries, quote_analysis, auto_quote_roles=auto_quote_roles)
@@ -8916,6 +9459,21 @@ def validate_segment_for_controls(
         source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=auto_quote_roles,
         model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
         unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut)
+    if not quality["passed"] and bracket_roles and model_system and isinstance(entries, list):
+        # A rewritten or dropped divider before a SYSTEM row shifts token
+        # positions seen by get_system_quote_analysis above (#3271).
+        reconciled = get_divider_reconciled_rows(
+            source_text, entries, base_analysis,
+            unquoted_must_be_narrator=unquoted_must_be_narrator)
+        if reconciled is not entries:
+            reconciled_quality = validate_segment_for_controls(
+                source_text, reconciled, quote_analysis=base_analysis,
+                auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
+                model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
+                unquoted_must_be_narrator=unquoted_must_be_narrator,
+                literal_source_preserving=False, source_cut=source_cut)
+            if reconciled_quality["passed"]:
+                quality = reconciled_quality
     if literal_source_preserving:
         from literal_fidelity import audit_literal_words
         literal = audit_literal_words(source_text, entries)
@@ -11185,11 +11743,18 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                 return cut_report
     else:
         cut_stripped = entries
+    reconciled = get_divider_reconciled_rows(
+        source_text, cut_stripped, quote_analysis,
+        unquoted_must_be_narrator=unquoted_must_be_narrator)
+    if reconciled is not cut_stripped:
+        divider_report = _validate_typed_segment_quality(source_text, reconciled, quote_analysis, **options)
+        if divider_report["passed"]:
+            return divider_report
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True:
         return report
     spelled = get_book_spelled_rows(
-        source_text, cut_stripped, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
-    if spelled is entries or spelled is cut_stripped:
+        source_text, reconciled, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
+    if spelled is entries or spelled is cut_stripped or spelled is reconciled:
         return report
     spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
     return spelled_report if spelled_report["passed"] else report

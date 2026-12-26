@@ -126,6 +126,7 @@ from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_ca
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
 from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
+                          get_divider_reconciled_rows, get_marks_reading,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
@@ -6794,6 +6795,12 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                         and _is_unmarked_skip_source(failed["source"])):
                     entries = [{"type": "NARRATOR", "text": failed["source"]}]
                     unmarked_skip = True
+            else:
+                # Persist the divider spelling that the shared Step 1 gate checks.
+                _, _, divider_analysis = get_marks_reading(failed["source"], entries, chunk_analysis)
+                entries = get_divider_reconciled_rows(
+                    failed["source"], entries, divider_analysis,
+                    unquoted_must_be_narrator=segment_controls["unquoted_must_be_narrator"])
             # The gate still reads the run's bracket choice (#2808). Only
             # Skip's intact narration row bypasses the later role rewrite.
             system_analysis = chunk_analysis
