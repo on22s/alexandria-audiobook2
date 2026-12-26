@@ -27,6 +27,7 @@ _SIGNS_AHEAD = st.sampled_from(("", "(", "¿", "…", "— ", "'", "„", "»", 
 _QUOTE_PAIRS = st.sampled_from((("“", "”"), ('"', '"'), ("‘", "’"), ("「", "」"), ("«", "»")))
 _CENSORED_BLANKS = st.sampled_from(("___", "______", "________"))
 _BAD_CENSORED_EDITS = st.sampled_from((None, "---", "_______", r"\_\_\_\_\_\_"))
+_LITERALS = st.lists(st.sampled_from(("©", "®", "✓", "°", "☎", "👍🏻", "👩‍🚀", "➡️")), min_size=1, max_size=3)
 
 
 class DividerPropertyTests(unittest.TestCase):
@@ -91,6 +92,21 @@ class DividerPropertyTests(unittest.TestCase):
         saved = pq.get_divider_reconciled_rows(f"{first}\n\n{source_div}\n\n{second}", [row])
         self.assertEqual([first, source_div, second],
                          [line for new in saved for line in new["text"].splitlines() if line])
+
+    @given(before=_LITERALS, after=_LITERALS, edit=_REWRITE_DIVIDERS,
+           marks=st.sampled_from((("?!", "!?"), ("…?", "...?"), ("?", "???"), ("？", "?"), ("❤️", "❤️"))),
+           glue=st.sampled_from(("", " ", "\n", "\n\n")))
+    @example(before=["°", "°"], after=["✓"], edit="**", marks=("?!", "!?"), glue="")
+    @example(before=["👩‍🚀"], after=["©", "®"], edit=None, marks=("❤️", "❤️"), glue=" ")
+    def test_literal_runs_keep_their_order_around_one_break(self, before, after, edit, marks, glue):
+        printed, typed = marks
+        source = "\n\n".join(["Rain fell" + printed, *before, "***", *after, "Snow fell."])
+        signs = glue.join([*before, *([edit] if edit else []), *after])
+        row = {"type": "NARRATOR", "text": f"Rain fell{typed} {signs} Snow fell."}
+        saved = pq.get_divider_reconciled_rows(source, [row])
+        lines = [line for item in saved for line in item["text"].splitlines() if line.strip()]
+        self.assertEqual(["Rain fell" + typed, *before, "***", *after, "Snow fell."], lines)
+        self.assertEqual(saved, pq.get_divider_reconciled_rows(source, saved))
 
     @given(first=_SENTENCE, second=_SENTENCE, quotes=_QUOTE_PAIRS,
            blank=_CENSORED_BLANKS, bad_edit=_BAD_CENSORED_EDITS)
