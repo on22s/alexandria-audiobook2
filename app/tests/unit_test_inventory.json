@@ -5767,6 +5767,7 @@
   ]
   , "test_corpus_dispatch_identity": [
     "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_apostrophes_in_repository_and_output_survive_plan_run_and_aggregate"
+    , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_linked_output_rebuilds_the_saved_report_but_never_follows_a_lock_link"
     , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_python_source_in_repository_path_is_inert_data"
     , "tests.test_corpus_dispatch_identity.CorpusDispatchIdentityTests.test_same_stem_audio_dispatches_distinct_datasets_and_repeats_stably"
   ]
@@ -17024,7 +17025,7 @@
     , "tests.test_preparer_file_locks.PreparerFileLockTests.test_invalid_descriptor_and_stat_error_close_the_file"
     , "tests.test_preparer_file_locks.PreparerFileLockTests.test_invalid_volume_releases_the_family_lock"
     , "tests.test_preparer_file_locks.PreparerFileLockTests.test_link_swap_at_open_and_inherited_alias_are_refused"
-    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_linked_lock_directory_is_refused"
+    , "tests.test_preparer_file_locks.PreparerFileLockTests.test_linked_directory_policy_matches_each_client"
     , "tests.test_preparer_file_locks.PreparerFileLockTests.test_lock_links_never_create_or_lock_the_target"
     , "tests.test_preparer_file_locks.PreparerFileLockTests.test_nonregular_files_are_refused_before_locking"
     , "tests.test_preparer_file_locks.PreparerFileLockTests.test_regular_file_excludes_contenders_and_releases_on_exit"

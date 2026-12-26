@@ -84,6 +84,37 @@ class CorpusDispatchIdentityTests(unittest.TestCase):
             self.assertIn('Total segments emitted: **6**', (output / 'aggregated_report.md').read_text())
 
     @skip_unless_symlink
+    def test_linked_output_rebuilds_the_saved_report_but_never_follows_a_lock_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = self.create_repo(base)
+            target = root / 'reports'
+            target.mkdir()
+            output = root / 'configured-output'
+            output.symlink_to(target.name, target_is_directory=True)
+
+            fresh = self.invoke(root, output, '--run', base)
+            self.assertEqual(0, fresh.returncode, fresh.stderr)
+            self.assert_distinct_outputs(root, target.resolve())
+            report = target / 'aggregated_report.md'
+            contents = report.read_bytes()
+            self.assertIn(b'Total segments emitted: **6**', contents)
+            report.unlink()
+            saved = self.invoke(root, output, '--aggregate', base)
+            self.assertEqual(0, saved.returncode, saved.stderr)
+            self.assertEqual(contents, report.read_bytes())
+
+            lock = target / '.corpus.lock'
+            lock.unlink()
+            missing = target / 'missing'
+            lock.symlink_to(missing.name)
+            refused = self.invoke(root, output, '--aggregate', base)
+            self.assertEqual(1, refused.returncode, refused.stderr)
+            self.assertIn('Corpus report failed:', refused.stderr)
+            self.assertFalse(missing.exists())
+            self.assertEqual(contents, report.read_bytes())
+
+    @skip_unless_symlink
     def test_python_source_in_repository_path_is_inert_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

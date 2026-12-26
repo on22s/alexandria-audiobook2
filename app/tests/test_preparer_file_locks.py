@@ -110,17 +110,22 @@ class PreparerFileLockTests(unittest.TestCase):
                 os.fstat(stream.fileno())
 
     @skip_unless_symlink
-    def test_linked_lock_directory_is_refused(self):
+    def test_linked_directory_policy_matches_each_client(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             target = root / 'destination'
             target.mkdir()
             alias = root / 'alias'
             alias.symlink_to(target, target_is_directory=True)
-            for client in CLIENTS:
+            for client in (manifest, publication):
                 with self.subTest(client=client.__name__):
                     self.assert_refused(client, alias)
                     self.assertEqual([], list(target.iterdir()))
+            lock = target / CLIENTS[corpus]
+            with patch.object(corpus, 'check_lock_directory', wraps=locks.check_lock_directory) as check:
+                self.run_client(corpus, alias, lambda: self.assertTrue(lock.is_file()))
+            check.assert_called_once_with(target.resolve())
+            self.assertEqual([lock], list(target.iterdir()))
 
     def test_nonregular_files_are_refused_before_locking(self):
         with tempfile.TemporaryDirectory() as folder:
