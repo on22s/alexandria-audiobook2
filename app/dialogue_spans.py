@@ -2154,12 +2154,15 @@ def get_nested_quote_matcher(text, *, secondary=False):
         pairs.pop(closer, None)
     english = classify_german_high_marks(text)[1] if "„" in text else ()
     # The top opener determines the next step. If a walk fails, every
-    # still-open level will fail again from the same mark (#3926).
+    # still-open level will fail again from the same mark (#3926). If it
+    # succeeds, every level inside it closes at the same place again.
     lost = set()
+    closed = {}
 
     def find_close(start):
         stack = []
         levels = []
+        opened = []
         for pos in range(start, len(text)):
             mark = text[pos]
             opener = stack[-1] if stack else None
@@ -2180,13 +2183,17 @@ def get_nested_quote_matcher(text, *, secondary=False):
                 if closes:
                     stack.pop()
                     levels.pop()
+                    closed[opened.pop()] = pos
                     if not stack:
                         return pos
                     continue
             if mark not in pairs:
                 break
+            if not stack and start in closed:
+                return closed[start]
             stack.append(mark)
             levels.append([])
+            opened.append(pos)
         lost.update(*levels)
         return -1
 

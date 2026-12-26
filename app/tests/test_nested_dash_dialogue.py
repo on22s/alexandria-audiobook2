@@ -5,6 +5,7 @@ import unittest
 from hypothesis import example, given, strategies as st
 
 import dialogue_spans as ds
+import generate_script as gs
 import pass_quality as pq
 import three_pass_generate as tp
 from tests import hypothesis_profile  # noqa: F401
@@ -502,6 +503,23 @@ class EarlierProgressTests(unittest.TestCase):
                 with self.subTest(source=source, label=label):
                     self.assertFalse(_resumes(source, rows, _auto_params(), label))
 
+    def test_a_certified_split_resumes_when_the_reply_now_decides_the_dash_turns(self):
+        lexical = gs.LLMGenParams(segmentation="lexical", quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
+        shown = "Ana leyó el cartel ‘Cerrado’ en voz alta."
+        turn = _turn("Vámonos", "dijo Luis.")
+        for source, truth, params in (
+                # Single quotation marks beside a dash turn, and a verb that became a reporting verb.
+                (f"{shown}\n— Vámonos — dijo Luis.", [*_rows(("N", shown)), *turn], lexical),
+                ("— Se llamaba —dijo el cura— Ruy Pérez, el cual me contó un caso.",
+                 [*_turn("Se llamaba", "dijo el cura"), *_rows(("S", "Ruy Pérez, el cual me contó un caso."))],
+                 _auto_params())):
+            with self.subTest(source=source):
+                self.assertEqual([None], tp.get_step1_quote_resolutions([source], params))
+                for label in ("quote_presegmented", "clean"):
+                    self.assertTrue(_resumes(source, truth, params, label))
+                    swapped = [dict(row, type="NARRATOR" if row["type"] == "SPOKEN" else "SPOKEN") for row in truth]
+                    self.assertFalse(_resumes(source, swapped, params, label))
+
 
 class ReplyRangeTests(unittest.TestCase):
     """The marks of these lines decide, or the reply does. The correct split passes in every mode and on resume."""
@@ -550,7 +568,33 @@ class ReplyRangeTests(unittest.TestCase):
                  _rows(("S", "그는 “가자”라고 말했다.")))):
             self.check(source, truth, wrong, certified=True)
 
-    @given(st.lists(st.sampled_from(("天黑了。", "——他说：“走吧。”", "——“谁？”他问。", "—だが、彼は「行く」と言った。",
+    def test_foreign_words_inside_the_quotation_do_not_make_a_cjk_line_a_dash_turn(self):
+        for source, truth, wrong in (
+                ("他站起来。\n——她说：“Yes。”\n没有人回答。",
+                 _rows(("N", "他站起来。\n——她说："), ("S", "Yes。"), ("N", "没有人回答。")),
+                 _rows(("N", "他站起来。"), ("S", "她说：“Yes。”"), ("N", "没有人回答。"))),
+                ("天黑了。\n——“I love you，”他说。\n没有人回答。",
+                 _rows(("N", "天黑了。\n——"), ("S", "I love you，"), ("N", "他说。\n没有人回答。")),
+                 _rows(("N", "天黑了。"), ("S", "“I love you，”他说。"), ("N", "没有人回答。"))),
+                ("——“1945年8月15日，”他说。", _rows(("N", "——"), ("S", "1945年8月15日，"), ("N", "他说。")),
+                 _rows(("S", "1945年8月15日，他说。"))),
+                ("—彼は「Hello, everyone」と言った。",
+                 _rows(("N", "—彼は"), ("S", "Hello, everyone"), ("N", "と言った。")),
+                 _rows(("S", "彼は「Hello, everyone」と言った。"))),
+                ("— 그는 “Good morning, everyone”라고 말했다.",
+                 _rows(("N", "— 그는"), ("S", "Good morning, everyone"), ("N", "라고 말했다.")),
+                 _rows(("S", "그는 “Good morning, everyone”라고 말했다."))),
+                ("——『OK。』", _rows(("N", "——"), ("S", "OK。")), _rows(("S", "—『OK。』"))),
+                ("他站起来。\n——“OK。”\n没有人回答。",
+                 _rows(("N", "他站起来。\n——"), ("S", "OK。"), ("N", "没有人回答。")),
+                 _rows(("N", "他站起来。"), ("S", "“OK。”"), ("N", "没有人回答。")))):
+            self.check(source, truth, wrong, certified=True)
+        # A European turn that quotes a Chinese word stays dash dialogue, also in a Chinese chunk.
+        for above in ("", "天黑了。没有人回答。他站起来，走到门口。\n"):
+            source = f"{above}— Me gritó «走吧» — dijo Ana."
+            self.assertEqual(_turn("Me gritó «走吧»", "dijo Ana."), pq.analyze_outer_quote_regions(source)["regions"][-2:])
+
+    @given(st.lists(st.sampled_from(("天黑了。", "——他说：“走吧。”", "——她说：“Yes。”", "——“3:20，”他说。", "——“谁？”他问。", "—だが、彼は「行く」と言った。",
                                      "——「待て」", "「うん」と私は答えた。", "— 그는 “가자”라고 말했다.")),
                     min_size=1, max_size=4), st.sampled_from(("\n", "\n\n")))
     @example(["天黑了。", "——他说：“走吧。”"], "\n")
@@ -632,6 +676,32 @@ class ReplyRangeTests(unittest.TestCase):
             # The turn below the line keeps its roles.
             self.check(source, [*_rows(("S", line[2:])), *turn], [*_rows(("S", line[2:]), ("N", reply), ("S", tag))])
 
+    def test_a_padded_title_before_the_tag_does_not_turn_the_speech_into_narration(self):
+        for pad in (" ", "\xa0"):
+            title = f"«{pad}Germinal{pad}»"
+            turn = _turn(f"Il a lu {title},", "dit Paul.")
+            wrong = _rows(("N", "— Il a lu"), ("S", "Germinal"), ("N", ", dit Paul."))
+            tag_spoken = _rows(("S", f"Il a lu {title}, dit Paul."))
+            for below, rows in (("", []), ("\n— Vraiment ? demanda Anne.", _turn("Vraiment ?", "demanda Anne."))):
+                source = f"— Il a lu {title}, dit Paul.{below}"
+                for mode in ("auto", "lexical", "llm"):
+                    auto = mode == "auto"
+                    analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=auto)
+                    with self.subTest(source=source, mode=mode):
+                        self.assertEqual(None, tp.quote_regions_decision(mode, source, analysis)[1])
+                        for expected, reply in (
+                                (True, turn + rows), (False, wrong + rows), (False, tag_spoken + rows)):
+                            report = pq.validate_segment_quality(source, reply, analysis, auto_quote_roles=auto)
+                            self.assertEqual(expected, report["passed"], report["findings"])
+                for params in (_auto_params(), _llm_params()):
+                    self.assertTrue(_resumes(source, turn + rows, params, "clean"))
+            # Without a tag the line can be a credit, which stays narration.
+            source = f"Tout finit bien.\n— Extrait de {title}, Émile Zola."
+            analysis = pq.analyze_outer_quote_regions(source)
+            report = pq.validate_segment_quality(
+                source, _rows(*(("N", line) for line in source.split("\n"))), analysis, auto_quote_roles=True)
+            self.assertTrue(report["passed"], report["findings"])
+
     def test_a_named_work_with_an_imprint_is_a_credit(self):
         for credit in ("— Leo Tolstoy, “Anna Karenina,” Part One.", "— William Shakespeare, “Henry V.” Act IV.",
                        "— Leo Tolstoy, “Anna Karenina,” trans. Constance Garnett."):
@@ -707,9 +777,11 @@ class ReplyRangeTests(unittest.TestCase):
             self.check(source, truth)
         # `_merge_dash_speeches` keeps a standalone single-quoted turn narrow and widens mixed turns.
         self.assertEqual([(1, 10, "SPOKEN")],
-                         pq._merge_dash_speeches("—‘Go home.’", [(1, 10, "SPOKEN")], [(0, 10, "SPOKEN")]))
-        self.assertEqual([(0, 22, "SPOKEN")],
-                         pq._merge_dash_speeches("— You wrote ‘Go’ here.", [(12, 16, "SPOKEN")], [(0, 22, "SPOKEN")]))
+                         pq._merge_dash_speeches("—‘Go home.’", [(1, 10, "SPOKEN")],
+                                                 [(0, 10, pq.DashSpeech(1))]))
+        self.assertEqual([(0, 21, pq.DashSpeech(2))],
+                         pq._merge_dash_speeches("— You wrote ‘Go’ here.", [(12, 16, "SPOKEN")],
+                                                 [(0, 21, pq.DashSpeech(2))]))
         # A finished sentence, a colon, a blank line, a dash line or a heading above it does not go on.
         for above in ("Ana entró.\n", "Ana dijo:\n", "Ana entró\n\n", "— Hola — dijo Luis\n"):
             source = f"{above}— vi «El Quijote» allí — dijo Ana."
@@ -733,6 +805,19 @@ class ReplyRangeTests(unittest.TestCase):
         rows = _rows(("S", "Y él contestó, «No»."), ("S", "Tell ‘Em now"), ("N", "said the boys’ father."),
                      ("S", "Я приду,"), ("N", "сказал он,"), ("S", "но ненадолго."))
         self.check(source, rows)
+
+
+class DashTurnGrowthTests(unittest.TestCase):
+    def test_a_quotation_that_closes_in_a_later_dash_turn_is_walked_once(self):
+        def find_all(text):
+            find_close = ds.get_nested_quote_matcher(text)
+            return [find_close(pos) for pos in range(len(text)) if text[pos] == "«"]
+
+        def get_text(size):
+            return "— «a\n" * size + "— »\n" * size
+
+        self.assertEqual([len(get_text(3)) - 2 - 4 * i for i in range(3)], find_all(get_text(3)))
+        self.assertLess(count_reads(find_all, get_text(200)), 3 * count_reads(find_all, get_text(100)))
 
 
 class InterruptedGuillemetTests(unittest.TestCase):
@@ -958,3 +1043,116 @@ class InterruptedGuillemetTests(unittest.TestCase):
         plain = ["«Я приду завтра и расскажу всё", "тебе лично»."]
         plain_a = list(pq.iter_chunk_quote_analyses(plain, auto_quote_roles=True))
         self.assertEqual("quote_presegmented_continuation", tp.quote_regions_decision("auto", plain[0], plain_a[0])[1])
+
+    @given(st.sampled_from(("Hello world.", "OK!", "YES", "20260101", "No. 1")))
+    @example("Hello world.")
+    def test_cjk_dash_line_with_embedded_latin_or_digits_keeps_quote_roles(self, inner):
+        for source, truth in (
+                (f"天黑了。\n——他说：“{inner}”\n没有人回答。",
+                 _rows(("N", "天黑了。\n——他说："), ("S", inner), ("N", "没有人回答。"))),
+                (f"夜が来た。\n—だが、彼は「{inner}」と言った。\n誰も答えなかった。",
+                 _rows(("N", "夜が来た。\n—だが、彼は"), ("S", inner), ("N", "と言った。\n誰も答えなかった。"))),
+                (f"밤이 왔다.\n— 그는 “{inner}”라고 말했다.\n아무도 대답하지 않았다.",
+                 _rows(("N", "밤이 왔다.\n— 그는"), ("S", inner), ("N", "라고 말했다.\n아무도 대답하지 않았다."))),
+                (f"天黑了。\n——“{inner}”\n没有人回答。",
+                 _rows(("N", "天黑了。\n——"), ("S", inner), ("N", "没有人回答。")))):
+            analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=True)
+            self.assertEqual(truth, analysis["regions"])
+            self.assertTrue(pq.validate_segment_quality(source, truth, analysis, auto_quote_roles=True)["passed"])
+            self.assertTrue(_resumes(source, truth, _auto_params(), "quote_presegmented"))
+        # A Western dash turn quoting CJK text still stays European dash dialogue.
+        western = "— He read “你好世界” — said Ann."
+        self.assertEqual(_turn("He read “你好世界”", "said Ann."),
+                         pq.analyze_outer_quote_regions(western, auto_quote_roles=True)["regions"])
+
+    def test_dash_speeches_preserve_tight_tags_and_resumed_clauses_beside_titles(self):
+        for source, truth in (
+                ("She read “The Gate” aloud.\n— Él gritó «¡Corre!»,dijo Ana.",
+                 _rows(("N", "She read “The Gate” aloud."), ("S", "Él gritó «¡Corre!»,"), ("N", "dijo Ana."))),
+                ("She read “The Gate” aloud.\n— He yelled “Go!”,said Ann.",
+                 _rows(("N", "She read “The Gate” aloud."), ("S", "He yelled “Go!”,"), ("N", "said Ann."))),
+                ("She read “The Gate” aloud.\n—Me gritó «¡Corre!»—contó Diego.",
+                 _rows(("N", "She read “The Gate” aloud."), ("S", "Me gritó «¡Corre!»"), ("N", "—contó Diego."))),
+                ("She read “The Gate” aloud.\n—Me gritó «¡Corre!»—contó Diego.",
+                 _rows(("N", "She read “The Gate” aloud."), ("S", "Me gritó «¡Corre!»"), ("N", "contó Diego."))),
+                ("She read “The Gate” aloud.\n— Ela escreveu “Volto”,disse Pedro,e saiu.",
+                 _rows(("N", "She read “The Gate” aloud."), ("S", "Ela escreveu “Volto”,"),
+                       ("N", "disse Pedro,"), ("S", "e saiu.")))):
+            with self.subTest(source=source, truth=truth):
+                analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=True)
+                report = pq.validate_segment_quality(source, truth, analysis, auto_quote_roles=True)
+                self.assertTrue(report["passed"], report["findings"])
+                accepted = tp.segment_chunk_adaptively(_stub_client([truth]), "stub", source, _auto_params())
+                self.assertEqual(truth, accepted)
+        # Merging a dash speech into the preceding row must fail cleanly (never raise).
+        merged_src = "She read “The Gate” aloud.\n— Él gritó «¡Corre!»,dijo Ana."
+        merged_a = pq.analyze_outer_quote_regions(merged_src, auto_quote_roles=True)
+        merged_bad = _rows(("N", "She read “The Gate” aloud. Él gritó «¡Corre!»,"), ("N", "dijo Ana."))
+        self.assertFalse(pq.validate_segment_quality(merged_src, merged_bad, merged_a, auto_quote_roles=True)["passed"])
+        merged_s = _rows(("S", "She read “The Gate” aloud. Él gritó «¡Corre!»,"), ("N", "dijo Ana."))
+        self.assertFalse(pq.validate_segment_quality(merged_src, merged_s, merged_a, auto_quote_roles=True)["passed"])
+        # Direct `DashSpeech` contracts for merging, silent marks, and span word tokens.
+        self.assertEqual([(0, 8, pq.DashSpeech(2))],
+                         pq._merge_dash_speeches("— x ‘a\nb’", [(4, 8, "SPOKEN")], [(0, 5, pq.DashSpeech(2))]))
+        self.assertEqual([2, 6], sorted(pq._get_silent_marks("— “Go!”", [(0, 6, pq.DashSpeech(2))], (), lambda i: False)))
+        self.assertEqual([("—", "SPOKEN", 0, True, False), ("Go", "SPOKEN", 2, False, True),
+                          ("!", "SPOKEN", 4, False, False)],
+                         pq._get_auto_span_words("— Go!", [(0, 4, pq.DashSpeech(2))]))
+
+    def test_multiline_single_quote_in_dash_line_and_elision_beside_outside_quote_defer(self):
+        source = "— He said ‘Hello\nworld.’ She left."
+        analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=True)
+        for truth in (_rows(("S", "He said ‘Hello\nworld.’"), ("N", "She left.")),
+                      _rows(("N", "— He said"), ("S", "Hello\nworld."), ("N", "She left."))):
+            report = pq.validate_segment_quality(source, truth, analysis, auto_quote_roles=True)
+            self.assertTrue(report["passed"], report["findings"])
+        for outside in ("‘Wait.’", "“Wait.”"):
+            mixed = f"{outside}\n— Tell ‘Em now — said the boys’ father."
+            mixed_a = pq.analyze_outer_quote_regions(mixed, auto_quote_roles=True)
+            truth = _rows(("S", "Wait."), ("S", "Tell ‘Em now"), ("N", "said the boys’ father."))
+            report = pq.validate_segment_quality(mixed, truth, mixed_a, auto_quote_roles=True)
+            self.assertTrue(report["passed"], report["findings"])
+        # `_merge_reply_ranges` never truncates a partially covered span and scales linearly.
+        self.assertEqual([(10, 30, pq.ReplyRange(False))],
+                         pq._merge_reply_ranges([(12, 30, "SPOKEN")], [(10, 20, False)]))
+
+    def test_resume_rechecks_chunk_spanning_guillemet_tail_and_broken_single_guillemet(self):
+        chunks = ["«Я приду", "завтра, — пообещала Анна, — но ненадолго»."]
+        inverted = _rows(("S", "Я приду"), ("N", "завтра, — пообещала Анна, — но ненадолго»."))
+        for params in (_auto_params(), _llm_params()):
+            self.assertFalse(pq.is_completed_prefix_matching(
+                inverted, chunks, 2, auto_quote_roles=tp.get_segment_auto_quote_policy(params),
+                segment_controls=params, quote_resolutions=tp.get_step1_quote_resolutions(chunks, params),
+                resolutions=["clean", "clean"], segment_chunk_counts=[1, 1]))
+        broken_sg = "— Hola.\n— ‹a"
+        self.assertTrue(_resumes(broken_sg, _rows(("S", "Hola."), ("S", "‹a")),
+                                 _auto_params(), "quote_presegmented"))
+
+    def test_paste_mode_accepts_truthful_split_beside_quoted_title_and_rejects_inversion(self):
+        for source, truth, bad in (
+                ("Он читал «Войну и мир» вслух.\n— Он сказал «Нет» — ответил Иван.",
+                 _rows(("N", "Он читал «Войну и мир» вслух."), ("S", "Он сказал «Нет»"), ("N", "ответил Иван.")),
+                 _rows(("N", "Он читал «Войну и мир» вслух."), ("N", "— Он сказал"),
+                       ("S", "Нет"), ("N", "— ответил Иван."))),
+                ("Он читал «Войну и мир» вслух. «Я приду, — сказал он, — но ненадолго».",
+                 _rows(("N", "Он читал «Войну и мир» вслух."), ("S", "Я приду,"),
+                       ("N", "сказал он,"), ("S", "но ненадолго.")),
+                 _rows(("N", "Он читал «Войну и мир» вслух."), ("N", "Я приду,"),
+                       ("S", "сказал он,"), ("N", "но ненадолго."))),
+                ("Он читал «Войну и мир» вслух.\n— Он прямо сказал: «Не уходи», — пояснил Дмитрий.",
+                 _rows(("N", "Он читал «Войну и мир» вслух."), ("S", "Он прямо сказал: «Не уходи»,"),
+                       ("N", "пояснил Дмитрий.")),
+                 _rows(("N", "Он читал «Войну и мир» вслух."), ("N", "— Он прямо сказал:"),
+                       ("S", "Не уходи"), ("N", ", — пояснил Дмитрий."))),
+                ("She read “The Gate” aloud.\n— Él gritó «¡Corre!»,dijo Ana.",
+                 _rows(("N", "She read “The Gate” aloud."), ("S", "Él gritó «¡Corre!»,"), ("N", "dijo Ana.")),
+                 _rows(("N", "She read “The Gate” aloud."), ("N", "— Él gritó"),
+                       ("S", "¡Corre!"), ("N", ",dijo Ana."))),
+                ("— Он читал «Войну и мир» вслух.",
+                 _rows(("S", "Он читал «Войну и мир» вслух.")),
+                 _rows(("N", "— Он читал «Войну и мир» вслух.")))):
+            with self.subTest(source=source):
+                good_report = pq.validate_segment_quality(source, truth)
+                self.assertTrue(good_report["passed"], good_report["findings"])
+                bad_report = pq.validate_segment_quality(source, bad)
+                self.assertFalse(bad_report["passed"], bad_report["findings"])
