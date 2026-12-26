@@ -3780,6 +3780,7 @@
   ]
   , "test_cast_bulk_outcome_js": [
     "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_all_failed_partial_success_and_empty_results_have_honest_headings"
+    , "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_bulk_match_and_apply_keep_the_reviewed_cast_and_books"
     , "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_bulk_match_reviews_saved_books_without_current_book_context"
   ]
   , "test_cast_chance_joins": [
