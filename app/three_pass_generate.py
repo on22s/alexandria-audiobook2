@@ -69,7 +69,7 @@ from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
 from narrator_prompt import (add_narrator_prior, get_valid_narrator_name,
                              is_narrator_attested, normalize_narrator_name)
-from pass_quality import (NAME_ATTESTATION_ATTESTED,
+from pass_quality import (NAME_ATTESTATION_ATTESTED, OpenSpeech,
                           get_checkpoint_segment_cut, is_completed_prefix_matching,
                           ParagraphCutEvidence, get_admitted_segment_cut,
                           get_name_attestation_verdict,
@@ -2557,16 +2557,39 @@ def get_settled_marks_regions(chunk, analysis):
         return regions
     chunk = analysis["marks"].copy if "marks" in analysis else chunk
     rows, at = [], 0
-    for start, end, role in get_auto_quote_reply_spans(chunk, analysis, True):
-        if role == "NARRATOR" or start >= 0 and role != "SPOKEN" and chunk[start] in "‘'":
-            continue
-        rows.append(("NARRATOR", chunk[at:max(start, 0)]))
-        if start < 0 and role is None:
-            rows.append(("SPOKEN", chunk[0:end + 1]))
-        else:
-            reopened = [i for i in analysis.get("auto_quote_continuations", ()) if start < i < end]
-            rows.extend(("SPOKEN", chunk[a + 1:b]) for a, b in itertools.pairwise([start, *reopened, end]))
-        at = end + 1
+    continuations = analysis.get("auto_quote_continuations", ())
+
+    def emit(spans):
+        nonlocal at
+        for start, end, role in spans:
+            if isinstance(role, OpenSpeech):
+                if role.may_narrate:
+                    emit(role.inner)
+                elif role.ends:
+                    rows.append(("NARRATOR", chunk[at:start]))
+                    reopened = [i for i in continuations if start < i < role.ends[0]]
+                    rows.extend(("SPOKEN", chunk[a + 1:b])
+                                for a, b in itertools.pairwise([start, *reopened, role.ends[0]]))
+                    at = role.ends[0] + 1
+                    emit(span for span in role.inner if span[0] >= at)
+                else:
+                    rows.append(("NARRATOR", chunk[at:start]))
+                    reopened = [i for i in continuations if start < i <= end]
+                    rows.extend(("SPOKEN", chunk[a + 1:b])
+                                for a, b in itertools.pairwise([start, *reopened, end + 1]))
+                    at = end + 1
+                continue
+            if role == "NARRATOR" or start >= 0 and role != "SPOKEN" and chunk[start] in "‘'":
+                continue
+            rows.append(("NARRATOR", chunk[at:max(start, 0)]))
+            if start < 0 and role is None:
+                rows.append(("SPOKEN", chunk[0:end + 1]))
+            else:
+                reopened = [i for i in continuations if start < i < end]
+                rows.extend(("SPOKEN", chunk[a + 1:b]) for a, b in itertools.pairwise([start, *reopened, end]))
+            at = end + 1
+
+    emit(get_auto_quote_reply_spans(chunk, analysis, True))
     rows.append(("NARRATOR", chunk[at:]))
     return [{"type": kind, "text": text.strip()} for kind, text in rows if text.strip()]
 

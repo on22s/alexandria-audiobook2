@@ -425,7 +425,11 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
         speech = "“" + ("Stay out of the barn until the rain stops and the horses are quiet again. " * 7).strip()
         start = "\n\n".join([("The gulls cried over the grey harbour. " * 12).strip(), speech, speech, "“And wait there,” she said. "])
         for tail, rows in (("The sign read “Closed”.", [("NARRATOR", "she said. The sign read “Closed”.")]),
-                           ("‘Stop!’ Bob said.", [("NARRATOR", "she said."), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said.")])):
+                           ("‘Stop!’ Bob said.", [("NARRATOR", "she said."), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said.")]),
+                           ("‘He heard “Go home,” she said.",
+                            [("NARRATOR", "she said. ‘He heard"), ("SPOKEN", "Go home,"), ("NARRATOR", "she said.")]),
+                           ("‘Twas late. “Go home,” he said.", [
+                               ("NARRATOR", "she said. ‘Twas late."), ("SPOKEN", "Go home,"), ("NARRATOR", "he said.")])):
             with self.subTest(tail=tail), patch("three_pass_generate._get_marks_split", return_value=[]):
                 harness, path, checkpoint = self._failed_segment(start + tail, chunk_size=620, fail_unless="gulls", is_auto=True)
                 self.assertTrue(checkpoint["failed"]["source"].endswith(tail))

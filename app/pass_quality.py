@@ -3406,15 +3406,15 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
         if not any(char.isalnum() for char in text[start + 1:carried_until]):
             # A paused quotation has no words to settle; keep its own reading.
             return analysis
-        if text[start + 1:carried_until].strip():
-            prefix = [(start, carried_until, "SPOKEN")]
-        elif carried_until:
-            return analysis
+        prefix = [(start, carried_until, "SPOKEN")]
     if not restart and not any(a >= boundary for a, _, _ in analysis["outer_quote_pairs"]):
         return analysis
     local = _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles)
     if (local["repairs"] or local["final_depth"] or local.get("unverified_quote_split")
-            or any(row.get("source_label") for row in local["regions"])):
+            or any(row.get("source_label") for row in local["regions"])
+            or not any(local.get(key) for key in (
+                "auto_quote_spans", "auto_quote_defaults", "auto_quote_straight_defaults",
+                "auto_quote_abstentions", "auto_quote_unpaired_ranges"))):
         return analysis
 
     def shift(span):
@@ -9614,10 +9614,14 @@ def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_role
     yield {}
     analyses = list(itertools.islice(iter_chunk_quote_analyses(
         chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
-    if any(analysis.get("reads_post_carry") for analysis in analyses):
+    pre_carry = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
+                 for chunk, analysis in zip(chunks, analyses, strict=False)]
+    if any(pre_carry):
         yield {"before_post_carry": True}
     if auto_quote_roles is True and segmentation == "auto" and marks is None and any(
-            before is not None for before in _get_earlier_analyses(chunks, analyses, bracket_roles=bracket_roles)):
+            before is not None for before in _get_earlier_analyses(
+                chunks, [before or now for now, before in zip(analyses, pre_carry, strict=True)],
+                bracket_roles=bracket_roles)):
         yield {"earlier_reading": True}
 
 
@@ -11101,11 +11105,14 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
     analyses = list(itertools.islice(iter_chunk_quote_analyses(
         admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
-    earlier = (_get_earlier_analyses(admitted_chunks, analyses, bracket_roles=bracket_roles)
-               if auto_quote_roles is True and segmentation == "auto" and marks is None else [None] * chunks_done)
     # Rows saved before #3787 and #3215 have to match the reading that accepted them, in every mode.
     pre_carry = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
                  for chunk, analysis in zip(admitted_chunks, analyses, strict=False)]
+    # Compare `earlier` against the pre-#3787/#3215 reading so post-carry Auto chunks do not
+    # fall into the pre-#2928/#3784/#3803 branch and bypass `pre_carry`'s resolution check.
+    earlier = (_get_earlier_analyses(admitted_chunks, [before or now for now, before in zip(analyses, pre_carry, strict=True)],
+                                     bracket_roles=bracket_roles)
+               if auto_quote_roles is True and segmentation == "auto" and marks is None else [None] * chunks_done)
     if any(pre_carry):
         from three_pass_generate import quote_regions_decision
         control_policy = _get_control_value(segment_controls, "auto_quote_roles", auto_quote_roles)
@@ -12185,7 +12192,7 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quote_findings = [{"code": "quote_region_misclassified",
                                "entry_number": auto_quote_evidence["entry_number"] or 1, "message": message}]
             known_evidence = ((quote_findings[0], auto_quote_evidence),)
-        if system_rows and analysis.get("post_carry_start"):
+        if system_rows and "post_carry_start" in analysis:
             mismatch = _get_model_system_mismatch(source_text, source_tokens, entries, quote_analysis)
             if mismatch is not None:
                 findings.append({"code": "segment_text_mismatch", "entry_number": mismatch,

@@ -678,6 +678,21 @@ class PostCarryQuoteTests(unittest.TestCase):
                     self.assertEqual((None, None) if mode == "llm" or mode == "lexical" and not is_vouched
                                      else (read_rows(*split), label), decision)
 
+    def test_the_marks_split_a_cut_speech_and_a_book_with_its_own_marks(self):
+        # The carried speech has no opening mark here, so its span starts at -1, and it can stay open up to its last character.
+        for style, chunks, rows in (
+                (None, ['"Stay out', 'there," she said. The sign read "Closed".'],
+                 ["+there,", '-she said. The sign read "Closed".']),
+                (None, ["“Stay out", "she cried.“And wait.” 'Come here.'"], ["+she cried.", "+And wait.", "-'Come here.'"]),
+                ("«»", ["«Stay out", "there,» she said. «Wait.\n\n«Then go,» he said."],
+                 ["+there,", "-she said.", "+Wait.", "+Then go,", "-he said."]),
+                ("‘’", ["‘Stay out", "there.’ ‘Yes’ was the answer. She cried ‘Go’."],
+                 ["+there.", "+Yes", "-was the answer. She cried", "+Go", "-."])):
+            with self.subTest(style=style, chunk=chunks[1]):
+                _, analysis = get_run(chunks, style=style)
+                self.assertIn("post_carry_start", analysis)
+                self.assertEqual(read_rows(*rows), worker.get_settled_marks_regions(chunks[1], analysis))
+
     def test_the_marks_still_settle_a_carried_chunk_when_the_model_fails(self):
         carried = "“And wait.\n\n“And go there,” she said. "
         for tail, rows in (
@@ -689,7 +704,13 @@ class PostCarryQuoteTests(unittest.TestCase):
                 # No rule settles these, so they keep the default of their marks.
                 (SONG, ["-she said. Idris hummed", "+The Old Grey Mare", "-to the horse."]),
                 ("She thought, ‘I am doomed!’", ["-she said. She thought, ‘I am doomed!’"]),
-                ("The sign read “Closed”. ‘Then he left. —", ["-she said. The sign read “Closed”. ‘Then he left. —"])):
+                ("The sign read “Closed”. ‘Then he left. —", ["-she said. The sign read “Closed”. ‘Then he left. —"]),
+                ("‘He heard “Go home,” she said.", ["-she said. ‘He heard", "+Go home,", "-she said."]),
+                ("‘He said “Stop” and then kept going.", ["-she said. ‘He said", "+Stop", "-and then kept going."]),
+                # An apostrophe that a word processor turned into `‘` never closes. The speeches behind it still split.
+                ("‘Twas late. “Go home,” he said.", ["-she said. ‘Twas late.", "+Go home,", "-he said."]),
+                ("‘Twas late. ‘Stop!’ Bob said. “Go home.” “Yes,” she said.",
+                 ["-she said. ‘Twas late.", "+Stop!", "-Bob said.", "+Go home.", "+Yes,", "-she said."])):
             with self.subTest(tail=tail):
                 chunks = ["“Stay out", carried + tail]
                 params, analysis = get_run(chunks)
@@ -704,3 +725,48 @@ class PostCarryQuoteTests(unittest.TestCase):
                     read_rows("+Stay out") + saved, chunks, 2, auto_quote_roles=True, segment_controls=params,
                     quote_resolutions=marks, resolutions=[worker.get_missing_resolutions(marks)[0], *labels],
                     segment_chunk_counts=[1, len(saved)]))
+
+    def test_auto_post_carry_resume_rejects_tampered_quote_mark_resolutions(self):
+        filler = (
+            "She walked slowly down the long stone corridor past the tall arched windows "
+            "and stopped beside the heavy oak door at the far eastern end of the old gallery "
+            "while the rain tapped softly against the narrow leaded glass panes outside."
+        )
+        dropped = filler.replace("tall arched windows", "arched windows")
+        chunks = [filler, "“Stay out", f"there.” The sign read “Closed”. {filler}"]
+        params = LLMGenParams(segmentation="auto")
+        marks = worker.get_step1_quote_resolutions(chunks, params)
+        self.assertEqual([None, "quote_presegmented_continuation", None], list(marks))
+        voiced = read_rows("-" + dropped, "+Stay out", "+there.", "-The sign read", "+Closed", f"-. {filler}")
+        counts = [1, 1, 4]
+        self.assertTrue(pq.is_completed_prefix_matching(
+            voiced, chunks, 3, auto_quote_roles=True, segment_controls=params,
+            quote_resolutions=marks, resolutions=["clean", marks[1], "clean"], segment_chunk_counts=counts))
+        for fake in ("quote_forced", "quote_presegmented", "quote_presegmented_continuation", "quote_presegmented_repaired"):
+            with self.subTest(fake=fake):
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    voiced, chunks, 3, auto_quote_roles=True, segment_controls=params,
+                    quote_resolutions=marks, resolutions=["clean", marks[1], fake], segment_chunk_counts=counts))
+
+    def test_corrupted_system_row_after_zero_offset_post_carry_restart_is_refused(self):
+        chunks = ["»Geh nach Hause.", "Die Tür fiel zu. «Komm,» sagte sie. Skill Dash acquired. ‘Stop!’ Bob said."]
+        params, analysis = get_run(chunks, "auto", system=True)
+        self.assertEqual(0, analysis.get("post_carry_start"))
+        right = (read_rows("-Die Tür fiel zu.", "+Komm,", "-sagte sie.")
+                 + [{"type": "SYSTEM", "text": "Skill Dash acquired."}]
+                 + read_rows("+Stop!", "-Bob said."))
+        self.assertTrue(worker.validate_segment_for_params(chunks[1], right, params, analysis)["passed"])
+        for bad_text in ("Dash Skill acquired.", "skill dash acquired."):
+            corrupted = (read_rows("-Die Tür fiel zu.", "+Komm,", "-sagte sie.")
+                         + [{"type": "SYSTEM", "text": bad_text}]
+                         + read_rows("+Stop!", "-Bob said."))
+            report = worker.validate_segment_for_params(chunks[1], corrupted, params, analysis)
+            self.assertFalse(report["passed"], report)
+            self.assertIn("segment_text_mismatch", {f["code"] for f in report["findings"]})
+
+    def test_plain_carried_speech_without_post_carry_spans_keeps_base_reading(self):
+        for tail in ("“Wait.\n\n“And go.” “Go home,” he said.", "there.” “Go home,” he said."):
+            with self.subTest(tail=tail):
+                _, analysis = get_run(["“Stay out", tail])
+                self.assertNotIn("reads_post_carry", analysis)
+                self.assertNotIn("post_carry_start", analysis)
