@@ -36,6 +36,8 @@ CHINESE_GROUP_LABELS = (
     "张三的母亲和李四的父亲", "老和尚和小和尚", "和尚与道士",
     "张三／李四", "张三＆李四", "张三＋李四", "张三、李四",
     "张三・李四", "李华・张华", "张丽・王丽", "王五･林黛玉",
+    "一隊隊員們", "两位年轻、漂亮的女子", "张三、李四的老师", "双胞胎姐妹",
+    "王与陈", "父亲和儿子", "两位身着和服的女子", "张三和李四的朋友们",
     "两个村民", "两名士兵", "三位老人", "几个孩子", "数名卫兵", "2个强盗",
     "两个年轻的士兵", "兩位受傷的警察", "两位警察的女儿们",
     "两个勇敢的村民", "两名非常年轻的战士", "两个年轻而勇敢的战士", "两个年轻的勇敢的士兵",
@@ -68,7 +70,8 @@ JAPANESE_GROUP_LABELS = (
     "佐藤・鈴木", "山本・高橋", "勇者・魔王", "美里・由里",
     "太郎・花子", "太郎･花子", "田中太郎・佐藤花子", "たろう・はなこ", "村人A・村人B", "ALICE・BOB",
     "太郎、花子", "太郎／花子", "太郎＆花子", "太郎＋花子",
-    "村の村人たち", "城の衛兵たち", "太郎の友人たち", "太郎（全員）", "太郎 (斉唱)",
+    "10人の兵士", "若い男、背の高い男", "二人の若い、背の高い男", "一組のペア", "老人達",
+    "花子・さくら", "村の村人たち", "城の衛兵たち", "太郎の友人たち", "太郎（全員）", "太郎 (斉唱)",
 )
 
 EUROPEAN_GROUP_LABELS = (
@@ -79,6 +82,9 @@ EUROPEAN_GROUP_LABELS = (
     "plusieurs soldats", "quelques villageois", "tous les hommes", "deux des gardes",
     "le roi de France et la reine", "les gardes du roi et du duc", "des gardes et des soldats",
     "Mme de Rênal et Julien", "Fürst von Thun und die Königin", "Hugo von Bonn und Paul",
+    "Fürst von Thun und König", "Павел и слепой музыкант", "Старые и молодые музыканты",
+    "Первый и второй стражник", "Первая и вторая гостья",
+    "Un homme et une femme", "Der Alte und der König", "La madre y la hija",
     "el padre de Juan y la madre de Ana", "А и Б", "Я и Пётр",
     "la foule", "le chœur", "le choeur", "tout le monde", "la police", "le couple",
     "le jury", "l'équipe", "Alice et Bob", "M. et Mme Morrel", "le roi et la reine",
@@ -89,7 +95,7 @@ EUROPEAN_GROUP_LABELS = (
     "die Schwestern", "die Zwillinge", "die Soldaten der Stadt", "die Wächter",
     "die Dorfbewohner", "die Mädchen", "die Königinnen", "die Lehrerinnen",
     "Soldaten", "zwei Männer", "drei Soldaten", "alle Wachen", "beide Brüder",
-    "zwei der Soldaten", "alle von ihnen", "die Menge", "Menschenmenge",
+    "zwei der Soldaten", "zwei meiner Freunde", "alle von ihnen", "die Menge", "Menschenmenge",
     "der Chor", "die Familie", "die Polizei", "das Paar", "das Ehepaar",
     "Hans und Gretel", "Herr und Frau Keller", "Hans (Chor)", "Hans (alle)",
     # Spanish
@@ -142,6 +148,7 @@ INDIVIDUAL_NON_ENGLISH_LABELS = (
     "der alte Mann", "der Hauptmann", "der Schmied", "der Wächter", "das Mädchen",
     "der Dorfbewohner", "der Bruder", "Frau Keller", "von Aarfeld", "Ludwig von Aarfeld",
     "Eure Hoheit", "der Hauptmann der Soldaten", "die Mutter der Zwillinge",
+    "der Anführer einer Bande", "die Mutter meiner Freunde",
     "ein Mann in der Menge", "Peter Stamm", "die Frau in der Menge",
     # Spanish
     "don Diego", "Inés del Río", "señor Ortega", "señora Ortega", "el Capitán",
@@ -166,7 +173,13 @@ INDIVIDUAL_NON_ENGLISH_LABELS = (
     "与謝野・晶子", "芥川・龍之介", "佐藤・花子", "田中･太郎", "佐々木・陽子",
     "李白・太白", "宫泽・贤治", "川端・康成", "課長補佐・鈴木",
     "清水・花子", "三浦・花子", "金子・花子", "久保・太郎", "松尾・花子", "竹内・太郎",
-    "松尾･太郎", "清水・陽子", "宮沢・賢治", "田中ともこさん",
+    "松尾･太郎", "清水・陽子", "宮沢・賢治", "田中ともこさん", "渡辺・さくら", "宮部･みゆき", "身着和服女子",
+    "红色高跟鞋女人", "当地和事老人", "年轻、漂亮的女子", "高大、英俊的男人", "若い、背の高い男", "院长、教授张三",
+    "一班副班长", "一队副队长", "一隊副隊長", "一班副班長", "一班老师", "一队队员", "10人隊長", "一对一老师",
+    "徐志摩・诗人", "尹东柱・诗人", "哥们", "书法大家", "シェークスペア", "張人達",
+    "Старый и слепой музыкант", "Молодая и красивая женщина", "1-й и последний гость", "Un homme grand et maigre",
+    "Le vieux et sage roi", "Der alte und weise König", "Ein großer und dicker Mann",
+    "Mignard, Peintre et Architecte", "Coreth von und zu Coredo und Starkenberg", "KARL UND ZU STEIN", "Drinnen",
     "二人の母親である春子", "三人の母親一人", "二人の先生1名",
     "子ども", "こども", "みなとみらい", "やまとなでしこ", "まことさま", "両親の娘", "騎士団の団長", "町民達の長",
     "АЛЕКСАНДР И. ПЕТРОВ", "МАРИЯ И.ВОЛКОВА", "ПЕТРОВ И. А.",
@@ -396,6 +409,65 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                 named, described, _ = cast_list._get_reply_rows([row], [], [], {}, "The guard said.")
                 self.assertEqual([row], named)
                 self.assertEqual([], described)
+
+    def test_counted_descriptions_and_appositions_keep_their_speaker_count(self):
+        cases = {
+            "一位蓝眼睛的观众": False,
+            "两位蓝眼睛的观众": True,
+            "一位蓝眼睛的观众的孩子": False,
+            "两位刚刚退休的警察": True,
+            "两位刚刚退休的警察的女儿": False,
+            "这对双胞胎姐妹": True,
+            "这对双胞胎姐妹的父亲": False,
+            "二人の妹である美咲": False,
+            "二人の娘である花子": False,
+            "三人の息子である太郎": False,
+            "二人の姉である春子": False,
+            "三人の兄である太郎": False,
+            "三人の弟である次郎": False,
+            "二人の子である太郎": False,
+            "二人の子供である花子": False,
+            "二人の友達である光": False,
+            "二人の娘である花子たち": True,
+            "二人の娘である花子と春子": True,
+            "二人の娘": True,
+            "二人の妹": True,
+            "二人の兄": True,
+            "ふたりの母親です": False,
+            "太郎と話していた男。": False,
+            "太郎と話していた男たち。": True,
+            "太郎と花子。": True,
+            "Dupont, boucher et poète": False,
+            "Dupont, Anne et Pierre": True,
+            "Dupont, Anne et Boucher": True,
+            "Dupont, Boucher et Anne": True,
+            "boucher et poète": True,
+        }
+        for label, is_group in cases.items():
+            with self.subTest(label=label):
+                self.assertIs(is_group, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(is_group, cast_list._is_cast_group_or_plural_label(label))
+                rows = cast_list.parse_cast_list(json.dumps(
+                    [{"name": "FIXTURE PERSON", "aliases": [label]}], ensure_ascii=False,
+                ))
+                merged, _, _ = cast_list.merge_cast_window([], rows)
+                self.assertEqual([] if is_group else [label.upper()], merged[0]["aliases"])
+
+    def test_a_dot_needs_evidence_for_two_speakers(self):
+        for dot in ("・", "･"):
+            for family in ("小林", "織田", "藤原", "石川", "島崎", "遠藤", "毛利", "佐々木", "高橋", "田中", "木之本", "金子"):
+                for given in ("直人", "信長", "道長", "周作", "啄木", "小五郎", "英樹", "花子", "さくら", "みゆき"):
+                    label = family + dot + given
+                    with self.subTest(label=label):
+                        self.assertFalse(speaker_identity.has_group_speaker_separator(label))
+                        self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+            for pair in ("太郎・花子", "田中太郎・佐藤花子", "村人A・村人B", "勇者・魔王", "清水・三浦",
+                         "张三・李四", "赵云・刘备", "花子・さくら", "田中さん・山田さん", "小林・藤原",
+                         "織田信長・豊臣秀吉", "男・女"):
+                label = pair.replace("・", dot)
+                with self.subTest(label=label):
+                    self.assertTrue(speaker_identity.has_group_speaker_separator(label))
+                    self.assertTrue(cast_list._is_cast_group_or_plural_label(label))
 
     def test_long_multilingual_labels_finish_quickly(self):
         started = time.perf_counter()

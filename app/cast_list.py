@@ -2567,17 +2567,17 @@ class _CastAdmissionError(ValueError):
     """Keep validation detail for the editor, separate from source and write errors."""
 
 
-def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None):
+def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None, kept=frozenset()):
     """Validate and write atomically, then return any identity collisions.
 
     Raises ValueError and writes nothing when generation would refuse the list.
     Takes the list's file lock, so this build and the Editor's save and delete
     serialize; a caller already holding it (it is not re-entrant) passes
-    lock=False.
+    lock=False. ``kept`` has the (alias, name) pairs that an edit found on disk (#3588).
     """
     from three_pass_generate import get_cast_from_data
     try:
-        collisions = get_cast_from_data(cast, saved=False)["identity_collisions"]
+        collisions = get_cast_from_data(cast, saved=False, kept=kept)["identity_collisions"]
     except ValueError as exc:
         raise _CastAdmissionError(str(exc)) from exc
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

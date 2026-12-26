@@ -3818,9 +3818,11 @@
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_without_capitals_a_rare_label_joins_nobody_unless_it_is_part_of_the_name"
   ]
   , "test_cast_group_multilingual": [
-    "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_all_faker_international_names_unblocked"
+    "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_dot_needs_evidence_for_two_speakers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_all_faker_international_names_unblocked"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_cast_saved_before_the_guard_still_loads"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_chinese_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_counted_descriptions_and_appositions_keep_their_speaker_count"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_english_helper_parity_preserved"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_english_protected_labels_do_not_link_descriptions"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_european_group_labels_detected_by_both_helpers"
@@ -3893,7 +3895,9 @@
     , "tests.test_cast_list.CastListTest.test_unparseable_reply_writes_nothing"
   ]
   , "test_cast_list_async_routes": [
-    "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_batch_runs_cast_before_generation_and_keeps_failure_cancel_fences"
+    "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_a_saved_cast_can_keep_but_not_add_or_redirect_group_aliases"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_an_unrelated_edit_keeps_a_saved_group_alias"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_batch_runs_cast_before_generation_and_keeps_failure_cancel_fences"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_rejects_invalid_controls_before_scheduling"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_snapshots_shared_saved_controls_and_source_digest"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_delete_waits_for_real_lock_without_blocking_ping"
@@ -14861,6 +14865,7 @@
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_protected_merges_are_refused_but_legacy_edges_stay_readable"
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_shared_reader_policy_has_same_limits_without_mutating_inputs"
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_silent_only_alias_rows_are_dropped_before_save"
+    , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_unrelated_save_keeps_a_legacy_multilingual_alias_path"
   ]
   , "test_manual_llm": [
     "tests.test_manual_llm.ManualClientTests.test_a_manual_profile_is_never_on_this_gpu"

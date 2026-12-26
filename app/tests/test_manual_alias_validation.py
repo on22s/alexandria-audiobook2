@@ -133,6 +133,39 @@ class ManualAliasValidationTests(unittest.TestCase):
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual({'BOB': 'ROBERT'}, json.loads(path.read_text()))
 
+    def test_unrelated_save_keeps_a_legacy_multilingual_alias_path(self):
+        app = FastAPI()
+        app.include_router(script.router)
+        legacy = {"众人": "老张", "老张": "张三", "胡安": "村民们"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'aliases.json'
+            # Older registry reads trim saved labels before resolving them.
+            stored = {" 众人 ": " 老张 ", "老张": "张三", "胡安": "村民们"}
+            path.write_text(json.dumps(stored), encoding='utf-8')
+            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
+                 TestClient(app) as client:
+                edited = legacy | {"BOB": "ROBERT", "阿张": "张三"}
+                response = client.post('/api/character_aliases', json=edited)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(edited, client.get('/api/character_aliases').json())
+                saved = path.read_bytes()
+                for changed in ({"众人": "王五"}, {"张三": "王五"}, {"小胡": "胡安"}, {"小明": "大家"}):
+                    with self.subTest(changed=changed):
+                        response = client.post('/api/character_aliases', json=edited | changed)
+                        self.assertEqual(400, response.status_code, response.text)
+                        self.assertEqual(saved, path.read_bytes())
+                edited.pop("老张")
+                response = client.post('/api/character_aliases', json=edited)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(edited, client.get('/api/character_aliases').json())
+
+                with patch.object(script, '_get_visible_aliases', side_effect=RecursionError):
+                    response = client.post('/api/character_aliases', json={"BOB": "ROBERT"})
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual({"BOB": "ROBERT"}, client.get('/api/character_aliases').json())
+
     def test_alias_save_refuses_while_a_model_task_runs(self):
         app = FastAPI()
         app.include_router(script.router)

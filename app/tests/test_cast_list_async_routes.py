@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import httpx
 from fastapi import FastAPI
@@ -74,9 +74,10 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         result = (await self.client.get('/api/cast_list')).json()
         self.assertEqual(accent, result['cast'])
         self.assertEqual(collision, result['identity_collisions'])
+        previous = json.loads(self.cast_path.read_bytes())
         with patch('three_pass_generate.get_cast_from_data', wraps=get_cast_from_data) as validate:
             saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
-        validate.assert_called_once_with(accent, saved=False)
+        self.assertEqual([call(previous), call(accent, saved=False, kept=frozenset())], validate.call_args_list)
         self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision}, saved)
         # Case/punctuation variants main itself collapsed are not fold rows, and
         # their payload is exactly the pre-#2468 shape a consumer already reads.
@@ -123,6 +124,43 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         saved = await self.client.post('/api/cast_list', json={'cast': corrected})
         self.assertEqual(200, saved.status_code)
         self.assertEqual(corrected, (await self.client.get('/api/cast_list')).json()['cast'])
+
+    async def test_an_unrelated_edit_keeps_a_saved_group_alias(self):
+        registry = self.cast_path.with_name('aliases.json')
+        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+            original = {'众人': '张三', '渡辺・さくら': 'さくら'}
+            atomic_json_write(original | {'CROWD': 'JOHN', 'UNKNOWN': 'PAUL'}, str(registry))
+            for edit, status in (({'CROWD': 'JOHN'}, 400), ({'UNKNOWN': 'PAUL'}, 400),
+                                 (original | {'小李': '李四'}, 200), ({'众人': '李四'}, 400),
+                                 (original | {'村民们': '张三'}, 400), ({'小李': '李四'}, 200), (original, 400)):
+                before = registry.read_bytes()
+                response = await self.client.post('/api/character_aliases', json=edit)
+                self.assertEqual(status, response.status_code, edit)
+                if status == 200:
+                    self.assertEqual(edit, json.loads(registry.read_bytes()))
+                else:
+                    self.assertEqual(before, registry.read_bytes())
+            registry.write_text('{damaged')
+            self.assertEqual(200, (await self.client.post('/api/character_aliases', json={'小李': '李四'})).status_code)
+
+    async def test_a_saved_cast_can_keep_but_not_add_or_redirect_group_aliases(self):
+        person = {'name': 'さくら', 'aliases': ['渡辺・さくら']}
+        saved = [person, {'name': '张三', 'aliases': ['众人']}, {'name': '李四', 'aliases': []}]
+        atomic_json_write({'cast': saved}, self.cast_path)
+        for aliases, more, status in ((['众人'], ['小李'], 200), (['众人', '村民们'], [], 400),
+                                      ([], ['众人'], 400), ([], ['小李'], 200), (['众人'], [], 400)):
+            cast = [person, {'name': '张三', 'aliases': aliases}, {'name': '李四', 'aliases': more}]
+            before = self.cast_path.read_bytes()
+            response = await self.client.post('/api/cast_list', json={'cast': cast})
+            self.assertEqual(status, response.status_code, cast)
+            if status == 200:
+                self.assertEqual(cast, (await self.client.get('/api/cast_list')).json()['cast'])
+            else:
+                self.assertEqual(before, self.cast_path.read_bytes())
+        # A cast that generation could never load cannot authorize a protected pair.
+        atomic_json_write({'cast': saved + [saved[-1]]}, self.cast_path)
+        self.assertEqual(400, (await self.client.post('/api/cast_list', json={'cast': saved})).status_code)
+        self.assertEqual(200, (await self.client.post('/api/cast_list', json={'cast': [person]})).status_code)
 
     async def test_get_reads_cast_in_worker_and_preserves_response(self):
         entered, release, threads = threading.Event(), threading.Event(), []
