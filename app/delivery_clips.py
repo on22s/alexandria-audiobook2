@@ -250,8 +250,9 @@ _view_digests_lock = threading.Lock()
 
 
 def _get_file_key(path):
-    stat = os.stat(path)
-    return os.path.realpath(path), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
+    from voice_manifest import get_bounded_asset_file_info
+    info, _ = get_bounded_asset_file_info(path)
+    return path, info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns
 
 
 def _get_view_sha256(value):

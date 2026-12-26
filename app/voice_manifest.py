@@ -240,8 +240,8 @@ def _validate_asset_file(info, limit):
         raise ValueError('Voice asset exceeds the size limit')
 
 
-def _read_asset_file(path, consume):
-    """Feed one regular file to a byte buffer or digest, one block at a time."""
+def get_bounded_asset_file_info(path):
+    """Return a regular file's metadata and byte limit without following its final link."""
     suffix = os.path.splitext(path)[1].lower()
     if suffix in ('.safetensors', '.bin'):
         limit = MAX_ADAPTER_WEIGHT_BYTES
@@ -250,8 +250,14 @@ def _read_asset_file(path, consume):
     else:
         limit = MAX_VOICE_ASSET_BYTES
 
-    before = os.lstat(path)
-    _validate_asset_file(before, limit)
+    info = os.stat(path, follow_symlinks=False)
+    _validate_asset_file(info, limit)
+    return info, limit
+
+
+def _read_asset_file(path, consume):
+    """Feed one regular file to a byte buffer or digest, one block at a time."""
+    before, limit = get_bounded_asset_file_info(path)
     flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
              | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     fd = os.open(path, flags)

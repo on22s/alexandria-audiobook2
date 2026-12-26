@@ -32,7 +32,7 @@ from take_publication import get_receipt_voice_digest, get_take_voice_identity
 from timeline_anchors import build_uid_index, full_uid_index_context, resolve_timeline_anchors
 import tts
 from tts import get_chunk_render_voice_selection, get_chunk_voice_inputs
-from tests.test_support import create_test_symlink_or_skip
+from tests.test_support import create_test_symlink_or_skip, skip_unless_symlink
 
 
 NEUTRAL = "designed_voices/alice.wav"
@@ -741,6 +741,31 @@ class VoiceRouteTests(unittest.TestCase):
                     self.assertEqual("error.voice.delivery_clip_invalid_file", response.json()["message_key"])
                     self.assertEqual(original, config.read_bytes())
 
+    def test_register_checks_the_size_limit_before_decoding(self):
+        import audio_validation
+        with delivery_book({"ALICE": alice()}, ["ALICE"]) as (root, manager), ExitStack() as stack:
+            client, token = self.client(stack)
+            config = Path(manager.voice_config_path)
+            original = config.read_bytes()
+            write_clip(root / WHISPER)
+            size = (root / WHISPER).stat().st_size
+            url = "/api/voices/ALICE/delivery_clips/whisper"
+            body = {"book_token": token, "ref_audio": WHISPER, "ref_text": "Soft."}
+            decode = stack.enter_context(patch.object(audio_validation, "validate_generated_audio",
+                                                      wraps=audio_validation.validate_generated_audio))
+            with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size - 1):
+                refused = client.post(url, json=body)
+            self.assertEqual(422, refused.status_code, refused.text)
+            self.assertEqual("error.voice.delivery_clip_unreadable", refused.json()["message_key"])
+            self.assertEqual(original, config.read_bytes())
+            decode.assert_not_called()
+            with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size):
+                accepted = client.post(url, json=body)
+            self.assertEqual(200, accepted.status_code, accepted.text)
+            decode.assert_called_once_with(str(root / WHISPER), "delivery clip")
+            record = json.loads(config.read_text())["ALICE"]["delivery_clips"]["whisper"]
+            self.assertEqual(delivery_clips.get_voice_asset_sha256(WHISPER), record["sha256"])
+
     def test_register_refuses_a_file_replaced_between_validation_and_binding(self):
         import audio_validation
         validate = audio_validation.validate_generated_audio
@@ -1093,6 +1118,36 @@ class ViewDigestCacheTests(unittest.TestCase):
     def setUp(self):
         delivery_clips._view_digests.clear()
         self.addCleanup(delivery_clips._view_digests.clear)
+
+    @skip_unless_symlink
+    def test_cached_target_does_not_make_a_linked_clip_usable(self):
+        with delivery_book({}, ["ALICE"]) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(0)])})
+            book = manager.load_chunks()
+            self.assertEqual({0: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+            linked = "designed_voices/linked.wav"
+            (root / linked).symlink_to(root / WHISPER)
+            voices["ALICE"]["delivery_clips"]["whisper"]["ref_audio"] = linked
+            problem = {"speaker": "ALICE", "clip": "whisper", "reason": "file_missing"}
+            with counted_reads() as reads:
+                self.assertEqual({0: {"delivery_clip_problem": problem}}, get_delivery_clip_views(voices, book))
+                self.assertEqual([], reads)
+            self.assertEqual({0: [problem]}, get_delivery_clip_problems(voices, book))
+
+    def test_cached_clip_must_still_fit_the_size_limit(self):
+        with delivery_book({}, ["ALICE"]) as (root, manager):
+            write_clip(root / WHISPER)
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(0)])})
+            book = manager.load_chunks()
+            size = (root / WHISPER).stat().st_size
+            self.assertEqual({0: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+            with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size - 1):
+                problem = {"speaker": "ALICE", "clip": "whisper", "reason": "file_missing"}
+                self.assertEqual({0: {"delivery_clip_problem": problem}}, get_delivery_clip_views(voices, book))
+                self.assertEqual({0: [problem]}, get_delivery_clip_problems(voices, book))
+            with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size), counted_reads() as reads:
+                self.assertEqual({0: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+                self.assertEqual([], reads)
 
     def test_same_size_rewrite_with_restored_mtime_invalidates_the_view(self):
         with delivery_book({}, ["ALICE"]) as (root, manager):
