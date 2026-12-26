@@ -146,6 +146,63 @@ class DashTurnEvidenceTests(unittest.TestCase):
                 if wrong:
                     self.assertFalse(pq.validate_segment_quality(source, wrong, **options)["passed"])
 
+    def test_a_lower_case_name_does_not_make_a_cjk_pause_dash_a_dialogue_dash(self):
+        for line, lead, quote, tail in (
+                ("——de Gaulle说“走吧。”", "——de Gaulle说", "走吧。", ""),
+                ("——de Gaulle 说“走吧。”", "——de Gaulle 说", "走吧。", ""),
+                ("——tom说:“走吧。”", "——tom说:", "走吧。", ""),
+                ("—tom：“走吧。”", "—tom：", "走吧。", ""),
+                ("——iPhone说“走吧。”", "——iPhone说", "走吧。", ""),
+                ("——eBay说“走吧。”", "——eBay说", "走吧。", ""),
+                ("——alice说“走吧。”", "——alice说", "走吧。", ""),
+                ("——“走吧。”van Gogh 说。", "——", "走吧。", "van Gogh 说。"),
+                ("——“走吧。”van Gogh说。", "——", "走吧。", "van Gogh说。"),
+                ("—iPhone은 “가자.”", "—iPhone은", "가자.", ""),
+                ("— van Gogh는 “가자.”", "— van Gogh는", "가자.", ""),
+                ("—van Goghは「行こう」と言った。", "—van Goghは", "行こう", "と言った。")):
+            for source, truth in ((line, [("N", lead), ("S", quote)] + ([("N", tail)] if tail else [])),
+                                  (f"天黑了。\n{line}", [("N", f"天黑了。\n{lead}"), ("S", quote)] + ([("N", tail)] if tail else []))):
+                with self.subTest(source=source):
+                    self.check(source, _rows(*truth), _rows(("S", line.lstrip("— "))) if source == line
+                               else _rows(("N", "天黑了。"), ("S", line.lstrip("— "))))
+                    self.assertTrue(_resumes(source, _rows(*truth), _auto_params(), "quote_presegmented"))
+        # A corner bracket that touches the name shows it when nothing else does. Auto still asks the model.
+        for lead in ("—kei", "—kei："):
+            truth, wrong = _rows(("N", lead), ("S", "行こう")), _rows(("S", f"{lead[1:]}「行こう」"))
+            self.check(f"{lead}「行こう」", truth, wrong, modes=("lexical", "llm"))
+            self.check(f"{lead}「行こう」", truth, wrong, certified=False, modes=("auto",))
+            self.assertTrue(_resumes(f"{lead}「行こう」", truth, _auto_params(), "clean"))
+        # Unadopted curly single quotes before a Latin name keep the dash-line fallback matching base.
+        for source, truth in (
+                ("——‘走吧。’Tom说。", _rows(("N", "——"), ("S", "走吧。"), ("N", "Tom说。"))),
+                ("天黑了。\n——‘走吧。’Tom说。\n没有人回答。",
+                 _rows(("N", "天黑了。\n——"), ("S", "走吧。"), ("N", "Tom说。\n没有人回答。"))),
+                ("— 그는 ‘Hello world’라고 말했다.",
+                 _rows(("N", "— 그는"), ("S", "Hello world"), ("N", "라고 말했다.")))):
+            with self.subTest(source=source):
+                self.assertTrue(_passes_step_one(source, truth))
+        self.assertFalse(pq._has_lower_case_word("iPhone说"))
+        self.assertTrue(pq._has_lower_case_word("iPhone says"))
+
+    def test_a_foreign_word_of_any_length_keeps_a_western_dash_turn(self):
+        for speech in ("The sign 東京都庁舎前駅 means “metro”", "Yesterday I read 「東京」 in 渋谷",
+                       "走吧！ I said “Go!”", "I read “The Gate” at 北京大学图书馆",
+                       "I read “The Gate” at 東京国立博物館",
+                       "The kanji 山 and 川 mean “hill” and “river”"):
+            for before in ("", "Ann sat down.\n", "天黑了，他站起来，走到窗前。\n"):
+                source = f"{before}— {speech} — said Ann."
+                with self.subTest(source=source):
+                    turn = _turn(speech, "said Ann.")
+                    self.check(source, [*(_rows(("N", before.strip())) if before else []), *turn], _rows(("N", source)))
+        mixed = "— 你好吗 — said Ann. “Go.”"
+        mixed_a = pq.analyze_outer_quote_regions(mixed, auto_quote_roles=True)
+        self.assertEqual(_turn("你好吗", "said Ann. “Go.”"), mixed_a["regions"])
+        self.assertTrue(mixed_a.get("dash_quote_marks"))
+        # An explicit reporting tag after a dash overrides CJK quote-colon adjacency too.
+        tagged_colon = "— The sign 東京都庁舎前駅：「metro」 — said Ann."
+        self.assertEqual(_turn("The sign 東京都庁舎前駅：「metro」", "said Ann."),
+                         pq.analyze_outer_quote_regions(tagged_colon, auto_quote_roles=True)["regions"])
+
     def test_a_stop_inside_the_closing_mark_ends_the_speech_before_its_tag(self):
         for quote, tag in (("«\xa0Va\u202f!\xa0»", "dit Paul."), ("«¡Corre!»", "dijo Ana."),
                            ("«Va bene,»", "disse Marco."), ("“Go,”", "he said."), ("“Vamos!”", "disse Pedro."),
@@ -1157,12 +1214,14 @@ class InterruptedGuillemetTests(unittest.TestCase):
                 bad_report = pq.validate_segment_quality(source, bad)
                 self.assertFalse(bad_report["passed"], bad_report["findings"])
 
-    @given(st.sampled_from(("Tom", "K", "Harry Potter", "VIP", "Christopher", "Émile")),
+    @given(st.sampled_from(("Tom", "K", "Harry Potter", "VIP", "Christopher", "Émile", "iPhone", "alice", "eBay")),
            st.sampled_from((("天黑了。\n——{}说：", "“走吧。”", "没有人回答。"), ("天黑了。\n——{}：", "“你是谁？”", "没有人回答。"),
+                            ("天黑了。\n——{}说", "“走吧。”", "没有人回答。"),
                             ("天黑了。\n——", "“走吧。”", "{}说。\n没有人回答。"), ("夜が来た。\n—{}は", "「行こう」", "と言った。"),
                             ("밤이 왔다.\n— {}이", "“가자.”", "라고 했다."), ("Ann closed the door.\n——{}说：", "“走吧。”", ""))),
            st.booleans())
     @example("Tom", ("天黑了。\n——{}说：", "“走吧。”", "没有人回答。"), False)
+    @example("iPhone", ("天黑了。\n——{}说", "“走吧。”", "没有人回答。"), False)
     @example("Alice", ("夜が来た。\n—{}は", "「もう行こう、遅れてしまうよ」", "と言った。"), False)
     def test_a_latin_name_does_not_make_a_cjk_line_a_dash_turn(self, name, line, alone):
         before, quote, after = (part.format(name) for part in line)
@@ -1185,8 +1244,12 @@ class InterruptedGuillemetTests(unittest.TestCase):
                  _rows(("N", "天黑了。"), ("S", "He read “The Gate”"), ("N", "said Ann."))),
                 ("天黑了，风很大，没有人说话，路上的灯也全灭了，街角非常安静。\n— The sign 出口 means “exit” — said Ann.",
                  _rows(("N", "天黑了，风很大，没有人说话，路上的灯也全灭了，街角非常安静。"),
-                       ("S", "The sign 出口 means “exit”"), ("N", "said Ann.")))):
+                       ("S", "The sign 出口 means “exit”"), ("N", "said Ann."))),
+                ("天黑了，没人回答。\n— I read “The Gate” at 北京大学图书馆 — said Ann.",
+                 _rows(("N", "天黑了，没人回答。"), ("S", "I read “The Gate” at 北京大学图书馆"),
+                       ("N", "said Ann.")))):
             self.assertEqual(truth, pq.analyze_outer_quote_regions(source)["regions"])
+            self.assertTrue(_passes_step_one(source, truth))
         # A Chinese line with a small Latin word follows its marks, also below English text without CJK punctuation.
         for line in ("Ann closed the door.\n——他打开wifi以后低声说：“走吧。”",
                      "Ann closed the door.\n——他打开wifi说“走吧”"):
@@ -1227,7 +1290,19 @@ class InterruptedGuillemetTests(unittest.TestCase):
                        "— Из «Войны и мира», Лев Толстой.",
                        "— Отрывок из «Войны и мира», Л. Н. Толстой.",
                        "— Auszug aus „Faust“, Johann Wolfgang von Goethe.",
-                       "— Fragment z „Lalki”, Bolesław Prus."):
+                       "— Fragment z „Lalki”, Bolesław Prus.",
+                       "— From “War and Peace” by Leo Tolstoy.",
+                       "— Excerpt from “War and Peace” (Leo Tolstoy).",
+                       "— Excerpt from “Germinal,” Zola.",
+                       "— From “The Odyssey,” Homer, translated by Samuel Butler.",
+                       "— From “The Gate”.",
+                       "—From “The Bard of the Dimbovitza.”",
+                       "— Из «Войны и мира» Льва Толстого.",
+                       "— Отрывок из «Войны и мира» Л. Н. Толстого.",
+                       "— Aus „Faust“ von Johann Wolfgang von Goethe.",
+                       "— Fragment „Lalki” Bolesława Prusa.",
+                       "— The opening of “War and Peace” by Leo Tolstoy.",
+                       "— Tolstoy’s “War and Peace.”"):
             for before, after in (("", ""), ("Ann closed the book.\n", ""), ("Ann closed the book.\n", "\nThe wind blew.")):
                 source = before + credit + after
                 with self.subTest(source=source):
@@ -1240,6 +1315,8 @@ class InterruptedGuillemetTests(unittest.TestCase):
                          ("S", "Я приду"), ("N", "сказал он."))
         self.assertTrue(_passes_step_one(ru_beside, ru_truth))
         for speech in ("— I read “The Gate,” Paul.", "— I read “The Gate,” and Leo Tolstoy.",
+                       "— It is from “The Gate”.", "— I bought “The Gate” in New York.",
+                       "— It’s “Tuesday.”", "— John’s “late.”",
                        "— J’ai lu «Germinal», Paul."):
             self.assertEqual(_rows(("S", speech[2:])), pq.analyze_outer_quote_regions(speech)["regions"])
             self.assertFalse(_passes_step_one(speech, _rows(("N", speech))))
@@ -1292,6 +1369,7 @@ class InterruptedGuillemetTests(unittest.TestCase):
                  _rows(("S", "Il a lu « Germinal »,"), ("N", "dit Paul, et il sortit.")),
                  _rows(("N", "— Il a lu"), ("S", "Germinal"), ("N", ", dit Paul, et il sortit.")))):
             all_n = _rows(("N", source))
+            all_s = _rows(("S", source[2:]))
             for mode in ("auto", "lexical", "llm"):
                 auto = mode == "auto"
                 analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=auto)
@@ -1300,8 +1378,10 @@ class InterruptedGuillemetTests(unittest.TestCase):
                     self.assertTrue(pq.validate_segment_quality(source, truth, analysis, auto_quote_roles=auto)["passed"])
                     self.assertFalse(pq.validate_segment_quality(source, inverted, analysis, auto_quote_roles=auto)["passed"])
                     self.assertFalse(pq.validate_segment_quality(source, all_n, analysis, auto_quote_roles=auto)["passed"])
+                    self.assertFalse(pq.validate_segment_quality(source, all_s, analysis, auto_quote_roles=auto)["passed"])
             self.assertTrue(pq.validate_segment_quality(source, truth)["passed"])
             self.assertFalse(pq.validate_segment_quality(source, inverted)["passed"])
+            self.assertFalse(pq.validate_segment_quality(source, all_s)["passed"])
 
     def test_spanish_conto_polish_wyjasnil_and_pronoun_tag_after_ellipsis(self):
         for spoken in ("— No, contó hasta tres.", "— Sí, contó una historia.", "— Sí, contó hasta diez.",

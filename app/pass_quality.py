@@ -2278,6 +2278,18 @@ def _get_wrapped_line_start(text, at):
     return start
 
 
+# The words before a title that name it as a source (`— Excerpt from “War and Peace.”`), and before its author.
+_CREDIT_LEAD = re.compile(
+    r"(?:(?:excerpt |extract |passage )?from|(?:отрывок |фрагмент )?из|(?:auszug |zitat )?aus|"
+    r"(?:extrait |fragmento |extracto |trecho )?de|(?:brano |tratto )?da|(?:fragment )?z|fragment)", re.I)
+_CREDIT_AUTHOR_LEAD = re.compile(r"^(?:(?:by|von|par|por|di|de) |d’)", re.I)
+_POSSESSIVE_CONTRACTION_STEMS = frozenset((
+    "he", "she", "it", "that", "what", "who", "there", "here", "let",
+    "where", "when", "how", "why", "everyone", "someone", "nobody",
+    "everything", "something", "nothing",
+))
+
+
 def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     """Can this dash line be a credit (`— Leo Tolstoy, “Anna Karenina”`) or a list item (`— a copy of “The Times”`)?
 
@@ -2291,12 +2303,22 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     name = text[start:first].strip(_HORIZONTAL_SPACE + ",:(")
     if " " in name and _is_dash_attribution(name):
         return True  # `— Leo Tolstoy, “Anna Karenina,” Part One.`
-    after = text[close:end].strip(_HORIZONTAL_SPACE + "\r—–.")
-    if _get_inner_stop(text, last, close) == "," or after.startswith(","):
-        # `— Excerpt from “War and Peace,” Leo Tolstoy.` A single name can be the person spoken to.
-        author, *rest = after.strip(_HORIZONTAL_SPACE + ",").split(",")
-        if " " in author.strip() and all(part.strip().isdigit() or _is_dash_attribution(part) for part in (author, *rest)):
+    # `— Excerpt from “War and Peace,” Leo Tolstoy.`, `— Из «Войны и мира» Льва Толстого.`
+    # Without the opening words, a single name can be the person spoken to.
+    after = _CREDIT_AUTHOR_LEAD.sub("", text[close:end].strip(_HORIZONTAL_SPACE + "\r—–.,()"))
+    author, *rest = map(str.strip, re.split("[,()]+", after))
+    if _CREDIT_LEAD.fullmatch(name):
+        if not author or author.isdigit() or _is_dash_attribution(author):
             return True
+    elif " " in author and all(not part or part.isdigit() or _is_dash_attribution(part) for part in (author, *rest)):
+        return True
+    # `— Tolstoy’s “War and Peace.”`: possessive author name and a capitalized title, with no trailing clause.
+    possessive = re.fullmatch(r"(.+?)(?:[’']s|[’'])", name)
+    if (possessive and not author and not rest
+            and possessive.group(1).lower() not in _POSSESSIVE_CONTRACTION_STEMS
+            and _is_dash_attribution(possessive.group(1))
+            and text[first + 1:close].lstrip(_HORIZONTAL_SPACE)[:1].isupper()):
+        return True
     stop = text.find("\n", end + 1)
     below = text[end + 1:stop if stop >= 0 else len(text)].strip(_HORIZONTAL_SPACE + "\r")
     if below and not below[0].isupper() and not _get_dash_mark(below, 0)[0]:
@@ -2539,9 +2561,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     wrapped_to = wrapped_at = -1
     wrapped_ranges = []  # each dash turn whose quotation closes on a later line, or that has a tag after a lone title
     doubtful_turns = {}  # dash -> the range that the reply decides, if the walk gets there outside a quotation
+    extra_doubtful_ranges = {}  # dash -> [(start, end, speech_first), ...] for resumed clauses past a lone-title tag
     lines = list(_iter_dash_lines(text, weak_dash=False))
     has_cjk = bool(lines) and (has_marks or has_single) and re.search(f"{_CJK_LETTER.pattern}|[「」『』]", text) is not None
     chunk_is_cjk = None
+    cjk_single_spans = None
+    cjk_single_index = 0
     for line in lines:
         # A pause split at a chunk boundary can end here with a dash
         # followed by its closer. The dash belongs to the previous turn.
@@ -2551,26 +2576,40 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if has_cjk:
             line_body = line.group(1)
             outside_line = _text_outside_nested_quotes(line_body)
-            is_cjk_line = _is_mostly_cjk_letters(outside_line)
+            is_name_only = not _has_lower_case_word(outside_line)
+            is_cjk_line = (_is_mostly_cjk_letters(outside_line)
+                           or _CJK_STOP_BESIDE_QUOTE.search(line_body) is not None)
             if not is_cjk_line:
-                # A Latin name does not make the line Western (`——Tom说：“走吧。”`).
-                # A Western sentence has lower-case words, and CJK prose keeps its
-                # script punctuation, brackets, or CJK letter density.
-                is_name_only = not _has_lower_case_word(outside_line)
-                has_cjk_outside = _CJK_LETTER.search(outside_line) is not None
-                if is_name_only and _CJK_LETTER.search(line_body):
+                # A Latin name does not make the line Western (`——Tom说：“走吧。”`, `——iPhone说“走吧。”`).
+                # A Western sentence has separate lower-case words, and CJK prose keeps its
+                # script punctuation, adjacency, brackets, or CJK-run density.
+                has_cjk_letters = _CJK_LETTER.search(line_body) is not None
+                has_cjk_frame = _CJK_LETTER.search(outside_line) is not None
+                if is_name_only and has_cjk_letters:
                     is_cjk_line = True
-                elif is_name_only or has_cjk_outside:
+                elif is_name_only or has_cjk_frame:
                     if chunk_is_cjk is None:
                         chunk_is_cjk = (_is_mostly_cjk_letters(_text_outside_nested_quotes(text))
                                         or _is_mostly_cjk_letters(text))
-                    if has_cjk_outside:
+                    if has_cjk_frame:
                         is_cjk_line = _is_cjk_pause_dash_line(
                             line_body, outside_line, chunk_is_cjk and is_name_only)
                     else:
                         is_cjk_line = chunk_is_cjk or (
                             not any(map(str.isalpha, outside_line))
                             and ("「" in line_body or "『" in line_body))
+            if is_cjk_line and not is_name_only and _has_explicit_dash_tag(text, dash_at + 1, line.end()):
+                is_cjk_line = False
+            if is_cjk_line and not has_marks and has_single:
+                # Do not hand a dash line to unadopted single marks closed before non-CJK text (`——‘走吧。’Tom说。`).
+                if cjk_single_spans is None:
+                    cjk_single_spans = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
+                while cjk_single_index < len(cjk_single_spans) and cjk_single_spans[cjk_single_index][0] < dash_at:
+                    cjk_single_index += 1
+                adopted_on_line = (cjk_single_index < len(cjk_single_spans)
+                                   and cjk_single_spans[cjk_single_index][3] <= line.end())
+                if not adopted_on_line and not _has_unspaced_closer(line_body):
+                    is_cjk_line = False
             if is_cjk_line:
                 # Chinese, Japanese and Korean mark speech with quotation marks.
                 # A line dash there is a pause (`——他说：“走吧。”`), so the marks decide.
@@ -2602,10 +2641,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if len(parts) >= 2 and parts[0][0] == "SPOKEN" and parts[1][0] == "NARRATOR":
                 # The tag after the title proves a dialogue turn. The padded
                 # marks do not certify its split, so the reply decides the
-                # words before the tag (or the whole turn when a clause follows).
+                # words before the tag (and any resumed speech clause after it),
+                # leaving the reporting tag itself as narration.
                 # A credit has no tag and stays narration.
                 wrapped_ranges.append((dash_at, line.end()))
-                doubtful_turns[dash_at] = (dash_at, parts[1][1] if len(parts) == 2 else line.end())
+                doubtful_turns[dash_at] = (dash_at, parts[1][1])
+                if len(parts) > 2:
+                    extra_doubtful_ranges[dash_at] = [
+                        (parts[i - 1][2], part_end, False)
+                        for i, (role, _part_start, part_end) in enumerate(parts[2:], 2)
+                        if role == "SPOKEN"
+                    ]
         else:
             dash_lines[dash_at] = line.end()
     dash_readings = {}
@@ -2993,6 +3039,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             reply_ranges.append((index, doubtful_turns[index][1],
                                  index == dash_title_start
                                  or _is_quote_first_speech(text, index, doubtful_turns[index][1])))
+            for extra_start, extra_end, extra_first in extra_doubtful_ranges.get(index, ()):
+                unverified_quote_ranges.append((extra_start, extra_end))
+                reply_ranges.append((extra_start, extra_end, extra_first))
         if not depth and index in dash_lines:
             flush()
             line_end = dash_lines[index]
@@ -4946,17 +4995,39 @@ def _is_mostly_cjk_letters(text):
 
 
 def _has_lower_case_word(text):
-    """Does a word outside Chinese, Japanese or Korean begin with a small letter?"""
-    return any(word[0].islower() for word in re.findall(r"[^\W\d_]+", _CJK_LETTER.sub(" ", text)))
+    """Does a separate word outside Chinese, Japanese or Korean begin with a small letter?"""
+    # A name attached to a verb or particle is part of the CJK clause even
+    # when it starts with a small letter, as in `iPhone说` or `alice는`.
+    return any(word[0].islower() and not _CJK_LETTER.search(word)
+               for word in re.findall(r"[^\W\d_]+", text))
+
+
+def _has_explicit_dash_tag(text, start, end):
+    """Does a dash outside nested quotes introduce a proven reporting tag?"""
+    parts, ambiguous, _, _, nested = _get_dash_line_reading(text, start, end)
+    return bool(nested) and not ambiguous and any(
+        role == "SPOKEN" and following == "NARRATOR"
+        and _get_dash_mark(text[speech_end:tag_start].strip(_HORIZONTAL_SPACE), 0)[0]
+        for (role, _, speech_end), (following, tag_start, _) in zip(parts, parts[1:], strict=False))
+
+
+# `—tom：“走吧。”`, `—kei「行こう」`: the marks show the script when no CJK letter is outside the quotation.
+_CJK_STOP_BESIDE_QUOTE = re.compile(r"[。！？：，][“‘「『]|[”’」』][。！？：，]|[^\W\d_][「『]")
+# `——de Gaulle说“走吧。”`: Chinese, Japanese and Korean set a foreign word or a quotation mark beside
+# their own letters. A Western sentence sets a foreign word off with spaces (`— The kanji 山 means “hill”`).
+_CJK_TOUCHES_WORD = re.compile(rf"{_CJK_LETTER.pattern}[A-Za-zÀ-ɏ]|[A-Za-zÀ-ɏ]{_CJK_LETTER.pattern}")
+_CJK_TOUCHES_QUOTE = re.compile(
+    rf"{_CJK_LETTER.pattern}[“‘「『]|[”’」』]{_CJK_LETTER.pattern}|[”」』][^\W\d_]")
 
 
 def _is_cjk_pause_dash_line(line_body, outside_line, chunk_is_cjk):
     """True when a dash line with CJK letters outside nested quotes belongs to CJK prose."""
-    cjk_outside = len(_CJK_LETTER.findall(outside_line))
+    # Count runs, not letters: a long place name is one foreign word.
+    cjk_runs = len(re.findall(f"{_CJK_LETTER.pattern}+", outside_line))
     other_words = len(re.findall(r"[^\W\d_]+", _CJK_LETTER.sub(" ", outside_line)))
-    return (cjk_outside > other_words or chunk_is_cjk
-            or "「" in line_body or "『" in line_body
-            or any(mark in outside_line for mark in "。！？：，"))
+    return (chunk_is_cjk or cjk_runs >= other_words
+            or _CJK_TOUCHES_WORD.search(outside_line) is not None
+            or _CJK_TOUCHES_QUOTE.search(line_body) is not None)
 
 
 def _text_outside_nested_quotes(text):
