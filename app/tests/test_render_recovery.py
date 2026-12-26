@@ -15,9 +15,13 @@ from hypothesis import example, given, strategies as st
 import app
 import publication_chunks
 import take_retention
+import utils
+from audio_generation_owner import AudioGenerationCancelled
 from chunk_status_journal import get_chunk_status_journal_path
 from lora_evidence import GENERATION_FILES
 from project import ProjectManager
+from pronunciation import ensure_pronunciation_snapshot
+from speech_numbers import STATE_KEY as DATE_ORDER_KEY
 from tests import hypothesis_profile  # noqa: F401 - install the shared settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_tiny_wav
 from tests.test_issue_3942_stuck_chunk_restore import _HELPER, _publish_proven_row
@@ -495,6 +499,126 @@ class RenderRecoveryTests(unittest.TestCase):
                     self.assertEqual("pending", self.restart()["status"])
                 self.assertTrue(changed)
 
+    def test_words_changed_during_the_render_need_a_new_take(self):
+        """A shared pronunciation or date order saved after the start makes the old take say the wrong words."""
+        def pronounce(names):
+            return lambda root: atomic_json_write({"names": names}, root / "pronunciation.json")
+
+        def order_dates(root):
+            atomic_json_write({DATE_ORDER_KEY: "dmy"}, root / "state.json")
+
+        changes = (("no change", lambda root: None, "done"), ("other word", pronounce({"Zqx": "zed"}), "done"),
+                   ("this word", pronounce({"line": "lyne"}), "pending"), ("dates", order_dates, "pending"))
+        for (change, save, expected), route, journal in product(changes, ("restart", "live"), (False, True)):
+            with self.subTest(change=change, route=route, journal=journal), tempfile.TemporaryDirectory() as folder, \
+                    patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": folder}):
+                self.manager.save_chunks([{**self.row, "text": "A short line on 03/04/2020."}])
+                # The batch command keeps the pronunciations of its start.
+                with ensure_pronunciation_snapshot():
+                    row = self.start(journal)
+                    save(Path(folder))
+                    if route == "live":
+                        self.manager._restore_cancelled_generation(row)
+                if route == "restart":
+                    self.restart()
+                self.assertEqual(expected, self.manager.load_chunks()[0]["status"])
+
+    def test_a_published_take_needs_the_words_it_was_started_with(self):
+        for word, expected in (("Zqx", "done"), ("synthetic", "pending")):
+            with self.subTest(word=word), tempfile.TemporaryDirectory() as folder, \
+                    patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": folder}), \
+                    _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+                row, _ = _publish_proven_row(root, manager)
+                self.assertIn("synthetic", row["text"])
+                manager._update_generation_fields(row, status="generating", error=None)
+                atomic_json_write({"names": {word: "changed"}}, Path(folder) / "pronunciation.json")
+                with patch.object(app, "project_manager", manager):
+                    self.assertEqual(1, app.reset_stuck_chunks())
+                self.assertEqual(expected, manager.load_chunks()[0]["status"])
+
+    def test_a_pronunciation_saved_during_the_final_check_invalidates_the_take(self):
+        for name, data in (("pronunciation.json", {"names": {"line": "lyne"}}), ("state.json", {DATE_ORDER_KEY: "dmy"})):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder, \
+                    patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": folder}):
+                self.manager.save_chunks([{**self.row, "text": "A short line on 03/04/2020."}])
+                self.start()
+                path = Path(folder) / name
+                check = publication_chunks._InterruptedStatuses._get_stale_indices
+
+                def save_during_check(statuses, indices, *, check=check, path=path, data=data):
+                    stale = check(statuses, indices)
+                    if not path.exists():
+                        atomic_json_write(data, path)
+                    return stale
+
+                with patch.object(publication_chunks._InterruptedStatuses, "_get_stale_indices", save_during_check):
+                    self.assertEqual("pending", self.restart()["status"])
+
+    def test_a_large_voice_file_is_not_read_again_for_every_line(self):
+        rows = [{**self.row, "id": index, "uid": f"line-{index}"} for index in range(12)]
+        files = self.write_voice("lora")
+        for file in files:
+            os.utime(file, (1_000_000_000, 1_000_000_000))
+        self.manager.save_chunks(rows)
+        # Windows stat reports creation time. FileBasicInfo also has a change time.
+        old = 116444736000000000 + 1_000_000_000 * 10_000_000
+        token = (1, 2, files[0].stat().st_size, old, old)
+        read = publication_chunks.get_file_sha256
+        with patch.object(utils, "sys", SimpleNamespace(platform="win32")), \
+                patch.object(utils, "_get_windows_file_cache_token", return_value=token), \
+                patch.object(publication_chunks, "get_file_sha256", wraps=read) as reads:
+            for row in rows:
+                self.manager._update_generation_fields(row, status="generating", error=None)
+            for row in rows:
+                self.manager._restore_cancelled_generation(row)
+            self.assertEqual({"done"}, {row["status"] for row in self.manager.load_chunks()})
+            self.assertCountEqual(files, [call.args[0] for call in reads.call_args_list])
+
+    def test_a_same_size_windows_edit_with_preserved_dates_invalidates_a_cached_voice(self):
+        asset = self.write_voice("clone")[0]
+        get_version = publication_chunks.get_chunk_state_file_version
+        os.utime(asset, (1_000_000_000, 1_000_000_000))
+        version = get_version(asset)
+        old = 116444736000000000 + 1_000_000_000 * 10_000_000
+        token = (*version[:3], old, old)
+
+        def creation_time(path):
+            return version if path == asset else get_version(path)
+
+        # A recent token could describe either write on a coarse clock.
+        now = time.time_ns()
+        clock = SimpleNamespace(monotonic=time.monotonic, time_ns=lambda: now)
+        recent = (*token[:4], 116444736000000000 + now // 100)
+        for initial, changed in ((token, (*token[:4], old + 1)), (None, None), (recent, recent)):
+            with self.subTest(changed=changed), patch.object(utils, "sys", SimpleNamespace(platform="win32")), \
+                    patch.object(utils, "_get_windows_file_cache_token", return_value=initial) as native, \
+                    patch.object(publication_chunks, "time", clock), \
+                    patch.object(publication_chunks, "get_chunk_state_file_version", creation_time):
+                self.manager.save_chunks([self.row])
+                publication_chunks._get_voice_file_sha256.cache_clear()
+                self.start()
+                data = asset.read_bytes()
+                asset.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+                native.return_value = changed
+                self.assertEqual("pending", self.restart()["status"])
+
+    def test_a_voice_check_that_saves_its_score_does_not_block_live_cancel(self):
+        for field in ("drift", "outlier"):
+            with self.subTest(field=field):
+                self.manager.save_chunks([{**self.row, "drift": None, "outlier": None}])
+                prior = self.start()
+                update, score = self.manager._update_chunk_fields_by_uid, {"score": 0.9, "flagged": False}
+
+                def save_before_write(uid, *, update=update, field=field, score=score, **fields):
+                    if fields.get("required_status") == "generating":
+                        update(uid, **{field: score})
+                    return update(uid, **fields)
+
+                with patch.object(self.manager, "_update_chunk_fields_by_uid", save_before_write):
+                    self.manager._restore_cancelled_generation(prior)
+                row = self.manager.load_chunks()[0]
+                self.assertEqual(("done", score), (row["status"], row[field]))
+
     def test_cancel_compares_the_selected_voice_and_settings_at_render_start(self):
         with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
             row, _ = _publish_proven_row(root, manager)
@@ -555,6 +679,21 @@ class RenderRecoveryTests(unittest.TestCase):
         (folder / GENERATION_FILES[0]).write_bytes(b"changed")
         self.manager._restore_cancelled_generation(prior)
         self.assertEqual("pending", self.manager.load_chunks()[0]["status"])
+
+    def test_a_first_download_must_be_complete_and_match_the_pin(self):
+        for count in (1, len(GENERATION_FILES)):
+            with self.subTest(count=count):
+                folder = self.root / f"builtin_voice_{count}"
+                card = {"type": "builtin_lora", "adapter_id": folder.name, "adapter_path": str(folder)}
+                if count == len(GENERATION_FILES):
+                    card["adapter_generation_sha256"] = "0" * 64
+                atomic_json_write({"NARRATOR": card}, self.manager.voice_config_path)
+                self.manager.save_chunks([self.row])
+                self.start(True)
+                folder.mkdir()
+                for name in GENERATION_FILES[:count]:
+                    (folder / name).write_bytes(name.encode())
+                self.assertEqual("pending", self.restart()["status"])
 
     def test_a_voice_card_that_names_no_file_keeps_the_recording(self):
         for card in ({"type": "clone", "ref_text": "A reference."}, {"type": "clone", "ref_audio": "", "ref_text": "A."},
@@ -873,3 +1012,205 @@ class RenderRecoveryTests(unittest.TestCase):
             elapsed = time.monotonic() - start
         self.assertLess(elapsed, 4)
         self.assertEqual(self.row, self.restart())
+
+    def test_clone_reference_inside_symlinked_adapter_root_keeps_the_take(self):
+        real_family = self.root / "real_storage" / "models"
+        current = real_family / "current" / "ref_sample.wav"
+        current.parent.mkdir(parents=True)
+        write_tiny_wav(current, frames=1211)
+        atomic_json_write([{"id": "current", "previous_ids": ["historic"]}], real_family / "manifest.json")
+        link_family = self.root / "models_link"
+        try:
+            link_family.symlink_to(real_family, target_is_directory=True)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            return
+        for segment in ("current", "historic"):
+            with self.subTest(segment=segment):
+                ref = link_family / segment / "ref_sample.wav"
+                self.assertEqual(current.read_bytes(), get_adapter_asset_snapshot(str(ref))[1])
+                atomic_json_write(
+                    {"NARRATOR": {"type": "clone", "ref_audio": str(ref), "ref_text": "Voice."}},
+                    self.manager.voice_config_path,
+                )
+                self.manager.save_chunks([self.row])
+                prior = self.start(True)
+                self.manager._restore_cancelled_generation(prior)
+                self.assertEqual(self.row, self.manager.load_chunks()[0])
+                self.start(True)
+                self.assertEqual(self.row, self.restart())
+                self.start(True)
+                write_tiny_wav(current, frames=1555)
+                self.assertEqual("pending", self.restart()["status"])
+                write_tiny_wav(current, frames=1211)
+
+    def test_dotdot_segments_in_clone_and_lora_paths_follow_adapter_catalog(self):
+        family = self.root / "models"
+        for name, frames in (("current", 1211), ("alternate", 1627)):
+            folder = family / name
+            folder.mkdir(parents=True)
+            for filename in GENERATION_FILES:
+                if filename.endswith(".wav"):
+                    write_tiny_wav(folder / filename, frames=frames)
+                else:
+                    (folder / filename).write_text(f"{name}:{filename}", encoding="utf-8")
+        (family / "old" / "sub").mkdir(parents=True)
+        write_tiny_wav(family / "old" / "ref_sample.wav", frames=999)
+        manifest = family / "manifest.json"
+        atomic_json_write([{"id": "current", "previous_ids": ["old"]}, {"id": "alternate"}], manifest)
+
+        # Clone path with .. inside an aliased adapter bundle must follow the catalog redirect.
+        clone_ref = str(family / "old" / "sub" / ".." / "ref_sample.wav")
+        atomic_json_write(
+            {"NARRATOR": {"type": "clone", "ref_audio": clone_ref, "ref_text": "Voice."}},
+            self.manager.voice_config_path,
+        )
+        self.manager.save_chunks([self.row])
+        self.start(True)
+        with file_lock(manifest):
+            atomic_json_write([{"id": "alternate", "previous_ids": ["old"]}], manifest)
+        self.assertEqual((family / "alternate" / "ref_sample.wav").read_bytes(),
+                         get_adapter_asset_snapshot(clone_ref)[1])
+        self.assertEqual("pending", self.restart()["status"])
+
+        # LoRA path with .. through a non-existent subdir must still read the family catalog.
+        with file_lock(manifest):
+            atomic_json_write([{"id": "current", "previous_ids": ["old"]}, {"id": "alternate"}], manifest)
+        lora_path = str(family / "missing_sub" / ".." / "old")
+        atomic_json_write(
+            {"NARRATOR": {"type": "lora", "adapter_id": "old", "adapter_path": lora_path}},
+            self.manager.voice_config_path,
+        )
+        self.manager.save_chunks([self.row])
+        self.start(True)
+        with file_lock(manifest):
+            atomic_json_write([{"id": "alternate", "previous_ids": ["old"]}], manifest)
+        self.assertEqual("pending", self.restart()["status"])
+
+    @given(installed=st.lists(st.booleans(), min_size=2, max_size=5), edit=st.booleans())
+    @example(installed=[True, False], edit=False)
+    @example(installed=[True, False], edit=True)
+    @example(installed=[False, True] * 5, edit=False)
+    def test_ensemble_with_existing_and_newly_downloaded_builtin_loras(self, installed, edit):
+        def download(folder):
+            folder.mkdir()
+            for name in GENERATION_FILES:
+                (folder / name).write_bytes(name.encode())
+
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            members = [f"builtin_{i}" for i in range(len(installed))]
+            folders = [Path(directory) / member for member in members]
+            voices = {"NARRATOR": {"type": "ensemble", "members": members}}
+            for folder, present in zip(folders, installed, strict=True):
+                if present:
+                    download(folder)
+                voices[folder.name] = {"type": "builtin_lora", "adapter_id": folder.name, "adapter_path": str(folder)}
+            atomic_json_write(voices, self.manager.voice_config_path)
+            self.manager.save_chunks([self.row])
+            prior = self.start(True)
+            for folder, present in zip(folders, installed, strict=True):
+                if not present:
+                    download(folder)
+                elif edit:
+                    (folder / GENERATION_FILES[0]).write_bytes(b"edited")
+            self.manager._restore_cancelled_generation(prior)
+            expected = "pending" if edit and any(installed) else "done"
+            self.assertEqual(expected, self.manager.load_chunks()[0]["status"])
+
+    def test_unfinished_adapter_publication_never_proves_a_take(self):
+        folder = self.write_voice("lora")[0].parent
+        for marker in (folder / ".checkpoint_swap.json", folder.parent / ".naming_transaction.json",
+                       folder.parent / ".promotion_transaction.json"):
+            with self.subTest(marker=marker.name):
+                self.manager.save_chunks([self.row])
+                self.start()
+                marker.write_text("{}")
+                self.assertEqual("pending", self.restart()["status"])
+                marker.unlink()
+
+        # Even without a manifest, a promotion journal identifies a clone as a bundle asset.
+        ref = folder / "ref_sample.wav"
+        atomic_json_write({"NARRATOR": {"type": "clone", "ref_audio": str(ref)}}, self.manager.voice_config_path)
+        self.manager.save_chunks([self.row])
+        self.start()
+        (folder.parent / ".promotion_transaction.json").write_text("{}")
+        self.assertEqual("pending", self.restart()["status"])
+
+    def test_an_unstable_catalog_cannot_reserve_a_finished_take(self):
+        manifest = self.write_voice("lora")[0].parent.parent / "manifest.json"
+        resolve = publication_chunks.get_resolved_adapter_path_locked
+
+        def replace_catalog(path):
+            resolved = resolve(path)
+            atomic_json_write([{"id": "adapter"}], manifest)
+            return resolved
+
+        with patch.object(publication_chunks, "get_resolved_adapter_path_locked", replace_catalog):
+            self.start(True)
+        self.assertEqual("pending", self.restart()["status"])
+
+    def test_a_clone_reference_must_fit_and_stay_inside_the_bundle(self):
+        folder = self.write_voice("lora")[0].parent
+        reference = folder / "ref_sample.wav"
+        atomic_json_write([{"id": "adapter"}], folder.parent / "manifest.json")
+        atomic_json_write({"NARRATOR": {"type": "clone", "ref_audio": str(reference)}}, self.manager.voice_config_path)
+        self.start()
+        self.assertEqual(self.row, self.restart())
+        self.start()
+        with patch.object(publication_chunks, "MAX_AUDIO_BYTES", reference.stat().st_size - 1):
+            self.assertEqual("pending", self.restart()["status"])
+        self.manager.save_chunks([self.row])
+        self.start()
+        outside = self.root / "outside.wav"
+        reference.rename(outside)
+        try:
+            reference.symlink_to(outside)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            return
+        self.assertEqual("pending", self.restart()["status"])
+
+    def test_external_server_and_mlx_model_changes_need_a_new_take(self):
+        for mode, change in (("external", {"url": "http://localhost:7862"}),
+                             ("mlx", {"mlx_models": {"custom": "other-model"}})):
+            with self.subTest(mode=mode):
+                config = self.manager.config_path
+                self.manager.save_chunks([self.row])
+                atomic_json_write({"tts": {"mode": mode}}, config)
+                self.start()
+                self.assertEqual(self.row, self.restart())
+                self.start()
+                atomic_json_write({"tts": {"mode": mode, **change}}, config)
+                self.assertEqual("pending", self.restart()["status"])
+
+    def test_final_voice_check_rejects_an_edit_in_the_same_clock_tick(self):
+        asset = self.write_voice("clone")[0]
+        self.start()
+        version = publication_chunks.get_chunk_state_file_version
+        before = version(asset)
+        check = publication_chunks._is_current_voice_file
+
+        def edit(path, observed, digest):
+            asset.write_bytes(asset.read_bytes()[:-2] + b"zz")
+            return check(path, observed, digest)
+
+        with patch.object(publication_chunks, "_is_current_voice_file", edit), \
+                patch.object(publication_chunks, "get_chunk_state_file_version",
+                             lambda path: before if path == asset else version(path)):
+            self.assertEqual("pending", self.restart()["status"])
+
+    def test_final_check_failure_keeps_the_line_pending(self):
+        self.start()
+        with patch.object(publication_chunks._InterruptedStatuses, "_get_stale_indices", side_effect=OSError):
+            self.assertEqual("pending", self.restart()["status"])
+
+    def test_live_cancel_rechecks_ownership_after_the_last_voice_check(self):
+        for journal in (False, True):
+            with self.subTest(journal=journal):
+                self.manager.save_chunks([self.row])
+                prior = self.start(journal)
+                with patch("project.ensure_audio_generation_claim_current", side_effect=[None, AudioGenerationCancelled]):
+                    self.assertIsNone(self.manager._restore_cancelled_generation(prior))
+                self.assertEqual("generating", ProjectManager(str(self.root)).load_chunks()[0]["status"])

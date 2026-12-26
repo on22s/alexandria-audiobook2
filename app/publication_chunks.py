@@ -1,5 +1,6 @@
 """Plan an active script's Editor snapshot under the publisher's book and file locks."""
 from collections import Counter
+from contextvars import Context
 from dataclasses import asdict
 from functools import lru_cache
 import logging
@@ -14,15 +15,18 @@ from audio_validation import GeneratedAudioError, validate_generated_audio
 from book_state_transaction import get_book_operation_token
 from chunk_status_journal import ChunkStatusJournal, get_chunk_state_file_version
 from config_settings import load_app_config
+from link_check import is_link_or_junction
 from literal_policy import CHUNK_POLICY_KEY
 from lora_evidence import (GENERATION_FILES, get_adapter_generation_sha256_from_hashes,
                            get_file_sha256, get_tts_model_settings)
 from project import (NARRATOR_GENERATION_FIELDS, SIGNS_OF_3768, _new_chunk_uid, get_chunk_generation_inputs,
                      get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
                      log_review_characters)
-from pronunciation import OccurrenceAnchorConflict, validate_occurrence_pronunciation_rules
+from pronunciation import (OccurrenceAnchorConflict, get_pronunciation_path,
+                           validate_occurrence_pronunciation_rules)
 from replaced_voice_lines import get_chunk_voice_sound
 from speaker_identity import get_joined_names
+from speech_numbers import get_book_date_order
 from speech_text import get_prelexicon_speech_normalization
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from synthesis_recovery_identity import get_recovery_digest
@@ -35,7 +39,7 @@ from tts import (_resolve_asset_path, get_chunk_render_voice_selection, get_chun
                  get_render_speaker, get_reproducible_voice_config, get_seeded_batch_voice_config,
                  get_voice_config_key, get_voice_render_identity, is_voice_config_present,
                  iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
-from utils import file_lock
+from utils import file_lock, get_file_cache_token, is_file_cache_token_trusted
 from voice_manifest import ADAPTER_ID_ALIASES_FILE, get_resolved_adapter_path_locked
 
 _SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_verification_recheck')
@@ -372,45 +376,51 @@ def _get_adapter_folder(folder, deadline):
 
 def _get_clone_reference(path, deadline):
     """Follow ordinary links, but respect the renderer's adapter bundle boundary."""
+    # Match get_adapter_asset_snapshot: normalize for catalog lookup only.
+    # Opening an ordinary reference still follows links before traversing "..".
+    absolute = Path(os.path.abspath(path))
     versions = []
-    for parent in path.parents:
+    for parent in absolute.parents:
         catalog = _get_catalog_versions(parent)
         versions.extend(catalog)
         if any(version is not None for _, version, _ in catalog):
             family = parent
             break
     else:
-        if len(path.parents) < 2:
+        if len(absolute.parents) < 2:
             return path, versions
-        family = path.parents[1]
+        family = absolute.parents[1]
         manifest = family / 'manifest.json'
         if get_chunk_state_file_version(manifest) is None:
             versions.append((manifest, None, None))
             return path, versions
-    parts = path.relative_to(family).parts
+    parts = absolute.relative_to(family).parts
     if len(parts) < 2:
         raise ValueError('Invalid adapter reference')
     folder, catalog = _get_adapter_folder(family / parts[0], deadline)
+    bound = folder.parent.resolve() / folder.name
     reference = folder.joinpath(*parts[1:])
-    if reference.is_symlink() or not reference.resolve().is_relative_to(folder):
+    if is_link_or_junction(bound) or reference.is_symlink() or not reference.resolve().is_relative_to(bound):
         raise ValueError('Invalid adapter reference')
     return reference, versions + catalog
 
 
-@lru_cache(maxsize=128)
-def _get_voice_file_sha256(path, version):
+@lru_cache(maxsize=1024)  # Four files for each LoRA voice of a large cast.
+def _get_voice_file_sha256(path, version, token):
     """Share hashes only for file versions old enough to distinguish writes."""
     return get_file_sha256(path)
 
 
 def _read_voice_hash(path, version):
-    # FAT can round two writes to the same two-second tick. On Windows
-    # ctime can be the creation time and a writer can preserve mtime.
-    if os.name == 'nt' or max(version[3:]) >= time.time_ns() - 2_000_000_000:
+    # Windows stat reports creation time. A native change token also sees
+    # writes that preserve mtime. Rehash recent or uncertain files.
+    token = get_file_cache_token(path)
+    now = time.time_ns()
+    if version[3] >= now - 2_000_000_000 or not is_file_cache_token_trusted(token, now):
         digest = get_file_sha256(path)
     else:
-        digest = _get_voice_file_sha256(path, version)
-    if get_chunk_state_file_version(path) != version:
+        digest = _get_voice_file_sha256(path, version, token)
+    if get_chunk_state_file_version(path) != version or get_file_cache_token(path) != token:
         raise ValueError('Voice changed during recovery')
     return digest
 
@@ -455,15 +465,27 @@ def _get_recovery_render_settings(manager, row, inputs):
     return settings
 
 
+def _get_prepared_speech(row, index, voices, settings):
+    """The words for the engine: shared pronunciations, the line's rules and the date order."""
+    # A render freezes the shared pronunciations in its own context. Read the
+    # saved ones, so Cancel also sees a change made during the render.
+    speech = Context().run(get_occurrence_speech_projection, row, index, voices, settings)
+    del speech['context']  # The voices and the settings already hold it.
+    return speech
+
+
 def _get_prior_done_digest(manager, row, index, voices, receipt):
     """Return durable content evidence and the file versions for this check only."""
     inputs = get_chunk_voice_inputs(voices, row, index)
     settings = _get_recovery_render_settings(manager, row, inputs)
     assets = {}
-    downloads = {}
+    # The marker suffix lists the positions of built-ins missing at render
+    # start. Only those members may download their first bundle.
+    missing = []
+    reserved = set((row.get('_prior_done') or '').partition(':')[2].split(','))
     versions = []
     deadline = time.monotonic() + 0.25  # One wait budget for the whole ensemble.
-    for name, voice in inputs.items():
+    for position, (name, voice) in enumerate(inputs.items()):
         category = voice_category(voice)
         if category not in ('clone', 'lora'):
             continue
@@ -477,11 +499,12 @@ def _get_prior_done_digest(manager, row, index, voices, receipt):
             assets[name], version = _get_voice_file_identity(reference, reference=True)
             versions.append((reference, version, assets[name]))
             continue
-        folder, catalog = _get_adapter_folder(path, deadline)
+        folder, catalog = _get_adapter_folder(Path(os.path.abspath(path)), deadline)
         versions.extend(catalog)
         builtin = (voice.get('type') == 'builtin_lora' and folder.name.startswith('builtin_')
                    and voice.get('adapter_id') == folder.name)
         if builtin and not os.path.lexists(folder):
+            missing.append(str(position))
             assets[name] = None
             versions.append((folder, None, None))
             continue
@@ -491,19 +514,17 @@ def _get_prior_done_digest(manager, row, index, voices, receipt):
             files[filename], version = _get_voice_file_identity(file)
             versions.append((file, version, files[filename]))
         assets[name] = files
-        if builtin and all(files.values()):
+        if builtin and str(position) in reserved and all(files.values()):
             pinned = voice.get('adapter_generation_sha256')
             if not pinned or get_adapter_generation_sha256_from_hashes(files) == pinned:
-                downloads[name] = None
-    # A built-in voice can download its first bundle during a render. Only
-    # the marker for an absent folder can match this alternative. Existing
-    # files must still match byte for byte.
+                missing.append(str(position))
+                assets[name] = None
     selected = {**receipt, 'source_version': None}
-    evidence = dict(receipt=selected, voices=inputs, voice_files=assets, settings=settings)
+    evidence = dict(receipt=selected, voices=inputs, voice_files=assets, settings=settings,
+                    speech=_get_prepared_speech(row, index, voices, settings))
     digest = get_recovery_digest(evidence)
-    prior = row.get('_prior_done')
-    if downloads and prior is not None and prior != digest:
-        digest = get_recovery_digest({**evidence, 'voice_files': {**assets, **downloads}})
+    if missing:
+        digest += ':' + ','.join(missing)
     return digest, versions
 
 
@@ -616,11 +637,11 @@ class _InterruptedStatuses(dict):
             return
 
         def get_config_versions():
-            config = Path(self.manager.config_path).resolve()
-            return (get_chunk_state_file_version(self.manager.voice_config_path),
-                    config, get_chunk_state_file_version(config))
+            files = [Path(path).resolve() for path in (self.manager.config_path, get_pronunciation_path())]
+            return (get_chunk_state_file_version(self.manager.voice_config_path), get_book_date_order(),
+                    [(path, get_chunk_state_file_version(path)) for path in files])
 
-        # If a card or setting changes during the scan, check once more so
+        # If a card, setting or pronunciation changes during the scan, check once more so
         # unaffected lines keep their takes. Never commit an unstable read.
         try:
             for _ in range(2):

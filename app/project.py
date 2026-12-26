@@ -2797,9 +2797,12 @@ class ProjectManager:
                     # Revalidate the claim under the chunk mutex, immediately
                     # before the write: a successor may have installed its
                     # claim while this obsolete worker waited for that lock.
+                    # The voice checks may save their scores beside a render.
+                    # They do not make this a newer take.
+                    expected = {key: value for key, value in current.items() if key not in ("drift", "outlier")}
                     return self._update_chunk_fields_by_uid(
                         chunk.get("uid"), expected_chunk=chunk, required_status="generating",
-                        status=status, expected_fields=current,
+                        status=status, expected_fields=expected,
                         restore_interrupted=status == "done",
                         error=chunk.get("error"), before_update=ensure_audio_generation_claim_current,
                         **retry_fields)
