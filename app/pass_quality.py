@@ -6658,6 +6658,9 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         zeros_left -= change
         return True
 
+    # A later replacement may remove the only copy of a moved numeral.
+    # Count those removals before spending any zeros, in either gap order.
+    additions = []
     edits, insertions = defaultdict(list), defaultdict(list)
     for pos, (replacements, drops, splits, src_pos) in repairs.items():
         displaced = moved and bool(drops)
@@ -6681,12 +6684,15 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 removed, added = before - after, after - before
                 if heard is None or before == after or not (removed <= extra and added <= missing):
                     continue
-            if not reserve_zeros(divider.count("〇") - reply[left:right].count("〇")):
-                continue
+            change = divider.count("〇") - reply[left:right].count("〇")
+            if change > 0:
+                additions.append((index, left, right, False, [(divider, change)]))
+            else:
+                zeros_left -= change
+                edits[index].append((left, right, divider))
             if displaced:
                 missing.subtract(added)
                 extra.subtract(removed)
-            edits[index].append((left, right, divider))
         if displaced:
             continue
         for left, right in splits:
@@ -6698,13 +6704,16 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             separate = left == 0 or right == len(reply) or row_at(left) != index
             if not separate and not eligible(index):
                 continue
-            dividers = [divider for divider in dividers if reserve_zeros(divider.count("〇"))]
-            if not dividers:
-                continue
-            if separate:
-                insertions[len(entries) if right == len(reply) else index].extend(dividers)
-            else:
-                edits[index].append((left, right, "\n\n".join(dividers)))
+            additions.append((index, left, right, separate, [(text, text.count("〇")) for text in dividers]))
+
+    for index, left, right, separate, candidates in additions:
+        dividers = [text for text, change in candidates if reserve_zeros(change)]
+        if not dividers:
+            continue
+        if separate:
+            insertions[len(entries) if right == len(reply) else index].extend(dividers)
+        else:
+            edits[index].append((left, right, "\n\n".join(dividers)))
 
     rebuilt = []
     for index, row in enumerate(entries):

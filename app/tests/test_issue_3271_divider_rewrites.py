@@ -1131,6 +1131,19 @@ class DividerRestoreTests(unittest.TestCase):
                 self.assertEqual(moved, self.run_step1(source, moved, params))
                 self.assertEqual(restored, self.run_step1(source, dropped, params))
 
+    def test_a_numeral_replaced_at_another_divider_can_return_to_its_own_gap(self):
+        first, second, last = "Rain fell on the pier.", "Snow covered the boats.", "The wind blew."
+        zeros = "〇 〇 〇"
+        for left, right in ((zeros, "***"), ("***", zeros)):
+            lines = (first, left, second, right, last)
+            source = "\n\n".join(lines)
+            expected = _rows(*(("NARRATOR", line) for line in lines))
+            for typed in ((), ("★",)):
+                before, after = (typed, (zeros,)) if left == zeros else ((zeros,), typed)
+                reply = _rows(*(("NARRATOR", line) for line in (first, *before, second, *after, last)))
+                with self.subTest(left=left, typed=typed):
+                    self.assertEqual(expected, self.run_step1(source, reply, LLMGenParams()))
+
     def test_a_matching_sign_only_counts_in_its_own_run(self):
         first, second, third, last = "The sun went down.", "Evening came.", "The stars rose.", "The wind blew."
         source = "\n\n".join((first, "***", "___", "◆", second, third, "___", last))

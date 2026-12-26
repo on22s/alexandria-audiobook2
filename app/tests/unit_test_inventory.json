@@ -12704,6 +12704,7 @@
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_moved_numeral_divider_is_saved_once"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_moved_pause_still_allows_an_independent_divider_rewrite"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_moved_standalone_speech_break_does_not_add_a_pause"
+    , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_numeral_replaced_at_another_divider_can_return_to_its_own_gap"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_partial_run_can_repair_tokens_without_adding_a_second_pause"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_pause_next_to_changed_words_cannot_claim_a_printed_pause_by_number_alone"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_pause_only_guards_its_own_gap_between_words"
