@@ -23435,6 +23435,11 @@
     , "tests.test_silent_word_characters.SpeechPreparationTests.test_speech_text_never_contains_the_characters"
     , "tests.test_silent_word_characters.SpeechPreparationTests.test_text_without_the_characters_is_unchanged"
   ]
+  , "test_silent_word_characters_import": [
+    "tests.test_silent_word_characters_import.SilentWordImportTests.test_both_import_modes_register_the_same_code_and_source"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_broken_package_imports_cannot_pick_up_flat_helpers"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_compare_writes_the_accepted_source_without_pythonpath"
+  ]
   , "test_simd_benchmark": [
     "tests.test_simd_benchmark.SimdBenchmarkTests.test_scalar_and_numpy_audio_metrics_match"
     , "tests.test_simd_benchmark.SimdBenchmarkTests.test_summary_rejects_fake_baseline"

@@ -5,7 +5,10 @@ import struct
 import sys
 from types import CodeType
 
-from windows_file_identity import ensure_windows_file_identity
+if __package__:
+    from .windows_file_identity import ensure_windows_file_identity
+else:
+    from windows_file_identity import ensure_windows_file_identity
 
 ensure_windows_file_identity()  # Nearly every program loads this module first.
 
