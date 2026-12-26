@@ -1,4 +1,9 @@
-"""Validation shared by generated and manually recovered persona payloads."""
+"""Validation shared by generated and manually recovered persona payloads.
+
+Indexed candidate selection and passage ordering adapt ideas from
+bohdan-natsevych/alexandria-audiobook (drama3, MIT, Copyright (c) 2026
+Finrandojin).
+"""
 
 import re
 import unicodedata
@@ -6,7 +11,7 @@ import unicodedata
 from utils import get_unsafe_text_controls
 
 
-def _get_ref_choice(payload, ref_candidates):
+def _get_ref_choice(payload, candidates):
     """Return a validated 1-based candidate index, or None when absent."""
     value = payload.get("ref_choice")
     if "ref_choice" not in payload or value in (None, ""):
@@ -15,11 +20,17 @@ def _get_ref_choice(payload, ref_candidates):
         raise ValueError("persona ref_choice must be a positive integer")
     if isinstance(value, int):
         choice = value
-    elif isinstance(value, str) and value.strip().isdigit():
-        choice = int(value.strip())
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        stripped = value.strip()
+        if not candidates:
+            raise ValueError("persona ref_choice requires supplied reference candidates")
+        try:
+            choice = int(stripped)
+        except ValueError:
+            raise ValueError(
+                f"persona ref_choice must be between 1 and {len(candidates)}") from None
     else:
         raise ValueError("persona ref_choice must be a positive integer")
-    candidates = list(ref_candidates or [])
     if not candidates:
         raise ValueError("persona ref_choice requires supplied reference candidates")
     if not 1 <= choice <= len(candidates):
@@ -38,9 +49,18 @@ def validate_persona_payload(payload, ref_candidates=None):
     description = payload.get("description")
     if not isinstance(description, str) or not description.strip():
         raise ValueError("persona description is required and must be a string")
-    choice = _get_ref_choice(payload, ref_candidates)
+    candidates = list(ref_candidates or [])
+    try:
+        choice = _get_ref_choice(payload, candidates)
+    except ValueError:
+        # The prompt lets a model copy a passage when no number suits it, and a
+        # pasted recovery answer has no numbered list: usable text beats a bad number.
+        text = payload.get("ref_text")
+        if not isinstance(text, str) or not text.strip() or (candidates and text not in candidates):
+            raise
+        choice = None
     if choice is not None:
-        ref_text = list(ref_candidates)[choice - 1]
+        ref_text = candidates[choice - 1]
     else:
         ref_text = payload.get("ref_text")
     if not isinstance(ref_text, str) or not ref_text.strip():
@@ -139,43 +159,44 @@ REF_CANDIDATES_MAX = 12
 REF_TEXT_MIN_CHARS = 260
 REF_TEXT_MAX_CHARS = 340
 REF_NARRATION_REACH = 30
-_DIGITS = re.compile(r"[0-9]")
+REF_CANDIDATES_NOT_LISTED = (
+    "(No numbered list in this request: copy 'ref_text' exactly from one character line.)"
+)
 _LATIN = re.compile(r"[A-Za-z]")
 
 
-def _is_cjk_char(char):
+def is_unspaced_char(char):
+    """True for Chinese and Japanese text and punctuation. Korean puts spaces between words."""
     if not char:
         return False
     code = ord(char)
     return (0x3000 <= code <= 0x30FF or 0x3400 <= code <= 0x4DBF
-            or 0x4E00 <= code <= 0x9FFF or 0xAC00 <= code <= 0xD7AF
-            or 0xF900 <= code <= 0xFAFF or 0xFF00 <= code <= 0xFFEF
+            or 0x4E00 <= code <= 0x9FFF
+            or 0xF900 <= code <= 0xFAFF or 0xFF00 <= code <= 0xFF9F
             or 0x20000 <= code <= 0x2FA1F)
 
 
 def join_reference_lines(first, second):
-    """Join two adjacent passages; CJK boundaries need no inserted space."""
+    """Join two passages; Chinese and Japanese boundaries need no inserted space."""
     if not first:
         return second
     if not second:
         return first
-    separator = "" if _is_cjk_char(first[-1]) or _is_cjk_char(second[0]) else " "
+    separator = "" if is_unspaced_char(first[-1]) or is_unspaced_char(second[0]) else " "
     return first + separator + second
 
 
 def is_hard_to_hear(passage):
-    """True for text with digits or Latin mixed with another alphabet."""
+    """True for text with digits (ASCII or Unicode) or Latin mixed with another alphabet."""
     if not isinstance(passage, str):
         return False
-    if _DIGITS.search(passage):
+    if any(char.isdigit() for char in passage):
         return True
     if _LATIN.search(passage):
-        return any(char.isalpha() and "LATIN" not in unicodedata.name(char, "")
-                   for char in passage)
+        # A modifier letter such as the apostrophe U+02BC belongs to the word it is in.
+        return any(char.isalpha() and unicodedata.category(char) != "Lm"
+                   and "LATIN" not in unicodedata.name(char, "") for char in passage)
     return False
-
-
-_hard_to_hear = is_hard_to_hear
 
 
 def _get_spread_items(items, limit):
@@ -209,14 +230,18 @@ def _build_ref_passages(lines, min_chars, max_chars):
         if text and not get_unsafe_text_controls(text):
             ordered.append(text)
     seen = set()
-    singles = []
-    for text in ordered:
-        if min_chars <= len(text) <= max_chars and text not in seen:
-            seen.add(text)
-            singles.append(text)
     target_max = min(max_chars, max(min_chars, REF_TEXT_MAX_CHARS))
     target_min = min(target_max, max(min_chars, REF_TEXT_MIN_CHARS))
-    joined = []
+    preferred = []
+    short_singles = []
+    for pos, text in enumerate(ordered):
+        if min_chars <= len(text) <= max_chars and text not in seen:
+            seen.add(text)
+            if len(text) >= target_min:
+                preferred.append((pos, text))
+            else:
+                short_singles.append(text)
+    short_joined = []
     index = 0
     while index < len(ordered):
         if len(ordered[index]) >= target_min:
@@ -233,11 +258,15 @@ def _build_ref_passages(lines, min_chars, max_chars):
         if end - index >= 2 and min_chars <= len(total) <= max_chars:
             if total not in seen:
                 seen.add(total)
-                joined.append(total)
+                if len(total) >= target_min:
+                    preferred.append((index, total))
+                else:
+                    short_joined.append(total)
             index = end
         else:
             index += 1
-    candidates = singles + joined
+    preferred.sort(key=lambda item: item[0])
+    candidates = [text for _, text in preferred] + short_singles + short_joined
     if not candidates:
         shorter = [text for text in ordered if len(text) < min_chars]
         if shorter:
@@ -249,13 +278,14 @@ def get_ref_choice_candidates(lines, min_chars=DESIGN_TEXT_MIN_CHARS, max_chars=
                               *, narration_lines=None, max_candidates=REF_CANDIDATES_MAX):
     """Return candidate passages for index-based persona reference selection.
 
-    Short adjacent lines are joined toward the target reference length, long
-    candidate lists are spread across the supplied book order, and hard-to-hear
-    passages (digits, codes, mixed scripts) are placed last. Clean nearby
-    narration is used only when the speaker has no clean dialogue candidate in
-    the configured design range.
+    Target-length passages (single lines or adjacent joins toward 260-340 chars)
+    come first in book order, followed by shorter single lines and shorter joins.
+    Long candidate lists are spread across that order, and hard-to-hear passages
+    (digits, codes, mixed scripts) are placed last. Clean nearby narration is used
+    only when the speaker has no clean dialogue candidate in the configured design
+    range.
     """
-    limit = max(1, int(max_candidates or REF_CANDIDATES_MAX))
+    limit = REF_CANDIDATES_MAX if max_candidates is None else max(1, int(max_candidates))
     dialogue = _build_ref_passages(lines, min_chars, max_chars)
     clean_dialogue = [text for text in dialogue
                       if min_chars <= len(text) <= max_chars and not is_hard_to_hear(text)]

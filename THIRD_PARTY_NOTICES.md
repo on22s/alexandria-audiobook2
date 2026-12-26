@@ -171,6 +171,47 @@ SOFTWARE.
 
 ---
 
+## bohdan-natsevych/alexandria-audiobook (fork of Finrandojin/alexandria-audiobook)
+
+- Source: https://github.com/bohdan-natsevych/alexandria-audiobook (branch
+  `drama3`): `app/generate_personas.py` and `app/ref_check.py`
+- Licence: MIT (the fork carries upstream's licence file, © 2026 Finrandojin)
+- Used in: `app/persona_validation.py`, `app/generate_personas.py` and
+  `app/persona_ref_check.py`
+
+The design is theirs: the model picks a numbered passage and the app copies its
+text, passages that speech recognition often mishears come last, narration
+stands in for a character whose own lines are too short, and a designed clip is
+trimmed and compared with its transcript. The code is rewritten on this
+project's validators, `whisper.cpp` runtime and word timing, but the change is a
+port of theirs and is recorded as such.
+
+```
+MIT License
+
+Copyright (c) 2026 Finrandojin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
 ## Ideas adopted without code
 
 These projects shaped a design but no code was copied from them. No licence

@@ -48,7 +48,8 @@ from persona_validation import (DESIGN_COUNT_MAX, validate_persona_payload, get_
                                get_design_text_candidates, get_design_text_range,
                                DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS, get_selectable_design_texts,
                                validate_compiled_persona_payload, get_ref_choice_candidates,
-                               format_ref_choice_candidates, REF_NARRATION_REACH)
+                               format_ref_choice_candidates, REF_NARRATION_REACH,
+                               REF_CANDIDATES_NOT_LISTED)
 from speaker_traits import (find_state_target, get_entry_speaker, get_persona_state_targets, get_persona_state_entries,
                             get_state_spoken_lines,
                             get_state_version_identity, is_narrator_label, is_state_version_current)
@@ -721,6 +722,12 @@ def _collect_narrator_context(script, speaker, window=4):
     return context_lines
 
 
+def _collect_ref_narration(script, speaker):
+    """The narration near a speaker, in book order, so joined passages read as the book does."""
+    near = set(_collect_narrator_context(script, speaker, REF_NARRATION_REACH))
+    return [text for text in dict.fromkeys(_entry_text(entry) for entry in script) if text in near]
+
+
 def _persona_params(system_prompt, context_length, llm_config, max_tokens, temperature):
     llm_config = llm_config or {}
     from llm_request_budget import get_request_limits
@@ -792,10 +799,13 @@ def request_persona_with_evidence(client, model_name, system_prompt, build_promp
                                   unknown_context_prompt_chars=None, allow_unknown_network_context=False,
                                   llm_mode="local", llm_config=None):
     """Preserve fixed instructions and recover selected evidence in smaller calls."""
-    # build_prompt can carry its numbered candidates as an attribute so callers
-    # keep the existing request signature.
+    # build_prompt can carry candidate validation/shrinking hooks as attributes
+    # so callers keep the existing 7-argument request signature.
     validate = validate_object or partial(
         validate_persona_payload, ref_candidates=getattr(build_prompt, "ref_candidates", None))
+    ensure_prompt = ensure_prompt or getattr(build_prompt, "ensure_prompt", None)
+    build_minimal_source_prompt = build_minimal_source_prompt or getattr(
+        build_prompt, "build_minimal_source_prompt", None)
 
     def fits(prompt):
         runtime_params = ensure_run_request_params(client, params)
@@ -871,8 +881,7 @@ def request_persona_with_evidence(client, model_name, system_prompt, build_promp
             return (build_prompt([]) + "\n\nSupported partial persona drafts (not new source text):\n"
                     + json.dumps(values, ensure_ascii=False)
                     + "\nCombine all supported observations into one concise persona. "
-                      "Keep ref_choice or exact ref_text from one draft. Return description "
-                      "and ref_text (or ref_choice) only.")
+                      "Keep ref_text from one draft. Return description and ref_text only.")
 
         prompt = build_merge(drafts)
         if len(drafts) == 2 and ensure_prompt is not None:
@@ -931,6 +940,36 @@ def request_persona_with_evidence(client, model_name, system_prompt, build_promp
         return merge([recover(group, required=True) for group in groups])
 
     return recover(list(evidence))
+
+
+def request_basic_persona(client, model_name, system_prompt, persona_user, speaker, evidence,
+                          ref_candidates, params):
+    """Ask for one basic persona, showing numbered passages only while they cost no evidence."""
+    listed = list(ref_candidates)
+
+    def build_prompt(parts, show_candidates=True):
+        # A split request leaves the list out: it repeats lines, and would crowd out the evidence.
+        numbered = listed if show_candidates and parts == evidence else []
+        return persona_user.format(
+            speaker=speaker,
+            narrator_context="\n".join(text for kind, text in parts if kind == "narrator_context")
+            or "(No nearby narrator intro lines found.)",
+            sample_lines="\n".join(text for kind, text in parts if kind == "sample_lines"),
+            ref_candidates=format_ref_choice_candidates(numbered) or REF_CANDIDATES_NOT_LISTED)
+
+    def ensure_shorter_list(builder, fits):
+        prompt = builder()
+        while listed and not fits(prompt):
+            listed.pop()
+            prompt = builder()
+        return prompt
+
+    build_prompt.ref_candidates = ref_candidates
+    build_prompt.ensure_prompt = ensure_shorter_list
+    build_prompt.build_minimal_source_prompt = partial(build_prompt, show_candidates=False)
+    return request_persona_with_evidence(
+        client, model_name, system_prompt, build_prompt, evidence, params, f"PERSONA {speaker}")
+
 
 def _resolve_aliases_batch(client, model_name, speakers_info, existing_names,
                            context_length=None, llm_config=None, comparison_names=None):
@@ -1278,11 +1317,34 @@ def _generate_persona_preview_wav(root, engine, description, ref_text):
     return wav_path
 
 
+def _cleanup_owned_previews(root, generated_paths):
+    """Remove only temporary Designer previews owned by this generation call."""
+    preview_root = os.path.realpath(os.path.join(root, 'designed_voices', 'previews'))
+    for wav_path in generated_paths:
+        generated = os.path.realpath(wav_path)
+        if (os.path.dirname(generated) == preview_root
+                and re.fullmatch(r'preview_[0-9a-f]{32}\.wav', os.path.basename(generated))):
+            try:
+                os.remove(generated)
+            except FileNotFoundError:
+                pass
+
+
 def _save_generated_preview(root, engine, voice_config, speaker, description, ref_text, book_id=None, takes=None):
     generated_paths = []
+    generation_succeeded = False
     try:
         for _ in range(persona_ref_check.get_reference_take_count(takes)):
-            generated_paths.append(_generate_persona_preview_wav(root, engine, description, ref_text))
+            try:
+                generated_paths.append(_generate_persona_preview_wav(root, engine, description, ref_text))
+            except Exception as error:
+                if not generated_paths:
+                    raise
+                # An extra take is optional: keep finished takes instead of losing the voice.
+                print(f"Another voice preview take for {speaker} failed ({type(error).__name__}); "
+                      f"choosing from {len(generated_paths)} finished")
+                break
+        generation_succeeded = True
     except Exception as e:
         from external_tts_design import is_external_design_engine
         print(f"Error generating voice preview for {speaker}: {type(e).__name__}")
@@ -1295,6 +1357,9 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         voice_entry.update(fallback)
         voice_config[speaker] = voice_entry
         return False
+    finally:
+        if not generation_succeeded:
+            _cleanup_owned_previews(root, generated_paths)
 
     # Persona previews belong to a book, not to the permanent Designer manifest.
     # Unique generations also preserve references held by saved books/versions.
@@ -1348,15 +1413,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
     finally:
         # generate_voice_design creates a unique, temporary Designer preview.
         # Only that owned file is disposable; existing book references survive.
-        preview_root = os.path.realpath(os.path.join(root, 'designed_voices', 'previews'))
-        for wav_path in generated_paths:
-            generated = os.path.realpath(wav_path)
-            if (os.path.dirname(generated) == preview_root
-                    and re.fullmatch(r'preview_[0-9a-f]{32}\.wav', os.path.basename(generated))):
-                try:
-                    os.remove(generated)
-                except FileNotFoundError:
-                    pass
+        _cleanup_owned_previews(root, generated_paths)
 
     print(f"Persona generated and preview saved for {speaker}: {get_safe_file_name(dest_path)}")
     return True
@@ -1599,9 +1656,9 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
         def validate_compiled(payload):
             try:
                 return validate_compiled_persona_payload(
-                    payload, allowed_reference_samples, ref_candidates=active_ref_candidates)
+                    payload, allowed_reference_samples, ref_candidates=ref_choice_candidates)
             except ValueError:
-                result = validate_persona_payload(payload, ref_candidates=active_ref_candidates)
+                result = validate_persona_payload(payload, ref_candidates=ref_choice_candidates)
                 if result["ref_text"] not in source_samples:
                     raise
                 # A real line outside the length range: keep the persona and
@@ -1638,7 +1695,10 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
                 payload = {"name": selected["name"], "selected_reference_fragments": [
                     {"field": field, "text": text} for field, text in parts]}
             payload["reference_sample"] = reference_sample
-            payload["ref_candidates"] = list(active_ref_candidates)
+            # The numbered list repeats source lines. Split requests leave it out,
+            # so it never costs evidence, voice cues or extra calls.
+            if active_ref_candidates and repeat_context and parts == evidence:
+                payload["ref_candidates"] = list(active_ref_candidates)
             if repeat_context and include_cue_context:
                 payload["source_cue_ledger"] = source_cues
             reference = json.dumps(payload, ensure_ascii=False)
@@ -1652,7 +1712,9 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
             # Only shrink optional copies. All source items and draft text
             # remain in the bounded recovery requests.
             while not fits(prompt):
-                if any(shared_context.values()):
+                if active_ref_candidates:
+                    active_ref_candidates.pop()
+                elif any(shared_context.values()):
                     shared_context = {field: [] for field in shared_context}
                 elif source_cues.get('omitted_ids'):
                     source_cues['omitted_count'] = len(source_cues.pop('omitted_ids'))
@@ -1662,8 +1724,6 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
                     source_cues['omitted_count'] = source_cues.get('omitted_count', 0) + 1
                 elif include_cue_context:
                     include_cue_context = False
-                elif active_ref_candidates:
-                    active_ref_candidates.pop()
                 else:
                     shorter = next((line for line in get_reference_samples(
                         selected, max_chars=max(min_chars, len(reference_sample) // 2))
@@ -1794,7 +1854,7 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
     print("Compiling character reference files into final voice personas.")
     for speaker in selected_speakers:
         try:
-            narration_lines = _collect_narrator_context(script, speaker, REF_NARRATION_REACH)
+            narration_lines = _collect_ref_narration(script, speaker)
             if _compile_persona(client, model_name, engine, voice_config, root, ref_dir,
                                 speaker, samples, system_prompt, advanced_prompt, context_length,
                                 llm_config, book_id=book_id,
@@ -2722,16 +2782,15 @@ def main():
 
             sample_text, intro_blob = select_persona_context(
                 lines, narrator_context.get(speaker, []), context_lines)
-            narration_lines = _collect_narrator_context(script, speaker, REF_NARRATION_REACH)
             ref_candidates = get_ref_choice_candidates(
-                lines, *args.design_text_range, narration_lines=narration_lines)
-            ref_candidates_text = format_ref_choice_candidates(ref_candidates)
+                lines, *args.design_text_range,
+                narration_lines=_collect_ref_narration(script, speaker))
 
             user_prompt = persona_user.format(
                 speaker=speaker,
                 narrator_context=intro_blob,
                 sample_lines=sample_text,
-                ref_candidates=ref_candidates_text,
+                ref_candidates=format_ref_choice_candidates(ref_candidates),
             )
 
             messages = [
@@ -2750,20 +2809,9 @@ def main():
                 evidence = [("sample_lines", line) for line in lines[:context_lines]]
                 evidence += [("narrator_context", line) for line in
                              narrator_context.get(speaker, [])[:context_lines]]
-
-                def build_prompt(parts, _ref_candidates_text=ref_candidates_text):
-                    return persona_user.format(
-                        speaker=speaker,
-                        narrator_context="\n".join(text for kind, text in parts
-                                                  if kind == "narrator_context")
-                        or "(No nearby narrator intro lines found.)",
-                        sample_lines="\n".join(text for kind, text in parts if kind == "sample_lines"),
-                        ref_candidates=_ref_candidates_text)
-
-                build_prompt.ref_candidates = ref_candidates
-                parsed = request_persona_with_evidence(
-                    client, model_name, messages[0]["content"], build_prompt, evidence,
-                    params, f"PERSONA {speaker}")
+                parsed = request_basic_persona(
+                    client, model_name, messages[0]["content"], persona_user, speaker,
+                    evidence, ref_candidates, params)
             description = ""
             ref_text = ""
             if isinstance(parsed, dict):

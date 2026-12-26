@@ -1,13 +1,18 @@
 """Known-answer controls for indexed persona reference selection."""
 
+import functools
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from hypothesis import example, given
+from hypothesis import strategies as st
+
 import generate_personas as personas
 import persona_validation as validation
+from tests import hypothesis_profile  # noqa: F401 - activates the bounded profile
 from tests.test_voice_design_text_range import FakeEngine, run_main
 
 
@@ -22,13 +27,36 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 self.assertEqual({"description": "Calm voice.", "ref_text": candidates[1]}, result)
 
     def test_invalid_or_missing_candidate_choice_is_refused(self):
-        for bad in (0, 3, -1, "0", "3", "two", True, 1.5):
+        for bad in (0, 3, -1, "0", "3", "two", True, False, 1.0, 1.5, "\u00b2", "\u0662", "  ",
+                    "1.", [], [1], {}, "9" * 5000):
             with self.subTest(choice=bad), self.assertRaisesRegex(ValueError, "ref_choice"):
                 validation.validate_persona_payload(
                     {"description": "Calm voice.", "ref_choice": bad},
                     ref_candidates=["First candidate.", "Second candidate."])
         with self.assertRaisesRegex(ValueError, "requires supplied reference candidates"):
             validation.validate_persona_payload({"description": "Calm voice.", "ref_choice": 1})
+        with self.assertRaisesRegex(ValueError, "requires supplied reference candidates"):
+            validation.validate_persona_payload(
+                {"description": "Calm voice.", "ref_choice": "9" * 5000})
+
+    def test_ref_choice_accepts_generator_candidates_once(self):
+        candidates = (text for text in ("First candidate.", "Second candidate."))
+        result = validation.validate_persona_payload(
+            {"description": "Calm voice.", "ref_choice": 2}, ref_candidates=candidates)
+        self.assertEqual("Second candidate.", result["ref_text"])
+
+    def test_manual_recovery_route_accepts_ref_choice_with_ref_text_and_refuses_choice_alone(self):
+        from fastapi import HTTPException
+        from routers import voices
+
+        desc, ref_text = voices._validate_persona_recovery(json.dumps(
+            {"description": "Warm voice.", "ref_choice": 1, "ref_text": "Keep the gate shut."}))
+        self.assertEqual(("Warm voice.", "Keep the gate shut."), (desc, ref_text))
+        with self.assertRaises(HTTPException) as caught:
+            voices._validate_persona_recovery(json.dumps(
+                {"description": "Warm voice.", "ref_choice": 1}))
+        self.assertEqual(422, caught.exception.status_code)
+        self.assertIn("ref_choice", caught.exception.detail)
 
     def test_ref_text_backward_compatibility_and_exact_compiled_copy(self):
         candidates = ["The lantern burns quietly.", "Keep the gate shut until I return."]
@@ -88,7 +116,120 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 personas.LLMGenParams(), "PERSONA TEST")
         self.assertEqual("Keep the gate shut until I return.", result["ref_text"])
 
+    def test_basic_and_advanced_runs_respect_the_length_range_and_offer_narration(self):
+        narration = "The quiet road curved through the valley before sunrise."
+        script = [{"speaker": "NARRATOR", "text": narration}, {"speaker": "ALICE", "text": "Hi."},
+                  {"speaker": "BOB", "text": "Keep the gate shut until I return. " * 4}]
+        config = {"tts": {"design_text_min_chars": 5, "design_text_max_chars": 60}}
+        for speaker, expected in (("ALICE", narration), ("BOB", "Keep the gate shut until I return.")):
+            for advanced in ([], ["--advanced"]):
+                with self.subTest(speaker=speaker, advanced=advanced), tempfile.TemporaryDirectory() as tmp:
+                    Path(tmp, "annotated_script.json").write_text(json.dumps(script))
+                    Path(tmp, "voice_config.json").write_text("{}")
+                    engine = FakeEngine(tmp)
+                    with patch.object(personas, "_discover_batch_characters", return_value=[]):
+                        run_main(tmp, ["--speaker", speaker, *advanced], engine=engine, config=config,
+                                 reply=lambda *args, **kwargs: (
+                                     {"description": "Bright voice.", "ref_choice": 1}))
+                    self.assertEqual(engine.texts, [expected])
+
+    def ask_basic(self, lines, context_length, payload, template=None):
+        """Run the real basic request; only the LLM transport is faked. -> (result, prompts)"""
+        prompts = []
+
+        def transport(client, model, system, prompt, params, **kwargs):
+            prompts.append(prompt)
+            return kwargs["validate_object"](payload)
+
+        params = personas._persona_params("System prompt.", context_length, {}, 400, 0.3)
+        with patch.object(personas, "call_llm_for_object", side_effect=transport):
+            result = personas.request_basic_persona(
+                object(), "fixture", "System prompt.", template or personas.PERSONA_USER_PROMPT, "ALICE",
+                [("sample_lines", line) for line in lines],
+                validation.get_ref_choice_candidates(lines), params)
+        return result, prompts
+
+    def test_basic_request_resolves_a_number_and_shows_every_line_that_was_asked_for(self):
+        lines = [f"The {word} lantern burns quietly tonight." for word in
+                 ("red", "blue", "green", "old", "new", "tall", "small", "brass", "tin", "cracked",
+                  "clean", "dusty", "warm", "cold", "last", "first", "round", "square", "heavy", "light")]
+        result, prompts = self.ask_basic(lines, 32768, {"description": "Calm voice.", "ref_choice": 2})
+        self.assertEqual(result["ref_text"], validation.get_ref_choice_candidates(lines)[1])
+        self.assertEqual(len(prompts), 1)
+        shown = prompts[0].split("Character lines:\n")[1].split("\n\nNumbered")[0]
+        self.assertEqual(shown.split("\n"), lines)
+
+    def test_a_small_context_drops_the_numbered_list_before_it_splits_the_lines(self):
+        lines = [f"Lantern {chr(65 + index)} " + "keeps the gate lit until they come home again. " * 9
+                 for index in range(20)]
+        old_template = "{speaker}\n{narrator_context}\n{sample_lines}"
+        payload = {"description": "Calm voice.", "ref_text": "copied"}
+        for context_length in (2048, 3072, 4096, 8192):
+            with self.subTest(context_length=context_length):
+                result, prompts = self.ask_basic(lines, context_length, payload)
+                self.assertEqual(result["description"], "Calm voice.")
+                for line in lines:
+                    self.assertTrue(any(line.strip()[:40] in prompt.split("Numbered reference")[0]
+                                        for prompt in prompts))
+                if len(prompts) > 1:
+                    self.assertTrue(all(validation.REF_CANDIDATES_NOT_LISTED in prompt for prompt in prompts))
+                padded = old_template + "." * (len(personas.PERSONA_USER_PROMPT) + 60)
+                self.assertLessEqual(len(prompts), len(self.ask_basic(lines, context_length, payload, padded)[1]))
+
+    def test_a_list_that_does_not_fit_is_shortened_instead_of_splitting_the_lines(self):
+        lines = [f"Lantern {chr(65 + index)} " + "keeps the gate lit until they come home again. " * 9
+                 for index in range(12)]
+        shown = set()
+        for context_length in range(3000, 6000, 250):
+            _result, prompts = self.ask_basic(lines, context_length, {"description": "Calm voice.", "ref_text": "x"})
+            if len(prompts) == 1:
+                listed = prompts[0].split("Numbered reference")[1]
+                shown.add(sum(f"\n{number}. Lantern" in listed for number in range(1, 13)))
+        self.assertIn(12, shown)
+        self.assertTrue(shown - {0, 12}, shown)
+
+    def test_an_exact_copy_survives_a_bad_number(self):
+        candidates = ["The lantern burns quietly.", "Keep the gate shut until I return."]
+        for bad in (0, 9, True, False, "two", "\u00b2", "\u0662", "9" * 5000):
+            with self.subTest(choice=bad):
+                payload = {"description": "Calm voice.", "ref_choice": bad, "ref_text": candidates[1]}
+                self.assertEqual(
+                    validation.validate_persona_payload(payload, ref_candidates=candidates)["ref_text"],
+                    candidates[1])
+                payload["ref_text"] = "Drifted words."
+                with self.assertRaisesRegex(ValueError, "ref_choice"):
+                    validation.validate_persona_payload(payload, ref_candidates=candidates)
+        for absent in (None, ""):
+            payload = {"description": "Calm voice.", "ref_choice": absent, "ref_text": "Drifted words."}
+            self.assertEqual(
+                validation.validate_persona_payload(payload, ref_candidates=candidates)["ref_text"],
+                "Drifted words.")
+        pasted = {"description": "Calm voice.", "ref_choice": 1, "ref_text": "Hello there."}
+        self.assertEqual(validation.validate_persona_payload(pasted)["ref_text"], "Hello there.")
+
+    def test_split_compile_requests_leave_the_numbered_list_out(self):
+        lines = [f"Lantern {chr(65 + index)} " + "keeps the gate lit until they come home again. " * 6
+                 for index in range(26)]
+        payloads = []
+
+        def reply(*args, **kwargs):
+            payload = json.JSONDecoder().raw_decode(args[3].split("Character reference:\n")[-1])[0]
+            payloads.append(payload)
+            return kwargs["validate_object"](
+                {"description": "Low voice.", "ref_text": payload["reference_sample"]})
+
+        for context_length, most_calls in ((None, 1), (4096, 5)):
+            payloads.clear()
+            with self.subTest(context_length=context_length):
+                self.compile(lines, reply, context_length=context_length)
+                self.assertLessEqual(len(payloads), most_calls)
+                for payload in payloads:
+                    self.assertIn("source_cue_ledger", payload)
+                    if payload.get("partial_evidence"):
+                        self.assertNotIn("ref_candidates", payload)
+
     def test_default_prompts_request_numbered_ref_choice(self):
+        self.assertIn("{sample_lines}", personas.PERSONA_USER_PROMPT)
         self.assertIn("{ref_candidates}", personas.PERSONA_USER_PROMPT)
         self.assertIn("ref_choice", personas.PERSONA_USER_PROMPT)
         self.assertIn("ref_choice", personas.PERSONA_ADVANCED_PROMPT)
@@ -124,9 +265,10 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             engine = FakeEngine(tmp)
             run_main(tmp, ["--speaker", "ALICE"], engine=engine, reply=reply)
             self.assertIn("1. " + narration, seen["prompt"])
+            self.assertIn("Character lines:\nHi.\n", seen["prompt"])
             self.assertEqual(engine.texts, [narration])
 
-    def compile(self, sample_lines, reply, narration_lines=None):
+    def compile(self, sample_lines, reply, narration_lines=None, context_length=None):
         seen = {}
         preview = Mock(return_value=True)
         with tempfile.TemporaryDirectory() as tmp:
@@ -137,7 +279,8 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             with patch.object(personas, "call_llm_for_object", side_effect=reply):
                 result = personas._compile_persona(
                     object(), "fixture", object(), {}, tmp, str(refs), "ALICE", {},
-                    None, None, preview_saver=preview, narration_lines=narration_lines)
+                    None, None, context_length, preview_saver=preview,
+                    narration_lines=narration_lines)
             if result:
                 seen["ref_text"] = preview.call_args.args[5]
         return seen
@@ -176,6 +319,33 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         result = self.compile(["Hi."], reply, narration_lines=[narration])
         self.assertEqual(result["ref_text"], narration)
 
+    def test_compiled_generation_shrinks_ref_candidates_under_tight_budget(self):
+        lines = [f"Passage {index:02d} " + "keeps the lantern burning softly " * 10 + "."
+                 for index in range(10)]
+        seen = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            refs = Path(tmp) / "refs"
+            refs.mkdir()
+            Path(personas._character_ref_path(str(refs), "ALICE")).write_text(json.dumps(
+                {"name": "ALICE", "voice_clues": ["low"], "sample_lines": lines}))
+            preview = Mock(return_value=True)
+
+            def fake_request(client, model_name, system_prompt, build_prompt, evidence,
+                             params, label, ensure_prompt=None, **kwargs):
+                shrunk = ensure_prompt(
+                    lambda: build_prompt(evidence), lambda prompt: len(prompt) <= 6000)
+                seen["count"] = len(
+                    json.JSONDecoder().raw_decode(
+                        shrunk.split("Character reference:\n")[-1])[0]["ref_candidates"])
+                return {"description": "Low, steady voice.", "ref_text": lines[0]}
+
+            with patch.object(personas, "request_persona_with_evidence", side_effect=fake_request):
+                personas._compile_persona(
+                    object(), "fixture", object(), {}, tmp, str(refs), "ALICE", {},
+                    None, None, preview_saver=preview)
+        self.assertGreater(seen["count"], 0)
+        self.assertLess(seen["count"], len(lines))
+
 
 class PersonaRefCandidateBuildingTests(unittest.TestCase):
     def test_short_adjacent_lines_are_joined_toward_target_length(self):
@@ -192,10 +362,44 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
     def test_cjk_lines_join_without_inserted_space_and_latin_joins_with_space(self):
         self.assertEqual(validation.join_reference_lines("我们明天早上出发。", "记得带上雨伞。"),
                          "我们明天早上出发。记得带上雨伞。")
+        self.assertEqual(validation.join_reference_lines("Hello", "世界"), "Hello世界")
+        self.assertEqual(validation.join_reference_lines("世界", "Hello"), "世界Hello")
         self.assertEqual(validation.join_reference_lines("First sentence.", "Second sentence."),
                          "First sentence. Second sentence.")
+        self.assertEqual(validation.join_reference_lines("내일 만나요.", "우산을 챙기세요."),
+                         "내일 만나요. 우산을 챙기세요.")
         candidates = validation.get_ref_choice_candidates(["我们明天早上出发。", "记得带上雨伞。"], 5, 50)
         self.assertIn("我们明天早上出发。记得带上雨伞。", candidates)
+
+    def test_joined_target_length_passages_outrank_short_single_lines(self):
+        lines = [f"Sentence number {index:02d} stays quiet here now." for index in range(15)]
+        candidates = validation.get_ref_choice_candidates(lines)
+        self.assertGreaterEqual(len(candidates[0]), validation.REF_TEXT_MIN_CHARS)
+        self.assertEqual(1, len(validation.get_ref_choice_candidates(lines, max_candidates=0)))
+        self.assertEqual(1, len(validation.get_ref_choice_candidates(lines, max_candidates=-5)))
+        self.assertEqual(
+            [candidates[0]],
+            validation.get_ref_choice_candidates(lines, max_candidates=1))
+
+    def test_joined_passage_accepts_exact_target_max_length(self):
+        part_a = "A" * 200
+        part_b = "B" * 139
+        self.assertEqual(len(part_a) + 1 + len(part_b), validation.REF_TEXT_MAX_CHARS)
+        candidates = validation.get_ref_choice_candidates([part_a, part_b])
+        self.assertEqual(len(candidates[0]), validation.REF_TEXT_MAX_CHARS)
+
+    def test_joins_use_each_line_once_stay_in_range_and_skip_unsafe_text(self):
+        lines = [f"Lantern {chr(65 + index)} is lit." for index in range(12)]
+        candidates = validation.get_ref_choice_candidates(lines, 40, 80)
+        self.assertTrue(all(40 <= len(text) <= 80 for text in candidates))
+        for line in lines:
+            self.assertEqual(sum(line in text for text in candidates), 1)
+        unsafe = "Turn \u202eback now, before the storm."
+        self.assertEqual(validation.get_ref_choice_candidates([unsafe, "Keep the gate shut."]),
+                         ["Keep the gate shut."])
+        self.assertEqual(validation.get_ref_choice_candidates(["Hi.", "Stop now."], 40, 80),
+                         ["Stop now."])
+        self.assertEqual(validation.REF_CANDIDATES_MAX, 12)
 
     def test_pick_ref_text_uses_joined_short_lines(self):
         self.assertEqual(personas.pick_ref_text(["Yes.", "No.", "Wait here."]),
@@ -214,13 +418,15 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_digits_and_mixed_script_passages_are_deprioritized(self):
         hard = ["Call KRRJ-1211 at once.", "Room 42 is upstairs.",
-                "Привет hello friend.", "Hello 世界.", "Alpha βeta."]
+                "Привет hello friend.", "Hello 世界.", "Alpha βeta.",
+                "第４２章开始了。", "２０２４年の冬だった。", "الغرفة ٤٢ هنا",
+                "अध्याय ४२ यहाँ है।", "E = mc²"]
         clean = ["The lantern burns quietly.", "Привет, друг.", "Café au lait.",
-                 "日本語の文章です。"]
+                 "日本語の文章です。", "Don\u02bct wake them.", "우산을 챙기세요.",
+                 "第四十二章"]
         for text in hard:
             with self.subTest(text=text):
                 self.assertTrue(validation.is_hard_to_hear(text))
-                self.assertIs(validation._hard_to_hear, validation.is_hard_to_hear)
         for text in clean:
             with self.subTest(text=text):
                 self.assertFalse(validation.is_hard_to_hear(text))
@@ -238,6 +444,10 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         narration = "The quiet road curved through the valley before sunrise."
         self.assertEqual(
             validation.get_ref_choice_candidates(["Hi.", "No."], narration_lines=[narration]),
+            [narration])
+        self.assertEqual(
+            validation.get_ref_choice_candidates(
+                ["Sector 7 reports pressure 4 on valve 2."], narration_lines=[narration]),
             [narration])
         mixed_narration = ["Room 42 was empty.", narration]
         self.assertEqual(
@@ -262,6 +472,47 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         self.assertEqual(
             personas._collect_narrator_context(script, "ALICE", window=2),
             ["Immediate after attribution.", "Near before line."])
+
+    def test_joined_narration_reads_in_book_order(self):
+        told = ["One comes first.", "Two comes next.", "Three stands before.",
+                "Four follows her.", "Five walks on.", "Six ends it."]
+        script = ([{"speaker": "NARRATOR", "text": text} for text in told[:3]]
+                  + [{"speaker": "ALICE", "text": "Hi."}]
+                  + [{"speaker": "NARRATOR", "text": text} for text in told[3:]])
+        narration = personas._collect_ref_narration(script, "ALICE")
+        self.assertEqual(narration, told)
+        self.assertEqual(
+            validation.get_ref_choice_candidates(["Hi."], narration_lines=narration)[-1],
+            " ".join(told))
+
+
+class PersonaRefCandidateRules(unittest.TestCase):
+    @given(
+        st.lists(st.sampled_from([
+            "Hi.", "No.", "Room 42 is upstairs.", "Keep the gate shut until I return.",
+            "我们走吧。", "우산을 챙기세요.", "Мы выходим утром.", "  ", "x" * 700,
+            "The lantern burns. " * 14, "Sentence forty characters long right now.",
+        ]), max_size=30),
+        st.integers(1, 60),
+        st.integers(60, 500),
+    )
+    @example(["Hi.", "No."], 12, 500)
+    @example(["Sentence forty characters long right now."] * 15, 12, 500)
+    def test_every_candidate_is_whole_source_lines_in_source_order(self, lines, low, high):
+        candidates = validation.get_ref_choice_candidates(lines, low, high)
+        self.assertLessEqual(len(candidates), validation.REF_CANDIDATES_MAX)
+        self.assertEqual(len(candidates), len(set(candidates)))
+        self.assertEqual(bool(candidates), any(line.strip() for line in lines))
+        pieces = [validation.get_bounded_sample(line.strip(), high, latest_boundary=True)
+                  for line in lines if line.strip()]
+        for number, text in enumerate(candidates, 1):
+            self.assertLessEqual(len(text), high)
+            chosen = validation.validate_persona_payload(
+                {"description": "Calm voice.", "ref_choice": number}, ref_candidates=candidates)
+            self.assertEqual(chosen["ref_text"], text.strip())
+            self.assertTrue(any(
+                functools.reduce(validation.join_reference_lines, pieces[start:end]) == text
+                for start in range(len(pieces)) for end in range(start + 1, len(pieces) + 1)))
 
 
 if __name__ == "__main__":

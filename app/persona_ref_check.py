@@ -5,19 +5,26 @@ Copyright (c) 2026 Finrandojin). It uses AA2's existing whisper.cpp runtime,
 word timing decoder, speech comparison bounds, and tts.trim_edge_silence.
 """
 
+import difflib
+import logging
 import os
 from pathlib import Path
 import time
 import uuid
 
+from persona_validation import is_unspaced_char
 from review_startup import get_safe_error
-from speech_verification_compare import get_speech_comparison
+from speech_verification_compare import MAX_CELLS, SpeechComparisonUnavailable, get_comparison_tokens
 import whisper_cpp_runtime
 import word_timing
+
+_NON_SPACED_CJK_CODES = frozenset({"zh", "ja", "yue"})
+_LOGGER = logging.getLogger("AlexandriaUI")
 
 REF_MATCH_MIN = 0.8
 REF_TAKES_MAX = 4
 MAX_REF_TRANSCRIPT_CHARS = 2000
+APP_ROOT = Path(__file__).resolve().parent.parent
 
 _LANGUAGE_CODES = {
     "english": "en", "en": "en", "eng": "en",
@@ -57,7 +64,7 @@ def get_reference_take_count(value=None):
     raw = os.environ.get("ALEXANDRIA_PERSONA_REF_TAKES", "1") if value is None else value
     try:
         count = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 1
     return max(1, min(count, REF_TAKES_MAX))
 
@@ -74,21 +81,27 @@ def _normalize_language(language):
 
 
 def get_reference_runtime(root, language=None):
-    """Return the matching installed whisper.cpp runtime and language code."""
+    """Return the matching installed whisper.cpp runtime and language code.
+
+    The Editor's word timing looks in the app folder, so a separate data folder
+    does not hide an installed runtime here either.
+    """
     code, multilingual = _normalize_language(language)
-    runtime = whisper_cpp_runtime.get_whisper_cpp_runtime(root, multilingual=multilingual)
-    if not runtime.get("available") and not multilingual:
-        alternate = whisper_cpp_runtime.get_whisper_cpp_runtime(root, multilingual=True)
-        if alternate.get("available"):
-            runtime = alternate
-    return runtime, code
+    first = None
+    for folder in dict.fromkeys((Path(root), APP_ROOT)):
+        for many in ((True,) if multilingual else (False, True)):
+            runtime = whisper_cpp_runtime.get_whisper_cpp_runtime(folder, multilingual=many)
+            if runtime.get("available"):
+                return runtime, code
+            first = first or runtime
+    return first, code
 
 
 def trim_reference_clip(audio_path):
     """Trim edge silence in place via tts.trim_edge_silence; -> rewritten bool."""
     try:
         path = Path(audio_path)
-        if not path.is_file() or path.stat().st_size > word_timing.MAX_AUDIO_BYTES:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > word_timing.MAX_AUDIO_BYTES:
             return False
         with path.open("rb") as stream:
             header = stream.read(12)
@@ -102,9 +115,16 @@ def trim_reference_clip(audio_path):
         if trimmed is segment or len(trimmed) == len(segment) or len(trimmed) <= 0:
             return False
         temp_path = path.with_name(f".{path.name}.trim-{uuid.uuid4().hex}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         try:
-            with temp_path.open("wb") as output:
+            fd = os.open(temp_path, flags, 0o600)
+            with os.fdopen(fd, "wb") as output:
                 trimmed.export(output, format="wav")
+                output.flush()
+                os.fsync(output.fileno())
+            if hasattr(os, "O_NOFOLLOW"):
+                dest_fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                os.close(dest_fd)
             os.replace(temp_path, path)
         finally:
             temp_path.unlink(missing_ok=True)
@@ -112,7 +132,31 @@ def trim_reference_clip(audio_path):
     except BaseException as error:
         if not isinstance(error, Exception):
             raise
+        _LOGGER.warning("Failed to trim persona reference clip: %s", get_safe_error(error))
         return False
+
+
+def _get_multilingual_asr_options(language_code):
+    """Build whisper-cli options safely without forcing English or CJK word splits."""
+    raw_options = list(word_timing.get_asr_options())
+    options = []
+    index = 0
+    while index < len(raw_options):
+        flag = raw_options[index]
+        if flag == "--language":
+            index += 2
+            continue
+        if language_code in _NON_SPACED_CJK_CODES:
+            if flag == "--max-len":
+                index += 2
+                continue
+            if flag == "--split-on-word":
+                index += 1
+                continue
+        options.append(flag)
+        index += 1
+    options.extend(["--language", language_code])
+    return options
 
 
 def _transcribe_multilingual(decoded, runtime, language_code, cancel_check, scratch):
@@ -123,9 +167,7 @@ def _transcribe_multilingual(decoded, runtime, language_code, cancel_check, scra
         raise ValueError("Insufficient available system RAM for the cached word-timing model.")
     prefix = Path(scratch) / "asr"
     scratch.ensure_output_absent("asr.json")
-    options = list(word_timing.get_asr_options())
-    if "--language" in options:
-        options[options.index("--language") + 1] = language_code
+    options = _get_multilingual_asr_options(language_code)
     command = [runtime["binary"], "--model", runtime["model"], "--file", str(decoded),
                "--output-file", str(prefix), *options]
     scratch.run(command, cancel_check)
@@ -150,18 +192,33 @@ def transcribe_reference_clip(audio_path, runtime, language_code="en", cancel_ch
         return word_timing.get_asr_transcript(payload)
 
 
+def _get_spoken_tokens(text):
+    """Words, or single characters where the script puts no spaces between words.
+
+    Whisper punctuates Chinese and Japanese differently from the book, and
+    --max-len 1 splits CJK with spaces, so a whole phrase token would score zero.
+    """
+    return get_comparison_tokens(
+        "".join(f" {char} " if is_unspaced_char(char) else char for char in text))
+
+
 def score_reference_transcript(expected_text, transcript):
     """Score one transcript against the expected reference text with bounded tokens."""
-    comparison = get_speech_comparison(expected_text, transcript)
-    total = comparison["expected_words"] + comparison["observed_words"]
-    score = round(2 * comparison["matched_words"] / total, 4) if total else 0.0
+    wanted, heard = _get_spoken_tokens(expected_text), _get_spoken_tokens(transcript)
+    if not wanted:
+        raise SpeechComparisonUnavailable("empty_expected_speech")
+    if (len(wanted) + 1) * (len(heard) + 1) > MAX_CELLS:
+        raise SpeechComparisonUnavailable("comparison_limit")
+    changes = difflib.SequenceMatcher(None, wanted, heard, autojunk=False).get_opcodes()
+    matched = sum(end - start for kind, start, end, _, _ in changes if kind == "equal")
+    differences = sum(kind != "equal" for kind, *_ in changes)
     return {
-        "score": score,
-        "expected_words": comparison["expected_words"],
-        "observed_words": comparison["observed_words"],
-        "matched_words": comparison["matched_words"],
-        "comparison_status": comparison["status"],
-        "differences": len(comparison["differences"]),
+        "score": round(2 * matched / (len(wanted) + len(heard)), 4),
+        "expected_words": len(wanted),
+        "observed_words": len(heard),
+        "matched_words": matched,
+        "comparison_status": "review" if differences else "no_transcript_difference",
+        "differences": differences,
     }
 
 

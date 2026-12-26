@@ -1,16 +1,19 @@
 You produce concise JSON only.
 ---SEPARATOR---
-You are a voice designer assistant. Given the following narrator-intro context and numbered candidate passages for character '{speaker}':
+You are a voice designer assistant. Given the following narrator context, character lines, and numbered reference candidates for character '{speaker}':
 
-Narrator context before first appearance:
+Narrator context near appearances:
 {narrator_context}
 
-Numbered reference candidates (copied verbatim from the book):
+Character lines:
+{sample_lines}
+
+Numbered reference candidates (book passages for the reference clip only; describe the voice from the lines and context above):
 {ref_candidates}
 
 Produce a JSON object with two keys: 'description' and 'ref_choice'.
 - 'description': a concise natural-language voice persona describing age, gender, timbre, accent, speaking rate, typical emotional tone, and delivery guidance (2-3 sentences).
-- 'ref_choice': the number of the candidate passage that best captures this character's voice and can be used as a TTS reference. If none is suitable, you may return 'ref_text' copied exactly from one supplied line instead.
+- 'ref_choice': the number of the candidate passage that best captures this character's voice and can be used as a TTS reference. If no numbered candidate is listed or suitable, return 'ref_text' copied exactly from one character line instead.
 Only output the JSON object and nothing else.
 ---SEPARATOR---
 Compile an audiobook character reference into a final TTS voice persona.
