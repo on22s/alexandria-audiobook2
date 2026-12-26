@@ -22,6 +22,8 @@ _REWRITE_DIVIDERS = st.sampled_from((
     None, "***", "**_", "* * *", "_", "__", "___", "____",
     r"\_", r"\_\_", "-", "--", "---", "—", "〇 〇 〇", "〇〇〇", "○ ○ ○", "◇", "◆",
 ))
+_SIGNS_BEHIND = st.sampled_from((".", " ?", "\u00a0!", "“.", "« .", "”", "…", " …", " —", ".)", ". . .", "’."))
+_SIGNS_AHEAD = st.sampled_from(("", "(", "¿", "…", "— ", "'", "„", "»", "[", "*"))
 _QUOTE_PAIRS = st.sampled_from((("“", "”"), ('"', '"'), ("‘", "’"), ("「", "」"), ("«", "»")))
 _CENSORED_BLANKS = st.sampled_from(("___", "______", "________"))
 _BAD_CENSORED_EDITS = st.sampled_from((None, "---", "_______", r"\_\_\_\_\_\_"))
@@ -73,6 +75,22 @@ class DividerPropertyTests(unittest.TestCase):
         self.assertEqual([*prefix, {"type": "NARRATOR", "text": source_div}, rows[-1]], saved)
         self.assertEqual(rows, snapshot)
         self.assertTrue(report["passed"], report["findings"])
+
+    @given(first=_SENTENCE, second=_SENTENCE, behind=_SIGNS_BEHIND, ahead=_SIGNS_AHEAD,
+           source_div=_SOURCE_DIVIDERS, gap=st.sampled_from(("", " ", "\n")))
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             behind=" ?", ahead="", source_div="***", gap=" ")
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             behind="“.", ahead="", source_div="***", gap=" ")
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
+             behind=".", ahead="¿", source_div="***", gap="")
+    def test_a_dropped_divider_comes_back_between_the_signs_of_the_book(
+            self, first, second, behind, ahead, source_div, gap):
+        first, second = first[:-1] + behind, ahead + second
+        row = {"type": "NARRATOR", "text": first + gap + second}
+        saved = pq.get_divider_reconciled_rows(f"{first}\n\n{source_div}\n\n{second}", [row])
+        self.assertEqual([first, source_div, second],
+                         [line for new in saved for line in new["text"].splitlines() if line])
 
     @given(first=_SENTENCE, second=_SENTENCE, quotes=_QUOTE_PAIRS,
            blank=_CENSORED_BLANKS, bad_edit=_BAD_CENSORED_EDITS)
