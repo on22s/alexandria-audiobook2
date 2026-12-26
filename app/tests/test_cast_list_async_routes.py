@@ -125,6 +125,27 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(200, saved.status_code)
         self.assertEqual(corrected, (await self.client.get('/api/cast_list')).json()['cast'])
 
+    async def test_both_editors_accept_only_spelling_changes_to_a_group(self):
+        registry = self.cast_path.with_name('aliases.json')
+        atomic_json_write({}, str(registry))
+        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+            for alias, name in (('LES ELEVES', 'LES ÉLÈVES'), ('LE CHŒUR', 'LE CHOEUR')):
+                for owner, status in ((name, 200), ('MARIE', 400), ('LES GARDES', 400)):
+                    cast = [{'name': owner, 'aliases': [alias]}]
+                    link = {alias: owner}
+                    for url, payload, path in (('/api/character_aliases', link, registry),
+                                               ('/api/cast_list', {'cast': cast}, self.cast_path)):
+                        with self.subTest(url=url, alias=alias, owner=owner):
+                            before = path.read_bytes()
+                            result = await self.client.post(url, json=payload)
+                            self.assertEqual(status, result.status_code, result.text)
+                            if status == 400:
+                                self.assertEqual(before, path.read_bytes())
+                            elif path == registry:
+                                self.assertEqual(link, json.loads(path.read_bytes()))
+                            else:
+                                self.assertEqual(cast, json.loads(path.read_bytes())['cast'])
+
     async def test_an_unrelated_edit_keeps_a_saved_group_alias(self):
         registry = self.cast_path.with_name('aliases.json')
         with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):

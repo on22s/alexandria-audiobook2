@@ -151,10 +151,13 @@ class ManualAliasValidationTests(unittest.TestCase):
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual(edited, client.get('/api/character_aliases').json())
                 saved = path.read_bytes()
-                for changed in ({"众人": "王五"}, {"张三": "王五"}, {"小胡": "胡安"}, {"小明": "大家"}):
+                for changed, group in (({"众人": "王五"}, "众人"), ({"张三": "王五"}, "众人"),
+                                       ({"小胡": "胡安"}, "村民们"), ({"小明": "大家"}, "大家")):
                     with self.subTest(changed=changed):
                         response = client.post('/api/character_aliases', json=edited | changed)
                         self.assertEqual(400, response.status_code, response.text)
+                        self.assertIn(group, response.json()['detail'])
+                        self.assertIn(next(iter(changed)), response.json()['detail'])
                         self.assertEqual(saved, path.read_bytes())
                 edited.pop("老张")
                 response = client.post('/api/character_aliases', json=edited)

@@ -20,7 +20,7 @@ def _validate_id(value):
         raise ValueError('Expected an opaque character ID')
 
 
-def _get_entry_packet(source_characters, fingerprint, entries, *, saved=False):
+def _get_entry_packet(source_characters, fingerprint, entries, *, saved=False, kept=frozenset()):
     if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_ENTRIES:
         raise ValueError('Roster requires between 1 and 200 entries')
     cast, claims = [], []
@@ -42,7 +42,7 @@ def _get_entry_packet(source_characters, fingerprint, entries, *, saved=False):
     validate_source_evidence_packet(source_characters, fingerprint, packet)
     # Share generation's protected-label and cross-character alias ownership rules.
     from three_pass_generate import get_cast_from_data
-    get_cast_from_data(cast, saved=saved)
+    get_cast_from_data(cast, saved=saved, kept=kept)
     return packet, cast
 
 
@@ -83,9 +83,9 @@ def get_validated_character_decisions(decisions):
 
 
 def validate_character_roster_proposal(proposal):
-    """Bounded structural preflight; actual source ranges are rechecked on review."""
+    """Bounded preflight before the current cast and source have been loaded."""
     _require_keys(proposal, ('source_sha256', 'entries', 'decisions'), 'Proposal')
-    _get_entry_packet(MAX_SOURCE_CHARS, proposal['source_sha256'], proposal['entries'])
+    _get_entry_packet(MAX_SOURCE_CHARS, proposal['source_sha256'], proposal['entries'], saved=True)
     get_validated_character_decisions(proposal['decisions'])
 
 
@@ -124,11 +124,12 @@ def _get_transition_retirements(previous, entries, decisions, source_changed):
     return sorted(retired)
 
 
-def get_character_roster_review(source_text, previous, proposal, *, source_changed=False):
+def get_character_roster_review(source_text, previous, proposal, *, source_changed=False, kept=frozenset()):
     """Return a detached proposal review; ambiguous/missing claims block approval.
 
     Callers must validate all external bytes and book/source preparation guards
     before this function. Approval must recompute against the current snapshot.
+    Only alias pairs from the cast in that snapshot may be passed as kept.
     """
     if type(source_changed) is not bool:
         raise ValueError('Source reconciliation flag must be boolean')
@@ -139,7 +140,7 @@ def get_character_roster_review(source_text, previous, proposal, *, source_chang
         raise ValueError('Source fingerprint differs; prepare a new review for this revision')
     if previous is not None:
         validate_character_roster(previous)
-    packet, cast = _get_entry_packet(len(source_text), fingerprint, proposal['entries'])
+    packet, cast = _get_entry_packet(len(source_text), fingerprint, proposal['entries'], kept=kept)
     changed = previous is not None and (source_changed or previous['source_sha256'] != fingerprint)
     retired = _get_transition_retirements(previous, proposal['entries'], proposal['decisions'], changed)
     report = get_source_evidence_review(source_text, packet)

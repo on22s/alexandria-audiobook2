@@ -3819,6 +3819,8 @@
   ]
   , "test_cast_group_multilingual": [
     "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_dot_needs_evidence_for_two_speakers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_title_before_a_dot_is_not_a_second_speaker"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_accents_do_not_split_one_group"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_all_faker_international_names_unblocked"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_cast_saved_before_the_guard_still_loads"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_chinese_group_labels_detected_by_both_helpers"
@@ -3830,6 +3832,7 @@
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_incremental_reply_rows_keep_protected_groups_out_of_description_merges"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_individual_non_english_and_control_labels_unblocked"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_japanese_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_joined_adjectives_that_name_two_people_stay_a_group"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_long_multilingual_labels_finish_quickly"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_normalization_invariance_case_nfd_and_silent_chars"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_parse_and_merge_reject_multilingual_group_rows"
@@ -3898,6 +3901,7 @@
     "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_a_saved_cast_can_keep_but_not_add_or_redirect_group_aliases"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_an_unrelated_edit_keeps_a_saved_group_alias"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_batch_runs_cast_before_generation_and_keeps_failure_cancel_fences"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_both_editors_accept_only_spelling_changes_to_a_group"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_rejects_invalid_controls_before_scheduling"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_build_snapshots_shared_saved_controls_and_source_digest"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_delete_waits_for_real_lock_without_blocking_ping"
@@ -4548,6 +4552,7 @@
   ]
   , "test_character_roster_api": [
     "tests.test_character_roster_api.CharacterRosterApiTests.test_actual_stream_limit_ignores_forged_content_length_and_blocks_worker_dispatch"
+    , "tests.test_character_roster_api.CharacterRosterApiTests.test_approval_keeps_only_group_aliases_from_the_current_cast"
     , "tests.test_character_roster_api.CharacterRosterApiTests.test_book_a_metadata_cannot_authorize_fresh_book_b_undo_or_discard"
     , "tests.test_character_roster_api.CharacterRosterApiTests.test_changed_book_or_cast_refuses_stale_drafts_without_overwrite"
     , "tests.test_character_roster_api.CharacterRosterApiTests.test_current_roster_import_requires_explicit_mapping_retains_tombstones_and_exact_undo"
@@ -24519,6 +24524,7 @@
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_real_checkpoint_prefix_missing_native_types"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_real_completed_checkpoint_script_alignment"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_requires_explicit_consent_and_fresh_preview"
+    , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_review_apply_cannot_extend_a_saved_group_alias_path"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_transport_caps_reasoning_adaptation_and_no_retries"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_unique_reference_matching_and_evidence_bounds"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_wrong_checkpoint_source_and_type_rejected"

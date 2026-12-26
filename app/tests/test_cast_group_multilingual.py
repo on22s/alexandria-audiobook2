@@ -45,6 +45,7 @@ CHINESE_GROUP_LABELS = (
     "一群村民", "一伙强盗", "全体士兵", "所有村民", "各位来宾",
     "观众", "两名观众", "一群观众", "围观群众", "所有观众", "一名观众和一名士兵", "一队士兵", "一班学生", "所有者们",
     "一名观众和一名观众", "一个村庄的观众", "两名已经退休的警察", "两个红头发的孩子", "两个经验丰富的教师",
+    "两位戴着眼镜的观众", "兩位拿著拐杖的老人", "一位警察的观众",
     "一名观众和两名观众", "男女观众", "女观众们",
     "一班学生们", "父母", "爸爸妈妈", "师兄弟", "众大臣",
     "众将", "众村民", "诸位", "二人", "两人", "三人", "2人", "3人",
@@ -66,7 +67,8 @@ JAPANESE_GROUP_LABELS = (
     "太郎と花子", "田中太郎と佐藤花子", "アリスとボブ", "太郎とアリス", "男と女",
     "たろう と はなこ", "太郎および花子", "村の男と町の女",
     "さくらとひなた", "ひなたとさくら", "たろうとはなこ", "さくらと太郎", "太郎とさくら",
-    "太郎と若い女", "王と王妃", "太郎と美つ子", "花子と話していた男たち", "三人の若い男",
+    "太郎と若い女", "王と王妃", "太郎と美つ子", "太郎と美つ子さん",
+    "花子と話していた男たち", "太郎と喧嘩した漁師さんたち", "三人の若い男",
     "佐藤・鈴木", "山本・高橋", "勇者・魔王", "美里・由里",
     "太郎・花子", "太郎･花子", "田中太郎・佐藤花子", "たろう・はなこ", "村人A・村人B", "ALICE・BOB",
     "太郎、花子", "太郎／花子", "太郎＆花子", "太郎＋花子",
@@ -126,13 +128,13 @@ INDIVIDUAL_NON_ENGLISH_LABELS = (
     "百里明", "万老板", "双儿", "黑衣人", "年轻人", "花园里的男人",
     "人群中的男人", "村民们的村长", "两兄弟的母亲", "张三和李四的母亲",
     "师父", "老板", "村民", "士兵", "卫兵", "兄弟", "约翰·史密斯",
-    "温和的老人", "温和男人", "和平使者", "两仪",
+    "温和的老人", "温和男人", "和平使者", "两仪", "一位戴着眼镜的观众", "一位拿著拐杖的觀眾",
     # Japanese names & singular descriptions
     "田中太郎", "田中花子", "太郎", "花子", "次郎", "白石しのぶ",
     "しのぶ", "ほのか", "あやの", "のり子", "若紫", "清",
     "ノラ・ベルク", "ジョン・スミス", "シャーロック・ホームズ", "メアリー・アン・エヴァンス",
     "庭の男", "先生", "少年", "紫の上", "隣のおじさん", "あのひと",
-    "社長", "門番の男", "門番", "太った男", "傷のある男", "老婆",
+    "社長", "門番の男", "門番", "太った男", "傷のある男", "老婆", "太郎と喧嘩した漁師さん",
     "群衆の男", "群衆の中の男", "双子の母", "村人たちの長", "太郎と花子の母",
     "さくら", "そら", "あきら", "うらら", "たから", "きら", "くらら", "のら", "さら",
     "白石さくら", "はやと", "みなと", "まこと", "さとる", "さとみ", "ひとみ", "ことみ",
@@ -442,6 +444,40 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             "Dupont, Anne et Boucher": True,
             "Dupont, Boucher et Anne": True,
             "boucher et poète": True,
+            "温柔、体贴的妻子": False,
+            "两位温柔、体贴的妻子": True,
+            "穿红裙、戴帽子的女人": False,
+            "高个子、长头发的男人": False,
+            "那对门邻居": False,
+            "那对夫妇": True,
+            "若く、美しい女": False,
+            "優しくて、美しい女性": False,
+            "背の高い、痩せた男": False,
+            "髪の長い、色白の少女": False,
+            "若い男、美しい女": True,
+            "Le sage et bon roi": False,
+            "Le nouveau et puissant roi": False,
+            "Un grand et généreux roi": False,
+            "Le vieil et aveugle musicien": False,
+            "Une femme belle et riche": False,
+            "Une jeune fille blonde et timide": False,
+            "Un vieil homme sale et barbu": False,
+            "Molière, acteur et dramaturge": False,
+            "Le roi et son frère": True,
+            "Le petit et grand frère": True,
+            "La grande et petite sœur": True,
+            "Le vieux et jeune roi": True,
+            "Le sage et le roi": True,
+            "Der Dichter und Denker": False,
+            "Der Vater und Sohn": True,
+            "Ein alter und blinder Mann mit Hut": False,
+            "Старый и мудрый король Артур": False,
+            "Человек высокий и худой": False,
+            "Злой и страшный серый волк": False,
+            "Юрий и Григорий Орловы": True,
+            "Левый и правый сосед": True,
+            "Толстый и тонкий чиновник": True,
+            "Дмитрий и Василий Петровы": True,
         }
         for label, is_group in cases.items():
             with self.subTest(label=label):
@@ -453,6 +489,34 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                 merged, _, _ = cast_list.merge_cast_window([], rows)
                 self.assertEqual([] if is_group else [label.upper()], merged[0]["aliases"])
 
+    def test_a_title_before_a_dot_is_not_a_second_speaker(self):
+        for title, names in (("課長補佐 部長補佐 総理大臣 生徒会長 私立探偵 大学教授 捜査一課長 石川県知事 第三皇子 高校生 部長 探偵", "鈴木一郎 藤原千花 工藤俊作 田中太郎 鈴木"),
+                             ("大学教授 副总经理 人民警察 著名诗人 高中生 小学生 老大爷 教授", "张爱玲 王建国 诸葛亮 上官婉儿 王伟")):
+            for label in (f"{part}・{name}" for part in title.split() for name in names.split()):
+                with self.subTest(label=label):
+                    self.assertFalse(speaker_identity.is_group_speaker_label(label))
+                    self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, label.split("・")[1]))
+        for label in ("松平・太郎", "相馬・花子", "朝比奈・花子", "松平・さくら", "鈴木一郎・山田商事社長",
+                      "小林・直人・健", "太郎・花子・田中", "課長補佐・鈴木・一郎", "大学教授･张爱玲"):
+            self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
+        for label in ("生徒会長・副会長", "坂本龍馬・近藤勇太", "王建国・李大明", "欧阳锋・诸葛亮",
+                      "佐々木小次郎・宮本武蔵", "太郎・花子・次郎", "王・李", "直人・健太", "刘备・关羽",
+                      "美咲・陽菜", "母・娘", "王子・姫"):
+            self.assertTrue(speaker_identity.is_group_speaker_label(label), label)
+
+    def test_joined_adjectives_that_name_two_people_stay_a_group(self):
+        for label in ("Старший и младший брат", "Старшая и младшая сестра", "Молодой и старый солдат", "Дмитрий и Василий Петровы", "Евгений и Аркадий Стругацкие", "Рая и Тая Ивановы",
+                      "Die Mutter und Tochter Keller", "Der Vater und Bruder Karls", "Die kleine und große Schwester", "Le petit et grand frère"):
+            self.assertTrue(speaker_identity.is_group_speaker_label(label), label)
+
+    def test_accents_do_not_split_one_group(self):
+        for plain, accented in (("LES ELEVES", "LES ÉLÈVES"), ("LE CHOEUR", "LE CHŒUR"), ("LOS NINOS", "LOS NIÑOS"), ("DIE BRUDER", "DIE BRÜDER")):
+            self.assertTrue(speaker_identity.is_speaker_merge_allowed(plain, accented), plain)
+            self.assertEqual({plain: accented}, speaker_identity.get_saveable_alias_graph({plain: accented}))
+            self.assertFalse(speaker_identity.is_speaker_merge_allowed(accented, "MARIE"), accented)
+        self.assertFalse(speaker_identity.is_speaker_merge_allowed("LES ÉLÈVES", "LES-ELEVES"))
+        self.assertFalse(speaker_identity.is_speaker_merge_allowed("カ＆カ", "ガ＆ガ"))
+
     def test_a_dot_needs_evidence_for_two_speakers(self):
         for dot in ("・", "･"):
             for family in ("小林", "織田", "藤原", "石川", "島崎", "遠藤", "毛利", "佐々木", "高橋", "田中", "木之本", "金子"):
@@ -463,7 +527,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                         self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
             for pair in ("太郎・花子", "田中太郎・佐藤花子", "村人A・村人B", "勇者・魔王", "清水・三浦",
                          "张三・李四", "赵云・刘备", "花子・さくら", "田中さん・山田さん", "小林・藤原",
-                         "織田信長・豊臣秀吉", "男・女"):
+                         "春樹くん・美咲さん", "織田信長・豊臣秀吉", "男・女"):
                 label = pair.replace("・", dot)
                 with self.subTest(label=label):
                     self.assertTrue(speaker_identity.has_group_speaker_separator(label))
