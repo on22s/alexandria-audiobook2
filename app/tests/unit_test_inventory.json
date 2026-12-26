@@ -374,6 +374,24 @@
     , "tests.test_alignment_diagnosis_language.AlignmentDiagnosisLanguageTests.test_japanese_requested_as_chinese_refuses_before_measurement"
     , "tests.test_alignment_diagnosis_language.AlignmentDiagnosisLanguageTests.test_missing_language_cannot_claim_chinese"
   ]
+  , "test_alignment_dos_safety": [
+    "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_cyclic_entity_graph_bounded_and_small_cycles_exact"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_deep_exponential_dag_within_depth_cap_resolves_fast"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_chain_1200_does_not_raise_recursion_error"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_declared_after_a_parameter_reference_is_counted"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_depth_boundary_at_limit"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_entity_unspoken_preserves_cdata_and_strips_comments_and_pis"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_exponential_entity_chain_is_memoized_and_linear"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_repeated_unclosed_comment_and_pi_in_entity_are_linear"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_two_child_entity_graph_resolves_exactly"
+    , "tests.test_alignment_dos_safety.EntityExpansionDosTests.test_wrong_declaration_is_refused_past_the_depth_limit"
+    , "tests.test_alignment_dos_safety.NamespaceStackDosTests.test_4000_nested_xmlns_uses_linear_memory"
+    , "tests.test_alignment_dos_safety.NamespaceStackDosTests.test_namespace_shadowing_rebinding_and_unbinding_parity"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_deep_windows_1251_navigation_xml_does_not_raise_recursion_error"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_iterative_navigation_helpers_match_visibility_and_tail_rules"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_label_limit_stops_both_readings_before_building_a_tree"
+    , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_nested_labels_are_refused_before_they_are_read_again"
+  ]
   , "test_alignment_regressions": [
     "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_auto_anchor_keeps_earliest_high_confidence_prose"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_auto_anchor_prefers_strong_prose_over_weak_intro_match"
@@ -18102,6 +18120,14 @@
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_literal_keys_counts_no_auto_generation_and_explicit_shared_save"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_multiline_native_value_normalization_preserves_unedited_raw_rules"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_replacement_audition_sends_original_and_draft_rule_together"
+  ]
+  , "test_property_alignment_dos": [
+    "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_bounded_entity_damage_matches_recursive_reference"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_iterative_navigation_helpers_match_recursive_reference"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_linear_unspoken_scanner_matches_reference_regex"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_navigation_limits_labels_per_branch"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_undo_delta_namespaces_match_reference_hidden_cut"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_uses_the_shared_profile"
   ]
   , "test_property_british_replies": [
     "tests.test_property_british_replies.BritishReplyPropertyTests.test_a_sign_behind_the_closing_mark_may_be_left_out_or_moved_into_the_speech"
