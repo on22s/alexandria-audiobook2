@@ -2232,6 +2232,9 @@ def _get_line_error(error, speaker):
 
 def _get_path_free_row(row):
     """-> a line for the browser (#3885). The saved line keeps the whole text of its failure."""
+    if "_prior_done" in row:
+        row = row.copy()
+        del row["_prior_done"]
     if not row.get("error") or not isinstance(row["error"], str):
         return row
     return {**row, "error": _get_line_error(row["error"], str(row.get("speaker") or ""))}
@@ -4147,7 +4150,7 @@ def _apply_audio_cancel():
                 for index, status in get_interrupted_chunk_statuses(project_manager, chunks).items():
                     updated = project_manager._update_chunk_fields_by_uid(
                         chunks[index].get("uid"), expected_chunk=chunks[index],
-                        required_status="generating", status=status)
+                        required_status="generating", expected_fields=chunks[index], status=status)
                     if updated is not None:
                         reset_count += 1
     except (ValueError, OSError, RecursionError) as error:

@@ -14,7 +14,7 @@ from audio_take_history import _ensure_metadata_depth
 from take_retention import (KEY as RETAINED_TAKE_KEY, get_retained_audio_paths,
     get_retained_take_bytes, MAX_BOOK_RECEIPT_BYTES)
 
-FIELDS = frozenset(("status", "audio_path", "audio_revision", "take", "error", "drift", "outlier", "pronunciation_receipt", "synthesis_receipt",
+FIELDS = frozenset(("status", "_prior_done", "audio_path", "audio_revision", "take", "error", "drift", "outlier", "pronunciation_receipt", "synthesis_receipt",
                     "speech_verification", "speech_verification_failure", "speech_verification_recheck", "speech_retry_attempts", "take_publication", RETAINED_TAKE_KEY))
 logger = logging.getLogger(__name__)
 
@@ -126,6 +126,14 @@ class ChunkStatusJournal:
         self._prefix = None
         self._compacted = False
 
+    @staticmethod
+    def get_row_for_save(row):
+        """Expire recovery evidence when the render ends, including on a full edit."""
+        if "_prior_done" in row and row.get("status") != "generating":
+            row = row.copy()
+            del row["_prior_done"]
+        return row
+
     def _get_versions(self):
         return (get_chunk_state_file_version(self.snapshot),
                 get_chunk_state_file_version(self.path))
@@ -198,11 +206,12 @@ class ChunkStatusJournal:
                 if not compacted:
                     if uid not in by_uid:
                         raise ValueError("Chunk status journal UID is missing")
-                    by_uid[uid].update(changes)
+                    by_uid[uid] = self.get_row_for_save({**by_uid[uid], **changes})
             if complete != journal:
                 logger.warning("Ignoring uncommitted trailing chunk status bytes: %s", self.path)
                 if prefix is None:
                     prefix = complete
+        rows = list(by_uid.values())
         self._rows, self._by_uid = rows, by_uid
         self._audio_references = Counter(
             get_chunk_audio_key(self.snapshot, path) for row in rows
@@ -268,7 +277,7 @@ class ChunkStatusJournal:
                 or not set(changes).issubset(FIELDS)):
             raise ValueError("Invalid chunk status update")
         previous = self._by_uid[uid]
-        updated = {**previous, **copy.deepcopy(changes)}
+        updated = self.get_row_for_save({**previous, **copy.deepcopy(changes)})
         retained_bytes = self._retained_bytes - get_retained_take_bytes(previous) + get_retained_take_bytes(updated)
         if retained_bytes > MAX_BOOK_RECEIPT_BYTES:
             raise ValueError('Prior-take metadata is full. Disable automatic history before editing more lines.')
@@ -283,8 +292,10 @@ class ChunkStatusJournal:
         for path in after_paths:
             self._audio_references[get_chunk_audio_key(self.snapshot, path)] += 1
         self._retained_bytes = retained_bytes
-        self._by_uid[uid].update(copy.deepcopy(changes))
-        return copy.deepcopy(self._by_uid[uid])
+        # Keep the shared object in the ordered rows and the UID index.
+        previous.clear()
+        previous.update(updated)
+        return copy.deepcopy(updated)
 
     def save_compacted(self, rows, save_snapshot=None, before_replace=None):
         """Journal the target hash before atomically replacing the snapshot."""

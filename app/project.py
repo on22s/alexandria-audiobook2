@@ -1745,6 +1745,7 @@ class ProjectManager:
         and fsync, before the snapshot rename) so a caller can refuse a write
         whose exact claim or cancellation changed while preparing it (R2/R5).
         """
+        chunks = [ChunkStatusJournal.get_row_for_save(row) for row in chunks]
         if (os.path.lexists(os.path.join(self.root_dir, TAKE_HISTORY_POLICY))
                 or any(row.get(RETAINED_TAKE_KEY) is not None for row in chunks)):
             previous = (self._get_saved_chunk_rows_locked()
@@ -2004,7 +2005,7 @@ class ProjectManager:
             chunk = chunks[index]
             mutator(chunk)
             self._save_chunks_locked(chunks, uids_backfilled=bool(chunk.get("uid")))
-            return chunk
+            return ChunkStatusJournal.get_row_for_save(chunk)
 
     def _get_structure_edit_rows_locked(self, index, expected_uid):
         try:
@@ -2250,6 +2251,38 @@ class ProjectManager:
 
         return self._modify_chunk(index, mutator)
 
+    def is_line_audio_path(self, path):
+        """Check the stored spelling before opening a take without following links."""
+        if not isinstance(path, str) or not path:
+            return False
+        candidate = Path(self.root_dir) / path
+        return ".." not in Path(path).parts and candidate.is_relative_to(self.voicelines_dir)
+
+    def _get_prior_done_receipt(self, row):
+        """Read the selected take without creating an archive or enabling history."""
+        if not self.is_line_audio_path(row.get("audio_path")) or row.get("error"):
+            return None
+        try:
+            return make_retained_take(self.root_dir, row)
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+            # An unusable predecessor must not prevent a new render.
+            return None
+
+    def can_restore_prior_done(self, row):
+        """Require the same book, UID, inputs, revision and audio through decoding."""
+        prior = row.get("_prior_done")
+        if not isinstance(prior, str):
+            return False
+        receipt = self._get_prior_done_receipt(row)
+        if receipt is None or get_recovery_digest(receipt) != prior:
+            return False
+        path = os.path.join(self.root_dir, row["audio_path"])
+        try:
+            validate_generated_audio(path, "interrupted render")
+            return get_chunk_state_file_version(path) == tuple(receipt["source_version"])
+        except (OSError, ValueError, RuntimeError):
+            return False
+
     def _update_chunk_fields_by_uid(self, uid, expected_chunk=None, required_status=None,
                                     audio_source=None, expected_fields=None, expected_related_chunks=None,
                                     require_target=False, publication_audio=None, restore_speech_receipt=False,
@@ -2301,6 +2334,13 @@ class ProjectManager:
                     return None
                 if any(related.get(key) != expected.get(key) for key in ("status", "audio_path", "audio_revision")):
                     return None
+            # Native batches reserve twice, and a retry can re-enter generating.
+            # Only the first durable transition knows what the render replaced.
+            if kwargs.get("status") == "generating" and chunk.get("status") != "generating":
+                receipt = self._get_prior_done_receipt(chunk) if chunk.get("status") == "done" else None
+                # Null rules out recovery, even with an old publication proof.
+                # An absent key identifies a render started by an older release.
+                kwargs["_prior_done"] = get_recovery_digest(receipt) if receipt else None
             if audio_source is not None:
                 if "speech_retry_attempts" in chunk:
                     kwargs.setdefault("speech_retry_attempts", None)
@@ -2400,7 +2440,7 @@ class ProjectManager:
                     self._save_chunks_locked(chunks, uids_backfilled=bool(chunk.get("uid")),
                         retained_update_uid=uid if RETAINED_TAKE_KEY in kwargs else None,
                         before_replace=before_update)
-            return chunk
+            return ChunkStatusJournal.get_row_for_save(chunk)
 
     def _publish_generated_chunk_audio(self, chunk, temp_path, speaker, recovery_parent=None, publication_admission=None):
         """Convert privately, then attach/promote audio only to unchanged inputs."""
@@ -2767,12 +2807,15 @@ class ProjectManager:
                 current = self._update_chunk_fields_by_uid(chunk.get("uid"), expected_chunk=chunk)
                 if current is not None and current.get("status") == "generating":
                     retry_fields = {} if speech_retry_attempts is None else {"speech_retry_attempts": speech_retry_attempts}
+                    status = chunk.get("status", "pending")
+                    if status == "generating" or (status == "done" and not self.can_restore_prior_done(current)):
+                        status = "pending"
                     # Revalidate the claim under the chunk mutex, immediately
                     # before the write: a successor may have installed its
                     # claim while this obsolete worker waited for that lock.
                     return self._update_chunk_fields_by_uid(
                         chunk.get("uid"), expected_chunk=chunk, required_status="generating",
-                        status=(chunk.get("status", "pending") if chunk.get("status") != "generating" else "pending"),
+                        status=status, expected_fields=current,
                         error=chunk.get("error"), before_update=ensure_audio_generation_claim_current,
                         **retry_fields)
                 if current is not None:
@@ -2792,28 +2835,12 @@ class ProjectManager:
             if idx in done_indices:
                 continue
             chunk = get_captured_chunk(captured, idx)
-            if get_audio_generation_owner() is not None:
-                # One owner admission covers the entire read/reset; cancellation
-                # may arrive while cleanup waits, and stale owners cannot reset.
-                current = self._restore_cancelled_generation(chunk) if chunk else None
-                if current is None:
-                    failed.append((idx, GENERATION_INPUTS_CHANGED))
-                else:
-                    count += 1
-                continue
-            current = (self._update_chunk_fields_by_uid(chunk.get("uid"), expected_chunk=chunk)
-                       if chunk else None)
+            # Owned and direct workers both need the saved take check. A queued
+            # worker may never have entered generating, in which case this only reads.
+            current = self._restore_cancelled_generation(chunk) if chunk else None
             if current is None:
                 failed.append((idx, GENERATION_INPUTS_CHANGED))
-            elif current.get("status") == "generating":
-                updated = self._update_chunk_fields_by_uid(
-                    chunk["uid"], expected_chunk=chunk, required_status="generating", status="pending")
-                if updated is None:
-                    failed.append((idx, GENERATION_INPUTS_CHANGED))
-                else:
-                    count += 1
             else:
-                # A cancelled queued worker never changed the captured row.
                 count += 1
         return count, failed
 
@@ -4638,7 +4665,7 @@ class ProjectManager:
             results["failed"].extend(oom_failed)
             break
 
-        # Reset remaining "generating" chunks to "pending" on cancel.
+        # Settle any remaining interrupted renders on cancel.
         if cancelled:
             done_indices = set(results["completed"]) | {idx for idx, _ in results["failed"]}
             reset_count, stale_failures = self._reset_captured_generations(
@@ -5161,7 +5188,7 @@ class ProjectManager:
                 if progress_callback:
                     progress_callback(len(results["completed"]), len(results["failed"]), total)
 
-        # Reset remaining "generating" chunks to "pending" on cancel or completion
+        # Settle any remaining interrupted renders on cancel or completion.
         done_indices = set(results["completed"]) | {idx for idx, _ in results["failed"]}
         reset_count, stale_failures = self._reset_captured_generations(
             captured, indices, done_indices)

@@ -326,8 +326,15 @@ def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, book_to
     speech = row.get('speech_verification')
     if isinstance(speech, dict) and speech.get('status') == 'corroborated_content_difference':
         return 'pending'
-    if not isinstance(row.get('audio_path'), str) or not row['audio_path']:
+    if not manager.is_line_audio_path(row.get('audio_path')):
         return 'pending'
+    if '_prior_done' in row:
+        if not manager.can_restore_prior_done(row):
+            return 'pending'
+        if row.get('take_publication') is None:
+            return 'done'
+    # Older interrupted rows have no prior status. Only the original
+    # publication checks can prove their selected audio.
     if row.get('take_publication') is None:
         return 'pending'
     try:
@@ -348,7 +355,8 @@ def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, book_to
         full_path = manager.get_existing_chunk_audio_path(row)
         if full_path is None:
             return 'pending'
-        validate_generated_audio(full_path, f'interrupted chunk {index}')
+        if '_prior_done' not in row:
+            validate_generated_audio(full_path, f'interrupted chunk {index}')
     except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError):
         return 'pending'
     return 'done'
@@ -362,8 +370,13 @@ def get_interrupted_chunk_statuses(manager, chunks):
     lines = [index for index, row in enumerate(chunks)
              if isinstance(row, dict) and row.get('status') == 'generating']
     statuses = dict.fromkeys(lines, 'pending')
-    if not any(chunks[index].get('audio_path') and chunks[index].get('take_publication') is not None
-               for index in lines):
+    for index in lines:
+        row = chunks[index]
+        if '_prior_done' in row and row.get('take_publication') is None:
+            statuses[index] = get_interrupted_chunk_status(manager, chunks, index)
+    lines = [index for index in lines if chunks[index].get('audio_path')
+             and chunks[index].get('take_publication') is not None]
+    if not lines:
         return statuses
     try:
         book_token = get_book_operation_token(manager.root_dir)
@@ -375,5 +388,5 @@ def get_interrupted_chunk_statuses(manager, chunks):
         logging.getLogger(__name__).warning(
             'Interrupted lines could not be compared with their recordings (%s); they are pending again.',
             type(error).__name__)
-        return dict.fromkeys(lines, 'pending')
+        statuses.update(dict.fromkeys(lines, 'pending'))
     return statuses

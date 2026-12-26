@@ -20170,6 +20170,15 @@
     , "tests.test_render_identity_registry.TakeReceiptProjectionTests.test_new_receipt_restores_metadata_only_edit_but_refuses_effective_change"
     , "tests.test_render_identity_registry.TakeReceiptProjectionTests.test_unknown_and_tampered_receipts_stay_unproven"
   ]
+  , "test_render_recovery": [
+    "tests.test_render_recovery.RenderRecoveryTests.test_bad_files_never_prove_a_finished_take_even_on_live_cancel"
+    , "tests.test_render_recovery.RenderRecoveryTests.test_edits_and_settlement_retire_the_marker_in_snapshot_and_journal"
+    , "tests.test_render_recovery.RenderRecoveryTests.test_only_the_same_finished_take_survives_restart"
+    , "tests.test_render_recovery.RenderRecoveryTests.test_pending_or_failed_line_cannot_reuse_a_real_publication_receipt"
+    , "tests.test_render_recovery.RenderRecoveryTests.test_replacement_during_decode_cannot_be_marked_done"
+    , "tests.test_render_recovery.RenderRecoveryTests.test_restart_from_the_writes_before_each_provider_call"
+    , "tests.test_render_recovery.RenderRecoveryTests.test_unowned_worker_cleanup_keeps_the_old_take"
+  ]
   , "test_repair_candidate_reference_text": [
     "tests.test_repair_candidate_reference_text.RepairCandidateReferenceTextTests.test_returns_copy_with_matching_text"
   ]
