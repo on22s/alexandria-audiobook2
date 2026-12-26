@@ -6205,6 +6205,8 @@ _DIVIDER_VARIATION_SELECTORS = frozenset("\ufe0e\ufe0f")
 _DIVIDER_WRAPPERS = dict(itertools.chain.from_iterable(BRACKET_SHAPES.values())) | {"(": ")", "（": "）", "{": "}"}
 _DIVIDER_FRAME_EDGE = re.compile(
     rf"(?=[{re.escape(''.join(_DIVIDER_WRAPPERS))}])|(?<=[{re.escape(''.join(_DIVIDER_WRAPPERS.values()))}])")
+# One ornament can hold several signs, e.g. "* * *". The voice makes one pause of them.
+_DIVIDER_PAUSES = re.compile(rf"{SCENE_BREAK_MARKER}(?:\s*{SCENE_BREAK_MARKER})*")
 
 
 def _is_divider_only_text(text, *, for_source=False):
@@ -6474,24 +6476,34 @@ def _map_divider_source_positions(non_div_source, out_non_div, positions):
     return mapped
 
 
-def _get_inline_divider_word_positions(text):
-    """Locate the audible dividers on lines with words, using the voice's reading."""
-    positions, offset = set(), 0
-    for line in text.splitlines():
-        words = [word for word, _, _ in _get_divider_words(line)]
-        if not words:
+def _get_divider_pause_counts(rows):
+    """Count pauses by the number of words before them, regardless of speaker."""
+    from utils import is_nonverbal_text
+
+    counts, offset = Counter(), 0
+    for text in rows:
+        # Speech attaches a nonverbal row (even "…") to the preceding words.
+        # The same punctuation inside a longer row need not make a pause.
+        if offset and text.strip() and is_nonverbal_text(text):
+            counts[offset] += 1
             continue
-        parts = get_scene_break_text(line).split(SCENE_BREAK_MARKER)
-        if len(parts) > 1:
-            groups = [[word for word, _, _ in _get_divider_words(part)] for part in parts]
-            if [word for group in groups for word in group] != words:
-                return None  # The speech reading changed the anchors on this line.
-            position = offset
-            for group in groups[:-1]:
-                position += len(group)
-                positions.add(position)
-        offset += len(words)
-    return positions
+        for line in text.splitlines():
+            words = [word for word, _, _ in _get_divider_words(line)]
+            if not words:
+                if _is_divider_only_text(line) or (offset and is_scene_break_ornament(line)):
+                    counts[offset] += 1
+                continue
+            parts = _DIVIDER_PAUSES.split(get_scene_break_text(line))
+            if len(parts) > 1:
+                groups = [[word for word, _, _ in _get_divider_words(part)] for part in parts]
+                if [word for group in groups for word in group] != words:
+                    return None  # The speech reading changed the anchors on this line.
+                position = offset
+                for group in groups[:-1]:
+                    position += len(group)
+                    counts[position] += 1
+            offset += len(words)
+    return counts
 
 
 def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, unquoted_must_be_narrator=True):
@@ -6581,49 +6593,15 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         missing.extend(drops)
 
     def has_moved_divider():
-        # A reply may join printed signs into one line, or put them beside
-        # prose. If the same signs still separate the same words, none moved.
-        same_words = book_words == reply_words
-        reply_starts = [start for _, start, _ in typed]
+        # The listener hears a pause in any row and with any sign. If two words
+        # have more pauses between them than in the book, one of them moved.
         unquoted = "".join(" " if at in quote_marks else c for at, c in enumerate(source_text))
-
-        def is_accounted_for(pos):
-            if pos in covered:
-                return True
-            if not same_words:
-                return False
-            left, right = gap(book, pos, len(source_text))
-            lo, hi = gap(typed, pos, len(reply))
-            return "".join(unquoted[left:right].split()) == "".join(reply[lo:hi].split())
-
-        literals = Counter(line.strip() for line in unquoted.splitlines())
-        literals.subtract(text for _, _, text in breaks)
-        offset = 0
-        for line in reply.splitlines(keepends=True):
-            start = offset + len(line) - len(line.lstrip())
-            offset += len(line)
-            if not eligible(row_at(start)) or not _is_divider_only_text(line):
-                continue
-            pos = bisect.bisect_left(reply_starts, start)
-            if pos in covered:
-                continue
-            if line.strip() in literals:
-                if not literals[line.strip()]:
-                    return True
-                literals[line.strip()] -= 1
-            elif not is_accounted_for(pos):
-                return True
-
-        # A changed sign can still give the same pause as in the book.
-        inline = _get_inline_divider_word_positions(reply)
-        if inline is None:
+        heard = _get_divider_pause_counts(row["text"] for row in entries)
+        printed = _get_divider_pause_counts(unquoted.splitlines())
+        if heard is None or printed is None:
             return True
-        unaccounted = {pos for pos in inline if not is_accounted_for(pos)}
-        if not unaccounted:
-            return False
-        source_inline = _get_inline_divider_word_positions(source_text) or set()
-        matched = _map_divider_source_positions(book_words, reply_words, source_inline)
-        return bool(unaccounted.difference(pos for _, pos in matched))
+        allowed = {pos: printed[at] for at, pos in _map_divider_source_positions(book_words, reply_words, printed)}
+        return any(count > allowed.get(pos, 0) for pos, count in heard.items() if pos not in covered)
 
     # Keep a displaced pause where the reply put it instead of adding a second one.
     if missing and has_moved_divider():

@@ -2,7 +2,7 @@
 import copy
 import unittest
 
-from hypothesis import example, given, strategies as st
+from hypothesis import assume, example, given, strategies as st
 
 import pass_quality as pq
 from tests import hypothesis_profile  # noqa: F401 - register and load the bounded CI profile
@@ -36,6 +36,16 @@ class DividerPropertyTests(unittest.TestCase):
         self.assertTrue(found)
         for name, configured in found.items():
             self.assertIs(configured, hypothesis_profile.ACTIVE_SETTINGS, name)
+
+    @given(first=_SENTENCE, second=_SENTENCE, last=_SENTENCE,
+           moved=st.sampled_from(("* * *.", "👍🏻", "🌲 🌲 🌲")),
+           gap=st.sampled_from(("\n", "\n\n", "\n  \n")))
+    @example(first="Mara walked through the garden.", second="Bob closed the door.", last="Mara opened the window.",
+             moved="* * *.", gap="\n\n")
+    def test_a_standalone_pause_at_a_new_gap_blocks_another_insertion(self, first, second, last, moved, gap):
+        source = "\n\n".join((first, "***", second, last))
+        reply = [{"type": "NARRATOR", "text": gap.join((first, second, moved, last))}]
+        self.assertIs(reply, pq.get_divider_reconciled_rows(source, reply))
 
     @given(first=_SENTENCE, second=_SENTENCE, source_div=_SOURCE_DIVIDERS, edit=_REWRITE_DIVIDERS,
            with_system=st.booleans())
@@ -118,6 +128,22 @@ class DividerPropertyTests(unittest.TestCase):
         saved = pq.get_divider_reconciled_rows(source, [row])
         self.assertEqual(["Rain fell.", *breaks, "Snow fell."],
                          [line for new in saved for line in new["text"].splitlines() if line])
+
+    @given(sentences=st.lists(st.tuples(_SENTENCE, st.booleans()), min_size=3, max_size=6), printed=st.integers(1, 5),
+           moved=st.integers(0, 5), glyph=st.sampled_from(("***", "* * *", "■", "◆")),
+           place=st.sampled_from(("{sign}\n\n{text}", "{text}\n\n{sign}", "{sign} {text}", "{text} {sign}")))
+    @example(sentences=[("Rain fell.", False), ("Snow covered the pier.", False), ("Run now!", True)],
+             printed=1, moved=2, glyph="***", place="{text}\n\n{sign}")
+    @example(sentences=[("Rain fell.", False), ("Snow covered the pier.", False), ("The wind blew.", False)],
+             printed=1, moved=1, glyph="■", place="{text} {sign}")
+    def test_a_divider_at_another_sentence_is_never_doubled(self, sentences, printed, moved, glyph, place):
+        printed, moved = printed % len(sentences), moved % len(sentences)
+        assume(moved + (not place.startswith("{sign}")) != printed)
+        lines = [f"“{text}”" if spoken else text for text, spoken in sentences]
+        source = "\n\n".join([*lines[:printed], "***", *lines[printed:]])
+        rows = [{"type": "SPOKEN" if spoken else "NARRATOR", "text": text} for text, spoken in sentences]
+        rows[moved]["text"] = place.format(sign=glyph, text=rows[moved]["text"])
+        self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
 
     @given(first=_SENTENCE, second=_SENTENCE, quotes=_QUOTE_PAIRS,
            blank=_CENSORED_BLANKS, bad_edit=_BAD_CENSORED_EDITS)
