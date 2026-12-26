@@ -138,6 +138,23 @@ class GermanCutClosingMarkTests(unittest.TestCase):
             chunks_split[1], rows_split, quote_analysis=bare, auto_quote_roles=True,
         )["passed"])
 
+    def test_wrapped_row_before_exact_repeat_keeps_both_rows_in_order(self):
+        repeated = ["Mara sagte: „Warte", "am\nTor. am Tor.“ Sie ging."]
+        repeated_rows = [
+            {"type": "SPOKEN", "text": "am Tor."},
+            {"type": "SPOKEN", "text": "am Tor.“"},
+            {"type": "NARRATOR", "text": "Sie ging."},
+        ]
+        for mode in ("auto", "llm", "lexical"):
+            analysis = list(pq.iter_chunk_quote_analyses(repeated, auto_quote_roles=(mode == "auto")))[1]
+            with self.subTest(repeated_mode=mode):
+                calls, result = _run_segment(repeated[1], analysis, repeated_rows, segmentation=mode)
+                self.assertEqual(1, calls)
+                expected = copy.deepcopy(repeated_rows)
+                if mode == "auto":
+                    expected[1]["text"] = "am Tor."
+                self.assertEqual(expected, result)
+
     def test_german_cut_opening_mark_at_chunk_end_is_stripped_and_accepted(self):
         chunks = ["Mara turned. „Wait for me", "by the gate.“ He left."]
         a0 = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[0]
@@ -183,6 +200,25 @@ class GermanCutClosingMarkTests(unittest.TestCase):
         spelled_mid = pq.get_book_spelled_rows(chunks_both[1], rows_mid, a_mid)
         self.assertEqual("by the gate.", spelled_mid[0]["text"])
         self.assertEqual("Come", spelled_mid[2]["text"])
+
+    def test_cut_opener_after_speech_with_a_different_closer(self):
+        mixed = ["Mara sagte: „Warte", "am Tor.” Dann sagte sie: „Ich komme", "gleich.“"]
+        mixed_rows = [
+            {"type": "SPOKEN", "text": "am Tor."},
+            {"type": "NARRATOR", "text": "Dann sagte sie:"},
+            {"type": "SPOKEN", "text": "„Ich komme"},
+        ]
+        for mode in ("auto", "llm", "lexical"):
+            analysis = list(pq.iter_chunk_quote_analyses(mixed, auto_quote_roles=(mode == "auto")))[1]
+            bare = {k: v for k, v in analysis.items() if k != "outer_quote_closers"}
+            expected = copy.deepcopy(mixed_rows)
+            if mode == "auto":
+                expected[2]["text"] = "Ich komme"
+            for info in (analysis, bare):
+                with self.subTest(mode=mode, has_offsets="outer_quote_closers" in info):
+                    calls, result = _run_segment(mixed[1], info, mixed_rows, segmentation=mode)
+                    self.assertEqual(1, calls)
+                    self.assertEqual(expected, result)
 
     def test_german_inch_mark_inside_carried_speech_is_preserved_not_stripped(self):
         chunks = ["Mara turned. „The board is", "6“ wide.“ He left."]

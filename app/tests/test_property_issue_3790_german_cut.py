@@ -45,6 +45,37 @@ class GermanCutQuotePropertyTests(unittest.TestCase):
         self.assertEqual(f"{tail}{punct}", spelled[0]["text"])
         self.assertEqual(f"{after}.", spelled[1]["text"])
 
+    @given(phrase=_PHRASE, gap=st.sampled_from(("\n", "\r\n", "\t", "  ")), auto_roles=st.booleans())
+    @example(phrase="am Tor", gap="\n", auto_roles=True)
+    def test_wrapped_repeat_strips_only_the_final_closer(self, phrase, gap, auto_roles):
+        wrapped = phrase.replace(" ", gap, 1)
+        chunks = ["Mara sagte: „Warte", f"{wrapped}. {phrase}.“ Sie ging."]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=auto_roles))[1]
+        rows = [
+            {"type": "SPOKEN", "text": f"{phrase}."},
+            {"type": "SPOKEN", "text": f"{phrase}.“"},
+            {"type": "NARRATOR", "text": "Sie ging."},
+        ]
+        report = pq.validate_segment_quality(chunks[1], rows, quote_analysis=analysis, auto_quote_roles=auto_roles)
+        self.assertTrue(report["passed"], report["findings"])
+        self.assertEqual([rows[0], rows[0], rows[2]], pq.get_book_spelled_rows(chunks[1], rows, analysis))
+
+    @given(phrase=_PHRASE, auto_roles=st.booleans())
+    @example(phrase="Ich komme", auto_roles=True)
+    def test_cut_opener_is_independent_of_the_previous_closer(self, phrase, auto_roles):
+        rows = [
+            {"type": "SPOKEN", "text": "am Tor."},
+            {"type": "NARRATOR", "text": "Dann sagte sie:"},
+            {"type": "SPOKEN", "text": f"„{phrase}"},
+        ]
+        for closer in ("“", "”"):
+            chunks = ["Mara sagte: „Warte", f"am Tor.{closer} Dann sagte sie: „{phrase}", "gleich.“"]
+            analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=auto_roles))[1]
+            report = pq.validate_segment_quality(chunks[1], rows, quote_analysis=analysis, auto_quote_roles=auto_roles)
+            self.assertTrue(report["passed"], report["findings"])
+            self.assertEqual([*rows[:2], {"type": "SPOKEN", "text": phrase}],
+                             pq.get_book_spelled_rows(chunks[1], rows, analysis))
+
     @given(lead=_PHRASE, head=_PHRASE, tail=_PHRASE, punct=_END_PUNCT, after=_PHRASE)
     @example(lead="Mara turned", head="Wait for me", tail="by the gate", punct=".", after="He left")
     def test_cut_german_opening_mark_kept_on_spoken_row_passes_and_restores_clean_text(

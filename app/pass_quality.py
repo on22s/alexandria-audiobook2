@@ -6195,19 +6195,13 @@ def _split_spelling_gap(source, start, end, tail, head, silent):
 
 def _match_source_slice(source, text, cursor):
     """-> (start, end) of `text` in `source` from `cursor` (exact or collapsed whitespace), else None."""
-    if not text:
-        return None
-    at = source.find(text, cursor)
-    if at >= 0:
-        return at, at + len(text)
     parts = text.split()
     if not parts:
         return None
-    pattern = r"\s+".join(re.escape(part) for part in parts)
-    match = re.search(pattern, source[cursor:])
-    if match is None:
-        return None
-    return cursor + match.start(), cursor + match.end()
+    # A later exact repeat must not jump over an earlier wrapped row.
+    pattern = re.compile(r"\s+".join(re.escape(part) for part in parts))
+    match = pattern.search(source, cursor)
+    return match.span() if match is not None else None
 
 
 def _get_german_cut_boundary_marks(source, analysis):
@@ -6222,7 +6216,7 @@ def _get_german_cut_boundary_marks(source, analysis):
     if len(quote_source) != len(source):
         quote_source = source
     info = analysis
-    if has_initial and "outer_quote_closers" not in analysis and "“" in quote_source:
+    if has_initial and "outer_quote_closers" not in analysis and ("“" in quote_source or "”" in quote_source):
         info = analyze_outer_quote_regions(
             quote_source,
             initial_depth=analysis["initial_depth"],
@@ -6232,16 +6226,17 @@ def _get_german_cut_boundary_marks(source, analysis):
         )
     pairs = info.get("outer_quote_pairs") or ()
     paired_closers = {right for _, right, *_ in pairs}
-    carried_close = None
+    carried_end = None
     if has_initial:
-        carried_close = next(
+        # The incoming speech can use a different closer from the outgoing one.
+        carried_end = next(
             (pos for pos in info.get("outer_quote_closers") or ()
-             if pos not in paired_closers and 0 < pos < len(source) and quote_source[pos] == "“"),
+             if pos not in paired_closers and 0 <= pos < len(source)),
             None,
         )
     open_marks = []
     if has_initial:
-        limit = carried_close if carried_close is not None else len(source)
+        limit = carried_end if carried_end is not None else len(source)
         first_non_ws = len(quote_source) - len(quote_source.lstrip(" \t"))
         if first_non_ws + 1 < limit and quote_source[first_non_ws] == "„":
             open_marks.append(first_non_ws)
@@ -6251,9 +6246,9 @@ def _get_german_cut_boundary_marks(source, analysis):
                 at += 1
             if at + 1 < limit and quote_source[at] == "„":
                 open_marks.append(at)
-    if has_final and (not has_initial or carried_close is not None):
+    if has_final and (not has_initial or carried_end is not None):
         floor = max(
-            carried_close if carried_close is not None else -1,
+            carried_end if carried_end is not None else -1,
             max(paired_closers, default=-1),
         ) + 1
         first_open = quote_source.find("„", floor)
@@ -6265,6 +6260,8 @@ def _get_german_cut_boundary_marks(source, analysis):
                     at += 1
                 if at + 1 < len(source) and quote_source[at] == "„":
                     open_marks.append(at)
+    # A closer at offset zero has no speech text before it in this chunk.
+    carried_close = carried_end if carried_end and quote_source[carried_end] == "“" else None
     return carried_close, tuple(sorted(set(open_marks)))
 
 
