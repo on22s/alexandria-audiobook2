@@ -23558,6 +23558,16 @@
     , "tests.test_silent_word_characters.SpeechPreparationTests.test_speech_text_never_contains_the_characters"
     , "tests.test_silent_word_characters.SpeechPreparationTests.test_text_without_the_characters_is_unchanged"
   ]
+  , "test_silent_word_characters_import": [
+    "tests.test_silent_word_characters_import.SilentWordImportTests.test_both_import_modes_register_the_same_code_and_source"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_broken_package_imports_cannot_pick_up_flat_helpers"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_compare_writes_the_accepted_source_without_pythonpath"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_mixed_imports_share_the_registry_and_windows_wrappers"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_package_import_refuses_a_cached_unrelated_flat_module"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_reimporting_an_alias_keeps_one_finder_and_ignores_other_modules"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_reloading_package_helpers_keeps_sources_and_windows_wrappers"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_simultaneous_imports_share_all_three_modules"
+  ]
   , "test_simd_benchmark": [
     "tests.test_simd_benchmark.SimdBenchmarkTests.test_scalar_and_numpy_audio_metrics_match"
     , "tests.test_simd_benchmark.SimdBenchmarkTests.test_summary_rejects_fake_baseline"
@@ -25817,8 +25827,10 @@
     , "tests.test_take_code_identity.RealEditTests.test_every_covered_definition_counts"
     , "tests.test_take_code_identity.RealEditTests.test_every_import_line_of_a_covered_file_counts"
     , "tests.test_take_code_identity.RealEditTests.test_functions_outside_the_identity_do_not_count"
+    , "tests.test_take_code_identity.RenderTraceTests.test_a_render_after_package_reload_traces_file_calls_and_imports"
     , "tests.test_take_code_identity.RenderTraceTests.test_a_render_with_the_replaced_file_calls_of_windows_runs_only_covered_code"
     , "tests.test_take_code_identity.RenderTraceTests.test_renders_run_only_covered_code"
+    , "tests.test_take_code_identity.RenderTraceTests.test_the_trace_rejects_a_reload_target_or_a_returned_spec"
     , "tests.test_take_code_identity.RenderTraceTests.test_the_trace_reports_code_that_the_identity_misses"
     , "tests.test_take_code_identity.ReviewTests.test_every_boundary_still_stops_something"
     , "tests.test_take_code_identity.ReviewTests.test_every_library_that_the_running_app_can_import_is_reviewed"
