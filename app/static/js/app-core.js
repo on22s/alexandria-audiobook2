@@ -10214,12 +10214,18 @@
                     return;
                 }
             }
-            tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            scrollEditorChunkRowIntoView(tr);
             tr.classList.add('table-info');
             setTimeout(() => { tr.classList.remove('table-info'); }, 2000);
         }
 
         // --- Editor Tab ---
+        function scrollEditorChunkRowIntoView(row) {
+            // While a long smooth jump crosses unmeasured batches, their
+            // heights can change enough to leave the target off screen.
+            row.scrollIntoView({behavior: 'instant', block: 'center'});
+        }
+
         let isPlayingSequence = false;
         let playbackSequenceEpoch = 0;
         let sequencePauseTimer = null;
@@ -10256,6 +10262,8 @@
                         // Scrolling past a line must not accumulate unused players.
                         const button = target._chunkPlayButton;
                         button.dataset.src = target.getAttribute('src');
+                        // The detached button missed any language changes.
+                        applyUiCatalog(button);
                         window._chunkPlayerObserver.unobserve(target);
                         target.replaceWith(button);
                         window._chunkPlayerObserver.observe(button);
@@ -11593,7 +11601,7 @@
                 const tr = audio.closest('tr');
                 document.querySelectorAll('tr').forEach(r => r.classList.remove('table-primary'));
                 tr.classList.add('table-primary');
-                tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                scrollEditorChunkRowIntoView(tr);
 
                 const ready = () => {
                     if (!isCurrentSequence()) { return; }

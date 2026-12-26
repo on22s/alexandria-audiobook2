@@ -231,6 +231,14 @@ def _load_rendered_fixture():
             Math.abs(cell.getBoundingClientRect().left - heads[i].getBoundingClientRect().left) < 1),
         scrollable: review.scrollHeight > review.clientHeight && getComputedStyle(review).overflowY === 'auto',
     };
+    // A filtered batch can be empty. Remembering that height would collapse
+    // the unfiltered list until each offscreen batch comes back into view.
+    const table = tbody.closest('table');
+    table.classList.add('drift-only');
+    out.longBook.filteredSize = getComputedStyle(tbody).containIntrinsicBlockSize;
+    out.longBook.filteredVisibility = getComputedStyle(tbody).contentVisibility;
+    table.classList.remove('drift-only');
+    out.longBook.restoredSize = getComputedStyle(tbody).containIntrinsicBlockSize;
     findings.style.height = '';
 
     // #3521: measure all 5 WCAG contrast surfaces.
@@ -777,6 +785,9 @@ class UiThemesContrastTests(unittest.TestCase):
         layout = self.data["longBook"]
         self.assertNotEqual("table-row", layout["layout"])
         self.assertEqual("auto", layout["visibility"])
+        self.assertEqual("none", layout["filteredSize"])
+        self.assertEqual("visible", layout["filteredVisibility"])
+        self.assertTrue(layout["restoredSize"].startswith("auto "), layout)
         self.assertTrue(layout["aligned"])
         self.assertTrue(layout["scrollable"])
 

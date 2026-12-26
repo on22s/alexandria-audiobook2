@@ -503,7 +503,7 @@ for(const [tag] of body.innerHTML.matchAll(/<button class="chunk-action-btn[^>]*
 
     def test_editor_scroll_releases_only_unused_players_and_keeps_updated_sources(self):
         self.run_js(r'''
-let enter, timer;
+let enter, timer, locale = 'en';
 function flush(){if(timer){const run=timer;timer=null;run();}}
 const observed=new Set();
 ctx.IntersectionObserver=class {
@@ -513,6 +513,7 @@ ctx.IntersectionObserver=class {
 };
 // Install the real observer in a separate context to exercise its callbacks.
 const view={window:{},IntersectionObserver:ctx.IntersectionObserver, document:{createElement:tag=>player(tag)},
+    applyUiCatalog(button){button.locale=locale;},
     setTimeout(fn){timer=fn;return 1;},clearTimeout(){timer=null;}};
 function player(tag){
     return {tagName:tag.toUpperCase(),dataset:{},style:{},paused:true,readyState:0,isConnected:true,
@@ -534,7 +535,9 @@ assert.equal(audio.dataset.id,'17');assert.deepEqual([...observed],[audio]);
 audio.src='/next.wav?t=2';
 view.document.activeElement=audio;enter(audio,false);assert.strictEqual(current,audio);
 view.document.activeElement=null;audio.paused=false;enter(audio,false);assert.strictEqual(current,audio);
+locale='ja';
 audio.paused=true;enter(audio,false);assert.strictEqual(current,button);
+assert.equal(button.locale,'ja','a remounted button keeps the current language');
 assert.deepEqual([...observed],[button]);
 enter(button,true);assert.equal(current.src,'/next.wav?t=2');
 current.preload='metadata';enter(current,false);assert.equal(current.tagName,'AUDIO');
