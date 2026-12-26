@@ -910,7 +910,9 @@ class AutoQuoteRoleTests(unittest.TestCase):
 
     def test_sealed_predecessor_keeps_its_resolved_rows(self):
         source = ' '.join((FIRST, SECOND, LAST)).replace('Tavi', 'MIRA')
-        old_rows = worker.analyze_outer_quote_regions(source)["regions"]
+        # Auto without the quote classifier reads tagged single quotes like the other region modes (#3215).
+        old_rows = worker.analyze_outer_quote_regions(
+            source, auto_quote_roles=False, earlier_reading=False)["regions"]
         harness = _Harness({}, config=_config(custom_prompts=True), source_text=source)
         self.addCleanup(harness.close)
         canonical = script.three_pass_run_spec.canonical_spec

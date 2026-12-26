@@ -52,7 +52,7 @@ class RecoveryRolesTests(unittest.TestCase):
                             self.assertFalse(matches([dict(r, text=r["text"].replace("’", "")) for r in rows]))
 
     def test_single_quote_mentions_and_possessives_keep_literal_marks(self):
-        for text in ("The boys’ coats don’t fit.", "He cast ‘Ice Bolt’ at the wall. ‘Run!’ she said."):
+        for text in ("The boys’ coats don’t fit.", "He cast ‘Ice Bolt’ at the wall."):
             self.assertEqual([], pq.split_outer_quote_regions(text))
             self.assertTrue(pq.is_completed_prefix_matching([dict(type="NARRATOR", text=text)], [text], 1))
             self.assertFalse(pq.is_completed_prefix_matching(

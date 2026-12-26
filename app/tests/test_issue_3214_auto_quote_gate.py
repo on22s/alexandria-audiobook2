@@ -3878,7 +3878,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             said = ("+at the gate!", "-Idris said.")
             title = f"Idris hummed {quote('The Old Mill')} and sighed."
             for tail, verdict, wrongs in (
-                ([(f"at the gate!{right} {title}", "+at the gate!", "-" + title)], "ooX/ooo", (
+                ([(f"at the gate!{right} {title}", "+at the gate!", "-" + title)], "ooo/ooo", (
                     (2, "ooo/ooo", "+at the gate!", "-Idris hummed", "+The Old Mill", "-and sighed."),
                     (2, "ooX/XXX", "-at the gate!", "-" + title), (2, "ooX/XXX", "+at the gate!", "+" + title))),
                 ([(f"at the gate!{right} Idris said. {quote('Come in,')} he added.", *said, "+Come in,", "-he added.")],
@@ -3889,7 +3889,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                  "ooo/ooo", ((2, "ooX/ooo", *said, "-Come in.", "-The gulls cried."),
                              (2, "ooX/XXX", "-at the gate!", "-Idris said.", "+Come in.", "-The gulls cried."))),
                 ([(f"at the gate!{right} Idris said. ‘Come in,’ he added.", *said, "+‘Come in,’", "-he added.")], "ooX/ooo", (
-                    (2, "ooo/ooo", *said, "-‘Come in,’ he added."),
+                    (2, "ooX/XXX", *said, "-‘Come in,’ he added."),
                     (2, "ooX/XXX", "-at the gate!", "-Idris said.", "+‘Come in,’", "-he added."))),
                 *(([(f"at the gate!{right} Idris said. {half}", *said, "+" + half), (f"{rest} The gulls cried.", "+" + rest, "-The gulls cried.")],
                    "oooo/ooo", ((2, "ooXo/XXX", "+at the gate!", "+Idris said.", "+" + half),
@@ -4503,7 +4503,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_book(
             (("«…", "+«…"), ("—» Then “Stay quiet.\n\n“Meet me", "+—»", "-Then", "+Stay quiet.", "+Meet me"),
              ("there.” Idris hummed “The Old Grey Mare”", "+there.", "-Idris hummed", "+The Old Grey Mare")), "ooo/ooo",
-            (2, "ooX/ooo", "+there.", "-Idris hummed “The Old Grey Mare”"),
+            (2, "ooo/ooo", "+there.", "-Idris hummed “The Old Grey Mare”"),
             (2, "ooX/XXX", "-there.", "-Idris hummed", "+The Old Grey Mare"))
 
     def test_the_word_check_goes_on_with_the_turn_and_over_a_cut_pause_only(self):

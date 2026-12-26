@@ -1931,6 +1931,9 @@ class ModelSystemTests(unittest.TestCase):
         refused = {mode: (True, False, None) for mode in ("llm", "lexical", "auto")}
         turn = {"llm": (False, False, True), "lexical": (False, False, True), "auto": (True, False, False)}
         tie = {"llm": (False, False, True), "lexical": (False, False, True), "auto": (False, False, False)}
+        # #3215 reads the tagged single-quoted turn in the non-Auto modes too.
+        turn_single = {**turn, "llm": (True, False, False), "lexical": (True, False, False)}
+        tie_single = {**tie, "llm": (True, False, False), "lexical": (True, False, False)}
         # A reply that keeps a whole-quoted message's pair is refused.
         whole = {mode: (False, False, False) for mode in ("llm", "lexical", "auto")}
         free = {"llm": (True, True, None), "lexical": (True, True, None), "auto": (True, False, None)}
@@ -1942,32 +1945,31 @@ class ModelSystemTests(unittest.TestCase):
             # The `‘` after `now,` is no opener and touches no guillemet:
             # main does not read it, so it stays (#3130 round 15).
             ("tail", "Skill now, ‘ Dash «\" »‘", [{19, 22}], refused),
-            ("single_turn", "Quest »‘“”Run’« now”", [{19}], turn),
-            ("single_turn", "Quest »‘“”n’«”", [{13}], turn),
-            ("single_turn", "Quest »“”Run« now”", [{17}], turn),
+            ("single_turn", "Quest »‘“”Run’« now”", [{19}], turn_single),
+            ("single_turn", "Quest »‘“”n’«”", [{13}], turn_single),
+            ("single_turn", "Quest »“”Run« now”", [{17}], turn_single),
             ("tail", "Quest key «'« '“ ” …'» Run! »x3", [{11}, {14}], refused),
             ("single_turn", "System Quest path »Hero… ‘Dash gate\" “go— ring” 'Run!’ 「„the“. 6\"」« "
-                            "「Dash \"HP+10\" … »the« „the”,\" o'clock」, x3", [{35, 48}], turn),
-            ("single_turn", "System\" „HP+10\" HP+10\"‘ ＂\" \"” … ＂＂", [{6, 24}], turn),
-            ("single_turn", "Quest \" gold x2 ＂'em 'Tis ‘gold’ Dash 'Mrs. „\" HP+10\"”'＂", [{6, 45}], turn),
+                            "「Dash \"HP+10\" … »the« „the”,\" o'clock」, x3", [{35, 48}], turn_single),
+            ("single_turn", "System\" „HP+10\" HP+10\"‘ ＂\" \"” … ＂＂", [{6, 24}], turn_single),
+            ("single_turn", "Quest \" gold x2 ＂'em 'Tis ‘gold’ Dash 'Mrs. „\" HP+10\"”'＂", [{6, 45}], turn_single),
             # The row's trailing ` …` is read with it: a `«` that ends the
             # text would read as a closer.
             ("alone", "Notice path «„ ” key» « …", [{22}], refused),
             ("tail", "Notice path «„ ” key» « …", [{22}], refused),
             # Main reads the `'` after `‘` as no opener, so either `‘` or the
             # `'` before `’` is the stray: two readings, both checked.
-            ("single_turn", "Quest ‘'HP+10\"'’ \"’Twas\" x3", [{6}, {14}], turn),
+            ("single_turn", "Quest ‘'HP+10\"'’ \"’Twas\" x3", [{6}, {14}], turn_single),
             # Score14 finding 2: the smallest sets disagree, so both are read and
             # Auto refuses flip B (and the faithful reply one reading refuses).
-            ("single_turn", "Skill “„ring “ring mark“ Hero” done", [{6}, {13}], tie),
-            ("single_turn", "Quest „“ ring ring“ now", [{7}, {18}], tie),
+            ("single_turn", "Skill “„ring “ring mark“ Hero” done", [{6}, {13}], tie_single),
+            ("single_turn", "Quest „“ ring ring“ now", [{7}, {18}], tie_single),
             # Score14 finding 1: a word-final apostrophe closes no span, so main
             # does not read it. These rows need no mask; the verdicts are option off's.
             ("alone", "Quest ‘Find the ring’ for the Knights’ guild", [set()], free),
             ("inline", "Skill ‘Hunter’s Eye’ acquired, goin’ strong", [set()], free),
             ("tail", "Notice: the ‘Old Mill’ is closed till mornin’", [set()], free),
-            ("single_turn", "Title ‘Wolf Friend’ granted by the players’ vote", [set()],
-             {"llm": (True, True, True), "lexical": (True, True, True), "auto": (True, False, False)}),
+            ("single_turn", "Title ‘Wolf Friend’ granted by the players’ vote", [set()], turn_single),
             # Only `「` is unpaired; `‘ring’` keeps its marks, so Auto refuses flip A.
             ("inline", "「Notice ‘ring’ go— mornin’", [{0}], free),
             # Score14 finding 3: in the whole text `‘n’ x’` is one span (`rock
@@ -2002,7 +2004,7 @@ class ModelSystemTests(unittest.TestCase):
             # top-level empty `‘’` (34, 35) paired by main's scan, two 3-mark
             # sets suffice instead of six 4-mark sets. Auto refused the right reply until #3784.
             ("single_turn", 'Quest Hero… ‘“ "go— nothin’” „ 6" ‘’„o’”＂ gate',
-             [{15, 29, 40}, {15, 36, 40}], turn),
+             [{15, 29, 40}, {15, 36, 40}], turn_single),
             # Score15 finding 1 stray-free and context-loss rows: consistent as
             # written under main's single scan, so nothing is masked.
             ("tail", "Title ‘Lord ‘’ Lady’ granted", [set()], free),
@@ -2022,8 +2024,8 @@ class ModelSystemTests(unittest.TestCase):
             # quote leaves its role to the reply, but not the text outside (#2928).
             ("alone", "Status: Knights’ HP ‘+10, ‘rock ’n’ roll’ active", [{20}, {26}, {32}], free),
             ("alone", "Status: Knights’ HP ‘+10, ‘rock’n’ roll’ active", [{20}, {26}, {31}], free),
-            ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock ’n’ roll“ granted", [{11, 13}, {11, 30}], tie),
-            ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock’n’ roll“ granted", [{11, 13}, {11, 29}], tie),
+            ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock ’n’ roll“ granted", [{11, 13}, {11, 30}], tie_single),
+            ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock’n’ roll“ granted", [{11, 13}, {11, 29}], tie_single),
             ("inline", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
             # Auto reads `‘ … ’` whole here (#3784). Its role is only a guess, so no row of the chunk is checked, as for
             # `Status: ‘It is fine’ active`.
