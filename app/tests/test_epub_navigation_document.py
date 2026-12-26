@@ -536,6 +536,51 @@ class NavigationTextBoundsTests(unittest.TestCase):
                 self.assertEqual(UNLABELLED_CHAPTERS, text)
                 self.assertIn((member, 'missing_or_malformed_navigation'), navigation_sources(report))
 
+    @staticmethod
+    def _legacy_navigation_books(codec, title, depth):
+        declaration = f'<?xml version="1.0" encoding="{codec}"?>'.encode()
+        label = b'<em>' * depth + title + b'</em>' * depth
+        nav = (declaration + b'<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">'
+               b'<ol><li><a href="one.xhtml">' + label + b'</a></li></ol></nav></body></html>')
+        ncx = (declaration + b'<ncx><navMap><navPoint><navLabel><text>' + label
+               + b'</text></navLabel><content src="one.xhtml"/></navPoint></navMap></ncx>')
+        return (
+            ('nav.xhtml', navigation_epub(nav_body=nav)),
+            ('toc.ncx', _put_member(navigation_epub(
+                version='2.0', nav_properties=None, nav_in_spine=False, omit_nav_member=True,
+                include_ncx=True), 'toc.ncx', ncx)),
+        )
+
+    def test_over_limit_cp1251_navigation_cannot_warn_about_ambiguous_titles(self):
+        # Windows-1251 reads the UTF-8 bytes of Ÿ as Её.
+        for depth in (1, 65):
+            for member, book in self._legacy_navigation_books('windows-1251', 'Ÿ'.encode(), depth):
+                with self.subTest(member=member, depth=depth):
+                    text, report = extract(book)
+                    warnings = [row['reason'] for row in report['rows'] if row['kind'] == 'encoding_warning']
+                    if depth == 1:
+                        self.assertEqual('Её\n\n' + UNLABELLED_CHAPTERS, text)
+                        self.assertEqual(['ambiguous_navigation_encoding'], warnings)
+                    else:
+                        self.assertEqual(UNLABELLED_CHAPTERS, text)
+                        self.assertIn((member, 'missing_or_malformed_navigation'), navigation_sources(report))
+                        self.assertEqual([], warnings)
+
+    def test_discarded_legacy_contents_skip_label_recovery_and_warnings(self):
+        for codec, title in (('windows-1251', 'И'.encode()), ('windows-1252', 'Café Noël'.encode()),
+                             ('ISO-8859-1', 'Café Noël'.encode() + b'\x92'), ('x-unknown', 'Café Noël'.encode()),
+                             ('GBK', '尴尬'.encode()), ('Shift_JIS', '第一章'.encode('shift_jis'))):
+            for member, raw in self._legacy_navigation_books(codec, title, 65):
+                with self.subTest(codec=codec, member=member), patch.object(
+                        alexandria_alignment, 'get_epub_mixed_navigation_labels',
+                        side_effect=AssertionError('discarded contents reached label recovery')):
+                    text, report = extract(raw)
+                    self.assertEqual(UNLABELLED_CHAPTERS, text)
+                    self.assertIn((member, 'missing_or_malformed_navigation'), navigation_sources(report))
+                    self.assertFalse([r for r in report['rows'] if r['kind'] == 'encoding_warning'])
+                    self.assertNotIn('ambiguous_navigation_encoding', report)
+                    self.assertIn('text collection limits', report['readaloud_warning'])
+
     def test_sidebar_outside_the_toc_keeps_both_chapter_titles(self):
         sidebar = '<aside>' + '<div>' * 65 + '<p>About this edition.</p>' + '</div>' * 65 + '</aside>'
         toc = ('<nav epub:type="toc"><ol><li><a href="one.xhtml">A Cold Morning</a>'

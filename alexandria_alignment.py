@@ -3397,14 +3397,36 @@ def _get_visible_navigation_text(node):
     return ''.join(parts)
 
 
+def _get_bounded_toc_navigation(root):
+    nav = None if root.tag.rpartition('}')[2] == 'ncx' else get_toc_navigation(root)
+    if not is_epub_navigation_text_bounded(nav if nav is not None else root):
+        raise EpubMarkupRefusal('EPUB navigation exceeds its text collection limits.')
+    return nav
+
+
+def _check_legacy_navigation_limits(raw):
+    """Check the unmodified contents before looking for mixed labels or recovering UTF-8."""
+    encoding, usable = _decode_head_encoding(raw)
+    if usable and _get_epub_legacy_encoding(raw) is None:
+        return
+    # Either reading can supply labels. Replacement is only for the structural
+    # check, so an undecodable byte cannot hide a mixed label from the limits.
+    readings = (encoding, 'utf-8-sig') if usable and not raw.isascii() else (encoding,)
+    for codec in readings:
+        try:
+            # The caller bounds the archive member. Expat cannot stream every legacy codec.
+            root = ET.fromstring(raw.decode(codec, 'replace'))  # nosec B314
+        except ET.ParseError:
+            continue  # The regular reader owns malformed XML and encoding refusals.
+        _get_bounded_toc_navigation(root)
+
+
 def _get_navigation_headings_and_labels(text):
     """Return visible headings and label/target pairs in document order."""
     visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=True).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     root = ET.fromstring(visible)  # nosec B314
-    nav = get_toc_navigation(root)
-    if not is_epub_navigation_text_bounded(nav if nav is not None else root):
-        raise ValueError('EPUB navigation exceeds its text collection limits')
+    nav = _get_bounded_toc_navigation(root)
     if nav is not None:
         headings = []
         if is_epub_navigation_text_bounded(root, label_scope=lambda _, tag: tag in EPUB_HEADING_TAGS):
@@ -3441,7 +3463,9 @@ def _is_short_cp1251_cyrillic_tie(utf8, declared):
         return False
     def parse_visible(text):
         # The caller bounds the navigation member before parsing its visible XML.
-        return ET.fromstring(cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS).visible)  # nosec B314
+        root = ET.fromstring(cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS).visible)  # nosec B314
+        _get_bounded_toc_navigation(root)
+        return root
 
     try:
         u_root = parse_visible(utf8)
@@ -3655,6 +3679,10 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
 
 def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     """Keep links around mixed titles, but never narrate a mixed label."""
+    try:
+        _check_legacy_navigation_limits(raw)
+    except EpubMarkupRefusal:
+        return None, []
     ambiguous = []
     labels = get_epub_mixed_navigation_labels(
         raw, resource, include_titles=True, include_ambiguous=True,
@@ -3704,6 +3732,7 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
     Use the same navigation readings as narration. Replace mixed titles
     with a safe placeholder and refuse damaged prose or structural values.
     """
+    _check_legacy_navigation_limits(raw)
     # A repaired link does not establish the encoding of the rest of the file.
     ambiguous = []
     labels = get_epub_mixed_navigation_labels(

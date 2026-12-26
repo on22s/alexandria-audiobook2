@@ -82,6 +82,30 @@ def _preflight_member_specs(draw):
 class EpubPackagePropertyTests(unittest.TestCase):
     """Universal invariants for #4166 bounds, preflight, and fuzzy heading pruning."""
 
+    @example(depth=65, ncx=True)
+    @example(depth=62, ncx=False)
+    @example(depth=63, ncx=False)
+    @given(depth=st.integers(0, 85), ncx=st.booleans())
+    def test_legacy_label_recovery_starts_only_within_the_contents_depth_limit(self, depth, ncx):
+        label = '<em>' * depth + 'Ÿ' + '</em>' * depth
+        if ncx:
+            member = 'toc.ncx'
+            page = (f'<ncx><navMap><navPoint><navLabel><text>{label}</text></navLabel>'
+                    '<content src="c.xhtml"/></navPoint></navMap></ncx>')
+            levels = 5 + depth
+        else:
+            member = 'nav.xhtml'
+            page = ('<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">'
+                    f'<a href="c.xhtml">{label}</a></nav></body></html>')
+            levels = 2 + depth
+        raw = ('<?xml version="1.0" encoding="windows-1251"?>' + page).encode()
+        prepared, warnings = alexandria_alignment.get_epub_navigation_import_bytes(raw, member)
+        if levels > 64:
+            self.assertEqual((None, []), (prepared, warnings))
+        else:
+            self.assertIn('Её'.encode(), prepared)
+            self.assertEqual([{'resource': member, 'reason': 'ambiguous_navigation_encoding'}], warnings)
+
     @example(title='One', after='About this publication.')
     @given(title=_NON_ASCII_STR, after=_NON_ASCII_STR)
     def test_only_text_inside_the_toc_counts_towards_its_budget(self, title, after):
