@@ -346,7 +346,7 @@ class SpeechVerificationReceiptTests(unittest.TestCase):
             'word_boundary_normalization']
         self.assertIsNotNone(get_current_speech_verification_receipt(
             {**self.chunk,'speech_verification':four},'f'*64))
-        for ambiguity in (['unknown_reason'],['word_boundary_normalization']*5,
+        for ambiguity in ({'numeric_normalization':1},['unknown_reason'],['word_boundary_normalization']*5,
                           ['word_boundary_normalization']*2):
             with self.subTest(ambiguity=ambiguity):
                 bad=copy.deepcopy(receipt)

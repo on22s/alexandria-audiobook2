@@ -5,6 +5,7 @@ import hashlib
 import re
 import unicodedata
 
+from speech_numbers import _SPOKEN_CURRENCIES
 from word_timing import get_word_tokens
 
 # Exact word-boundary resplit and internal repeated/dropped/junk candidate checks
@@ -27,10 +28,8 @@ _CURRENCY_UNITS = frozenset((
     'dollar', 'dollars', 'cent', 'cents', 'pound', 'pounds', 'pence',
     'euro', 'euros', 'percent', 'degree', 'degrees',
 ))
-_CURRENCY_MODIFIERS = frozenset((
-    'us', 'canadian', 'australian', 'hong', 'kong', 'new', 'zealand',
-    'singapore', 'taiwan', 'british',
-))
+_DOLLAR_NAMES = frozenset(name.casefold() for name in _SPOKEN_CURRENCIES.values())
+_CURRENCY_MODIFIERS = frozenset(word for name in _DOLLAR_NAMES for word in name.split()) | {'british'}
 _CURRENCY_UNIT_WORDS = _CURRENCY_UNITS | _CURRENCY_MODIFIERS
 _KNOWN_WORD_BOUNDARY_VARIANTS = frozenset((
     (('all', 'right'), ('alright',)),
@@ -121,7 +120,8 @@ def _get_function_words(language=None):
 
 
 def _get_word_characters(tokens):
-    return ''.join(char for token in tokens for char in token if char.isalnum())
+    return ''.join(char for token in tokens for char in token
+                   if char.isalnum() or unicodedata.category(char) in ('Mn', 'Mc'))
 
 
 def _has_alnum(token):
@@ -186,18 +186,41 @@ def _is_junk_candidate_word(word, expected_counts, function_words):
             and word.replace("'", '') not in function_words)
 
 
-def _is_after_scaled_amount(wanted, index):
-    start = index
-    while start and wanted[start - 1] in _AMOUNT_SCALES:
-        start -= 1
-    return 0 < start < index and _has_digit([wanted[start - 1]])
+def _get_amount_start(rows, index):
+    """Return the token before any trailing scale words, or -1 at the start."""
+    while index and rows[index - 1][0] in _AMOUNT_SCALES:
+        index -= 1
+    return index - 1
 
 
-def _get_internal_insert_defect(hypothesis, expected_index, wanted,
+def _is_currency_reading(words, text, rows, index):
+    """Match a complete spoken unit to the symbol on the other side of the alignment."""
+    if not 1 <= len(words) <= 3 or words[-1] not in _CURRENCY_UNITS:
+        return False
+    amount = _get_amount_start(rows, index)
+    if amount < 0 or not (rows[amount][0].isnumeric() or rows[amount][0] in _NUMBER_WORDS):
+        return False
+    # The shared tokenizer splits grouped digits and decimal amounts.
+    while (amount and rows[amount][0].isdigit() and rows[amount - 1][0].isdigit()
+           and text[rows[amount - 1][2]:rows[amount][1]] in ('.', ',')):
+        amount -= 1
+    start = rows[amount][1]
+    symbol = text[start - 1:start]
+    name = ' '.join(words[:-1])
+    if symbol == '$' and words[-1] in ('dollar', 'dollars'):
+        if name and amount and rows[amount - 1][2] == start - 1:
+            return _SPOKEN_CURRENCIES.get(rows[amount - 1][0].upper(), '').casefold() == name
+        return not name or name in _DOLLAR_NAMES
+    if symbol == '£' and words[-1] in ('pound', 'pounds'):
+        return name in ('', 'british')
+    return symbol == '€' and not name and words[-1] in ('euro', 'euros')
+
+
+def _get_internal_insert_defect(hypothesis, expected_index, wanted_rows,
                                 observed_from, observed, expected_counts,
                                 function_words, note_flags):
     # Between two expected words, so a matched word stands on each side.
-    if not 0 < expected_index < len(wanted):
+    if not 0 < expected_index < len(wanted_rows):
         return None
     spoken = [word for offset, word in enumerate(hypothesis)
               if not note_flags[observed_from + offset]]
@@ -209,8 +232,9 @@ def _get_internal_insert_defect(hypothesis, expected_index, wanted,
             return 'repeated_phrase'
     # "£250" can come back as "250 pounds", "€20" as "20 euros", "#7" as
     # "number 7", and "£5 million" as "5 million pounds".
+    amount = _get_amount_start(wanted_rows, expected_index)
     if (_has_digit([observed[observed_from - 1], observed[observed_from + len(hypothesis)]])
-            or _is_after_scaled_amount(wanted, expected_index)):
+            or 0 <= amount < expected_index - 1 and _has_digit([wanted_rows[amount][0]])):
         return None
     if any(_is_junk_candidate_word(word, expected_counts, function_words) for word in spoken):
         return 'junk_insertion'
@@ -239,6 +263,37 @@ class SpeechComparisonUnavailable(ValueError):
     """An explicit comparison bound/notation prevents an honest whole comparison."""
 
 
+def _get_marked_word_tokens(text):
+    # Keep word_timing's apostrophe, silent-character and offset rules. Its
+    # \w skips marks, so mask them as word characters and restore in order,
+    # including literal underscores. Only optional vowel points may disappear.
+    masked = list(text)
+    replacements = []
+    base = ''
+    for index, char in enumerate(text):
+        category = unicodedata.category(char)
+        if not category.startswith('M'):
+            base = char
+            if char == '_':
+                replacements.append(char)
+            continue
+        name = unicodedata.name(char, '')
+        script = name.partition(' ')[0]
+        if (not base.isalpha() or not unicodedata.name(base, '').startswith(script + ' ')
+                or category not in ('Mn', 'Mc')):
+            raise SpeechComparisonUnavailable('unsupported_combining_notation')
+        if script in ('THAI', 'DEVANAGARI'):
+            replacements.append(char)
+        elif '\u064b' <= char <= '\u0652' or char == '\u0670' or name.startswith('HEBREW POINT '):
+            replacements.append('')
+        else:
+            raise SpeechComparisonUnavailable('unsupported_combining_notation')
+        masked[index] = '_'
+    original = iter(replacements)
+    return [(''.join(next(original) if char == '_' else char for char in word), start, end)
+            for word, start, end in get_word_tokens(''.join(masked))]
+
+
 def _get_validated_tokens_with_offsets(text):
     if not isinstance(text, str) or len(text) > MAX_TEXT:
         raise SpeechComparisonUnavailable('text_limit')
@@ -246,8 +301,9 @@ def _get_validated_tokens_with_offsets(text):
         raise SpeechComparisonUnavailable('invalid_unicode')
     normalized = unicodedata.normalize('NFC', text)
     if any(unicodedata.category(char).startswith('M') for char in normalized):
-        raise SpeechComparisonUnavailable('unsupported_combining_notation')
-    token_rows = get_word_tokens(normalized)
+        token_rows = _get_marked_word_tokens(normalized)
+    else:
+        token_rows = get_word_tokens(normalized)
     if len(token_rows) > MAX_TOKENS:
         raise SpeechComparisonUnavailable('token_limit')
     return normalized, token_rows
@@ -277,7 +333,8 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
     indices refer to NFC comparison tokens, never invented authored offsets.
     Callers keep exact source/expected/raw ASR bytes as separate bound evidence.
     """
-    wanted = get_comparison_tokens(expected)
+    wanted_text, wanted_rows = _get_validated_tokens_with_offsets(expected)
+    wanted = [word for word, _, _ in wanted_rows]
     observed_text, observed_rows = _get_validated_tokens_with_offsets(transcript)
     observed = [word for word, _, _ in observed_rows]
     if not wanted:
@@ -306,7 +363,12 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             raise SpeechComparisonUnavailable('diagnostic_block_limit')
         reference, hypothesis = wanted[left:right], observed[start:end]
         reasons = []
-        if _is_numeric(reference + hypothesis):
+        # An amount can align exactly while its unit appears as a separate
+        # insertion or deletion. Exclude only that unit from both the phrase
+        # checks and the length threshold, even on a six-word line.
+        currency = ((kind == 'insert' and _is_currency_reading(hypothesis, wanted_text, wanted_rows, left))
+                    or (kind == 'delete' and _is_currency_reading(reference, observed_text, observed_rows, start)))
+        if currency or _is_numeric(reference + hypothesis):
             reasons.append('numeric_normalization')
         if (ambiguity.intersection(reference) or
                 any(left < stop and begin < right for begin, stop in ambiguous_expected_regions)):
@@ -321,13 +383,22 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             observed=' '.join(hypothesis)[:MAX_SNIPPET],
             expected_tokens=reference, observed_tokens=hypothesis,
             ambiguity=reasons, transcript_repetition=bool(repeated))
+        blocks.append(block)
         if kind == 'insert':
-            defect = _get_internal_insert_defect(hypothesis, left, wanted,
+            if currency:
+                continue
+            if left < len(wanted) and hypothesis in (['hashtag'], ['hash', 'tag'], ['hash']):
+                offset = wanted_rows[left][1]
+                if offset and wanted_text[offset - 1] == '#':
+                    continue
+            defect = _get_internal_insert_defect(hypothesis, left, wanted_rows,
                 start, observed, expected_counts, function_words, note_flags)
             if defect:
                 block['internal_defect'] = defect
-        blocks.append(block)
         if kind == 'delete':
+            if currency:
+                block['unambiguous_deletions'] = []
+                continue
             # Keep the full opcode above, while isolating only protected tokens
             # from material deletion evidence. A name/number at the start of a
             # truncated tail must not exempt the rest of that tail.
