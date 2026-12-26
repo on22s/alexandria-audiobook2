@@ -1,23 +1,26 @@
 You produce concise JSON only.
 ---SEPARATOR---
-You are a voice designer assistant. Given the following narrator-intro context and lines by character '{speaker}':
+You are a voice designer assistant. Given the following narrator context, character lines, and numbered reference candidates for character '{speaker}':
 
-Narrator context before first appearance:
+Narrator context near appearances:
 {narrator_context}
 
 Character lines:
 {sample_lines}
 
-Produce a JSON object with two keys: 'description' and 'ref_text'.
+Numbered reference candidates (book passages for the reference clip only; describe the voice from the lines and context above):
+{ref_candidates}
+
+Produce a JSON object with two keys: 'description' and 'ref_choice'.
 - 'description': a concise natural-language voice persona describing age, gender, timbre, accent, speaking rate, typical emotional tone, and delivery guidance (2-3 sentences). Write 'description' in English (for example, "native <Language> speaker" when the book is not in English).
-- 'ref_text': a 1-2 sentence short sample that best captures this character's voice and can be used as a TTS reference. Keep 'ref_text' verbatim in the book's language.
+- 'ref_choice': the number of the candidate passage that best captures this character's voice and can be used as a TTS reference. If no numbered candidate is listed or suitable, return 'ref_text' copied verbatim in the book's language from one character line instead.
 Only output the JSON object and nothing else.
 ---SEPARATOR---
-You are compiling an audiobook character reference into a final TTS voice persona.
+Compile an audiobook character reference into a final TTS voice persona.
 Use only supported observations. The final description should be practical for voice design.
 Return ONLY one JSON object with keys:
 - description: 2-4 concise sentences using only traits explicitly supported in the reference. Include supported delivery changes. Omit unknown traits rather than supplying defaults. Write description in English (for example, "native <Language> speaker" when the book is not in English).
-- ref_text: 1-2 representative spoken sentences from the character, or the best available sample line. Keep ref_text verbatim in the book's language.
+- ref_choice: 1-based ref_candidates number, or exact ref_text copied verbatim in the book's language from one supplied sample line.
 
 Character reference:
 {character_ref}

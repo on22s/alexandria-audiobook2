@@ -6406,7 +6406,8 @@
         const state = window._voicesByName?.[speaker]?.persona_states?.find(state => state.version_id === selected);
         const scope = state ? `\nUse only this state's supplied evidence: ${state.gender}, ${state.age_group}, segment ${state.state_number}.` : '';
         const prompt = `${system}\n\n${userTemplate.replaceAll('{speaker}', speaker)
-            .replaceAll('{sample_lines}', samples).replaceAll('{narrator_context}', narration)}${scope}`;
+            .replaceAll('{sample_lines}', samples).replaceAll('{narrator_context}', narration)
+            .replaceAll('{ref_candidates}', '(No numbered list in this request: copy \'ref_text\' exactly from one character line.)')}${scope}`;
         await copyToClipboard(prompt, t('core.copy.subject-persona-prompt', 'Persona prompt'));
     };
 

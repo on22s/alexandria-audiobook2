@@ -146,7 +146,7 @@
             'review-user-prompt': {what: 'Template for each review batch. It must keep {context} and {batch}.'},
             'review-labels-only': {what: "Only correct each line's speaker and delivery labels; the script text is never rewritten, and a custom Review System or User prompt is ignored in favour of its own label prompt. Part of a completed review's identity, so changing it reviews the book again."},
             'persona-system-prompt': {what: 'System instruction for voice-persona generation, shared by basic and advanced modes.'},
-            'persona-user-prompt': {what: 'Template for a basic persona. It uses {speaker}, {narrator_context} and {sample_lines}.'},
+            'persona-user-prompt': {what: 'Template for a basic persona. It uses {speaker}, {narrator_context}, {sample_lines} and {ref_candidates}.'},
             'persona-reference-chars': {what: 'How much character evidence the advanced persona compilation may send per request. The model’s context may force smaller requests.'},
             'persona-unknown-network-context': {what: 'Use the allowance above for network models whose context size is unknown. Turn on only if the provider supports large requests; rejections fall back to smaller batches.'},
             'persona-advanced-prompt': {what: 'Template for the advanced persona compilation. It uses {character_ref}.'},
