@@ -151,7 +151,11 @@ class TestServerRequirementTests(unittest.TestCase):
                     self.assertIn(' --no-deps ', commands[position])
                     self.assertLessEqual({'requirements.txt', 'requirements-test.txt'},
                                          {name for command in names[:position] for name in command})
-        self.assertEqual(2, found, 'tests.yml and mutation.yml run the tests that need the server')
+        self.assertEqual(
+            3,
+            found,
+            'tests.yml, mutation.yml, and test-env-image.yml install the test server',
+        )
 
     def test_the_other_requirement_files_do_not_bring_the_server(self):
         """pip would then replace Pillow in every test job, and no command would fail."""
