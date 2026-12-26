@@ -178,6 +178,19 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
             ("said Nô. 7.", "NO", "NUMBER SEVEN"),
             ("said No. 7.", "NÓ", "NUMBER SEVEN"),
             ("asked Ch. Four.", "ĆH", "CHAPTER FOUR"),
+            ("said Sra. Vega.", "ŚRA", "ANA VEGA"),
+            ("said Sra. “Lola” Vega.", "ŚRA", "ANA VEGA"),
+            ("said Sra. 'Lola' Vega.", "ŚRA", "ANA VEGA"),
+            ("said Sra. 't Hooft. “Wait.”", "ŚRA", "LUCIA 'T HOOFT"),
+            ("replied Dra. Cruz.", "DRÁ", "ELENA CRUZ"),
+            ("said Srta. Silva.", "SŔTA", "LUCIA SILVA"),
+            ("said Mtr. Vale.", "MTŔ", "ANITA VALE"),
+            ("said Lú. Bernardo.", "LU", "LUCAS BERNARDO"),
+            ("said Dña. Vidal.", "DNA", "MARIA VIDAL"),
+            ("asked Jo. Álvarez.", "JÓ", "JOSE ALVAREZ"),
+            ("said Pág. 7.", "PAG", "PAGE SEVEN"),
+            ("said Sra.\r\nVega.", "ŚRA", "ANA VEGA"),
+            ("said Sra." + " " * 170 + "Vega.", "ŚRA", "ANA VEGA"),
         ):
             with self.subTest(tag=tag):
                 source = f"“Yes,” {tag}"
@@ -187,6 +200,34 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
                     self.ROW, [{"n": 0, "speaker": actual}],
                     source_text=source, known_names=cast)
                 self.assertTrue(right["passed"], right)
+
+    def test_period_needs_a_complete_tag_before_using_the_accent_match(self):
+        cast = {"JOSE", "MIRA"}
+        # The 160-character window includes the closing quote. Its end
+        # cannot supply a paragraph break when more text follows.
+        window = '” said José.'.ljust(160)
+        for ending, expected in (
+            ("” said José...", {}),
+            ('” said José. "Unfinished', {}),
+            ("” said José. “Go,” Mira said.", {0: "JOSE"}),
+            ("” said José. . .", {}),
+            ("” said José. Mira went out.", {}),
+            ("” said José.\r\nMira went out.", {}),
+            ("” said José.\n\n" + "Mira went out. " * 12, {0: "JOSE"}),
+            ("” said José.\u2029Mira went out.", {0: "JOSE"}),
+            (window, {0: "JOSE"}),
+            (window + "Vega.", {}),
+            (window[:-1] + "“Wait.”", {0: "JOSE"}),
+        ):
+            with self.subTest(ending=ending):
+                source = "“Yes," + ending
+                self.assertEqual(expected, get_attribution_tag_evidence(self.ROW, source, cast))
+
+        # A nickname can also be a row in the batch. The same boundary
+        # must hold for continuation evidence as for direct proof.
+        rows = self.ROW + [{"type": "SPOKEN", "text": "Lola"}]
+        self.assertEqual(({}, {}), get_attribution_tag_proofs(
+            rows, "“Yes,” said Sra. “Lola” Vega.", {"ŚRA", "ANA VEGA"}))
 
     def test_accent_match_requires_the_resolved_speaker_to_be_a_direct_cast_name(self):
         # JO SE redirects the cast spelling. JOS É redirects the source spelling.

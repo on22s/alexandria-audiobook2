@@ -21011,7 +21011,25 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return name.upper()
         return None
 
-    def resolve_tag_speaker(match):
+    def is_complete_tag_tail(span_pos, period, after):
+        """The period ends a paragraph or leads directly into another speech."""
+        if after is not None:
+            close = spans[span_pos][1]
+            tail = period.string
+            rest = tail[period.end():].lstrip()
+            if not rest:
+                # The end of a clipped 160-character window proves nothing.
+                return (close + len(after) == len(source_text)
+                        or _PARAGRAPH_BREAK.search(after, 1) is not None)
+            opener = close + 1 + len(tail) - len(rest)
+            if span_pos + 1 >= len(spans) or spans[span_pos + 1][0] != opener + 1:
+                return False
+        # A bare continuation tag already spans the gap to the next quote.
+        # A quoted nickname in "Sra. 'Lola' Vega" is not a second speech.
+        start, end = spans[span_pos + 1]
+        return _ends_on_speech_punctuation(source_text, start, end)
+
+    def resolve_tag_speaker(match, span_pos, after):
         """Speaker named by a direct or continuation tag, or None when unsure."""
         name = match["before"] or match["after"]
         if match["after"] and _TAG_OTHER_TITLE_START.match(name) and not _is_dotted_title_name(name):
@@ -21022,12 +21040,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return None
             return resolve_name_speaker(label)
         if (match["after"] and len(name.split()) == 1
-                and _TAG_PERIOD.match(match.string, match.end("after"))):
+                and (period := _TAG_PERIOD.match(match.string, match.end("after")))):
             # Source attestation alone would let "said J. P. Huddle."
             # prove J. Neither a partial roster name nor an alias suffices.
             clean_name = remove_silent_word_characters(name)
             key = unicodedata.normalize("NFC", clean_name).casefold()
             if key not in roster_keys and (key not in undotted or key in _TAG_ABBREVIATIONS):
+                if not is_complete_tag_tail(span_pos, period, after):
+                    return None
                 # Check the same spelling on both sides of the accent fold
                 # (#3914). Neither "É. March" nor "Gén. Ben" proves a speaker.
                 if sum(char.isalnum() for char in clean_name) < 2:
@@ -21071,7 +21091,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         if not after_span:
             return None
         direct = _get_direct_speech_tag(
-            _fold_continuation_line_wraps(after_span[1:]), roster_keys)
+            _get_direct_tag_tail(after_span[1:]), roster_keys)
         if not direct:
             return None
         if direct.group("adv_before") and (direct.group("adv_after")
@@ -21084,7 +21104,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             if (obj_clean not in _TAG_OBJECT_PRONOUNS
                     and not _is_valid_tag_name(obj_clean)):
                 return None
-        return resolve_tag_speaker(direct)
+        return resolve_tag_speaker(direct, span_pos, after_span)
 
     evidence = _AttributionTags()
     continuation_evidence = {}
@@ -21146,7 +21166,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 if (obj_clean not in _TAG_OBJECT_PRONOUNS
                         and not _is_valid_tag_name(obj_clean)):
                     continue
-            speaker = resolve_tag_speaker(tag)
+            speaker = resolve_tag_speaker(tag, span_pos, after)
             if speaker is None:
                 subject = remove_silent_word_characters(tag["before"] or tag["after"])
                 if _is_valid_tag_name(subject) and _uses_title_lookup(subject):
@@ -21214,7 +21234,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             continue
         if _get_continuation_tag_verb(cont_tag) in _CONTINUATION_QUESTION_VERBS:
             continue
-        speaker = resolve_tag_speaker(cont_tag)
+        speaker = resolve_tag_speaker(cont_tag, span_pos - 1, after=None)
         if speaker is None:
             continue
         if own_subject is not None and not is_own_tag_subject(own_subject, speaker):
