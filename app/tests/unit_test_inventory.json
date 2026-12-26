@@ -23439,6 +23439,9 @@
     "tests.test_silent_word_characters_import.SilentWordImportTests.test_both_import_modes_register_the_same_code_and_source"
     , "tests.test_silent_word_characters_import.SilentWordImportTests.test_broken_package_imports_cannot_pick_up_flat_helpers"
     , "tests.test_silent_word_characters_import.SilentWordImportTests.test_compare_writes_the_accepted_source_without_pythonpath"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_mixed_imports_share_the_registry_and_windows_wrappers"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_package_import_refuses_a_cached_unrelated_flat_module"
+    , "tests.test_silent_word_characters_import.SilentWordImportTests.test_simultaneous_imports_share_all_three_modules"
   ]
   , "test_simd_benchmark": [
     "tests.test_simd_benchmark.SimdBenchmarkTests.test_scalar_and_numpy_audio_metrics_match"

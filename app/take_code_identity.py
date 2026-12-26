@@ -37,6 +37,7 @@ _ENTRY_POINTS = (
 # Why each group cannot change the audio of a take that has a restore receipt.
 _BOUNDARIES = {
     'Records which code, model and files served the take, or refuses.': (
+        '_local_flat_module.ensure_flat_module_alias',
         'loaded_module_code.save_loaded_module_code',
         'synthesis_recovery_identity.RecoveryModelNamespaceGuard',
         'synthesis_recovery_native.capture_native_recovery_load',

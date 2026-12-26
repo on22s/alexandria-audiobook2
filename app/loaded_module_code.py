@@ -143,11 +143,22 @@ def save_loaded_module_code():
 
 def get_loaded_module_source(name):
     """Return the saved source of module `name` if it compiles to the running code, or None."""
-    digest, filename, source = _LOADED_SOURCES.get(name, (None, None, None))
-    if source is None or getattr(sys.modules.get(name), '_LOADED_RECOVERY_CODE_SHA256', None) != digest:
+    module = sys.modules.get(name)
+    registered_name = getattr(module, '__name__', name)
+    if registered_name != name:
+        # Only a package alias of this exact flat module shares its stamp.
+        if name != f'app.{registered_name}' or sys.modules.get(registered_name) is not module:
+            return None
+    digest, filename, source = _LOADED_SOURCES.get(registered_name, (None, None, None))
+    if source is None or getattr(module, '_LOADED_RECOVERY_CODE_SHA256', None) != digest:
         return None
     try:
         code = compile(source, filename, 'exec', dont_inherit=True)
         return source if get_loaded_code_identity(code)[0] == digest else None
     except (SyntaxError, ValueError):
         return None
+
+
+if __package__:
+    from ._local_flat_module import ensure_flat_module_alias
+    ensure_flat_module_alias(__name__, __file__)

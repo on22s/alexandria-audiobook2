@@ -72,7 +72,8 @@ def remove_silent_word_characters_with_offsets(text):
 
 if __package__:
     from .loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+    from ._local_flat_module import ensure_flat_module_alias
+    ensure_flat_module_alias(__name__, __file__)
 else:
     from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
-
-_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()
+    _LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

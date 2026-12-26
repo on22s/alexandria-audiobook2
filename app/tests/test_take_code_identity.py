@@ -826,6 +826,9 @@ class ReviewTests(unittest.TestCase):
 
     # The same for libraries, as "code: what it changes".
     LIBRARY_CHANGES = {
+        'Shares one local helper between its standalone and package imports': (
+            '_local_flat_module.ensure_flat_module_alias: sys.meta_path',
+            '_local_flat_module.ensure_flat_module_alias: sys.modules'),
         'Adds a folder of this repository to the places that Python imports from': (
             'alexandria_alignment._ensure_head_body_decision: sys.path',
             'alexandria_run_manifest._ensure_app_modules_importable: sys.path',

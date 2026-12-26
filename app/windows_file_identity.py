@@ -15,8 +15,10 @@ Linux, macOS and older Python versions, nothing changes.
 import functools
 import os
 import sys
+from threading import Lock
 
 _CALLS = ('stat', 'lstat', 'fstat')
+_KEEP_LOCK = Lock()
 # The standard library asks these sets what a call supports (shutil.copystat).
 _SUPPORT_SETS = ('supports_dir_fd', 'supports_fd', 'supports_follow_symlinks')
 
@@ -54,12 +56,18 @@ def ensure_windows_file_identity():
     """Replace the three calls once. Every module that reads an identity needs it."""
     if not is_windows_file_identity_split():
         return
-    for name in _CALLS:
-        call = getattr(os, name)
-        if isinstance(call, _KeptCall):
-            continue
-        kept_call = _KeptCall(call)
-        for supported in (getattr(os, group) for group in _SUPPORT_SETS):
-            if call in supported:
-                supported.add(kept_call)
-        setattr(os, name, kept_call)
+    with _KEEP_LOCK:
+        for name in _CALLS:
+            call = getattr(os, name)
+            if isinstance(call, _KeptCall):
+                continue
+            kept_call = _KeptCall(call)
+            for supported in (getattr(os, group) for group in _SUPPORT_SETS):
+                if call in supported:
+                    supported.add(kept_call)
+            setattr(os, name, kept_call)
+
+
+if __package__:
+    from ._local_flat_module import ensure_flat_module_alias
+    ensure_flat_module_alias(__name__, __file__)
