@@ -2251,42 +2251,11 @@ class ProjectManager:
 
         return self._modify_chunk(index, mutator)
 
-    def is_line_audio_path(self, path):
-        """Check the stored spelling before opening a take without following links."""
-        if not isinstance(path, str) or not path:
-            return False
-        candidate = Path(self.root_dir) / path
-        return ".." not in Path(path).parts and candidate.is_relative_to(self.voicelines_dir)
-
-    def _get_prior_done_receipt(self, row):
-        """Read the selected take without creating an archive or enabling history."""
-        if not self.is_line_audio_path(row.get("audio_path")) or row.get("error"):
-            return None
-        try:
-            return make_retained_take(self.root_dir, row)
-        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
-            # An unusable predecessor must not prevent a new render.
-            return None
-
-    def can_restore_prior_done(self, row):
-        """Require the same book, UID, inputs, revision and audio through decoding."""
-        prior = row.get("_prior_done")
-        if not isinstance(prior, str):
-            return False
-        receipt = self._get_prior_done_receipt(row)
-        if receipt is None or get_recovery_digest(receipt) != prior:
-            return False
-        path = os.path.join(self.root_dir, row["audio_path"])
-        try:
-            validate_generated_audio(path, "interrupted render")
-            return get_chunk_state_file_version(path) == tuple(receipt["source_version"])
-        except (OSError, ValueError, RuntimeError):
-            return False
-
     def _update_chunk_fields_by_uid(self, uid, expected_chunk=None, required_status=None,
                                     audio_source=None, expected_fields=None, expected_related_chunks=None,
                                     require_target=False, publication_audio=None, restore_speech_receipt=False,
-                                    audio_source_authority=None, before_update=None, **kwargs):
+                                    audio_source_authority=None, before_update=None,
+                                    restore_interrupted=False, **kwargs):
         """Conditionally publish to the live UID under one lock, preserving other rows.
 
         Generation compares only captured render inputs. An owned converted temp
@@ -2298,6 +2267,7 @@ class ProjectManager:
         write. Cleanup and speech recheck pass an exact-owner/claim validator
         here instead of checking before the lock is acquired, so a successor
         that installed its claim while this worker waited cannot be overwritten.
+        Interrupted restoration checks the live row within that same write lock.
         """
         if not uid:
             return None
@@ -2334,13 +2304,6 @@ class ProjectManager:
                     return None
                 if any(related.get(key) != expected.get(key) for key in ("status", "audio_path", "audio_revision")):
                     return None
-            # Native batches reserve twice, and a retry can re-enter generating.
-            # Only the first durable transition knows what the render replaced.
-            if kwargs.get("status") == "generating" and chunk.get("status") != "generating":
-                receipt = self._get_prior_done_receipt(chunk) if chunk.get("status") == "done" else None
-                # Null rules out recovery, even with an old publication proof.
-                # An absent key identifies a render started by an older release.
-                kwargs["_prior_done"] = get_recovery_digest(receipt) if receipt else None
             if audio_source is not None:
                 if "speech_retry_attempts" in chunk:
                     kwargs.setdefault("speech_retry_attempts", None)
@@ -2422,6 +2385,11 @@ class ProjectManager:
                 # cancellation during staging/serialization is also observed.
                 if before_update is not None:
                     before_update()
+                # A batch reserves twice. Only the first durable transition
+                # knows which take it replaced. Cleanup checks that same UID.
+                if restore_interrupted or (kwargs.get("status") == "generating"
+                                           and chunk.get("status") != "generating"):
+                    kwargs.update(ChunkStatusJournal.get_recovery_fields(self, chunk, chunks, journal))
                 if audio_source is not None and publication_retry_budget is not None:
                     publication_retry_budget.check_active()
                 if audio_source_authority is not None:
@@ -2808,7 +2776,7 @@ class ProjectManager:
                 if current is not None and current.get("status") == "generating":
                     retry_fields = {} if speech_retry_attempts is None else {"speech_retry_attempts": speech_retry_attempts}
                     status = chunk.get("status", "pending")
-                    if status == "generating" or (status == "done" and not self.can_restore_prior_done(current)):
+                    if status == "generating":
                         status = "pending"
                     # Revalidate the claim under the chunk mutex, immediately
                     # before the write: a successor may have installed its
@@ -2816,6 +2784,7 @@ class ProjectManager:
                     return self._update_chunk_fields_by_uid(
                         chunk.get("uid"), expected_chunk=chunk, required_status="generating",
                         status=status, expected_fields=current,
+                        restore_interrupted=status == "done",
                         error=chunk.get("error"), before_update=ensure_audio_generation_claim_current,
                         **retry_fields)
                 if current is not None:

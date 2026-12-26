@@ -7,8 +7,9 @@ from pathlib import Path
 from audio_take_history import MAX_AUDIO_BYTES, _open_regular
 from audio_validation import GeneratedAudioError, validate_generated_audio
 from book_state_transaction import get_book_operation_token
+from chunk_status_journal import get_chunk_state_file_version
 from literal_policy import CHUNK_POLICY_KEY
-from lora_evidence import get_tts_model_settings
+from lora_evidence import get_adapter_generation_file_identity, get_tts_model_settings
 from project import (NARRATOR_GENERATION_FIELDS, SIGNS_OF_3768, _new_chunk_uid, get_chunk_generation_inputs,
                      get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
                      log_review_characters)
@@ -21,10 +22,12 @@ from synthesis_recovery_identity import get_recovery_digest
 from synthesis_render import get_synthesis_window_plan
 from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get_receipt_voice_digest,
                               validate_published_take_audio, validate_take_publication)
-from take_retention import get_retained_book_bytes
+from take_retention import get_retained_book_bytes, make_retained_take
 from timeline_anchors import resolve_timeline_anchors
-from tts import (get_chunk_render_voice_selection, get_render_speaker, get_voice_config_key, get_voice_render_identity,
-                 is_voice_config_present, iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
+from tts import (_resolve_asset_path, get_chunk_render_voice_selection, get_chunk_voice_inputs, get_render_speaker,
+                 get_voice_config_key, get_voice_render_identity, is_voice_config_present,
+                 iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
+from voice_manifest import get_resolved_adapter_path
 
 _SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_verification_recheck')
 # A take from before #3831 said what the signs meant then, and stays good for a line that did not change.
@@ -308,56 +311,87 @@ def _is_take_made_again_today(manager, row, index, voices, proof):
     return True
 
 
+def _can_check_prior_audio(row):
+    path = row.get('audio_path')
+    return isinstance(path, str) and bool(path) and '..' not in Path(path).parts and not row.get('error')
+
+
+def get_prior_done_evidence(manager, row, index, voices):
+    """Identify the selected take and just the voices that speak this line."""
+    if not _can_check_prior_audio(row):
+        return None, None
+    # The retained-take reader admits only regular, unaliased files within
+    # the book. Older books can keep recordings outside voicelines/.
+    receipt = make_retained_take(manager.root_dir, row)
+    if receipt is None:
+        return None, None
+    inputs = get_chunk_voice_inputs(voices, row, index)
+    assets = {}
+    for name, voice in inputs.items():
+        category = voice_category(voice)
+        if category not in ('clone', 'lora'):
+            continue
+        asset = voice['ref_audio' if category == 'clone' else 'adapter_path']
+        if not Path(asset).is_absolute():
+            asset = _resolve_asset_path(asset)
+        if category == 'clone':
+            version = get_chunk_state_file_version(asset)
+            if version is None:
+                return None, None
+            assets[name] = version
+        else:
+            assets[name] = get_adapter_generation_file_identity(get_resolved_adapter_path(asset))
+    digest = get_recovery_digest(dict(receipt=receipt, voices=inputs, voice_files=assets))
+    return digest, tuple(receipt['source_version'])
+
+
 def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, book_token=None):
     """-> 'done' if a generating chunk still has proven intact audio, else 'pending'.
 
-    Reuses the existing publication proof and generated-audio validators
-    (Rule 15). When the prior recording is missing, empty, truncated, corrupt,
-    or cannot be proven to be the take that a render would make again today,
-    this fails closed to 'pending'.
+    A reservation records the selected recording and voice at render start.
+    Older interrupted renders require a publication receipt. When both exist,
+    both must agree with the current line.
     """
     if not (0 <= index < len(chunks)):
         return 'pending'
     row = chunks[index]
     if not isinstance(row, dict) or row.get('status') != 'generating':
         return row.get('status') if isinstance(row, dict) else 'pending'
-    if row.get('error') or row.get('speech_verification_failure') is not None:
+    if not _can_check_prior_audio(row) or row.get('speech_verification_failure') is not None:
         return 'pending'
     speech = row.get('speech_verification')
     if isinstance(speech, dict) and speech.get('status') == 'corroborated_content_difference':
         return 'pending'
-    if not manager.is_line_audio_path(row.get('audio_path')):
-        return 'pending'
-    if '_prior_done' in row:
-        if not manager.can_restore_prior_done(row):
-            return 'pending'
-        if row.get('take_publication') is None:
-            return 'done'
-    # Older interrupted rows have no prior status. Only the original
-    # publication checks can prove their selected audio.
-    if row.get('take_publication') is None:
-        return 'pending'
     try:
+        prior = row.get('_prior_done')
+        if '_prior_done' in row and not isinstance(prior, str):
+            return 'pending'
         proof = validate_take_publication(row)
-        if proof is None:
+        if prior is None and proof is None:
             return 'pending'
-        token = get_book_operation_token(manager.root_dir) if book_token is None else book_token
-        if not token or not _can_keep_row(manager, row, token):
-            return 'pending'
-        resolved_voices = (
-            resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
-            if voices is None else voices
-        )
-        # A render would say today's words, so only a take with those words is made again.
-        if (not _matches_publication(manager, row, index, resolved_voices, proof, sign_readings=(True,))
-                or not _is_take_made_again_today(manager, row, index, resolved_voices, proof)):
-            return 'pending'
+        if voices is None:
+            voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
+        if prior is not None:
+            digest, version = get_prior_done_evidence(manager, row, index, voices)
+            if digest != prior:
+                return 'pending'
+        else:
+            version = get_chunk_state_file_version(manager.get_chunk_audio_path(row['audio_path']))
+        # A new marker never overrides an existing publication refusal.
+        if proof is not None:
+            token = get_book_operation_token(manager.root_dir) if book_token is None else book_token
+            if not token or not _can_keep_row(manager, row, token):
+                return 'pending'
+            if (not _matches_publication(manager, row, index, voices, proof, sign_readings=(True,))
+                    or not _is_take_made_again_today(manager, row, index, voices, proof)):
+                return 'pending'
         full_path = manager.get_existing_chunk_audio_path(row)
         if full_path is None:
             return 'pending'
-        if '_prior_done' not in row:
-            validate_generated_audio(full_path, f'interrupted chunk {index}')
-    except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError):
+        validate_generated_audio(full_path, f'interrupted chunk {index}')
+        if get_chunk_state_file_version(Path(manager.root_dir) / row['audio_path']) != version:
+            return 'pending'
+    except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError, RecursionError):
         return 'pending'
     return 'done'
 
@@ -370,12 +404,9 @@ def get_interrupted_chunk_statuses(manager, chunks):
     lines = [index for index, row in enumerate(chunks)
              if isinstance(row, dict) and row.get('status') == 'generating']
     statuses = dict.fromkeys(lines, 'pending')
-    for index in lines:
-        row = chunks[index]
-        if '_prior_done' in row and row.get('take_publication') is None:
-            statuses[index] = get_interrupted_chunk_status(manager, chunks, index)
     lines = [index for index in lines if chunks[index].get('audio_path')
-             and chunks[index].get('take_publication') is not None]
+             and (isinstance(chunks[index].get('_prior_done'), str)
+                  or chunks[index].get('take_publication') is not None)]
     if not lines:
         return statuses
     try:

@@ -10,6 +10,7 @@ from hypothesis import example, given, strategies as st
 
 import app
 from chunk_status_journal import get_chunk_status_journal_path
+from lora_evidence import GENERATION_FILES
 from project import ProjectManager
 from tests import hypothesis_profile  # noqa: F401 - install the shared settings
 from tests.property_rules_state_harness import write_tiny_wav
@@ -46,10 +47,21 @@ class RenderRecoveryTests(unittest.TestCase):
         return fresh.load_chunks()[0]
 
     @given(prior=st.sampled_from(["done", "pending", "failed", "error"]),
-           journal=st.booleans(), change=st.sampled_from(["none", "missing", "replace", "truncate", "text", "revision"]))
+           journal=st.booleans(), change=st.sampled_from(
+               ["none", "missing", "replace", "truncate", "text", "revision", "voice", "unrelated_voice", "reference"]))
     @example(prior="done", journal=True, change="none")
     @example(prior="done", journal=False, change="none")
+    @example(prior="done", journal=True, change="voice")
+    @example(prior="done", journal=False, change="unrelated_voice")
+    @example(prior="done", journal=True, change="reference")
     def test_only_the_same_finished_take_survives_restart(self, prior, journal, change):
+        original_voices = {"NARRATOR": {"type": "custom", "voice": "Ryan"}}
+        reference = self.root / "reference.wav"
+        if change == "reference":
+            write_tiny_wav(reference)
+            original_voices = {"NARRATOR": {"type": "clone", "ref_audio": str(reference), "ref_text": "A reference."}}
+        voice_path = Path(self.manager.voice_config_path)
+        voice_path.write_text(json.dumps(original_voices))
         self.path.write_bytes(self.original)
         self.manager.save_chunks([{**self.row, "status": prior}])
         self.start(journal)
@@ -63,7 +75,13 @@ class RenderRecoveryTests(unittest.TestCase):
             rows = self.manager.load_chunks()
             rows[0]["text" if change == "text" else "audio_revision"] = "another"
             self.manager.save_chunks(rows)
-        expected = "done" if (prior, change) == ("done", "none") else "pending"
+        elif change == "voice":
+            voice_path.write_text(json.dumps({"NARRATOR": {"type": "custom", "voice": "Eric"}}))
+        elif change == "unrelated_voice":
+            voice_path.write_text(json.dumps({**original_voices, "Other": {"type": "custom", "voice": "Eric"}}))
+        elif change == "reference":
+            write_tiny_wav(reference, frames=1200)
+        expected = "done" if prior == "done" and change in ("none", "unrelated_voice") else "pending"
         after = self.restart()
         self.assertEqual(expected, after["status"])
         self.assertNotIn("_prior_done", after)
@@ -74,14 +92,17 @@ class RenderRecoveryTests(unittest.TestCase):
     def test_bad_files_never_prove_a_finished_take_even_on_live_cancel(self):
         other = self.root / "other.wav"
         other.write_bytes(self.original)
-        for case in ("intact", "outside", "parent", "directory", "corrupt", "symlink", "missing", "edited"):
+        for case in ("intact", "inside", "outside", "parent", "directory", "corrupt", "symlink", "missing",
+                     "edited", "voice", "speech_failure"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
                 manager = ProjectManager(folder)
                 path = Path(folder) / self.row["audio_path"]
                 rel = self.row["audio_path"]
-                if case == "outside":
+                if case == "inside":
                     rel = "other.wav"
                     (Path(folder) / rel).write_bytes(self.original)
+                elif case == "outside":
+                    rel = str(other)
                 elif case == "parent":
                     rel = "voicelines/../other.wav"
                     (Path(folder) / "other.wav").write_bytes(self.original)
@@ -98,16 +119,99 @@ class RenderRecoveryTests(unittest.TestCase):
                 else:
                     path.write_bytes(b"broken" if case == "corrupt" else self.original)
                 row = {**self.row, "audio_path": rel}
+                voice_path = Path(manager.voice_config_path)
+                voice_path.write_text(json.dumps({"NARRATOR": {"type": "custom", "voice": "Ryan"}}))
+                if case == "speech_failure":
+                    row["speech_verification_failure"] = {"status": "corroborated_content_difference"}
                 manager.save_chunks([row])
                 manager._update_generation_fields(row, status="generating")
                 if case == "missing":
                     path.unlink()
                 elif case == "edited":
                     path.write_bytes(self.original[:-2] + b"xx")
+                elif case == "voice":
+                    voice_path.write_text(json.dumps({"NARRATOR": {"type": "custom", "voice": "Eric"}}))
                 manager._restore_cancelled_generation(row)
                 after = manager.load_chunks()[0]
-                self.assertEqual("done" if case == "intact" else "pending", after["status"])
+                self.assertEqual("done" if case in ("intact", "inside") else "pending", after["status"])
                 self.assertNotIn("_prior_done", after)
+
+    def test_active_timeline_voice_follows_uid_on_live_cancel(self):
+        first = dict(self.row, uid="anchor", audio_path=None, status="pending")
+        second = dict(self.row, id=1)
+        card = {"type": "custom", "voice": "Aiden",
+                "version_timeline": [{"from_index": 90, "from_uid": "line", "version_id": "current"}]}
+        for changed in ("current", "other"):
+            with self.subTest(changed=changed):
+                versions = {"current": {"voice": "Ryan"}, "other": {"voice": "Vivian"}}
+                config = {"NARRATOR": {**card, "versions": versions}}
+                path = Path(self.manager.voice_config_path)
+                path.write_text(json.dumps(config))
+                self.manager.save_chunks([first, second])
+                journal = self.manager._get_status_journal_locked()
+                journal.ensure_writable()
+                with patch.object(journal, "get_rows", side_effect=AssertionError("copied every line")):
+                    self.manager._update_generation_fields(second, status="generating")
+                    versions[changed]["voice"] = "Eric"
+                    path.write_text(json.dumps(config))
+                    self.manager._restore_cancelled_generation(second)
+                rows = ProjectManager(str(self.root)).load_chunks()
+                self.assertEqual(first, rows[0])
+                self.assertEqual("pending" if changed == "current" else "done", rows[1]["status"])
+                self.assertNotIn("_prior_done", rows[1])
+
+    def test_replacement_of_lora_weights_at_the_same_path_requires_render(self):
+        adapter = self.root / "adapter"
+        adapter.mkdir()
+        for name in GENERATION_FILES:
+            (adapter / name).write_bytes(b"original")
+        (self.root / "manifest.json").write_text(json.dumps([{"id": "adapter", "previous_ids": ["old"]}]))
+        Path(self.manager.voice_config_path).write_text(json.dumps(
+            {"NARRATOR": {"type": "lora", "adapter_path": str(self.root / "old")}}))
+        self.start()
+        self.assertEqual(self.row, self.restart())
+        self.start(True)
+        replacement = self.root / "replacement"
+        replacement.write_bytes(b"modified")
+        replacement.replace(adapter / "adapter_model.safetensors")
+        self.assertEqual("pending", self.restart()["status"])
+
+    def test_legacy_publication_elsewhere_in_book_and_live_publication_checks(self):
+        with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+            published, _ = _publish_proven_row(root, manager)
+            moved = root / "recordings" / "prior.wav"
+            moved.parent.mkdir()
+            (root / published["audio_path"]).rename(moved)
+            prior = {**published, "audio_path": "recordings/prior.wav"}
+            manager.save_chunks([{**prior, "status": "generating"}])
+            with patch.object(app, "project_manager", manager):
+                self.assertEqual(1, app.reset_stuck_chunks())
+            self.assertEqual(prior, manager.load_chunks()[0])
+            for batch_seed in (42, 7):
+                with self.subTest(batch_seed=batch_seed):
+                    manager._update_generation_fields(prior, status="generating")
+                    settings = Path(manager.config_path)
+                    config = json.loads(settings.read_text())
+                    config["tts"]["batch_seed"] = batch_seed
+                    settings.write_text(json.dumps(config))
+                    manager.invalidate_config_cache()
+                    manager._restore_cancelled_generation(prior)
+                    after = manager.load_chunks()[0]
+                    self.assertEqual("done" if batch_seed == 42 else "pending", after["status"])
+                    self.assertNotIn("_prior_done", after)
+
+    def test_legacy_publication_must_survive_decoding_unchanged(self):
+        with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+            published, _ = _publish_proven_row(root, manager)
+            manager.save_chunks([{**published, "status": "generating"}])
+            replacement = root / "replacement.wav"
+            write_tiny_wav(replacement)
+            with patch.object(app, "project_manager", manager), patch(
+                    "publication_chunks.validate_generated_audio",
+                    side_effect=lambda *_: replacement.replace(root / published["audio_path"])) as decode:
+                self.assertEqual(1, app.reset_stuck_chunks())
+            decode.assert_called_once()
+            self.assertEqual("pending", manager.load_chunks()[0]["status"])
 
     def test_pending_or_failed_line_cannot_reuse_a_real_publication_receipt(self):
         with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
@@ -174,7 +278,7 @@ class RenderRecoveryTests(unittest.TestCase):
         self.start()
         replacement = self.path.with_name("replacement.wav")
         write_tiny_wav(replacement, frames=1200)
-        with patch("project.validate_generated_audio", side_effect=lambda *_: replacement.replace(self.path)) as decode:
+        with patch("publication_chunks.validate_generated_audio", side_effect=lambda *_: replacement.replace(self.path)) as decode:
             self.assertEqual("pending", self.restart()["status"])
         decode.assert_called_once()
 

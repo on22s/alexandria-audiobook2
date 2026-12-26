@@ -121,6 +121,7 @@ class ChunkStatusJournal:
         self._versions = None
         self._rows = None
         self._by_uid = None
+        self._uid_index = None
         self._audio_references = None
         self._sequence = 0
         self._prefix = None
@@ -133,6 +134,34 @@ class ChunkStatusJournal:
             row = row.copy()
             del row["_prior_done"]
         return row
+
+    @staticmethod
+    def get_recovery_fields(manager, row, chunks, journal):
+        """Read the locked snapshot or journal used by this UID transition."""
+        from publication_chunks import get_interrupted_chunk_status, get_prior_done_evidence
+        from timeline_anchors import build_uid_index, resolve_timeline_anchors
+
+        starting = row.get("status") != "generating"
+        # Null rules out recovery, even with an old publication proof. A
+        # missing key identifies renders started before we recorded this.
+        fallback = {"_prior_done": None} if starting else {"status": "pending"}
+        if starting and row.get("status") != "done":
+            return fallback
+        if journal is None:
+            positions = build_uid_index(chunks)
+        else:
+            # get_row has just loaded both under the same file lock.
+            chunks, positions = journal._rows, journal._uid_index
+        try:
+            index = positions[row["uid"]]
+            voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), uid_index=positions)
+            if starting:
+                digest, _ = get_prior_done_evidence(manager, row, index, voices)
+                return {"_prior_done": digest}
+            return {"status": get_interrupted_chunk_status(manager, chunks, index, voices=voices)}
+        except (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
+            # Unavailable evidence prevents restoration, never a fresh render.
+            return fallback
 
     def _get_versions(self):
         return (get_chunk_state_file_version(self.snapshot),
@@ -213,6 +242,9 @@ class ChunkStatusJournal:
                     prefix = complete
         rows = list(by_uid.values())
         self._rows, self._by_uid = rows, by_uid
+        # Status deltas cannot move lines. Rebuild once per snapshot, never
+        # copy every row to resolve a voice timeline for a single UID.
+        self._uid_index = {uid: index for index, uid in enumerate(by_uid)}
         self._audio_references = Counter(
             get_chunk_audio_key(self.snapshot, path) for row in rows
             for path in (row.get("audio_path"), *get_retained_audio_paths(row)))
