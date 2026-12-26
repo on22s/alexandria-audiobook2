@@ -22,7 +22,8 @@ from recall_core import tokens, ngrams, counter_recall
 from quotation_style import (BookMarks, Doubt, get_book_style, get_plain_copy, get_reply_reading, get_saved_reading,
                              has_style_opener, is_apostrophe_style, QUOTATION_STYLE_KEY)
 from qwen_align import (CLOSERS as _SENTENCE_CLOSERS, DOTTED_TITLE_PREFIXES,
-                        TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS, split_sentences)
+                        TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS,
+                        is_rank_name_join, split_sentences)
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -13737,9 +13738,9 @@ _TAG_PERIOD = re.compile(r"[ \t]*\.")
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>(?:{_TAG_ALIAS_TITLE}[ \t]+)?{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
-    rf"(?:{_SOURCE_TAG_VERBS}(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
-    rf"(?:told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
-    rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
+    rf"(?:(?P<verb_before>{_SOURCE_TAG_VERBS})(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
+    rf"(?P<verb_told>told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
+    rf"(?P<verb_after>{_SOURCE_TAG_VERBS})[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
     r"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
 _TAG_QUOTE_PAIRS = frozenset(_PAIRED).union(_SINGLE_QUOTE_OPEN_CLOSE.items())
@@ -20933,7 +20934,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         return {}, {}
     from dialogue_spans import get_source_match_positions
     from speaker_identity import (get_alias_resolution_index,
-                                  get_main_speaker_identity_key)
+                                  get_main_speaker_identity_key,
+                                  get_person_key)
     aliases = speaker_aliases or {}
     established_names = set(established_names)
     # One ordered index over the registry's sources and targets plus every
@@ -20947,6 +20949,17 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         unicodedata.normalize("NFC", remove_silent_word_characters(label)).casefold()
         for label in established_names
     }
+    # Preserve spaces and punctuation so a short form or a dotted label
+    # cannot establish a whole name. Only direct cast labels can supply
+    # a new accent match. Keep the older identity rule for stress marks.
+    roster_main_keys = set()
+    roster_folded_labels = {}
+    for label in established_names:
+        person_key = get_person_key(label)
+        if person_key:
+            roster_main_keys.add((person_key, get_main_speaker_identity_key(label)))
+            if alias_index.get_next_source(label) is None:
+                roster_folded_labels.setdefault(person_key, set()).add(label)
     spans, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(
         source_text)
     # One folded traversal for the whole batch (#2316), so repeated retries do
@@ -20998,7 +21011,36 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return name.upper()
         return None
 
-    def resolve_tag_speaker(match):
+    def is_complete_tag_tail(span_pos, period, after):
+        """The period ends a paragraph or precedes an explicitly tagged quote."""
+        if after is None:
+            # A bare continuation may be a reply or part of the tag subject.
+            return False
+        close = spans[span_pos][1]
+        tail = period.string
+        rest = tail[period.end():].lstrip()
+        if not rest:
+            # The end of a clipped 160-character window proves nothing.
+            return (close + len(after) == len(source_text)
+                    or _PARAGRAPH_BREAK.search(after, 1) is not None)
+        opener = close + 1 + len(tail) - len(rest)
+        if span_pos + 1 >= len(spans) or spans[span_pos + 1][0] != opener + 1:
+            return False
+        start, end = spans[span_pos + 1]
+        if not _ends_on_speech_punctuation(source_text, start, end):
+            return False
+        # A quoted nickname can end in punctuation too. Read the neighboring
+        # reporting clause before using the quote as a sentence boundary.
+        next_tail = _get_direct_tag_tail(source_text[end + 1:end + 160])
+        next_tag = _get_direct_speech_tag(next_tail, roster_keys)
+        if next_tag is None:
+            return False
+        # A surname like "Al Said" or "Said Ali" can match the tag pattern.
+        # Require a lowercase verb before using a second quote to end this tag.
+        verb = next_tag["verb_before"] or next_tag["verb_told"] or next_tag["verb_after"]
+        return verb.islower()
+
+    def resolve_tag_speaker(match, span_pos, after):
         """Speaker named by a direct or continuation tag, or None when unsure."""
         name = match["before"] or match["after"]
         if match["after"] and _TAG_OTHER_TITLE_START.match(name) and not _is_dotted_title_name(name):
@@ -21009,14 +21051,30 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return None
             return resolve_name_speaker(label)
         if (match["after"] and len(name.split()) == 1
-                and _TAG_PERIOD.match(match.string, match.end("after"))):
+                and (period := _TAG_PERIOD.match(match.string, match.end("after")))):
             # Source attestation alone would let "said J. P. Huddle."
             # prove J. Neither a partial roster name nor an alias suffices.
-            key = unicodedata.normalize("NFC", remove_silent_word_characters(name)).casefold()
-            # Keep the title guard when the matcher backed off a longer
-            # subject ("Capt. Ben with the air of a tired man").
+            clean_name = remove_silent_word_characters(name)
+            key = unicodedata.normalize("NFC", clean_name).casefold()
             if key not in roster_keys and (key not in undotted or key in _TAG_ABBREVIATIONS):
-                return None
+                if not is_complete_tag_tail(span_pos, period, after):
+                    return None
+                # Check the same spelling on both sides of the accent fold
+                # (#3914). Neither "É. March" nor "Gén. Ben" proves a speaker.
+                if sum(char.isalnum() for char in clean_name) < 2:
+                    return None
+                person_key = get_person_key(clean_name)
+                word = person_key[0] if len(person_key) == 1 else ""
+                if word.isalpha() and is_rank_name_join(
+                        word + ".", len(word), _TAG_ABBREVIATIONS, rank_boundary_policy=None):
+                    return None
+                main_key = get_main_speaker_identity_key(clean_name)
+                if (person_key, main_key) not in roster_main_keys:
+                    labels = roster_folded_labels.get(person_key)
+                    if not labels:
+                        return None
+                    speaker = resolve_name_speaker(name)
+                    return speaker if speaker in labels else None
         return resolve_name_speaker(name)
 
     established_pool = established_names | set(aliases.values())
@@ -21044,7 +21102,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         if not after_span:
             return None
         direct = _get_direct_speech_tag(
-            _fold_continuation_line_wraps(after_span[1:]), roster_keys)
+            _get_direct_tag_tail(after_span[1:]), roster_keys)
         if not direct:
             return None
         if direct.group("adv_before") and (direct.group("adv_after")
@@ -21057,7 +21115,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             if (obj_clean not in _TAG_OBJECT_PRONOUNS
                     and not _is_valid_tag_name(obj_clean)):
                 return None
-        return resolve_tag_speaker(direct)
+        return resolve_tag_speaker(direct, span_pos, after_span)
 
     evidence = _AttributionTags()
     continuation_evidence = {}
@@ -21119,7 +21177,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 if (obj_clean not in _TAG_OBJECT_PRONOUNS
                         and not _is_valid_tag_name(obj_clean)):
                     continue
-            speaker = resolve_tag_speaker(tag)
+            speaker = resolve_tag_speaker(tag, span_pos, after)
             if speaker is None:
                 subject = remove_silent_word_characters(tag["before"] or tag["after"])
                 if _is_valid_tag_name(subject) and _uses_title_lookup(subject):
@@ -21187,7 +21245,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             continue
         if _get_continuation_tag_verb(cont_tag) in _CONTINUATION_QUESTION_VERBS:
             continue
-        speaker = resolve_tag_speaker(cont_tag)
+        speaker = resolve_tag_speaker(cont_tag, span_pos - 1, after=None)
         if speaker is None:
             continue
         if own_subject is not None and not is_own_tag_subject(own_subject, speaker):
