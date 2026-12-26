@@ -18,6 +18,7 @@ from script_recovery_guard import (RECOVERY_CAST_INVALIDATED, RECOVERY_CAST_INVA
                                    get_recovery_fence_status, get_stale_recovery_state,
                                    is_script_recovery_cast_invalidated)
 from tests.test_script_recovery import SOURCE, _write_failed_run
+from tests.test_support import get_deep_json_array
 from three_pass_generate import (_save_three_pass_checkpoint, run_three_pass,
                                   three_pass_checkpoint_path, three_pass_fingerprint,
                                   three_pass_manifest_path)
@@ -359,6 +360,20 @@ class RecoveryCastBaselineTests(unittest.TestCase):
             self.assertTrue(script.ensure_script_recovery_response()['recoverable'])
             self.assertEqual({'status': 'resuming', 'task_claim_id': 'baseline-claim'}, self._attempt_retry(root, source))
             self.assertEqual(1, len(scheduled))
+
+    def test_deep_state_cannot_clear_a_fence_or_replace_the_book_on_roster_approval(self):
+        from three_pass_generate import _refuse_fenced_active_checkpoint
+
+        with tempfile.TemporaryDirectory() as tmp:
+            script_path = Path(tmp, 'annotated_script.json')
+            Path(three_pass_checkpoint_path(str(script_path))).write_bytes(b'{}')
+            nested = get_deep_json_array()
+            state = json.dumps({RECOVERY_CAST_INVALIDATED: True, 'active_book_id': 'original'})
+            Path(tmp, 'state.json').write_bytes(state[:-1].encode() + b',"extra":' + nested + b'}')
+            with self.assertRaises(RecursionError):
+                _refuse_fenced_active_checkpoint(script_path)
+            with self.assertRaises(RecursionError):
+                get_stale_recovery_state(tmp, 'new-cast')
 
     def test_loader_fence_refuses_real_cli_without_publication_or_alteration(self):
         with tempfile.TemporaryDirectory() as tmp:

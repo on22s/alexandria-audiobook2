@@ -9,9 +9,29 @@ import unittest
 from unittest.mock import patch
 
 import hf_utils
+from tests.test_support import get_deep_json_array
 
 
 class BuiltinAdapterDownloadTests(unittest.TestCase):
+    def test_deep_download_marker_blocks_replacement_of_local_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = Path(tmp, "builtin_demo")
+            adapter.mkdir()
+            marker = adapter / hf_utils._DOWNLOAD_MARKER
+            before = b'{"extra":' + get_deep_json_array() + b'}'
+            marker.write_bytes(before)
+            config = adapter / "adapter_config.json"
+            config.write_bytes(b"original")
+            cached = Path(tmp, "cached")
+            cached.write_bytes(b"replacement")
+            hub = SimpleNamespace(hf_hub_download=lambda **kwargs: str(cached))
+            with patch.dict(sys.modules, {"huggingface_hub": hub}), \
+                 patch.object(hf_utils, "fetch_builtin_manifest", return_value=[{"id": "builtin_demo"}]):
+                with self.assertRaises(RecursionError):
+                    hf_utils.download_builtin_adapter("builtin_demo", tmp)
+            self.assertEqual(before, marker.read_bytes())
+            self.assertEqual(b"original", config.read_bytes())
+
     def test_interrupted_copy_is_not_accepted_on_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

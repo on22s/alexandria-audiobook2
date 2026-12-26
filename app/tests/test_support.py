@@ -39,6 +39,11 @@ from tests.lock_watch import HANG_SECONDS
 logger = logging.getLogger(__name__)
 
 
+def get_deep_json_array():
+    """Valid JSON that exceeds the decoder stack even on Python 3.14 with a 64 MiB stack."""
+    return b'[' * 1_000_000 + b'0' + b']' * 1_000_000
+
+
 def get_cpu_seconds(call):
     """Return the CPU time of call(), which other programs hardly change.
 

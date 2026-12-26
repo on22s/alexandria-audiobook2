@@ -609,7 +609,7 @@ def save_environment_baseline(target, environment, path):
     """
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with file_lock(str(path)):
-        baselines = safe_load_json(path, default={}) or {}
+        baselines = safe_load_json(path, default={}, raise_on_recursion=True)
         baselines[target] = {"environment": environment, "collected_at": time.time()}
         atomic_json_write(baselines, path, allow_nonatomic_fallback=False)
 

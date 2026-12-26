@@ -27,7 +27,7 @@ from lora_evidence import (
     get_tts_model_settings,
 )
 from routers import lora
-from tests.test_support import use_private_cpu_fixture_lock, write_test_serving_adapter
+from tests.test_support import get_deep_json_array, use_private_cpu_fixture_lock, write_test_serving_adapter
 
 BAD_UTF8 = b"\xff\xfe\x80\x81"
 DEEP_OBJ = '{"a":' * 1500 + "1" + "}" * 1500
@@ -939,6 +939,25 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
         with patch.object(lora.os.path, "getsize", side_effect=FileNotFoundError("vanished")):
             bk_resp = self.assert_response(200, "GET", "/api/lora/backups")
             self.assertEqual(0, bk_resp.json()["total_size_bytes"])
+
+    def test_registration_preserves_a_manifest_that_is_too_deep_to_read(self):
+        dataset = self.datasets_dir / "ds1"
+        dataset.mkdir()
+        (dataset / "metadata.jsonl").write_text('{"audio_filepath":"a.wav","text":"x"}\n', encoding="utf-8")
+        # After the first rename, adapter IDs come from this separate map.
+        (self.models_dir / "adapter_id_aliases.json").write_text(
+            '{"version":1,"aliases":{"former":"ad1"}}', encoding="utf-8")
+        with patch.object(lora, "schedule_claimed_background_task") as schedule, \
+             patch.object(lora, "run_process", return_value=0):
+            adapter_id = self.assert_response(200, "POST", "/api/lora/train", json={
+                "name": "independent", "dataset_id": "ds1", "language": "english"}).json()["adapter_id"]
+            (self.models_dir / adapter_id / "training_meta.json").write_text('{"epochs":1}', encoding="utf-8")
+            nested = get_deep_json_array()
+            before = b'[{"id":"ad1","name":"prior"},{"note":' + nested + b'}]'
+            self.manifest_path.write_bytes(before)
+            schedule.call_args.args[2]()
+        self.assertEqual("failed", lora.process_state["lora_training"]["status"])
+        self.assertEqual(before, self.manifest_path.read_bytes())
 
     def test_a_finished_training_with_damaged_metadata_is_not_registered(self):
         (self.datasets_dir / "ds1").mkdir()

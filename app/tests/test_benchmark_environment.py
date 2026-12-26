@@ -1,4 +1,4 @@
-from tests.test_support import get_isolated_git_environment, isolate_git_environment
+from tests.test_support import get_deep_json_array, get_isolated_git_environment, isolate_git_environment
 from tests.test_support import assert_file_lock_released, get_bash_executable
 import json
 import tempfile
@@ -16,6 +16,16 @@ def checkout_output(revision, dirty=""):
 
 
 class BenchmarkEnvironmentTests(unittest.TestCase):
+    def test_saving_local_baseline_preserves_a_deep_remote_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "baselines.json")
+            nested = get_deep_json_array()
+            before = b'{"remote":{"environment":{"torch":"2.5"},"extra":' + nested + b'}}'
+            path.write_bytes(before)
+            with self.assertRaises(RecursionError):
+                benchmark_environment.save_environment_baseline("local", {"torch": "2.6"}, path)
+            self.assertEqual(before, path.read_bytes())
+
     def test_local_environment_combines_runtime_gpu_and_model_status(self):
         with patch.object(benchmark_environment, "get_runtime_info", return_value={
                 "revision": "abc", "python": "3.10", "platform": {"system": "Linux"},

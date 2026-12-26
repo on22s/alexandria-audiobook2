@@ -26,7 +26,7 @@ def get_recovery_fence_status():
 
 def is_script_recovery_cast_invalidated(root):
     """True when an approved cast changed after the run whose checkpoint is kept."""
-    state = safe_load_json(str(Path(root) / 'state.json'), {})
+    state = safe_load_json(str(Path(root) / 'state.json'), {}, raise_on_recursion=True)
     return isinstance(state, dict) and RECOVERY_CAST_INVALIDATED in state
 
 
@@ -99,7 +99,7 @@ def get_stale_recovery_state(root, cast_sha256):
     an approved cast fails closed and fences Retry until a fresh run establishes
     a new baseline. A proven, unchanged cast leaves Retry alone.
     """
-    state = safe_load_json(str(Path(root) / 'state.json'), {})
+    state = safe_load_json(str(Path(root) / 'state.json'), {}, raise_on_recursion=True)
     if not isinstance(state, dict) or not has_selected_source_recovery(root):
         return None
     options = state.get('script_generation_options')

@@ -379,7 +379,8 @@ def _validate_ledger_entry(entry):
 def _read_ledger_raw(data_dir):
     """Read and shape-validate the ledger without any side effect."""
     from utils import safe_load_json
-    ledger = safe_load_json(_ledger_path(data_dir), [])
+    # A missing ledger is empty. A decoder refusal must stop duplicate checks and writes.
+    ledger = safe_load_json(_ledger_path(data_dir), [], raise_on_recursion=True)
     if not isinstance(ledger, list):
         return []
     valid = []

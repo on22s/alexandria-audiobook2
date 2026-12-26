@@ -15,6 +15,7 @@ from unittest.mock import patch
 import numpy as np
 from tests.export_quality_assertions import stable_chapter_evidence
 from tests.export_staging_assertions import delivery_names
+from tests.test_support import get_deep_json_array
 import soundfile as sf
 from fastapi import HTTPException
 
@@ -681,6 +682,21 @@ class MalformedChapterManifestTests(unittest.TestCase):
                  {"chapters": [{"index": 0, "file": "01 - Chapter 1.wav"}, "bad"]},
                  {"chapters": [{"index": 0, "file": "01 - Chapter 1.wav"},
                                {"index": 0, "file": "02 - Chapter 2.wav"}]}, ["bad-root"])
+
+    def test_deep_manifest_requires_explicit_full_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manager, chunks = _project(tmp)
+            with patch.object(manager, "load_chunks", return_value=chunks):
+                self.assertTrue(manager.export_chapters(fmt="wav")[0])
+                path = Path(tmp, CHAPTER_EXPORT_DIR, "manifest.json")
+                nested = get_deep_json_array()
+                before = path.read_bytes().rstrip()[:-1] + b',"extra":' + nested + b"}"
+                path.write_bytes(before)
+                with self.assertRaises(RecursionError):
+                    manager.export_chapters(fmt="wav", changed_only=True)
+                self.assertEqual(before, path.read_bytes())
+                self.assertTrue(manager.export_chapters(fmt="wav")[0])
+                self.assertEqual(2, len(json.loads(path.read_bytes())["chapters"]))
 
     def test_corrupt_previous_rows_render_complete_audio_then_reuse_it(self):
         timing_cases = ({"chapters": [{"index": 0, "file": "01 - Chapter 1.wav"}]},

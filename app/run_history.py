@@ -191,7 +191,7 @@ def _load_run_record(path, *, content=None, expected_id=None):
             return {}
         raw = content
     try:
-        record = safe_load_json(path, default={}, content=raw)
+        record = safe_load_json(path, default={}, content=raw, raise_on_recursion=True)
     except RecursionError:
         logger.warning("Skipping deeply nested run history file %s",
                        _safe_log_name(path))

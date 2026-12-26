@@ -581,7 +581,7 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
 def _get_voice_json_or_default(path, default):
     """Keep optional voice and script reads on the malformed JSON fallback."""
     try:
-        return safe_load_json(path, default=default)
+        return safe_load_json(path, default=default, raise_on_recursion=True)
     except RecursionError as exc:
         _warn_corrupted_json("JSON", path, "using default", exc)
         return default

@@ -13,7 +13,7 @@ def three_pass_checkpoint_path(output_path):
 
 def has_selected_source_state(data_dir):
     """True when state still points the active book at the same selected source."""
-    state = safe_load_json(str(Path(data_dir) / "state.json"), {})
+    state = safe_load_json(str(Path(data_dir) / "state.json"), {}, raise_on_recursion=True)
     return (isinstance(state, dict)
             and '_source_scope' not in state
             and state.get("script_generation_input_file") == state.get("input_file_path"))

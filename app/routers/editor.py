@@ -1318,7 +1318,7 @@ async def drift_check_endpoint(request: DriftCheckRequest, background_tasks: Bac
         try:
             from tts import _resolve_asset_path
             chunks = project_manager.load_chunks()
-            voice_config = safe_load_json(project_manager.voice_config_path, default={}) or {}
+            voice_config = safe_load_json(project_manager.voice_config_path, default={}, raise_on_recursion=True) or {}
             report = voice_drift.check_voice_drift(
                 chunks, voice_config, project_manager.root_dir, python_bin, threshold,
                 indices=indices, resolve_alias=project_manager._resolve_alias,

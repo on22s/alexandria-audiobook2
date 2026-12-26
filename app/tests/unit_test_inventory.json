@@ -350,6 +350,7 @@
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_interrupted_alias_edit_prunes_before_the_registry_changes"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_nickname_worker_saves_pairs_without_recovering_a_pending_journal"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_pending_recovery_refuses_alias_save_without_touching_artifacts"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_save_does_not_prune_reasons_when_either_file_is_too_deep"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_save_succeeds_after_normal_recovery"
   ]
   , "test_aligned_japanese_accent": [
@@ -1397,6 +1398,7 @@
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_unknown_blocks_retry_and_reconcile_stays_unknown"
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_unknown_folder_rejected_at_preview_before_upload"
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_unknown_library_rejected_at_preview_before_upload"
+    , "tests.test_audiobookshelf_delivery.DeliveryTests.test_unreadable_nested_ledger_blocks_duplicate_upload"
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_verified_sent_is_readded_when_a_concurrent_trim_removed_the_row"
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_verified_sent_survives_a_discard_during_the_network_phase"
     , "tests.test_audiobookshelf_delivery.LargeTransportTests.test_3mib_upload_is_byte_identical_with_bounded_progress"
@@ -2184,6 +2186,7 @@
     , "tests.test_benchmark_environment.BenchmarkEnvironmentTests.test_local_environment_combines_runtime_gpu_and_model_status"
     , "tests.test_benchmark_environment.BenchmarkEnvironmentTests.test_local_worktree_identity_changes_with_untracked_source_content"
     , "tests.test_benchmark_environment.BenchmarkEnvironmentTests.test_remote_runtime_uses_last_nonempty_line_after_banner"
+    , "tests.test_benchmark_environment.BenchmarkEnvironmentTests.test_saving_local_baseline_preserves_a_deep_remote_record"
     , "tests.test_benchmark_environment.BenchmarkEnvironmentTests.test_thunder_environment_fails_when_model_status_is_unavailable"
     , "tests.test_benchmark_environment.BenchmarkEnvironmentTests.test_thunder_environment_skips_checkout_check_without_remote_root"
     , "tests.test_benchmark_environment.BenchmarkEnvironmentTests.test_thunder_environment_verifies_checkout_when_remote_root_given"
@@ -3887,6 +3890,7 @@
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reads_cast_in_worker_and_preserves_response"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reports_accent_identity_collisions_and_keeps_other_payloads_unchanged"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_refusals_and_missing_list_preserve_existing_behavior"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_save_refuses_to_drop_unreadable_cast_provenance"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_save_waits_for_real_lock_without_blocking_ping"
   ]
   , "test_cast_list_names_conflicts": [
@@ -4353,6 +4357,7 @@
     , "tests.test_chapter_export.FilenameTemplateTests.test_tokens_inside_inserted_values_are_not_re_expanded"
     , "tests.test_chapter_export.FilenameTemplateTests.test_unknown_fields_and_empty_titles_still_yield_a_name"
     , "tests.test_chapter_export.MalformedChapterManifestTests.test_corrupt_previous_rows_render_complete_audio_then_reuse_it"
+    , "tests.test_chapter_export.MalformedChapterManifestTests.test_deep_manifest_requires_explicit_full_export"
     , "tests.test_chapter_export.MalformedChapterManifestTests.test_http_listing_and_zip_reject_corrupt_whole_set_without_rewriting_manifest"
     , "tests.test_chapter_export.RouteTests.test_export_can_require_every_speaker_ready"
     , "tests.test_chapter_export.RouteTests.test_preview_rejects_the_same_invalid_padding_as_export"
@@ -4694,7 +4699,9 @@
     , "tests.test_chunk_cuts_respect_quotes.QuoteSafeCuts.test_continuation_metadata_still_links_the_pieces"
   ]
   , "test_chunk_generation_identity": [
-    "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_deleted_or_changed_target_rejects_old_status_audio_and_keeps_prior_file"
+    "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_deep_script_blocks_literal_render_admission"
+    , "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_deep_voice_config_stops_single_and_batch_before_synthesis"
+    , "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_deleted_or_changed_target_rejects_old_status_audio_and_keeps_prior_file"
     , "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_native_cancellation_and_exception_reset_only_original_uids"
     , "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_native_hard_failure_after_input_edit_leaves_live_row_unchanged"
     , "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_nonmemory_gpu_failures_do_not_retry_parallel_or_native_requests"
@@ -11250,7 +11257,8 @@
     , "tests.test_helper_review_fixes.ReviewReportHistoryTests.test_same_second_reports_preserve_each_runs_contents"
   ]
   , "test_hf_adapter_download": [
-    "tests.test_hf_adapter_download.BuiltinAdapterDownloadTests.test_interrupted_copy_is_not_accepted_on_retry"
+    "tests.test_hf_adapter_download.BuiltinAdapterDownloadTests.test_deep_download_marker_blocks_replacement_of_local_files"
+    , "tests.test_hf_adapter_download.BuiltinAdapterDownloadTests.test_interrupted_copy_is_not_accepted_on_retry"
     , "tests.test_hf_adapter_download.BuiltinManifestConsumerTests.test_remote_fallback_and_cached_models_skip_malformed_ids"
     , "tests.test_hf_adapter_download.PackageBatchAdapterTests.test_package_and_flat_batch_download_missing_adapter_and_publish_audio"
   ]
@@ -14489,6 +14497,7 @@
     , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_names_that_no_path_can_hold_are_refused"
     , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_promotion_and_comparison_refuse_a_config_that_is_too_deep"
     , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_recovery_folder_that_cannot_exist_or_is_gone_is_refused"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_registration_preserves_a_manifest_that_is_too_deep_to_read"
     , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_unhashable_candidate_and_adapter_ids_are_refused"
     , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_upload_refuses_an_encrypted_zip"
     , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_upload_refuses_damaged_compression_and_unusable_audio_names"
@@ -16523,6 +16532,7 @@
     , "tests.test_persona_batch.PersonaBatchTests.test_advanced_fallback_honors_context_lines_and_existing_maximum"
     , "tests.test_persona_batch.PersonaBatchTests.test_advanced_recovery_renders_saved_persona_without_discovery_or_compile"
     , "tests.test_persona_batch.PersonaBatchTests.test_advanced_slices_are_produced_only_as_discovery_consumes_them"
+    , "tests.test_persona_batch.PersonaBatchTests.test_appending_to_a_deep_character_reference_preserves_prior_evidence"
     , "tests.test_persona_batch.PersonaBatchTests.test_malicious_legacy_manifest_is_not_consulted_or_modified"
     , "tests.test_persona_batch.PersonaBatchTests.test_partial_standard_and_advanced_runs_save_success_then_report_failure"
     , "tests.test_persona_batch.PersonaBatchTests.test_recovery_refuses_missing_requested_age_without_overwriting_saved_voice"
@@ -19738,6 +19748,7 @@
     "tests.test_recovery_cast_baseline.RecoveryCastBaselineTests.test_absent_baseline_fails_closed_with_valid_legacy_tokens"
     , "tests.test_recovery_cast_baseline.RecoveryCastBaselineTests.test_castless_approved_cast_is_not_a_change"
     , "tests.test_recovery_cast_baseline.RecoveryCastBaselineTests.test_checkpoint_before_manifest_surfaces_fence_on_every_recovery_surface"
+    , "tests.test_recovery_cast_baseline.RecoveryCastBaselineTests.test_deep_state_cannot_clear_a_fence_or_replace_the_book_on_roster_approval"
     , "tests.test_recovery_cast_baseline.RecoveryCastBaselineTests.test_loader_fence_refuses_real_cli_without_publication_or_alteration"
     , "tests.test_recovery_cast_baseline.RecoveryCastBaselineTests.test_manifest_backed_fence_surfaces_identical_guidance_everywhere"
     , "tests.test_recovery_cast_baseline.RecoveryCastBaselineTests.test_manifest_backed_prepared_source_bytes_keep_the_recovery_fence"
@@ -28698,7 +28709,9 @@
     , "tests.test_voice_collisions.AudioStartTests.test_the_pronunciation_audition_refuses_the_same_lines"
     , "tests.test_voice_collisions.CastTests.test_a_cast_cannot_give_one_person_two_voices"
     , "tests.test_voice_collisions.CastTests.test_a_cast_that_fits_is_applied_as_before"
+    , "tests.test_voice_collisions.CastTests.test_applying_a_cast_preserves_voices_when_book_metadata_is_too_deep"
     , "tests.test_voice_collisions.CastTests.test_many_books_refuse_only_the_book_that_would_split"
+    , "tests.test_voice_collisions.CastTests.test_saving_a_cast_requires_a_readable_active_book_identity"
     , "tests.test_voice_collisions.CastTests.test_what_a_cast_leaves_behind_is_refused_when_audio_starts"
     , "tests.test_voice_collisions.MessageTests.test_every_step_uses_the_words_on_the_screen"
     , "tests.test_voice_collisions.MessageTests.test_labels_that_name_nobody_are_not_one_person"
@@ -28956,6 +28969,7 @@
   ]
   , "test_voice_drift_boundaries": [
     "tests.test_voice_drift_boundaries.VoiceDriftBoundaryTests.test_configured_and_fallback_references_cannot_decode_outside_root"
+    , "tests.test_voice_drift_boundaries.VoiceDriftBoundaryTests.test_deep_voice_config_preserves_previous_drift_score"
     , "tests.test_voice_drift_boundaries.VoiceDriftBoundaryTests.test_disappeared_uid_is_reported_and_remaining_results_are_persisted"
     , "tests.test_voice_drift_boundaries.VoiceDriftBoundaryTests.test_endpoint_logs_incomplete_persistence_without_success_summary"
   ]
