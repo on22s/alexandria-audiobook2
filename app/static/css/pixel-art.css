@@ -48,6 +48,9 @@
 html.pa-hidden .pixel-art::before,
 html.pa-hidden .tp-indeterminate::before { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .pixel-art::before { animation: none; } }
+/* Keep the neighboring controls in place when the artwork is hidden. */
+html.pa-off .pixel-art { visibility: hidden; }
+html.pa-off .pixel-art::before { background-image: none; animation: none; }
 
 @supports selector(:has(*)) {
 /* A row with a progress bar grows with its picture. */

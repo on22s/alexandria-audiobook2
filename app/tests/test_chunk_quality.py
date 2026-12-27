@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
 
 from hypothesis import example, given, strategies as st
 
@@ -1218,6 +1219,37 @@ def _token_pair_strategy(draw):
         end = draw(st.integers(min_value=start + 1, max_value=len(source)))
         return source, source[:start] + source[end:]
     return source, draw(_TOKEN_LIST)
+
+
+class SharedTokenPrefixTests(unittest.TestCase):
+    def test_split_compounds_avoid_deprecated_path_comparison(self):
+        source = ["snowdrift", "old"]
+        output = "snow drift one two three four five".split()
+        # Simulate Python 3.15 with warnings as errors, including the old direct import.
+        with (warnings.catch_warnings(),
+              patch("os.path.commonprefix", side_effect=DeprecationWarning, create=True) as deprecated,
+              patch.object(chunk_quality, "commonprefix", deprecated, create=True)):
+            warnings.simplefilter("error", DeprecationWarning)
+            self.assertEqual(([], []), chunk_quality.get_token_diff_spans(source, output))
+            self.assertEqual(([], []), chunk_quality.get_token_diff_spans(
+                ["old", "snowdrift"], "one two three four five snow drift".split()))
+            _, extra = chunk_quality.get_token_diff_spans(source, output + ["six"])
+            self.assertEqual("one two three four five six", extra[0]["preview"])
+
+    @given(pair=_token_pair_strategy())
+    @example(pair=([], []))
+    @example(pair=([], ["a"]))
+    @example(pair=(["same"], ["same"]))
+    @example(pair=(["snowdrift", "old"], "snow drift one two three four five".split()))
+    @example(pair=(["a", "bc"], ["a", "bd"]))
+    @example(pair=(["x", "abc"], ["y", "abc"]))
+    @example(pair=(["a", "b"], ["ab", "c"]))
+    def test_shared_prefix_matches_longest_equal_whole_token_prefixes(self, pair):
+        source, output = pair
+        matches = ((i, j) for i in range(1, len(source) + 1)
+                   for j in range(1, len(output) + 1)
+                   if "".join(source[:i]) == "".join(output[:j]))
+        self.assertEqual(max(matches, default=(0, 0)), chunk_quality._get_shared_token_prefix(source, output))
 
 
 class MissingSourceSpansFastPathTests(unittest.TestCase):
