@@ -2,6 +2,8 @@
 import unittest
 from unittest.mock import patch
 import script_preflight as preflight
+from tests.refactor_patch_helpers import patch_family
+import zenith_text_normalization
 
 
 class SourceUnicodeReuseTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class SourceUnicodeReuseTests(unittest.TestCase):
         source = 'Unique source wording. 日本語.'
         entries = [{'speaker': 'NARRATOR', 'text': 'aБ', 'instruct': 'Read.'} for _ in range(3)]
         actual = preflight.get_unicode_scripts
-        with patch.object(preflight, 'get_unicode_scripts', wraps=actual) as classify:
+        with patch_family([preflight, zenith_text_normalization], 'get_unicode_scripts', wraps=actual) as classify:
             first = preflight.audit_script(entries, source)
             self.assertEqual(1, sum(call.args == (source,) for call in classify.call_args_list))
             second = preflight.audit_script(entries, source + ' Б')

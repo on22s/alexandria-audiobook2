@@ -1,8 +1,12 @@
 """Indexed source evidence keeps literal counts and duplicate verdicts."""
 import random
+import re
 import unittest
 from unittest.mock import patch
 import script_preflight as preflight
+from tests.refactor_patch_helpers import patch_family
+import zenith_duplicate_checks
+import zenith_source_index
 
 
 class SourcePhraseIndexTests(unittest.TestCase):
@@ -28,8 +32,8 @@ class SourcePhraseIndexTests(unittest.TestCase):
                 self.assertEqual(preflight.get_source_phrase_occurrences(source, phrase), counter(phrase))
 
     def test_index_is_lazy_reused_and_bound_to_each_source(self):
-        actual = preflight.re.finditer
-        with patch.object(preflight.re, 'finditer', wraps=actual) as finditer:
+        actual = re.finditer
+        with patch.object(re, 'finditer', wraps=actual) as finditer:
             first = preflight.get_source_phrase_counter('a a b')
             finditer.assert_not_called()
             self.assertEqual(2, first('a'))
@@ -47,7 +51,7 @@ class SourcePhraseIndexTests(unittest.TestCase):
         for repetitions in (0, 1, 2):
             source = '\n'.join(pair * repetitions)
             indexed = preflight.audit_script(entries, source)
-            with patch.object(preflight, 'get_source_phrase_counter',
+            with patch_family([preflight, zenith_source_index, zenith_duplicate_checks], 'get_source_phrase_counter',
                               side_effect=lambda src: lambda phrase: preflight.get_source_phrase_occurrences(src, phrase)):
                 baseline = preflight.audit_script(entries, source)
             self.assertEqual(baseline, indexed)

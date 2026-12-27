@@ -522,7 +522,6 @@ app/ruijerd_script_recovery_admission.py	B905	e9ccb47910e7ad42 5ddd381e3070cd57 
 app/ruijerd_skip_source_check.py	B905	00f225449d26e0e5	Preserve zip truncation until input lengths are checked.
 app/ruijerd_skip_source_check.py	BLE001	cffce0a11bed3517	record_recovery_refusal - Boundary reports failure or records an unavailable result.
 app/run_spec_receipt.py	B904	8b1d8e498fdbd9fe	Preserve exception chains and existing error reporting.
-app/script_preflight.py	B905	e966e719d593015d 29fb45d15fab067c 28006962eb8442ed	Preserve zip truncation until input lengths are checked.
 app/sentence_gap_report.py	B023	f385f49588721e93 1d7741af69336e6c	Keep loop closure binding pending a lifetime review.
 app/sentence_gap_report.py	B904	d3bd283fbc2ab833	Preserve exception chains and existing error reporting.
 app/sentence_gap_report.py	BLE001	4e9a02f89949d73d	_publish_report - Last-resort diagnostic output must not mask the primary error.
@@ -1210,6 +1209,7 @@ app/voice_reference_import.py	BLE001	c926af48e052764d	normalize_reference_audio 
 app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.
 app/windows_subprocess_owner.py	B904	252ac8d79cdd7fb0	Preserve exception chains and existing error reporting.
+app/zenith_contained_duplicates.py	B905	e966e719d593015d 29fb45d15fab067c 28006962eb8442ed	Preserve zip truncation until input lengths are checked.
 download_model.py	BLE001	65ad9f5229e37a3e	download_model - Boundary reports failure or records an unavailable result.
 epub_html5.py	BLE001	aa6f50dea909048f	get_chapter - Any failure falls back to the older HTML reader, with a message to the user.
 epub_html5_helper.py	BLE001	67d6c94df6e05aae bed21728f6064ba5	_get_answer and main - The app gets the text of any failure, and reads the page with the older HTML reader.
