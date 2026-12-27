@@ -1,4 +1,3 @@
-from json_depth import CONFIG_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import asyncio
 import copy
 import hashlib
@@ -8,44 +7,12 @@ import math
 import os
 import threading
 import time
+import file_access
+from json_depth import CONFIG_MAX_JSON_DEPTH, load_bounded, loads_bounded
 from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
-from urllib.parse import urlparse
-
-from core import BoundedJSONRoute
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
-from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
-from starlette.requests import ClientDisconnect
-
-from config_settings import (AppConfig, GenerationConfig, LLMConfig, PromptConfig, PromptVariant,
-                             TTSConfig, _MAX_CONFIG_JSON_DEPTH, backup_damaged_app_config,
-                             load_app_config, load_app_config_result)
-from export_limits import MAX_PAUSE_MS
-import file_access
-from external_tts_client import (ExternalTTSClient, get_clone_delivery_state, get_external_tts_urls,
-                                 get_external_tts_settings)
-from external_tts_capabilities import make_unknown_capability_report, UNAVAILABLE_ERROR
-
-from default_prompts import load_default_prompts, load_instruct_prompts, load_segment_prompts
-from llm_provider import (get_effective_authorization, is_api_key_reference,
-                          resolve_probe_api_key)
-from device_utils import get_available_gpu_device, normalize_device
-from review_prompts import load_review_prompts
-from diagnostics import redact_text
-from review_startup import get_path_free_text, get_safe_error, record_failure, redact_known_tokens
-from persona_prompts import load_persona_prompts
-from lmstudio_settings import (get_lmstudio_status, apply_lmstudio_settings, is_remote_llm,
-                               get_failover_llm_config,
-                               apply_remote_lmstudio_settings, is_local_llm_endpoint,
-                               get_active_llm_config, get_current_status,
-                               get_saved_llm_profile, is_active_llm_remote,
-                               get_document_with_retained_cache, is_billed_http_profile,
-                               get_hydrated_profile_source, BENCHMARK_CACHE_KEYS,
-                               get_settings_failure_category)
-
-
 from core import (
+    BoundedJSONRoute,
     AppError,
     get_task_lifecycle,
     API_LOG_DIR,
@@ -70,19 +37,56 @@ from core import (
     is_local_llm_marked_off_gpu,
     process_state,
     project_manager,
+    ensure_book_switch_allowed,
+    _gpu_lock,
 )
-
-
-def _normalize_openai_base_url(base_url: str) -> str:
-    """Normalize an OpenAI-compatible endpoint without duplicating /v1."""
-    url = base_url.strip().rstrip("/")
-    if not url:
-        return ""
-    return url if url.endswith("/v1") else url + "/v1"
-
-from utils import (atomic_json_write, file_lock,
-                   rocm_smi_utilization as _rocm_smi_utilization,
-                   run_rocm_smi_json, system_has_gpu)
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
+from starlette.requests import ClientDisconnect
+from config_settings import (
+    AppConfig,
+    GenerationConfig,
+    LLMConfig,
+    PromptConfig,
+    PromptVariant,
+    TTSConfig,
+    backup_damaged_app_config,
+    load_app_config,
+    load_app_config_result,
+)
+from export_limits import MAX_PAUSE_MS
+from external_tts_client import (
+    ExternalTTSClient,
+    get_clone_delivery_state,
+    get_external_tts_urls,
+    get_external_tts_settings,
+)
+from external_tts_capabilities import make_unknown_capability_report, UNAVAILABLE_ERROR
+from default_prompts import load_default_prompts, load_instruct_prompts, load_segment_prompts
+from llm_provider import get_effective_authorization, resolve_probe_api_key
+from device_utils import get_available_gpu_device, normalize_device
+from review_prompts import load_review_prompts
+from diagnostics import redact_text
+from review_startup import record_failure, redact_known_tokens
+from persona_prompts import load_persona_prompts
+from lmstudio_settings import (
+    get_lmstudio_status,
+    apply_lmstudio_settings,
+    is_remote_llm,
+    get_failover_llm_config,
+    apply_remote_lmstudio_settings,
+    is_local_llm_endpoint,
+    get_active_llm_config,
+    get_current_status,
+    is_active_llm_remote,
+    get_document_with_retained_cache,
+    is_billed_http_profile,
+    get_hydrated_profile_source,
+    BENCHMARK_CACHE_KEYS,
+    get_settings_failure_category,
+)
+from utils import atomic_json_write, file_lock, run_rocm_smi_json, system_has_gpu
 from run_history import get_run, list_runs
 from runtime_info import get_runtime_info
 from book_state_transaction import allow_damaged_export_records, ensure_book_state
@@ -91,13 +95,78 @@ from chunk_status_journal import get_chunk_status_journal_path
 from lora_evidence import get_tts_model_settings
 from pronunciation import get_pronunciation_model_context, is_pronunciation_settings_dependent
 from python_support import get_unsupported_python
-from synthesis_settings import (get_enabled_synthesis_window_settings, get_enabled_synthesis_recovery_settings,
-                                get_synthesis_execution_policy)
 from project import ProjectManager
-from core import ensure_book_switch_allowed, _gpu_lock
+from julie_config_secrets import (
+    _LLM_PROFILE_SECTIONS,
+    _REDACTED_SECRET,
+    _normalize_and_validate_llm,
+    _normalize_openai_base_url,
+    _redact_config_secrets,
+    _resolve_redacted_api_key,
+    _resolve_redacted_provider_headers,
+    _restore_provider_headers,
+    _restore_redacted_secrets,
+    get_api_key_endpoint,
+    get_config_local_profile,
+    get_config_to_save,
+    get_endpoint_credential_source,
+    keep_unsent_fields,
+)
+from julie_config_validation import (
+    _get_config_preview_sync,
+    _validate_settings_json,
+    apply_config_save,
+    ensure_finite_settings_body,
+    get_synthesis_window_model_context,
+    is_pronunciation_config_change,
+    is_synthesis_execution_config_change,
+    is_synthesis_window_config_change,
+    load_config_for_save,
+    raise_settings_not_saved,
+    raise_unreadable_settings,
+    refuse_invalid_request_body,
+    validate_submitted_raw_sections,
+)
+from julie_llm_diagnostics import (
+    _OPTIMIZE_STDERR_MAX_CHARS,
+    _get_reload_failure,
+    _log_llm_failure,
+    _run_llm_test,
+    _write_optimize_task_log,
+)
+from julie_gpu_stats import (
+    _get_torch,
+    _gpu_stats_cache,
+    _gpu_stats_via_rocm_smi,
+    get_gpu_stats,
+    logger,
+)
 
-
-logger = logging.getLogger("AlexandriaUI")
+__all__ = [
+    "API_LOG_DIR",
+    "LLMConfigError",
+    "_OPTIMIZE_STDERR_MAX_CHARS",
+    "_gpu_stats_cache",
+    "_gpu_stats_via_rocm_smi",
+    "_init_task_log",
+    "_restore_provider_headers",
+    "_restore_redacted_secrets",
+    "_validate_local_llm_base_url",
+    "atomic_json_write",
+    "backup_damaged_app_config",
+    "contextmanager",
+    "copy",
+    "get_document_with_retained_cache",
+    "get_lmstudio_status",
+    "get_settings_failure_category",
+    "is_local_llm_endpoint",
+    "keep_unsent_fields",
+    "logging",
+    "math",
+    "normalize_device",
+    "redact_known_tokens",
+    "time",
+]
 
 
 class SettingsJSONRoute(BoundedJSONRoute):
@@ -235,8 +304,14 @@ _PREVIEW_WINDOW = [
     {"type": "SPOKEN", "text": "Then I had better pack."},
     {"type": "NARRATOR", "text": "Old Piet laughed from the doorway."},
 ]
+
+
 _PREVIEW_ROSTER = ["LENA", "THE CAPTAIN", "PIET"]
+
+
 _PREVIEW_ALIASES = [["PIET", "OLD PIET"]]
+
+
 _PREVIEW_SURROUND = {
     "before": "The harbour had been quiet all evening. \u201cIs he still in there?\u201d Lena had asked.",
     "after": "Piet shut the door behind her. \u201cDawn, he says,\u201d he muttered.",
@@ -277,261 +352,6 @@ async def attribution_preview(request: AttributionPreviewRequest):
                  "pipeline; the rest is the text from the boxes."),
     }
 
-_REDACTED_SECRET = "[REDACTED]"
-
-# Every LLM profile section the config holds: the two named profiles the Setup
-# tab edits, plus `llm`, the mirror of whichever one is active (written from it
-# on save). One list for both the GET redaction and the Save restore, so the
-# two cannot drift apart (Rule 15).
-_LLM_PROFILE_SECTIONS = ("llm", "llm_local", "llm_remote")
-
-
-def _redact_provider_headers(headers: dict) -> dict:
-    """Return provider headers with every VALUE masked and every NAME kept.
-
-    All values, not just credential-looking names (#2006): a provider's own
-    auth header (`x-acme-token`, say) carries a credential under a name no
-    pattern can recognise, and masking a non-secret header costs nothing
-    because Save restores it by name. The Setup tab still sees which headers
-    exist, so the user can add, change or remove one.
-    """
-    if not isinstance(headers, dict):
-        return {}
-    return {name: _REDACTED_SECRET for name in headers}
-
-
-def _get_provider_header_lookup(headers: dict) -> dict:
-    """One stored header set, keyed by lowercased name.
-
-    HTTP header names are case-insensitive, so `authorization` echoed by the
-    browser must find the stored `Authorization` (#2006). The first stored
-    spelling of a name wins, which makes a config hand-edited to hold two
-    names differing only by case resolve the same way on every save.
-    """
-    lookup = {}
-    if isinstance(headers, dict):
-        for name, value in headers.items():
-            lookup.setdefault(str(name).lower(), (name, value))
-    return lookup
-
-
-def _restore_provider_headers(incoming: dict, saved: dict) -> dict:
-    """Map the GET sentinel back to the stored value, header by header.
-
-    A header whose incoming value is the sentinel keeps the stored value of
-    that same name; any other value replaces it; a header the client did not
-    send stays removed. Names match case-insensitively and the stored spelling
-    is kept, so an editor that lowercased a name neither loses the credential
-    nor starts a second copy of the same header. A sentinel with no stored
-    counterpart is dropped rather than saved as the literal string: writing
-    "[REDACTED]" to disk would send that placeholder to the provider as a
-    credential, and refusing the save outright would need a new error key for
-    a case the Setup tab cannot produce.
-    """
-    lookup = _get_provider_header_lookup(saved)
-    restored = {}
-    for name, value in (incoming or {}).items():
-        stored = lookup.get(str(name).lower())
-        if value == _REDACTED_SECRET:
-            if stored is not None:
-                restored[stored[0]] = stored[1]
-        else:
-            restored[stored[0] if stored is not None else name] = value
-    return restored
-
-
-def _redact_config_secrets(config: dict) -> dict:
-    """Return a copy safe to send to the browser.
-
-    API credentials are needed by the server but never by the setup page's
-    read endpoint.  Keep the sentinel stable so save_config() can preserve an
-    unchanged credential without putting the plaintext back on the wire.
-    Custom provider headers are credentials too (#2006): they are sent as the
-    OpenAI client's default headers, which is exactly where `Authorization:
-    Bearer ...` and `x-api-key` live.
-    """
-    # deepcopy, not a JSON round trip: the loaded config carries pydantic
-    # objects (e.g. ThreePassModelProfile) that FastAPI serialises on the way
-    # out but json.dumps cannot - the round trip 500'd every GET /api/config
-    # on a real config (caught live, 2026-09-14).
-    safe = copy.deepcopy(config)
-    for section in ("llm", "llm_local", "llm_remote", "tts"):
-        value = safe.get(section)
-        if isinstance(value, dict) and value.get("api_key"):
-            value["api_key_configured"] = True
-            if not is_api_key_reference(value["api_key"]):
-                value["api_key"] = _REDACTED_SECRET
-    for section in _LLM_PROFILE_SECTIONS:
-        value = safe.get(section)
-        if isinstance(value, dict) and isinstance(value.get("provider_headers"), dict):
-            value["provider_headers"] = _redact_provider_headers(value["provider_headers"])
-    return safe
-
-
-def get_api_key_endpoint(base_url):
-    """Identify the endpoint to which a stored credential belongs.
-
-    The saved profile's `base_url` and the posted one go through the same
-    normalisation the browser's URLs do (`_normalize_openai_base_url`), so a
-    saved `http://host:1234` and a posted `http://host:1234/v1` name one
-    endpoint (Rule 15, #2006).
-    """
-    return _normalize_openai_base_url(base_url) if isinstance(base_url, str) else ""
-
-
-def get_saved_profile_for_endpoint(base_url, existing=None, *, section=None, llm_mode=None):
-    """The stored LLM profile whose endpoint matches `base_url`, or None.
-
-    One answer to "which saved profile does this endpoint belong to?", shared
-    by GET hydration, Preview, Save and the Test / Load-models requests so
-    they cannot disagree about it.
-
-    Two named profiles may share an endpoint with different credentials. A
-    Setup form knows which section it is restoring, so `section` disambiguates
-    a tie by that role; for the `llm` mirror the active role (`llm_mode`) owns
-    the credential. Requests that carry no section (Test / Load-models post a
-    single profile-shaped object, static/js/app-core.js `getEditedLlmProfile`)
-    keep the conservative refusal on a real tie rather than guess.
-    """
-    existing = existing if existing is not None else load_app_config(CONFIG_PATH)
-    wanted = get_api_key_endpoint(base_url)
-    if not wanted:
-        return None
-    existing = existing if isinstance(existing, dict) else {}
-    profiles = {"llm_local": get_config_local_profile(existing),
-                "llm_remote": existing.get("llm_remote"),
-                "llm": existing.get("llm")}
-    matches = {name: profile for name, profile in profiles.items()
-               if isinstance(profile, dict)
-               and get_api_key_endpoint(profile.get("base_url")) == wanted}
-    active = ("llm_remote" if (llm_mode or existing.get("llm_mode")) == "remote" else "llm_local")
-    if "llm" in matches and active in matches:
-        matches.pop("llm")
-    if not matches:
-        return None
-    if len(matches) == 1:
-        return next(iter(matches.values()))
-    if section in matches:
-        return matches[section]
-    if section == "llm" and active in matches:
-        return matches[active]
-    return None
-
-
-def get_endpoint_credential_source(section, endpoint, saved, existing, llm_mode):
-    """The one saved profile whose credentials/headers belong to `endpoint`.
-
-    GET hydration, Preview and Save all use this answer. A neutral named slot
-    has no saved endpoint: Setup filled it from the active runtime profile,
-    which may be the legacy mirror even when another named profile shares that
-    endpoint with its own key and headers. Resolving by role alone cannot tell
-    those apart, so the runtime profile is the provenance in that case.
-    """
-    saved = saved if isinstance(saved, dict) else {}
-    saved_endpoint = get_api_key_endpoint(saved.get("base_url"))
-    if not endpoint or endpoint == saved_endpoint:
-        return saved
-    runtime = get_active_llm_config(existing) if isinstance(existing, dict) else {}
-    runtime_endpoint = get_api_key_endpoint(runtime.get("base_url"))
-    # Persisted pre-Save state is the provenance: a named slot saved without an
-    # endpoint was hydrated from the active runtime profile by GET. A mode
-    # toggle in the form happens after that, so resolving by the NEW mode at
-    # this point would hand the slot another profile's key and headers.
-    if (section in ("llm_local", "llm_remote") and not saved_endpoint
-            and runtime_endpoint == endpoint):
-        return runtime
-    bound = get_saved_profile_for_endpoint(endpoint, existing, section=section, llm_mode=llm_mode)
-    if bound is not None:
-        return bound
-    if section == "llm" and runtime_endpoint == endpoint:
-        return runtime
-    return None
-
-
-def _resolve_redacted_api_key(api_key, base_url, existing=None):
-    """The Setup tab's key field holds the GET sentinel for a stored key, and
-    the Test / Load-models buttons send that field as-is. Map the sentinel
-    back to the stored key of the profile whose base_url matches, so a
-    credential is never inherited by an unrelated endpoint. An ambiguous
-    match is refused rather than guessed at - the 400 asks for the key
-    explicitly."""
-    if api_key != _REDACTED_SECRET:
-        return api_key
-    profile = get_saved_profile_for_endpoint(base_url, existing)
-    if profile is not None and profile.get("api_key"):
-        return profile["api_key"]
-    raise HTTPException(status_code=400, detail="Enter an API key for the changed endpoint, or clear the key field.")
-
-
-def _resolve_redacted_provider_headers(headers, base_url, existing=None):
-    """The Setup tab's header editor holds the GET sentinel for each stored
-    header, and the Test / Load-models buttons send that editor as-is. Map each
-    sentinel back to the stored value of the profile whose endpoint matches, so
-    a connection test still sends the real credential - and never inherits
-    another endpoint's. A sentinel with no matching stored header - or an
-    endpoint matching more than one profile, which cannot be attributed - is
-    dropped, never sent as the literal "[REDACTED]"."""
-    if not headers or _REDACTED_SECRET not in headers.values():
-        return dict(headers or {})
-    profile = get_saved_profile_for_endpoint(base_url, existing)
-    saved = profile.get("provider_headers") if isinstance(profile, dict) else None
-    return _restore_provider_headers(headers, saved)
-
-
-def get_config_local_profile(config: dict):
-    """Read the local profile, including the legacy single-profile shape."""
-    return get_saved_llm_profile({**config, "llm_mode": "local"})
-
-
-def _restore_redacted_secrets(config: AppConfig, existing: dict) -> AppConfig:
-    """Restore credentials represented by the GET sentinel on a save."""
-    updates = {}
-    for section in ("llm", "llm_local", "llm_remote", "tts"):
-        incoming = getattr(config, section, None)
-        if incoming is None:
-            continue
-        saved = (get_config_local_profile(existing or {}) if section == "llm_local"
-                 else (existing or {}).get(section))
-        saved = saved if isinstance(saved, dict) else {}
-        endpoint = get_api_key_endpoint(getattr(incoming, "base_url", None))
-        saved_endpoint = get_api_key_endpoint(saved.get("base_url"))
-        # One endpoint-bound provenance decision per section, shared by the
-        # credential and the headers. GET, Preview and Save all call the same
-        # helper, so a neutral slot hydrated from the legacy mirror resolves to
-        # that mirror rather than to another named profile at the endpoint.
-        source = get_endpoint_credential_source(section, endpoint, saved, existing,
-                                                config.llm_mode)
-        changes = {}
-        if getattr(incoming, "api_key", None) == _REDACTED_SECRET:
-            inactive = "llm_remote" if config.llm_mode == "local" else "llm_local"
-            unchanged_inactive_blank = (section == inactive and not endpoint and not saved_endpoint
-                                        and isinstance((existing or {}).get(section), dict))
-            # A URL-less manual profile has no endpoint to bind a key to; its
-            # sentinel still means "keep this profile's own stored key".
-            unchanged_manual_blank = (saved.get("transport") == "manual" and not endpoint
-                                      and not saved_endpoint and bool(saved.get("api_key")))
-            needs_explicit_key = (
-                (endpoint != saved_endpoint and source is None)
-                or (endpoint == saved_endpoint and not endpoint
-                    and not unchanged_inactive_blank and not unchanged_manual_blank)
-            )
-            if needs_explicit_key:
-                raise HTTPException(status_code=400, detail=f"Enter an API key for the changed {section} endpoint, or clear the key field.")
-            changes["api_key"] = source.get("api_key", "")
-        if section in _LLM_PROFILE_SECTIONS:
-            # Headers use the same provenance but do not depend on the api_key
-            # field being a sentinel: a typed key or an env reference keeps its
-            # sentinelled headers, and a header with no stored counterpart is
-            # dropped rather than sent as the literal placeholder.
-            restored = _restore_provider_headers(
-                incoming.provider_headers,
-                source.get("provider_headers") if isinstance(source, dict) else None)
-            if restored != incoming.provider_headers:
-                changes["provider_headers"] = restored
-        if changes:
-            updates[section] = incoming.model_copy(update=changes)
-    return config.model_copy(update=updates, deep=True) if updates else config
-
 
 @router.get("/api/runs")
 async def get_run_history(limit: int = Query(default=100, ge=1)):
@@ -554,132 +374,6 @@ async def get_version():
     guarantee that a running process has reloaded every modified module.
     """
     return get_runtime_info(ROOT_DIR)
-
-# --- System Helpers ---
-
-def _get_torch():
-    """Lazily import torch, returning None if it isn't installed."""
-    try:
-        import torch
-        return torch
-    except ImportError:
-        return None
-
-
-# GPU stats cache to avoid repeated torch imports and subprocess calls
-_gpu_stats_cache = {"data": None, "timestamp": 0}
-_GPU_STATS_CACHE_TTL = 5  # seconds
-
-def _gpu_stats_via_rocm_smi():
-    """VRAM/util from rocm-smi when torch can't see the GPU (e.g. a CUDA-only
-    torch build on an AMD box). Returns the same dict shape as get_gpu_stats(),
-    or None on any rocm-smi failure (missing binary, timeout, bad/empty JSON)."""
-    data = run_rocm_smi_json(["--showmeminfo", "vram", "--showuse"],
-                             rocm_smi_path="/opt/rocm/bin/rocm-smi", timeout=2)
-    if not data:
-        return None
-    for card_data in data.values():
-        if not isinstance(card_data, dict):
-            continue
-        total_b = card_data.get("VRAM Total Memory (B)")
-        used_b = card_data.get("VRAM Total Used Memory (B)")
-        if total_b is None:
-            continue
-        try:
-            total = int(total_b) / 1e9
-            used = int(used_b) / 1e9 if used_b is not None else 0.0
-        except (ValueError, TypeError):
-            continue
-        if total <= 0:
-            continue
-        stats = {"allocated_gb": used, "reserved_gb": used, "total_gb": total,
-                 "allocated_percent": used / total * 100,
-                 "utilization_percent": _rocm_smi_utilization(card_data)}
-        return stats
-    return None
-
-def get_gpu_stats():
-    """Get current GPU memory and utilization stats with caching."""
-    global _gpu_stats_cache
-    now = time.time()
-    try:
-        configured = normalize_device((load_app_config(CONFIG_PATH).get("tts") or {}).get("device", "auto"))
-    except (TypeError, ValueError) as error:
-        logger.warning("GPU statistics unavailable for configured device: %s", error)
-        return None
-    if configured in ("cpu", "mps"):
-        return None
-
-    torch = _get_torch()
-    cuda_available = torch is not None and torch.cuda.is_available()
-    device = None
-    if cuda_available:
-        try:
-            device = int(configured.split(":", 1)[1]) if configured.startswith("cuda:") else torch.cuda.current_device()
-        except Exception as error:
-            logger.debug("Could not resolve GPU statistics device: %s", error)
-            return None
-    cache_device = (configured, device)
-
-    # Return cached stats if still fresh
-    cached = _gpu_stats_cache
-    if (cached.get("device") == cache_device and
-            (now - cached["timestamp"]) < _GPU_STATS_CACHE_TTL):
-        return cached["data"]
-
-    if not cuda_available:
-        # torch can't see the GPU (e.g. a CUDA-only build on an AMD box) —
-        # fall back to rocm-smi so AMD GPUs are still detected.
-        stats = _gpu_stats_via_rocm_smi() if configured in ("auto", "cuda") else None
-        if stats is None:
-            logger.debug("GPU stats: No GPU available (torch + rocm-smi both failed)")
-        _gpu_stats_cache = {"data": stats, "timestamp": now, "device": cache_device}
-        return stats
-
-    stats = {}
-    try:
-        # Memory stats (works for both NVIDIA and AMD ROCm)
-        allocated = torch.cuda.memory_allocated(device) / 1e9  # GB
-        reserved = torch.cuda.memory_reserved(device) / 1e9    # GB
-        total = torch.cuda.get_device_properties(device).total_memory / 1e9  # GB
-
-        if total <= 0:
-            logger.warning("GPU stats: Total memory reported as 0, skipping utilization check")
-            _gpu_stats_cache = {"data": None, "timestamp": now, "device": cache_device}
-            return None
-
-        stats['allocated_gb'] = allocated
-        stats['reserved_gb'] = reserved
-        stats['total_gb'] = total
-        stats['allocated_percent'] = allocated / total * 100
-        stats['device_index'] = device
-        stats['name'] = torch.cuda.get_device_name(device)
-    except Exception as e:
-        logger.debug(f"Could not get GPU memory stats: {e}")
-        _gpu_stats_cache = {"data": None, "timestamp": now, "device": cache_device}
-        return None
-
-    # Utilization via rocm-smi is a separate, independent try - same reason
-    # as alexandria_preparer_rocm_compatible.py's twin get_gpu_stats(): an
-    # odd/unparseable value here shouldn't discard the memory stats already
-    # computed successfully above.
-    stats['utilization_percent'] = None
-    try:
-        data = run_rocm_smi_json(["--showuse"], rocm_smi_path="/opt/rocm/bin/rocm-smi", timeout=2)
-        if data is not None and len(data) == 1:
-            for card_data in data.values():
-                if not isinstance(card_data, dict):
-                    continue
-                stats['utilization_percent'] = _rocm_smi_utilization(card_data)
-                break
-        else:
-            logger.debug("GPU stats: Failed to get utilization via rocm-smi")
-    except Exception as e:
-        logger.debug(f"Could not get GPU utilization via rocm-smi: {e}")
-
-    # Cache the result
-    _gpu_stats_cache = {"data": stats, "timestamp": now, "device": cache_device}
-    return stats
 
 
 @router.get("/api/system/stats")
@@ -792,54 +486,9 @@ async def lmstudio_status():
     return status
 
 
-_OPTIMIZE_STDERR_MAX_CHARS = 4096
-
-
-def _log_llm_failure(kind: str, error=None, *, operation=None, resource=None, exit_code=None, category=None) -> str:
-    """Return the legacy log path, retaining only bounded content-free evidence."""
-    if kind not in ('test', 'optimize'):
-        raise ValueError('Invalid LLM diagnostic kind')
-    path = os.path.join(API_LOG_DIR, f"llm_{kind}-latest.log")
-    options = {}
-    if type(exit_code) is int:
-        options['exit_code'] = exit_code
-    if isinstance(category, str):
-        options['category'] = category
-    if not record_failure('llm_test_failed' if kind == 'test' else 'llm_optimize_failed',
-                          error if isinstance(error, BaseException) else None,
-                          task='llm', resource=resource, operation=operation, mirror_path=path, **options):
-        record_failure('llm_log_write_failed', task='llm', resource=path, rate_limit_seconds=60)
-        return ""
-    return path
-
-
-def _write_optimize_task_log(category: str, message: str, *, ssh_alias: str = "") -> str:
-    """Write a bounded, redacted optimize failure excerpt to the local task log."""
-    raw = str(message or "").strip()
-    excerpt = redact_text(get_path_free_text(raw[:_OPTIMIZE_STDERR_MAX_CHARS])) if raw else ""
-    if ssh_alias:
-        excerpt = redact_known_tokens(excerpt, (ssh_alias,))
-    lines = [f"# lmstudio_optimize failure ({category})"]
-    if excerpt:
-        lines.append(excerpt)
-    return _init_task_log("lmstudio_optimize", extra_header="\n".join(lines) + "\n")
-
-
-def _get_reload_failure(message):
-    """Extract a safe category and optional exit code from a reload failure."""
-    category = get_settings_failure_category(message)
-    exit_code = None
-    for prefix in ("ssh_exit_", "lms_load_exit_"):
-        if category.startswith(prefix):
-            try:
-                exit_code = int(category[len(prefix):])
-            except ValueError:
-                exit_code = None
-            break
-    return category, exit_code
-
-
 _BROWSER_FAILURE_STAGES = frozenset(('save_flush_timer', 'save_pagehide'))
+
+
 _BROWSER_ERROR_NAMES = frozenset(('Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError',
                                   'NetworkError', 'SecurityError', 'QuotaExceededError',
                                   'InvalidStateError', 'UnknownError'))
@@ -948,63 +597,6 @@ async def lmstudio_optimize(req: LMStudioOptimizeRequest):
         raise
 
 
-def _run_llm_test(profile: dict) -> dict:
-    """Probe an OpenAI-compatible endpoint: list models, then a tiny completion.
-
-    Returns a dict describing each step. On failure, writes a log file and
-    includes its path so the user can hand it back for debugging.
-    """
-    from llm_provider import MissingAPIKeyError, get_reasoning_effort_error, make_llm_client
-    base_url = profile.get("base_url", "")
-    model_name = profile.get("model_name", "")
-    try:
-        _validate_local_llm_base_url(base_url)
-    except LLMConfigError:
-        return {"ok": False, "step": "validate",
-                "error": "The base URL is not valid for this LLM mode. Enter a valid endpoint URL and try again."}
-
-    # Let make_llm_client resolve omitted and blank keys exactly as generation
-    # does: a blank official-OpenAI key may inherit OPENAI_API_KEY, and nothing
-    # should be forced to "local" before that decision. A configuration error
-    # here happens before any request, so report it as a redacted config step
-    # (no log file, no outbound call) and let the caller release the claim.
-    try:
-        client = make_llm_client(profile, timeout=30, respect_profile_timeout=False)
-    except MissingAPIKeyError:
-        return {"ok": False, "step": "config",
-                "error": "This endpoint needs an API key. Add a key to the LLM profile and try again."}
-    except ValueError as e:
-        return {"ok": False, "step": "config", "error": redact_text(str(e))}
-    # Step 1: list models (cheap reachability + model-id check)
-    try:
-        models = [m.id for m in client.models.list().data]
-    except Exception as e:
-        return {"ok": False, "step": "models",
-                "error": "Could not read the model list from the endpoint. Check the base URL and credentials, then try again.",
-                "log_file": _log_llm_failure("test", e, operation='models', resource=base_url)}
-    model_present = model_name in models if model_name else None
-    # Step 2: tiny chat completion
-    try:
-        resp = client.chat.completions.create(
-            model=model_name or (models[0] if models else ""),
-            messages=[{"role": "user", "content": "Reply with the single word: pong"}],
-            max_tokens=8, temperature=0,
-        )
-        reply = (resp.choices[0].message.content or "").strip()
-    except Exception as e:
-        failure = get_reasoning_effort_error(e) or {
-            "error": "The test request did not complete. Check the endpoint and model, then try again."}
-        return {"ok": False, "step": "completion", **failure,
-                "models": models, "model_present": model_present,
-                "log_file": _log_llm_failure("test", e, operation='completion', resource=base_url)}
-    return {"ok": True, "base_url": base_url, "model": model_name,
-            "models": models, "model_present": model_present, "reply": reply,
-            # Computed from the base_url actually tested (not the saved
-            # llm_mode) so the caller can label this result correctly even
-            # when testing a not-yet-saved profile.
-            "is_remote": not is_local_llm_endpoint(base_url)}
-
-
 class LlmModelsRequest(LLMConfig):
     api_key: str = "local"
     model_name: str = ""
@@ -1033,6 +625,7 @@ async def llm_models(request: LlmModelsRequest):
     except Exception as exc:                                    # noqa: BLE001
         record_failure('llm_models_failed', exc, task='llm', resource=url)
         return {"models": [], "error": redact_text(str(exc))[:200]}
+
 
 @router.post("/api/llm/test")
 async def llm_test(profile: Optional[LLMConfig] = None):
@@ -1068,6 +661,7 @@ async def llm_test(profile: Optional[LLMConfig] = None):
         raise
     return await asyncio.shield(worker)
 
+
 # Endpoints
 
 # Cache the stamped index.html so we don't re-read + re-string-replace the
@@ -1075,6 +669,8 @@ async def llm_test(profile: Optional[LLMConfig] = None):
 # version) so an edited file, a new build, or a changed static asset recomputes
 # automatically.
 _INDEX_HTML_CACHE = {"key": None, "html": None}
+
+
 _ASSET_VERSION_CACHE = {"key": None, "version": None}
 
 
@@ -1161,12 +757,14 @@ async def read_index():
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
     )
 
+
 @router.get("/favicon.ico")
 async def read_favicon():
     favicon_path = os.path.join(ROOT_DIR, "icon.png")
     if os.path.exists(favicon_path):
         return FileResponse(favicon_path, media_type="image/png")
     raise HTTPException(status_code=404, detail="Favicon not found")
+
 
 @router.get("/api/config")
 async def get_config():
@@ -1443,6 +1041,7 @@ async def get_config():
         mode: is_local_llm_marked_off_gpu(safe.get("llm_" + mode)) for mode in ("local", "remote")}
     return safe
 
+
 @router.get("/api/default_prompts")
 async def get_default_prompts():
     system_prompt, user_prompt = load_default_prompts()
@@ -1484,164 +1083,6 @@ async def get_default_prompts():
         pass
     return result
 
-def _normalize_and_validate_llm(profile: "LLMConfig") -> "LLMConfig":
-    """Return a copy with a normalized, validated local/trusted base URL."""
-    if not profile.base_url.strip():
-        raise HTTPException(status_code=400, detail="LLM base_url is required")
-    url = _normalize_openai_base_url(profile.base_url)
-    try:
-        _validate_local_llm_base_url(url)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    return profile.model_copy(update={"base_url": url}, deep=True)
-
-
-def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
-    """A field the client did not send keeps its saved value.
-
-    The Setup tab posts the sections it knows; anything it does not render
-    (a three-pass temperature set by hand, a context-rescue window) arrived
-    here as a pydantic default and was written over the saved value on every
-    save. `model_fields_set` says which keys the client actually sent, so
-    the merge is decided by the request, not by whether a value happens to
-    equal its default."""
-    merged = config
-    for section in ("tts", "generation", "prompts", "llm_local", "llm_remote"):
-        sent = getattr(config, section)
-        saved = (get_config_local_profile(existing or {}) if section == "llm_local"
-                 else (existing or {}).get(section))
-        if sent is None or not isinstance(saved, dict):
-            continue
-        # This hidden response-format option is absent from the Setup form.
-        # Other profile options (especially credential-bearing headers) remain
-        # explicit inputs, rather than following an edit to another endpoint.
-        preserved_fields = ({"structured_output"} if section.startswith("llm_")
-                            else type(sent).model_fields)
-        keep = {key: value for key, value in saved.items()
-                if key not in sent.model_fields_set and key in preserved_fields}
-        if keep:
-            merged = merged.model_copy(update={section: sent.model_copy(update=keep)}, deep=False)
-    if "prompt_presets" not in config.model_fields_set:
-        saved_presets = (existing or {}).get("prompt_presets")
-        if isinstance(saved_presets, list):
-            merged = merged.model_copy(update={"prompt_presets": saved_presets}, deep=False)
-    return merged
-
-
-def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
-    """Return the exact validated Save proposal without writing or resetting.
-
-    Callers hold the config lock while reading and using existing settings.
-    """
-    # Preserve hidden settings in each named profile before deriving the active
-    # mirror. The old `llm` mirror may belong to the other mode after a switch.
-    normalized_config = keep_unsent_fields(config.model_copy(deep=True), existing)
-    if normalized_config.tts.design_text_min_chars > normalized_config.tts.design_text_max_chars:
-        raise HTTPException(status_code=400, detail=(
-            "Voice Design text length: the minimum is larger than the maximum."))
-
-    # Normalize/validate whichever profiles were sent. The local/remote profiles
-    # are persisted side-by-side so toggling never loses the other one's settings.
-    if (normalized_config.llm_local is not None and normalized_config.llm_local.base_url.strip()
-            and normalized_config.llm_local.transport != "manual"):
-        normalized_config.llm_local = _normalize_and_validate_llm(normalized_config.llm_local)
-    if (normalized_config.llm_remote is not None and normalized_config.llm_remote.base_url.strip()
-            and normalized_config.llm_remote.transport != "manual"):
-        normalized_config.llm_remote = _normalize_and_validate_llm(normalized_config.llm_remote)
-
-    # Pick the active profile from the toggle, then mirror it into `llm` - the
-    # section every consumer (review/generate/personas/nicknames) reads.
-    active = (normalized_config.llm_remote if normalized_config.llm_mode == "remote"
-              else normalized_config.llm_local)
-    if active is None:
-        raise HTTPException(status_code=400, detail=(
-            f"llm_mode is '{normalized_config.llm_mode}' but no llm_{normalized_config.llm_mode} "
-            f"profile was provided - refusing to save a config where llm_mode "
-            f"and the active llm profile would disagree."))
-    # The form mirrors the newly selected profile into llm. Its stored key
-    # belongs to that named profile, not to the previously active mirror;
-    # _restore_redacted_secrets resolves a sentinel by endpoint through the
-    # shared resolver when the mirror itself points somewhere else.
-    normalized_config.llm = active.model_copy(deep=True)
-    normalized_config = _restore_redacted_secrets(normalized_config, existing)
-    active = (normalized_config.llm_remote if normalized_config.llm_mode == "remote"
-              else normalized_config.llm_local)
-    # Manual transport has no endpoint to normalize or validate: every request
-    # is handed to the operator instead of sent over HTTP, and a URL-less
-    # profile is a deliberate, round-trippable configuration.
-    normalized_config.llm = (active.model_copy(deep=True) if active.transport == "manual"
-                             else _normalize_and_validate_llm(active))
-    # The active attribution preset decides the variant the run uses;
-    # derive the generation key from it (after the merge, so a preset the
-    # client did not resend is still found) so the CLI agrees with Setup,
-    # and refuse a preset whose template lost its placeholders.
-    from attribution_prompt_variants import resolve_attribution_preset, validate_preset_texts
-    try:
-        variant, texts, _ = resolve_attribution_preset(normalized_config.model_dump())
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    problem = validate_preset_texts(variant, texts, check_braces=False)
-    if problem:
-        raise HTTPException(status_code=400, detail=problem)
-    generation = normalized_config.generation or GenerationConfig()
-    normalized_config.generation = generation.model_copy(
-        update={"three_pass_attribute_prompt_variant": variant})
-    return normalized_config
-
-
-# Leave room for the config model and profile around a nested provider body.
-_MAX_SETTINGS_JSON_DEPTH = _MAX_CONFIG_JSON_DEPTH
-
-
-def _validate_settings_json(value, depth=0):
-    """Reject depth and number errors before validation can echo input."""
-    if depth > _MAX_SETTINGS_JSON_DEPTH:
-        refuse_invalid_request_body()
-    if isinstance(value, float) and not math.isfinite(value):
-        raise HTTPException(status_code=400, detail="Settings contain a non-finite JSON number; use finite values only.")
-    if isinstance(value, dict):
-        if depth + 1 > _MAX_SETTINGS_JSON_DEPTH:
-            refuse_invalid_request_body()
-        for item in value.values():
-            _validate_settings_json(item, depth + 1)
-    elif isinstance(value, (list, tuple)):
-        if depth + 1 > _MAX_SETTINGS_JSON_DEPTH:
-            refuse_invalid_request_body()
-        for item in value:
-            _validate_settings_json(item, depth + 1)
-
-
-def refuse_invalid_request_body():
-    raise HTTPException(status_code=400, detail="Settings contain invalid request-body JSON; no settings were applied.")
-
-
-def validate_authoritative_raw(profile):
-    """One controlled rule for a declared-authoritative provider-body editor.
-
-    Any invalid shape is refused generically before the submitted model is
-    formatted, so no submitted value can reach an error response. Auxiliary
-    text without the explicit flag is ignored: structured input stays
-    authoritative for ordinary API callers.
-    """
-    if not isinstance(profile, dict) or profile.get("provider_extra_body_raw") is not True:
-        return
-    raw = profile.get("provider_extra_body_json")
-    if not isinstance(raw, str) or not raw.strip():
-        refuse_invalid_request_body()
-    try:
-        parsed = loads_bounded(raw, max_depth=CONFIG_MAX_JSON_DEPTH)
-    except (TypeError, ValueError, RecursionError):
-        refuse_invalid_request_body()
-    if not isinstance(parsed, dict):
-        refuse_invalid_request_body()
-    _validate_settings_json(parsed, depth=2)
-
-
-def validate_submitted_raw_sections(payload):
-    if isinstance(payload, dict):
-        for section in _LLM_PROFILE_SECTIONS:
-            validate_authoritative_raw(payload.get(section))
-
 
 @router.post("/api/config/preview")
 async def preview_config(proposed: Any = Body(...)):
@@ -1660,105 +1101,6 @@ async def preview_config(proposed: Any = Body(...)):
         raise HTTPException(status_code=400, detail=(
             "Settings preview did not pass Save validation. Check the model profiles, "
             "prompt presets, number ranges and JSON fields; no settings were applied.")) from error
-
-
-def _get_config_preview_sync(config):
-    from config_change_preview import get_config_change_preview
-    with file_lock(CONFIG_PATH):
-        existing = load_app_config_result(CONFIG_PATH)
-        if existing.read_error is not None:
-            raise_unreadable_settings(existing.read_error)
-        proposal = get_config_to_save(config, existing.data)
-        return get_config_change_preview(existing, proposal, get_config_local_profile,
-                                         exists=os.path.isfile(CONFIG_PATH))
-
-
-def raise_unreadable_settings(error):
-    """Report settings that could not be read, without calling them damaged."""
-    refusal = file_access.get_file_refusal(error, CONFIG_PATH)
-    if refusal is not None:
-        failure = AppError(409, refusal.message, key=refusal.key, values=refusal.values)
-        raise failure from error
-    name = os.path.basename(CONFIG_PATH)
-    raise AppError(409, f"The settings file {name} could not be read. Check its permissions, then try again.",
-                   key="error.settings.unreadable", values={"name": name}) from error
-
-
-def raise_settings_not_saved(problem, error=None):
-    """Say why the settings file could not be read or replaced, and that nothing was saved."""
-    name = os.path.basename(CONFIG_PATH)
-    if problem.kind == file_access.IN_USE:
-        raise AppError(409, f"The settings were not saved, because another program has the settings file {name} open. "
-                       "Close that program, then save again.",
-                       key="error.settings.file_in_use", values={"name": name}) from error
-    if problem.kind == file_access.READ_ONLY:
-        raise AppError(409, f"The settings were not saved, because the settings file {name} is read-only. "
-                       'Clear "Read-only" in the properties of the file, then save again.',
-                       key="error.settings.file_read_only", values={"name": name}) from error
-    raise AppError(409, "The settings were not saved, because the system did not let the app read or change the "
-                   f"settings file {name}. Check the permissions of the file and its folder, then save again.",
-                   key="error.settings.file_denied", values={"name": name}) from error
-
-
-@contextmanager
-def translate_settings_file_errors():
-    """Only a file problem becomes a refusal; a full disk and other faults stay as they are."""
-    try:
-        yield
-    except OSError as error:
-        problem = file_access.get_file_problem(error, CONFIG_PATH)
-        if problem is None:
-            raise
-        raise_settings_not_saved(problem, error)
-
-
-def load_config_for_save():
-    """The saved settings, for a save. The caller holds the config lock.
-
-    Unreadable settings refuse the save: a replacement would lose them.
-    """
-    existing = load_app_config_result(CONFIG_PATH)
-    if existing.read_error is not None:
-        with translate_settings_file_errors():
-            raise existing.read_error
-    return existing
-
-
-def apply_config_save(existing, normalized_config):
-    """The caller holds the config lock; preserve existing damaged-file backup policy."""
-    with translate_settings_file_errors():
-        if existing.needs_backup:
-            try:
-                backup_damaged_app_config(CONFIG_PATH)
-            except OSError as exc:
-                if file_access.get_file_problem(exc, CONFIG_PATH) is not None:
-                    raise
-                raise HTTPException(status_code=500, detail=(
-                    f"Could not preserve damaged config before saving: {get_safe_error(exc)}")) from exc
-        document = get_document_with_retained_cache(normalized_config.model_dump(), existing.data)
-        atomic_json_write(document, CONFIG_PATH, allow_nonatomic_fallback=False)
-
-
-def is_pronunciation_config_change(before, after):
-    return (get_pronunciation_model_context(get_tts_model_settings(before)) !=
-            get_pronunciation_model_context(get_tts_model_settings(after)))
-
-
-
-def get_synthesis_window_model_context(settings):
-    return get_enabled_synthesis_window_settings(settings.get("synthesis_windows"))
-
-
-def is_synthesis_window_config_change(before, after):
-    return (get_synthesis_window_model_context(get_tts_model_settings(before)) !=
-            get_synthesis_window_model_context(get_tts_model_settings(after)))
-
-
-def is_synthesis_execution_config_change(before, after, engine):
-    saved = get_synthesis_execution_policy(before.get('tts', {}))
-    proposed = get_synthesis_execution_policy(after.get('tts', {}))
-    active = get_synthesis_execution_policy({key: getattr(engine, '_' + key, None) for key in proposed})
-    return saved != proposed or engine is not None and active != proposed
 
 
 def save_config_document(config):
@@ -1851,38 +1193,6 @@ def apply_pronunciation_config_change(config, manager):
                     "affected lines may require regeneration.")) from error
             manager.reset_engine()
             return True
-
-
-async def ensure_finite_settings_body(request: Request):
-    """Reject non-finite JSON before pydantic embeds it in an error response.
-
-    Raw editor text is a JSON string at this point, so its contents are parsed
-    here too. The refusal is field-independent: no submitted key, header, body
-    value or property name can reach the response or a traceback.
-    """
-    try:
-        payload = await request.json()
-    except (ValueError, UnicodeDecodeError):
-        return
-    _validate_settings_json(payload)
-    validate_submitted_raw_sections(payload)
-    if isinstance(payload, dict) and isinstance(payload.get("prompts"), dict):
-        from experimental_prompts import PromptTemplateBraceError, validate_user_prompt_templates
-        saved = await asyncio.to_thread(load_app_config, CONFIG_PATH)
-        try:
-            validate_user_prompt_templates(
-                payload["prompts"], prompt_presets=payload.get("prompt_presets"),
-                saved_config=saved)
-        except PromptTemplateBraceError as error:
-            step, preset, allowed = error.step, error.preset, error.allowed
-            raise AppError(
-                422,
-                f'{step} prompt preset "{preset}" has single curly braces ({{ and }}) '
-                f"that are not a supported placeholder ({allowed}). If you included a "
-                f"JSON example, double every brace like {{{{ and }}}}, then save again.",
-                key="error.prompts.unescaped_braces",
-                values={"step": step, "preset": preset, "allowed": allowed},
-            ) from error
 
 
 @router.post("/api/config", dependencies=[Depends(ensure_finite_settings_body)])
