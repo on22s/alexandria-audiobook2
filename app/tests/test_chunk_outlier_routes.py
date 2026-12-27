@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+import ariel_editor_views
 import core
 from book_state_transaction import get_book_operation_token, get_book_snapshot
 from editor_review_facts import get_editor_review_facts
@@ -113,7 +114,7 @@ class OutlierRouteTests(unittest.TestCase):
                 patch_family(get_editor_family(), 'get_editor_book_identity', return_value=identity), \
                 patch_family(get_editor_family(), '_ensure_editor_chunks', return_value=chunks), \
                 patch_family(get_editor_family(), '_get_editor_chunk_views', return_value=chunks), \
-                patch.object(editor._editor_poll_snapshots, 'ensure_snapshot',
+                patch.object(ariel_editor_views._editor_poll_snapshots, 'ensure_snapshot',
                     return_value={'book_token': token, 'revision': 'a' * 64}):
             result = editor._get_editor_quality_sync(token)
         self.assertIn('repair', result['outlier_error'])
