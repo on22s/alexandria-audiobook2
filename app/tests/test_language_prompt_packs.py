@@ -887,6 +887,113 @@ class AutoDetectorTests(unittest.TestCase):
             self._assert_auto_variants("off", f"Халхын голын эрэгт {ending}")
         self._assert_auto_variants("off", "1939 он. Халхын голын эрэгт их цас оров.")
 
+    def test_russian_verb_endings_disambiguate_shared_vowel_spellings(self):
+        self._assert_auto_variants(
+            "ru", "Синий дым клубился. Рыбак молча грёб. Красный фонарь качался. Порыв ветра погасил огонёк."
+        )
+        for text in (
+            "Ранний снег укрыл белые поля.",
+            "Василий вымыл пыльные окна.",
+            "Белый пёс обожает зоопарк.",
+            "Умный пёс боится вакуума.",
+            "Рыбак грёб молча вдоль берега.",
+            "Серый ёж бежал вдоль кустов.",
+            "Сын мыл бабушкины чашки.",
+            "Серый пёс пообедал быстро.",
+            "Он прочитал: «Яркий луч осветил белые стены.»",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Халхын голын эрэгт цэргийн анги ирэв.")
+
+    def test_russian_inflection_supports_a_single_marked_word(self):
+        for text in (
+            "Тёмные облака сгущались.",
+            "Пыльный ветер кружил сухие листья.",
+            "Вымытый пол ярко блестел.",
+            "Вымытый двор сиял чистотой.",
+            "Жёлтый лист медленно кружился.",
+            "Он разбил пыльный кувшин.",
+            "Он любовался тёмными облаками.",
+            "Он прочитал: «Тёмные облака сгущались.»",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Тёмные, тёмные, тёмные, тёмные.")
+        self._assert_auto_variants("off", "На двары стаяла малая хата.")
+
+    def test_mongolian_case_and_verb_endings_without_long_vowels(self):
+        for text in (
+            "Халхын голд цэрэг ирж, байлдав.",
+            "Монголын цэрэг хотод ирэв.",
+            "Халхын голын эрэгт их цэрэг оров.",
+            "Монголын цэрэг хотод ирж, амарч болов.",
+            "Хурлын танхимд санал хураалт эхлэв.",
+            "Монголын ардын их хурал эхлэв.",
+            "Ээж надад захидал бичив.",
+            "Аав ээж хоёр захидал бичив.",
+            "Цэрэг хотод ирж хурал хийв.",
+            "Монголын цэрэг жагсаал хийв.",
+            "1945 он. Цэрэг хурал хийв.",
+            "1945 онд цэрэг хурал хийв.",
+            "1945 оны намар их хурал эхлэв.",
+            "1945 онд Халхын голд цэрэг ирэв.",
+            "1945 оны намар Халхын голд цэрэг ирэв.",
+            "За, захидлаа тэнд тавиарай.",
+            "За, захидал тэнд хэвтэнэ.",
+            "Аав охиндоо хандаж ярив. За, явахаасаа урьтаж захидлаа тэнд тавиарай. Орой би очиж авна.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Сын врача любил тихий город.")
+
+    def test_short_russian_sentences_can_name_a_bulgarian_place_or_read_a_sign(self):
+        for text in (
+            "Он всё ещё помнил Велико Търново.",
+            "Друзья всё ещё спорили о Велико Търново.",
+            "Мы посетили Велико Търново прошлым летом.",
+            "Они уже давно жили в Велико Търново.",
+            "Всё ещё помню Велико Търново.",
+            "Она привезла подарок из Велико Търново.",
+            "Он сообщил: «Това е написано за децата» и пожал плечами.",
+            "Она ответила: «Това е написано за децата».",
+            "Он всё это прочитал на табличке: Велико Търново.",
+            "Всё это было написано на вывеске: Това е написано за децата.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Тя прочете на табелата: Това е написано за децата.")
+        self._assert_auto_variants("off", "Вчера вечер той се прибра във Велико Търново.")
+
+    def test_bulgarian_hard_sign_before_e_and_shared_vocabulary(self):
+        for text in (
+            "Той сам все говори за съединението.",
+            "Сам мой брат все пита за съединението.",
+            "Сам мой брат все пита за съединени части.",
+            "Той сам много говори за нас и за вас.",
+            "Той сам все говори за вас и за приятелите.",
+            "Вчера вечер приятелите са в града.",
+            "Дали само вчера вечер валя в града?",
+            "След много дни вчера вечер видях дома му.",
+            "Той сам все говори за вас след работа.",
+            "Вчера вечер тихо си стояхме в стаята и говорихме за лятото.",
+        ):
+            self._assert_auto_variants("off", text)
+        for text in (
+            "Он сам говорил про съезд депутатов.",
+            "Они много дали той школе, когда работали там.",
+            "Она после той встречи много читала.",
+            "У той двери стояла сестра.",
+            "Маша много читала при свечах.",
+            "Мы искали свежий след в снегу.",
+        ):
+            self._assert_auto_variants("ru", text)
+
+    def test_russian_that_is_abbreviation_does_not_count_as_a_bulgarian_word(self):
+        self._assert_auto_variants(
+            "ru",
+            "Било восемь. Учитель, т. е. руководитель хора, долго держал ноту си. "
+            "Потом скрипач взял смычок, а пианист посмотрел на часы. Это был последний прогон.",
+        )
+        self._assert_auto_variants("off", "Вчера около дома си той каза, че е тихо.")
+        self._assert_auto_variants("ru", "Он перечислил ноты, т. е. до, ре, ми, фа, соль, ля, си и т. д.")
+
     def test_short_bulgarian_insertions_keep_russian_prompts_for_the_book(self):
         scene = (
             "Она долго стояла у окна. Потом зажгла лампу и посмотрела, что лежало на столе. "
@@ -1686,6 +1793,22 @@ class AutoPlanningTests(unittest.TestCase):
 
 
 class LanguagePackPropertyTests(unittest.TestCase):
+    @given(st.sampled_from((", ", ",\n", "! ", " ")), st.booleans(), st.sampled_from((
+        "захидлаа тэнд тавиарай.", "ангийн багшийн номыг авчир.",
+    )))
+    @hyp_example(", ", False, "захидлаа тэнд тавиарай.")
+    @hyp_example(", ", False, "ангийн багшийн номыг авчир.")
+    def test_mongolian_za_does_not_count_as_independent_russian_evidence(self, gap, upper, instruction):
+        text = f"За{gap}{instruction}"
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+        self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", "За высоким забором шуршали мыши."))
+
+    @given(st.sampled_from((", ", ",\n", "! ", ". ")), st.booleans())
+    @hyp_example(", ", False)
+    def test_mongolian_za_interjection_disambiguates_several_marked_words(self, gap, upper):
+        text = f"За{gap}Захирлын номыг тэнд тавь."
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
     @given(st.integers(min_value=1900, max_value=2099), st.sampled_from((" ", "\n", "\n\n")), st.booleans(),
            st.sampled_from(("Хотод их цас орж зам хаагдав.", "Халхын голд их тулалдаан болов.")))
     @hyp_example(1939, " ", False, "Хотод их цас орж зам хаагдав.")
