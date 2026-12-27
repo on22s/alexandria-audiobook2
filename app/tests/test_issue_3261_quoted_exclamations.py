@@ -821,9 +821,32 @@ class QuotedExclamationTests(unittest.TestCase):
             ("As he read the note, the", "order was barked behind him.", None),
             ("He read the notice, and the", "order echoed through the barn.", None),
             ("He opened the gate, and the", "order rang in his ears.", None),
+            ("She read the letter, and the", "order echoed in her father's voice.", "NARRATOR"),
+            ("She read the letter, and the", "order echoed in her memories of the yard.", "NARRATOR"),
+            ("He saw the poster, and the", "order was shouted from every door.", "NARRATOR"),
+            ("He saw the poster, and the", "order was shouted above a drawing of a tank.", "NARRATOR"),
+            ("As he read the note, the", "order was shouted in a loud voice.", None),
+            ("As he read the note, the", "order rang out from the engine room.", None),
+            ("As he read the note, the", "order rang out from the back of the crowd.", None),
+            ("As he read the note, the", "order rang out above the din.", None),
+            ("As he read the note, the", "order was shouted from below.", None),
+            ("As he read the note, the", "order echoed from the past.", "NARRATOR"),
+            ("As he read the note, the", "order echoed from his childhood.", "NARRATOR"),
+            ("As he read the note, the", "order echoed from his youth.", "NARRATOR"),
+            ("As he read the note, the", "order echoed inside the warehouse.", None),
+            ("As he read the note, the", "order echoed inside his head.", "NARRATOR"),
         ):
             with self.subTest(lead=lead, tail=tail):
                 self.assert_reading(lead, "Come home!", tail, MARKS[0], role)
+
+    @given(verb=st.sampled_from(("echoed", "rang", "resounded", "reverberated", "was shouted", "was screamed")),
+           prep=st.sampled_from("across along around from through up".split()),
+           source=st.sampled_from(("the past", "the decades", "the world", "his childhood", "another age", "the top", "the full width",
+                                   "every wall", "his schooldays", "the war", "her empty life", "days gone by", "the depths of his grief")))
+    @example(verb="echoed", prep="from", source="the past")
+    @example(verb="was shouted", prep="across", source="the top")
+    def test_a_sound_from_no_known_place_or_person_stays_written(self, verb, prep, source):
+        self.assert_reading("He read the poster, and the", "Join up!", f"appeal {verb} {prep} {source}.", MARKS[0], "NARRATOR")
 
     def test_a_person_pictured_in_a_text_does_not_speak(self):
         for lead, role in (
@@ -860,17 +883,42 @@ class QuotedExclamationTests(unittest.TestCase):
             ("He passed a sign looming over the guard and giving the", "NARRATOR"),
             ("He passed a sign slung round the guard and giving the", "NARRATOR"),
             ("He passed a sign hanging on the wall and the guard standing and giving the", None),
+            ("He paused at the corner, and he passed a sign hanging on the wall and the guard between the pillars standing and giving the", None),
             ("He walked past the sign shouting at the guard and giving the", None),
             ("Step Nineteen gave the", "NARRATOR"), ("Step #3 gave the", "NARRATOR"), ("Psalm Four gave the", "NARRATOR"),
+            ("Final Step gave the", "NARRATOR"), ("In the mural gallery the guard gave the", None),
+            ("The captain left, and the rules, an old poster, gave the", "NARRATOR"), ("The guard slept; the rules, a card on the door, gave the", "NARRATOR"),
+            ("The soldier, shown on the poster, gave the", "NARRATOR"), ("The captain, a letter in his hand, gave the", None),
+            ("The guard slept, but the rules, as always, gave the", "NARRATOR"), ("The guard slept, yet the rules, unchanged, gave the", "NARRATOR"),
+            ("The guard slept, but the captain, as always, gave the", None), ("The captain waited, and a moment later, his hand raised, gave the", None),
+            ("The captain rose and took his hat, still calm, gave the", None),
+            ("The rules - Captain Vane wrote them - gave the", "NARRATOR"), ("The guard waited ― the rules gave the", "NARRATOR"),
+            ("The guard waited.. the rules gave the", "NARRATOR"), ("Captain Jones' rules gave the", "NARRATOR"),
+            ("Captain Jones gave the", None), ("Captain de Vries's rules gave the", "NARRATOR"), ("Captain de Vries gave the", None),
+            ("Captain al Rashid's rules gave the", "NARRATOR"), ("Captain's daughter gave the", None),
+            ("The rules his captain wrote gave the", "NARRATOR"), ("What Captain Vane wrote gave the", "NARRATOR"),
+            ("On the poster above the gate a soldier gave the", "NARRATOR"), ("At the top of the poster a soldier gave the", "NARRATOR"),
+            ("The soldier at the centre of the poster gave the", "NARRATOR"), ("The captain on page nine gave the", "NARRATOR"),
+            ("In chapter five the captain gave the", "NARRATOR"), ("At the top of the stairs a guard gave the", None),
         ):
             with self.subTest(lead=lead):
                 self.assert_reading(lead, "Halt!", "order.", MARKS[0], role)
         for tail, role in (
             ("cry was too faint to read behind the ivy.", "NARRATOR"), ("cry was too faint to read from the road out there.", "NARRATOR"),
             ("cry was too far off to read.", "NARRATOR"), ("cry was too faint to hear behind the ivy.", None),
+            ("cry was too faint to read for a man without his glasses.", "NARRATOR"), ("cry was too faint to read next to the guard.", "NARRATOR"),
+            ("cry was too faint to read for the captain.", "NARRATOR"),
+            ("cry was too faint to read on the radio dial.", "NARRATOR"), ("cry was too faint to read on the speaker's grille.", "NARRATOR"),
+            ("cry was too faint to read over the speaker's grille.", "NARRATOR"),
+            ("cry was too small to read on his phone.", "NARRATOR"), ("cry was too smudged to read out in the rain.", "NARRATOR"),
+            ("cry was too sad to read over the radio.", None), ("cry was too sad to read over the radio at night.", None),
+            ("cry was too sad to read slowly to the children.", None), ("cry was too sad to read it to her.", None),
         ):
             with self.subTest(tail=tail):
                 self.assert_reading("The", "Help!", tail, MARKS[0], role)
+        self.assert_reading("She ignored the", "Help!", "cry she couldn't read in the dark.", MARKS[0], "NARRATOR")
+        self.assertTrue(pq._has_auto_readability_clause(" she couldn't read in the dark."))
+        self.assertTrue(pq._has_auto_readability_clause(" that was too small to read on his phone."))
 
     def test_a_text_still_names_the_words_after_the_reader_moves_or_closes_it(self):
         # "He folded the note and obeyed the order": the order can be the one in the note.
@@ -2054,6 +2102,7 @@ class QuotedExclamationTests(unittest.TestCase):
             ("She read the note signed by Sra. Reyes and ignored the", "Keep back!", "order.", False),
             ("She read the note. Then she ignored the", "Keep back!", "order.", True),
             ("She read the note signed by Insp. Éloi and ignored the", "Stay clear!", "order.", False),
+            ("She read the letter from Insp. So and ignored the", "Come home!", "order.", False),
             ("She read the note from Rose. She ignored the", "Stay clear!", "order from the guard.", True),
             ("She read the note from Ruth. Then she ignored the", "Stay clear!", "order from the guard.", True),
             ("The", "Stay clear!", "cry was too faint to read in the radio room.", False),
@@ -2112,6 +2161,52 @@ class QuotedExclamationTests(unittest.TestCase):
         self.assertTrue(pq._is_auto_utterance_noun("The ", "Help!", " cry die away.", article_start=0))
         self.assertTrue(pq._is_auto_utterance_noun(
             "He yelled the ", "Watch out!", " warning across the yard.", article_start=10))
+
+    def test_step1_keeps_the_voice_with_its_grammatical_subject(self):
+        for lead, tail, is_speech in (
+            ("The guard on the mural that Nora commissioned gave the", "order.", False),
+            ("The guard in the mural gallery gave the", "order.", True),
+            ("On those signs every guard gave the", "order.", False),
+            ("From cover, the guard gave the", "order.", True),
+            ("From the cover of the trees, the guard gave the", "order.", True),
+            ("The rules Captain Vane wrote every morning gave the", "order.", False),
+            ("The rules that Captain Vane had written during the winter gave the", "order.", False),
+            ("She saw the sign mounted between the guard and the clerk and painted red and giving the",
+             "order.", False),
+            ("She saw the guard leaning against the sign and giving the", "order.", True),
+            ("The colonel paused.² The checklist gave the", "command.", False),
+            ("Table Four gave the", "command.", False),
+            ("She read the notice, and the", "order echoed from her past.", False),
+            ("She read the notice, and the", "order echoed through the warehouse.", True),
+            ("She read the notice, and the", "order was whispered by the guard.", True),
+            ("The", "cry was too faint to read from where she stood next to the radio.", False),
+            ("She remembered the", "cry that he had to read to the hikers who were waiting outside.", True),
+            ("She remembered the", "cry that he had to read, in a whisper, to the children.", True),
+        ):
+            for opener, closer in MARKS:
+                body = "Stay clear!"
+                text = f"{lead} {opener}{body}{closer} {tail}"
+                speech = [{"type": "NARRATOR", "text": lead}, {"type": "SPOKEN", "text": body},
+                          {"type": "NARRATOR", "text": tail}]
+                narration = [{"type": "NARRATOR", "text": text}]
+                client = get_client(speech)
+                create = client.chat.completions.create
+                create.side_effect = [create.return_value, get_client(narration).chat.completions.create.return_value]
+                attempts = []
+                with self.subTest(text=text), contextlib.redirect_stdout(io.StringIO()):
+                    rows = tp.segment_chunk_adaptively(client, "stub", text, self.params, attempt_sink=attempts)
+                    self.assertEqual(speech if is_speech else narration,
+                                     [{key: row[key] for key in ("type", "text")} for row in rows])
+                    self.assertEqual(["accepted"] if is_speech else ["quality_rejected", "accepted"],
+                                     [attempt["outcome"] for attempt in attempts])
+
+    @given(marks=st.sampled_from(MARKS),
+           owner=st.sampled_from(("Colonel Álvarez", "Captain Élian de Vane", "Commander Isla van Bergen")),
+           heads=st.sampled_from((("rules", "daughter"), ("instructions", "guard"), ("regulations", "sister"))))
+    @example(marks='""', owner="Colonel Álvarez", heads=("instructions", "daughter"))
+    def test_the_possessed_noun_controls_the_order(self, marks, owner, heads):
+        for head, role in zip(heads, ("NARRATOR", None), strict=True):
+            self.assert_reading(f"{owner}’s {head} gave the", "Stay clear!", "order.", marks, role)
 
     def test_saved_button_reading_from_before_the_relative_rule_can_resume(self):
         text = """Nora chose the "Stop! don't start" button which lit in red."""
