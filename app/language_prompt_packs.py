@@ -83,12 +83,14 @@ _SHARED_CYRILLIC_ENDINGS = {"bg": ("ая",), "uk": ("ий", "ть")}
 _RU_PAST_RE = re.compile(r"(?:[а-яё]+[аеёияук]л[аои]?|[а-яё]*ш(?:[её]л|л[аои])|ел[аои]?)")
 # These stems distinguish ordinary Russian narration from Serbian.
 _RU_DISTINCT_PAST_RE = re.compile(
-    r"(?:(?:жда|звуча|(?:по|при|у|от|пере)?еха|(?:про|за)?шеп(?:ну|та)|(?:про|вы)молви)л[аои]?"
+    r"(?:(?:жда|мы|молча|звуча|прибежа|прилете|позвони|(?:по|при|у|от|пере)?еха|"
+    r"(?:про|за)?шеп(?:ну|та)|(?:про|вы)молви)л[аои]?"
     r"|(?:при|во|у|ото|подо|пере)ш(?:[её]л|л[аои])|[а-яё]+л(?:ся|[аои]сь))"
 )
 _RU_CLAUSE_RE = re.compile(r"[.!?…;:\n—]|,(?! (?:а|но) )")
 _RU_PAST_ENDINGS = {"он": "л", "она": "ла", "оно": "ло", "они": "ли"}
 _RU_CLAUSE_WORDS = frozenset("в во вместе возле вчера долго подолгу утром вечером".split())
+_RU_PAST_CONTEXT = frozenset("дома домой тихо одна газету письмо фильм ужин посуду уроки песню крепко".split())
 _RU_INDECLINABLE_U_NOUNS = frozenset("гуру какаду кенгуру рагу рандеву табу фрау чжу шоу".split())
 _RU_INDECLINABLE_NOUNS = _RU_INDECLINABLE_U_NOUNS | frozenset(
     "кофе кафе шоссе ателье карате дефиле метро такси депо кино радио какао табло меню интервью".split()
@@ -109,8 +111,10 @@ _RU_WITH_INSTRUMENTAL_RE = re.compile(r"\bс\s+[а-яё]+(?:ом|ем|ой|ей)
 # Serbian clitics can follow the whole first phrase, including a coordinated subject.
 _SERBIAN_CLITIC_RE = re.compile(
     r"\b(?:он[аои]?|после|да|ли|што|овде|сада|тада|онда|увек|(?:после|на|у|и) \w+) (?:су|се|си)\b"
-    r"|\bсу (?:он[аои]?|се)\b|\b(?![уо] )\w+ (?:су|се) (?:\w+ ){0,7}\w+л[аиео]\b"
+    r"|\bсу (?:он[аои]?|се)\b|\b(?![вуос] )\w+ (?:су|се) (?:\w+ ){0,12}\w+л[аиео]\b"
 )
+# Serbian у takes a destination in the accusative. Russian у takes the genitive.
+_SERBIAN_DESTINATION_RE = re.compile(r"\bу\s+(?:школу|ресторан|цркву|реку|собу|пошту|воду|двориште|град)\b")
 _SERBIAN_CASE_RE = re.compile(
     r"\b(?:после (?:болести|подне|ручка|рада|паузе|наставе|вечере)|до ручка|тешке болести|"
     r"у (?:банци|школи|торби|башти|руци|граду|дому|хору|селу|стану|дворишту|парку|хотелу|[а-яё]+[ое]м [а-яё]+[уи]))\b"
@@ -119,7 +123,8 @@ _SERBIAN_AFTER_E_RE = re.compile(r"\bпосле [а-яё]{3,}е\b")
 _SERBIAN_VERB_RE = re.compile(r"\b(?:(?:раз|по|пре|о)?гледа(?:л[аио]?)?|отиш(?:ао|л[аеио]))\b")
 _SERBIAN_WORDS = frozenset(
     "је смо сте нисам ниси није нисмо нисте нису бих би бисмо бисте ћу ћеш ће ћемо ћете "
-    "данас поред испред наглас времену путу користи троши чува врати има песме сваки свако сваког нешто".split()
+    "данас поред испред наглас времену путу користи троши чува врати има песме нешто "
+    "сваки свако сваког сваку сваке свака сваким поново вечерас".split()
 )
 _OTHER_CYRILLIC_RE = re.compile(r"дзе|цё|^пры[йш]|^праца|[ую]ва(?:в|л[аи]?)$|[ае]цца$|ць$")
 _OTHER_CYRILLIC_WORDS = frozenset("вона вони було була вже але гэта яна пад каже седи шта таа тоа дека сястра каля".split())
@@ -131,17 +136,25 @@ _BG_STOPWORDS = frozenset({
     "са", "ще", "докато", "защото", "когато", "нейната", "неговата", "какво", "както", "тези", "вече",
 })
 # Bulgarian marks the second person with -ш, Russian with -шь. Short nouns and pronouns also end in ш.
-_BG_SECOND_PERSON_RE = re.compile(r"(?!карандаш$|шалаш$)[а-я]{3,}[аеия]ш")
-_BG_ARTICLE_RE = re.compile(r"\b(?:в края на|[а-я]{2,}(?:ата|ята|ото|ето|ите|ът|овете|ента))\b")
+_BG_SECOND_PERSON_RE = re.compile(r"(?!(?:карандаш|шалаш|гуляш|палаш|шабаш|милаш|торгаш|чуваш)$)[а-я]{3,}[аеия]ш")
+# The shorter articles also end Russian words such as ребята and скажите.
+_BG_ARTICLE_RE = re.compile(
+    r"\b(?:[а-яё]{2,}(?:ът|овете)|думите|имената|песните|героите|песента|книгата|залата|морето|"
+    r"радиото|детето|нещата|думата|стаята|децата|хората|птиците|края|началото|ехото)\b"
+)
 _RU_SOUND_RE = re.compile(r"\bзвуч(?:ат|ал[аои]?)\b")
 _RU_VERB_HOMOGRAPHS = frozenset(
     "билет кредит омлет пастет кабинет портрет кларинет интернет университет пакет бюджет "
-    "депозит апетит журнал канал сигнал квартал вокзал зал финал материал капитал".split()
+    "депозит апетит журнал канал сигнал квартал вокзал зал финал материал капитал "
+    "предмет букет макет сюжет пистолет туалет визит лимит секрет совет привет балет браслет скелет "
+    "аппетит алфавит бандит гранит магнит транзит дефицит институт маршрут минут приют салют уют тут".split()
 )
-_RU_CASE_PHRASE_RE = re.compile(
-    r"\b(?:(?:за|над|под|перед)\s+(?!(?:наем|твой|свой|някой)\b)[а-яё]{2,}(?:ом|ем|ой|ей)"
-    r"|по\s+[а-яё]+[ую])\b"
+_RU_INSTRUMENTAL = (
+    r"(?:за|над|под|перед)\s+(?!(?:наем|твой|свой|някой|музей|лицей|трофей|юбилей|ручей|"
+    r"хоккей|лакей|злодей|дисплей)\b)[а-яё]{2,}(?:ом|ем|ой|ей)"
 )
+_RU_CASE_PHRASE_RE = re.compile(rf"\b(?:{_RU_INSTRUMENTAL}|по\s+[а-яё]+[ую])\b")
+_RU_AFTER_VERB_RE = re.compile(rf"(?:\s+[а-яё]+){{0,2}}\s+{_RU_INSTRUMENTAL}\b")
 # Project Gutenberg wraps every book, whatever its language, in English notices.
 _BOILERPLATE_START_RE = re.compile(r"\*\*\* ?START OF[^\n]*\n")
 _BOILERPLATE_END_RE = re.compile(r"\*\*\* ?END OF")
@@ -915,9 +928,9 @@ _HAUSA_SH_RE = re.compile(r"sh[aeiu]")
 _NAME_QUOTES = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»", "‹": "›"}
 # A source line may wrap once. A blank line can be a join between sample slices.
 _INLINE_GAP = r"[^\S\n]*(?:\n[^\S\n]*)?"
-_NAME_OPEN_RE = re.compile(r"""\s*(?:(\()\s*(?:([«‹“‘"'])\s*)?|([«‹“‘"'])\s*)""")
+_NAME_OPEN_RE = re.compile(r"""\s*(?:([(\[])\s*(?:([«‹“‘"'])\s*)?|([«‹“‘"'])\s*)""")
 _NAME_END_RE = re.compile(
-    rf"""((?:(?:-|(?=\s){_INLINE_GAP})\w+){{0,3}}){_INLINE_GAP}(?:([»›”’"']){_INLINE_GAP})?(\))?"""
+    rf"""((?:(?:-|(?=\s){_INLINE_GAP})\w+){{0,5}}){_INLINE_GAP}(?:([»›”’"']){_INLINE_GAP})?([)\]])?"""
 )
 _COMPLETE_CYRILLIC_QUOTE_RE = re.compile(
     r"""«[^«»]*»|‹[^‹›]*›|„[^„“”]*[“”]|“[^“”]*”|‘[^‘’]*’|"[^"]*"|'[^']*'"""
@@ -925,15 +938,16 @@ _COMPLETE_CYRILLIC_QUOTE_RE = re.compile(
 _CYRILLIC_QUOTE_EDGE_RE = re.compile(r"""^[^«»‹›„“”‘’"']*[»›“”’"']|[«‹„“‘"'][^«»‹›„“”‘’"']*$""")
 _RU_SPEECH_VERB = (
     r"(?:(?:про|за)?шепну|(?:про|по|за)?шепта|крикну|спроси|ответи|(?:про|вы)?молви|"
-    r"воскликну|пробормота|проговори|произн[её]с|закрича|замети|добави)л[аои]?|произн[её]с"
+    r"воскликну|(?:про|за)?бормота|проговори|произн[её]с|закрича|замети|добави|написа|сказа|"
+    r"буркну|процеди|вскрикну|хихикну)л[аои]?|произн[её]с"
 )
 _RU_PASSIVE_REPORT = r"(?:написано|сказано|записано|указано|отмечено)"
 _RU_REPORT_RE = re.compile(
-    rf"\b(?:{_RU_PASSIVE_REPORT}(?:\s+слово)?|{_RU_SPEECH_VERB}"
-    rf"|он[аои]?(?:[ \t]+\w+){{0,3}}[ \t]+(?:написа|сказа)л[аои]?)\s*[:,—–]?\s*$"
+    rf"\b(?:{_RU_PASSIVE_REPORT}(?:\s+слово)?"
+    rf"|(?:{_RU_SPEECH_VERB})(?:[ \t]+[а-яё]+)?)(?:\s*[:,—–])?\s*$"
 )
 _RU_REPORT_AFTER_RE = re.compile(
-    rf"\s*,?\s*[—–]\s*(?:{_RU_SPEECH_VERB}|{_RU_PASSIVE_REPORT}|(?:написа|сказа)л[аои]?(?=[ \t]+он[аои]?\b))\b"
+    rf"\s*,?\s*[—–]\s*(?:[а-яё]+[ \t]+)?(?:{_RU_SPEECH_VERB}|{_RU_PASSIVE_REPORT})\b"
 )
 # A dictionary form can follow говорят directly or inside a quotation.
 _RU_MENTION_RE = re.compile(r"[а-яё]{3,}[бвгджзклмнпрстфхцчшщь]")
@@ -943,17 +957,23 @@ _RU_SHORT_SOUND_QUESTION_RE = re.compile(
     r"\bкак\s+там\s+(?:слово\s+звуч(?:ало|ат)|звуч(?:ало|ат)\s+слово)\s*\?"
 )
 _RU_SOFT_SIGN_WORDS = frozenset("горько больно жаль даль дверь дочь ель ночь печь пыль речь тень".split())
-_PT_ADJECTIVE = rf"\b\w+[ae](?:,{_INLINE_GAP}\b\w+[ae]){{0,2}}"
-_PT_MODIFIER = rf"{_PT_ADJECTIVE}(?:{_INLINE_GAP}\be\b{_INLINE_GAP}\w+[ae])?"
+_PT_ADJECTIVE = rf"\b(?:(?:muito|pouco|bem|bastante|tão){_INLINE_GAP}\b)?\w+[ae]"
+_PT_ADJECTIVE_LIST = rf"{_PT_ADJECTIVE}(?:,{_INLINE_GAP}{_PT_ADJECTIVE}){{0,4}}"
+_PT_MODIFIER = rf"{_PT_ADJECTIVE_LIST}(?:{_INLINE_GAP}\be{_INLINE_GAP}{_PT_ADJECTIVE})?"
 _PT_NAIL_RE = re.compile(
     rf"\b(?:(?:uma|minha|sua|tua|essa)(?:{_INLINE_GAP}{_PT_MODIFIER})?"
     rf"|(?P<modified_demo>(?:esta|aquela){_INLINE_GAP}{_PT_MODIFIER})"
     rf"|(?:(?P<motion>foi|vai|ir|chegou|volveu){_INLINE_GAP}\b)?(?P<article>a)|da|na|esta|aquela|com|sem|pela|"
     rf"desta|dessa|daquela|nesta|nessa|naquela|nenhuma|outra|cada){_INLINE_GAP}\bunha\b"
 )
-_PT_NAIL_END_RE = re.compile(rf"{_INLINE_GAP}(?:[^\w\s]|\n\n|$|\b(?:na|no|da|do|de|ao|com|e)\b)")
+_PT_NAIL_END = r"(?:[^\w\s]|\n\n|$|\b(?:na|no|da|do|de|ao|com|e)\b)"
+_PT_NAIL_END_RE = re.compile(rf"{_INLINE_GAP}{_PT_NAIL_END}")
+_PT_NAIL_ANATOMY_RE = re.compile(rf"{_INLINE_GAP}(?:do{_INLINE_GAP}(?:dedo|polegar|pé)|da{_INLINE_GAP}mão)\b")
+_PT_NAIL_CONTINUATION_RE = re.compile(
+    rf"[ \t]*(?!(?:feira|vila|árbore)\b)(?:{_PT_MODIFIER}[ \t]+)?(?:{_PT_NAIL_END}|\b(?:que|em)\b)"
+)
 _PT_NAIL_AT_SLICE_EDGE_RE = re.compile(
-    rf"(?:\A|\n\n){_INLINE_GAP}(?:(?:e{_INLINE_GAP}\b)?{_PT_MODIFIER}{_INLINE_GAP})?"
+    rf"(?:\A|\n\n){_INLINE_GAP}(?:,{_INLINE_GAP})?(?:(?:e{_INLINE_GAP}\b)?{_PT_MODIFIER}{_INLINE_GAP})?"
     rf"\bunha(?=(?:{_INLINE_GAP}{_PT_MODIFIER})?{_INLINE_GAP}\b(?:na|no|da|do|ao|e)\b)"
 )
 
@@ -1131,7 +1151,9 @@ def _get_adjacent_word_pairs(sample: str, *, name_prefix: str = "") -> Iterable[
             closing = _NAME_END_RE.match(sample, second.end())
             if not closing or _NAME_QUOTES.get(opening_quote or "") != closing[2]:
                 continue
-            if bool(opening[1]) != bool(closing[3]) or "\n\n" in sample[first.end():closing.end()]:
+            if {"(": ")", "[": "]"}.get(opening[1]) != closing[3]:
+                continue
+            if "\n\n" in sample[first.end():closing.end()]:
                 continue
             yield name_prefix, second.group()
             for name in _WORD_RE.findall(closing[1]):
@@ -1146,13 +1168,28 @@ def _get_unquoted_cyrillic(sample: str) -> str:
     )
 
 
+def _is_serbian_noun_after_u(noun: str) -> bool:
+    return len(noun) > 3 and noun.endswith("у") and noun not in _RU_INDECLINABLE_U_NOUNS
+
+
+def _has_serbian_destination(sample: str) -> bool:
+    # Пришла and ушла occur in both languages. Check the complete phrase
+    # before a clipped copy of the verb can count as independent evidence.
+    return bool(_SERBIAN_DESTINATION_RE.search(sample)) or any(
+        _is_serbian_noun_after_u(noun)
+        for noun in re.findall(r"\b(?:при|у)шл[аои]\s+у\s+([а-яё]+)\b", sample)
+    )
+
+
 def _has_distinct_russian_past(sample: str) -> bool:
     """Require an agreeing subject in the same clause before overriding an apparent Serbian name."""
-    for clause in _RU_CLAUSE_RE.split(sample):
+    # A single line break may wrap the clause before после. Keep sample slices separate.
+    for clause in _RU_CLAUSE_RE.split(re.sub(r"(?<!\n)\n(?!\n)", " ", sample)):
         words = _WORD_RE.findall(clause)
         # A name after после can look like the Serbian genitive of рад (work).
-        name_context = any(p == "после" and w.endswith(("а", "я")) for p, w in pairwise(words)) and any(
-            w.startswith("книг") or w in {"дома", "домой", "тихо"} for w in words
+        name_context = any(p == "после" and w.endswith(("а", "я")) for p, w in pairwise(words)) and (
+            any(w.startswith("книг") or w in _RU_PAST_CONTEXT for w in words)
+            or any(p == "в" and w.endswith(("е", "у")) for p, w in pairwise(words))
         )
         ending = None
         for i, word in enumerate(words):
@@ -1186,13 +1223,15 @@ def _has_russian_predicate(sample: str) -> bool:
         # Serbian location uses у plus a locative. An apparent borrowed name
         # cannot make shared past forms Russian without independent case evidence.
         if not context and any(
-            (p == "у" and len(w) > 3 and w.endswith("у") and w not in _RU_INDECLINABLE_U_NOUNS)
+            (p == "у" and _is_serbian_noun_after_u(w))
             or (p == "после" and w.endswith("е") and w not in _RU_INDECLINABLE_NOUNS)
             for p, w in pairwise(words)
         ):
             continue
         # После + -е can be a Serbian genitive. A shared neuter past needs another cue.
         unchanged = {w for p, w in pairwise(words) if p == "после" and w in _RU_INDECLINABLE_NOUNS}
+        if unchanged and not _RU_PAST_CONTEXT.isdisjoint(words):
+            context = True
         # With a verb of motion, на can introduce alternative destinations.
         alternatives = "или" in words and re.search(r"\b\w*ехал[аои]?\b", clause)
         past_context = any(
@@ -1241,6 +1280,24 @@ def _has_russian_predicate(sample: str) -> bool:
     return len(predicates) >= 2
 
 
+def _has_russian_plural_question(frame: str, words: set[str]) -> bool:
+    """Check the unquoted question for a Russian plural verb or its complement."""
+    shared_plural = False
+    for word in words - _RU_VERB_HOMOGRAPHS:
+        if not _RU_PRESENT_PLURAL_RE.fullmatch(word):
+            continue
+        if word.endswith(("ут", "ют")) or word == "произносят":
+            return True
+        if word in {"держат", "слышат"} and "слово" in words:
+            return True
+        shared_plural |= word.endswith("ят")
+    # Bulgarian also has -ят, including говорят. Check the subject, object or location.
+    return shared_plural and bool(
+        words & {"ребята", "дети", "люди", "рабочие", "повара"}
+        or re.search(r"\b(?:в\s+(?:зале|городе|цеху)|на\s+почте|[а-яё]+ят\s+(?:дома|суп|правду|письма|книги))\b", frame)
+    )
+
+
 def _has_russian_quote_context(source: str, prose: str) -> bool:
     """Use dialogue only with a reporting clause or a question about the quoted words."""
     for part, frame in zip(source.split("\n\n"), prose.split("\n\n"), strict=True):
@@ -1248,13 +1305,7 @@ def _has_russian_quote_context(source: str, prose: str) -> bool:
         if words & {"е", "се", "је"}:
             continue
         question = "как" in words and not _BG_ARTICLE_RE.search(frame)
-        # -ат and -ят occur in both languages. Russian произносят differs from Bulgarian произнасят.
-        plural = question and any(
-            _RU_PRESENT_PLURAL_RE.fullmatch(w) and (
-                w.endswith(("ут", "ют")) or w == "произносят"
-                or ("слово" in words and w.endswith(("жат", "шат")))
-            ) for w in words
-        )
+        plural = question and _has_russian_plural_question(frame, words)
         speech = question and "там" in words and "говорят" in words
         # Do not treat the quoted word as evidence for the language of a longer frame.
         sound = _RU_SHORT_SOUND_QUESTION_RE.search(frame)
@@ -1267,7 +1318,7 @@ def _has_russian_quote_context(source: str, prose: str) -> bool:
             quoted = set(_WORD_RE.findall(match.group()))
             if report and (
                 quoted & (_RU_STOPWORDS - _SHARED_CYRILLIC_STOPS["bg"])
-                or "слово" in words or "сюда" in quoted
+                or "слово" in words or quoted & {"сюда", "зачем"}
                 or any(_RU_MARKED_WORD_RE.search(w) or w.endswith(("ой", "сь")) for w in quoted)
                 or any(re.fullmatch(r"[а-яё]{2,}(?:[ую]т|[ая]ет|тся)", w) for w in quoted)
                 or re.match(r"\W+я(?:[ \t]+\w+){0,4}[ \t]+не [а-яё]{2,}[ую]\b", match.group())
@@ -1288,17 +1339,37 @@ def _has_russian_case_predicate(sample: str, vocabulary: set[str]) -> bool:
     if not case:
         return False
     # Bulgarian also uses по with indeclinable loan words. A bare masculine past is shared.
-    preposition, noun = case.group().split()
+    noun = case.group().split()[1]
     shared = noun in {"интернету", "меню", "интервю"}
     for word in vocabulary - _RU_VERB_HOMOGRAPHS:
         if _RU_PRESENT_SINGULAR_RE.fullmatch(word) or (
             word.endswith("ят") and _RU_PRESENT_PLURAL_RE.fullmatch(word)
-            and preposition != "по" and not _BG_ARTICLE_RE.search(sample)
+            and (not shared or word == "судят") and not _BG_ARTICLE_RE.search(sample)
         ):
             return True
-        if _RU_PAST_RE.fullmatch(word) and not (shared and (word.endswith("л") or word.startswith("избра"))):
+        if _RU_PAST_RE.fullmatch(word) and (
+            not shared or word in {"заказал", "купил"} or not (word.endswith("л") or word.startswith("избра"))
+        ):
             return True
     return False
+
+
+def _has_bulgarian_second_person(sample: str, vocabulary: set[str]) -> bool:
+    """A noun in -ш can precede a Russian verb, its modifiers and an instrumental phrase."""
+    possible = {w for w in vocabulary if _BG_SECOND_PERSON_RE.fullmatch(w)}
+    if not possible:
+        return False
+    # A slice can also contain a clipped copy of the same noun without its verb.
+    for clause in _RU_CLAUSE_RE.split(sample):
+        for subject, verb in pairwise(_WORD_RE.finditer(clause)):
+            if (
+                subject.group() in possible and verb.group() not in _RU_VERB_HOMOGRAPHS
+                and _RU_PRESENT_SINGULAR_RE.fullmatch(verb.group()) and _RU_AFTER_VERB_RE.match(clause, verb.end())
+            ):
+                possible.remove(subject.group())
+                if not possible:
+                    return False
+    return True
 
 
 def _has_russian_word_evidence(source: str) -> bool:
@@ -1318,7 +1389,7 @@ def _has_russian_word_evidence(source: str) -> bool:
     rivals = {code for code, shared in _SHARED_CYRILLIC_STOPS.items() if stops <= shared}
     russian_past = rivals == {"sr"} and _has_distinct_russian_past(sample)
     if stops - {"потом"} <= _SHARED_CYRILLIC_STOPS["sr"]:
-        if _SERBIAN_CLITIC_RE.search(sample):
+        if _SERBIAN_CLITIC_RE.search(sample) or _has_serbian_destination(sample):
             return False
         if not russian_past and _SERBIAN_CASE_RE.search(sample) and not any(w.endswith("ть") for w in vocabulary):
             return False
@@ -1342,7 +1413,7 @@ def _has_russian_word_evidence(source: str) -> bool:
                 pairs = pairwise(_WORD_RE.findall(clause[subject.start():]))
                 if any(w == "носи" or (w == "носе" and p not in _RU_PREPOSITIONS) for p, w in pairs):
                     return False
-    if "bg" in rivals and ("е" in vocabulary or any(_BG_SECOND_PERSON_RE.fullmatch(w) for w in vocabulary)):
+    if "bg" in rivals and ("е" in vocabulary or _has_bulgarian_second_person(sample, vocabulary)):
         return False
     if sample != source and _has_russian_quote_context(source, sample):
         return True
@@ -1357,10 +1428,9 @@ def _has_russian_word_evidence(source: str) -> bool:
         context = re.search(r"\b(?:по-русски|сегодня|звучит|[а-яё]+ью|в (?:песне|[а-яё]+[ая]х))\b", sample)
         if vocabulary & _RU_SOFT_SIGN_WORDS or context:
             return True
-        if "как" in vocabulary and "там" in vocabulary and any(
-            _RU_MENTION_RE.fullmatch(noun) and (
-                verb == "говорят" or (verb.endswith(("ут", "ют")) and _RU_PRESENT_PLURAL_RE.fullmatch(verb))
-            ) for verb, noun in pairwise(words)
+        if {"как", "там"} <= vocabulary and not _BG_ARTICLE_RE.search(sample) and (
+            _has_russian_plural_question(sample, vocabulary)
+            or any(verb == "говорят" and _RU_MENTION_RE.fullmatch(noun) for verb, noun in pairwise(words))
         ):
             return True
     if not stops and "я" in vocabulary:
@@ -1440,17 +1510,30 @@ def _has_latin_competitor(sample: str, words: list[str], best_code: str, best_sc
         if competitor == "gl" and "unha" in evidence:
             prose = sample.lower().replace("\r\n", "\n").replace("\r", "\n")
             # Galician also uses a before the article in phrases like a unha feira.
-            portuguese = specific or vocabulary & {"com", "depois", "pátio"} or any(
+            portuguese = specific or vocabulary & {"com", "depois", "pátio"} or re.search(r"\bpara o\b", prose) or any(
                 _PT_SPELLING_RE.search(w) for w in eligible - evidence
             ) or (
                 vocabulary & {"cortou", "examinou"} and re.search(r"\b(?:do (?:dedo|pé)|da perna)\b", prose)
             )
             # Foi can also mean "was". Other motion verbs introduce a Galician destination.
-            galician = vocabulary & {"non", "feira", "vila", "aldea", "súa", "quixo"}
+            galician = vocabulary & {"aldea", "súa", "quixo", "mazás", "tiña", "gardaba", "muller", "mulleres"}
+            if "non" in vocabulary:
+                # Non can be a surname after a or de. Keep any independent negation.
+                unnamed = re.sub(r"\b(?i:a|de)\s+(?:Non|NON)\b", "", sample)
+                if re.search(r"\bnon\b", unnamed, re.I):
+                    galician.add("non")
             noun_ends = set()
+            foi = False
             for m in _PT_NAIL_RE.finditer(prose):
                 if m["motion"]:
-                    if m["motion"] != "foi" or galician or not _PT_NAIL_END_RE.match(prose, m.end()):
+                    foi |= m["motion"] == "foi"
+                    if m["motion"] != "foi" or galician:
+                        continue
+                    # A body part can wrap onto the next line. A weaker cue needs
+                    # a continuation on this line, not an unrelated slice.
+                    if not _PT_NAIL_ANATOMY_RE.match(prose, m.end()) and not (
+                        portuguese and _PT_NAIL_CONTINUATION_RE.match(prose, m.end())
+                    ):
                         continue
                 elif (m["article"] or m["modified_demo"]) and not (
                     portuguese or _PT_NAIL_END_RE.match(prose, m.end())
@@ -1466,6 +1549,10 @@ def _has_latin_competitor(sample: str, words: list[str], best_code: str, best_sc
             else:
                 # In uppercase the article and its following noun still form a phrase, not two names.
                 followers = set(re.findall(r"\bunha\s+(feira|árbore)\b", prose))
+                followers.update(re.findall(r"\b(?:a|unha|da|na)\s+(muller|mulleres)\b", prose))
+                if foi:
+                    # In an unresolved phrase, unha and unhas are not a pair of names.
+                    followers.update(galician | (vocabulary & {"unhas"}))
                 spellings |= followers
                 evidence |= followers | (vocabulary & {"á", "ás"})
         if best_code == "pt":
