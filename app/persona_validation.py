@@ -98,12 +98,16 @@ def get_reference_samples(character_ref, max_chars=2000):
 
 _REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<stop>[.!?…]+))[{re.escape(CLOSERS)}]*")
 _NEXT_NONSPACE = re.compile(r"\S")
-_TOKEN_POINTS = ".．"
+_TOKEN_POINTS = ".．․﹒"
+_APOSTROPHES = "'‘’ʼ＇"
 _NUMBER_POINTS = _TOKEN_POINTS + "٫"
 _NUMBER_GROUP_SPACES = "\u00a0\u2007\u2008\u2009\u202f"
 _NUMBER_AFFIX_SPACES = " " + _NUMBER_GROUP_SPACES
-_NUMBER_SIGNS = "+-−＋﹣－"
-_CURRENCY_CODE = re.compile("[A-Z]+")
+_NUMBER_SIGNS = "+-−＋﹢﹣－"
+_PERCENT = "%٪％﹪‰‱؉؊"
+_PRIMES = "′″‴‵‶‷⁗"
+# WB11–WB12 (MidNum and MidNumLet), plus ratios, ranges and fractions.
+_NUMBER_INFIX = ",;;։،؍٬߸⁄﹐﹔，；:：∶−/／∕" + _APOSTROPHES + _PRIMES
 # Unicode Sc through 13.0, plus the symbols assigned in 14.0 and 17.0 when
 # the runtime knows them. Avoid a scan of the entire Unicode range at import.
 _SC_CLASS = (
@@ -111,24 +115,44 @@ _SC_CLASS = (
     r"\u20a0-\u20bf\ua838\ufdfc\ufe69\uff04\uffe0-\uffe1\uffe5-\uffe6\U00011fdd-\U00011fe0\U0001e2ff\U0001ecb0"
     + "".join(c for c in "\u20c0\u20c1" if unicodedata.category(c) == "Sc") + "]"
 )
-_UNSPACED_AMOUNT = rf"\d+(?:[.,，．٫٬'’/{_NUMBER_GROUP_SPACES}]\d+)*"
-_SPACE_GROUPS = r"\d{1,3}(?: \d{3})+(?!\d)"
-_FRACTION = r"[.,，．٫]\d+"
+_DECIMAL_MARKS = _NUMBER_POINTS + ",，﹐"
+_EXPONENT = rf"[eE][{re.escape(_NUMBER_SIGNS)}]?\d+"
+_DIGITS = rf"\d+(?:[{_NUMBER_POINTS}{_NUMBER_INFIX}{_NUMBER_GROUP_SPACES}]\d+)*"
+_SPACE_GROUPS = rf"\d{{1,3}}(?:[{_NUMBER_AFFIX_SPACES}]\d{{3}})+(?!\d)"
+_NUMBER_RUN = rf"(?:{_SPACE_GROUPS}|{_DIGITS})"
+_FRACTION = rf"[{_DECIMAL_MARKS}]\d+"
+_QUALIFIED_NUMBER = (
+    rf"(?:{_SPACE_GROUPS}{_FRACTION}(?:{_EXPONENT})?|{_NUMBER_RUN}(?:{_EXPONENT}|[{_DECIMAL_MARKS}][-–—]))"
+)
+_AMOUNT = rf"(?:{_QUALIFIED_NUMBER}|{_NUMBER_RUN}|{_FRACTION}(?:{_EXPONENT})?)"
 _AFFIX_GAP = rf"[{_NUMBER_AFFIX_SPACES}]?"
-_CURRENCY_SUFFIX = rf"{_AFFIX_GAP}{_SC_CLASS}(?!{_AFFIX_GAP}\d)"
-_AMOUNT_SUFFIX = rf"(?:{_AFFIX_GAP}[%٪％‰‱]|{_CURRENCY_SUFFIX})"
-_AMOUNT_PREFIX = rf"(?:[A-Z]{{1,3}})?{_SC_CLASS}{_AFFIX_GAP}"
-# A space can separate independent numbers. Require currency, fractional
-# notation or accounting parentheses before grouping three-digit blocks.
+_SIGN = rf"[{re.escape(_NUMBER_SIGNS)}]{_AFFIX_GAP}"
+_UNIT_END = r"(?![^\W\d_])"
+_CURRENCY = rf"(?:{_SC_CLASS}|(?:USD|EUR|GBP|JPY|CNY|INR|CAD|AUD|CHF){_UNIT_END})"
+_PREFIX_SYMBOL = rf"(?:[A-Z]{{1,3}}{_SC_CLASS}|{_CURRENCY}|[{_PERCENT}])"
+_PREFIX = rf"{_PREFIX_SYMBOL}{_AFFIX_GAP}"
+_AMOUNT_PREFIX = rf"(?:{_SIGN}(?:{_PREFIX})?|{_PREFIX}(?:{_SIGN})?)"
+# Match whole unit symbols, never the first letter of a word like "more".
+_UNIT = r"(?:[μµnumcdkMGT]?(?:Hz|Pa|mol|Wh|[mglLsAWVJKNΩΩ])|min|h|ft|lb|oz|mph)[²³]?"
+_CURRENCY_LETTERS = "元圆圓円"
+# In "100 $−.59" the attached symbol starts the second number. In
+# "100 € 1234" the space after the symbol lets it finish the first.
+_NEXT_AMOUNT = re.compile(rf"{_PREFIX_SYMBOL}?[{re.escape(_NUMBER_SIGNS)}]?[{_DECIMAL_MARKS}]?\d")
+_AMOUNT_SUFFIX = (
+    rf"{_AFFIX_GAP}(?:[{_PRIMES}{_CURRENCY_LETTERS}℃℉\u3380-\u33df]|°(?:{_AFFIX_GAP}[CFK]{_UNIT_END})?"
+    rf"|{_UNIT}(?:/{_UNIT})?{_UNIT_END}|(?:[{_PERCENT}]|{_CURRENCY})(?!{_NEXT_AMOUNT.pattern}))"
+)
+_PAREN_AMOUNT = rf"\({_AFFIX_GAP}(?:{_AMOUNT_PREFIX})?{_AMOUNT}(?:{_AMOUNT_SUFFIX})?{_AFFIX_GAP}\)"
+# Plain "123 456" can be two numbers. Only protect ordinary spaces when
+# punctuation, an exponent or an affix indicates a formatted amount.
 _FORMATTED_AMOUNT = re.compile(
-    rf"(?<!\d)(?:(?:{_AMOUNT_PREFIX})?\([{re.escape(_NUMBER_SIGNS)}]?{_SC_CLASS}?{_AFFIX_GAP}"
-    rf"(?:{_SPACE_GROUPS}(?:{_FRACTION})?|{_UNSPACED_AMOUNT}){_AMOUNT_SUFFIX}?\){_AMOUNT_SUFFIX}?"
-    rf"|{_AMOUNT_PREFIX}{_SPACE_GROUPS}(?:{_FRACTION})?{_AMOUNT_SUFFIX}?"
-    rf"|{_SPACE_GROUPS}(?:{_FRACTION}{_AMOUNT_SUFFIX}?|{_CURRENCY_SUFFIX}))"
+    rf"(?<!\d)(?:(?:(?:{_AMOUNT_PREFIX})?{_PAREN_AMOUNT}|{_AMOUNT_PREFIX}{_AMOUNT}"
+    rf"|{_QUALIFIED_NUMBER})(?:{_AMOUNT_SUFFIX})?|{_NUMBER_RUN}{_AMOUNT_SUFFIX})"
 )
 
 # WordBreakProperty.txt (Unicode 17), plus geresh and the vertical two-dot leader.
 _MID_LETTER = ":··՟״‧︓﹕：׳︰"
+_HEBREW_LETTER = re.compile(r"[\u05d0-\u05ea\u05ef-\u05f2\ufb1d\ufb1f-\ufb4f]")
 _HANGUL_NEXT = {"L": ("L", "V", "LV", "LVT"), "LV": ("V", "T"), "V": ("V", "T"),
                 "LVT": ("T",), "T": ("T",)}
 # Unicode 17 GraphemeBreakProperty.txt (Prepend) and DerivedCoreProperties.txt
@@ -215,60 +239,72 @@ def _is_reference_token_char(char):
     return _count_speech_units(char) == 1 or unicodedata.category(char).startswith("M")
 
 
+def _get_reference_amount_spans(window):
+    """Match formatted amounts across marks, then return their original source offsets."""
+    if not any(c.isdecimal() for c in window):
+        return
+    offsets = []
+    chars = []
+    for index, char in enumerate(window):
+        if _is_reference_extend(char):
+            continue
+        # These small and fullwidth forms each map to one code point.
+        if "！" <= char <= "～" or "\ufe50" <= char <= "\ufe6b":
+            char = unicodedata.normalize("NFKC", char)
+        # A compact script can immediately follow a unit. Other letters
+        # continue the word, e.g. the m in "123 mañana" is not a metre.
+        if (not char.isascii() and char.isalpha() and char not in _CURRENCY_LETTERS
+                and not _is_reference_token_char(char)):
+            char = "\0"
+        chars.append(char)
+        offsets.append(index)
+    offsets.append(len(window))
+    for amount in _FORMATTED_AMOUNT.finditer("".join(chars)):
+        yield offsets[amount.start()], offsets[amount.end()]
+
+
 def _is_reference_joiner(text, index):
     """Recognize internal punctuation and the point in a leading decimal like .59."""
     if index + 1 >= len(text):
         return False
     char = text[index]
-    if char in _NUMBER_POINTS and text[index + 1].isdecimal():
-        return True
-    if index == 0:
+    # A clause dash separates words even when neither side has a space.
+    internal = (char in _TOKEN_POINTS or char in _APOSTROPHES
+                or (unicodedata.category(char) in {"Pd", "Pc"} and char not in "—–―"))
+    if not internal and char not in ('"＂' + _MID_LETTER + _NUMBER_POINTS + _NUMBER_SIGNS
+                                     + _NUMBER_INFIX + _NUMBER_GROUP_SPACES):
         return False
-    left, right = text[index - 1], text[index + 1]
-    if (char in _NUMBER_SIGNS and left in "eE" and index >= 2
-            and text[index - 2].isdecimal() and right.isdecimal()):
+    # WB4: inspect the bases around the punctuation, without changing source offsets.
+    before, after = index - 1, index + 1
+    while before >= 0 and _is_reference_extend(text[before]):
+        before -= 1
+    while after < len(text) and _is_reference_extend(text[after]):
+        after += 1
+    if after == len(text):
+        return False
+    right = text[after]
+    if char in _NUMBER_POINTS and right.isdecimal():
         return True
-    if (char in ",，٬:：∶−/" or char in _NUMBER_GROUP_SPACES) and left.isdecimal() and right.isdecimal():
+    if before < 0:
+        return False
+    left = text[before]
+    if (char in _NUMBER_SIGNS and left in "eE" and before > 0
+            and text[before - 1].isdecimal() and right.isdecimal()):
         return True
-    # WB6–WB7c use the letters on either side, ignoring marks and format characters.
-    if char == '"' or char in _MID_LETTER:
-        before, after = index - 1, index + 1
-        while before >= 0 and _is_reference_extend(text[before]):
-            before -= 1
-        while after < len(text) and _is_reference_extend(text[after]):
-            after += 1
-        if before < 0 or after == len(text):
-            return False
-        left, right = text[before], text[after]
+    if (char in _NUMBER_INFIX or char in _NUMBER_GROUP_SPACES) and left.isdecimal() and right.isdecimal():
+        return True
+    if char in '"＂' or char in _MID_LETTER:
         if not (left.isalpha() and right.isalpha()):
             return False
-        if char == '"':
-            return "\u0590" <= left <= "\u05ff" and "\u0590" <= right <= "\u05ff"
-        return _is_reference_token_char(left) and _is_reference_token_char(right)
-    # A clause dash separates words even when neither side has a space.
-    internal = (char in _TOKEN_POINTS or char in "'’ʼ＇"
-                or (unicodedata.category(char) in {"Pd", "Pc"} and char not in "—–―"))
+        if char in '"＂':
+            # The alphabetic check excludes gaps and punctuation in the presentation block.
+            return bool(_HEBREW_LETTER.fullmatch(left) and _HEBREW_LETTER.fullmatch(right))
+        internal = True
     return internal and _is_reference_token_char(left) and _is_reference_token_char(right)
 
 
 def _is_number_affix(char):
-    return char in _NUMBER_SIGNS or char in "%٪％‰‱" or unicodedata.category(char) == "Sc"
-
-
-def _has_number_after_affix(text, index, *, allow_space):
-    """Recognize a signed amount, including forms such as -US$1 and $−.59."""
-    while index < len(text) and text[index] in _NUMBER_SIGNS:
-        index += 1
-    code = _CURRENCY_CODE.match(text, index)
-    if code and code.end() < len(text) and unicodedata.category(text[code.end()]) == "Sc":
-        index = code.end()
-    while index < len(text) and _is_number_affix(text[index]):
-        index += 1
-    if allow_space and index < len(text) and text[index] in _NUMBER_AFFIX_SPACES:
-        index += 1
-    if index < len(text) and text[index] in _NUMBER_POINTS:
-        index += 1
-    return index < len(text) and text[index].isdecimal()
+    return char in _NUMBER_SIGNS or char in _PERCENT or unicodedata.category(char) == "Sc"
 
 
 def _get_number_end_before_suffix(text, index):
@@ -278,7 +314,7 @@ def _get_number_end_before_suffix(text, index):
     end = index - bool(index and text[index - 1] in _NUMBER_AFFIX_SPACES)
     if not end or not text[end - 1].isdecimal():
         return None
-    if end < index and _has_number_after_affix(text, index, allow_space=False):
+    if end < index and _NEXT_AMOUNT.match(text, index + 1):
         return None
     # A hyphen before whitespace can finish a phrase even after a number.
     if text[index] == "-" and index + 1 < len(text) and text[index + 1].isspace():
@@ -286,31 +322,9 @@ def _get_number_end_before_suffix(text, index):
     return end
 
 
-def _get_number_prefix_start(text, start):
-    """Include a sign or currency prefix even when the cut falls inside it."""
-    left = start - bool(start and text[start - 1] in _NUMBER_AFFIX_SPACES)
-    while left and _is_number_affix(text[left - 1]):
-        left -= 1
-    if not _is_number_affix(text[left]):
-        return start
-    # A completed amount owns its suffix even if another number follows.
-    if _get_number_end_before_suffix(text, left) is not None:
-        return start
-    # The cut can be on either side of the letters in a prefix like -US$.
-    if unicodedata.category(text[left]) == "Sc":
-        while left and "A" <= text[left - 1] <= "Z":
-            left -= 1
-        while left and text[left - 1] in _NUMBER_SIGNS:
-            left -= 1
-    return left if _has_number_after_affix(text, left, allow_space=True) else start
-
-
 def _get_reference_word_cut(text, limit, cluster_ends):
     """Back up to the start of a word or number that crosses the cut."""
     prefix = text[:limit]
-    if prefix.endswith(".") and text[limit] == ".":
-        return prefix.rstrip(".").rstrip()
-
     start = limit
     # The next character can continue the token directly or through a joiner.
     # A final period can also belong to an abbreviation such as U.S.A.
@@ -331,13 +345,11 @@ def _get_reference_word_cut(text, limit, cluster_ends):
                 continues = True
             # A grouped amount can start with a digit but end with a suffix
             # that separates it from the next word, as in "1 000 €net".
-            elif not _is_reference_token_char(text[previous]) or _is_number_affix(text[start - 1]):
+            elif not _is_reference_token_char(text[previous]) or (
+                    text[previous].isdecimal() and _is_number_affix(text[start - 1])):
                 break
             start = previous
 
-    number_start = _get_number_prefix_start(text, start)
-    if number_start < start:
-        return prefix[:number_start].rstrip()
     if (continues and start < limit) or (start and text[start - 1].isspace()):
         return prefix[:start].rstrip()
     if not continues and not text[limit].isspace():
@@ -345,10 +357,22 @@ def _get_reference_word_cut(text, limit, cluster_ends):
     # Fall back to a space only if it does not split an amount like "$ 100" or "100 %".
     space = prefix.rfind(" ")
     if (space > 0 and space in cluster_ends and not prefix[-1].isdecimal() and not _is_number_affix(prefix[-1])
-            and _get_number_prefix_start(text, space) == space
             and _get_number_end_before_suffix(text, space + 1) is None):
         return prefix[:space].rstrip()
     return prefix.rstrip()
+
+
+def _get_reference_sentence_window(window):
+    """Let the splitter read other ellipses and closers at their original offsets."""
+    chars = []
+    for char in window:
+        if char in "⋯︙‥":
+            char = "…"
+        elif (chars and chars[-1] in CLOSERS + ".!?…。！？" and
+              (unicodedata.category(char) in {"Pe", "Pf"} or char in "＂＇" or _is_reference_extend(char))):
+            char = ")"
+        chars.append(char)
+    return "".join(chars)
 
 
 def get_bounded_sample(text, max_chars, latest_boundary=False):
@@ -365,10 +389,10 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     cluster_ends = _get_reference_cluster_ends(text, max_chars)
     window = text[:max_chars + _REFERENCE_LOOKAHEAD]
     # The last-space fallback can land inside an amount even when all of it fits.
-    for amount in _FORMATTED_AMOUNT.finditer(window):
-        if amount.start() >= max_chars:
+    for start, end in _get_reference_amount_spans(window):
+        if start >= max_chars:
             break
-        cluster_ends.difference_update(range(amount.start() + 1, amount.end()))
+        cluster_ends.difference_update(range(start + 1, end))
     while max_chars not in cluster_ends:
         max_chars -= 1
     if not max_chars:
@@ -377,21 +401,24 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     sentence_ends = None
     boundary = None
     rejected_ellipsis = None
-    for match in _REFERENCE_END.finditer(prefix):
+    sentence_window = _get_reference_sentence_window(window)
+    for match in _REFERENCE_END.finditer(sentence_window, 0, max_chars):
         end = match.end()
         if end not in cluster_ends:
             continue
-        if match["stop"]:
-            if match["stop"].endswith(("..", "…")):
+        stop = match["stop"]
+        if stop:
+            if ".." in stop or "…" in stop or (stop.endswith(".") and sentence_window[end] in ".…"):
                 following = _NEXT_NONSPACE.search(text, end)
-                # A closer outside the cut means the punctuation does not fit.
-                if text[end] in CLOSERS or (following and following[0].islower()):
+                # The entire run, including an emphatic stop and closers, must fit.
+                if sentence_window[end] in CLOSERS + ".…!?" or (
+                        stop.endswith(("..", "…")) and following and following[0].islower()):
                     rejected_ellipsis = (match.start("stop"), end)
                     continue
             if not text[end].isspace():
                 continue
             if sentence_ends is None:
-                sentence_ends = {stop for _, stop in split_sentences(window)}
+                sentence_ends = {stop for _, stop in split_sentences(sentence_window)}
             if end not in sentence_ends:
                 continue
         boundary = end

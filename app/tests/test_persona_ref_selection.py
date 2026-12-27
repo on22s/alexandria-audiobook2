@@ -248,6 +248,25 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 self.assertEqual([expected], engine.texts)
                 self.assertEqual(expected, json.loads(voices.read_text())["ALICE"]["ref_text"])
 
+    def test_numbered_preview_and_save_drop_unfinished_amounts_and_hebrew_words(self):
+        prefix = "灯" * 124
+        cases = (("(.25)", 500), ("(-1.2e−3)", 500), ("( $ 1,200.00 )", 500),
+                 ("1 000 %", 500), ("1 000\u202f000,50 €", 500), ("3⁄4", 126),
+                 ('אָב"שׁם', 500), ("（＄－１．５）", 130), ("1 000 kg", 500), ("12 °C", 128),
+                 ("1 000e−3", 500), ('שְׁ"אבגד', 500), ("ﬂ\u200e’ower", 500))
+        for token, limit in cases:
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
+                line = prefix + token + "到了。" + "x" * 300
+                Path(tmp, "annotated_script.json").write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
+                voices = Path(tmp, "voice_config.json")
+                voices.write_text("{}")
+                engine = FakeEngine(tmp)
+                run_main(tmp, ["--speaker", "ALICE"], engine=engine,
+                         config={"tts": {"design_text_max_chars": limit}},
+                         reply=lambda *args, **kwargs: {"description": "Calm voice.", "ref_choice": 1})
+                self.assertEqual([prefix], engine.texts)
+                self.assertEqual(prefix, json.loads(voices.read_text())["ALICE"]["ref_text"])
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."
@@ -830,6 +849,82 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
             self.assertEqual(left, validation.get_bounded_sample(left + right, len(left) + 2))
         for amount in ("1 000 €", "1 000.50%", "1 000,50\u00a0€"):
             self.assertEqual(amount, validation.get_bounded_sample(amount + "net", len(amount) + 1))
+
+    def test_only_complete_amounts_or_hebrew_words_fit_inside_a_character_limit(self):
+        forms = ("(.25)", "(-1.2e−3)", "( $ 1,200.00 )", "1 000 %", "3⁄4",
+                 "€1 000\u202f000,50", "1 000\u202f000,50 €", 'אָב"שׁם')
+        for form in forms:
+            with self.subTest(form=form):
+                line = "灯" + form + "后"
+                for offset in range(1, len(form)):
+                    self.assertEqual("灯", validation.get_bounded_sample(line, 1 + offset), offset)
+                self.assertEqual("灯" + form, validation.get_bounded_sample(line, 1 + len(form)))
+        for left, tail in (("123", " 456"), ("123", " 456 $20"),
+                           ('Wait"', "שׁם"), ('灯"', "שׁם")):
+            with self.subTest(left=left, tail=tail):
+                self.assertEqual(left, validation.get_bounded_sample(left + tail, len(left) + 1))
+
+    def test_reference_amounts_preserve_numeric_separators_and_units(self):
+        forms = ("($-1.20)", "(+ $ .50)", "€ −1 000.00", "1 000e−3", "1 000.5e−3%", "（１，２００）",
+                 "100℃", "100° C", "1 000 kg", "1 000 ㎏", "12 m²", "20 m/s", "5 °F", "١٬٢٣٤٫٥٪",
+                 "١٢؉", "10 ‱", "１﹒５﹪", "1 000.50 USD", "(1:20)", "(3⁄4)", "€(12.3E-2)", "($ ,25)",
+                 "(-.12e+13 %)", "＄（－１．５）", "15′", "5′6″", "EUR 12 345,67", "1 234,50 EUR",
+                 "3.5 km/h", "5\u202fmm", "1\u0301/2", "3\u200e:4", "﹢1.5e﹣3", "1\u200e 234 kg",
+                 "1 234\u200f %", "(\u200e12\u061c.14)", "1 000\u0301.23", "(1.23e\u200e−3)", "€\u200e1 000",
+                 "1 000 ml", "12 kWh", "12 Ω", "１２ ｋｇ", "1 000 kg/m²", "20 000.05元", "1 000,-",
+                 "(1 000.5e−3)", "﹙﹩１２﹒５０﹚", "1234﹢")
+        for token in (*forms, *("١" + mark + "٢" for mark in ",;;։،؍٬߸⁄﹐﹔，；.‘’․﹒＇．／∕")):
+            with self.subTest(token=token):
+                line = "灯" + token + "后"
+                for offset in range(1, len(token)):
+                    self.assertEqual("灯", validation.get_bounded_sample(line, 1 + offset), offset)
+                self.assertEqual("灯" + token, validation.get_bounded_sample(line, 1 + len(token)))
+        for tail in (" more", " slowly", " game", " King", " About", " EURope", " 456 $20", " $20",
+                     " mañana", " géant", " US$ 1234", " R$ 567", " −%4", " −US$1234", " in March"):
+            self.assertEqual("123", validation.get_bounded_sample("123" + tail, 5), tail)
+        for first in ("100 USD", "100 kg", "100\u202f€"):
+            for second in ("$1234", "US$ 1234", "12:34"):
+                for cut in range(len(first), len(first) + 1 + len(second)):
+                    self.assertEqual(first, validation.get_bounded_sample(first + " " + second, cut),
+                                     (first, second, cut))
+
+    def test_marked_presentation_letters_join_across_internal_punctuation(self):
+        # Check both sides of the Hebrew-only quote rule, including all assigned presentation letters.
+        for char in map(chr, range(0xfb1d, 0xfb50)):
+            if not char.isalpha():
+                continue
+            for left, right in ((char, "ב"), ("ב", char)):
+                for quote in ('"', "＂"):
+                    token = left + "\u05b0" + quote + "\u05b1" + right
+                    for cut in range(1, len(token)):
+                        self.assertEqual("", validation.get_bounded_sample(token, cut), (token, cut))
+        for char in "ﬂﬓﭗﻵשׁǅᵃ":
+            for mark in "’'‘ʼ-_·．․":
+                for extra in ("\u0301", "\u093e", "\u200e", "\u200d"):
+                    for token in (char + extra + mark + char, char + mark + extra + char):
+                        for cut in range(1, len(token)):
+                            self.assertEqual("", validation.get_bounded_sample(token, cut), (token, cut))
+        for char in "ﬂﬓﭗﻵ":
+            for left, right in ((char, "שׁ"), ("שׁ", char)):
+                for quote in ('"', "＂"):
+                    self.assertEqual(left, validation.get_bounded_sample(left + quote + right, 1))
+        for char in "‘’‐.":
+            self.assertEqual("灯\u0301" + char, validation.get_bounded_sample("灯\u0301" + char + "abc", 4))
+
+    def test_ellipsis_keeps_its_full_run_and_closing_punctuation(self):
+        for ending in ("…”）", "…»]", "…」", "…】", "…\ufe00）", "...》", "……", "…...", "…』”", "…›",
+                       "⋯⋯”", "︙︙」", "‥”", "…＂", "…\u0301】", "...\u200e”", "…\U000e0100）"):
+            with self.subTest(ending=ending):
+                phrase = "I think" + ending
+                for cut in range(8, len(phrase) + 1):
+                    self.assertEqual("I think", validation.get_bounded_sample(phrase + " we left.", cut))
+                    self.assertEqual(phrase if cut == len(phrase) else "I think",
+                                     validation.get_bounded_sample(phrase + " Then we left.", cut))
+        for ending in ("…!”", "…?]", "...!》"):
+            phrase = "I think" + ending
+            for cut in range(8, len(phrase) + 1):
+                self.assertEqual(phrase if cut == len(phrase) else "I think",
+                                 validation.get_bounded_sample(phrase + " we left.", cut), (ending, cut))
 
     def test_punctuation_joins_only_matching_neighbors(self):
         for prefix, token in (("Wait,", "Dr.O’Neil"), ("灯，", "１２．５９"),
