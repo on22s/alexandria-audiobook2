@@ -1,5 +1,6 @@
 """The page sets the order. A joined view cannot simulate script execution."""
 
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
@@ -573,3 +574,23 @@ class FrontendSourceTests(unittest.TestCase):
                 except ValueError as exc:
                     self.fail(f'Closed select still affects the next script: {exc}')
                 self.run_node("assert.equal(readCoreSource(dir), 'let x;');")
+
+    def test_forked_child_does_not_delete_cached_frontend_js_dir(self):
+        probe = Path(tempfile.mkdtemp(prefix='frontend-owner-'))
+        try:
+            (probe / 'marker.txt').write_text('ok', encoding='utf-8')
+            frontend_source._cleanup_dir(probe, os.getpid() + 1)
+            self.assertTrue((probe / 'marker.txt').is_file())
+            frontend_source._cleanup_dir(probe, os.getpid())
+            self.assertFalse(probe.exists())
+        finally:
+            if probe.exists():
+                frontend_source.shutil.rmtree(probe, ignore_errors=True)
+        if hasattr(os, 'fork') and 'fork' in multiprocessing.get_all_start_methods():
+            joined = build_frontend_js_dir()
+            self.assertTrue((joined / 'app-core.js').is_file())
+            child = multiprocessing.get_context('fork').Process(target=lambda: None)
+            child.start()
+            child.join(timeout=15)
+            self.assertEqual(0, child.exitcode)
+            self.assertTrue((joined / 'app-core.js').is_file())

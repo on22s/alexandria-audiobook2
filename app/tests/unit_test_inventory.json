@@ -10704,6 +10704,7 @@
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_early_nav_and_model_picker_listeners_wait_for_dom_content_loaded"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_foreign_template_cannot_hide_a_script_or_base"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_foreign_text_cannot_hide_active_markup"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_forked_child_does_not_delete_cached_frontend_js_dir"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_function_in_a_later_script_is_not_hoisted"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_html_raw_text_and_mathml_exceptions_preserve_script_visibility"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_inert_duplicates_do_not_count_as_scripts"
