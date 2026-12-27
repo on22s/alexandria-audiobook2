@@ -281,6 +281,35 @@ class DashTurnEvidenceTests(unittest.TestCase):
                 self.assertTrue(_passes_step_one(source, truth))
                 self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
 
+    @given(st.sampled_from(("제목 e-mail", "문의 SMS", "안내 Wi-Fi", "작가가 e-mail")),
+           st.sampled_from((":", "：")), st.sampled_from(("안녕.", "See you.", "Привет.")))
+    @example("제목 e-mail", ":", "안녕.")
+    @example("제목 e-mail", "：", "안녕.")
+    @example("작가가 e-mail", ":", "Привет.")
+    @example("제목 e-mail", ":", "Hello.")
+    def test_a_hangul_label_with_a_borrowed_word_sets_the_quote_roles(self, label, colon, quote):
+        source = f"— {label}{colon} “{quote}”"
+        truth = _rows(("N", f"— {label}{colon}"), ("S", quote))
+        wrong = _rows(("S", source[2:]))
+        self.check(source, truth, wrong)
+        for resolution in ("clean", "quote_presegmented"):
+            self.assertTrue(_resumes(source, truth, _auto_params(), resolution))
+            self.assertFalse(_resumes(source, wrong, _auto_params(), resolution))
+
+    def test_standalone_western_turn_keeps_a_reading_in_its_script(self):
+        for lead, quoted, tail in (("It is written 東京 ", "とうきょう.", ""),
+                                   ("You write it 東京 (", "とうきょう", ")."),
+                                   ("My name is 山田 ", "山", " 太郎."),
+                                   ("I copied 제목 e-mail: ", "안녕.", "")):
+            line = f"{lead}“{quoted}”{tail}"
+            source = f"— {line}"
+            with self.subTest(source=source):
+                wrong = _rows(("N", f"— {lead}".rstrip()), ("S", quoted))
+                if tail:
+                    wrong.append({"type": "NARRATOR", "text": tail})
+                self.check(source, _rows(("S", line)), wrong, certified=False)
+                self.assertTrue(_resumes(source, _rows(("S", line)), _auto_params(), "clean"))
+
     def test_a_stop_inside_the_closing_mark_ends_the_speech_before_its_tag(self):
         for quote, tag in (("«\xa0Va\u202f!\xa0»", "dit Paul."), ("«¡Corre!»", "dijo Ana."),
                            ("«Va bene,»", "disse Marco."), ("“Go,”", "he said."), ("“Vamos!”", "disse Pedro."),
@@ -723,6 +752,100 @@ class ReplyRangeTests(unittest.TestCase):
                 "auto", source, tp.get_segment_analysis(source, _auto_params())))
             self.assertTrue(_passes_step_one(source, truth))
             self.assertFalse(_passes_step_one(source, wrong))
+
+    def test_a_credit_with_a_lower_case_place_in_the_work_is_left_to_the_reply(self):
+        for credit in ("— William Shakespeare, “Hamlet,” act III, scene i.", "— Homer, “The Odyssey,” book IX, line 20.",
+                       "— Dante, “Inferno,” canto III.", "— Leo Tolstoy, “War and Peace,” chapter four.",
+                       "— Leo Tolstoy, “War and Peace” (epilogue).", "— Leo Tolstoy, “War and Peace,” ed. Aylmer Maude.",
+                       "— Tolstoy, “War and Peace,” translated from the Russian by Aylmer Maude.",
+                       "— Leo Tolstoy, “War and Peace,” tr. Aylmer Maude.",
+                       "— Abraham Lincoln, “Gettysburg Address,” 19 November 1863.", "— Goethe, „Faust“, erster Teil.",
+                       "— Л. Н. Толстой, «Война и мир», том первый.", "— Толстой, «Война и мир», часть первая.",
+                       "— Dante, «Inferno», canto primo.", "— Manzoni, «I promessi sposi», parte prima.",
+                       "— Hugo, «Les Misérables», tome premier.", "— Prus, „Lalka”, tom I.",
+                       "— Prus, „Lalka”, część pierwsza.", "— Cervantes, «Don Quijote», capítulo I.",
+                       "— Cervantes, «Don Quijote», capítulo primero.",
+                       "— Machado de Assis, “Dom Casmurro”, parte primeira.",
+                       "— Mark Twain, “The Awful German Language” in A Tramp Abroad.",
+                       "— Mark Twain, “The Awful German Language” from “A Tramp Abroad.”",
+                       "— Opening line of “Emma” by Jane Austen.", "— The first line of “Emma,” Jane Austen.",
+                       "— The first chapter of “War and Peace” by Leo Tolstoy.",
+                       "— Epigraph to “Emma,” Jane Austen.", "— From Jane Austen’s novel “Emma.”",
+                       "— Extrait du roman « Germinal » d’Émile Zola.",
+                       "— Dal romanzo «I promessi sposi» di Alessandro Manzoni.",
+                       "— Tratto da «Il piacere» di Gabriele d’Annunzio.",
+                       "— Fragmento de «Cien años de soledad» por Gabriel José de la Concordia García Márquez.",
+                       "— Trecho de “Dom Casmurro” (anônimo).",
+                       "— Fragmento de «Cien años de soledad» (anónima).",
+                       "— Tratto da «I promessi sposi» (anonima).",
+                       "— Из «Слова о полку Игореве» (анонимный)."):
+            with self.subTest(credit=credit):
+                source = f"Nobody spoke.\n{credit}\nIt was cold."
+                truth = _rows(("N", "Nobody spoke."), ("N", credit), ("N", "It was cold."))
+                self.assertEqual((None, None), tp.quote_regions_decision(
+                    "auto", source, tp.get_segment_analysis(source, _auto_params())))
+                self.assertTrue(_passes_step_one(source, truth))
+                self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+        for speech in ("I like the first line of “Emma” by Jane Austen.", "Paul’s play “Hamlet” is good.",
+                       "Aunt Mary, “The Gate” is closed.", "Mary, “The Gate,” come and read the last line."):
+            with self.subTest(speech=speech):
+                self.assertEqual(_rows(("S", speech)), pq.analyze_outer_quote_regions(f"— {speech}")["regions"])
+        for speech in ("“The Gate,” act fast.", "“The Gate,” book a room.", "“The Gate,” line up now."):
+            with self.subTest(not_credit=speech):
+                line = f"— {speech}"
+                nested = [(line.index("“"), line.index("”"))]
+                self.assertFalse(pq._is_credit_line(line, 1, len(line), nested))
+
+    @given(st.sampled_from(("Jane Austen", "Mary Ann Evans", "Л. Н. Толстой", "Miguel de Cervantes",
+                            "Gabriele d’Annunzio")),
+           st.sampled_from(("“Emma,”", "“Emma”,", "«Emma»,", "„Emma“,")),
+           st.lists(st.sampled_from(("act", "iii", "zweiter", "Teil", "in", "the", "epilogue", "глава", "1869", "§4")),
+                    min_size=1, max_size=5).map(" ".join))
+    @example("Jane Austen", "“Emma,”", "act iii")
+    def test_a_full_name_and_a_title_never_become_speech_without_a_reply(self, author, title, place):
+        source = f"Nobody spoke.\n— {author}, {title} {place}.\nIt was cold."
+        truth = _rows(*(("N", line) for line in source.split("\n")))
+        self.assertIsNone(tp.quote_regions_decision("auto", source, tp.get_segment_analysis(source, _auto_params()))[0])
+        self.assertTrue(_passes_step_one(source, truth))
+        self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+
+    @given(st.sampled_from(("'97년에 태어났어.", "rock 'n' roll 좋아해?", "어제 '기생충'을 봤어.", "어제 ‘기생충’을 봤어.",
+                            "'97,'98 좋아해?",
+                            "그건 ‘사랑’이야.", "'90年代の歌だよ。", "他是 '97年出生的。",
+                            "你看过‘英雄’吗？", "'Tis late.")), st.integers(0, 3))
+    @example("'97년에 태어났어.", 1)
+    @example("어제 '기생충'을 봤어.", 1)
+    def test_an_elision_or_a_title_in_single_marks_keeps_dash_dialogue_spoken(self, line, at):
+        turns = ["안녕, 잘 지냈어?", "元気かい？", "那我们走吧。"]
+        turns.insert(at, line)
+        source = "\n".join(f"— {turn}" for turn in turns)
+        truth = _rows(*(("S", turn) for turn in turns))
+        self.assertEqual((truth, "quote_presegmented"), tp.quote_regions_decision(
+            "auto", source, tp.get_segment_analysis(source, _auto_params())))
+        self.assertTrue(_resumes(source, truth, _auto_params(), "quote_presegmented"))
+        self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+
+    def test_a_korean_particle_or_label_frames_a_foreign_quote(self):
+        for source, lead in (("— e-mail 제목이 “Hello.”", "— e-mail 제목이"), ("— app store 이름을 “Hello.”", "— app store 이름을"),
+                             ("— van Gogh 편지에서 “Hello.”", "— van Gogh 편지에서")):
+            with self.subTest(source=source):
+                self.assertTrue(_passes_step_one(source, _rows(("N", lead), ("S", "Hello."))))
+                self.assertFalse(_passes_step_one(source, _rows(("S", source[2:]))))
+        for source in ("— e-mail 제목가 “Hello.”", "— app store 이름를 “Hello.”", "— e-mail 리뷰이 “Hello.”"):
+            with self.subTest(invalid_batchim=source):
+                self.assertTrue(_passes_step_one(source, _rows(("S", source[2:]))))
+        source = "— 제목 e-mail: “안녕.”"
+        self.assertTrue(_passes_step_one(source, _rows(("N", "— 제목 e-mail:"), ("S", "안녕."))))
+        self.assertFalse(_passes_step_one(source, _rows(("S", source[2:]))))
+        source = "— 그는 ‘가자’ 했다."  # The scan adopts this speech, although no listed word of saying follows it.
+        self.assertTrue(_passes_step_one(source, _rows(("N", "— 그는"), ("S", "가자"), ("N", "했다."))))
+        self.assertFalse(_passes_step_one(source, _rows(("S", source[2:]))))
+        self.assert_certified("밤이 왔다.\n— 제목 e-mail: “Hello.”\n아무도 없었다.",
+                              _rows(("N", "밤이 왔다.\n— 제목 e-mail:"), ("S", "Hello."), ("N", "아무도 없었다.")),
+                              _rows(("N", "밤이 왔다."), ("S", "제목 e-mail: “Hello.”"), ("N", "아무도 없었다.")))
+        self.assert_certified("밤이 왔다.\n— 제목 e-mail note: “Hello.”\n아무도 없었다.",
+                              _rows(("N", "밤이 왔다.\n— 제목 e-mail note:"), ("S", "Hello."), ("N", "아무도 없었다.")),
+                              _rows(("N", "밤이 왔다."), ("S", "제목 e-mail note: “Hello.”"), ("N", "아무도 없었다.")))
 
     def test_an_apostrophe_does_not_turn_cjk_dash_dialogue_into_narration(self):
         for source, truth in (

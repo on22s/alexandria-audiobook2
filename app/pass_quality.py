@@ -66,6 +66,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             get_masked_inner_quotes as _get_masked_inner_quotes,
                             get_nested_quote_matcher as _get_nested_quote_matcher,
                             has_strong_dash_line as _has_strong_dash_line,
+                            _DASH_ATTRIBUTION_PARTICLES,
                             is_dash_attribution as _is_dash_attribution,
                             is_quote_reporting_tag as _is_quote_reporting_tag,
                             is_glued_cjk_closer as _is_glued_cjk_closer,
@@ -2281,22 +2282,38 @@ def _get_wrapped_line_start(text, at):
 # The words before a title that name it as a source (`— Excerpt from “War and Peace.”`), and before its author.
 _CREDIT_LEAD = re.compile(
     r"(?:(?:excerpt |extract |passage |taken |adapted |quoted |abridged )?from|quoted in|"
-    r"(?:introduction|preface|foreword) to|"
+    r"(?:introduction|preface|foreword|epigraph) to|"
     r"(?:отрывок |фрагмент |цитата |выдержка )?из|(?:auszug |zitat )?aus|"
-    r"(?:extrait |fragmento |extracto |trecho )?de|(?:brano |tratto )?da|"
+    r"(?:extrait |fragmento |extracto |trecho )?(?:de|du|des|del|do|da)|(?:brano |tratto )?dal(?:la)?|(?:brano |tratto )da|"
     r"(?:fragment |cytat |wyjątek )?z|fragment|uit)"
     r"(?P<work>(?: [^\W\d_]+){0,2})",  # `from the poem`, `из романа`
     re.I)
 _CREDIT_AUTHOR_LEAD = re.compile(
-    r"^(?:(?:(?:translated |edited )?by|(?:trans|ed|trad|übers)\.|von|van|par|por|di|de) |d’)", re.I)
-_CREDIT_LOCATOR = re.compile(r"(?:[^\W\d_]+\.? )?[\d:.–-]+")  # `1869`, `1:3`, `Scene 1`
-_CREDIT_TITLE_JOIN = re.compile(rf"[{_HORIZONTAL_SPACE},;]*(?:and|&|und|et|y|e|i|и)?[{_HORIZONTAL_SPACE},;]*", re.I)
+    r"^(?:(?:(?:translated |edited )?(?:from the [^\W\d_]+ )?by|(?:trans|tr|ed|trad|übers)\.|von|van|par|por|di|de) |d’)",
+    re.I)
+_CREDIT_LOCATOR = re.compile(r"(?:[#§] ?|\d{1,2}\.? )?(?:[^\W\d_]+\.? )?[\d:.–-]+")  # `1869`, `Scene 1`, `19 November 1863`
+# A part of a work by its name, in either case (`act III`, `scene i`, `chapter four`, `erster Teil`, `том первый`).
+_CREDIT_PLACE = re.compile(
+    r"\b(?:acts?|scenes?|cantos?|books?|chapters?|parts?|vols?|volumes?|sections?|stanzas?|verses?|lines?|pages?|pp?|"
+    r"letters?|epilogue|prologue|preface|edition|acte|scène|livre|chapitre|tome|partie|strophe|chant|"
+    r"acto|escena|libro|capítulo|parte|tomo|estrofa|atto|scena|capitolo|ato|cena|livro|"
+    r"akt|szene|aufzug|auftritt|teil|buch|kapitel|band|gesang|tom|rozdział|część|księga|pieśń|"
+    r"глава|часть|том|книга|акт|действие|сцена|явление|песнь|песня|строфа|эпилог|hoofdstuk|deel|boek|bedrijf)\b", re.I)
+_CREDIT_WORK = r"(?:novel|poem|play|story|tale|essay|song|letter|book|speech|sonnet|ballad|hymn)"
+_CREDIT_COLLECTION = re.compile(r"(?:in|from) (?=[A-Z])")  # `“The Awful German Language” in A Tramp Abroad`
+_CREDIT_TITLE_JOIN = re.compile(
+    rf"[{_HORIZONTAL_SPACE},;]*(?:(?:and|&|und|et|y|e|i|и|in|from)[{_HORIZONTAL_SPACE},;]*)?", re.I)
 _CREDIT_TITLE_LEAD = re.compile(r"(?<=\w), (?:in|from|dans|en|em|aus|из|в|w|da)$", re.I)
-_CREDIT_PHRASE_LEAD = re.compile(r"(?:(?:the|a|an) )?[^\W\d_]+ (?:of|from|in)$", re.I)
+# `the opening of`, `The first line of`, `Opening line of`, `From a letter in`
+_CREDIT_PHRASE_LEAD = re.compile(
+    rf"(?:(?:from )?(?:the|a|an) (?:[^\W\d_]+ ){{1,3}}|[^\W\d_]+ (?:{_CREDIT_PLACE.pattern} )?)(?:of|from|in)$", re.I)
 _CREDIT_ANON_WORDS = frozenset((
     "anonymous", "anon", "anon.", "unknown",
-    "anonym", "anonyme", "anónimo", "anonimo", "аноним", "anonim",
+    "anonym", "anonyme", "anónimo", "anónima", "anônimo", "anônima",
+    "anonimo", "anonima", "аноним", "анонимный", "anonim",
 ))
+_CREDIT_ELIDED_PARTICLE = re.compile(r"^(?:d|l)[’'](?=\w)")
+_CREDIT_MAX_NAME_WORDS = 8
 _POSSESSIVE_CONTRACTION_STEMS = frozenset((
     "he", "she", "it", "that", "what", "who", "there", "here", "let",
     "where", "when", "how", "why", "everyone", "someone", "nobody",
@@ -2304,10 +2321,31 @@ _POSSESSIVE_CONTRACTION_STEMS = frozenset((
 ))
 
 
+def _is_credit_name(text):
+    """Is `text` shaped like an author name in a credit (allowing `d’Annunzio` and long Spanish names)?"""
+    if _is_dash_attribution(text):
+        return True
+    if not text or text[-1] in ".!?…。！？":
+        return False
+    words = text.split()
+    if not 1 <= len(words) <= _CREDIT_MAX_NAME_WORDS:
+        return False
+    named = False
+    for word in words:
+        stripped = _CREDIT_ELIDED_PARTICLE.sub("", word)
+        if stripped in _DASH_ATTRIBUTION_PARTICLES:
+            continue
+        if not stripped[0].isupper():
+            return False
+        named = True
+    return named
+
+
 def _is_credit_part(part):
-    """Is this part of a credit an author (`Leo Tolstoy`), a year or a place in the work (`Act III`, `Scene 1`)?"""
+    """Is this part of a credit an author (`Leo Tolstoy`), a year or a place in the work (`Act III`, `scene i`)?"""
     return (part.lower() in _CREDIT_ANON_WORDS or _CREDIT_LOCATOR.fullmatch(part) is not None
-            or _is_dash_attribution(part))
+            or _is_credit_name(part)
+            or len(part.split()) <= 4 and _CREDIT_PLACE.search(part) is not None)
 
 
 def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
@@ -2328,37 +2366,43 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     # is not (`— I bought “The Gate” in New York.`, `— Leo Tolstoy, in “War and Peace,” wrote about Russia.`),
     # and neither is a question (`— Extrait de « Germinal » d’Émile Zola ?`).
     after, author_lead = _CREDIT_AUTHOR_LEAD.subn("", tail.strip(_HORIZONTAL_SPACE + "\r—–.,()"))
-    parts = [part for part in map(str.strip, re.split("[,()]+", after)) if part]
+    parts = [part for part in map(str.strip, re.split("[,;()]+", after)) if part]
+    # Without a comma, a bracket, a dash or `by`, the name after the title can be the person spoken to.
+    delimited = (not parts or author_lead or tail.startswith((",", ";", "("))
+                 or text[close:end].lstrip(_HORIZONTAL_SPACE)[:1] in ("—", "–")
+                 or _get_inner_stop(text, last, close) in (",", ";"))
+    joined = all(_CREDIT_TITLE_JOIN.fullmatch(text[end_at:start_at])
+                 for (_, end_at), (start_at, _) in zip(nested, nested[1:], strict=False))
+    # A full name, a comma and then the title is a credit whatever place in the work follows. No word list has them all.
+    if (joined and (delimited or _CREDIT_COLLECTION.match(tail)) and " " in name and _is_credit_name(name)
+            and text[start:first].rstrip(_HORIZONTAL_SPACE).endswith((",", ":"))):
+        return True  # `— William Shakespeare, “Hamlet,” act III, scene i.`
     if all(_is_credit_part(_CREDIT_AUTHOR_LEAD.sub("", part)) for part in parts):
-        # Without a comma, a bracket, a dash or `by`, the name after the title can be the person spoken to.
-        delimited = (not parts or author_lead or tail.startswith((",", "("))
-                     or text[close:end].lstrip(_HORIZONTAL_SPACE)[:1] in ("—", "–")
-                     or _get_inner_stop(text, last, close) == ",")
         title = text[first + 1:close].lstrip(_HORIZONTAL_SPACE)
         named_title = title[:1].isalnum() and not title[0].islower()
-        joined = all(_CREDIT_TITLE_JOIN.fullmatch(text[end_at:start_at])
-                     for (_, end_at), (start_at, _) in zip(nested, nested[1:], strict=False))
         author_name = _CREDIT_TITLE_LEAD.sub("", name)
         author_delimited = delimited or text[start:first].rstrip(_HORIZONTAL_SPACE).endswith((",", ":"))
-        if joined and author_delimited and " " in author_name and _is_dash_attribution(author_name):
+        if joined and author_delimited and " " in author_name and _is_credit_name(author_name):
             return True  # `— Leo Tolstoy, “Anna Karenina,” Part One.`, `— William Shakespeare, “Henry V.” Act IV.`
         # `— Excerpt from “War and Peace,” Leo Tolstoy.`, `— Из романа «Война и мир» Л. Н. Толстого.`
         lead = _CREDIT_LEAD.fullmatch(name)
         if joined and lead and (not lead["work"] or named_title and lead["work"].split()[0].islower()):
             return True
         # `— Shakespeare, “Hamlet,” Act III.`: the author and a comma, then the title and a place in the work.
-        if (joined and delimited and _is_dash_attribution(name)
+        if (joined and delimited and _is_credit_name(name)
                 and text[start:first].rstrip(_HORIZONTAL_SPACE).endswith((",", ":"))):
             return True
         if first == last and delimited:
-            # `— “War and Peace,” Leo Tolstoy.`, `— The opening of “War and Peace” by Leo Tolstoy.`
-            if parts and " " in parts[0] and (not name or _CREDIT_PHRASE_LEAD.fullmatch(name)):
+            # `— “War and Peace,” Leo Tolstoy.`, `— The first chapter of “War and Peace” by Leo Tolstoy.`
+            if (parts and " " in parts[0] and (not name or _CREDIT_PHRASE_LEAD.fullmatch(name))
+                    and (_is_credit_name(parts[0]) or parts[0].lower() in _CREDIT_ANON_WORDS
+                         or _CREDIT_LOCATOR.fullmatch(parts[0]) is not None)):
                 return True
-            # `— Tolstoy’s “War and Peace.”`, `— Shakespeare’s “Hamlet,” Act III.`
-            possessive = re.fullmatch(r"(.+?)(?:[’']s|[’'])", name)
+            # `— Tolstoy’s “War and Peace.”`, `— From Jane Austen’s novel “Emma.”`
+            possessive = re.fullmatch(rf"(?:[Ff]rom )?(.+?)(?:[’']s|[’'])(?: {_CREDIT_WORK})?", name)
             if (possessive and named_title
                     and possessive.group(1).lower() not in _POSSESSIVE_CONTRACTION_STEMS
-                    and _is_dash_attribution(possessive.group(1))):
+                    and _is_credit_name(possessive.group(1))):
                 return True
     stop = text.find("\n", end + 1)
     below = text[end + 1:stop if stop >= 0 else len(text)].strip(_HORIZONTAL_SPACE + "\r")
@@ -2604,11 +2648,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     doubtful_turns = {}  # dash -> the range that the reply decides, if the walk gets there outside a quotation
     extra_doubtful_ranges = {}  # dash -> [(start, end, speech_first), ...] for resumed clauses past a lone-title tag
     lines = list(_iter_dash_lines(text, weak_dash=False))
-    # An apostrophe alone (`— Tom's Diner에서 만나자.`) shows no quotation marks for the dashes to pause beside.
-    has_cjk = (bool(lines) and (has_marks or has_single and _SINGLE_OPENER_ON_LINE.search(text) is not None)
-               and re.search(f"{_CJK_LETTER.pattern}|[「」『』]", text) is not None)
+    # An apostrophe or a term (`— '97년에 태어났어.`, `— 어제 '기생충'을 봤어.`) shows no quoted speech for the dashes to pause beside.
+    has_cjk = bool(lines) and (has_marks or has_single) and re.search(f"{_CJK_LETTER.pattern}|[「」『』]", text) is not None
     chunk_is_cjk = has_western_line = None
     cjk_single_spans = None
+    if has_cjk and not has_marks:
+        cjk_single_spans = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
+        has_cjk = bool(cjk_single_spans) or _CJK_SINGLE_SPEECH.search(text) is not None
     cjk_single_index = 0
     for line in lines:
         # A pause split at a chunk boundary can end here with a dash
@@ -2647,8 +2693,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 is_cjk_line = False
             if is_cjk_line and not has_marks and _SINGLE_OPENER_ON_LINE.search(line_body):
                 # Do not hand a dash line to unadopted single marks closed before non-CJK text (`——‘走吧。’Tom说。`).
-                if cjk_single_spans is None:
-                    cjk_single_spans = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
                 while cjk_single_index < len(cjk_single_spans) and cjk_single_spans[cjk_single_index][0] < dash_at:
                     cjk_single_index += 1
                 adopted_on_line = (cjk_single_index < len(cjk_single_spans)
@@ -5058,11 +5102,22 @@ def _has_explicit_dash_tag(text, start, end):
 
 # A single mark that is no apostrophe inside or behind a Latin word. `——风很大。` beside `‘走吧。’他说。` has none.
 _SINGLE_OPENER_ON_LINE = re.compile(rf"‘|(?:(?<![^\W_])|(?<={_CJK_LETTER.pattern}))'")
+# Single marks around speech beside Chinese, Japanese or Korean: the words follow a colon or a word of saying, end on a
+# stop or have a word of saying after them (`‘Hello world’라고`, `‘走吧’她说`). A title has none of these.
+_CJK_SINGLE_SPEECH = re.compile(
+    rf"(?:(?P<lead>[:：][{_HORIZONTAL_SPACE}\u3000]*|[说說问問喊答曰])|(?<![A-Za-z\d]))(?:‘|'(?!(?i:{_STRAIGHT_SINGLE_ELISION.pattern})))"
+    r"(?:[^‘’'\n]|\n(?![^\S\n]*\n)|(?<=[A-Za-z])['’](?=[A-Za-z]))+"
+    r"(?(lead)['’]|(?:(?<=[,.!?…。！？，、；;—–-])['’]"
+    r"|['’](?=\s*(?:이?라[고며]|하[고며]|고 (?:말|물|대답|외|소리)|と(?!い[うっ])[^\W\d_]{0,2}[言云思叫答聞呟尋]"
+    r"|[^\W\d_、，。]{0,4}[说說道问問喊叫答]))))")
 # Touching punctuation shows the script. A corner bracket can also touch a name directly.
 _CJK_STOP_BESIDE_QUOTE = re.compile(r"[。！？：，][“‘「『]|[”’」』][。！？：，]|[^\W\d_][「『]")
 _CJK_PADDED_NAME_TAG = re.compile(rf"[{_HORIZONTAL_SPACE}\u3000]*[^\W\d_]+[：，][{_HORIZONTAL_SPACE}\u3000]+")
 _CJK_TRAILING_STOP = re.compile(rf"{_CJK_LETTER.pattern}[。！？][{_HORIZONTAL_SPACE}\u3000]*$")
-_HANGUL_TOPIC_AT_END = re.compile(r"\b[가-힣]{2,}[은는]$")
+_HANGUL_PARTICLE_AT_END = re.compile(r"\b[가-힣]{2,}(?:[은는이가을를]|에[게서])$")
+_HANGUL_MIXED_LABEL = re.compile(
+    rf"[{_HORIZONTAL_SPACE}\u3000]*[가-힣]+(?:[{_HORIZONTAL_SPACE}\u3000]+[가-힣]+)*"
+    rf"[{_HORIZONTAL_SPACE}\u3000]+[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*[{_HORIZONTAL_SPACE}\u3000]*[:：]")
 # `——de Gaulle说“走吧。”`: Chinese, Japanese and Korean set a foreign word or a quotation mark beside
 # their own letters. A Western sentence sets a foreign word off with spaces (`— The kanji 山 means “hill”`).
 _CJK_TOUCHES_WORD = re.compile(rf"{_CJK_LETTER.pattern}[A-Za-zÀ-ɏ]|[A-Za-zÀ-ɏ]{_CJK_LETTER.pattern}")
@@ -5081,7 +5136,8 @@ def _is_cjk_pause_dash_line(line_body, outside_line, chunk_is_cjk):
 
 
 # A line of words without any Chinese, Japanese or Korean letter (`Ann sat down.`).
-_WESTERN_LINE = re.compile(rf"^(?!.*{_CJK_LETTER.pattern}).*[^\W\d_] [^\W\d_]", re.M)
+_LETTER_PAIR = r"[^\W\d_] [^\W\d_]"
+_WESTERN_LINE = re.compile(rf"^(?!.*{_CJK_LETTER.pattern}).*{_LETTER_PAIR}", re.M)
 
 
 def _is_quotation_framed_by_cjk(line_body, chunk_is_cjk, has_western_line=False):
@@ -5098,6 +5154,13 @@ def _is_quotation_framed_by_cjk(line_body, chunk_is_cjk, has_western_line=False)
     if chunk_is_cjk and all(inside):
         return True  # `— 제목 e-mail: “안녕.”`
     lead = line_body[:spans[0][0]].rstrip(_HORIZONTAL_SPACE + "\u3000")
+    # A short Hangul label with a borrowed word can lead into a quote in any script.
+    if (len(spans) == 1 and _HANGUL_MIXED_LABEL.fullmatch(lead)
+            and not any(map(str.isalpha, line_body[spans[0][1]:]))):
+        return True
+    if ((chunk_is_cjk or all(inside) and not has_western_line) and lead.endswith((":", "："))
+            and _CJK_LETTER.match(lead.lstrip(_HORIZONTAL_SPACE + "\u3000"))):
+        return True  # `밤이 왔다.\n— 제목 e-mail: “Hello.”`
     trailing_stop = _CJK_TRAILING_STOP.search(line_body) is not None
     if trailing_stop and not any(map(str.isalpha, lead)):
         return True  # The quotation opens the turn and a CJK clause closes it.
@@ -5111,20 +5174,23 @@ def _is_quotation_framed_by_cjk(line_body, chunk_is_cjk, has_western_line=False)
         framed = framed or bool(beside)
     if not framed:
         return False
-    if (chunk_is_cjk or trailing_stop or lead.endswith(("。", "！", "？", "：", "，"))
-            or any(inside) and not has_western_line):
+    if chunk_is_cjk or trailing_stop or lead.endswith(("。", "！", "？", "：", "，")):
         return True
-    # A Korean topic can introduce a foreign quote even in a one-line chunk.
+    # A Korean particle can introduce a foreign quote even in a one-line chunk.
     # A preceding Western clause can instead end in a Korean name (`I called 박성은 “my friend.”`).
-    topic = _HANGUL_TOPIC_AT_END.search(lead)
-    if topic is None:
-        return False
-    # 은 follows a syllable with a final consonant. 는 follows an open syllable.
-    has_final_consonant = (ord(lead[-2]) - ord("가")) % 28 != 0
-    if has_final_consonant != (lead[-1] == "은"):
-        return False
-    prefix = lead[:topic.start()].rstrip(_HORIZONTAL_SPACE)
-    return not any(map(str.isupper, prefix)) or _is_dash_attribution(prefix)
+    particle = _HANGUL_PARTICLE_AT_END.search(lead)
+    if particle is not None:
+        # 은, 이 and 을 follow a syllable with a final consonant. 는, 가 and 를 follow an open syllable.
+        has_final_consonant = (ord(lead[-2]) - ord("가")) % 28 != 0
+        if lead[-1] not in "게서" and has_final_consonant != (lead[-1] in "은이을"):
+            return False
+        prefix = lead[:particle.start()].rstrip(_HORIZONTAL_SPACE)
+        if not any(map(str.isupper, prefix)) or _is_dash_attribution(prefix):
+            return True
+    # A Western clause can give a reading in the source script even in a one-line chunk.
+    prefix = _CJK_LETTER.split(lead, maxsplit=1)[0]
+    return (any(inside) and not has_western_line
+            and (not re.search(_LETTER_PAIR, prefix) or _is_dash_attribution(prefix)))
 
 
 def _text_outside_nested_quotes(text):
