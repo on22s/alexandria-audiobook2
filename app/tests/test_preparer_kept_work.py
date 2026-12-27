@@ -29,6 +29,10 @@ import alexandria_run_manifest as run_manifest
 from tests import hypothesis_profile  # noqa: F401
 from tests.batch_mock_support import adapt_owner_fixture
 from tests.test_preparer_run_state import preparer
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_audio
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 GOOD, EARLY, LATE = "ends well", "fails before the transcription", "fails after the transcription"
 
@@ -46,8 +50,8 @@ class KeptWorkCase(unittest.TestCase):
         adapt_owner_fixture(self)
         for target, name, value in (
                 (run_manifest, "START_FOLDERS", (self.project, self.project / "app")),
-                (preparer, "LLAMA_CPP_AVAILABLE", True),
-                (preparer, "ensure_preparer_logging", lambda *a, **k: "fixture.log"),
+                (zanoba_preparer_runtime, "LLAMA_CPP_AVAILABLE", True),
+                (zanoba_preparer_runtime, "ensure_preparer_logging", lambda *a, **k: "fixture.log"),
                 (preparer, "run_phase_with_lock", self.run_phase),
                 (batch, "start_owned_subprocess", self.start_child)):
             replaced = patch.object(target, name, value)
@@ -104,7 +108,7 @@ class KeptWorkCase(unittest.TestCase):
         try:
             with patch.object(sys, "argv", ["preparer", *map(str, arguments)]), patch("sys.stderr", errors), \
                     patch.object(preparer, "acquire_run_lock", own_lock), \
-                    patch.object(preparer, "get_missing_speech_model_message", return_value=None), \
+                    patch_family((zanoba_preparer_transcription, preparer), "get_missing_speech_model_message", return_value=None), \
                     self.assertLogs("alexandria", "INFO") as logs, self.assertRaises(SystemExit) as stopped:
                 preparer.logger.info("start")
                 preparer.main()
@@ -357,17 +361,17 @@ class KeptWorkTests(KeptWorkCase):
 
     def test_a_second_transcription_alone_does_not_mix_with_the_old_clips(self):
         self.stop_book(self.one, "clip of one")
-        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
+        with patch.object(zanoba_preparer_runtime, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
             self.assertEqual("transcribing", self.run_alone(self.one, "--phase", "asr"))
         self.assertFalse((self.folder / "dataset_temp/sample_0000.wav").exists())
         self.assertEqual(b"clip of one", (self.get_kept(self.one) / "sample_0000.wav").read_bytes())
         self.assertIn("also holds unfinished work of this book (clips: 1)", self.log)
         # run_with_restart.sh repeats a killed run with --resume.
-        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
+        with patch.object(zanoba_preparer_runtime, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
             self.assertEqual("transcribing", self.run_alone(self.one, "--phase", "asr", "--resume"))
         self.assertFalse((self.folder / "dataset_temp/sample_0000.wav").exists())
         self.assertEqual(b"clip of one", (self.get_kept(self.one) / "sample_0000.wav").read_bytes())
-        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
+        with patch.object(zanoba_preparer_runtime, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
             self.assertEqual("transcribing", self.run_alone(self.one, "--phase", "asr", "--force"))
         self.assertEqual([], list(self.folder.glob("dataset_temp_kept*")))
 
@@ -579,7 +583,7 @@ class KeptWorkTests(KeptWorkCase):
             self.assertTrue(resume)
             self.assertEqual({"clip of one"}, self.get_clips())
             raise SystemExit("annotated")
-        with patch.object(preparer, "annotate_chunks", annotate), patch.object(preparer, "_wav_overflow_info", return_value=(True, 1, 0)), \
+        with patch.object(preparer, "annotate_chunks", annotate), patch_family((zanoba_preparer_audio, preparer), "_wav_overflow_info", return_value=(True, 1, 0)), \
                 patch.object(preparer, "_ffmpeg_decode_to_wav", lambda _source, target, *_a, **_k: Path(target).write_bytes(b"scratch")):
             self.assertEqual("annotated", self.run_alone(self.one, "--phase", "annotate", *options))
 
@@ -616,7 +620,7 @@ class KeptWorkTests(KeptWorkCase):
 
     def test_a_transcription_alone_needs_no_model_for_the_later_steps(self):
         gone = self.root / "gone.gguf"
-        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribes")):
+        with patch.object(zanoba_preparer_runtime, "_lazy_import_torch", side_effect=SystemExit("transcribes")):
             for options in (("--model", gone), ("--enrich-with-llm", "--enrich-narration-style", "--llm-model-path", gone)):
                 with self.subTest(options=options):
                     self.assertEqual("transcribes", self.run_alone(self.one, "--phase", "asr", *options), self.log)

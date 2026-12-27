@@ -26,22 +26,9 @@ alexandria_batch_processor.py	BLE001	1ee2723d3c53fcab	check_disk_space - Boundar
 alexandria_batch_processor.py	BLE001	b0f20dc220f3c950	get_gpu_stats - Boundary reports failure or records an unavailable result.
 alexandria_batch_processor.py	BLE001	ccb83bc2a2358ec1	process_file - Boundary reports failure or records an unavailable result.
 alexandria_compare.py	BLE001	3cc78a7c62ecd926	log_decision - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	B905	3c9d1fba48f0bb0d	Preserve zip truncation until input lengths are checked.
-alexandria_preparer_rocm_compatible.py	BLE001	9ebe77d0e73d594c	_annotate_batch - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	dfc55aaa2a3bffb6	_sweep_orphan_wavs - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	a6eba8e5e47691af	_wav_overflow_info - Preserve WAV overflow fallback. Review false negatives.
-alexandria_preparer_rocm_compatible.py	BLE001	32669225a5a2c853	annotate_chunks - Annotation failures count against the failure limit before text fallback.
-alexandria_preparer_rocm_compatible.py	BLE001	9a0c62f6d88d289e	annotate_chunks - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	c82a81b105ab94cc	apply_annotation_batch - Annotation failures count against the failure limit before text fallback.
-alexandria_preparer_rocm_compatible.py	BLE001	42c41c0a0f92fc29 c6b48bddb11da5e9 7691e841ebab0ef4	choose_and_transcribe - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	19011d5ad099e0e1	detect_speaker_count - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	43ee0f7fce1d74f7	extract_metadata_for_naming - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	37233ed094aae700 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	aa853fe32f7c5bd5	main - Best-effort cleanup preserves the primary outcome.
 alexandria_preparer_rocm_compatible.py	BLE001	69f23f928885427b 52ced1c712b95f63 87c73eac739b4bf7	main - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	9db21293b1927180	validate_inputs - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	F821	6026789b55be0962	apply_annotation_batch calls _annotate_batch before annotate_chunks deletes the captured llm.
-alexandria_preparer_rocm_compatible.py	F821	d06807616a44c6f0	apply_annotation_batch uses llm for fallback before annotate_chunks deletes it.
 alexandria_preparer_rocm_compatible.py	S110	7c4a99582b096ae4	main - Best-effort cleanup preserves the primary outcome.
 app/attribution_adapter.py	B904	e7c9fca851464d6c 3591c5a482033771	Preserve exception chains and existing error reporting.
 app/attribution_prompt_variants.py	B905	7fd606fd3261397d 97f2c8d41d2c75c4 3b210f82c520efbc	Preserve zip truncation until input lengths are checked.
@@ -1195,10 +1182,10 @@ app/upload_operation.py	BLE001	69950ea7d8e63507	await_upload_operation - Cancell
 app/utils.py	BLE001	121069d1d58f334a	check_basic_auth - Failure denies a match or access.
 app/verify_release.py	BLE001	e41b3e02ac646e9f	main - Boundary reports failure or records an unavailable result.
 app/verify_release.py	BLE001	00b290cb640a8a78	read_output - Boundary reports failure or records an unavailable result.
+app/voice_analysis_cache.py	BLE001	b9062c3aed11aeb3	_load_voice_analysis_pickle_file - A damaged pickle can raise any type; the file is kept as .corrupt.
 app/voice_clustering.py	B905	5c286cd03d677bd3	Preserve zip truncation until input lengths are checked.
 app/voice_drift.py	B905	fd34771d11cd6ee7	Preserve zip truncation until input lengths are checked.
 app/voice_reference.py	B905	bc45a60d9c74895f	Preserve zip truncation until input lengths are checked.
-app/voice_analysis_cache.py	BLE001	b9062c3aed11aeb3	_load_voice_analysis_pickle_file - A damaged pickle can raise any type; the file is kept as .corrupt.
 app/voice_reference_import.py	BLE001	c926af48e052764d	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.
@@ -1240,3 +1227,16 @@ tools/voice_lab/voice_profiler.py	BLE001	c4e5236252fa1a0c	get_ref_wav - Boundary
 tools/voice_lab/voice_profiler.py	BLE001	2cf73ff926f47e0e 4b1b16f74e4abad9 03cafbf8881d83b5 016d30b27cea6805	main - Boundary reports failure or records an unavailable result.
 tools/windows_export_staging_qualification.py	B904	14dd1ffdfa802a1f	Preserve exception chains and existing error reporting.
 tools/windows_export_staging_qualification.py	BLE001	6fd21068fd3504bc	run_check - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	B905	3c9d1fba48f0bb0d	Preserve zip truncation until input lengths are checked.
+zanoba_preparer_annotation.py	BLE001	9ebe77d0e73d594c	_annotate_batch - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	BLE001	dfc55aaa2a3bffb6	_sweep_orphan_wavs - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	BLE001	32669225a5a2c853	annotate_chunks - Annotation failures count against the failure limit before text fallback.
+zanoba_preparer_annotation.py	BLE001	9a0c62f6d88d289e	annotate_chunks - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	BLE001	c82a81b105ab94cc	apply_annotation_batch - Annotation failures count against the failure limit before text fallback.
+zanoba_preparer_annotation.py	F821	6026789b55be0962	apply_annotation_batch calls _annotate_batch before annotate_chunks deletes the captured llm.
+zanoba_preparer_annotation.py	F821	d06807616a44c6f0	apply_annotation_batch uses llm for fallback before annotate_chunks deletes it.
+zanoba_preparer_audio.py	BLE001	a6eba8e5e47691af	_wav_overflow_info - Preserve WAV overflow fallback. Review false negatives.
+zanoba_preparer_dataset.py	BLE001	43ee0f7fce1d74f7	extract_metadata_for_naming - Boundary reports failure or records an unavailable result.
+zanoba_preparer_runtime.py	BLE001	37233ed094aae700 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
+zanoba_preparer_transcription.py	BLE001	42c41c0a0f92fc29 c6b48bddb11da5e9 7691e841ebab0ef4	choose_and_transcribe - Boundary reports failure or records an unavailable result.
+zanoba_preparer_transcription.py	BLE001	19011d5ad099e0e1	detect_speaker_count - Boundary reports failure or records an unavailable result.

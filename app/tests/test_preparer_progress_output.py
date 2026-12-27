@@ -21,6 +21,10 @@ import torch
 
 import alexandria_batch_processor as batch
 from tests.test_preparer_run_state import preparer
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 # Stands in for whisper-cli: it prints a word for every minute of a book of two hours, and waits before each hour
 # until the Preparer has reported the progress so far.
@@ -63,12 +67,12 @@ class ProgressOutputTests(unittest.TestCase):
                 return 2 * 3600 * 16000
 
         real_start = preparer.start_owned_subprocess
-        with patch.object(preparer, "get_whisper_cpp_model", return_value="model.bin"), \
+        with patch.object(zanoba_preparer_transcription, "get_whisper_cpp_model", return_value="model.bin"), \
                 patch.object(preparer.sf, "write"), patch.object(preparer.logger, "info", info), \
                 patch.dict(os.environ, {"PROGRESS_SEEN": str(seen), "PROGRESS_END": end}), \
-                patch.object(preparer, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 20), \
-                patch.object(preparer, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 1), \
-                patch.object(preparer, "start_owned_subprocess", lambda command, **options: real_start(
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 20), \
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 1), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", lambda command, **options: real_start(
                     [sys.executable, str(script), *command[1:]], **options)):
             try:
                 return preparer.transcribe_with_whisper_cpp(LongAudio(), "en"), lines
@@ -131,10 +135,10 @@ class ProgressOutputTests(unittest.TestCase):
             asr = SimpleNamespace(load_model=lambda *a, step=transcribe, **k: SimpleNamespace(transcribe=step))
             alignment = SimpleNamespace(load_align_model=lambda **k: (None, None), align=aligner)
             with self.subTest(transcribe=transcribe.__name__, align=aligner.__name__), \
-                    patch.object(preparer, "WHISPERX_AVAILABLE", True), patch.object(preparer, "torch", None), \
-                    patch.object(preparer, "whisperx_asr", asr, create=True), patch.object(preparer, "clear_vram"), \
-                    patch.object(preparer, "whisperx_alignment", alignment, create=True), \
-                    patch.object(preparer, "time", clock), patch.object(preparer.logger, "info", lines.append):
+                    patch.object(zanoba_preparer_runtime, "WHISPERX_AVAILABLE", True), patch.object(zanoba_preparer_runtime, "torch", None), \
+                    patch.object(zanoba_preparer_runtime, "whisperx_asr", asr, create=True), patch.object(zanoba_preparer_runtime, "clear_vram"), \
+                    patch.object(zanoba_preparer_runtime, "whisperx_alignment", alignment, create=True), \
+                    patch.object(zanoba_preparer_transcription, "time", clock), patch.object(preparer.logger, "info", lines.append):
                 words, _ = preparer.transcribe_with_whisperx_cpu(np.zeros(16000, dtype=np.float32))
                 self.assertEqual(1, len(words))
                 self.assertEqual([option], shown)
@@ -148,7 +152,7 @@ class ProgressOutputTests(unittest.TestCase):
         layer, now = torch.nn.Linear(1, 1), [0.0]
         clock, expected = SimpleNamespace(monotonic=lambda: now[0]), layer(torch.ones(1))
         for error in (RuntimeError, KeyboardInterrupt):
-            with self.subTest(error=error.__name__), patch.object(preparer, "time", clock):
+            with self.subTest(error=error.__name__), patch.object(zanoba_preparer_transcription, "time", clock):
                 with self.assertRaises(error), self.assertLogs(preparer.logger, "INFO") as logs, \
                         preparer.report_whisperx_steps("Alignment"):
                     now[0] += 3600
@@ -174,10 +178,10 @@ class ProgressOutputTests(unittest.TestCase):
                 return {"choices": [{"message": {"content": text}}]}
 
             os.chdir(tempfile.mkdtemp(dir=self.root))
-            with self.subTest(minutes=minutes), patch.object(preparer, "ensure_run_manifest"), \
-                    patch.object(preparer, "_load_llm", return_value=SimpleNamespace(create_chat_completion=label)), \
-                    patch.object(preparer, "log_gpu_stats"), patch.object(preparer, "time", clock), \
-                    patch.object(preparer, "_calculate_chunk_snr", return_value=80), \
+            with self.subTest(minutes=minutes), patch_family((zanoba_preparer_annotation, preparer), "ensure_run_manifest"), \
+                    patch.object(zanoba_preparer_annotation, "_load_llm", return_value=SimpleNamespace(create_chat_completion=label)), \
+                    patch.object(zanoba_preparer_runtime, "log_gpu_stats"), patch.object(zanoba_preparer_annotation, "time", clock), \
+                    patch.object(zanoba_preparer_annotation, "_calculate_chunk_snr", return_value=80), \
                     self.assertLogs(preparer.logger, "INFO") as logs:
                 metadata = preparer.annotate_chunks(words, "model.gguf", 1, audio, min_chunk_duration=1,
                                                     run_identity={"audio": {"sha256": "a"}})

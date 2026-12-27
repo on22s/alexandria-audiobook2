@@ -15,6 +15,8 @@ from tests.test_preparer_asr_limits import (
     _ScriptedWhisperProcess,
     _SimulatedClock,
 )
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 
 class WhisperCppDurationTimeoutTests(unittest.TestCase):
@@ -42,7 +44,7 @@ class WhisperCppDurationTimeoutTests(unittest.TestCase):
                         "wait": lambda self, timeout=None: 0,
                     })()
 
-                stack.enter_context(patch.object(preparer, "start_owned_subprocess", side_effect=start_short))
+                stack.enter_context(patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=start_short))
             else:
                 clock = _SimulatedClock()
                 steps = [
@@ -60,14 +62,14 @@ class WhisperCppDurationTimeoutTests(unittest.TestCase):
                     output_path = command[command.index("--output-file") + 1] + ".json"
                     return _ScriptedWhisperProcess(clock, steps, output_path)
 
-                stack.enter_context(patch.object(preparer, "threading", clock.threading))
-                stack.enter_context(patch.object(preparer, "time", clock.time))
-                stack.enter_context(patch.object(preparer, "start_owned_subprocess", side_effect=start_long))
+                stack.enter_context(patch.object(zanoba_preparer_transcription, "threading", clock.threading))
+                stack.enter_context(patch.object(zanoba_preparer_transcription, "time", clock.time))
+                stack.enter_context(patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=start_long))
                 stack.enter_context(
-                    patch.object(preparer, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k))
+                    patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k))
                 )
 
-            stack.enter_context(patch.object(preparer, "WHISPER_CPP_AVAILABLE", True))
+            stack.enter_context(patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True))
             stack.enter_context(patch.object(preparer.sf, "write", side_effect=write))
             result = preparer.transcribe_with_whisper_cpp(audio, "en")
 
@@ -94,11 +96,11 @@ class WhisperCppDurationTimeoutTests(unittest.TestCase):
             output_path.write_text("{partial", encoding="utf-8")
             return _ScriptedWhisperProcess(clock, [(2 * 3600, b"")], output_path, write_output=False)
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "threading", clock.threading), \
-                patch.object(preparer, "time", clock.time), \
-                patch.object(preparer, "start_owned_subprocess", side_effect=start), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_transcription, "threading", clock.threading), \
+                patch.object(zanoba_preparer_transcription, "time", clock.time), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=start), \
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
             with self.assertRaises(subprocess.TimeoutExpired) as error:
                 preparer.transcribe_with_whisper_cpp(np.zeros(16000, dtype=np.float32), "en")
         self.assertEqual(preparer.WHISPER_CPP_SILENCE_LIMIT_SECONDS, error.exception.timeout)

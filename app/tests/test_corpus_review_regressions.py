@@ -14,6 +14,7 @@ import numpy as np
 import torch
 from tests.test_preparer_run_state import preparer
 from tests.test_support import skip_unless_symlink
+import zanoba_preparer_runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('corpus_review_report', ROOT / 'corpus_run_report.py')
@@ -53,9 +54,9 @@ class CorpusReviewRegressions(unittest.TestCase):
                 providers = NS(Wav2Vec2Processor=NS(from_pretrained=lambda *a, **k: Processor()),
                                Wav2Vec2ForCTC=NS(from_pretrained=lambda *a, **k: Model()))
                 with patch.dict(sys.modules, {'transformers': providers}), \
-                     patch.object(preparer, 'TRANSFORMERS_WHISPER_AVAILABLE', True), \
-                     patch.object(preparer, 'resolve_cuda_device', return_value='cpu'), \
-                     patch.object(preparer, 'clear_vram'), patch.object(preparer, 'log_gpu_stats'):
+                     patch.object(zanoba_preparer_runtime, 'TRANSFORMERS_WHISPER_AVAILABLE', True), \
+                     patch.object(zanoba_preparer_runtime, 'resolve_cuda_device', return_value='cpu'), \
+                     patch.object(zanoba_preparer_runtime, 'clear_vram'), patch.object(zanoba_preparer_runtime, 'log_gpu_stats'):
                     rows, language = preparer.transcribe_with_wav2vec2(
                         np.arange(seconds * 16000, dtype='float32') / 16000)
                 self.assertEqual('en', language)

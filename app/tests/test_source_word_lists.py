@@ -14,6 +14,9 @@ import alexandria_alignment as alignment
 import alexandria_compare as compare
 from tests.test_preparer_run_state import preparer
 from alexandria_run_manifest import get_run_identity
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
 
 
 class SourceWordListTests(unittest.TestCase):
@@ -79,7 +82,7 @@ class SourceWordListTests(unittest.TestCase):
             llm=SimpleNamespace(create_chat_completion=Mock(side_effect=lambda **kw:{'choices':[{'message':{'content':kw['messages'][1]['content'].split('Annotate this segment:\n',1)[1]}}]}))
             previous=Path.cwd();os.chdir(root)
             try:
-                with patch.object(preparer,'ensure_run_manifest'),patch.object(preparer,'_load_llm',return_value=llm),patch.object(preparer,'log_gpu_stats'),patch.object(preparer,'_calculate_chunk_snr',return_value=80):
+                with patch_family((zanoba_preparer_annotation, preparer),'ensure_run_manifest'),patch.object(zanoba_preparer_annotation,'_load_llm',return_value=llm),patch.object(zanoba_preparer_runtime,'log_gpu_stats'),patch.object(zanoba_preparer_annotation,'_calculate_chunk_snr',return_value=80):
                     rows=preparer.annotate_chunks(words,'CPU fixture.gguf',3,samples,source_state=state,
                         source_threshold=1,min_chunk_duration=1,run_identity=identity)
                 self.assertEqual(1,len(rows))

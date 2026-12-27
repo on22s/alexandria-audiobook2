@@ -9,6 +9,8 @@ from unittest.mock import Mock, patch
 
 from tests.test_preparer_run_state import preparer
 from alexandria_run_manifest import get_run_identity, ensure_run_manifest
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
 
 
 class PreparerTurnBoundaryTests(unittest.TestCase):
@@ -50,7 +52,7 @@ class PreparerTurnBoundaryTests(unittest.TestCase):
         def batch(llm,items,*args):
             prompts.extend(item['text'] for item in items)
             return [(None,item['text']) for item in items]
-        with patch.object(preparer,'_load_llm',return_value=llm),patch.object(preparer,'log_gpu_stats'),patch.object(preparer,'_calculate_chunk_snr',return_value=80),patch.object(preparer,'_annotate_batch',side_effect=batch):
+        with patch.object(zanoba_preparer_annotation,'_load_llm',return_value=llm),patch.object(zanoba_preparer_runtime,'log_gpu_stats'),patch.object(zanoba_preparer_annotation,'_calculate_chunk_snr',return_value=80),patch.object(zanoba_preparer_annotation,'_annotate_batch',side_effect=batch):
             def run(resume=False):
                 state=preparer._build_source_state(str(source),no_auto_anchor=True) if source else None
                 return preparer.annotate_chunks(words,'CPU fixture.gguf',chunk_size,samples,
@@ -64,7 +66,7 @@ class PreparerTurnBoundaryTests(unittest.TestCase):
                 def interrupt(*args,**kwargs):
                     save(*args,**kwargs)
                     raise KeyboardInterrupt('interrupted after checkpoint fsync')
-                with patch.object(preparer,'_save_chunk_metadata',side_effect=interrupt):
+                with patch.object(zanoba_preparer_annotation,'_save_chunk_metadata',side_effect=interrupt):
                     with self.assertRaises(KeyboardInterrupt):run()
                 result=run(resume=True)
                 self.assertEqual(baseline,(root/'dataset_temp/metadata.jsonl').read_bytes())

@@ -18,6 +18,8 @@ from unittest.mock import Mock, patch
 import numpy as np
 import torch
 import alexandria_preparer_rocm_compatible as preparer
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 from tests.hifitts_fixture import write_hifitts_fixture
 from tests.test_support import requires_linux_queue_tools
@@ -32,13 +34,13 @@ class EnglishASRGuardTests(unittest.TestCase):
         real_import=builtins.__import__
         for language in ('fr','FR-ca','ja','zh-CN','english','en_US',''):
             with self.subTest(language=language), ExitStack() as stack:
-                stack.enter_context(patch.object(preparer,'TRANSFORMERS_WHISPER_AVAILABLE',True))
-                stack.enter_context(patch.object(preparer,'WHISPER_CPP_AVAILABLE',True))
+                stack.enter_context(patch.object(zanoba_preparer_runtime,'TRANSFORMERS_WHISPER_AVAILABLE',True))
+                stack.enter_context(patch.object(zanoba_preparer_runtime,'WHISPER_CPP_AVAILABLE',True))
                 def no_provider(name,*args,**kwargs):
                     if name in ('torch','transformers'): raise AssertionError('provider import must not run')
                     return real_import(name,*args,**kwargs)
                 stack.enter_context(patch('builtins.__import__',side_effect=no_provider))
-                run=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=AssertionError('CLI must not run')))
+                run=stack.enter_context(patch.object(zanoba_preparer_transcription,'start_owned_subprocess',side_effect=AssertionError('CLI must not run')))
                 for method in (preparer.transcribe_with_wav2vec2,preparer.transcribe_with_whisper_cpp):
                     with self.assertRaisesRegex(ValueError,'only supports English'):
                         method(np.zeros(16000,dtype=np.float32),language)
@@ -61,7 +63,7 @@ class EnglishASRGuardTests(unittest.TestCase):
         stack.enter_context(patch.dict(sys.modules,{'transformers':SimpleNamespace(Wav2Vec2Processor=Processor,Wav2Vec2ForCTC=Model)}))
         for attr,value in (('TRANSFORMERS_WHISPER_AVAILABLE',True),('resolve_cuda_device',lambda module:'cpu'),
                            ('log_gpu_stats',lambda *args:None),('clear_vram',lambda:None)):
-            stack.enter_context(patch.object(preparer,attr,value))
+            stack.enter_context(patch.object(zanoba_preparer_runtime,attr,value))
         return events
 
     def test_existing_english_codes_use_same_checkpoint_revision_and_cpu_word_alignment(self):
@@ -87,8 +89,8 @@ class EnglishASRGuardTests(unittest.TestCase):
                     align=Mock(return_value={'segments':[{'words':[{**w,'score':w['confidence']} for w in words]}]}))
                 for attr,value in (('WHISPER_CPP_AVAILABLE',True),('WHISPERX_AVAILABLE',True),
                     ('whisperx_asr',asr),('whisperx_alignment',alignment)):
-                    stack.enter_context(patch.object(preparer,attr,value,create=True))
-                cli=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=AssertionError('wrong-language CLI must not run')))
+                    stack.enter_context(patch.object(zanoba_preparer_runtime,attr,value,create=True))
+                cli=stack.enter_context(patch.object(zanoba_preparer_transcription,'start_owned_subprocess',side_effect=AssertionError('wrong-language CLI must not run')))
                 result,detected=preparer.choose_and_transcribe(np.zeros(16000,dtype=np.float32),'cpu',language)
                 self.assertEqual(words,result);self.assertEqual(language,detected)
                 self.assertEqual([],events);cli.assert_not_called()
@@ -99,9 +101,9 @@ class EnglishASRGuardTests(unittest.TestCase):
     def test_selector_fails_loud_when_non_english_has_no_compatible_provider(self):
         with ExitStack() as stack:
             events=self._english_models(stack)
-            stack.enter_context(patch.object(preparer,'WHISPER_CPP_AVAILABLE',True))
-            stack.enter_context(patch.object(preparer,'WHISPERX_AVAILABLE',False))
-            cli=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=AssertionError('CLI must not run')))
+            stack.enter_context(patch.object(zanoba_preparer_runtime,'WHISPER_CPP_AVAILABLE',True))
+            stack.enter_context(patch.object(zanoba_preparer_runtime,'WHISPERX_AVAILABLE',False))
+            cli=stack.enter_context(patch.object(zanoba_preparer_transcription,'start_owned_subprocess',side_effect=AssertionError('CLI must not run')))
             with self.assertRaises(SystemExit) as error:
                 preparer.choose_and_transcribe(np.zeros(16000,dtype=np.float32),'cpu','fr')
             self.assertEqual(1,error.exception.code);self.assertEqual([],events);cli.assert_not_called()
@@ -124,10 +126,10 @@ class EnglishASRGuardTests(unittest.TestCase):
                         {'text':'hello','offsets':{'from':100,'to':400}}]}))
                     return SimpleNamespace(pid=1,returncode=0,stdout=io.StringIO(''),stderr=io.StringIO(''),
                                            poll=lambda:0,wait=lambda timeout=None:0)
-                stack.enter_context(patch.object(preparer,'WHISPER_CPP_AVAILABLE',True))
-                stack.enter_context(patch.object(preparer,'WHISPER_CPP_BIN','/unused/whisper'))
-                stack.enter_context(patch.object(preparer,'WHISPER_CPP_MODEL','/unused/Small.en'))
-                run=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=transcribe))
+                stack.enter_context(patch.object(zanoba_preparer_runtime,'WHISPER_CPP_AVAILABLE',True))
+                stack.enter_context(patch.object(zanoba_preparer_runtime,'WHISPER_CPP_BIN','/unused/whisper'))
+                stack.enter_context(patch.object(zanoba_preparer_runtime,'WHISPER_CPP_MODEL','/unused/Small.en'))
+                run=stack.enter_context(patch.object(zanoba_preparer_transcription,'start_owned_subprocess',side_effect=transcribe))
                 words,returned=preparer.transcribe_with_whisper_cpp(np.zeros(16000,dtype=np.float32),language)
                 self.assertEqual('en',returned);self.assertEqual([{'word':'hello','start':.1,'end':.4}],words)
                 run.assert_called_once()

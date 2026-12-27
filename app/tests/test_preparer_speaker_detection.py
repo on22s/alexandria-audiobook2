@@ -63,7 +63,7 @@ def _window(start, end, speaker_seconds):
 class AssignSpeakersToWordsTests(unittest.TestCase):
     def assign(self, words, speakers):
         with patch(
-            "alexandria_preparer_rocm_compatible._lazy_import_intervaltree",
+            "zanoba_preparer_runtime._lazy_import_intervaltree",
             return_value=(_FakeIntervalTree, _FakeInterval),
         ):
             return _assign_speakers_to_words(words, speakers)

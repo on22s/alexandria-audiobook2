@@ -17,6 +17,11 @@ import alexandria_batch_processor as batch
 import alexandria_zip_publication as publication
 from tests import hypothesis_profile
 from tests.test_preparer_run_state import preparer
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_dataset
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 _UTF8_TOKEN_CHARS = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- "
@@ -361,7 +366,7 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
 
     def _get_planned_names(self, rows, output, **options):
         """Return the names that _create_zip_dataset() asks for, without the cost of the ZIP files."""
-        with mock.patch.object(preparer, "apply_zip_volume_set", side_effect=InterruptedError) as publish:
+        with mock.patch.object(zanoba_preparer_dataset, "apply_zip_volume_set", side_effect=InterruptedError) as publish:
             with self.assertRaises(InterruptedError):
                 preparer._create_zip_dataset(rows, str(output), **options)
         return publish.call_args.args[1]
@@ -506,11 +511,11 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
 
         with mock.patch.object(sys, "argv", ["prep", "--audio", str(audio), "--model", str(model), "--output", raw_out]), \
                 mock.patch.object(preparer, "acquire_run_lock", side_effect=own_lock), \
-                mock.patch.object(preparer, "LLAMA_CPP_AVAILABLE", True), \
+                mock.patch.object(zanoba_preparer_runtime, "LLAMA_CPP_AVAILABLE", True), \
                 mock.patch.object(preparer, "ensure_zip_output_ready", side_effect=fake_ready), \
                 mock.patch.object(preparer, "run_phase_with_lock", side_effect=fake_run_phase), \
-                mock.patch.object(preparer, "get_missing_speech_model_message", return_value=None), \
-                mock.patch.object(preparer, "ensure_run_manifest"):
+                patch_family((zanoba_preparer_transcription, preparer), "get_missing_speech_model_message", return_value=None), \
+                patch_family((zanoba_preparer_annotation, preparer), "ensure_run_manifest"):
             with self.assertRaises(SystemExit) as ctx:
                 preparer.main()
         self.assertEqual(1, ctx.exception.code)

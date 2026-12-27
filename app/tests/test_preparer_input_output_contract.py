@@ -108,7 +108,9 @@ class PreparerInputOutputContractTests(unittest.TestCase):
         tree = ast.parse(CLI_SOURCE.read_text(encoding='utf-8'))
         main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'main')
         start = next(i for i, node in enumerate(main.body) if isinstance(node, ast.Assign) and
-                     any(isinstance(target, ast.Name) and target.id == 'WAV2VEC2_MODEL_REVISION' for target in node.targets)) + 1
+                     any(isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
+                         and target.value.id == 'zanoba_preparer_runtime'
+                         and target.attr == 'WAV2VEC2_MODEL_REVISION' for target in node.targets)) + 1
         end = next(i for i, node in enumerate(main.body) if isinstance(node, ast.If) and
                    'args.skip_annotation' in ast.unparse(node.test))
         block = compile(ast.Module(body=main.body[start:end], type_ignores=[]), str(CLI_SOURCE), 'exec')
@@ -122,10 +124,12 @@ class PreparerInputOutputContractTests(unittest.TestCase):
                                                         wraps=numeric.validate_preparer_numeric_settings) as validate:
                 with self.assertRaises(ValueError):
                     exec(block, {'args': SimpleNamespace(**{**defaults, field: value}), 'parser': SimpleNamespace(error=error),
-                                 'sys': sys, 'os': __import__('os'), 'math': math, 'script_dir': str(CLI_SOURCE.parent)})
+                                 'sys': sys, 'os': __import__('os'), 'math': math,
+                                 'zanoba_preparer_runtime': SimpleNamespace(script_dir=str(CLI_SOURCE.parent))})
                 validate.assert_called_once()
         exec(block, {'args': SimpleNamespace(**defaults), 'parser': SimpleNamespace(error=error),
-                     'sys': sys, 'os': __import__('os'), 'math': math, 'script_dir': str(CLI_SOURCE.parent)})
+                     'sys': sys, 'os': __import__('os'), 'math': math,
+                     'zanoba_preparer_runtime': SimpleNamespace(script_dir=str(CLI_SOURCE.parent))})
 
     def test_download_refuses_non_zip_and_resolved_non_zip_symlink(self):
         with tempfile.TemporaryDirectory() as root:

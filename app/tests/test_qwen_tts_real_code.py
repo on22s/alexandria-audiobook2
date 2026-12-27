@@ -178,7 +178,7 @@ class RealQwenTtsCodeTests(unittest.TestCase):
         """On a GPU, transformers 5 would download it, and `use_kernels` shows it on every computer."""
         for model in (self.model, self.model.speech_tokenizer.model):
             self.assertFalse(getattr(model, "use_kernels", False))
-        preparer = (APP.parent / "alexandria_preparer_rocm_compatible.py").read_text(encoding="utf-8")
+        preparer = (APP.parent / "zanoba_preparer_runtime.py").read_text(encoding="utf-8")
         self.assertIn('os.environ.setdefault("USE_HUB_KERNELS", "NO")', preparer)
 
     def test_each_step_knows_the_steps_before_it(self):

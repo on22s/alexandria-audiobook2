@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import traceback
+import zipfile
 from typing import Any, List, Optional, TYPE_CHECKING
 
 import numpy as np
@@ -30,6 +31,9 @@ from alexandria_run_manifest import (
     LOCK_ENV,
     LOCK_HANDLE_ENV,
     RunStateError,
+    ZIP_MAX_BASENAME_BYTES as _ZIP_MAX_BASENAME_BYTES,
+    ZIP_MAX_LOCKED_BASENAME_BYTES as _ZIP_MAX_LOCKED_BASENAME_BYTES,
+    ZIP_TRUNCATION_HASH_LEN as _ZIP_TRUNCATION_HASH_LEN,
     acquire_run_lock,
     bound_zip_output_path as _bound_zip_output_path,
     cleanup_run_artifacts,
@@ -43,6 +47,7 @@ from alexandria_run_manifest import (
     mark_artifact_complete,
     run_phase_with_lock,
     sync_run_directory,
+    truncate_utf8_bytes as _truncate_utf8_bytes,
     validate_scratch_path,
     write_json_atomic,
 )
@@ -103,6 +108,8 @@ from zanoba_preparer_transcription import (
     DETECTION_WINDOW_SECS,
     DIARIZATION_MODEL_ID,
     WHISPERX_REPORT_SECONDS,
+    _WHISPER_CPP_STDERR_TAIL_CHARS,
+    _collect_whisper_cpp_stderr,
     _is_multi_speaker,
     _join_thread_interruptible,
     _load_diarization_pipeline,
@@ -127,6 +134,7 @@ from zanoba_preparer_transcription import (
     transcribe_with_whisperx_cpu,
 )
 from zanoba_preparer_annotation import (
+    TTS_ANNOTATION_BATCH_SYSTEM_PROMPT,
     _annotate_batch,
     _build_provisional_entries_for_anchor,
     _build_source_state,

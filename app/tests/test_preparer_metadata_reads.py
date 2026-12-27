@@ -8,6 +8,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from tests import test_preparer_run_state as support
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_dataset
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 p = support.preparer
 
@@ -25,7 +30,7 @@ class PreparerMetadataReadTests(unittest.TestCase):
         old = Path.cwd()
         os.chdir(self.temp.name)
         self.addCleanup(os.chdir, old)
-        logging = patch.object(p, 'ensure_preparer_logging', return_value='fixture.log')
+        logging = patch.object(zanoba_preparer_runtime, 'ensure_preparer_logging', return_value='fixture.log')
         logging.start()
         self.addCleanup(logging.stop)
         Path('book.wav').write_bytes(b'fixture audio identity only')
@@ -62,7 +67,7 @@ class PreparerMetadataReadTests(unittest.TestCase):
         argv = ['preparer', '--audio', 'book.wav', '--source', 'book.epub',
                 '--model', 'model.gguf', '--enrich-with-llm', '--llm-model-path', 'llm.gguf',
                 '--enrich-narration-style', *extra]
-        with patch.object(p, 'LLAMA_CPP_AVAILABLE', True), patch.object(p, 'get_missing_speech_model_message', return_value=None), patch.object(p, 'acquire_run_lock', return_value=1), patch.object(p, 'ensure_run_manifest', side_effect=admit), patch.object(p, 'cleanup_run_artifacts'), patch.object(p, 'run_phase_with_lock', side_effect=child), patch.object(p.subprocess, 'run', side_effect=AssertionError('metadata fixture must stop before model subprocess dispatch')), patch.object(p.alignment, '_NavigationReader', wraps=p.alignment._NavigationReader) as reads, patch.object(sys, 'argv', argv):
+        with patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True), patch_family((zanoba_preparer_transcription, p), 'get_missing_speech_model_message', return_value=None), patch.object(p, 'acquire_run_lock', return_value=1), patch_family((zanoba_preparer_annotation, p), 'ensure_run_manifest', side_effect=admit), patch.object(p, 'cleanup_run_artifacts'), patch.object(p, 'run_phase_with_lock', side_effect=child), patch.object(p.subprocess, 'run', side_effect=AssertionError('metadata fixture must stop before model subprocess dispatch')), patch.object(p.alignment, '_NavigationReader', wraps=p.alignment._NavigationReader) as reads, patch.object(sys, 'argv', argv):
             if orchestrate:
                 with self.assertRaises(SystemExit) as exit_code:
                     p.main()
@@ -114,7 +119,7 @@ class PreparerMetadataReadTests(unittest.TestCase):
         argv = ['preparer', '--audio', 'book.wav', '--source', 'book.epub',
                 '--model', 'model.gguf', '--phase', 'annotate', '--chunk-size', '1',
                 '--min-chunk-duration', '1']
-        with patch.object(p, 'LLAMA_CPP_AVAILABLE', True), patch.object(p, 'acquire_run_lock', return_value=1), patch.object(p, 'ensure_run_manifest'), patch.object(p, 'validate_scratch_path'), patch.object(p, 'is_verified_artifact', side_effect=lambda root, identity, name, path: name == 'asr'), patch.object(p, 'get_source_alignment_prescan', return_value=(None, (1, 1, 0, None))), patch.object(p, '_load_llm', return_value=llm), patch.object(p, 'log_gpu_stats'), patch.object(p, '_calculate_chunk_snr', return_value=80), patch.object(sys, 'argv', argv):
+        with patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True), patch.object(p, 'acquire_run_lock', return_value=1), patch_family((zanoba_preparer_annotation, p), 'ensure_run_manifest'), patch.object(p, 'validate_scratch_path'), patch.object(p, 'is_verified_artifact', side_effect=lambda root, identity, name, path: name == 'asr'), patch_family((zanoba_preparer_dataset, p), 'get_source_alignment_prescan', return_value=(None, (1, 1, 0, None))), patch.object(zanoba_preparer_annotation, '_load_llm', return_value=llm), patch.object(zanoba_preparer_runtime, 'log_gpu_stats'), patch.object(zanoba_preparer_annotation, '_calculate_chunk_snr', return_value=80), patch.object(sys, 'argv', argv):
             self.assertEqual(0, p.main())
         self.assertTrue(Path('A_Native_Title_The_Author.zip').is_file())
         sample = next(Path('dataset_temp').glob('sample_*.wav'))

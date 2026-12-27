@@ -111,6 +111,9 @@ class TrainSplitTest(unittest.TestCase):
         from pathlib import Path
         from dataset_metadata import get_training_metadata, get_training_dataset_preflight
         from tests.test_preparer_run_state import preparer
+        from tests.refactor_patch_helpers import patch_family
+        import zanoba_preparer_annotation
+        import zanoba_preparer_dataset
         from tests.test_voicelab_pipeline_scripts import batch_train
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -121,7 +124,7 @@ class TrainSplitTest(unittest.TestCase):
             rows = [{'audio_filepath': 'sample_0000.wav', 'text': 'Synthetic sample.',
                      'speaker': 'ALICE', 'speaker_labels': ['ALICE'], 'duration': 0.1}]
             output = root / 'dataset.zip'
-            with patch.object(preparer, 'get_sample_path',
+            with patch_family((zanoba_preparer_annotation, zanoba_preparer_dataset, preparer), 'get_sample_path',
                               side_effect=lambda directory, name: work / name):
                 preparer._create_zip_dataset(rows, str(output), val_split=1.0)
             extracted = root / 'extracted'

@@ -19,6 +19,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 import alexandria_batch_processor as batch
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 preparer = support.preparer
 
@@ -125,18 +129,18 @@ class PreparerM4aInputTests(unittest.TestCase):
                 _make_synthetic_m4a(audio, duration=2.0)
                 with patch.object(sys, "argv", ["preparer", "--audio", str(audio), "--phase", "asr"]), \
                      patch.object(preparer, "acquire_run_lock", return_value=1), \
-                     patch.object(preparer, "ensure_preparer_logging", return_value="fixture.log"), \
+                     patch.object(zanoba_preparer_runtime, "ensure_preparer_logging", return_value="fixture.log"), \
                      patch.object(preparer, "get_run_identity", return_value={"audio": "m4a"}), \
-                     patch.object(preparer, "ensure_run_manifest"), \
+                     patch_family((zanoba_preparer_annotation, preparer), "ensure_run_manifest"), \
                      patch.object(preparer, "validate_scratch_path"), \
-                     patch.object(preparer, "_lazy_import_torch"), \
-                     patch.object(preparer, "_lazy_import_librosa", side_effect=AssertionError("must not call librosa for m4a")), \
-                     patch.object(preparer, "resolve_cuda_device", return_value="cpu"), \
-                     patch.object(preparer, "log_torch_info"), \
+                     patch.object(zanoba_preparer_runtime, "_lazy_import_torch"), \
+                     patch.object(zanoba_preparer_runtime, "_lazy_import_librosa", side_effect=AssertionError("must not call librosa for m4a")), \
+                     patch.object(zanoba_preparer_runtime, "resolve_cuda_device", return_value="cpu"), \
+                     patch.object(zanoba_preparer_runtime, "log_torch_info"), \
                      patch.object(preparer, "mark_artifact_complete"), \
-                     patch.object(preparer, "get_missing_speech_model_message", return_value=None), \
+                     patch_family((zanoba_preparer_transcription, preparer), "get_missing_speech_model_message", return_value=None), \
                      patch.object(preparer, "choose_and_transcribe", side_effect=fake_transcribe), \
-                     patch.object(preparer, "clear_vram"):
+                     patch.object(zanoba_preparer_runtime, "clear_vram"):
                     rc = preparer.main()
                 self.assertEqual(0, rc)
                 self.assertEqual(1, len(captured))
@@ -173,15 +177,15 @@ class PreparerM4aInputTests(unittest.TestCase):
                 with patch.object(preparer.logger, "warning") as warning, patch.object(sys, "argv", [
                         "preparer", "--audio", str(audio), "--model", str(model),
                         "--output", str(output), "--phase", "annotate", "--resume"]), \
-                     patch.object(preparer, "LLAMA_CPP_AVAILABLE", True), \
+                     patch.object(zanoba_preparer_runtime, "LLAMA_CPP_AVAILABLE", True), \
                      patch.object(preparer, "acquire_run_lock", return_value=1), \
-                     patch.object(preparer, "ensure_preparer_logging", return_value="fixture.log"), \
+                     patch.object(zanoba_preparer_runtime, "ensure_preparer_logging", return_value="fixture.log"), \
                      patch.object(preparer, "get_run_identity", return_value={"audio": "m4a"}), \
-                     patch.object(preparer, "ensure_run_manifest"), \
+                     patch_family((zanoba_preparer_annotation, preparer), "ensure_run_manifest"), \
                      patch.object(preparer, "is_verified_artifact", side_effect=lambda _d, _i, name, _p: name == "asr"), \
                      patch.object(preparer, "validate_scratch_path"), \
                      patch.object(preparer, "mark_artifact_complete"), \
-                     patch.object(preparer, "_lazy_import_librosa",
+                     patch.object(zanoba_preparer_runtime, "_lazy_import_librosa",
                                   side_effect=AssertionError("must not call librosa for m4a")), \
                      patch.object(preparer, "annotate_chunks", side_effect=fake_annotate), \
                      patch.object(preparer, "_create_zip_dataset"):

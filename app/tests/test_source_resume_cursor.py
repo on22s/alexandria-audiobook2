@@ -9,6 +9,8 @@ from unittest.mock import Mock, patch
 
 from tests.test_preparer_run_state import preparer
 from alexandria_run_manifest import get_run_identity, ensure_run_manifest
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
 
 
 class SourceResumeCursorTests(unittest.TestCase):
@@ -62,10 +64,10 @@ class SourceResumeCursorTests(unittest.TestCase):
                 previous = Path.cwd(); os.chdir(root)
                 try:
                     ensure_run_manifest(root/'dataset_temp', identity, fresh=True)
-                    patches = [patch.object(preparer, '_load_llm', return_value=llm),
-                               patch.object(preparer, 'log_gpu_stats'),
-                               patch.object(preparer, '_calculate_chunk_snr', return_value=80),
-                               patch.object(preparer, '_annotate_batch', side_effect=lambda llm, items, *args: [(None, item['text']) for item in items])]
+                    patches = [patch.object(zanoba_preparer_annotation, '_load_llm', return_value=llm),
+                               patch.object(zanoba_preparer_runtime, 'log_gpu_stats'),
+                               patch.object(zanoba_preparer_annotation, '_calculate_chunk_snr', return_value=80),
+                               patch.object(zanoba_preparer_annotation, '_annotate_batch', side_effect=lambda llm, items, *args: [(None, item['text']) for item in items])]
                     from contextlib import ExitStack
                     with ExitStack() as stack:
                         for mocked in patches: stack.enter_context(mocked)
@@ -81,7 +83,7 @@ class SourceResumeCursorTests(unittest.TestCase):
                         def interrupt_after_first(*args, **kwargs):
                             save(*args, **kwargs)
                             raise KeyboardInterrupt('fixture interruption after durable write')
-                        with patch.object(preparer, '_save_chunk_metadata', side_effect=interrupt_after_first):
+                        with patch.object(zanoba_preparer_annotation, '_save_chunk_metadata', side_effect=interrupt_after_first):
                             state = preparer._build_source_state(str(source), no_auto_anchor=True)
                             with self.assertRaises(KeyboardInterrupt):
                                 preparer.annotate_chunks(words, 'CPU fixture.gguf', 1.2, samples,
@@ -117,7 +119,7 @@ class SourceResumeCursorTests(unittest.TestCase):
             before = {p.name: p.read_bytes() for p in work.iterdir()}
             previous = Path.cwd(); os.chdir(root)
             try:
-                with patch.object(preparer, '_load_llm') as load:
+                with patch.object(zanoba_preparer_annotation, '_load_llm') as load:
                     with self.assertRaisesRegex(preparer.RunStateError, 'outside'):
                         preparer.annotate_chunks([], 'never-load.gguf', 3, np.zeros(24000),
                             source_state=state, resume=True, run_identity=identity)
@@ -128,7 +130,7 @@ class SourceResumeCursorTests(unittest.TestCase):
                 (work/'metadata.jsonl').write_text(json.dumps(row)+'\n')
                 changed = preparer._build_source_state(str(source), no_auto_anchor=True)
                 changed['orig_match'] = ['different', 'words', 'same-count']
-                with patch.object(preparer, '_load_llm') as load:
+                with patch.object(zanoba_preparer_annotation, '_load_llm') as load:
                     with self.assertRaisesRegex(preparer.RunStateError, 'word sequence'):
                         preparer.annotate_chunks([], 'never-load.gguf', 3, np.zeros(24000),
                             source_state=changed, resume=True, run_identity=identity)
@@ -178,9 +180,9 @@ class SourceResumeCursorTests(unittest.TestCase):
                 {'choices':[{'message':{'content':kw['messages'][1]['content'].split('Annotate this segment:\n',1)[1]}}]}))
             previous = Path.cwd();os.chdir(root)
             try:
-                with patch.object(preparer,'_load_llm',return_value=llm), \
-                     patch.object(preparer,'log_gpu_stats'), \
-                     patch.object(preparer,'_calculate_chunk_snr',return_value=80):
+                with patch.object(zanoba_preparer_annotation,'_load_llm',return_value=llm), \
+                     patch.object(zanoba_preparer_runtime,'log_gpu_stats'), \
+                     patch.object(zanoba_preparer_annotation,'_calculate_chunk_snr',return_value=80):
                     result = preparer.annotate_chunks(words,'CPU fixture.gguf',1.2,samples,
                         source_state=state,source_threshold=.6,min_chunk_duration=1,
                         run_identity=identity,resume=True)

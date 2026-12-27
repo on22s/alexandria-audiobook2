@@ -15,6 +15,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import alexandria_preparer_rocm_compatible as preparer
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
 
 
 def word(text, start, end, confidence):
@@ -39,10 +42,10 @@ class AnnotateConfidenceTests(unittest.TestCase):
         old = Path.cwd()
         os.chdir(workdir)
         try:
-            with patch.object(preparer, "ensure_run_manifest"), \
-                    patch.object(preparer, "_load_llm", return_value=llm) as load, \
-                    patch.object(preparer, "log_gpu_stats"), \
-                    patch.object(preparer, "_calculate_chunk_snr", return_value=80), \
+            with patch_family((zanoba_preparer_annotation, preparer), "ensure_run_manifest"), \
+                    patch.object(zanoba_preparer_annotation, "_load_llm", return_value=llm) as load, \
+                    patch.object(zanoba_preparer_runtime, "log_gpu_stats"), \
+                    patch.object(zanoba_preparer_annotation, "_calculate_chunk_snr", return_value=80), \
                     self.assertLogs("alexandria", level="INFO") as logs:
                 rows = preparer.annotate_chunks(
                     words, "mock.gguf", 1.0, samples, resume=resume,

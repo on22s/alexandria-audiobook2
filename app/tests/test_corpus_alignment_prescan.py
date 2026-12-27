@@ -12,6 +12,10 @@ from contextlib import ExitStack
 
 from tests.test_preparer_run_state import preparer
 from alexandria_run_manifest import get_file_identity, get_run_identity, RunStateError
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_dataset
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 
 class CorpusAlignmentPrescanTests(unittest.TestCase):
@@ -95,7 +99,7 @@ class CorpusAlignmentPrescanTests(unittest.TestCase):
             result = original(*args, **kwargs)
             self.source.write_text('changed after alignment before publication')
             return result
-        with patch.object(preparer, 'get_source_alignment_prescan', side_effect=changed):
+        with patch_family((zanoba_preparer_dataset, preparer), 'get_source_alignment_prescan', side_effect=changed):
             with self.assertRaisesRegex(RunStateError, 'input changed'):
                 self.save()
         self.assertEqual(before, Path(self.args.alignment_report).read_bytes())
@@ -156,13 +160,13 @@ class CorpusAlignmentPrescanTests(unittest.TestCase):
                     '--source', str(self.source), '--phase', 'asr',
                     '--alignment-report', self.args.alignment_report]))
                 stack.enter_context(patch.object(preparer, 'acquire_run_lock', side_effect=lock))
-                stack.enter_context(patch.object(preparer, '_lazy_import_torch', return_value=object()))
-                stack.enter_context(patch.object(preparer, 'resolve_cuda_device', return_value='cpu'))
-                stack.enter_context(patch.object(preparer, 'log_torch_info'))
-                stack.enter_context(patch.object(preparer, '_lazy_import_librosa', return_value=SimpleNamespace(load=load, resample=resample)))
-                stack.enter_context(patch.object(preparer, 'get_missing_speech_model_message', return_value=None))
+                stack.enter_context(patch.object(zanoba_preparer_runtime, '_lazy_import_torch', return_value=object()))
+                stack.enter_context(patch.object(zanoba_preparer_runtime, 'resolve_cuda_device', return_value='cpu'))
+                stack.enter_context(patch.object(zanoba_preparer_runtime, 'log_torch_info'))
+                stack.enter_context(patch.object(zanoba_preparer_runtime, '_lazy_import_librosa', return_value=SimpleNamespace(load=load, resample=resample)))
+                stack.enter_context(patch_family((zanoba_preparer_transcription, preparer), 'get_missing_speech_model_message', return_value=None))
                 stack.enter_context(patch.object(preparer, 'choose_and_transcribe', return_value=(self.words, 'en')))
-                stack.enter_context(patch.object(preparer, 'clear_vram'))
+                stack.enter_context(patch.object(zanoba_preparer_runtime, 'clear_vram'))
                 annotate = stack.enter_context(patch.object(preparer, 'annotate_chunks'))
                 export = stack.enter_context(patch.object(preparer, '_create_zip_dataset'))
                 self.assertEqual(0, preparer.main())
