@@ -736,10 +736,13 @@ const server=[{...chunk(1),uid:'one'},{...chunk(2),uid:'two'}];ctx.API.get=async
 const rows=body.children;for(const row of rows){const set=new Set();row.classList={add:k=>set.add(k),remove:k=>set.delete(k),contains:k=>set.has(k),toggle(k,on){if(on){set.add(k);}else{set.delete(k);}}};row.badge={innerText:'pending',insertAdjacentHTML(){}};row.draft={value:'Unsubmitted draft'};const action={querySelector:selector=>selector==='button'?{}:null};row.querySelector=selector=>selector==='.badge'?row.badge:selector==='.chunk-actions'?action:null;}
 ctx.applyRowDriftFilter=()=>{};ctx.document.querySelector=selector=>rows.find(row=>selector.includes('data-id="'+row.dataset.id+'"'))||null;
 ctx.document.querySelectorAll=selector=>selector==='#chunks-table-body tr.table-info'?rows.filter(row=>row.classList.contains('table-info')):[];
-ctx.ensureEditorRenderSnapshot=async()=>run('cachedChunks');ctx.API.post=async()=>({});ctx.showToast=()=>{};let poll;ctx._startPolling=(key,fetch,options)=>poll=options;
+ctx.ensureEditorRenderSnapshot=async()=>run('cachedChunks');ctx.API.post=async()=>({});ctx.showToast=()=>{};
+let poll,stops=0;
+ctx._startPolling=(key,fetch,options)=>{poll=options;return ()=>{stops++;};};
 ctx.cancelTask=async(path,options)=>{assert.equal(path,'/api/cancel_audio');await options.onSuccess();};
 await ctx._runBatchRender('/fixture',false,{label:'fixture',describeStart:()=>''});assert(rows.every(row=>row.badge.innerText==='generating'&&row.classList.contains('table-info')));const count=draws;
 await ctx.cancelRender();assert(rows.every(row=>row.badge.innerText==='pending'&&!row.classList.contains('table-info')));assert.strictEqual(draws,count);assert.strictEqual(body.children,rows);assert(rows.every(row=>row.draft.value==='Unsubmitted draft'));
+assert.strictEqual(stops,1);
 await poll.onDone({audio:{running:false},chunks:server});assert(rows.every(row=>row.badge.innerText==='pending'));assert(run('cachedChunks').every(row=>row.status==='pending'));
 ''')
 
@@ -868,7 +871,10 @@ run(source.slice(source.indexOf('async function _runBatchRender('),source.indexO
 await ctx._runBatchRender('/fixture',false,{label:'fixture',describeStart:()=>''});
 let data=await poll.fetch();if(poll.options.onTick){await poll.options.onTick(data);}assert.strictEqual(reads,1);assert.strictEqual(timers.size,0);assert.strictEqual(poll.options.doneCheck(data),false);assert.deepStrictEqual(ids(),['1']);
 data=await poll.fetch();if(poll.options.onTick){await poll.options.onTick(data);}assert.strictEqual(poll.options.doneCheck(data),true);await poll.options.onDone(data);assert.strictEqual(reads,2);assert.strictEqual(statusReads,2);assert.strictEqual(timers.size,0);assert.strictEqual(drift,1);assert.strictEqual(run('cachedChunks[0].status'),'done');
-ctx.API.get=async()=>{throw Error('offline');};await assert.rejects(poll.fetch(),/offline/);assert.deepStrictEqual(errors,[]);
+ctx.API.get=async()=>{throw Error('offline');};
+assert.strictEqual(await poll.fetch(),undefined,'a finished batch ignores late errors');
+await ctx._runBatchRender('/fixture',false,{label:'fixture',describeStart:()=>''});
+await assert.rejects(poll.fetch(),/offline/);assert.deepStrictEqual(errors,[]);
 ''')
 
     def test_compact_deltas_keep_existing_rows_and_forced_refresh_gets_full_snapshot(self):

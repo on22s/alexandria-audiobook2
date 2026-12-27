@@ -682,19 +682,23 @@ function markEditorReviewStale() {
     renderEditorLineInspector();
 }
 
-async function refreshEditorReview() {
+async function refreshEditorReview({background = false} = {}) {
+    // A slow poll must get to publish its result, including a failure.
+    if (background && editorReviewPending?.request === editorReviewRequest) { return; }
     const request = ++editorReviewRequest;
     const book = chunkSnapshotBookToken, revision = chunkSnapshotRevision;
-    editorReviewFresh = false;
-    renderEditorQualityInbox();
-    renderEditorLineInspector();
-    if (!book || !revision || chunkSnapshotBook !== currentBookFilename) { return; }
-    if (editorReviewPending) { await editorReviewPending.catch(() => {}); }
+    if (!background || !isEditorReviewSnapshotCurrent()) {
+        editorReviewFresh = false;
+        renderEditorQualityInbox();
+        renderEditorLineInspector();
+    }
+    if (!book || !revision || chunkSnapshotBook !== currentBookFilename || isEditorEditPending()) { return; }
+    if (editorReviewPending) { await editorReviewPending.promise.catch(() => {}); }
     if (request !== editorReviewRequest) { return; }
-    const pending = API.get('/api/chunks/quality?expected_book_token=' + encodeURIComponent(book));
-    editorReviewPending = pending;
     try {
-        const data = await pending;
+        const promise = API.get('/api/chunks/quality?expected_book_token=' + encodeURIComponent(book), {timeoutMs: 10000});
+        editorReviewPending = {request, promise};
+        const data = await promise;
         if (request !== editorReviewRequest || book !== chunkSnapshotBookToken || revision !== chunkSnapshotRevision || chunkSnapshotBook !== currentBookFilename) { return; }
         if (!isEditorReviewDataValid(data)) { throw new Error('Review snapshot changed or was incomplete'); }
         editorReviewData = data;
@@ -703,7 +707,7 @@ async function refreshEditorReview() {
         renderEditorLineInspector();
     } catch (error) {
         if (request === editorReviewRequest) { markEditorReviewStale(); }
-    } finally { if (editorReviewPending === pending) { editorReviewPending = null; } }
+    } finally { if (editorReviewPending?.request === request) { editorReviewPending = null; } }
 }
 
 function resetEditorReview() {
@@ -721,6 +725,7 @@ window._editorVoiceChangeEpoch = 0;
 window.refreshEditorForVoiceChange = () => {
     window._editorVoiceChangeEpoch++;
     if (currentTabName === 'editor') { void loadChunks(); }
+    else { window.markEditorReviewStale?.(); }
 };
 const editorReviewRows = document.getElementById('chunks-table-body');
 editorReviewRows.addEventListener('focusin', event => {

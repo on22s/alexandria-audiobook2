@@ -50,6 +50,8 @@ function el(id) {
             hidden: true,
             style: { display: '' },
             children: [],
+            setAttribute(name, value) { this[name] = String(value); },
+            removeAttribute(name) { delete this[name]; },
             classList: {
                 _set: new Set(),
                 add(c) { this._set.add(c); },
