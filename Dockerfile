@@ -36,6 +36,7 @@ COPY app/ /alexandria/app/
 COPY default_prompts.txt review_prompts.txt persona_prompts.txt /alexandria/
 COPY alexandria_alignment.py alexandria_file_lock.py alexandria_preparer_rocm_compatible.py \
      alexandria_run_manifest.py alexandria_zip_publication.py app_venv.py epub_html5.py epub_html5_helper.py gpu_stats.py llm_enricher.py \
+     _preparer_transformers_probe.py \
      /alexandria/
 COPY tools/voice_lab/ /alexandria/tools/voice_lab/
 COPY tools/prepare_librosa_cache.py /alexandria/tools/prepare_librosa_cache.py
