@@ -19,7 +19,6 @@ import ghislaine_book_exchange
 import ghislaine_book_workspace_cleanup
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
-import elinalise_advanced_personas
 import time
 
 
@@ -1950,8 +1949,6 @@ import ghislaine_book_exchange
 import book_state_transaction as books
 import ghislaine_book_transaction_recovery
 import source_upload_publication as publication
-import elinalise_advanced_personas
-import time
 root,protocol=sys.argv[1],sys.argv[2];count=0
 if protocol=='v3':
  publication.probe_exchange_support=lambda _fd:False
@@ -2217,6 +2214,7 @@ class BookPersonaBindingTests(BookProtocolCases, unittest.TestCase):
                 with ExitStack() as stack:
                     for name,value in (("get_runtime_data_dir",tmp),("load_app_config",{}),("get_active_llm_config",{"model_name":"fixture","base_url":"http://unused.invalid"}),("ensure_ideal_settings",(False,{"context_length":4096},"fixture")),("make_run_client",object()),("llm_timeout_seconds",30),("TTSEngine",SimpleNamespace(generate_voice_design=render))):
                         stack.enter_context(patch.object(personas,name,return_value=value))
+                    import elinalise_advanced_personas
                     import elinalise_persona_llm
                     from tests.refactor_patch_helpers import patch_family
                     stack.enter_context(patch_family((elinalise_persona_llm,elinalise_advanced_personas),"call_llm_for_object",return_value={"description":"Warm natural voice.","ref_text":"Original book source."}))
