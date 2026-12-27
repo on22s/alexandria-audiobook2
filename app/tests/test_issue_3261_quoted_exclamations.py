@@ -2355,6 +2355,73 @@ class QuotedExclamationTests(unittest.TestCase):
                            (f"{speaker} waited, {opener} the {noun}, as ever, gave the", "NARRATOR")):
             self.assert_reading(lead, "Stay clear!", "order.", marks, role)
 
+    def test_a_speaker_keeps_the_order_after_an_owned_thing_a_deed_or_a_real_wall(self):
+        for lead in (
+            "The car Nora drove stopped when the guard gave the", "Everything Nora planned changed when the captain gave the",
+            "The letter Nora wrote burned while the captain gave the", "The boat Nora boarded sank before the captain gave the",
+            "The song Nora sang ended as the captain gave the", "The horses Captain Vane bought ran until the guard gave the",
+            "The gate Nora painted closed because the guard who waited gave the",
+            "Volunteers Captain Vane hired gave the", "One of the men Captain Vane trained gave the", "The men Captain Vane and Nora trained gave the",
+            "The way Nora told it the captain gave the",
+            "In his final act Captain Vane gave the", "In a last act of defiance the captain gave the", "In the last act of the war the captain gave the",
+            "In the last line the sergeant gave the", "From the next table the captain gave the", "In the next lesson the coach gave the",
+            "In the first lesson Ada gave the",
+            "The sentry, visible on the wall, gave the", "The guard, seen on the outer wall, gave the", "The guard (visible on the wall) gave the",
+            "The captain, drawn to the figure in the painting, gave the",
+            "The captain rose, and before the drills, as ever, gave the", "The captain who led us, after the drills, as ever, gave the",
+            "The captain nodded, and all the while, without a pause, gave the", "The captain nodded, and all of the night, as ever, gave the",
+            "The captain, when the rain stopped us, as ever, gave the",
+        ):
+            with self.subTest(lead=lead):
+                self.assert_reading(lead, "Halt!", "order.", MARKS[0], None)
+        for source in ("guard who waited outside", "crowd by the noticeboard", "soldier with a red scarf"):
+            with self.subTest(source=source):
+                self.assert_reading("He read the poster, and the", "Join up!", f"appeal rang out from the {source}.", MARKS[0], None)
+        for tail in ("cry was tough to read aloud.", "cry was too sad to read to the jury.", "cry was so sad that neither girl could read it out loud.",
+                     "cry was too sad for her to read it out.", "cry was too sad to read out last night."):
+            with self.subTest(tail=tail):
+                self.assert_reading("The", "Help!", tail, MARKS[0], None)
+
+    def test_a_text_keeps_the_order_behind_a_person_a_date_or_an_adjective(self):
+        for lead in (
+            "The captain left, though the ground rules, as ever, gave the", "The captain left, because the framed rules, as ever, gave the",
+            "The captain left, and three old posted rules, as ever, gave the", "The captain left, and Nora's old ground rules, as ever, gave the",
+            "The captain left, and the rules for Christmas, as ever, gave the", "The captain left, but the orders of the day, as ever, gave the",
+            "The captain left, and once again the rules, as ever, gave the", "The captain left, until the rules, as ever, gave the",
+            "Captain delos Santos's rules gave the", "The rules Nora wrote as she waited gave the", "The rules Nora wrote as a cadet gave the",
+            "The rules Captain Vane and Nora wrote gave the", "The rules Captain Vane did not write gave the", "The rules Captain Vane keeps gave the",
+            "One of the rules Captain Vane wrote gave the", "Something Captain Vane wrote gave the",
+            "In the last act of the opera the captain gave the", "In the previous scene the captain gave the", "In the last two scenes the captain gave the",
+            "The captain, carved on the wall, gave the", "The captain, sketched on the page, gave the", "The captain, drawn to scale on the page, gave the",
+            "The guard, painted red across the wall, gave the",
+            "The captain left, once the rules, as ever, gave the",
+            "The captain (a face on the poster) gave the", "The captain waited.‖ The rules gave the",
+        ):
+            with self.subTest(lead=lead):
+                self.assert_reading(lead, "Halt!", "order.", MARKS[0], "NARRATOR")
+        for source in ("captain who appeared on the poster", "soldier that the poster showed", "guard who stood in the painting",
+                       "captain at the bottom of the page", "guard near the edge of the poster", "hall that the letter described",
+                       "soldier with a rifle behind him in the photograph"):
+            with self.subTest(source=source):
+                self.assert_reading("He read the poster, and the", "Join up!", f"appeal echoed from the {source}.", MARKS[0], "NARRATOR")
+        for tail in ("cry had been hard to read.", "cry was made hard to read by the rain.", "cry was so faint that only the captain could read it.",
+                     "cry was so faint that most of us could not read it.",
+                     "cry was so faint that everyone struggled to read it.",
+                     "cry was tough to read."):
+            with self.subTest(tail=tail):
+                self.assert_reading("The", "Help!", tail, MARKS[0], "NARRATOR")
+
+    @given(marks=st.sampled_from(MARKS), owner=st.sampled_from(("Nora", "Captain Vane", "her brother")),
+           thing=st.sampled_from(("bell", "boat", "car", "rules")), own=st.sampled_from(("bought", "found", "lost", "wrote")),
+           verb=st.sampled_from(("burned", "changed", "fell", "vanished")),
+           opener=st.sampled_from(("after", "as", "because", "before", "when", "while")),
+           speaker=st.sampled_from(("the captain", "Major Finch", "the old sergeant")))
+    @example(marks='""', owner="Nora", thing="car", own="found", verb="vanished", opener="when", speaker="the captain")
+    def test_an_owned_thing_gives_the_order_only_without_a_verb_of_its_own(self, marks, owner, thing, own, verb, opener, speaker):
+        for lead, role in ((f"The {thing} {owner} {own} {verb} {opener} {speaker} gave the", None),
+                           (f"The {thing} {owner} {own} {opener} {speaker} slept gave the", "NARRATOR")):
+            self.assert_reading(lead, "Stay clear!", "order.", marks, role)
+
     def test_saved_button_reading_from_before_the_relative_rule_can_resume(self):
         text = """Nora chose the "Stop! don't start" button which lit in red."""
         rows = [{"type": "NARRATOR", "text": "Nora chose the"}, {"type": "SPOKEN", "text": "Stop! don't start"},
@@ -2500,3 +2567,65 @@ class QuotedExclamationTests(unittest.TestCase):
                                  [attempt["outcome"] for attempt in attempts], text)
                 if not spoken:
                     self.assertIn("quote_region_misclassified", attempts[0]["failure_codes"], text)
+
+    def test_step1_keeps_quote_evidence_attached_to_its_clause(self):
+        body = "Stay close!"
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("The goalie Nora met after practice gave the", "order.", True),
+                ("The directions Nora wrote after practice gave the", "order.", False),
+                ("The guard I trained before breakfast after sunset gave the", "order.", True),
+                ("The instructions I wrote before breakfast after sunset gave the", "order.", False),
+                ("The guard that Mira trained after the holidays gave the", "order.", True),
+                ("The instructions that Mira wrote after the holidays gave the", "order.", False),
+                ("The guard waited while the wind blew and gave the", "order.", True),
+                ("The guard waited while the printed rules gave the", "order.", False),
+                ("The guard waited while the posters flapped and gave the", "order.", True),
+                ("The", "cry was hard for the children in the back row to read.", False),
+                ("The", "cry was hard for the children in the back row to read aloud.", True),
+                ("She remembered the", "cry that Mira tried to read to some of the children.", True),
+                ("She remembered the", "cry that Mira tried to read to the end and memorize.", False),
+                ("The", "cry was hard for the new guard to read out of breath to the crew.", True),
+                ("The", "cry was hard for the new guard to read out of the damaged handbook.", False),
+                ("In the one hundred and first scene the guard gave the", "order.", False),
+                ("In scene xiv the guard gave the", "order.", False),
+                ("In the second step of the printed directions the guard gave the", "order.", False),
+                ("On the second step of the staircase the guard gave the", "order.", True),
+                ("In row twelve of the printed table the guard gave the", "order.", False),
+                ("In row twelve of the stadium the guard gave the", "order.", True),
+                ("The guard [sketched in charcoal on the poster] gave the", "order.", False),
+                ("The guard (drawn carefully (in blue) on the poster) gave the", "order.", False),
+                ("The guard (her portrait on the poster behind her) gave the", "order.", True),
+                ("The guard, visible on the wall above the gate, gave the", "order.", True),
+                ("The guard, painted across the wall, gave the", "order.", False),
+                ("The ranger [sketched (in blue ink) across the mural] gave the", "order.", False),
+                ("The ranger [her hands stained with blue ink] gave the", "order.", True),
+                ("Captain Ellis van der Meer's assistant gave the", "order.", True),
+                ("Captain Ellis van der Meer's instructions gave the", "order.", False),
+                ("Tess folded the notice, and the", "order was shouted from Nora.", True),
+                ("Tess folded the notice, and the", "order echoed from Exodus.", False),
+                ("Nora folded the notice, and the", "order echoed from Nora.", True),
+                ("Nora folded the notice, and the", "order echoed from her memory.", False),
+                ("Tess folded the notice, and the", "order was shouted in the volunteer's voice.", True),
+                ("Tess folded the notice, and the", "order was shouted from the background of the illustration.", False),
+                ("The placards fell silent...†[1] Captain Nora gave the", "order.", True),
+                ("Captain Nora fell silent...†[1] The placards gave the", "order.", False),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    text = f"{lead} {marks[0]}{body}{marks[1]} {tail}"
+                    spoken_rows = [{"type": "NARRATOR", "text": lead}, {"type": "SPOKEN", "text": body},
+                                   {"type": "NARRATOR", "text": tail}]
+                    narration = [{"type": "NARRATOR", "text": text}]
+                    client = get_client(spoken_rows)
+                    client.chat.completions.create.side_effect = [
+                        client.chat.completions.create.return_value, get_client(narration).chat.completions.create.return_value,
+                    ]
+                    attempts = []
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        rows = tp.segment_chunk_adaptively(client, "stub", text, self.params, attempt_sink=attempts)
+                    self.assertEqual(spoken_rows if spoken else narration,
+                                     [{key: row[key] for key in ("type", "text")} for row in rows])
+                    self.assertEqual(["accepted"] if spoken else ["quality_rejected", "accepted"],
+                                     [attempt["outcome"] for attempt in attempts])
+                    if not spoken:
+                        self.assertIn("quote_region_misclassified", attempts[0]["failure_codes"])
