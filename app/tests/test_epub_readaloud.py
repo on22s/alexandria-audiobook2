@@ -11,7 +11,10 @@ from unittest import mock
 import xml.etree.ElementTree as ET
 
 import alexandria_alignment as alignment
+import nanahoshi_epub_markup_cleanup
+import nanahoshi_epub_navigation_text
 import epub_readaloud as er
+import nanahoshi_epub_text_decode
 import norn_epub_structure
 import norn_epub_xml_safety
 import norn_readaloud_navigation
@@ -1056,7 +1059,7 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                 ('single UTF-16 BOM', auxiliary.decode('utf-8').replace(
                     'encoding="utf-8"', 'encoding="utf-16"', 1).encode('utf-16'), True)):
             with self.subTest(case=label):
-                _, declared_usable = alignment._read_epub_markup(payload, errors='strict')
+                _, declared_usable = nanahoshi_epub_markup_cleanup._read_epub_markup(payload, errors='strict')
                 self.assertIs(usable, declared_usable)
                 built, _ = self._build(_put_member(raw, 'OEBPS/aux.xhtml', payload))
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
@@ -1103,7 +1106,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         from routers.script import extract_epub_text
         utf8 = 'Café señor, crème brûlée, Noël, ça, olé'
         self.assertGreaterEqual(sum(character > '\x7f' for character in utf8),
-                                alignment._UTF8_CONTRADICTION_MIN_SEQUENCES)
+                                nanahoshi_epub_text_decode._UTF8_CONTRADICTION_MIN_SEQUENCES)
         def container(declaration, text=''):
             # ebooklib needs the rootfile's media type.
             return (f'<?xml version="1.0"{declaration}?><container version="1.0" '
@@ -2129,7 +2132,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             ('display:none; display:block() block', True),
         ):
             with self.subTest(style=style):
-                self.assertIs(expected, alignment._is_navigation_display_none(ET.Element('h2', style=style)))
+                self.assertIs(expected, nanahoshi_epub_navigation_text._is_navigation_display_none(ET.Element('h2', style=style)))
 
     def test_navigation_cp1251_competing_readings_quote_resolution(self):
         # One genuine balanced quote plus two mixed quotes with unmatched
@@ -2150,53 +2153,53 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         # Strictly balanced single quotes and mid-word contractions yield exact spans.
         self.assertEqual(
             [(6, 8), (24, 26)],
-            list(alignment._get_cp1251_quoted_ends('‘ПРИМЕР’ завершён. ‘ТЕАТР’ открыт.')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('‘ПРИМЕР’ завершён. ‘ТЕАТР’ открыт.')))
         self.assertEqual(
             [],
-            list(alignment._get_cp1251_quoted_ends("'ПРИМЕР’")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("'ПРИМЕР’")))
         self.assertEqual(
             [],
-            list(alignment._get_cp1251_quoted_ends("'ПРИМЕР’ и ТЕАТР")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("'ПРИМЕР’ и ТЕАТР")))
         self.assertEqual(
             [],
-            list(alignment._get_cp1251_quoted_ends("‘Глава 'ПРИМЕР’ закончена’.")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("‘Глава 'ПРИМЕР’ закончена’.")))
         self.assertEqual(
             [(13, 15)],
-            list(alignment._get_cp1251_quoted_ends("'Глава ‚ПРИМЕР’ закончилась'.")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("'Глава ‚ПРИМЕР’ закончилась'.")))
         self.assertEqual(
             [(21, 23)],
-            list(alignment._get_cp1251_quoted_ends("‘После 'СТУК' и ПРИМЕР’.")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("‘После 'СТУК' и ПРИМЕР’.")))
         self.assertEqual(
             [(6, 8), (26, 28)],
-            list(alignment._get_cp1251_quoted_ends("‘ПРИМЕР’ don't stop. ‘ТЕАТР’ it's open.")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("‘ПРИМЕР’ don't stop. ‘ТЕАТР’ it's open.")))
         self.assertEqual(
             [(6, 8)],
-            list(alignment._get_cp1251_quoted_ends('‘ПРИМЕР’ завершён. Rene\u0301’s book.')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('‘ПРИМЕР’ завершён. Rene\u0301’s book.')))
         self.assertEqual(
             [(6, 8)],
-            list(alignment._get_cp1251_quoted_ends('‘ПРИМЕР’ у п’ятницю.')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('‘ПРИМЕР’ у п’ятницю.')))
         self.assertEqual(
             [(13, 15)],
-            list(alignment._get_cp1251_quoted_ends('‘Глава ‚ПРИМЕР’ закончилась’.')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('‘Глава ‚ПРИМЕР’ закончилась’.')))
         self.assertEqual(
             [(7, 9)],
-            list(alignment._get_cp1251_quoted_ends('a‘ПРИМЕР’!')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('a‘ПРИМЕР’!')))
         self.assertEqual(
             [(11, 13)],
-            list(alignment._get_cp1251_quoted_ends('e\u0301’s ‘ПРИМЕР’')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('e\u0301’s ‘ПРИМЕР’')))
         # Mid-word helper only skips apostrophes between letters (with Mn marks).
         self.assertEqual(
             [],
-            list(alignment._get_cp1251_quoted_ends("‘ПРИМЕР’ 1'a")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("‘ПРИМЕР’ 1'a")))
         self.assertEqual(
             [],
-            list(alignment._get_cp1251_quoted_ends("‘ПРИМЕР’ a'1")))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends("‘ПРИМЕР’ a'1")))
         self.assertEqual(
             [],
-            list(alignment._get_cp1251_quoted_ends('‘ПРИМЕР’ \u0301’a')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('‘ПРИМЕР’ \u0301’a')))
         self.assertEqual(
             [],
-            list(alignment._get_cp1251_quoted_ends('‘ПРИМЕР’ ’word’')))
+            list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends('‘ПРИМЕР’ ’word’')))
         # Any unmatched trailing apostrophe, unmatched closer, curly/straight
         # mismatch, or unclosed opener fails closed and yields nothing.
         for fail_closed_text in (
@@ -2218,7 +2221,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             '‘ПРИМЕР’ и ‘ТЕАТР’ и ‘НАЧАЛО',
         ):
             with self.subTest(fail_closed_text=fail_closed_text):
-                self.assertEqual([], list(alignment._get_cp1251_quoted_ends(fail_closed_text)))
+                self.assertEqual([], list(nanahoshi_epub_text_decode._get_cp1251_quoted_ends(fail_closed_text)))
 
     def test_navigation_cp1251_trailing_apostrophes_fail_closed(self):
         # Mixed UTF-8 with straight-opener/curly-closer quotes (top-level and

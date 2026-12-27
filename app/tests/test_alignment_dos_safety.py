@@ -11,6 +11,9 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import alexandria_alignment as alignment
+import nanahoshi_epub_html_flow
+import nanahoshi_epub_markup_cleanup
+import nanahoshi_epub_navigation_text
 
 
 def _make_exponential_entity_doc(depth, leaf_value='x', fanout=2):
@@ -74,51 +77,51 @@ class EntityExpansionDosTests(unittest.TestCase):
     def test_exponential_entity_chain_is_memoized_and_linear(self):
         doc_clean = _make_exponential_entity_doc(16, leaf_value='x', fanout=2)
         res_clean, calls_clean = self._count_python_calls(
-            lambda: alignment._is_marked_damage_narrated(doc_clean))
+            lambda: nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc_clean))
         self.assertFalse(res_clean)
         self.assertLess(calls_clean, 5000,
                         f'expected memoized entity scan, got {calls_clean} calls')
 
         doc_damaged = _make_exponential_entity_doc(
-            16, leaf_value=alignment._DECODE_DAMAGE_MARK, fanout=2)
+            16, leaf_value=nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK, fanout=2)
         res_damaged, calls_damaged = self._count_python_calls(
-            lambda: alignment._is_marked_damage_narrated(doc_damaged))
+            lambda: nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc_damaged))
         self.assertTrue(res_damaged)
         self.assertLess(calls_damaged, 5000,
                         f'expected memoized entity scan, got {calls_damaged} calls')
 
     def test_deep_exponential_dag_within_depth_cap_resolves_fast(self):
         doc_clean = _make_exponential_entity_doc(40, leaf_value='ok', fanout=10)
-        self.assertFalse(alignment._is_marked_damage_narrated(doc_clean))
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc_clean))
         doc_damaged = _make_exponential_entity_doc(
-            40, leaf_value=alignment._DECODE_DAMAGE_MARK, fanout=10)
-        self.assertTrue(alignment._is_marked_damage_narrated(doc_damaged))
+            40, leaf_value=nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK, fanout=10)
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc_damaged))
 
     def test_entity_chain_1200_does_not_raise_recursion_error(self):
         doc = _make_chain_entity_doc(1200, leaf_value='x')
         # Fail-closed when unresolved_is_narrated=True (default).
-        self.assertTrue(alignment._is_marked_damage_narrated(doc))
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc))
         # The limit applies even when malformed XML can fall back to HTML.
         self.assertTrue(
-            alignment._is_marked_damage_narrated(
+            nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
                 doc, unresolved_is_narrated=False))
 
     def test_cyclic_entity_graph_bounded_and_small_cycles_exact(self):
         # Small direct and 2-node cycles preserve exact semantics.
         self_cycle_clean = '<!DOCTYPE html [<!ENTITY a "ok &a;">]><p>&a;</p>'
-        self.assertFalse(alignment._is_marked_damage_narrated(self_cycle_clean))
-        mark = alignment._DECODE_DAMAGE_MARK
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(self_cycle_clean))
+        mark = nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK
         two_cycle_damaged = (
             f'<!DOCTYPE html [<!ENTITY a "{mark}&b;"><!ENTITY b "&a;">]><p>&a;</p>'
         )
-        self.assertTrue(alignment._is_marked_damage_narrated(two_cycle_damaged))
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(two_cycle_damaged))
         two_cycle_at_least_2 = (
             f'<!DOCTYPE html [<!ENTITY a "{mark}&b;"><!ENTITY b "{mark}&a;">]><p>&a;</p>'
         )
         self.assertTrue(
-            alignment._is_marked_damage_narrated(two_cycle_at_least_2, at_least=2))
+            nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(two_cycle_at_least_2, at_least=2))
         self.assertFalse(
-            alignment._is_marked_damage_narrated(two_cycle_at_least_2, at_least=3))
+            nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(two_cycle_at_least_2, at_least=3))
 
         # Adversarial branching cycle with distinct children must trip the work
         # budget instead of exploring 2**16 paths or recursing forever.
@@ -130,27 +133,27 @@ class EntityExpansionDosTests(unittest.TestCase):
         decls.append('<!ENTITY b15 "&a0;">')
         cyclic_bomb = f'<!DOCTYPE html [{"".join(decls)}]><p>&a0;</p>'
         t0 = time.perf_counter()
-        res_closed = alignment._is_marked_damage_narrated(cyclic_bomb)
+        res_closed = nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(cyclic_bomb)
         dt = time.perf_counter() - t0
         self.assertTrue(res_closed)
         self.assertLess(dt, 1.0)
         self.assertTrue(
-            alignment._is_marked_damage_narrated(
+            nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
                 cyclic_bomb, unresolved_is_narrated=False))
 
     def test_entity_depth_boundary_at_limit(self):
-        limit = alignment._MAX_ENTITY_DEPTH
-        mark = alignment._DECODE_DAMAGE_MARK
+        limit = nanahoshi_epub_html_flow._MAX_ENTITY_DEPTH
+        mark = nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK
         # Chain of length ``limit`` (depth == limit): resolves cleanly.
         at_limit_clean = _make_chain_entity_doc(limit - 1, leaf_value='x')
-        self.assertFalse(alignment._is_marked_damage_narrated(at_limit_clean))
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(at_limit_clean))
         at_limit_damaged = _make_chain_entity_doc(limit - 1, leaf_value=mark)
-        self.assertTrue(alignment._is_marked_damage_narrated(at_limit_damaged))
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(at_limit_damaged))
         # One deeper (depth == limit + 1): hits depth cap -> unresolved.
         over_limit_clean = _make_chain_entity_doc(limit, leaf_value='x')
-        self.assertTrue(alignment._is_marked_damage_narrated(over_limit_clean))
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(over_limit_clean))
         self.assertTrue(
-            alignment._is_marked_damage_narrated(
+            nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
                 over_limit_clean, unresolved_is_narrated=False))
 
     def test_wrong_declaration_is_refused_past_the_depth_limit(self):
@@ -166,17 +169,17 @@ class EntityExpansionDosTests(unittest.TestCase):
 
     def test_two_child_entity_graph_resolves_exactly(self):
         # Each level names two different entities, so only the memo keeps it linear.
-        for leaf, expected in (('x', False), (alignment._DECODE_DAMAGE_MARK, True)):
+        for leaf, expected in (('x', False), (nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK, True)):
             decls = [f'<!ENTITY a0 "{leaf}"><!ENTITY b0 "{leaf}">']
             for i in range(1, 31):
                 decls.append(f'<!ENTITY a{i} "&a{i - 1};&b{i - 1};"><!ENTITY b{i} "&b{i - 1};&a{i - 1};">')
             doc = f'<!DOCTYPE p [{"".join(decls)}]><p>&a30;</p>'
-            self.assertIs(expected, alignment._is_marked_damage_narrated(doc, at_least=2**30))
-            self.assertFalse(alignment._is_marked_damage_narrated(doc, at_least=2**30 + 1))
+            self.assertIs(expected, nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc, at_least=2**30))
+            self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc, at_least=2**30 + 1))
 
     def test_entity_declared_after_a_parameter_reference_is_counted(self):
-        mark = alignment._DECODE_DAMAGE_MARK
-        self.assertTrue(alignment._is_marked_damage_narrated(
+        mark = nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             '<?xml version="1.0" standalone="yes"?><!DOCTYPE p [<!ENTITY a "&b;">'
             f'<!ENTITY % p "&a;"> %p; <!ENTITY b "{mark}">]><p>&a;</p>'))
 
@@ -193,52 +196,52 @@ class EntityExpansionDosTests(unittest.TestCase):
             with self.subTest(prefix=prefix):
                 # Once the end is missing, no later opener can find it either.
                 payload = SearchText(prefix * 40000)
-                self.assertEqual(payload, alignment._strip_entity_unspoken(payload))
+                self.assertEqual(payload, nanahoshi_epub_html_flow._strip_entity_unspoken(payload))
                 self.assertEqual(1, payload.searches)
                 doc = f'<!DOCTYPE html [<!ENTITY r "{payload}">]><p>&r;</p>'
-                self.assertFalse(alignment._is_marked_damage_narrated(doc))
+                self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc))
 
     def test_entity_unspoken_preserves_cdata_and_strips_comments_and_pis(self):
-        mark = alignment._DECODE_DAMAGE_MARK
-        inv = alignment._INVALID_UTF8_BYTE_MARK
+        mark = nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK
+        inv = nanahoshi_epub_html_flow._INVALID_UTF8_BYTE_MARK
         # Comment and PI hide marks; CDATA keeps comment-like text narrated.
-        self.assertFalse(alignment._is_marked_damage_narrated(
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY e "<!-- {mark} --><?pi {mark}?>">]><p>&e;</p>'))
-        self.assertTrue(alignment._is_marked_damage_narrated(
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- {mark} -->]]>">]><p>&e;</p>'))
         # Empty CDATA ends immediately at pos + 9 so a following comment is
         # stripped even when a later literal "]]>" appears.
         self.assertEqual(
             '<![CDATA[]]>  ]]>',
-            alignment._strip_entity_unspoken('<![CDATA[]]> <!-- drop --> ]]>'))
+            nanahoshi_epub_html_flow._strip_entity_unspoken('<![CDATA[]]> <!-- drop --> ]]>'))
         # Negative marks cancel positive marks across nested entities.
-        self.assertFalse(alignment._is_marked_damage_narrated(
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY a "{mark}{inv}"><!ENTITY b "&a;&a;">]><p>&b;</p>'))
-        self.assertTrue(alignment._is_marked_damage_narrated(
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY a "{mark}{mark}{inv}"><!ENTITY b "&a;&a;">]><p>&b;</p>',
             at_least=2))
         # Multiplicity is preserved both on cached leaf hits and non-leaf pops.
-        self.assertTrue(alignment._is_marked_damage_narrated(
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY a "{mark}"><!ENTITY b "&a;&a;&a;">]>'
             '<p>&a;&b;</p>',
             at_least=4))
-        self.assertFalse(alignment._is_marked_damage_narrated(
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY a "{mark}"><!ENTITY b "&a;&a;&a;">]>'
             '<p>&a;&b;</p>',
             at_least=5))
-        self.assertTrue(alignment._is_marked_damage_narrated(
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY a "{mark}"><!ENTITY b "&a;">'
             '<!ENTITY c "&b;&b;&b;">]><p>&c;</p>',
             at_least=3))
-        self.assertFalse(alignment._is_marked_damage_narrated(
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY a "{mark}"><!ENTITY b "&a;">'
             '<!ENTITY c "&b;&b;&b;">]><p>&c;</p>',
             at_least=4))
         # Unclosed comment before closed PI still strips the PI.
-        self.assertFalse(alignment._is_marked_damage_narrated(
+        self.assertFalse(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY e "<!-- open <?pi {mark}?>">]><p>&e;</p>'))
         # Parameter entity referencing a damaged general entity counts as narrated.
-        self.assertTrue(alignment._is_marked_damage_narrated(
+        self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY b "{mark}"><!ENTITY % p "&b;"> %p;]><p>ok</p>'))
 
 
@@ -309,12 +312,12 @@ class NavigationRecursionDosTests(unittest.TestCase):
     def test_deep_windows_1251_navigation_xml_does_not_raise_recursion_error(self):
         nav = _make_deep_nav_xhtml(1500, inner_text='Café', encoding='windows-1251')
         raw = nav.encode('utf-8')
-        result, warnings = alignment._get_navigation_reading(
+        result, warnings = nanahoshi_epub_navigation_text._get_navigation_reading(
             raw, 'nav.xhtml', (), exporting=False)
         self.assertIsInstance(result, bytes)
         self.assertIsInstance(warnings, list)
 
-        headings, labels = alignment._get_navigation_headings_and_labels(nav)
+        headings, labels = nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(nav)
         self.assertEqual(['Café'], headings)
         self.assertEqual([('Café', 'c1.xhtml', True)], labels)
 
@@ -324,13 +327,13 @@ class NavigationRecursionDosTests(unittest.TestCase):
             return _make_deep_nav_xhtml(1).replace(
                 '<ol>', f'<ol><li>{opens}{f"</{tag}>" * depth}</li>')
 
-        limit = alignment._MAX_NAVIGATION_LABEL_NESTING
+        limit = nanahoshi_epub_markup_cleanup._MAX_NAVIGATION_LABEL_NESTING
         for tag in ('h1', 'a'):
             with self.subTest(tag=tag):
-                headings, labels = alignment._get_navigation_headings_and_labels(nav(tag, limit))
+                headings, labels = nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(nav(tag, limit))
                 self.assertIn('a' * limit, headings if tag == 'h1' else [row[0] for row in labels])
                 with self.assertRaisesRegex(ValueError, 'too deeply'):
-                    alignment._get_navigation_headings_and_labels(nav(tag, limit + 1))
+                    nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(nav(tag, limit + 1))
                 raw = nav(tag, 5000).encode()
                 self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(
                     raw, 'nav.xhtml'))
@@ -338,10 +341,10 @@ class NavigationRecursionDosTests(unittest.TestCase):
         for opening, closing in (('<docTitle>', '</docTitle>'), ('<docAuthor>', '</docAuthor>'),
                                  ('<navPoint><navLabel><text>', '</text></navLabel></navPoint>')):
             with self.subTest(opening=opening):
-                alignment._get_navigation_headings_and_labels(
+                nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(
                     ncx.format(opening * limit, closing * limit))
                 with self.assertRaisesRegex(ValueError, 'too deeply'):
-                    alignment._get_navigation_headings_and_labels(
+                    nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(
                         ncx.format(opening * (limit + 1), closing * (limit + 1)))
         # The limit is for navigation. A chapter may nest its links deeper.
         chapter = nav('a', limit + 1)
@@ -353,12 +356,12 @@ class NavigationRecursionDosTests(unittest.TestCase):
         deep = nav.replace('<ol>', nested + '<ol>')
         with patch.object(ET, 'fromstring', side_effect=AssertionError('built an oversized tree')):
             with self.assertRaisesRegex(ValueError, 'too deeply'):
-                alignment._get_navigation_headings_and_labels(deep)
-            self.assertFalse(alignment._is_short_cp1251_cyrillic_tie(
+                nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(deep)
+            self.assertFalse(nanahoshi_epub_navigation_text._is_short_cp1251_cyrillic_tie(
                 deep, deep.encode().decode('cp1251')))
         hidden = nav.replace('<ol>', f'<div hidden="">{nested}</div><ol>')
-        self.assertEqual(alignment._get_navigation_headings_and_labels(nav),
-                         alignment._get_navigation_headings_and_labels(hidden))
+        self.assertEqual(nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(nav),
+                         nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(hidden))
 
     def test_iterative_navigation_helpers_match_visibility_and_tail_rules(self):
         xml = (
@@ -373,17 +376,17 @@ class NavigationRecursionDosTests(unittest.TestCase):
         )
         root = ET.fromstring(xml)
         visible_tags = [
-            el.tag for el in alignment._iter_visible_navigation_elements(root)
+            el.tag for el in nanahoshi_epub_navigation_text._iter_visible_navigation_elements(root)
         ]
         self.assertEqual(['div', 'h1', 'em', 'h2'], visible_tags)
 
         h1 = root.find('h1')
         h1.tail = 'OUTSIDE_H1'
         self.assertEqual('Atail1Btail2tail3',
-                         alignment._get_visible_navigation_text(h1))
+                         nanahoshi_epub_navigation_text._get_visible_navigation_text(h1))
         hidden_div = root.find('div')
         hidden_div.tail = 'OUTSIDE_HIDDEN'
-        self.assertEqual('', alignment._get_visible_navigation_text(hidden_div))
+        self.assertEqual('', nanahoshi_epub_navigation_text._get_visible_navigation_text(hidden_div))
 
 
 if __name__ == '__main__':

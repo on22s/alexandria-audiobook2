@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import alexandria_alignment as alignment
 import alexandria_compare as compare
+import nanahoshi_alignment_text_match
 
 
 class ComparePrescanReuseTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class ComparePrescanReuseTests(unittest.TestCase):
             metadata = root / 'metadata.jsonl'
             metadata.write_text(''.join(json.dumps(row) + '\n' for row in self.entries))
             output = root / 'corrected.jsonl'
-            with patch.object(sys, 'argv', ['compare', '--jsonl', str(metadata), '--source', str(source), '--output', str(output), '--no-auto-anchor', '--threshold', '.9']), patch.object(alignment, 'find_best_match', wraps=alignment.find_best_match) as pre, patch.object(compare, 'find_best_match', wraps=compare.find_best_match) as live, contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sys, 'argv', ['compare', '--jsonl', str(metadata), '--source', str(source), '--output', str(output), '--no-auto-anchor', '--threshold', '.9']), patch.object(nanahoshi_alignment_text_match, 'find_best_match', wraps=nanahoshi_alignment_text_match.find_best_match) as pre, patch.object(compare, 'find_best_match', wraps=compare.find_best_match) as live, contextlib.redirect_stdout(io.StringIO()):
                 compare.main()
             rows = compare.load_jsonl(output)
             self.assertEqual(self.entries, rows)
@@ -86,7 +87,7 @@ class ComparePrescanReuseTests(unittest.TestCase):
                  ((0, 5, .1), (6, 11, .9), (False, True)),
                  ((0, 5, .1), (0, 5, .1), (True, False))]
         for wide, anchor, expected in cases:
-            with self.subTest(expected=expected), patch.object(alignment, 'find_best_match', return_value=(0, 5, .1)), patch.object(alignment, 'realign', return_value=wide), patch.object(alignment, 'find_anchor_position', return_value=anchor), patch.object(alignment, 'trim_span_to_alignment', return_value=(6, 11)):
+            with self.subTest(expected=expected), patch.object(nanahoshi_alignment_text_match, 'find_best_match', return_value=(0, 5, .1)), patch.object(nanahoshi_alignment_text_match, 'realign', return_value=wide), patch.object(nanahoshi_alignment_text_match, 'find_anchor_position', return_value=anchor), patch.object(nanahoshi_alignment_text_match, 'trim_span_to_alignment', return_value=(6, 11)):
                 match = alignment.get_alignment_match(words, source, 0, .9)
                 self.assertEqual(expected, (match.no_source_match, match.reanchored))
                 if match.reanchored:

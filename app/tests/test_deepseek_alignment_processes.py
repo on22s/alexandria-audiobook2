@@ -14,17 +14,18 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 import alexandria_alignment as alignment
 import alexandria_compare as compare
+import nanahoshi_alignment_text_match
 from tests.test_restart_signal_tree import is_live
 ROOT=Path(__file__).resolve().parents[2]
 
 class AlignmentProcessTests(unittest.TestCase):
     def test_grouped_hundreds_preserve_both_alignment_boundaries(self):
         for phrase,number in (('one twenty three',123),('two thirteen',213),('one twenty-three',123),('one hundred twenty three',123),('twenty twenty-four',2024),('twenty five',25)):
-            words=phrase.split();self.assertEqual(number,alignment._parse_number(words));self.assertTrue(alignment._num_eq(words,[str(number)]))
+            words=phrase.split();self.assertEqual(number,nanahoshi_alignment_text_match._parse_number(words));self.assertTrue(nanahoshi_alignment_text_match._num_eq(words,[str(number)]))
             self.assertEqual((0,2),alignment.trim_span_to_alignment(['in',*words],['in',str(number)],0,2))
             self.assertEqual((0,2),alignment.trim_span_to_alignment([*words,'began'],[str(number),'began'],0,2))
         for words,number in ((['one','two','three'],123),(['one','two'],102),(['one','unknown','three'],123)):
-            self.assertFalse(alignment._num_eq(words,[str(number)]))
+            self.assertFalse(nanahoshi_alignment_text_match._num_eq(words,[str(number)]))
 
     def test_quit_preserves_pre_entry_cursor_with_and_without_accepted_prefix(self):
         for prefix in (False,True):
