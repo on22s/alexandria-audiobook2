@@ -5474,8 +5474,13 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 # In `In the hall Nora shouted "Wait!"`, it is speech that ends the sentence.
 _AUTO_FRONTED_QUOTE = re.compile(
     r"(?:^|[.!?…][\"”’')\]]*\s+)(?:above|at|below|beneath|beside|in|inside|near|on|under|upon)\s"
-    rf"(?![^.!?…,;:\"“”]*(?<!that )(?<!which )\b(?:{_REPORTING_VERBS}|called|gasped|muttered|roared|screamed|wrote|yelled)\b)"
-    r"[^.!?…,;:\"“”]*$", re.I)
+    r"(?P<phrase>[^.!?…,;:\"“”]*)$", re.I)
+_AUTO_FRONTED_REPORT = re.compile(
+    rf"\s+(?P<subject>{_REPORTING_SUBJECT}|(?i:an?|my|his|her|our|their|your)\s+[\w’'-]+|(?i:someone|somebody|everyone|everybody))"
+    rf"(?:\s+(?i:[a-z]+ly))?\s+"
+    rf"(?i:{_REPORTING_VERBS}|called|gasped|muttered|roared|screamed|wrote|yelled)"
+    r"(?:\s+(?i:[a-z]+ly))?\s*$")
+_AUTO_FRONTED_RELATIVE = re.compile(r"\s(?:that|which|who|whom|whose)\b", re.I)
 
 
 def _get_auto_quoted_lead(text, spans, index):
@@ -5490,7 +5495,13 @@ def _get_auto_quoted_lead(text, spans, index):
         if end < floor:
             break
         parts.append(text[end + 1:pos])
-        closes = text[end - 1:end] in _SENTENCE_END and not _AUTO_FRONTED_QUOTE.search(text[max(floor, 0):start])
+        closes = text[end - 1:end] in _SENTENCE_END
+        if closes and (fronted := _AUTO_FRONTED_QUOTE.search(text[max(floor, 0):start])):
+            phrase = fronted["phrase"]
+            closes = (not _AUTO_FRONTED_RELATIVE.search(phrase.lstrip())
+                      and (report := _AUTO_FRONTED_REPORT.search(phrase)) is not None
+                      and (_is_auto_plain_speaker_subject(report["subject"])
+                           or report["subject"].casefold() in {"someone", "somebody", "everyone", "everybody"}))
         parts.append(text[end - 1:end] if closes else " ")
         pos = start
     return (text[max(floor, 0):max(pos, 0)] + "".join(reversed(parts)))[-_AUTO_LEAD_WINDOW:]
@@ -12905,7 +12916,8 @@ _AUTO_DUAL_USE_NOUNS = frozenset({
     "retort", "suggestion", "taunt", "threat", "warning",
 })
 _AUTO_MENTAL_NOUNS = frozenset({"fear", "feeling", "idea", "thought", "worry"})
-_AUTO_MEDIA_NOUNS = frozenset({"sound", "voice"})
+# No "sound" here: `a "Bang!" sound` is a noise, and nobody says it.
+_AUTO_MEDIA_NOUNS = frozenset({"voice"})
 _AUTO_UTTERANCE_HEAD = re.compile(
     r"^[ \t]+(?:(?:battle|war|rallying|desperate|distress)[ \t]+)?(?P<head>[a-z]+)(?![\w’'-])", re.I)
 # Retain the relative-clause label rule for native Auto while older policies
@@ -12996,7 +13008,8 @@ _AUTO_FIGURATIVE_VETO = re.compile(
     r"nightmares?|skulls?|souls?|thoughts?|years|childhood|the\s+past)\b",
     re.I,
 )
-_AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | frozenset(
+_AUTO_UNCERTAIN_ADVERBS = "allegedly apparently hypothetically maybe perhaps possibly probably presumably reportedly supposedly"
+_AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | frozenset(_AUTO_UNCERTAIN_ADVERBS.split()) | frozenset(
     "all another any anything both each either every everything few first second third fourth fifth sixth seventh "
     "eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth "
     "twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth one two three four five "
@@ -13016,9 +13029,9 @@ _AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | froze
     "colossians thessalonians hebrews revelation proverbs romans lamentations "
     "amendment badges lights option panel plan standing "
     "did do does had has have is are was were could should would might must shall "
-    "perhaps maybe possibly probably presumably supposedly allegedly reportedly apparently suppose supposing "
+    "guess pity surely suppose supposing "
     "imagine assuming provided providing pretend wish lest whether nearly almost hardly scarcely barely rarely "
-    "seldom never "
+    "seldom never can cannot assume conceivably purportedly theoretically "
     "android chrome excel firefox linux outlook safari slack reuters variety vogue punch".split())
 _AUTO_WRITTEN_WORD_RE = re.compile(
     rf"(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_TEXT_PART_WORDS}|{_AUTO_WRITTEN_VERB_WORDS}|"
@@ -13098,8 +13111,8 @@ _AUTO_SILENT_DELIVERY = re.compile(
     re.I,
 )
 _AUTO_SILENT_DELIVERY_START = re.compile(
-    r"\s*(?:,\s*)?(?:in\s+(?:(?:complete|total)\s+)?silence|silently|wordlessly|"
-    r"without\s+(?:a\s+(?:sound|word)|(?:making|saying|uttering)\s+(?:anything|a\s+(?:single\s+)?(?:sound|word)))|"
+    r"\s*(?:,\s*)?(?:in\s+(?:(?:complete|total)\s+)?silence|silently|wordlessly|with\s+a\s+nod|saying\s+nothing|"
+    r"without\s+(?:a\s+(?:sound|word)(?!\s+(?:from|of)\b)|(?:making|saying|uttering)\s+(?:anything|a\s+(?:single\s+)?(?:sound|word)))|"
     r"mouthing\s+(?:it|the\s+words)|using\s+gestures?)\b",
     re.I,
 )
@@ -13112,7 +13125,7 @@ _AUTO_SUBJECT_AUDIBLE_TAIL = re.compile(
     r"^\s+(?:"
     r"(?:burst(?:s|ed|ing)?|rang|ring(?:s|ing)?|rose|boomed|drifted|floated|wafted|sounded)"
     rf"(?=\s+{_AUTO_PLACE_PREP}\s)|"
-    r"burst(?:s|ed|ing)?\s+(?:forth|out)|(?:rang|ring(?:s|ing)?|boomed|drifted|floated)\s+out|"
+    r"burst(?:s|ed|ing)?\s+(?:forth|out)|(?:rang|ring(?:s|ing)?|boomed|drifted|floated)\s+out(?:\s+in\s+(?:complete|total)\s+silence)?|"
     r"sounded\s+(?:close|faint|loud|near|sharp)|"
     r"(?:pierced|cut\s+through)\s+the\s+(?:air|dark|darkness|fog|mist|night|noise|quiet|silence|stillness)|"
     r"(?:broke|shattered)\s+the\s+(?:quiet|silence|stillness)|"
@@ -13132,11 +13145,11 @@ _AUTO_THOUGHT_TAIL = re.compile(
     r"raced|ran|rang|settled|shot|spun|stayed|stole|struck|stuck|tugged|weighed)\s+"
     r"(?:across|in|inside|into|through|to)\s+(?:his|her|my|our|their|your|(?-i:[A-Z])[\w’'-]*[’']s)\s+"
     r"(?:brains?|chests?|heads?|hearts?|minds?|thoughts?)\b|"
-    r"(?:crossed|entered)\s+(?:his|her|my|our|their|your|(?-i:[A-Z])[\w’'-]*[’']s)\s+minds?\b|"
+    r"(?:crossed|crosses|entered)\s+(?:his|her|my|our|their|your|(?-i:[A-Z])[\w’'-]*[’']s)\s+minds?\b|"
     r"(?:kept|would\s+not\s+stop|couldn[’']t\s+stop)\s+(?:echoing|playing|repeating|ringing|running)\s+"
     r"(?:in|through)\s+(?:his|her|my|our|their|your)\s+(?:heads?|minds?|thoughts?)\b|"
-    r"(?:struck|hit|occurred\s+to)\s+(?:her|him|me|them|us)\b|"
-    r"would\s+not\s+leave\s+(?:his|her|my|our|their|your)\s+(?:heads?|minds?)\b|"
+    r"(?:struck|hit|(?:came|occurred)\s+to)\s+(?:her|him|me|them|us)\b|"
+    r"(?:never\s+left|would\s+not\s+leave)\s+(?:his|her|my|our|their|your)\s+(?:heads?|minds?)\b|"
     r"was\s+(?:all\s+(?:he|she|they|i|we)\s+could\s+think|unspoken|silent)\b"
     r")",
     re.I,
@@ -13159,17 +13172,19 @@ _AUTO_ALOUD_TAIL = re.compile(
 )
 # "Read aloud by nobody" and "hard to read aloud, so she skipped it" take the reading back.
 _AUTO_ALOUD_PHRASE = re.compile(
-    r"(?:\s+(?:(?:just|only)\s+(?:once|twice)\b|"
+    r"(?:\s+(?:(?:just|only)(?:\s+(?:once|twice)\b|(?=\s+(?:at|by|in|to)\b))|"
     r"(?!(?:0|and|as|because|but|few|if|neither|never|no|nobody|none|nor|not|nowhere|only|or|so|than|that|though|unless|until|"
     r"when|which|while|without|yet|zero)\b)[\w’'-]+)){0,8}(?:\s*(?P<stop>[.!?…]|$))?", re.I)
 _AUTO_UNCONFIRMED_READ = re.compile(
-    r"\b(?:allegedly|but|hypothetically|if|in\s+(?:principle|theory)|only\s+in|or\s+so|"
-    r"so\s+(?:nobody|no\s+one)|supposedly|unless)\b", re.I)
+    rf"\b(?:{'|'.join(_AUTO_UNCERTAIN_ADVERBS.split())}|but\b(?!\s+only\s+(?:once|twice)\b)|"
+    r"if|in\s+(?:principle|theory)|or\s+(?:so|(?:was|were|is|are)\s+(?:it|they))|"
+    rf"only\s+in\s+(?:[\w’'-]+\s+){{0,3}}{_AUTO_FIGURATIVE_VETO.pattern}|"
+    r"so\s+(?:nobody|no\s+one)|unless|(?:i|we)\s+(?:guess|suppose|think)(?=\s*[.!?…]?\s*$))\b", re.I)
 _AUTO_VOCATIVE_CLAUSE = re.compile(
     r"ah|attention|aye|easy|fire|good(?:bye|\s+(?:day|evening|god|heavens|lord|morning|night))|"
-    r"hello|help|hey|hi|hold\s+your\s+fire|hurry|no|now|oh|please|quick|quiet|sorry|thanks|thank\s+you|well|yes|"
-    r"(?:what|why)\s+now|(?:is|was)\s+(?:it|that|this)\s+you|"
-    r"(?:come|get|go|halt|listen|look|move|run|step|stop|wait|wake)"
+    r"hello|help|hey|hi|hold\s+your\s+fire|hurry|no|now|oh|please|quick|quiet|sorry|take\s+cover|"
+    r"thanks|thank\s+you|well|yes|are\s+you\s+there|(?:what|why)\s+now|(?:is|was)\s+(?:it|that|this)\s+you|"
+    r"(?:come|get|go|halt|listen|look|move|run|sit|stand|step|stop|wait|wake)"
     r"(?:\s+(?:away|back|down|here|now|out|over|there|up|for\s+me))?",
     re.I,
 )
@@ -13259,9 +13274,11 @@ def _is_auto_plain_speaker_subject(raw_subject):
 def _is_auto_open_delivery(tail, *, named=True):
     """True when the clause ends after the noun, or names only open places, channels, speakers, and listeners."""
     pos = re.match(_AUTO_TAIL_ADVERB, tail, re.I).end()
-    if _AUTO_SILENT_DELIVERY_START.match(tail, pos):
-        return False
-    while not _AUTO_PHRASE_END.match(tail, pos):
+    while True:
+        if _AUTO_SILENT_DELIVERY_START.match(tail, pos):
+            return False
+        if _AUTO_PHRASE_END.match(tail, pos):
+            return True
         step = _AUTO_PLACE_STEP.match(tail, pos)
         if not step:
             return False
@@ -13274,7 +13291,6 @@ def _is_auto_open_delivery(tail, *, named=True):
                 and _is_auto_plain_speaker_subject(step["head"])):
             return False
         pos = step.end()
-    return True
 
 
 def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lead=None, suffix_truncated=False):
@@ -13290,7 +13306,8 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
     # A clipped buffer cannot establish that the sentence has ended.
     if suffix_truncated and not following:
         return False
-    if _is_title_case_phrase(body):
+    # `Help! Help! Help!` is several short sentences and no title.
+    if _is_title_case_phrase(body) and not re.search(r"[!?…]\s+\w", body):
         vocative = body.strip()
         title_address = _AUTO_TITLE_ADDRESS.fullmatch(vocative)
         left, comma, right = vocative[:-1].partition(",")

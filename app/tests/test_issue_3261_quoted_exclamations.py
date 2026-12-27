@@ -772,3 +772,120 @@ class QuotedExclamationTests(unittest.TestCase):
                 with self.subTest(marks=marks, lead=lead, tail=tail):
                     self.assert_step1(lead, "Stay close!", tail, marks, spoken=spoken)
             self.assert_step1("The", "Is That You, Nora?", "thought entered her mind.", marks, spoken=True)
+
+    def test_a_noise_before_sound_stays_with_the_narrator(self):
+        for marks in MARKS:
+            for lead, body, tail in (
+                ("I heard a", "Bang!", "sound from the hall."),
+                ("She heard the", "Click!", "sound from the door."),
+                ("The", "Bang!", "sound rang out."),
+                ("A", "Clang!", "sound echoed down the street."),
+                ("The", "Beep! Beep!", "sounds came from the hall."),
+            ):
+                with self.subTest(marks=marks, lead=lead, body=body):
+                    self.assert_step1(lead, body, tail, marks, spoken=False)
+            self.assert_step1("She heard the", "Who goes there?", "voice from the hall.", marks, spoken=True)
+
+    def test_a_fronted_title_with_a_reporting_word_keeps_its_context(self):
+        for marks in MARKS:
+            for lead, title in (("In the comic called", "Wham!"), ("In the play called", "Watch out!"),
+                                ("In an old book called", "Run!")):
+                previous = f"{lead} {marks[0]}{title}{marks[1]}"
+                with self.subTest(marks=marks, lead=lead):
+                    self.assert_step1(f"{previous} Nora gave the", "Get back!", "order.", marks, spoken=False)
+            for lead in (
+                f"On the sign which clearly said {marks[0]}Exit!{marks[1]} Nora gave the",
+                f"On the sign that clearly said {marks[0]}Exit!{marks[1]} Nora gave the",
+                f"In the note that Nora wrote {marks[0]}Exit!{marks[1]} Nora gave the",
+                f"In the hall the comic called {marks[0]}Wham!{marks[1]} Nora gave the",
+            ):
+                text = f"{lead} {marks[0]}Get back!{marks[1]} order."
+                analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=self.params.auto_quote_roles))
+                self.assertEqual("NARRATOR", analysis["auto_quote_spans"][-1][2])
+            for lead in (
+                'In the hall Nora called "Wait!" The captain gave the',
+                'At dawn he called "Wait!" The captain gave the',
+                'At the gate the boys called "Hurry!" The captain gave the',
+                'Under the bridge a sailor called "Ahoy!" Tom heard the',
+                'In the yard my brother called "Hurry!" The sergeant gave the',
+                'At noon someone called "Stop!" The sergeant gave the',
+            ):
+                with self.subTest(lead=lead):
+                    analysis = next(pq.iter_chunk_quote_analyses([f'{lead} "Halt!" order.'],
+                                                                 auto_quote_roles=self.params.auto_quote_roles))
+                    self.assertIsNone(analysis["auto_quote_spans"][-1][2])
+
+    @given(
+        marks=st.sampled_from(MARKS),
+        place=st.sampled_from(("from the hall", "from the yard", "from the courtyard", "to his men")),
+        manner=st.sampled_from(("wordlessly", "silently", "using gestures", "without a sound", "with a nod",
+                                "saying nothing")),
+    )
+    @example(marks='""', place="from the hall", manner="wordlessly")
+    def test_a_place_does_not_hide_a_silent_manner(self, marks, place, manner):
+        self.assert_step1("Nora gave the", "Stay close!", f"order {place}, {manner}.", marks, spoken=False)
+        self.assert_step1("Nora gave the", "Stay close!", f"order {place}, then stepped back {manner}.",
+                          marks, spoken=True)
+
+    def test_silence_around_a_cry_does_not_mute_it(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("The", "cry rang out in complete silence.", True),
+                ("The", "cry rang out in silence.", False),
+                ("He shouted the", "order, without a word of warning.", True),
+                ("He gave the", "order, without a sound from the men.", True),
+                ("He gave the", "order, without a word.", False),
+                ("He gave the", "order, with a nod.", False),
+                ("He gave the", "order, saying nothing.", False),
+                ("The", "cry rang out, wordlessly.", False),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Stay close!", tail, marks, spoken=spoken)
+
+    def test_plain_uncertainty_does_not_establish_speech(self):
+        for marks in MARKS:
+            for suffix in ("maybe", "perhaps", "possibly", "or was it", "we think", "reportedly", "apparently"):
+                with self.subTest(marks=marks, suffix=suffix):
+                    self.assert_step1("The", "Get back!", f"order was read aloud, {suffix}.", marks, spoken=False)
+            for lead, tail in (
+                ("Guess Nora gave the", "order."),
+                ("Pity Nora gave the", "order."),
+                ("Surely Nora gave the", "order?"),
+                ("Can Nora hear the", "cry?"),
+                ("Cannot Nora hear the", "cry?"),
+                ("Assume Nora gave the", "order."),
+                ("Conceivably Nora gave the", "order."),
+            ):
+                with self.subTest(marks=marks, lead=lead):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=False)
+
+    def test_time_place_and_repetition_can_limit_a_completed_reading(self):
+        for marks in MARKS:
+            for ending in ("only once by the guard", "only at noon", "only in the hall", "but only once"):
+                with self.subTest(marks=marks, ending=ending):
+                    self.assert_step1("The", "Get back!", f"order was read aloud {ending}.", marks, spoken=True)
+            self.assert_step1("The", "Get back!", "order was read aloud only in her head.", marks, spoken=False)
+
+    def test_several_short_sentences_are_no_title(self):
+        for marks in MARKS:
+            for body, spoken in (
+                ("Help! Help! Help!", True), ("Mayday! Mayday! Mayday!", True), ("Fire! Fire! Fire!", True),
+                ("Ah! Miss Vale!", True), ("A Walk in Winter!", False),
+            ):
+                with self.subTest(marks=marks, body=body):
+                    self.assert_step1("The", body, "cry rang out.", marks, spoken=spoken)
+
+    def test_flat_vocatives_and_thought_predicates_are_open(self):
+        for marks in MARKS:
+            for lead, body, tail in (
+                ("She heard the", "Stand Back, Nora!", "cry from the hall."),
+                ("She heard the", "Captain Vale, Take Cover!", "cry from the hall."),
+                ("Nora gave the", "Sit Down, Captain Vale!", "order."),
+                ("The", "Are You There, Nora?", "thought crossed her mind."),
+                ("The", "Stay close!", "thought never left her mind."),
+                ("The", "Stay close!", "thought came to her."),
+                ("The", "Stay close!", "thought crosses her mind."),
+            ):
+                with self.subTest(marks=marks, body=body, tail=tail):
+                    self.assert_step1(lead, body, tail, marks, spoken=True)
+            self.assert_step1("The", "Stay close!", "thought came to life in the novel.", marks, spoken=False)
