@@ -47,6 +47,9 @@ _CONTRACTION_ENDINGS = tuple(
     for unclear in ({"'d": 'would', "'s": 'is'}, {"'d": 'had', "'s": 'has'}))
 # Whisper writes a sound it did not take for speech as [Music], (sighs) or *laughs*.
 _SOUND_NOTE = re.compile(r'\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|\*[^*]{1,80}\*')
+# A period between digits is part of the amount. Commas and hyphens can
+# join a reading, as in "five million, British pounds" or "hash-tag".
+_READING_BREAK = re.compile(r'(?<!\d)\.|\.(?!\d)|[!?;:/…—。！？；：\r\n\v\f\x1c-\x1f\x85\u2028\u2029]')
 _NUMBER_WORDS = frozenset(('zero one two three four five six seven eight nine ten eleven twelve '
     'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty '
     'seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth '
@@ -196,6 +199,13 @@ def _get_amount_start(rows, index):
     return index - 1
 
 
+def _has_reading_break(text, start, stop, *, skip_sound_notes=False):
+    gap = text[start:stop]
+    if skip_sound_notes:
+        gap = _SOUND_NOTE.sub(' ', gap)
+    return bool(_READING_BREAK.search(gap))
+
+
 def _get_currency_amount_start(text, rows, index):
     """Walk left over one amount, keeping punctuation and prose as boundaries."""
     if not index:
@@ -235,17 +245,34 @@ def _get_currency_amount_start(text, rows, index):
     return amount
 
 
-def _get_currency_reading(words, text, rows, index, *, allow_unspecified_dollar=False):
-    """Classify an aligned unit before the general digit ambiguity check."""
-    if not 1 <= len(words) <= 3 or words[-1] not in _CURRENCY_UNITS:
+def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first, last,
+                          *, transcript_notes=None):
+    """Classify an aligned unit. Only a unit from the transcript has note flags."""
+    if not first or not 1 <= len(words) <= 3 or words[-1] not in _CURRENCY_UNITS:
         return None
     amount = _get_currency_amount_start(text, rows, index)
     if amount is None:
         return None
     # Token offsets refer to the original text, including silent characters.
     end = rows[amount - 1][2] if amount else 0
-    prefix = remove_silent_word_characters(text[end:rows[amount][1]])
+    gap = map_word_boundaries_to_spaces(remove_silent_word_characters(text[end:rows[amount][1]]))
+    prefix = gap.rstrip()
     symbol = prefix[-1:]
+    # Check both renderings of the amount, up to the last spoken unit.
+    # Do not include punctuation before the amount or after the unit.
+    begin = first
+    for pos in reversed(range(amount, index)):
+        prior = begin - 1
+        while prior >= 0 and transcript_notes and transcript_notes[prior]:
+            prior -= 1
+        if prior < 0 or unit_rows[prior][0] != rows[pos][0]:
+            break
+        begin = prior
+    split = (_READING_BREAK.search(gap, len(prefix))
+             or _has_reading_break(text, rows[amount][1], rows[index - 1][2])
+             or _has_reading_break(unit_text, unit_rows[begin][1], unit_rows[last][2],
+                                   skip_sound_notes=transcript_notes is not None))
+    reading = 'reading_break' if split else 'numeric_normalization'
     name = ' '.join(words[:-1])
     if symbol == '$' and words[-1] in ('dollar', 'dollars'):
         if amount and prefix == '$':
@@ -253,15 +280,15 @@ def _get_currency_reading(words, text, rows, index, *, allow_unspecified_dollar=
             if named_dollar is None:
                 return 'unknown_dollar_prefix'
             if not name or named_dollar.casefold() == name:
-                return 'numeric_normalization'
+                return reading
         # ASR may omit a qualifier when it writes a bare dollar sign. An
         # inserted qualifier must have a corresponding code in the source.
-        elif not name or (allow_unspecified_dollar and name in _DOLLAR_NAMES):
-            return 'numeric_normalization'
+        elif not name or (transcript_notes is None and name in _DOLLAR_NAMES):
+            return reading
     if symbol == '£' and words[-1] in ('pound', 'pounds') and name in ('', 'british'):
-        return 'numeric_normalization'
+        return reading
     if symbol == '€' and not name and words[-1] in ('euro', 'euros'):
-        return 'numeric_normalization'
+        return reading
     return None
 
 
@@ -292,14 +319,14 @@ def _get_internal_insert_defect(spoken, expected_index, wanted_rows,
     return None
 
 
-def _is_internal_dropped_phrase(region, wanted):
+def _is_internal_dropped_phrase(region, wanted, *, split_reading):
     start, stop = region['expected_from'], region['expected_to']
     if not 0 < start < stop < len(wanted):
         return False
     # Speech preparation spells "$5.50" as "5 dollars and 50 cents" and
     # "CAD$5.00" as "5 Canadian dollars". When Whisper writes "$5.50" or "$5"
     # back, no word is missing from that take.
-    if _has_digit([wanted[start - 1]]):
+    if not split_reading and _has_digit([wanted[start - 1]]):
         if _has_digit([wanted[stop]]) and stop - start <= _DROPPED_DIGIT_GAP_MAX_WORDS:
             return False
         tokens = region['expected_tokens']
@@ -545,20 +572,32 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
         reading = None
         spoken = []
         if kind == 'insert':
-            spoken = [word for offset, word in enumerate(hypothesis, start) if not note_flags[offset]]
-            reading = _get_currency_reading(spoken, wanted_text, wanted_rows, left)
+            spoken_indices = [index for index in range(start, end) if not note_flags[index]]
+            spoken = [observed[index] for index in spoken_indices]
+            if spoken:
+                reading = _get_currency_reading(spoken, wanted_text, wanted_rows, left,
+                    observed_text, observed_rows, start, spoken_indices[-1], transcript_notes=note_flags)
+            if (left < len(wanted) and end < len(observed)
+                    and spoken in (['hashtag'], ['hash', 'tag'], ['hash'])):
+                offset = wanted_rows[left][1]
+                if offset and wanted_text[offset - 1] == '#':
+                    split = _has_reading_break(observed_text, observed_rows[spoken_indices[0]][1],
+                                               observed_rows[end][1], skip_sound_notes=True)
+                    reading = 'reading_break' if split else 'word_boundary_normalization'
         elif kind == 'delete':
             reading = _get_currency_reading(reference, observed_text, observed_rows, start,
-                                            allow_unspecified_dollar=True)
+                wanted_text, wanted_rows, left, right - 1)
         currency = reading == 'numeric_normalization'
-        if currency or _is_numeric(reference + hypothesis):
+        # A digit in a sound note cannot turn an unrelated spoken unit into a number.
+        if currency or (reading is None and _is_numeric(reference + hypothesis)):
             reasons.append('numeric_normalization')
         if (ambiguity.intersection(reference) or
                 any(left < stop and begin < right for begin, stop in ambiguous_expected_regions)):
             reasons.append('pronunciation_projection')
         if any(expected_counts[word] > 1 for word in reference):
             reasons.append('repeated_occurrence_anchor')
-        if kind == 'replace' and _is_word_boundary_resplit(reference, hypothesis):
+        if reading == 'word_boundary_normalization' or (
+                kind == 'replace' and _is_word_boundary_resplit(reference, hypothesis)):
             reasons.append('word_boundary_normalization')
         repeated = kind == 'insert' and any(observed_counts[word] > expected_counts[word] > 0 for word in hypothesis)
         block = dict(kind=kind, expected_from=left, expected_to=right,
@@ -568,15 +607,12 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             ambiguity=reasons, transcript_repetition=bool(repeated))
         blocks.append(block)
         if kind == 'insert':
-            if currency:
+            if currency or reading == 'word_boundary_normalization':
                 continue
-            if reading == 'unknown_dollar_prefix':
+            # A nearby digit must not hide words from a different sentence.
+            if reading in ('unknown_dollar_prefix', 'reading_break'):
                 block['internal_defect'] = 'junk_insertion'
                 continue
-            if left < len(wanted) and spoken in (['hashtag'], ['hash', 'tag'], ['hash']):
-                offset = wanted_rows[left][1]
-                if offset and wanted_text[offset - 1] == '#':
-                    continue
             defect = _get_internal_insert_defect(spoken, left, wanted_rows,
                 start, end, observed, expected_counts, function_words)
             if defect:
@@ -602,7 +638,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                 expected_to=stop,expected_tokens=wanted[begin:stop],observed_tokens=[])
                 for begin,stop in regions]
             dropped=[region for region in blocks[-1]['unambiguous_deletions']
-                     if _is_internal_dropped_phrase(region, wanted)]
+                     if _is_internal_dropped_phrase(region, wanted, split_reading=reading == 'reading_break')]
             if dropped:
                 blocks[-1].update(internal_defect='dropped_phrase', dropped_phrases=dropped)
     return dict(version=1, expected_sha256=_get_digest(expected), transcript_sha256=_get_digest(transcript),

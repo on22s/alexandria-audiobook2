@@ -557,6 +557,7 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
     def test_currency_readings_require_the_unit_and_leave_other_speech_visible(self):
         for written, heard in [
                 ('£½ million','half a million pounds'),('£five million','five million pounds'),
+                ('£ five million','five million pounds'),
                 ('£half a million','half a million pounds'),
                 ('£a quarter million','a quarter million pounds'),
                 ('£a hundred and fifty','a hundred and fifty pounds'),
@@ -578,6 +579,11 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('£twenty five million','twenty five million pounds'),
                 ('£one hundred and twenty five million','one hundred and twenty five million pounds'),
                 ('HK$5 million','5 million [music] Hong Kong dollars'),
+                ('HK$ 5 million','5 million, [music.] Hong Kong dollars.'),
+                ('HK$\t1,500.25 million','1,500.25 million Hong (sighs!) Kong dollars'),
+                ('£5 million','5 [music.] million British pounds'),
+                ('ten. £5 million','ten. 5 million British pounds.'),
+                ('5 million, British pounds','£\u202f5 million'),
                 ('HK$5 million','5 million Hong Kong dollars [music]'),
                 ('HK$5 million','$5 million'),('$5 million','5 million dollars'),
                 ('£five million','5 million pounds'),('5 million US dollars','US$5 million'),
@@ -606,6 +612,8 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('$5 million','5 million Canadian dollars'),('$5 million','5 million US dollars'),
                 ('R$five million','five million dollars'),('MX$five million','five million dollars'),
                 ('R$5 million','5 million dollars'),('MX$1,200','1,200 dollars'),
+                ('MX$\xa05 million','5 million dollars'),
+                ('MX$\u202f5 million','5 million [sound 1] dollars'),
                 ('R\u2060$five million','five million dollars'),
                 ('£half, a million','half a million pounds'),('£one and a new million','one and a new million pounds'),
                 ('£five and a thousand','five and a thousand pounds'),('£one and, a half','one and a half pounds'),
@@ -629,18 +637,62 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         for line in ('She paid for the lamp with $5','$5 was enough for the lamp'):
             first,=get_speech_comparison(line,'Dollars '+line)['differences']
             self.assertNotIn('numeric_normalization',first['ambiguity'])
+        for written, heard, kind in [
+                ('She collected £five million. She filled the sack.',
+                 'She collected five million. [music] British pounds she filled the sack.', 'insert'),
+                ('She collected five million. British pounds filled the sack.',
+                 'She collected £five million. Filled the sack.', 'delete'),
+                ('She collected £five million. She filled the sack.',
+                 'She collected five million British. Pounds she filled the sack.', 'insert'),
+                ('She collected £5 million. She filled the sack.',
+                 'She collected 5. [music] million British pounds she filled the sack.', 'insert'),
+                ('She collected £5 million. She filled the sack.',
+                 'She collected 5 million. [sound 1] British pounds she filled the sack.', 'insert')]:
+            with self.subTest(written=written, heard=heard):
+                result=get_speech_comparison(written,heard)
+                regions=get_corroborated_regions(result,result)
+                self.assertEqual([kind],[region['kind'] for region in regions])
+
+    def test_currency_and_hashtag_readings_stay_in_one_clause(self):
+        line='The guide collected {} before leaving the shop later.'
+        for mark in ('.','!','?',';',':','/','…','—','。','！','？','；','：',
+                     '\n','\r','\v','\f','\x1c','\x85','\u2028','\u2029'):
+            for written, heard, kind in [
+                    ('£5 million',f'5 million [music.]{mark} British pounds','insert'),
+                    ('£5 million',f'5 million British{mark} pounds','insert'),
+                    ('£five million',f'five{mark} million pounds','insert'),
+                    (f'5 British{mark} pounds','£5','delete'),
+                    (f'five{mark} million British pounds','£five million','delete'),
+                    ('5 #winning',f'5 hashtag{mark} Winning','insert'),
+                    ('#winning',f'hash{mark} tag winning','insert')]:
+                with self.subTest(written=written, heard=heard):
+                    result=get_speech_comparison(line.format(written),line.format(heard))
+                    block,=result['differences']
+                    self.assertNotIn('numeric_normalization',block['ambiguity'])
+                    self.assertEqual([kind],[r['kind'] for r in get_corroborated_regions(result,result)])
+            if mark.isspace():
+                for written in (f'£{mark}5 million',f'£5{mark}million'):
+                    with self.subTest(written=written):
+                        result=get_speech_comparison(line.format(written),line.format('5 million pounds'))
+                        self.assertEqual(1,len(get_corroborated_regions(result,result)))
 
     def test_only_an_authored_hash_allows_the_spoken_hashtag(self):
         line='She wrote {} on the bright blue sign.'
         for written, heard, material in [
                 ('#winning','hashtag winning',False),('#winning','hash tag winning',False),
                 ('#winning','[music] hashtag winning',False),
+                ('. #winning','[music.] . hash (sighs!) tag winning',False),
                 ('#winning','hash winning',False),('winning','hash winning',True),
+                ('#winning','hash-tag winning',False),('#winning','Hashtag. Winning',True),
                 ('winning','hashtag winning',True),('#winning','hashtag banana winning',True),
                 ('#winning today','winning hashtag today',True),('#winning','banana winning',True)]:
             with self.subTest(written=written,heard=heard):
                 result=get_speech_comparison(line.format(written),line.format(heard))
                 self.assertEqual('review',result['status'])
+                if not material:
+                    block,=result['differences']
+                    self.assertNotIn('internal_defect',block)
+                    self.assertIn('word_boundary_normalization',block['ambiguity'])
                 self.assertEqual(material,bool(get_corroborated_regions(result,result)))
 
     def test_internal_checks_keep_the_short_line_and_uncertain_number_limits(self):
@@ -994,21 +1046,25 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
             self.assertEqual(plain,block['expected'] or block['observed'])
 
     @given(place=st.sampled_from([('HK','Hong Kong'),('NZ','New Zealand'),('NT','New Taiwan')]),
-           amount=st.integers(1,9999),scale=st.sampled_from(['',' million',' hundred thousand']))
-    @example(place=('HK','Hong Kong'),amount=500,scale='')
-    @example(place=('HK','Hong Kong'),amount=5,scale=' million')
-    @example(place=('NZ','New Zealand'),amount=5,scale=' million')
-    def test_currency_name_in_the_line_is_not_a_repeated_phrase(self, place, amount, scale):
+           amount=st.integers(1,9999),scale=st.sampled_from(['',' million',' hundred thousand']),
+           gap=st.sampled_from(['', ' ', '\xa0', '\u202f']))
+    @example(place=('HK','Hong Kong'),amount=500,scale='',gap='')
+    @example(place=('HK','Hong Kong'),amount=5,scale=' million',gap='')
+    @example(place=('HK','Hong Kong'),amount=5,scale=' million',gap=' ')
+    @example(place=('HK','Hong Kong'),amount=5,scale=' million',gap='\xa0')
+    @example(place=('NZ','New Zealand'),amount=5,scale=' million',gap='')
+    @example(place=('NZ','New Zealand'),amount=5,scale=' million',gap=' ')
+    def test_currency_name_in_the_line_is_not_a_repeated_phrase(self, place, amount, scale, gap):
         code,name=place
         unit='dollar' if amount==1 and not scale else 'dollars'
         for line in ('In '+name+' we paid {} today.',
                      'In '+name+' we paid {} for the lamp before leaving the shop that afternoon.'):
-            result=get_speech_comparison(line.format(code+'$'+str(amount)+scale),
+            result=get_speech_comparison(line.format(code+'$'+gap+str(amount)+scale),
                                          line.format(f'{amount}{scale} {name} {unit}'))
             self.assertEqual('review',result['status'])
             self.assertFalse(any(b.get('internal_defect') for b in result['differences']))
             self.assertEqual([],get_corroborated_regions(result,result))
-            added=get_speech_comparison(line.format('$'+str(amount)+scale),
+            added=get_speech_comparison(line.format('$'+gap+str(amount)+scale),
                                         line.format(f'{amount}{scale} {name} {unit}'))
             self.assertEqual(1,len(get_corroborated_regions(added,added)))
 
