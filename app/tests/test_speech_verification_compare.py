@@ -1175,6 +1175,100 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             for primary, confirmation in (reports, reports[::-1]):
                 self.assertEqual(count, len(get_corroborated_regions(primary, confirmation)))
 
+    def test_currency_swaps_preserve_codes_signs_and_complete_amounts(self):
+        for first, second in (
+            ('CAD +$5', 'AUD +$5'),
+            ('CLP $5', 'ARS $5'),
+            ('$5 CAD', '$5 USD'),
+            ('€5 and 25 cents', '€5 and 50 cents'),
+            ('€5 plus a quarter', '€5 plus a half'),
+            ('±€5', '€5'),
+            ('approximately €5', '€5'),
+        ):
+            self._assert_currency_agreement('£5', first, second, 0)
+        for first, second in (
+            ('CAD +$5', 'CA$5'),
+            ('CAD −$5', 'CAD$-5'),
+            ('$5 CAD', 'CAD$5'),
+        ):
+            self._assert_currency_agreement('£5', first, second, 1)
+        self._assert_currency_agreement('£5,000,125', '€5,000,115', '€5,000,120', 0)
+        self._assert_currency_agreement('£5,000,125', '€5,000,125', '€5,000,125', 1)
+        self._assert_currency_agreement('£5 to £6', '€5 to €-6', '€5 to €+6', 0)
+        self._assert_currency_agreement('£5 to £-6', '€5 to €-6', '€5 to €-6', 2)
+        self._assert_currency_agreement('£5 and the clerk smiled',
+                                        '€5 and the clerk smiled', '€5 and the clerk smiled', 1)
+
+    def test_dollar_codes_keep_their_country_on_either_side_of_the_amount(self):
+        for cad, usd in (('cad', 'usd'), ('CaD', 'UsD'), ('C.A.D.', 'U.S.D.'), ('c.a.d', 'u.s.d'),
+                         ('CA', 'US'), ('C. A. D.', 'U. S. D.')):
+            for gap in (' ', '\u202f', ' [music] '):
+                first, other = '$5' + gap + cad, '$5' + gap + usd
+                self._assert_currency_agreement('£5', first, other, 0)
+                self._assert_currency_agreement('£5', first, 'CA$5', 1)
+                self._assert_currency_agreement('£5', other, other, 1)
+                self._assert_currency_agreement('£5', other, '5 U.S. dollars', 0)
+            self._assert_currency_agreement('£5', cad + ' +$5', usd + ' +$5', 0)
+        for amount in ('5.25', '5,000.25', '5 million'):
+            self._assert_currency_agreement('£' + amount, '$' + amount + ' cad', '$' + amount + ' UsD', 0)
+            self._assert_currency_agreement('£' + amount, '$' + amount + ' cad', 'CA$' + amount, 1)
+        self._assert_currency_agreement('£5', '$5 clp', '$5 ars', 0)
+        self._assert_currency_agreement('£5', '$5 ARS', '$5 ARS', 0)
+        self._assert_currency_agreement('£5', '$5 C.L.P.', '$5 C.L.P.', 0)
+        self._assert_currency_agreement('£5', 'clp $5', 'ars $5', 0)
+        self._assert_currency_agreement('£5', 'CAD +$5 usd', 'CAD$5', 0)
+        self._assert_currency_agreement('£5', 'CAD +$5 usd', 'US$5', 0)
+        self._assert_currency_agreement('£5', 'CAD +$5 cad', 'CAD$5', 1)
+        self._assert_currency_agreement('£5', 'CLP $5 CAD', 'CAD$5', 0)
+        self._assert_currency_agreement('£5', 'at least CAD $-5', 'at least CAD $5', 0)
+        self._assert_currency_agreement('£5', '-AUD +$5', 'AUD +$5', 0)
+        self._assert_currency_agreement('£5', '-AUD +$5', 'AUD -$5', 0)
+        self._assert_currency_agreement('£5', 'minus AUD +$5', 'AUD +$5', 0)
+        self._assert_currency_agreement('£5 to £6', '$5 CAD to $6 CAD', 'CA$5 to CA$6', 2)
+        self._assert_currency_agreement('pay us £5', 'pay us $5', 'pay us $5', 1)
+        self._assert_currency_agreement('NET £5', 'NET $5', '$5', 1)
+        self._assert_currency_agreement('£5', '$5 today', '$5', 1)
+        source = '£5 was the amount on the bill.'
+        dotted = get_speech_comparison(source, '$5 U.S.D. was the amount on the bill.')
+        prefix = get_speech_comparison(source, 'US$5 was the amount on the bill.')
+        self.assertEqual(1, len(get_corroborated_regions(dotted, prefix)))
+        suffix = dotted['differences'][-1]
+        self.assertEqual(['u', 's', 'd'], suffix['observed_tokens'])
+        self.assertEqual([], suffix['material_observed_tokens'])
+        self.assertIn('numeric_normalization', suffix['ambiguity'])
+        prose = get_speech_comparison('She offered us £5 at the market.', 'She offered us $5 at the market.')
+        self.assertEqual([['$5']], [row['observed_tokens'] for row in get_material_regions(prose)])
+        extra = '$5 U.S.D. broken window outside'
+        self._assert_currency_agreement('£5', extra, extra, 2)
+
+    def test_symbol_swaps_compare_minor_units_and_precision_at_both_endpoints(self):
+        for mark in ('~', '±', '∓', '≈', '≃', '≅', 'about ', 'roughly ', 'approx. ', 'at least ', 'over '):
+            self._assert_currency_agreement('£5', mark + '€5', '€5', 0)
+            self._assert_currency_agreement('£5 to £6', '€5 to ' + mark + '€6', '€5 to €6', 0)
+            self._assert_currency_agreement('£5 to £6', mark + '€5 to €6', '€5 to €6', 0)
+        for first, second in (('€5±', '€5'), ('€5-', '€5+'), ('about €-5', 'about €+5'),
+                              ('€5 and about 25 cents', '€5 and about 50 cents'),
+                              ('€5 and 50 cents', '€5'), ('€5 and fifty cents', '€5 and forty cents')):
+            self._assert_currency_agreement('£5', first, second, 0)
+        for mark in ('±', '~', '≈'):
+            self._assert_currency_agreement('£5 to 6', '€5 to ' + mark + '6', '€5 to 6', 0)
+        self._assert_currency_agreement('£5.25', '€5.25', '€5.50', 0)
+        self._assert_currency_agreement('£5.25', '€5.25', '€5.25', 1)
+        self._assert_currency_agreement('£5,000,125', '€5,000.125', '€5,000.125', 0)
+        self._assert_currency_agreement('£5-6', '€5-+6', '€5-+6', 0)
+        self._assert_currency_agreement('£5 to £6', '€5-€6', '€5 to €6', 2)
+        self._assert_currency_agreement('±£5', '€5', '€5', 0)
+        self._assert_currency_agreement('£5', '±€5', '±€5', 0)
+        uncertain = get_speech_comparison('She paid £5 at the market.', 'She paid €±5 at the market.')
+        self.assertEqual('review', uncertain['status'])
+        self.assertIn('numeric_normalization', uncertain['differences'][0]['ambiguity'])
+        self._assert_currency_agreement('£5 and 25 pence', '€5 and 25 cents', '€5 and 25 euros', 0)
+        self._assert_currency_agreement('£5 and 25 pence', '€5 and 25 cents', '€5 and 25 cents', 1)
+        self._assert_currency_agreement('£5 to £6', '€5 to CAD -$6', '€5 to CAD +$6', 0)
+        self._assert_currency_agreement('£5 to £6', '€5 to minus €6', '€5 to plus €6', 0)
+        self._assert_currency_agreement('£5 to £6', '€5 to minus €6', '€5 to negative €6', 1)
+        self._assert_currency_agreement('£5 to £6', '€5 to €+6', '€5 to €+6', 2)
+
     def test_currency_swaps_use_the_explicit_symbol_at_each_aligned_endpoint(self):
         for gap in (' to ', ' through ', '–', '-', ' — '):
             source = '£5' + gap + '£6'
@@ -1804,6 +1898,18 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(amount=st.integers(1, 999), cents=st.integers(1, 98),
+           note=st.sampled_from(('', ' [music]', ' (pause. 7)')))
+    @example(amount=5, cents=25, note='')
+    def test_same_symbol_does_not_corroborate_conflicting_minor_units(self, amount, cents, note):
+        line = 'The broker paid {} at the market that afternoon.'
+        expected = line.format(f'£{amount}')
+        reports = [get_speech_comparison(expected, line.format(f'€{amount}{note} and {value} cents'))
+                   for value in (cents, cents + 1)]
+        first, second = json.loads(json.dumps(reports))
+        self.assertEqual([], get_corroborated_regions(first, second))
+        self.assertEqual([], get_corroborated_regions(second, first))
+
     @given(amount=st.integers(1, 999),
            continuation=st.sampled_from(('/8', ' ½', ' to six', ' through 6', '—+6', ' k', '+')))
     @example(amount=5, continuation='/8')
