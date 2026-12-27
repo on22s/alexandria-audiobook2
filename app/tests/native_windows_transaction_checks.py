@@ -17,12 +17,6 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-import ghislaine_book_path_identity
-import ghislaine_book_journal
-import ghislaine_book_exchange
-import ghislaine_book_workspace_cleanup
-import ghislaine_book_transaction_recovery
-from tests.refactor_patch_helpers import patch_family
 
 
 def _wrong_host_status():
@@ -52,6 +46,12 @@ import source_upload_publication as publication
 from source_upload_stage import UploadPublicationHeldError
 import book_recovery_archive as archive
 import book_state_transaction as books
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 import core
 from routers import script, scripts_library
 import windows_export_staging_directory as windows

@@ -18,7 +18,6 @@ import sys
 import tempfile
 import unittest
 import wave
-import ghislaine_book_workspace_cleanup
 
 APP_DIR = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == 'nt'
@@ -33,6 +32,7 @@ def serve_app():
     import app as application
     import book_state_transaction as books
     import ghislaine_book_transaction_recovery
+    import ghislaine_book_workspace_cleanup
     finish = ghislaine_book_workspace_cleanup._finish_transaction
 
     def stop_before_cleanup(*_args, **_kwargs):
