@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from tests import test_voice_library_transactions as transaction_tests
+from tests.frontend_source import build_frontend_js_dir
 
 routes = transaction_tests.routes
 
@@ -145,7 +146,7 @@ class CastLabelWarningTests(unittest.TestCase):
                 self.assertEqual([], response.json()['warnings'])
 
     def test_actual_ui_handlers_show_escaped_warnings_and_success_counts(self):
-        source = Path(__file__).parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         script = r'''
 const assert = require('assert'), fs = require('fs'), vm = require('vm');
 const source = fs.readFileSync(process.argv[1], 'utf8');

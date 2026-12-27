@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from routers import script
+from tests.frontend_source import build_frontend_js_dir
 
 class BookPreflightJsTests(unittest.TestCase):
     def run_js(self, extra):
@@ -16,7 +17,7 @@ class BookPreflightJsTests(unittest.TestCase):
             script.atomic_json_write({'status': 'failed', 'planned_calls': plan, 'samples': [sample]}, output + '.preflight_manifest.json')
             summary = script.get_completed_book_preflight_summary(output)
         receipt = {'job_id': 'a' * 32, 'status': 'failed', 'source_filename': '<book>.txt', 'source_is_current': False, 'summary': summary}
-        source = Path(__file__).parent.parent / 'static/js/app-core.js'
+        source = build_frontend_js_dir() / 'app-core.js'
         harness = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8'),receipt=JSON.parse(process.argv[2]);
@@ -73,8 +74,9 @@ ctx.confirmIfRemote=async()=>true;await ctx.buildCastList();assert.strictEqual(p
         code = r'''
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
 const staticDir=process.argv[1];
+const corePath=process.argv[2];
 const i18n=fs.readFileSync(path.join(staticDir,'js/app-i18n.js'),'utf8');
-const core=fs.readFileSync(path.join(staticDir,'js/app-core.js'),'utf8');
+const core=fs.readFileSync(corePath,'utf8');
 const slice=(src,a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);assert(i>=0&&j>i,'missing '+a);return src.slice(i,j);};
 const catalogs={};
 for(const loc of ['en','es-419']){
@@ -127,5 +129,5 @@ for(const [locale,override,expectLoc] of [
   assert(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'),`${locale} missing escaped HTML`);
 }
 '''
-        result = subprocess.run(['node', '-e', code, str(static)], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', code, str(static), str(build_frontend_js_dir(static) / 'app-core.js')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)

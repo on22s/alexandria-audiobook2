@@ -3,7 +3,8 @@ from pathlib import Path
 import subprocess
 import unittest
 
-STATIC = Path(__file__).resolve().parent.parent / 'static/js'
+from tests.frontend_source import build_frontend_js_dir
+STATIC = build_frontend_js_dir()
 
 HARNESS = r'''
 const assert = require('assert');

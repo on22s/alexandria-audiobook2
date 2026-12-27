@@ -2,9 +2,10 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 from tests.test_ui_help_js import DOM_FIXTURE
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-audio-channels.js'
+SOURCE = build_frontend_js_dir() / 'app-audio-channels.js'
 SETUP = r'''
 context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
 Object.defineProperty(Element.prototype,'disabled',{get(){return this.hasAttribute('disabled');},set(v){if(v){this.setAttribute('disabled','');}else{this.removeAttribute('disabled');}}});

@@ -22,6 +22,7 @@ import unittest
 
 from tests.test_dropdown_layers import find_browser
 from tests.test_table_themes import extract_function
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 
@@ -48,7 +49,7 @@ def _load_rendered_fixture():
     source = re.sub(r"<script\b[^>]*>.*?</script>", "", source, flags=re.S | re.I)
     source = _inline_stylesheets(source)
     source = source.replace("/static/", STATIC.as_uri() + "/")
-    core = (STATIC / "js/app-core.js").read_text(encoding="utf-8")
+    core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
     theme_list = re.search(r"const THEMES = \[[\s\S]*?\];", core)
     if not theme_list:
         raise RuntimeError("Could not extract THEMES from app-core.js")
@@ -677,7 +678,7 @@ def _load_390_checkbox_fixture():
     source = re.sub(r"<script\b[^>]*>.*?</script>", "", source, flags=re.S | re.I)
     source = _inline_stylesheets(source)
     source = source.replace("/static/", STATIC.as_uri() + "/")
-    core = (STATIC / "js/app-core.js").read_text(encoding="utf-8")
+    core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
     theme_list = re.search(r"const THEMES = \[[\s\S]*?\];", core)
     if not theme_list:
         raise RuntimeError("Could not extract THEMES from app-core.js")

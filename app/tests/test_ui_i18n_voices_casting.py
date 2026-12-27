@@ -111,7 +111,7 @@ class DeleteUndoLocaleTests(LocaleTestCase):
     def test_undo_count_pluralizes_and_repaints_on_live_locale_changes(self):
         self.run_node(self.catalogs_js() + r'''
 const button = addNode({id:'editor-undo-delete'});
-const coreSource = fs.readFileSync(''' + js(str(STATIC / 'js' / 'app-core.js')) + r''','utf8');
+const coreSource = require(''' + js(str(STATIC.parent / 'tests' / 'frontend_source.cjs')) + r''').readCoreSource(''' + js(str(STATIC)) + r''');
 vm.runInContext(coreSource.slice(coreSource.indexOf('let _lastDeleted ='),coreSource.indexOf('let _undoToastSequence =')),context);
 const settingsSource = fs.readFileSync(''' + js(str(STATIC / 'js' / 'app-settings.js')) + r''','utf8');
 vm.runInContext(settingsSource.slice(0,settingsSource.indexOf('// Setup discovery reads labels')),context);
@@ -304,7 +304,12 @@ class VoicesCastingKeyingTests(unittest.TestCase):
         }
         for name, needle in expectations.items():
             with self.subTest(file=name):
-                self.assertIn(needle, (STATIC / 'js' / name).read_text(encoding='utf-8'))
+                if name == 'app-core.js':
+                    from tests.frontend_source import read_core_source
+                    content = read_core_source(STATIC)
+                else:
+                    content = (STATIC / 'js' / name).read_text(encoding='utf-8')
+                self.assertIn(needle, content)
 
 
 if __name__ == '__main__':

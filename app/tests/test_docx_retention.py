@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from docx_retention import get_retained_docx_inventory
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 
 class RetentionTests(unittest.TestCase):
@@ -50,7 +51,7 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(script.MAX_UPLOAD_STORAGE_BYTES, result['quota_limit_bytes'])
 
     def test_ui_plain_text_only(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = DOM_FIXTURE + r'''
 const source=fs.readFileSync(process.argv[1],'utf8');
 const details=new Element('pre',{id:'docx-retained-details'});body.appendChild(details);

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static/js'
 SOURCE = Path(os.environ.get('LIBRARY_INLINE_SOURCE', STATIC / 'app-scripts.js'))
@@ -35,7 +36,7 @@ vm.runInContext(scripts.slice(scripts.indexOf('async function loadSavedScripts()
 vm.runInContext(scripts.slice(scripts.indexOf('async function loadDesignedVoices()'),scripts.indexOf('function invalidateDesignerWork()')),ctx);
 '''
         script = setup + '\n(async()=>{\n' + code + '\n})().catch(e=>{console.error(e);process.exitCode=1;});'
-        result = subprocess.run(['node', '-e', script, str(SOURCE), str(STATIC / 'app-core.js'), json.dumps(payload)], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['node', '-e', script, str(SOURCE), str((build_frontend_js_dir() / 'app-core.js')), json.dumps(payload)], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)
 

@@ -16,6 +16,7 @@ import tts
 from routers import voices as voices_module
 from speaker_traits import get_entry_speaker, get_persona_state_targets
 from tests import test_state_personas as state_persona_tests
+from tests.frontend_source import build_frontend_js_dir
 
 
 def two_state_script():
@@ -486,7 +487,7 @@ class StateCardJsTests(unittest.TestCase):
             self.skipTest("node is not installed")
         tests = Path(__file__).parent
         result = subprocess.run(["node", str(tests / "state_review_fixes_fixture.js"),
-                                 str(tests.parent / "static/js/app-core.js")],
+                                 str((build_frontend_js_dir() / 'app-core.js'))],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("state review fixes verified", result.stdout)

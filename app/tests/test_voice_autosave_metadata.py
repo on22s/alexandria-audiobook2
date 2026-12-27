@@ -7,8 +7,9 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voices
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class VoiceAutosaveMetadataTests(unittest.TestCase):

@@ -420,7 +420,7 @@ class CompletedLogLlmErrorFormattingTests(unittest.TestCase):
 const assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm');
 const staticDir = process.argv[1];
 const i18n = fs.readFileSync(path.join(staticDir, 'js/app-i18n.js'), 'utf8');
-const core = fs.readFileSync(path.join(staticDir, 'js/app-core.js'), 'utf8');
+const core = require(path.join(staticDir, '../tests/frontend_source.cjs')).readCoreSource(staticDir);
 const wb = fs.readFileSync(path.join(staticDir, 'js/app-workbench.js'), 'utf8');
 const slice = (src, a, b) => {
   const i = src.indexOf(a), j = src.indexOf(b, i);

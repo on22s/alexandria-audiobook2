@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from routers import script
 from tests import test_script_recovery as fixtures
 from tests import test_script_recovery_transaction as transactions
+from tests.frontend_source import build_frontend_js_dir
 
 
 class ScriptRecoveryResponseTests(unittest.TestCase):
@@ -61,7 +62,7 @@ vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(pro
 vm.runInContext(src.slice(src.indexOf('window.retryScriptGeneration ='),src.indexOf('// --- Script Batch Mode ---')),ctx);
 (async()=>{await ctx.window.retryScriptGeneration();assert.equal(posts.length,0);confirm=true;await ctx.window.retryScriptGeneration();assert.equal(posts.length,1);assert.equal(posts[0].data.legacy_checkpoint_token,'a'.repeat(64));assert.equal(posts[0].data.legacy_book_token,'b'.repeat(64));})().catch(e=>{console.error(e);process.exit(1)});
 """
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -86,7 +87,7 @@ for(const pass of ['segment','attribute','instruct']){
 }
 ctx.renderScriptRecovery(null);assert.strictEqual(panel.innerHTML,'');assert.strictEqual(panel.style.display,'none');
 """
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -96,7 +97,7 @@ ctx.renderScriptRecovery(null);assert.strictEqual(panel.innerHTML,'');assert.str
         code = r"""
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
 const staticDir=process.argv[1];
-const core=fs.readFileSync(path.join(staticDir,'js','app-core.js'),'utf8');
+const core=require(path.join(staticDir,'../tests/frontend_source.cjs')).readCoreSource(staticDir);
 const i18n=fs.readFileSync(path.join(staticDir,'js','app-i18n.js'),'utf8');
 const catalogs={};
 for(const loc of ['en','es-419','ja','zh-CN']){
@@ -402,7 +403,7 @@ for(const loc of ['en','es-419','ja','zh-CN','qps-ploc']){
             self.assertEqual(200, responses[0].status_code)
 
     def test_real_ui_handler_uses_one_request_and_preserves_controls(self):
-        source = Path(__file__).parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         js = r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8');
@@ -443,7 +444,7 @@ const handler=source.slice(source.indexOf('function scriptRecoveryContextMatches
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_fenced_recovery_surfaces_server_detail_and_start_over(self):
-        source = Path(__file__).parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         js = r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8');

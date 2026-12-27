@@ -18,9 +18,10 @@ from tests.test_external_tts_capabilities import (
     schema,
 )
 from utils import atomic_json_write
+from tests.frontend_source import build_frontend_js_dir
 
 APP_DIR = Path(__file__).resolve().parent.parent
-APP_CORE_JS = APP_DIR / "static" / "js" / "app-core.js"
+APP_CORE_JS = (build_frontend_js_dir() / 'app-core.js')
 APP_WORKBENCH_JS = APP_DIR / "static" / "js" / "app-workbench.js"
 APP_TTS_CAP_JS = APP_DIR / "static" / "js" / "app-tts-capabilities.js"
 

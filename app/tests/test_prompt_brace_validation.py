@@ -465,7 +465,7 @@ const ctx = {console, document: {documentElement: {setAttribute(){}}, getElement
 vm.createContext(ctx);
 const run = c => vm.runInContext(c, ctx);
 run(fs.readFileSync(path.join(jsRoot, 'app-i18n.js'), 'utf8'));
-const core = fs.readFileSync(path.join(jsRoot, 'app-core.js'), 'utf8');
+const core = require(path.join(jsRoot, '../../tests/frontend_source.cjs')).readCoreSource(path.join(jsRoot, '..'));
 run(core.slice(core.indexOf('function formatServerValues('), core.indexOf('function setFieldFeedback(')));
 for (const loc of ['es-419', 'ja', 'zh-CN']) {
   const raw = JSON.parse(fs.readFileSync(path.join(i18nDir, `ui.${loc}.json`), 'utf8'));

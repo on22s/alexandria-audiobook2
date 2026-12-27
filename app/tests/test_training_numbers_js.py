@@ -7,7 +7,8 @@ import unittest
 from pydantic import ValidationError
 from routers.lora import LoraTrainingRequest
 
-SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-training.js'
+from tests.frontend_source import build_frontend_js_dir
+SOURCE=build_frontend_js_dir()/'app-training.js'
 
 
 class TrainingNumericRequestJsTests(unittest.TestCase):

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import script
+from tests.frontend_source import build_frontend_js_dir
 
 
 class DeliveryReviewJsTests(unittest.TestCase):
@@ -21,7 +22,7 @@ class DeliveryReviewJsTests(unittest.TestCase):
                 response = http.get('/api/annotated_script/delivery_review')
                 self.assertEqual(200, response.status_code)
                 native = response.json()
-        source = Path(__file__).parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         harness = r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8'),native=JSON.parse(process.argv[2]);

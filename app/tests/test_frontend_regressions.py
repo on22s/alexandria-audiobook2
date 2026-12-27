@@ -12,6 +12,7 @@ import config_settings
 import three_pass_generate as tp
 import utils
 from fastapi.testclient import TestClient
+from tests.frontend_source import build_frontend_js_dir, read_core_source
 
 # Frontend JS was split out of index.html's one inline <script> into a few
 # static/js/app-*.js files (kept in their original relative order) to reduce
@@ -21,7 +22,15 @@ from fastapi.testclient import TestClient
 # files, without each test needing to know about the new layout.
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 _FRONTEND_JS_FILES = (
-    "app-core.js", "app-scripts.js", "app-training.js",
+    "app-core.js", "app-eris-setup.js", "app-eris-script-source.js",
+    "app-eris-script-generate.js", "app-eris-script-runs.js", "app-eris-review.js",
+    "app-eris-cast-list.js", "app-eris-review-progress.js", "app-eris-personas.js",
+    "app-eris-voice-cards.js", "app-eris-voice-actions.js",
+    "app-eris-voice-suggestions.js", "app-eris-cast-series.js",
+    "app-eris-voice-states.js", "app-eris-voice-save.js",
+    "app-eris-editor-integrity.js", "app-eris-editor.js", "app-eris-export.js",
+    "app-eris-task-polling.js",
+    "app-scripts.js", "app-training.js",
     "app-workbench.js", "app-voicelab.js", "app-reports.js", "app-help.js",
 )
 
@@ -518,7 +527,7 @@ async function run(castError){
  assert.strictEqual(r.errors.length,1);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
-        result = subprocess.run(['node', '-e', script, str(_STATIC_DIR / 'js/app-core.js')],
+        result = subprocess.run(['node', '-e', script, str(build_frontend_js_dir(_STATIC_DIR) / 'app-core.js')],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
@@ -595,7 +604,7 @@ vm.runInContext(source.slice(removeStart,source.indexOf('// Voices tab:',removeS
  assert.strictEqual(calls[1],'refresh');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
-        result = subprocess.run(['node', '-e', script, str(_STATIC_DIR / 'js/app-core.js')],
+        result = subprocess.run(['node', '-e', script, str(build_frontend_js_dir(_STATIC_DIR) / 'app-core.js')],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
@@ -731,7 +740,7 @@ class VoiceCardScopeTests(unittest.TestCase):
 
     @staticmethod
     def _voice_card_body():
-        lines = (_STATIC_DIR / "js" / "app-core.js").read_text(encoding="utf-8").split("\n")
+        lines = read_core_source(_STATIC_DIR).split("\n")
         start = next(i for i, l in enumerate(lines) if "function createVoiceCard(" in l)
         end = next(i for i in range(start + 1, len(lines)) if lines[i] == "        }")
         return start + 1, lines[start:end + 1]
@@ -806,7 +815,7 @@ for (const [model, expected] of cases) {
 }
 console.log(JSON.stringify(results));
 """
-        source = _STATIC_DIR / "js/app-core.js"
+        source = build_frontend_js_dir(_STATIC_DIR) / "app-core.js"
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
         configs = json.loads(result.stdout)
@@ -895,5 +904,5 @@ for (const previous of ['local','remote']) {
     }
 }
 """
-        result = subprocess.run(["node", "-e", script, str(_STATIC_DIR / "js/app-core.js")], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", script, str(build_frontend_js_dir(_STATIC_DIR) / "app-core.js")], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)

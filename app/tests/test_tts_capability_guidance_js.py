@@ -55,7 +55,8 @@ const core=fs.readFileSync(process.argv[1].replace('app-tts-capabilities.js','ap
 choice.value='design';context.toggleVoiceType(choice);assert.equal(saves,1);assert.equal(card.querySelector('.tts-capability-notice').hidden,false);assert.equal(card.querySelector('.design-opts').style.display,'block');assert.equal(choice.value,'design');
 context.setTtsCapabilityModes(null);assert.equal(choice.checked,true);assert.match(card.querySelector('.tts-capability-notice').textContent,/capabilities unavailable/);assert(!choice.hasAttribute('aria-description'));assert.match(document.getElementById('tts-capability-summary').textContent,/unavailable/);
 '''
-        result = subprocess.run(['node', '-e', code, str(STATIC/'js/app-tts-capabilities.js')], capture_output=True, text=True, timeout=15)
+        from tests.frontend_source import build_frontend_js_dir
+        result = subprocess.run(['node', '-e', code, str(build_frontend_js_dir(STATIC)/'app-tts-capabilities.js')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0,result.returncode,result.stderr)
 
     def run_external_capabilities_case(self, script_body):
@@ -78,7 +79,8 @@ load();
 if (typeof context.setTtsSavedMode === 'function') { context.setTtsSavedMode('external'); }
 '''
         code = DOM_FIXTURE + setup + '\n(async () => {\n' + script_body + '\n})().catch(error => { console.error(error); process.exitCode = 1; });'
-        result = subprocess.run(['node', '-e', code, str(STATIC/'js/app-tts-capabilities.js')], capture_output=True, text=True, timeout=15)
+        from tests.frontend_source import build_frontend_js_dir
+        result = subprocess.run(['node', '-e', code, str(build_frontend_js_dir(STATIC)/'app-tts-capabilities.js')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_external_capabilities_check_is_explicit_and_renders_report(self):

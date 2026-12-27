@@ -1763,7 +1763,7 @@ def _init_batch_state(state: dict, logs: list, tasks: list) -> None:
 # finished batch count that otherwise stays the newest progress marker for
 # the whole, potentially long, merge call. One definition, used by the
 # producers (review_script.py) and every reader (_compute_eta here,
-# routers/script.py's stage hint, static/js/app-core.js's ACTIVITY_MARKER).
+# routers/script.py's stage hint, static/js/app-eris-task-polling.js's ACTIVITY_MARKER).
 SPEAKER_MERGE_MARKER = "Merging duplicate names:"
 # find_nicknames.py prints each alias's evidence on one line with this marker.
 # The evidence often quotes the book, so the line stays out of the task log

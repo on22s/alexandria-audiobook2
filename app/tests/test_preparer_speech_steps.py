@@ -21,6 +21,7 @@ import preparer_speaker_packages
 import whisper_cpp_runtime
 from routers import preparer as routes
 from tests.test_preparer_batch_settings import RouteCase
+from tests.frontend_source import build_frontend_js_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGLISH, MULTILINGUAL, LARGE_V3 = 51864, 51865, 51866  # Read from the real model files.
@@ -399,7 +400,7 @@ const run = async (answer, chosen) => {
             [["full", [False, False, False], True, {}], ready],
             [["auto", [False, False, False], True, {}], ready],
             [["full", [False, False, False], True, {}], ready]], json.loads(result.stdout))
-        core = (static / "js/app-core.js").read_text(encoding="utf-8")
+        core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
         opened = core.split("selectedLink.dataset.tab === 'preparer'")[1].split("} else if")[0]
         self.assertIn("loadPreparerSpeakerPackages();", opened)
 

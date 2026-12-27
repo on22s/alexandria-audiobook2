@@ -19,9 +19,10 @@ from hypothesis import example, given, strategies as st
 from project import ProjectManager
 from routers import voices
 from tests import hypothesis_profile
+from tests.frontend_source import build_frontend_js_dir
 
 APP_DIR = Path(__file__).resolve().parent.parent
-CORE_JS = APP_DIR / "static" / "js" / "app-core.js"
+CORE_JS = (build_frontend_js_dir() / 'app-core.js')
 PAGE_FIXTURE = Path(__file__).resolve().with_name("voice_card_page_save_fixture.js")
 
 BUILTIN_MODELS = [

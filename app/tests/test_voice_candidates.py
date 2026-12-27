@@ -23,6 +23,7 @@ from tests.test_voice_design_text_range import FakeEngine
 import tts
 import voice_candidates
 from voice_candidates import get_entry_using_candidate, get_entry_with_current_candidate, get_voice_candidate
+from tests.frontend_source import build_frontend_js_dir
 
 DESIGNED = {"type": "clone", "ref_audio": "designed_voices/persona/new/preview.wav",
             "ref_text": "Bring the second lantern.", "description": "Bright, quick voice.",
@@ -459,7 +460,7 @@ class NewestFirstListTests(unittest.TestCase):
     """#1300, through the real app-core.js functions in node."""
 
     def test_newest_first_with_ranked_runs_in_rank_order_and_in_use_marked(self):
-        core = Path(__file__).resolve().parent.parent / "static/js/app-core.js"
+        core = (build_frontend_js_dir() / 'app-core.js')
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(process.argv[1],'utf8');
 const c={window:{},escapeHtml:x=>String(x),getInlineStringArgument:x=>JSON.stringify(x),getLocalAudioUrl:p=>'/'+p,getLoraModelsById:()=>new Map()};vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]]));
@@ -491,7 +492,7 @@ class CandidatePlaybackTests(unittest.TestCase):
     """#1299: one Play/Stop button per candidate, one candidate playing at a time."""
 
     def test_play_stop_switches_and_only_one_candidate_plays(self):
-        core = Path(__file__).resolve().parent.parent / "static/js/app-core.js"
+        core = (build_frontend_js_dir() / 'app-core.js')
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(process.argv[1],'utf8');
 const played=[];

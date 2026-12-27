@@ -8,9 +8,11 @@ import threading
 import time
 import unittest
 from unittest.mock import Mock, call, patch
+from tests.frontend_source import build_frontend_js_dir
 
 
-SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-workbench.js"
+from tests.frontend_source import build_frontend_js_dir
+SOURCE = build_frontend_js_dir() / "app-workbench.js"
 
 
 class _NeverStartingNode:
@@ -916,7 +918,7 @@ setScenarioPhase('scenario-complete');
         with tempfile.TemporaryDirectory() as ready_root:
             ready = Path(ready_root) / 'scenario-start'
             process = subprocess.Popen(
-                ["node", "-e", script, str(SOURCE), str(SOURCE.with_name("app-core.js"))],
+                ["node", "-e", script, str(SOURCE), str((build_frontend_js_dir() / 'app-core.js'))],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 env={**os.environ, 'AA2_SCENARIO_READY': str(ready)})
             _await_node_scenario_start(process, ready, startup_timeout=startup_timeout)

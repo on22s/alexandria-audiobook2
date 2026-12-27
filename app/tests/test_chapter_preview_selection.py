@@ -10,9 +10,10 @@ from fastapi.testclient import TestClient
 import project
 from routers import editor
 from tests import test_chapter_export as fixtures
+from tests.frontend_source import build_frontend_js_dir
 
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class ChapterPreviewSelectionTests(unittest.TestCase):

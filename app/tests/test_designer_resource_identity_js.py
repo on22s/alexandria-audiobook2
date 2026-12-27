@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voice_design
 from tests.test_designer_response_identity_js import SETUP, SOURCE as DEFAULT_SOURCE
+from tests.frontend_source import build_frontend_js_dir
 
 SOURCE = Path(os.environ.get('DESIGN_IDENTITY_SOURCE', DEFAULT_SOURCE))
 
@@ -18,7 +19,7 @@ SOURCE = Path(os.environ.get('DESIGN_IDENTITY_SOURCE', DEFAULT_SOURCE))
 class DesignerResourceIdentityJsTests(unittest.TestCase):
     def run_js(self, code):
         script = SETUP + '\n(async()=>{\n' + code + '\n})().catch(e=>{console.error(e);process.exitCode=1;});'
-        result = subprocess.run(['node', '-e', script, str(SOURCE), str(DEFAULT_SOURCE.with_name('app-core.js'))], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['node', '-e', script, str(SOURCE), str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)
         return result.stdout
 

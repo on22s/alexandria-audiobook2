@@ -13,6 +13,7 @@ from speaker_traits import (get_persona_state_targets, get_persona_state_entries
                             get_persona_state_chunk_indices)
 from tests import test_state_personas as fixtures
 from tests.test_state_personas import state_script
+from tests.frontend_source import build_frontend_js_dir
 
 
 class StateEvidenceRegressionTests(unittest.TestCase):
@@ -166,7 +167,7 @@ class StateApiCandidateRegressionTests(unittest.TestCase):
             snapshot = client.get('/api/voice_config/snapshot').json()
             tests = Path(__file__).parent
             result = subprocess.run(['node', str(tests / 'state_persona_style_roundtrip_fixture.js'),
-                str(tests.parent / 'static/js/app-core.js'), '--empty-seed'],
+                str((build_frontend_js_dir() / 'app-core.js')), '--empty-seed'],
                 input=json.dumps(snapshot), capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stderr)
             payload = json.loads(result.stdout)
@@ -309,5 +310,5 @@ class StateCandidateUiTests(unittest.TestCase):
     def test_real_handlers_backup_pending_characters_and_report_empty_suggestions(self):
         tests = Path(__file__).parent
         result = subprocess.run(['node', str(tests / 'state_candidate_regressions_fixture.js'),
-                                 str(tests.parent / 'static/js/app-core.js')], capture_output=True, text=True, timeout=20)
+                                 str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

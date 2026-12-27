@@ -487,7 +487,8 @@ class SingleVoiceAssetDescriptorTests(unittest.TestCase):
         # and the per-card Ready controls remain.
         self.assertIn('previewSingleVoiceBook', js)
         self.assertIn('previewSingleVoiceBook', html)
-        self.assertIn('voice-ready', (Path(__file__).resolve().parent.parent / 'static/js/app-core.js').read_text(encoding='utf-8'))
+        from tests.frontend_source import read_core_source
+        self.assertIn('voice-ready', read_core_source())
 
     def test_direct_source_asset_still_validates_proposals(self):
         with self.assertRaises(Exception) as cm:

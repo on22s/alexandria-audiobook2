@@ -13,6 +13,7 @@ from unittest.mock import patch
 import core
 import review_script as review
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
+from tests.frontend_source import build_frontend_js_dir
 
 
 def get_stats(**values):
@@ -340,7 +341,7 @@ class ReviewAccountingTests(unittest.TestCase):
                 self.assertEqual(core.get_review_accounting_warning(stats), stats['accounting_warning'])
 
     def test_actual_frontend_displays_supplied_warning_and_escapes_live_totals(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         stats = core._combine_pass_stats({'total_changes': 3, 'text_changed': 1,
             'speaker_changed': 2, 'accounting_unverified': True})
         stats['books_done'] = 1

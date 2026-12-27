@@ -19,6 +19,7 @@ import core
 import generate_script
 import review_script
 from routers import script
+from tests.frontend_source import build_frontend_js_dir
 
 
 def _entries(*speakers):
@@ -294,7 +295,7 @@ class FrontendActivityMarkerParityTests(unittest.TestCase):
     it has to be repeated, so pin it to the Python constant (Rule 15)."""
 
     def test_activity_marker_literal_carries_the_python_marker(self):
-        source = (Path(__file__).resolve().parent.parent / "static/js/app-core.js").read_text(
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(
             encoding="utf-8")
         line = next(line for line in source.splitlines() if "const ACTIVITY_MARKER" in line)
         self.assertIn(core.SPEAKER_MERGE_MARKER + " ", line)

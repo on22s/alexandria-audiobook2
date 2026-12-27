@@ -5,10 +5,11 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.frontend_source import build_frontend_js_dir
 from tests.test_ui_help_js import DOM_FIXTURE
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
-JS_DIR = STATIC / 'js'
+JS_DIR = build_frontend_js_dir(STATIC)
 I18N_DIR = STATIC / 'i18n'
 
 

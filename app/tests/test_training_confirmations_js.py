@@ -3,9 +3,10 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 SOURCE = Path(os.environ.get('TRAINING_CONFIRM_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-training.js'))
-CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 SETUP = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8'),core=fs.readFileSync(process.argv[2],'utf8');

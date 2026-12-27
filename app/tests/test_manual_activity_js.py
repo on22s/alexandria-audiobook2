@@ -2,9 +2,10 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 class ManualActivityTests(unittest.TestCase):
     def test_paused_task_hides_model_wait_and_eta_until_resumed(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         script=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');const c={Date:{now:()=>50000},formatDuration:n=>n+'s'};vm.createContext(c);const a=s.indexOf('const ACTIVITY_MARKER');vm.runInContext(s.slice(a,s.indexOf('// Every task',a)),c);
 const el={},track={count:1,changedAt:20000},status={running:true,paused:true,logs:['[PAUSED]'],eta:{eta_seconds:20}};
@@ -15,7 +16,7 @@ status.manual_request=null;status.paused=false;status.logs.push('[RESUMED]');c.r
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_pending_reply_is_announced_without_model_wait_or_running_eta(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         script=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');const c={Date:{now:()=>50000},formatDuration:n=>n+'s'};vm.createContext(c);const a=s.indexOf('const ACTIVITY_MARKER');vm.runInContext(s.slice(a,s.indexOf('// Every task',a)),c);
 const el={},status={running:true,logs:[],eta:{eta_seconds:20},manual_request:{id:'one'}};c.renderActivity(el,status,{count:0,changedAt:20000});assert.match(el.textContent,/your reply/);assert.match(el.textContent,/top of the page/);assert(!el.textContent.includes('waiting on the model'));assert(!el.textContent.includes('left'));assert.equal(el.hidden,false);
@@ -25,7 +26,7 @@ status.manual_request=null;c.renderActivity(el,status,{count:0,changedAt:20000})
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
 
     def test_speaker_merge_stage_replaces_the_finished_review_batch_count(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         script=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');const c={Date:{now:()=>50000},formatDuration:n=>n+'s'};vm.createContext(c);const a=s.indexOf('const ACTIVITY_MARKER');vm.runInContext(s.slice(a,s.indexOf('// Every task',a)),c);
 const el={},status={running:true,logs:['Reviewing batch 5/5 (3 entries)...'],eta:{eta_seconds:null}};c.renderActivity(el,status,{count:1,changedAt:50000});assert.match(el.textContent,/Reviewing batch 5\/5/);

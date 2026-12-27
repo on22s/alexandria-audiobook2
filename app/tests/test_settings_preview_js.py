@@ -5,6 +5,7 @@ import subprocess
 import unittest
 from tests.test_ui_help_js import DOM_FIXTURE
 from tests import test_prompt_preset_transactions_js as actions
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC=Path(__file__).resolve().parent.parent/'static'
 SETUP=r'''
@@ -62,7 +63,7 @@ seed();let invalidations=0;context.window.invalidateSetupPreview=()=>invalidatio
 context.applyPromptPreset(0);assert.strictEqual(invalidations,1);context.applyPassPromptPreset('pass1',0);assert.strictEqual(invalidations,2);
 '''
         actions.PromptPresetTransactionTests().run_case(code)
-        core=(STATIC/'js/app-core.js').read_text()
+        core=((build_frontend_js_dir() / 'app-core.js')).read_text()
         for signature in ['function applyGenerationSettings(g) {','function populateLlmInputs(mode) {']:
             self.assertIn('window.invalidateSetupPreview?.();',core[core.index(signature):core.index(signature)+140])
         self.assertIn('window.invalidateSetupPreview?.();\n            configSavePending = true;',core)

@@ -123,7 +123,8 @@ class TestDesignTypeIsExcludedFromTheOneVoiceClaim(unittest.TestCase):
             return fh.read()
 
     def test_design_voice_type_keeps_the_random_per_line_sentinel(self):
-        src = self._source(os.path.join("static", "js", "app-core.js"))
+        from tests.frontend_source import read_core_source
+        src = read_core_source()
         start = src.index("} else if (type === 'design') {")
         end = src.index("\n                }", start)
         design_branch = src[start:end]

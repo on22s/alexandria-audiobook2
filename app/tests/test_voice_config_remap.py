@@ -18,6 +18,7 @@ from lora_evidence import GENERATION_FILES
 from repair_voice_config import apply_unseeded_voice_seeds
 import review_script as review
 from tests.test_support import skip_unless_symlink
+from tests.frontend_source import build_frontend_js_dir
 
 
 def _cfg(values):
@@ -483,7 +484,7 @@ class ChosenVoiceTests(unittest.TestCase):
                                      {key: value for key, value in card.items() if key in review._CARD_VOICE_FIELDS})
 
     def test_the_voice_that_nobody_chose_is_the_first_one_of_the_page(self):
-        page = (Path(review.__file__).parent / "static/js/app-core.js").read_text(encoding="utf-8")
+        page = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
         self.assertEqual(review._PAGE_DEFAULT_VOICE, re.search(r'const AVAILABLE_VOICES = \["(\w+)"', page).group(1))
 
     def test_a_preset_that_was_picked_on_the_page_is_never_replaced(self):

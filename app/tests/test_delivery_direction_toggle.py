@@ -15,7 +15,8 @@ import pass_quality
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 INDEX_HTML_PATH = STATIC_DIR / "index.html"
-APP_CORE_PATH = STATIC_DIR / "js" / "app-core.js"
+from tests.frontend_source import build_frontend_js_dir
+APP_CORE_PATH = build_frontend_js_dir(STATIC_DIR) / "app-core.js"
 APP_HELP_PATH = STATIC_DIR / "js" / "app-help.js"
 
 SELECT_ID = "tp-delivery-direction"

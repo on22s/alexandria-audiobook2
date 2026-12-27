@@ -6,11 +6,12 @@ import subprocess
 import unittest
 
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
-CALIBRE = STATIC / 'js' / 'app-calibre.js'
+CALIBRE = build_frontend_js_dir() / 'app-calibre.js'
 INDEX = STATIC / 'index.html'
-CORE = STATIC / 'js' / 'app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 HELP = STATIC / 'js' / 'app-help.js'
 
 CALIBRE_IDS = [

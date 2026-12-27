@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-workbench.js'
 
@@ -37,7 +38,7 @@ run(source.slice(0,source.indexOf('// Persist on input changes')));
 '''+code+r'''
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
-        result=subprocess.run(['node','-e',script,str(SOURCE),str(SOURCE.with_name('app-core.js')),json.dumps(payload)],capture_output=True,text=True,encoding='utf-8',timeout=10)
+        result=subprocess.run(['node','-e',script,str(SOURCE),str((build_frontend_js_dir() / 'app-core.js')),json.dumps(payload)],capture_output=True,text=True,encoding='utf-8',timeout=10)
         self.assertEqual(0,result.returncode,result.stderr)
         return json.loads(result.stdout)
 

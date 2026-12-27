@@ -3,13 +3,14 @@ from pathlib import Path
 import json
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parents[1] / 'static'
 
 
 class ReviewStartOverUiTests(unittest.TestCase):
     def test_post_discard_errors_reach_review_log_and_toast_in_all_locales(self):
-        source = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         formatters = source[source.index('        function showActionError('):
                             source.index('        function showConfirm(')]
         handlers = []
@@ -63,7 +64,7 @@ const API = {post: async () => { throw refusal; }};
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_checkpoint_visibility_and_confirmation_are_required_in_each_mode(self):
-        source = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         start = source.index('        let reviewRestartSnapshot =')
         end = source.index('        function _showReviewControls', start)
         harness = r'''
@@ -130,7 +131,7 @@ const showActionError = () => {};
     def test_failure_message_reaches_the_panel_and_only_resume_refusal_offers_start_over(self):
         """A fatal review's first-line message must be the panel text; only the
         resume refusal may reveal the existing Start over control."""
-        source = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         failed = source[source.index('        function isTaskFailed(status) {'):
                         source.index('        // --- Desktop notifications ---')]
         done = source[source.index('        function _onReviewDone(status) {'):
@@ -182,7 +183,7 @@ assert(panel.innerHTML.includes('Task review failed with return code 1.'), 'the 
 
     def test_batch_status_row_shows_each_book_failure_message(self):
         """Per-book fatal messages are plain text in that book's status row."""
-        source = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         body = source[source.index('        function pollReviewBatch() {'):
                       source.index('        // --- Persona Generation ---')]
         harness = r'''

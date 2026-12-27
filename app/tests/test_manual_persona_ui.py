@@ -3,6 +3,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -47,7 +48,7 @@ const context = {window: {}, t: (key, text) => text, copyToClipboard: async text
 vm.runInNewContext(source.slice(source.indexOf('window.copyPersonaPrompt'), source.indexOf('let personaVoiceRefreshRequest')), context);
 context.window.copyPersonaPrompt();
 '''
-        result = subprocess.run(["node", "-e", script, str(STATIC / "js" / "app-core.js"),
+        result = subprocess.run(["node", "-e", script, str((build_frontend_js_dir() / 'app-core.js')),
                                  str(STATIC.parent.parent / "persona_prompts.txt")],
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
@@ -203,6 +204,6 @@ const settle = async () => { for (let i = 0; i < 5; i++) { await Promise.resolve
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
         result = subprocess.run([
-            "node", "-e", script, str(STATIC / "js/app-core.js"),
+            "node", "-e", script, str((build_frontend_js_dir() / 'app-core.js')),
             str(STATIC / "js/app-workbench.js")], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)

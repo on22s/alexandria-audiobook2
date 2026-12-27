@@ -3,8 +3,9 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(os.environ.get('REVIEW_FORCE_JS_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-core.js'))
+SOURCE = Path(os.environ.get('REVIEW_FORCE_JS_SOURCE', (build_frontend_js_dir() / 'app-core.js')))
 
 class ReviewForceJsTests(unittest.TestCase):
     def test_all_review_handlers_forward_checkbox(self):

@@ -2,8 +2,9 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 class VoiceFocusRestoreJsTests(unittest.TestCase):
     def test_native_control_identity_and_focus_ownership(self):

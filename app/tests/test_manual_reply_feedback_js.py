@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
@@ -88,7 +89,7 @@ process.on('beforeExit', () => assert(finished, 'all async assertions must finis
 })().then(() => {finished = true;}).catch(error => {console.error(error); process.exitCode = 1;});
 '''
         result = subprocess.run(
-            ['node', '-e', script, str(STATIC / 'js/app-core.js')],
+            ['node', '-e', script, str((build_frontend_js_dir() / 'app-core.js'))],
             capture_output=True, text=True, timeout=20)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

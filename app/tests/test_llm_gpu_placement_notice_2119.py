@@ -26,8 +26,9 @@ from unittest.mock import patch
 import core
 import routers.system as system_module
 from config_settings import AppConfig
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static' / 'js' / 'app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 INDEX = Path(__file__).resolve().parent.parent / 'static' / 'index.html'
 
 LOOPBACK = 'http://127.0.0.1:1234/v1'

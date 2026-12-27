@@ -23,6 +23,7 @@ from unittest.mock import patch
 import review_startup
 import three_pass_generate as tp
 from tests.test_support import HANG_SECONDS
+from tests.frontend_source import build_frontend_js_dir
 
 NAME = 'Marigold Thistlewood'
 SOURCE = (f'{NAME} opened the lantern shop at dawn. The kettle hummed on the stove. '
@@ -636,7 +637,7 @@ class Step1DecisionLogTests(unittest.TestCase):
 
 
 def get_ui_field_map():
-    js = Path(tp.__file__).with_name('static').joinpath('js', 'app-core.js').read_text(encoding='utf-8')
+    js = (build_frontend_js_dir() / 'app-core.js').read_text(encoding='utf-8')
     block = js[js.index('const generationControlFields = {'):]
     block = block[:block.index('};')]
     return dict(re.findall(r"'([a-z0-9-]+)': '([a-z0-9_]+)'", block))

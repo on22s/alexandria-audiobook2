@@ -2,10 +2,11 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 class VoiceStateSavePendingJsTests(unittest.TestCase):
     def test_same_speaker_guard_captured_rows_failure_and_book_change(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         script=r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');let release,fail=false,loads=0;const requests=[],toasts=[];let confirms=0,refreshes=0;
 const first={value:'library:adapter',disabled:false},second={value:'version:original',disabled:false};const rows=[{dataset:{fromIndex:'2',age:'child'},querySelector:()=>first},{dataset:{fromIndex:'8',age:'adult'},querySelector:()=>second}];const apply={disabled:false,innerHTML:'Apply'},clear={disabled:false,innerHTML:'Clear'};const card={isConnected:true,dataset:{voice:'Alice'},querySelector:()=>({innerHTML:''}),querySelectorAll:q=>q==='.voice-state-row'?rows:[first,second,apply,clear]};apply.closest=clear.closest=()=>card;

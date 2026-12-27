@@ -6,8 +6,10 @@ import os
 import re
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(os.environ.get('VOICE_NAMES_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-core.js'))
+STATIC = Path(__file__).resolve().parent.parent / 'static'
+SOURCE = Path(os.environ.get('VOICE_NAMES_SOURCE', (build_frontend_js_dir() / 'app-core.js')))
 
 class Controls(HTMLParser):
     def __init__(self):
@@ -109,7 +111,7 @@ console.log(JSON.stringify(save+'<table>'+apply+'</table>'+c.ensembleMembersMark
 
     def test_stop_preview_control_dispatches_native_pause_without_deleting_media(self):
         parser = Controls()
-        parser.feed((SOURCE.parent.parent / 'index.html').read_text(encoding='utf-8'))
+        parser.feed((STATIC / 'index.html').read_text(encoding='utf-8'))
         actions = [a for tag,a in parser.controls if tag=='button' and a.get('onclick')=='stopDesignedVoicePlayback()']
         self.assertEqual(1,len(actions))
         script = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');const saved={src:'saved.wav',pause(){this.pauses=(this.pauses||0)+1;}},preview={src:'preview.wav',pause(){this.pauses=(this.pauses||0)+1;}};const c={window:{_designedPlaybackAudio:saved},document:{getElementById:()=>preview}};vm.createContext(c),vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'),c);let a=s.indexOf('function stopDesignedVoicePlayback(');vm.runInContext(s.slice(a,s.indexOf('function invalidateDesignerWork()',a)),c);vm.runInContext(process.argv[2],c);assert.strictEqual(saved.pauses,1);assert.strictEqual(preview.pauses,1);assert.strictEqual(saved.src,'saved.wav');assert.strictEqual(preview.src,'preview.wav');'''

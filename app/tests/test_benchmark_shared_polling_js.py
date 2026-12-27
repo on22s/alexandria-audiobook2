@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 JS = Path(__file__).resolve().parents[1] / 'static/js'
 
@@ -51,7 +52,7 @@ let finished=false;process.on('beforeExit',()=>{if(!finished){console.error('unf
 finished=true;})().catch(e=>{finished=true;console.error(e);process.exitCode=1;});
 '''
         result = subprocess.run(['node', '-e', script,
-            os.environ.get('BENCHMARK_POLL_CORE', str(JS / 'app-core.js')),
+            os.environ.get('BENCHMARK_POLL_CORE', str((build_frontend_js_dir() / 'app-core.js'))),
             os.environ.get('BENCHMARK_POLL_REPORTS', str(JS / 'app-reports.js'))],
             capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)

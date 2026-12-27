@@ -9,7 +9,8 @@ from pathlib import Path
 import subprocess
 import unittest
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js'
+from tests.frontend_source import build_frontend_js_dir
+SOURCE = build_frontend_js_dir()
 
 
 HARNESS = r'''

@@ -4,7 +4,8 @@ import subprocess
 import unittest
 from tests import test_dataset_ui_ownership_js as dataset
 from tests import test_training_ui_contract as training
-ROOT=Path(__file__).resolve().parent.parent/'static/js'
+from tests.frontend_source import build_frontend_js_dir
+ROOT=build_frontend_js_dir()
 SETUP=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');const core=fs.readFileSync(process.argv[1],'utf8'),scripts=fs.readFileSync(process.argv[2],'utf8');
 const fields={},errors=[],toasts=[];function el(id){return fields[id]||(fields[id]={style:{},textContent:'',innerHTML:'',disabled:false});}function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};}

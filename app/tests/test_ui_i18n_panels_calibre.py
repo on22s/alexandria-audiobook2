@@ -332,7 +332,12 @@ class SafetyTextTests(LocaleTestCase):
         )
         for name, needle in expectations:
             with self.subTest(file=name, needle=needle):
-                self.assertIn(needle, (STATIC / 'js' / name).read_text(encoding='utf-8'))
+                if name == 'app-core.js':
+                    from tests.frontend_source import read_core_source
+                    content = read_core_source(STATIC)
+                else:
+                    content = (STATIC / 'js' / name).read_text(encoding='utf-8')
+                self.assertIn(needle, content)
 
 
 class KeyingTests(unittest.TestCase):
@@ -356,10 +361,16 @@ class KeyingTests(unittest.TestCase):
         )
         for name, needle in expectations:
             with self.subTest(file=name, needle=needle):
-                self.assertIn(needle, (STATIC / 'js' / name).read_text(encoding='utf-8'))
+                if name == 'app-core.js':
+                    from tests.frontend_source import read_core_source
+                    content = read_core_source(STATIC)
+                else:
+                    content = (STATIC / 'js' / name).read_text(encoding='utf-8')
+                self.assertIn(needle, content)
 
     def test_the_pass_titles_name_the_translated_step_not_the_pass_id(self):
-        core = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        from tests.frontend_source import read_core_source
+        core = read_core_source(STATIC)
         self.assertNotIn('Save ${pass} prompt preset', core)
         for locale in LOCALES:
             for key in ('setup.prompts.save-pass1-title', 'setup.prompts.save-pass3-title'):

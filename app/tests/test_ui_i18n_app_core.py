@@ -101,7 +101,11 @@ class LocaleTestCase(unittest.TestCase):
                 self.assertNotEqual(self.catalogs[locale][key], self.english[key])
 
     def slice_source(self, name, start, end):
-        text = (STATIC / 'js' / name).read_text(encoding='utf-8')
+        if name == 'app-core.js':
+            from tests.frontend_source import read_core_source
+            text = read_core_source(STATIC)
+        else:
+            text = (STATIC / 'js' / name).read_text(encoding='utf-8')
         first = text.index(start)
         return text[first:text.index(end, first)]
 
@@ -331,7 +335,8 @@ class CastListRenderTests(LocaleTestCase):
                 'script.cast_list.saved', 'core.task-label.script')
         for key in keys:
             self.assert_translated(key)
-        source = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        from tests.frontend_source import read_core_source
+        source = read_core_source(STATIC)
         for key in keys:
             with self.subTest(key=key):
                 self.assertIn(f"'{key}'", source)

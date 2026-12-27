@@ -1,4 +1,4 @@
-// External contracts audited against static/index.html, app-core.js and Python routers.
+// External contracts audited against static/index.html, app-core.js/app-eris-*.js and Python routers.
 // Required IDs are present in the ordered classic-script page; dynamic IDs stay nullable.
 interface HTMLElement { _reportListRequest?: object; _listRequest?: object }
 interface Document {

@@ -23,6 +23,8 @@ import re
 from pathlib import Path
 import unittest
 
+from tests.frontend_source import read_core_source
+
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 ROOT = STATIC.parent.parent
 VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link',
@@ -245,7 +247,14 @@ JS_BASELINE = {
     'app-ui-followups.js': 0,
     'app-audio-channels.js': 14, 'app-audiobookshelf.js': 34, 'app-calibre.js': 86,
     'app-casting-research.js': 217, 'app-casting.js': 142, 'app-character-roster.js': 29,
-    'app-core.js': 1792, 'app-editor-repair.js': 16, 'app-editor-review.js': 98,
+    'app-core.js': 153, 'app-editor-repair.js': 16, 'app-editor-review.js': 98,
+    'app-eris-cast-list.js': 48, 'app-eris-cast-series.js': 70,
+    'app-eris-editor-integrity.js': 43, 'app-eris-editor.js': 145, 'app-eris-export.js': 82,
+    'app-eris-personas.js': 67, 'app-eris-review-progress.js': 27, 'app-eris-review.js': 128,
+    'app-eris-script-generate.js': 96, 'app-eris-script-runs.js': 55,
+    'app-eris-script-source.js': 59, 'app-eris-setup.js': 392, 'app-eris-task-polling.js': 69,
+    'app-eris-voice-actions.js': 24, 'app-eris-voice-cards.js': 155, 'app-eris-voice-save.js': 42,
+    'app-eris-voice-states.js': 29, 'app-eris-voice-suggestions.js': 39,
     'app-export-quality.js': 12, 'app-guides.js': 48, 'app-help.js': 75,
     'app-i18n.js': 25, 'app-mastering.js': 11, 'app-narration-markup.js': 14,
     'app-project-scope.js': 7, 'app-pronunciation.js': 73,
@@ -556,7 +565,7 @@ class PhoneTaskLayoutTests(unittest.TestCase):
         self.assertIn('min-width: 0', css)
         self.assertIn('min-height: 44px', css)
         self.assertIn('.chunk-row', css)
-        core = (STATIC / 'js/app-core.js').read_text(encoding='utf-8')
+        core = read_core_source(STATIC)
         self.assertEqual(1, core.count('id="chunk-text-${chunk.id}"'))
 
 

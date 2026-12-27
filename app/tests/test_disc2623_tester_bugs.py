@@ -27,6 +27,7 @@ from script_selection_binding import capture_generation_selection
 from tests.test_support import HANG_SECONDS
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
 from tts import TTSEngine, UnsupportedVoiceBackendError
+from tests.frontend_source import build_frontend_js_dir
 
 
 def _write_silence_wav(path: Path) -> None:
@@ -501,7 +502,7 @@ class Bug2StableSeedRepairAfterAutosaveTests(unittest.TestCase):
                 self.assertEqual(body["book_token"], snap["book_token"])
 
     def test_apply_stable_seeds_succeeds_after_autosave_advances_revision_js(self):
-        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        js_path = (build_frontend_js_dir() / 'app-core.js')
         harness = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(process.argv[1], 'utf8');
@@ -660,7 +661,7 @@ vm.runInContext(src.slice(src.indexOf('const voiceSaveQueue = createSerializedSa
                 self.assertEqual(body["status"], "saved")
 
     def test_narrator_strategy_seed_banner_safeguard_and_reload_reset_js(self):
-        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        js_path = (build_frontend_js_dir() / 'app-core.js')
         harness = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(process.argv[1], 'utf8');
@@ -799,7 +800,7 @@ vm.runInContext(cut('const voiceSaveQueue = createSerializedSaveQueue(', 'functi
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_seed_repair_banner_book_token_guards_js(self):
-        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        js_path = (build_frontend_js_dir() / 'app-core.js')
         harness = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(process.argv[1], 'utf8');
@@ -916,7 +917,7 @@ vm.runInContext(cut('let _voiceResourcesRefreshedAt =', 'function getVoicePanelS
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_apply_refusal_after_mid_click_voices_reload_reenables_button_js(self):
-        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        js_path = (build_frontend_js_dir() / 'app-core.js')
         harness = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(process.argv[1], 'utf8');
@@ -1074,7 +1075,7 @@ class Bug3VoiceLibraryCreateCastExistOkTests(unittest.TestCase):
                     write_mock.assert_called_once()
 
     def test_keep_current_voices_sends_exist_ok_js(self):
-        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        js_path = (build_frontend_js_dir() / 'app-core.js')
         harness = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(process.argv[1], 'utf8');

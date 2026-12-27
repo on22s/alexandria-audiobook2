@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from project import ProjectManager
 from routers import editor
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 
@@ -88,12 +89,12 @@ class BatchEMarkupTests(unittest.TestCase):
         html = (STATIC / 'index.html').read_text(encoding='utf8')
         self.assertIn('id="voices-advanced"', html)
         self.assertLess(html.index('id="voices-list"'), html.index('id="voices-advanced"'))
-        core = (STATIC / 'js/app-core.js').read_text(encoding='utf8')
+        core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf8')
         self.assertIn('voice-card-advanced', core)
         self.assertIn('getStateVoiceCardsMarkup(voices, ownBookToken) + getVoiceSeedRepairMarkup(ownSnapshot)', core)
 
     def test_required_feedback_is_associated_before_work(self):
-        core = (STATIC / 'js/app-core.js').read_text(encoding='utf8')
+        core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf8')
         self.assertIn('function setFieldFeedback(', core)
         self.assertIn("setFieldFeedback('design-description'", (STATIC / 'js/app-scripts.js').read_text(encoding='utf8'))
         self.assertIn("setFieldFeedback('prep-audio-file'", (STATIC / 'js/app-workbench.js').read_text(encoding='utf8'))
@@ -114,11 +115,11 @@ const error=nodes.get('required-error');assert.equal(error.role,'alert');assert.
 listeners.get('input')();assert.equal(field.getAttribute('aria-invalid'),null);assert.equal(error.hidden,true);assert.equal(field.attributes['aria-describedby'],'existing-help required-error');
 context.setFieldFeedback('required',message);listeners.get('change')();assert.equal(error.hidden,true);assert.equal(nodes.size,2);
 '''
-        result = subprocess.run(['node', '-e', script, str(STATIC / 'js/app-core.js')], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', script, str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_editor_yields_between_bounded_batches(self):
-        core = (STATIC / 'js/app-core.js').read_text(encoding='utf8')
+        core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf8')
         self.assertIn('const renderBatchSize = 20;', core)
         self.assertIn('await new Promise(resolve => setTimeout(resolve, 0))', core)
 

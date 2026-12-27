@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 
 HARNESS = r"""
@@ -31,9 +32,9 @@ const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();}};
 
 class VoicelabRunStateJsTests(unittest.TestCase):
     def run_js(self, code):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-voicelab.js'
+        source = build_frontend_js_dir() / 'app-voicelab.js'
         script = HARNESS + code + "\n})().catch(e=>{console.error(e);process.exitCode=1;});"
-        result = subprocess.run(['node', '-e', script, str(source), str(source.parent.parent / 'index.html')], capture_output=True, text=True)
+        result = subprocess.run(['node', '-e', script, str(source), str(Path(__file__).resolve().parent.parent / 'static/index.html')], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_pending_start_hides_controls_and_failure_restores_start(self):

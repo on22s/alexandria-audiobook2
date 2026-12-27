@@ -3,8 +3,9 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(os.environ.get('EDITOR_POLL_JS_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-core.js'))
+SOURCE = Path(os.environ.get('EDITOR_POLL_JS_SOURCE', (build_frontend_js_dir() / 'app-core.js')))
 SETUP = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv[1],'utf8');
 const fields={},timers=new Map(),errors=[],updates=[];let timerId=0,draws=0,playing=false;
