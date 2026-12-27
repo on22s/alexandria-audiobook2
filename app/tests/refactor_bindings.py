@@ -440,6 +440,10 @@ class WriteVisitor(BindingVisitor):
     def _get_parts(self, owner):
         return self.parts.get(owner)
 
+    def _get_sequence_options(self, owner):
+        parts = self._get_parts(owner)
+        return (parts,) if isinstance(parts, tuple) else ()
+
     def _get_item(self, owner, key):
         parts = self._get_parts(owner)
         if isinstance(parts, tuple) and isinstance(key, int) and -len(parts) <= key < len(parts):
@@ -477,7 +481,7 @@ class WriteVisitor(BindingVisitor):
             keys = [self._get_key(key) for key in pattern.keys]
             for owner in self._get_sources(subject):
                 parts = self._get_parts(owner)
-                if isinstance(parts, tuple) or isinstance(parts, dict) and not set(keys).issubset(parts):
+                if self._get_sequence_options(owner) or isinstance(parts, dict) and not set(keys).issubset(parts):
                     continue
                 for key, subpattern in zip(keys, pattern.patterns, strict=True):
                     yield from self._get_match_captures(subpattern, self._get_item(owner, key))
@@ -487,23 +491,28 @@ class WriteVisitor(BindingVisitor):
             patterns = pattern.patterns
             star = next((i for i, part in enumerate(patterns) if isinstance(part, ast.MatchStar)), None)
             for owner in self._get_sources(subject):
-                parts = self._get_parts(owner)
-                if isinstance(parts, dict):
+                if isinstance(self._get_parts(owner), dict):
                     continue
-                if parts is not None:
-                    extra = len(parts) - len(patterns)
-                    if (star is None and extra != 0) or extra < -1:
-                        continue
-                for i, part in enumerate(patterns):
-                    if i == star:
-                        if part.name:
-                            # A star gets a new list, excluding the fixed
-                            # prefix and suffix. Its members still alias.
-                            items = parts[i:i + extra + 1] if parts is not None else (self._get_item(owner, None),)
-                            yield part.name, self._get_star(items)
-                    else:
-                        key = i if star is None or i < star else i - len(patterns)
-                        yield from self._get_match_captures(part, self._get_item(owner, key))
+                for parts in self._get_sequence_options(owner) or (None,):
+                    # A tuple has a known length. An unordered set of
+                    # possible members can match any position or length.
+                    fixed = isinstance(parts, tuple)
+                    if fixed:
+                        extra = len(parts) - len(patterns)
+                        if (star is None and extra != 0) or extra < -1:
+                            continue
+                    for i, part in enumerate(patterns):
+                        if i == star:
+                            if part.name:
+                                # The star list still aliases its members.
+                                items = parts[i:i + extra + 1] if fixed else parts
+                                if items is None:
+                                    items = (self._get_item(owner, None),)
+                                yield part.name, self._get_star(items)
+                        else:
+                            key = i if star is None or i < star else i - len(patterns)
+                            item = parts[key] if fixed else self._get_item(owner, key)
+                            yield from self._get_match_captures(part, item)
 
     def _bind_match_pattern(self, node, subject):
         self.visit(node)
@@ -521,9 +530,9 @@ class WriteVisitor(BindingVisitor):
                     bindings.setdefault(name, set()).add(self.get_dotted(value))
         elif isinstance(target, ast.Name):
             for owner in self._get_sources(self.get_dotted(iterable)):
-                parts = self._get_parts(owner)
-                if isinstance(parts, tuple) and parts:
-                    bindings.setdefault(target.id, set()).update(parts)
+                for parts in self._get_sequence_options(owner):
+                    if parts:
+                        bindings.setdefault(target.id, set()).update(parts)
         super()._bind_iteration(target, iterable)
         for name, sources in bindings.items():
             self.aliases[name] = self._get_choice(sources)
@@ -545,17 +554,20 @@ class WriteVisitor(BindingVisitor):
         if truth is not True:
             self.continues.append(self._snapshot())
         if truth is not False:
-            if not isinstance(node, ast.While):
-                self._bind_iteration(node.target, node.iter)
-            for stmt in node.body:
-                self.visit(stmt)
-                if isinstance(stmt, (ast.Break, ast.Continue)):
-                    break
-            else:
-                self.continues.append(self._snapshot())
+            self._visit_loop_body(node)
         breaks, normal = self.breaks, self.continues
         self.breaks, self.continues = outer
         self._visit_loop_else(node, breaks, normal)
+
+    def _visit_loop_body(self, node):
+        if not isinstance(node, ast.While):
+            self._bind_iteration(node.target, node.iter)
+        for stmt in node.body:
+            self.visit(stmt)
+            if isinstance(stmt, (ast.Break, ast.Continue)):
+                break
+        else:
+            self.continues.append(self._snapshot())
 
     def visit_Break(self, node):
         self.breaks.append(self._snapshot())

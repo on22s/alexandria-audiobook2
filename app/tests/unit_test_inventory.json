@@ -20485,13 +20485,18 @@
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_reject_extra_state_bindings_and_imports"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_same_lock_cannot_wait_again_even_under_an_alias"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_schema_origins_follow_in_place_updates_and_branch_exits"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_sequence_edits_do_not_move_a_borrow_into_a_private_slot"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_sequence_edits_follow_both_lengths_and_aliases"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_sequence_state_stays_bounded_at_joins_and_loops"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shallow_copies_share_values_but_own_the_outer_mapping"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shallow_copy_keeps_lengths_after_a_conditional_append"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shallow_copy_retains_a_local_container_that_later_borrows"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shared_table_borrows_and_local_shadows"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shared_values_from_get_and_iteration"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_state_owners_and_switch_calls"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_switch_requires_explicit_false"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_tries_remain_held_through_cleanup_and_unwind_on_failure"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_unknown_sequence_edits_keep_possible_members"
   ]
   , "test_refactor_patch_helpers": [
     "tests.test_refactor_patch_helpers.PatchFamilyTests.test_closures_and_methods_resolve_late_aliases_but_decorators_run_earlier"
