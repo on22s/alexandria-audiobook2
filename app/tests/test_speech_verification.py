@@ -199,6 +199,58 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                 self.assertEqual(regions, len(report.get('corroborated_regions', [])))
                 self.assertEqual('corroborated_content_difference' if regions else 'review', report['status'])
 
+    def test_currency_confirmation_cannot_use_an_amount_prefix(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        cases = (
+            ('£5', '€5/8', '5 euros', 0),
+            ('£5', '€5⁄8', '5 euros', 0),
+            ('£5', '€5 [music]/8', '5 euros', 0),
+            ('£5', '€5 ½', '5 euros', 0),
+            ('£5', '€5 1/2', '5 euros', 0),
+            ('£5', '€5٫8', '5 euros', 0),
+            ('£5', '€5\u200800\u2008000', '5 euros', 0),
+            ('£5', '€5 00 00 000', '5 euros', 0),
+            ('£5', '€5 through 6', '5 euros', 0),
+            ('£5', '€5 to six', '5 euros', 0),
+            ('£5 million', '€5 million to 6 million', '5 million euros', 0),
+            ('£5', '€5 to €6', '5 euros', 0),
+            ('£5', '€5—+6', '5 euros', 0),
+            ('£5', '€5 to ±6', '5 euros', 0),
+            ('£5', '±€5', '5 euros', 0),
+            ('£5', '€5+', '5 euros', 0),
+            ('£5', '€5 k', '5 euros', 0),
+            ('£5', 'CAD $5', '5 dollars', 0),
+            ('£5', 'CÁD $5', '5 dollars', 0),
+            ('£5', 'CAD＄5', '5 dollars', 0),
+            ('£5', '€5', '5 euros', 1),
+            ('£5', '＄5', '5 dollars', 1),
+            ('£5', '﹩5', '5 dollars', 1),
+            ('€5', '￡5', '5 pounds', 1),
+            ('£5', '€5 00', '5 euros', 1),
+            ('£5', '€5. 000', '5 euros', 1),
+            ('£5 through 6', '€5 through 6', '5 through 6 euros', 1),
+            ('£5/8', '€5/8', '5/8 euros', 1),
+            ('£5/8', '€5 [music] / 8', '5/8 euros', 1),
+            ('£5 1/2', '€5 1/2', '5 1/2 euros', 1),
+            ('£5 00 000', '€5\u200800\u2008000', '5 00 000 euros', 1),
+            ('£5', 'CAD $5', '5 Canadian dollars', 1),
+        )
+        for source, first, second, count in cases:
+            for primary, confirmation in ((first, second), (second, first)):
+                with self.subTest(source=source, primary=primary, confirmation=confirmation):
+                    result = self.run_case(line.format(primary), line.format(confirmation), text=line.format(source))
+                    self.assertEqual(count, len(result.get('corroborated_regions', ())))
+                    status = 'corroborated_content_difference' if count else 'review'
+                    self.assertEqual(status, result['status'])
+        for line in ('The guide gave us {} before she left the market.',
+                     'The invoice read PAY {} before the end of the month.'):
+            with self.subTest(line=line):
+                result = self.run_case(line.format('$5'), line.format('5 dollars'), text=line.format('£5'))
+                self.assertEqual('corroborated_content_difference', result['status'])
+                self.assertEqual(1, len(result['corroborated_regions']))
+
     def test_currency_confirmation_uses_the_amount_beyond_a_sound_note(self):
         if not is_close_owned_cpu_asr_supported():
             return
