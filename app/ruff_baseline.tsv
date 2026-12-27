@@ -91,7 +91,6 @@ app/cliff_review_source_order.py	B905	6d47bb4acd2c6efb aecbd52a175ea6b8 49846f0c
 app/cliff_speaker_dedupe.py	BLE001	5deb36f131f68789	dedupe_speakers - Boundary reports failure or records an unavailable result.
 app/config_change_preview.py	B905	2ece130242bb43b3	Preserve zip truncation until input lengths are checked.
 app/core.py	B904	06dbbdae6973abfd 06dbbdae6973abfd de08308de32af417 ec65ac8f330da2c5	Preserve exception chains and existing error reporting.
-app/core.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
 app/core.py	BLE001	02acae45566c3c67	_llm_summarize_report - Boundary reports failure or records an unavailable result.
 app/core.py	BLE001	41a3f12137bfca6a	_reader - Best-effort stream termination notification.
 app/core.py	BLE001	3bd0410fdec6b235	_reader - Boundary reports failure or records an unavailable result.
@@ -409,6 +408,7 @@ app/pass_quality.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary re
 app/pcm_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
 app/pcm_mux_worker.py	BLE001	187d48be8e377559	drain - Boundary reports failure or records an unavailable result.
 app/pcm_mux_worker.py	BLE001	4adf4d12c4045377	module - Boundary reports failure or records an unavailable result.
+app/perugius_cast_library.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
 app/project.py	B904	ecc4f923a1d6c0b7 f9aa2ac281cb34b7	Preserve exception chains and existing error reporting.
 app/project.py	B905	a2834dd858f91a93 e62e5e21a0fa163b 7d35973db6ece20c	Preserve zip truncation until input lengths are checked.
 app/project.py	BLE001	c22772a344ba041c	_finalize_completed_chunk - Boundary reports failure or records an unavailable result.
