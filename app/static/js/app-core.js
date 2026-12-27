@@ -10718,16 +10718,18 @@
             const isCurrent = () => !isRenderingAll && book === currentBookFilename
                 && selectionEpoch === window._bookSelectionEpoch;
             if (!isCurrent()) { return; }
-            clearTimeout(loadChunksTimer);
-            loadChunksTimer = setTimeout(() => {
+            clearTimeout(loadChunksTimer?.id);
+            const id = setTimeout(() => {
                 loadChunksTimer = null;
                 if (isCurrent()) { return loadChunks(false, {generationPoll: true}); }
             }, delay);
+            loadChunksTimer = {id, isCurrent};
         }
 
         async function loadChunks(forceFullRedraw = false, {generationPoll = false} = {}) {
             const book = currentBookFilename;
             const selectionEpoch = window._bookSelectionEpoch;
+            let retryGenerationPoll = generationPoll;
             if (!generationPoll) {
                 invalidateEditorIntegrity();
                 window.markEditorReviewStale?.();
@@ -10739,6 +10741,8 @@
                     status.innerHTML = uiMessageMarkup('core.editor.loading', 'Loading chunks...');
                 }
                 if (window._voiceRosterStartupPending) { await window._voiceRosterStartupPending; }
+                // This refresh clears the timer. Carry its retry through a failed read.
+                retryGenerationPoll ||= loadChunksTimer?.isCurrent();
                 const chunks = await ensureChunkRefresh(forceFullRedraw);
                 if (status) { status.innerHTML = ''; }
                 void refreshRuntimeEstimate();
@@ -10756,7 +10760,7 @@
                 const table = document.getElementById('chunks-table-body');
                 const placeholder = table?.rows?.[1];
                 const refused = e.status === 409 || e.status === 400 || e.status === 422;
-                if (generationPoll && !refused && !loadChunksTimer) {
+                if (retryGenerationPoll && !refused && !loadChunksTimer) {
                     scheduleGenerationChunkPoll(book, selectionEpoch);
                 }
                 const message = refused
@@ -10888,7 +10892,7 @@
             const isCurrentRead = () => rowsAtRead === cachedChunks && castAtRead === window._editorVoiceChangeEpoch;
             // Cancel any pending poll so re-entrant calls don't stack up
             if (loadChunksTimer) {
-                clearTimeout(loadChunksTimer);
+                clearTimeout(loadChunksTimer.id);
                 loadChunksTimer = null;
             }
 

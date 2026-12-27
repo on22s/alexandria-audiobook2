@@ -7989,6 +7989,7 @@
     , "tests.test_editor_review_js.EditorReviewJsTests.test_refused_pronunciation_dismissal_handles_stale_cleared_and_unavailable_refreshes"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_reorder_resolves_current_uid_and_drafts_focus_original_controls"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_replaced_uid_clears_selection_and_old_finding_cannot_target_replacement"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_retry_chunks_preserves_only_the_current_single_line_poll"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_action_error_toast_checks_in_flight_book_token"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_action_suppresses_toasts_and_refresh_during_book_switch_before_load_chunks"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_queue_routes_to_read_only_candidates_and_rejects_old_revision"
