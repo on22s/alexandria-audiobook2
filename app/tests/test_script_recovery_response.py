@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 from routers import script
 from tests import test_script_recovery as fixtures
 from tests import test_script_recovery_transaction as transactions
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ScriptRecoveryResponseTests(unittest.TestCase):
@@ -46,7 +48,7 @@ class ScriptRecoveryResponseTests(unittest.TestCase):
         from task_ownership import acquire_task_lease
         with tempfile.TemporaryDirectory() as shared_tmp:
             with patch.object(core, 'DATA_DIR', shared_tmp), \
-                    patch.object(script, 'DATA_DIR', shared_tmp):
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', shared_tmp):
                 with acquire_task_lease(core.DATA_DIR, 'script', ['script']):
                     self.test_legacy_retry_requires_current_explicit_confirmation_and_keeps_saved_options()
 

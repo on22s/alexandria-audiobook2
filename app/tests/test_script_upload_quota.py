@@ -12,6 +12,8 @@ from fastapi import FastAPI, HTTPException, UploadFile
 import httpx
 from routers import script
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
@@ -30,8 +32,8 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                     if not release.wait(4):
                         raise TimeoutError('failure cleanup worker was not released')
                 return original(stage)
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
-                 patch.object(script, 'MAX_SCRIPT_UPLOAD_BYTES', 4), \
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_SCRIPT_UPLOAD_BYTES', 4), \
                  patch.object(OwnedSourceUploadStage, 'close', paused_close):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
                     task = asyncio.create_task(client.post('/api/upload', files={'file': ('book.txt', b'12345')}))
@@ -56,7 +58,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
             retained = {name + '.publication.json': b'retained evidence' for name in names}
             for name, data in retained.items():
                 (uploads / name).write_bytes(data)
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp):
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
                     response = await client.post('/api/upload', files={'file': ('book.txt', b'new source')})
                 self.assertEqual(409, response.status_code, response.text)
@@ -76,9 +78,9 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                 async def refuse(file, stage, limit):
                     stage.write(b'part')
                     raise HTTPException(status_code=409, detail='controlled provenance refusal')
-                with patch.object(script, 'UPLOADS_DIR', str(uploads)), \
-                     patch.object(script, 'DATA_DIR', tmp), \
-                     patch.object(script, 'MAX_SCRIPT_UPLOAD_BYTES', 4), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_SCRIPT_UPLOAD_BYTES', 4), \
                      patch.object(OwnedSourceUploadStage, 'close', close_then_fail), \
                      self.assertLogs('AlexandriaUI', level='WARNING'):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
@@ -106,7 +108,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             uploads = Path(tmp) / 'uploads'
             uploads.mkdir()
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp):
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
                     for filename in ('payload.bin', 'payload.exe', 'unsupported.pdf'):
                         with self.subTest(filename=filename):
@@ -128,7 +130,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                     while not release.is_set():
                         await asyncio.sleep(.005)
                 return await original(file, path, limit)
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
                  patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', 10, create=True), \
                  patch.object(script, '_save_upload_limited', side_effect=paused_save):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
@@ -155,9 +157,9 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
             uploads.mkdir()
             existing = uploads / 'existing.txt'
             existing.write_bytes(b'old source')
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
                  patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', 32, create=True), \
-                 patch.object(script, 'extract_epub_text', return_value=('あ' * 20, None, False)):
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'extract_epub_text', return_value=('あ' * 20, None, False)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
                     response = await client.post('/api/upload', files={'file': ('book.EPUB', b'fixture archive')})
                     self.assertEqual(413, response.status_code, response.text)
@@ -179,8 +181,8 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                 waiting.set()
                 with native_lock(*args, **kwargs):
                     yield
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
-                    patch.object(script, 'file_lock', observed_lock):
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'file_lock', observed_lock):
                 try:
                     task = asyncio.create_task(script.upload_file(source))
                     self.assertTrue(await asyncio.to_thread(waiting.wait, HANG_SECONDS), 'the upload never waited for the quota lock')
@@ -212,7 +214,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                 if not release.wait(2):
                     raise AssertionError('path-claim fixture was not released')
                 return path
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
                  patch.object(script, 'create_source_upload_stage', side_effect=paused_claim):
                 task = asyncio.create_task(script.upload_file(source))
                 try:
@@ -235,7 +237,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
             uploads = Path(tmp) / 'uploads'
             uploads.mkdir()
             (uploads / 'old.txt').write_bytes(b'old!')
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
                  patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', 10):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
                     response = await client.post('/api/upload', files={'file': ('new.MD', b'123456')})
@@ -246,9 +248,9 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                     response = await client.post('/api/upload', files={'file': ('one_more.txt', b'x')})
                     self.assertEqual(413, response.status_code)
                     self.assertFalse((uploads / 'one_more.txt').exists())
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
                  patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', 100), \
-                 patch.object(script, 'MAX_SCRIPT_UPLOAD_BYTES', 4):
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_SCRIPT_UPLOAD_BYTES', 4):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
                     response = await client.post('/api/upload', files={'file': ('oversized.txt', b'12345')})
                     self.assertEqual(413, response.status_code)
@@ -264,8 +266,8 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
             held.__enter__()
             def short_lock(path):
                 return original(path, timeout=.02)
-            with patch('core.DATA_DIR', tmp), patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
-                 patch.object(script, 'file_lock', side_effect=short_lock):
+            with patch('core.DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'file_lock', side_effect=short_lock):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app()), base_url='http://fixture') as client:
                     try:
                         response = await client.post('/api/upload', files={'file': ('book.txt', b'content')})

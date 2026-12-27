@@ -28,6 +28,8 @@ from routers import editor, pronunciation_panel, script, scripts_library
 from script_selection_binding import (BINDING_NAME, capture_generation_selection,
     publish_generated_script)
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class JournalIdentityCases(unittest.TestCase):
@@ -79,12 +81,12 @@ class JournalIdentityCases(unittest.TestCase):
             patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")),
             patch.object(editor, "DATA_DIR", str(root)),
             patch.object(editor, "process_state", state if state is not None else {}),
-            patch.object(script, "UPLOADS_DIR", str(uploads)),
-            patch.object(script, "DATA_DIR", str(root)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)),
         )
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
+            item.__enter__()
+            self.addCleanup(item.__exit__, None, None, None)
         return TestClient(app, raise_server_exceptions=raise_server_exceptions)
 
     def full_client(self, root, state=None):
@@ -101,7 +103,7 @@ class JournalIdentityCases(unittest.TestCase):
             'M4B_PATH': str(root / 'audiobook.m4b'),
         }
         patches = []
-        for module in (application, core, script, editor, scripts_library):
+        for module in (application, core, *SCRIPT_ROUTER_FAMILY, editor, scripts_library):
             for key, value in values.items():
                 if hasattr(module, key):
                     patches.append(patch.object(module, key, value))
@@ -112,8 +114,8 @@ class JournalIdentityCases(unittest.TestCase):
         patches.append(patch.object(editor, 'process_state',
                         state if state is not None else self.export_state()))
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
+            item.__enter__()
+            self.addCleanup(item.__exit__, None, None, None)
         return TestClient(app, raise_server_exceptions=False)
 
     def two_books(self, tmp):
@@ -859,7 +861,7 @@ class ExportBoundaryFinalTests(JournalIdentityCases):
                         raise OSError(number, "injected fresh verification failure")
                     return real_capture(root_path, relative, **kwargs)
 
-                with patch.object(script, "capture_scope_file", side_effect=fail_capture):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "capture_scope_file", side_effect=fail_capture):
                     response = client.post("/api/upload",
                         files={"file": ("again.txt", self.SOURCE, "text/plain")})
                 self.assertEqual(500, response.status_code, response.text)

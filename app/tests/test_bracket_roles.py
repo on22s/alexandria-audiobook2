@@ -39,6 +39,9 @@ from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _
 from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS, get_deep_json_array
+import script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 GOLDEN = Path(__file__).parent / "fixtures" / "bracket_roles_default_golden.json"
 ALL_SPEECH = dict.fromkeys(br.BRACKET_SHAPES, "speech")
@@ -664,7 +667,7 @@ class RecoveryTests(unittest.TestCase):
         harness, _ = self._failed(source)
         failed = self._checkpoint(harness)
         self.assertEqual([3, 5], failed["failed"].get("html_hints"))
-        self.assertIn("HTML markup is NARRATOR", script.build_recovery_detail(failed)["prompt"]["system"])
+        self.assertIn("HTML markup is NARRATOR", script_recovery_admission.build_recovery_detail(failed)["prompt"]["system"])
         self._change_book_choice(harness, {"angle": "speech"})
         paste = [{"type": "NARRATOR", "text": "MIRA waited."},
                  {"type": "SPOKEN", "text": "<input disabled>"},
@@ -835,7 +838,7 @@ class RecoveryTests(unittest.TestCase):
         atomic_json_write(state, path)
         before = harness.snapshot()
         scheduled = len(harness.scheduled)
-        with self._client() as client, patch.object(script, "record_recovery_refusal") as refusal:
+        with self._client() as client, patch_family(SCRIPT_ROUTER_FAMILY, "record_recovery_refusal") as refusal:
             response = client.post("/api/generate_script/retry", json={})
         self.assertEqual(409, response.status_code, response.text)
         self.assertEqual(("identity", "options.bracket_roles"), refusal.call_args.args[:2])
@@ -859,9 +862,9 @@ class StorageApiTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         (self.root / "state.json").write_text(json.dumps({"active_book_id": "book"}))
-        active = patch.object(script, "DATA_DIR", str(self.root))
-        active.start()
-        self.addCleanup(active.stop)
+        active = patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root))
+        active.__enter__()
+        self.addCleanup(active.__exit__, None, None, None)
         app = FastAPI()
         app.include_router(script.router)
         self.client = TestClient(app)
@@ -890,8 +893,8 @@ class StorageApiTests(unittest.TestCase):
         for error, status, detail in ((TimeoutError, 409, books.BOOK_STATE_BUSY_DETAIL),
                                       (books.BookTransactionError, 500, books.BookTransactionError.DETAIL)):
             for method in ("GET", "POST"):
-                with self.subTest(error=error, method=method), patch.object(
-                        script, "ensure_book_state", side_effect=error("private path")):
+                with self.subTest(error=error, method=method), patch_family(
+                        SCRIPT_ROUTER_FAMILY, "ensure_book_state", side_effect=error("private path")):
                     response = self.client.request(method, url, json=payload if method == "POST" else None)
                     self.assertEqual((status, detail), (response.status_code, response.json()["detail"]))
 
@@ -949,7 +952,7 @@ class StorageApiTests(unittest.TestCase):
                                        (core, "_task_claims", {}), (core, "_gpu_leases", {}),
                                        (core, "DATA_DIR", str(self.root)),
                                        (script, "CONFIG_PATH", str(self.root / "config.json"))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
             stack.enter_context(patch.object(script, "get_active_book_id", return_value="book"))
             stack.enter_context(patch.object(script, "build_generate_script_command", side_effect=build))
@@ -1036,12 +1039,12 @@ class BatchTests(unittest.TestCase):
                     (script, "DATA_DIR", str(data)), (scripts_library, "DATA_DIR", str(data)),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(root / "api-logs"))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
-            stack.enter_context(patch.object(script, "three_pass_refusal", return_value=None))
-            stack.enter_context(patch.object(script, "load_app_config", return_value={}))
-            stack.enter_context(patch.object(script, "get_active_reasoning_effort", return_value=None))
-            stack.enter_context(patch.object(script, "_get_batch_script_workers", return_value=(1, 100, 4096)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_get_batch_script_workers", return_value=(1, 100, 4096)))
             stack.enter_context(patch.object(script, "ensure_ideal_settings",
                                              return_value=(True, {}, "CPU test provider")))
             stack.enter_context(patch.object(script, "_stream_subprocess_to_logs", side_effect=stream))
@@ -1074,7 +1077,7 @@ class BatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as shared_tmp:
             shared_lock = Path(shared_tmp) / ".task_ownership" / "task-batch_script.lock"
             with patch.object(core, "DATA_DIR", shared_tmp), \
-                    patch.object(script, "DATA_DIR", shared_tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", shared_tmp), \
                     patch.object(scripts_library, "DATA_DIR", shared_tmp):
                 self.assertEqual(os.path.realpath(shared_tmp), os.path.realpath(core.DATA_DIR))
                 with acquire_task_lease(core.DATA_DIR, "batch_script", ["batch_script"]):
@@ -1188,7 +1191,7 @@ class BatchOutputTests(unittest.TestCase):
             paths = {"DATA_DIR": root, "SCRIPTS_DIR": scripts, "UPLOADS_DIR": uploads,
                      "SCRIPT_PATH": root / "annotated_script.json",
                      "VOICE_CONFIG_PATH": root / "voice_config.json"}
-            for owner in (core, script, scripts_library):
+            for owner in (core, *SCRIPT_ROUTER_FAMILY, scripts_library):
                 for name, value in paths.items():
                     if hasattr(owner, name):
                         stack.enter_context(patch.object(owner, name, str(value)))
@@ -1201,7 +1204,7 @@ class BatchOutputTests(unittest.TestCase):
                     (core, "_task_claims", {}), (core, "_gpu_leases", {}),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(root / "api-logs"))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
 
             def stream(command, *args, **kwargs):
                 if any(name in " ".join(command) for name in failing):
@@ -1215,10 +1218,10 @@ class BatchOutputTests(unittest.TestCase):
                 return 0, []
 
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
-            stack.enter_context(patch.object(script, "three_pass_refusal", return_value=None))
-            stack.enter_context(patch.object(script, "load_app_config", return_value=config()))
-            stack.enter_context(patch.object(script, "get_active_reasoning_effort", return_value=None))
-            stack.enter_context(patch.object(script, "_get_batch_script_workers", return_value=(1, 100, 4096)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value=config()))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_get_batch_script_workers", return_value=(1, 100, 4096)))
             stack.enter_context(patch.object(script, "ensure_ideal_settings",
                                              return_value=(True, {}, "CPU test provider")))
             stack.enter_context(patch.object(script, "_stream_subprocess_to_logs", side_effect=stream))
@@ -1350,9 +1353,9 @@ class BatchOutputTests(unittest.TestCase):
                 return real_write(data, path, *args, **kwargs)
 
             expected_path = str(Path(meta_path).resolve())
-            with patch.object(script, "file_lock", spy_lock), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", spy_lock), \
                  patch.object(Path, "read_bytes", spy_read_bytes), \
-                 patch.object(script, "atomic_json_write", spy_write):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "atomic_json_write", spy_write):
                 script.save_batch_bracket_choice({"safe_stem": "locked", "bracket_roles": {"square": "speech"}})
             self.assertEqual([
                 ("lock_enter", expected_path),

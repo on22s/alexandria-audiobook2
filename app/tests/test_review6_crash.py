@@ -10,6 +10,8 @@ import book_state_transaction as books
 
 from routers import script
 from tests.test_recovery_validation_matrix import _Harness, _factory, _payloads
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ProcessDeathCastRollback(unittest.TestCase):
@@ -23,7 +25,7 @@ class ProcessDeathCastRollback(unittest.TestCase):
             captured['replacements'] = args[1]
             return original(*args, **kwargs)
 
-        with patch.object(script, 'apply_book_state_locked', side_effect=capture):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=capture):
             command, _, _, _ = harness.admit()
         self.assertIn('script_run_cast.json', captured['replacements'])
         self.assertIn('script_run_spec.json', captured['replacements'])

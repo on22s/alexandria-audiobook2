@@ -17,6 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from routers import dataset_builder, script
 import core
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def prepare_report_task_ownership(stack, state, root):
@@ -203,7 +205,7 @@ class BoundedBatchHighlightsTests(unittest.TestCase):
                     ('_run_claimed_background_task',lambda name,work:work()),
                     ('_init_task_log',lambda name:str(root/'task.log')),
                     ('_insert_llm_summary',lambda lines,*args,**kwargs:lines)):
-                    stack.enter_context(patch.object(script,attr,value))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,attr,value))
                 prepare_report_task_ownership(stack,state,root)
                 check=stack.enter_context(patch.object(script,'check_global_gpu_lock'))
                 claim=stack.enter_context(patch.object(script,'claim_gpu_task'))

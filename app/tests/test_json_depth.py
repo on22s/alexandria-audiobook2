@@ -31,6 +31,8 @@ from routers import (casting, editor, preparer, pronunciation_panel, script, scr
 from script_selection_binding import MalformedSelectionState, _output_proof_values, _read_selection_state
 import sound_design_context
 from voice_config_store import InvalidVoiceConfigError, read_voice_config
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _nested(depth):
@@ -328,7 +330,7 @@ class SavedDepthTests(unittest.TestCase):
             active = self.root / "annotated_script.json"
             raw = ('[{"text":"Hello.","extra":' + _nested(63) + '}]').encode()
             active.write_bytes(raw)
-            with patch.object(script, "DATA_DIR", str(self.root)), patch.object(script, "SCRIPT_PATH", str(active)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)), patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(active)):
                 with _forbid_decode(raw):
                     response = client.get("/api/annotated_script")
                     self.assertEqual(409, response.status_code, response.text)

@@ -22,6 +22,8 @@ from routers.voices import (
     _direct_source_asset, build_single_voice_proposal, get_voice_rows,
     _apply_voice_save,
 )
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
 SINGLE = Path(__file__).resolve().parent.parent / 'static/js/app-single-voice.js'
@@ -129,7 +131,7 @@ class AdmissionRouteTests(unittest.TestCase):
             (root / '.active_book_transaction.json').write_text(json.dumps({"version": 99}))
             before = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*') if p.is_file() and not p.name.endswith('.lock')}
             with ExitStack() as stack:
-                stack.enter_context(patch.object(script_router, 'DATA_DIR', str(root)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
                 app = FastAPI(); app.include_router(script_router.router)
                 with stack.enter_context(TestClient(app, raise_server_exceptions=False)) as client:
                     resp = client.get('/api/single-narrator/source-preview')

@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 import core
 from routers import benchmark, dataset_builder, script, system
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class RetainedTaskStatusTests(unittest.TestCase):
@@ -29,7 +31,7 @@ class RetainedTaskStatusTests(unittest.TestCase):
             (root / 'fixture' / 'state.json').write_text('{}')
             with patch.object(core, 'process_state', states), \
                  patch.object(core, '_task_claims', {'script': {'id': 'owned-claim', 'phase': 'cleanup_failed'}}), \
-                 patch.object(script, 'process_state', states), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states), \
                  patch.object(benchmark, 'process_state', states), \
                  patch.object(dataset_builder, 'process_state', states), \
                  patch.object(system, 'process_state', states), \

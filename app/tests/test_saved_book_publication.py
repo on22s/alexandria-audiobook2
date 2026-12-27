@@ -18,6 +18,8 @@ import book_state_transaction as books
 import core
 from routers import scripts_library as routes
 from tests.test_support import HANG_SECONDS, book_publication_mutations, intercept_book_publications
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class SavedBookPublicationTests(unittest.TestCase):
@@ -300,10 +302,10 @@ class SavedBookPublicationTests(unittest.TestCase):
                 if path.endswith('.selection_binding.json'):
                     continue  # This fixture represents a pre-binding saved book.
                 Path(path).write_bytes(b'old companion bytes')
-            for module in (routes,core):
-                for key,value in (('DATA_DIR',root),('SCRIPTS_DIR',saved),('SCRIPT_PATH',script),
-                                  ('VOICE_CONFIG_PATH',config),('UPLOADS_DIR',uploads)):
-                    stack.enter_context(patch.object(module,key,str(value)))
+            for module in (routes, core):
+                for key, value in (('DATA_DIR', root), ('SCRIPTS_DIR', saved), ('SCRIPT_PATH', script),
+                                   ('VOICE_CONFIG_PATH', config), ('UPLOADS_DIR', uploads)):
+                    stack.enter_context(patch.object(module, key, str(value)))
             stack.enter_context(patch.object(routes,'process_state',{}))
             api=FastAPI();api.include_router(routes.router)
             @api.get('/ping')

@@ -19,6 +19,8 @@ from routers import script
 from sound_design_registry import ACTIVE_CUES, get_sound_design_registry_bytes
 from tests.test_sound_design_registry import registry
 from tests.test_upload_publication_source import epub, TEXT
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class SoundDesignUploadSelectionTests(unittest.IsolatedAsyncioTestCase):
@@ -32,7 +34,7 @@ class SoundDesignUploadSelectionTests(unittest.IsolatedAsyncioTestCase):
             @app.get('/fixture/ping')
             async def ping():
                 return {'ok': True}
-            with patch.object(script, 'DATA_DIR', str(root)), patch.object(script, 'UPLOADS_DIR', str(uploads)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
                     patch.object(core, 'DATA_DIR', str(root)), \
                     patch.object(core, 'process_state', {'script': {'running': False}}), \
                     patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}):

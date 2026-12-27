@@ -8,6 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -79,8 +82,10 @@ class BookReadFaultTests(unittest.TestCase):
             journal = root / books.JOURNAL
             duplicate_journal = b'{"version":3,"version":4}'
 
-            with patch.multiple(script, DATA_DIR=str(root), SCRIPT_PATH=editor.SCRIPT_PATH,
-                                CONFIG_PATH=editor.CONFIG_PATH, process_state=states), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", editor.SCRIPT_PATH), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", editor.CONFIG_PATH), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                     patch.object(books, "recover_book_state_locked", wraps=books.recover_book_state_locked) as recover, \
                     TestClient(app, raise_server_exceptions=False) as client:
                 journal.write_bytes(duplicate_journal)
@@ -395,8 +400,10 @@ class BookReadFaultTests(unittest.TestCase):
             def short_wait(folder, timeout=10):
                 return lock(folder, timeout=min(0.05, timeout))
 
-            with patch.multiple(script, DATA_DIR=str(root), SCRIPT_PATH=editor.SCRIPT_PATH,
-                                CONFIG_PATH=editor.CONFIG_PATH, process_state=states), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", editor.SCRIPT_PATH), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", editor.CONFIG_PATH), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                     patch.object(books, "book_operator_locked", short_wait), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 with books.book_operator_locked(root):

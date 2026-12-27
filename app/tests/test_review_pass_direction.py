@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from routers import script
 import review_script as review
 from generate_script import LLMGenParams
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 # Pinned for the versioned wire-auth identity and shared review response contract.
@@ -109,11 +111,11 @@ class BidirectionalCheckpointTests(unittest.TestCase):
 
             app = FastAPI()
             app.include_router(script.router)
-            with patch.object(script, 'SCRIPTS_DIR', str(scripts)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
                  patch.object(script, 'CHARACTER_ALIASES_PATH', str(root / 'aliases.json')), \
                  patch.object(script, 'REPORTS_DIR', str(reports)), \
                  patch.object(script, 'ROOT_DIR', str(root)), \
-                 patch.object(script, 'process_state', state), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
                  patch.object(script, 'check_global_gpu_lock'), \
                  patch.object(core, 'claim_gpu_task', wraps=core.claim_gpu_task), \
                  patch.object(core, 'process_state', state), \

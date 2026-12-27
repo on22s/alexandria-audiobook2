@@ -43,6 +43,8 @@ from script_selection_binding import (BINDING_NAME, _path_digest,
                                       make_script_selection_binding,
                                       publish_generated_script)
 from tests.test_support import can_symlink, use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 TEXT = ('Synthetic line one about a garden.\n'
         'Synthetic line two about a gate.')
@@ -87,9 +89,9 @@ class SelectionFixture(unittest.TestCase):
         self.addCleanup(stack.close)
         stack.enter_context(patch.object(core, 'DATA_DIR', str(self.root)))
         stack.enter_context(patch.object(core, 'SCRIPTS_DIR', str(self.library)))
-        stack.enter_context(patch.object(script, 'DATA_DIR', str(self.root)))
-        stack.enter_context(patch.object(script, 'UPLOADS_DIR', str(self.uploads)))
-        stack.enter_context(patch.object(script, 'SCRIPTS_DIR', str(self.library)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(self.root)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(self.uploads)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(self.library)))
         stack.enter_context(patch.object(scripts_library, 'DATA_DIR', str(self.root)))
         stack.enter_context(patch.object(editor, 'DATA_DIR', str(self.root)))
         stack.enter_context(patch.object(editor, 'SCRIPT_PATH',

@@ -12,6 +12,9 @@ from fastapi import BackgroundTasks
 from tests.test_batch_script_concurrency import OwnedScriptTestCase
 from routers import script
 import core
+import batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 if os.environ.get('BATCH_PREPARED_SOURCE'):
     spec = importlib.util.spec_from_file_location('saved_batch_router', os.environ['BATCH_PREPARED_SOURCE'])
@@ -22,8 +25,8 @@ if os.environ.get('BATCH_PREPARED_SOURCE'):
 class BatchPreparedSourcesTests(OwnedScriptTestCase):
     def setUp(self):
         super().setUp()
-        context = patch.object(script,'process_state',core.process_state)
-        context.start();self.addCleanup(context.stop)
+        context = patch_family(SCRIPT_ROUTER_FAMILY,'process_state',core.process_state)
+        context.__enter__();self.addCleanup(context.__exit__, None, None, None)
 
     def test_actual_start_and_background_preflight_read_each_source_once(self):
         # One FULL text/decode capture per source (include_bytes=True
@@ -44,10 +47,10 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                 bucket = full_captures if kwargs.get('include_bytes') else digest_captures
                 bucket.append(str(path))
                 return actual_capture(path, **kwargs)
-            stack.enter_context(patch.object(script,'UPLOADS_DIR',str(uploads)))
-            stack.enter_context(patch.object(script,'SCRIPTS_DIR',str(scripts)))
-            stack.enter_context(patch.object(script,'ensure_book_state',side_effect=lambda *args:nullcontext()))
-            stack.enter_context(patch.object(script,'load_app_config',return_value={}))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',str(uploads)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPTS_DIR',str(scripts)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'ensure_book_state',side_effect=lambda *args:nullcontext()))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}))
             stack.enter_context(patch('lmstudio_settings.get_planned_ideal_settings', return_value={'parallel':2,'context_length':32768}))
             stack.enter_context(patch.object(script,'ensure_ideal_settings',return_value=(True,{},'fixture')))
             stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))
@@ -100,48 +103,48 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);path=root/'book.txt';path.write_text('Alexis Alexis Alexis')
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt',first_person_narrator='ALEXIS')])
-            with patch.object(script,'UPLOADS_DIR',tmp),patch.object(script,'load_app_config',return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}):
                 jobs=script.get_prepared_batch_script_jobs(request)
             before=copy.deepcopy(jobs);old=path.stat()
             path.write_text('Nobody Nobody Nobody');os.utime(path,ns=(old.st_atime_ns,old.st_mtime_ns))
             with self.assertRaisesRegex(ValueError,'at least three times'):
-                script.get_validated_batch_script_source(jobs[0])
+                batch_script_jobs.get_validated_batch_script_source(jobs[0])
             self.assertEqual(before,jobs)
 
     def test_source_replacement_and_removal_cannot_reuse_cached_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'book.txt';path.write_text('First source')
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-            with patch.object(script,'UPLOADS_DIR',tmp),patch.object(script,'load_app_config',return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}):
                 jobs=script.get_prepared_batch_script_jobs(request)
             replacement=Path(tmp)/'replacement';replacement.write_text('Other source');os.replace(replacement,path)
-            self.assertEqual(('Other source',[]),script.get_validated_batch_script_source(jobs[0]))
+            self.assertEqual(('Other source',[]),batch_script_jobs.get_validated_batch_script_source(jobs[0]))
             path.unlink()
-            with self.assertRaises(FileNotFoundError):script.get_validated_batch_script_source(jobs[0])
+            with self.assertRaises(FileNotFoundError):batch_script_jobs.get_validated_batch_script_source(jobs[0])
 
     def test_cache_hit_reuses_decoded_text_without_rereading(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'book.txt';path.write_text('Narration. "A spoken line." More narration.', encoding='utf-8')
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-            with patch.object(script,'UPLOADS_DIR',tmp),patch.object(script,'load_app_config',return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}):
                 jobs=script.get_prepared_batch_script_jobs(request)
-                with patch.object(script,'_capture_and_validate_batch_script_source',side_effect=AssertionError('cache hit must not re-read')) as reread:
+                with patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',side_effect=AssertionError('cache hit must not re-read')) as reread:
                     self.assertEqual((jobs[0]['prepared_source']['text'],jobs[0]['prepared_source']['normalizations']),
-                                     script.get_validated_batch_script_source(jobs[0]))
+                                     batch_script_jobs.get_validated_batch_script_source(jobs[0]))
                     reread.assert_not_called()
 
     def test_hardlinked_and_missing_sources_are_refused_not_cached(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'book.txt';path.write_text('Narration. "A spoken line." More narration.', encoding='utf-8')
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-            with patch.object(script,'UPLOADS_DIR',tmp),patch.object(script,'load_app_config',return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}):
                 jobs=script.get_prepared_batch_script_jobs(request)
                 os.link(path, Path(tmp)/'alias.txt')
                 with self.assertRaises(ValueError):
-                    script.get_validated_batch_script_source(jobs[0])
+                    batch_script_jobs.get_validated_batch_script_source(jobs[0])
                 path.unlink();(Path(tmp)/'alias.txt').unlink()
                 with self.assertRaises(FileNotFoundError):
-                    script.get_validated_batch_script_source(jobs[0])
+                    batch_script_jobs.get_validated_batch_script_source(jobs[0])
 
     def test_source_changed_during_preparation_is_refused_before_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -153,10 +156,10 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                 path.write_text('Changed source!')
                 return result
             from fastapi import HTTPException
-            with patch.object(script,'UPLOADS_DIR',tmp), \
-                 patch.object(script,'load_app_config',return_value={}), \
-                 patch.object(script,'_capture_and_validate_batch_script_source',side_effect=changed), \
-                 patch.object(script,'three_pass_refusal') as refusal:
+            with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',side_effect=changed), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'three_pass_refusal') as refusal:
                 with self.assertRaises(HTTPException) as error:
                     script.get_prepared_batch_script_jobs(request)
                 self.assertEqual(400,error.exception.status_code)
@@ -209,8 +212,8 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             path.write_bytes(b'Alexis Alexis Alexis. \x81\xff invalid utf-8 \xc3\x28')
             before = path.read_bytes()
             request = script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-            with patch.object(script, 'UPLOADS_DIR', tmp), \
-                 patch.object(script, 'load_app_config', return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}):
                 with self.assertRaisesRegex(ValueError, 'could not be decoded as UTF-8 or CP1252'):
                     script._capture_and_validate_batch_script_source(
                         {'input_path': str(path), 'filename': 'book.txt'})
@@ -236,8 +239,8 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             path.write_bytes('Alexis Alexis Alexis. Hello world.'.encode('utf-16'))
             before = path.read_bytes()
             request = script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-            with patch.object(script, 'UPLOADS_DIR', tmp), \
-                 patch.object(script, 'load_app_config', return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}):
                 with self.assertRaisesRegex(ValueError, 'unsupported control'):
                     script._capture_and_validate_batch_script_source(
                         {'input_path': str(path), 'filename': 'book.txt'})
@@ -252,8 +255,8 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             self.assertEqual(before, path.read_bytes(), 'retained bytes must stay untouched')
             # Embedded NUL in otherwise valid UTF-8 is likewise refused.
             path.write_bytes(b'Alexis Alexis Alexis. Hello\x00 world.')
-            with patch.object(script, 'UPLOADS_DIR', tmp), \
-                 patch.object(script, 'load_app_config', return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}):
                 with self.assertRaisesRegex(ValueError, 'unsupported control'):
                     script._capture_and_validate_batch_script_source(
                         {'input_path': str(path), 'filename': 'book.txt'})
@@ -270,7 +273,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                 with self.subTest(encoding=encoding):
                     raw=text.encode(encoding); path.write_bytes(raw)
                     request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-                    with patch.object(script,'UPLOADS_DIR',tmp),patch.object(script,'load_app_config',return_value={}):
+                    with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}):
                         jobs=script.get_prepared_batch_script_jobs(request)
                     # Same decoded text/policy as actual get_prepared_source.
                     from three_pass_generate import get_prepared_source
@@ -286,11 +289,11 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             raw=b'Alexis Alexis Alexis.\r\nSecond line.\rThird line.\nFourth.'
             path.write_bytes(raw)
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-            with patch.object(script,'UPLOADS_DIR',tmp),patch.object(script,'load_app_config',return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}):
                 jobs=script.get_prepared_batch_script_jobs(request)
             expected='Alexis Alexis Alexis.\nSecond line.\nThird line.\nFourth.'
             self.assertEqual(expected,jobs[0]['prepared_source']['text'])
-            self.assertEqual(expected,script.get_validated_batch_script_source(jobs[0])[0])
+            self.assertEqual(expected,batch_script_jobs.get_validated_batch_script_source(jobs[0])[0])
             # Identity is the original raw-byte SHA, source unchanged.
             self.assertEqual(hashlib.sha256(raw).hexdigest(),jobs[0]['prepared_source']['identity'][0])
             self.assertEqual(raw,path.read_bytes())
@@ -312,7 +315,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                     os.utime(path,ns=(before.st_atime_ns,before.st_mtime_ns))
             from fastapi import HTTPException
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
-            with patch.object(script,'UPLOADS_DIR',tmp),patch.object(script,'load_app_config',return_value={}),patch.object(script,'_capture_and_validate_batch_script_source',side_effect=changed_then_reverted):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}),patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',side_effect=changed_then_reverted):
                 with self.assertRaises(HTTPException) as error:
                     script.get_prepared_batch_script_jobs(request)
             self.assertEqual(400,error.exception.status_code)

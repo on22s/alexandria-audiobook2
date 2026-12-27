@@ -23,6 +23,8 @@ from unittest.mock import patch
 import review_startup
 import three_pass_generate as tp
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 NAME = 'Marigold Thistlewood'
 SOURCE = (f'{NAME} opened the lantern shop at dawn. The kettle hummed on the stove. '
@@ -1017,7 +1019,7 @@ class RetryIntentTests(unittest.TestCase):
             data.pop('script_generation_selection', None)
             state.write_text(json.dumps(data))
             tasks = BackgroundTasks()
-            with patch.object(script, 'get_script_recovery_manifest', return_value={'status': 'failed'}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'get_script_recovery_manifest', return_value={'status': 'failed'}):
                 confirmation = script.GenerateScriptRequest(
                     legacy_checkpoint_token=script.get_script_recovery_token(
                         script.get_current_generation_checkpoint()),

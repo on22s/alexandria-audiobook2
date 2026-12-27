@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 import core
 from routers import script, scripts_library
 from utils import file_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class BatchScriptOutputAdmissionTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
             stack.enter_context(patch.object(core,'DATA_DIR',str(data)))
             stack.enter_context(patch.object(scripts_library,'get_active_book_id',return_value='book-id'))
             stack.enter_context(patch.object(scripts_library,'_saved_book_meta_path',side_effect=lambda name:str(root/f'{name}.meta.json')))
-            stack.enter_context(patch.object(script,'get_active_reasoning_effort',return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'get_active_reasoning_effort',return_value=None))
             app=FastAPI();app.include_router(scripts_library.router)
             client=stack.enter_context(TestClient(app))
             job={'index':0,'filename':'book.txt','input_path':str(root/'book.txt'),
@@ -136,10 +138,10 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
                                      (script,'DATA_DIR',str(source.parent)),
                                      (core,'RUN_HISTORY_DIR',str(root/'run_history')),
                                      (core,'API_LOG_DIR',str(api_logs))):
-                stack.enter_context(patch.object(owner,name,value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,name,value) if owner is script else patch.object(owner,name,value))
             stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
-            stack.enter_context(patch.object(script,'three_pass_refusal',return_value=None))
-            stack.enter_context(patch.object(script,'load_app_config',return_value={}))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'three_pass_refusal',return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}))
             generated=stack.enter_context(patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate))
             tasks=BackgroundTasks()
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
@@ -172,11 +174,11 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
                                      (script,'DATA_DIR',str(source.parent)),
                                      (core,'RUN_HISTORY_DIR',str(root/'run_history')),
                                      (core,'API_LOG_DIR',str(api_logs))):
-                stack.enter_context(patch.object(owner,name,value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,name,value) if owner is script else patch.object(owner,name,value))
             stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
-            stack.enter_context(patch.object(script,'three_pass_refusal',return_value=None))
-            stack.enter_context(patch.object(script,'load_app_config',return_value={}))
-            stack.enter_context(patch.object(script,'_get_batch_script_workers',return_value=(1,100,4096)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'three_pass_refusal',return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_get_batch_script_workers',return_value=(1,100,4096)))
             def save_after_planning(*args,**kwargs):
                 self.assertEqual(200,client.post('/api/scripts/save',json={'name':'book'}).status_code)
                 return True,{},'CPU test provider'
@@ -199,7 +201,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
         from task_ownership import acquire_task_lease
         with tempfile.TemporaryDirectory() as shared_tmp:
             with patch.object(core, 'DATA_DIR', shared_tmp), \
-                    patch.object(script, 'DATA_DIR', shared_tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', shared_tmp), \
                     patch.object(scripts_library, 'DATA_DIR', shared_tmp):
                 with acquire_task_lease(core.DATA_DIR, 'batch_script', ['batch_script']):
                     self.test_collision_skip_at_planning_marks_row_skipped_not_failed()

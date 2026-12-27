@@ -2,6 +2,8 @@
 import subprocess
 from pathlib import Path
 import unittest
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 
@@ -53,7 +55,7 @@ assert.equal(el('script-ingest-metadata').textContent,'');finished=true;
             client, source, text = SingleNarratorSourcePreviewTests().fixture(root, stack, 'Original synthetic source A.')
             annotation = root / 'annotated_script.json'
             annotation.write_text(json.dumps([{'speaker':'NARRATOR','text':'Replacement synthetic source B.'}]))
-            stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(annotation)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(annotation)))
             compare = script.get_source_integrity
             def swapped(*args, **kwargs):
                 source.write_text('Replacement synthetic source B.', encoding='utf-8')
@@ -238,7 +240,7 @@ c.resetScriptIngestFacts();assert(!el('script-ingest-source-state').textContent.
             root = Path(directory)
             client, source, _ = SingleNarratorSourcePreviewTests().fixture(
                 root, stack, 'Chapter 1\n\nSynthetic source text.\n')
-            stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(root / 'annotated_script.json')))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')))
             result = client.get('/api/script/ingest-status')
             self.assertEqual(200, result.status_code, result.text)
             body = result.json()
@@ -280,7 +282,7 @@ c.resetScriptIngestFacts();assert(!el('script-ingest-source-state').textContent.
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root = Path(directory)
             client, source, _ = SingleNarratorSourcePreviewTests().fixture(root, stack)
-            stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(root / 'annotated_script.json')))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')))
             preview = script._get_single_narrator_source_preview
             calls = []
             def replaced(**kwargs):
@@ -304,7 +306,7 @@ c.resetScriptIngestFacts();assert(!el('script-ingest-source-state').textContent.
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root = Path(directory)
             client, source, _ = SingleNarratorSourcePreviewTests().fixture(root, stack)
-            stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(root / 'annotated_script.json')))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')))
             cast = Path(get_cast_list_path(str(source), str(root)))
             cast.parent.mkdir()
             cast.write_text(json.dumps({'cast':[{'name':'ALICE','aliases':['A']}]}))

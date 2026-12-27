@@ -28,6 +28,9 @@ from routers.script import extract_epub_text
 from tests.test_epub_readaloud import (_make_source_epub, _put_member, _replace_declaration,
                                        _script_entries)
 from tests.test_epub_readaloud_title_prefix import _build, _clips
+import epub_text_import
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 CHAPTERS = 'A Cold Morning\n\nStory begins.\n\nThe Bridge\n\nStory ends.'
@@ -112,8 +115,8 @@ async def upload_client():
         app = FastAPI()
         app.include_router(script.router)
         app.add_exception_handler(core.AppError, core.handle_app_error)
-        with patch.object(script, 'UPLOADS_DIR', str(uploads)), \
-                patch.object(script, 'DATA_DIR', str(root)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)):
             async with httpx.AsyncClient(
                     transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
                     base_url='http://fixture') as client:
@@ -344,7 +347,7 @@ class EpubNavigationDocumentTests(unittest.TestCase):
               b'encoding="idna"?>')
         self.assertEqual((None, False, False),
                          get_epub_declared_encoding(pi + b'<html/>'))
-        visible = script.get_epub_xhtml_text(pi + b'<html/>')
+        visible = epub_text_import.get_epub_xhtml_text(pi + b'<html/>')
         self.assertIn('encoding="idna"', visible)
         self.assertNotIn('encoding="utf-8"', visible)
         # The declaration normaliser applies the same rule when it rewrites an
@@ -1368,7 +1371,7 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
         # The refusal must come from the classification the extractor already
         # made, not from a second extraction of the same bytes.
         async with upload_client() as client:
-            with patch.object(script, 'extract_epub_text',
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'extract_epub_text',
                               wraps=script.extract_epub_text) as extractor:
                 response = await self.post(client, navigation_epub(chapter_in_spine=False))
         self.assertEqual(400, response.status_code, response.text)

@@ -12,6 +12,7 @@ import three_pass_generate as tp
 from config_settings import GenerationConfig
 from generate_script import LLMGenParams
 from lmstudio_settings import TokenBudgetError
+import batch_script_jobs
 
 
 class CharacterBatchTests(unittest.TestCase):
@@ -116,10 +117,10 @@ class CharacterBatchTests(unittest.TestCase):
     def test_preflight_cache_context_binding_only_for_new_sizing_modes(self):
         from routers import script
         for settings in ({'attribute_target_chars':1000},{'instruct_target_chars':1000},{'chunk_size':1000000},{'attribute_context_chars':1000000}):
-            self.assertNotEqual(script.get_batch_script_sizing_identity('Text.',settings,None,4096),
-                                script.get_batch_script_sizing_identity('Text.',settings,None,32768))
-        self.assertEqual(script.get_batch_script_sizing_identity('Text.',{},None,4096),
-                         script.get_batch_script_sizing_identity('Text.',{},None,32768))
+            self.assertNotEqual(batch_script_jobs.get_batch_script_sizing_identity('Text.',settings,None,4096),
+                                batch_script_jobs.get_batch_script_sizing_identity('Text.',settings,None,32768))
+        self.assertEqual(batch_script_jobs.get_batch_script_sizing_identity('Text.',{},None,4096),
+                         batch_script_jobs.get_batch_script_sizing_identity('Text.',{},None,32768))
 
     def test_larger_context_is_budgeted_even_in_legacy_line_mode(self):
         settings=dict(chunk_size=3000,max_tokens=512,segment_output_ratio=1.5,

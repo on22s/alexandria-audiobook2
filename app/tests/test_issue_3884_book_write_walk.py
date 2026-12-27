@@ -24,6 +24,8 @@ from project import ProjectManager
 from routers import script, scripts_library
 import voice_drift
 from tests import _damaged_journal_walk as walk
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 APP = Path(__file__).resolve().parents[1]
 NEWER = json.dumps({"version": 99, "phase": "publishing", "workspace": ".book-switch-future", "entries": []}).encode()
@@ -129,9 +131,9 @@ class TaskDoorTests(unittest.TestCase):
     def test_an_upload_that_leaves_the_active_book_alone_still_works(self):
         (self.root / books.JOURNAL).write_bytes(b"{bad")
         for name, folder in (("DATA_DIR", self.root), ("UPLOADS_DIR", self.root / "uploads")):
-            patcher = patch.object(script, name, str(folder))
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            patcher = patch_family(SCRIPT_ROUTER_FAMILY, name, str(folder))
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
         answer = TestClient(app_module.app).post(
             "/api/upload?select_active=false", files={"file": ("new.txt", b"A new book.", "text/plain")})
         self.assertEqual(200, answer.status_code, answer.text)
@@ -154,17 +156,16 @@ class TaskDoorTests(unittest.TestCase):
     def test_the_sentence_names_the_book_whose_record_is_stuck(self):
         client = TestClient(app_module.app, raise_server_exceptions=False)
         scripts = self.root / "scripts"
-        for module in (core, script, scripts_library):
-            patcher = patch.object(module, "SCRIPTS_DIR", str(scripts))
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        for patcher in (patch.object(core, "SCRIPTS_DIR", str(scripts)), patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", str(scripts)), patch.object(scripts_library, "SCRIPTS_DIR", str(scripts))):
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
         patcher = patch.object(scripts_library, "DATA_DIR", str(self.root))
         patcher.start()
         self.addCleanup(patcher.stop)
         saved = ("saved books", "scripts/" + books.JOURNAL, "delete nothing")
-        uploads = patch.object(script, "UPLOADS_DIR", str(self.root / "uploads"))
-        uploads.start()
-        self.addCleanup(uploads.stop)
+        uploads = patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(self.root / "uploads"))
+        uploads.__enter__()
+        self.addCleanup(uploads.__exit__, None, None, None)
         (self.root / "uploads").mkdir(exist_ok=True)
         bodies = {"/api/review_script/batch/start": {"script_names": ["demo"]},
                   "/api/generate_script/batch/start": {"tasks": [{"filename": "new.txt"}]}}

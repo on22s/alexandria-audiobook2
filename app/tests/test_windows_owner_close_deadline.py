@@ -16,6 +16,8 @@ import core
 import windows_subprocess_job as jobs
 import windows_subprocess_owner as owner
 from tests.test_windows_subprocess_job import JobApiFixture
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
@@ -534,7 +536,7 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
             self.assertIn(self.process, task['processes'])
             self.assertTrue(core.is_task_running(task_name))
             from routers import script
-            with patch.object(script, 'process_state', state):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state):
                 status = asyncio.run(script.get_status(task_name))
                 self.assertFalse(status['running'])
                 self.assertEqual('failed', status['status'])

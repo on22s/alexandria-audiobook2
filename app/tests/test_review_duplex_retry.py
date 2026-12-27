@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 import core
 from completed_review_receipt import get_review_entries_fingerprint
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 CLEAN = ['Review complete: 1 -> 1 entries', 'Total changes: 0']
 INCOMPLETE = ['Review incomplete: 1 -> 1 entries', 'Total changes: 0']
@@ -48,11 +50,11 @@ class DirectionalEvidenceFailClosedTests(unittest.TestCase):
         app = FastAPI(); app.include_router(script.router)
         from contextlib import ExitStack
         patchers = [
-            patch.object(script, 'SCRIPTS_DIR', str(scripts)),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)),
             patch.object(script, 'CHARACTER_ALIASES_PATH', str(alias)),
             patch.object(script, 'REPORTS_DIR', str(root / 'reports')),
             patch.object(script, 'ROOT_DIR', str(root)),
-            patch.object(script, 'process_state', state),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state),
             patch.object(core, 'process_state', state),
             patch.object(core, '_task_claims', {}),
             patch.object(core, '_gpu_leases', {}),

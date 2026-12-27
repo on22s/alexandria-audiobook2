@@ -76,7 +76,7 @@ class ParagraphStructureTest(unittest.TestCase):
 
     def _text(self, html):
         sys.path.insert(0, os.path.join(REPO, "app"))
-        from routers.script import _HTMLTextExtractor
+        from epub_text_import import _HTMLTextExtractor
         extractor = _HTMLTextExtractor()
         extractor.feed(html)
         return extractor.get_text()

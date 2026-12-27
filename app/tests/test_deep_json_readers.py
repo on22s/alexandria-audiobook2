@@ -16,8 +16,8 @@ REVIEWED_READERS = {
         routers/editor.py:_get_current_readalong_identity routers/editor.py:_validated_epub_bytes*2
         routers/script.py:_snapshot_script_sync
         routers/script.py:_is_completed_other_selection_checkpoint routers/script.py:start_script_generation*3
-        routers/script.py:generate_script routers/script.py:ensure_script_recovery_response
-        routers/script.py:_read_failure_admission routers/script.py:_read_script_retry_state
+        routers/script.py:generate_script script_recovery_admission.py:ensure_script_recovery_response
+        script_recovery_admission.py:_read_failure_admission routers/script.py:_read_script_retry_state
         routers/script.py:_cancel_admitted_script routers/script.py:get_current_cast_list_target
         routers/script.py:start_book_preflight routers/voices.py:get_validated_voice_changes
         script_recovery_facts.py:is_checkpoint_from_different_source

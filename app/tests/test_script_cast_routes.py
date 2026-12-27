@@ -23,6 +23,8 @@ from cast_list import get_cast_list_path
 from routers import script as script_module
 from tests.test_support import capture_script_worker_starts
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 CAST = [{"name": "THE DETECTIVE", "aliases": []},
         {"name": "MAURICE OAKLEY", "aliases": ["MR. OAKLEY"]}]
@@ -49,11 +51,11 @@ class CastRoutesTest(unittest.TestCase):
             return claim_id
 
         self.patches = [
-            patch.object(script_module, "DATA_DIR", self.dir),
-            patch.object(script_module, "SCRIPT_PATH", os.path.join(self.dir, "annotated_script.json")),
+            patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.dir),
+            patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", os.path.join(self.dir, "annotated_script.json")),
             patch.object(script_module, "check_global_gpu_lock"),
-            patch.object(script_module, "three_pass_refusal", return_value=None),
-            patch.object(script_module, "get_active_reasoning_effort", return_value=None),
+            patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None),
+            patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None),
             patch.object(core, "_task_claims", {}),
             patch.dict(core.process_state, {"script": {"running": False, "logs": []}}),
             patch.object(script_module, "reserve_background_task", side_effect=reserve),
@@ -61,11 +63,11 @@ class CastRoutesTest(unittest.TestCase):
                          side_effect=lambda _tasks, name, _claim, _run, command, *_: self.scheduled.append(command)),
         ]
         for p in self.patches:
-            p.start()
+            p.__enter__()
 
     def tearDown(self):
         for p in reversed(self.patches):
-            p.stop()
+            p.__exit__(None, None, None)
         self._tmp.cleanup()
 
     def write_list(self, cast=CAST):
@@ -172,7 +174,7 @@ class CastRoutesTest(unittest.TestCase):
                "output_path": os.path.join(self.dir, "out.json"), "safe_stem": "out",
                "dispatch_context": 32768, "build_cast_list": True, "cast_list_settings": settings}
         state = {"workers": 1, "tasks": [{}], "logs": [], "cancel": False}
-        with patch.object(script_module, "load_app_config", return_value={}), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}), \
                 patch.object(script_module, "_stream_subprocess_to_logs", side_effect=stream) as child:
             script_module._run_claimed_batch_script_job(job, state, None, 1)
         self.assertEqual(1, child.call_count)
@@ -268,8 +270,8 @@ class BatchCastTest(unittest.TestCase):
         job = {"index": 0, "filename": "book.txt", "input_path": self.source,
                "output_path": os.path.join(self.dir, "out.json"), "safe_stem": "out",
                "dispatch_context": 32768, "strip_front_matter": True, "build_cast_list": build}
-        with patch.object(script_module, "DATA_DIR", self.dir), \
-                patch.object(script_module, "get_active_reasoning_effort", return_value=None), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.dir), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
                 patch.object(script_module, "_stream_subprocess_to_logs", side_effect=stream):
             script_module._run_claimed_batch_script_job(job, self.state, None, 1)
 

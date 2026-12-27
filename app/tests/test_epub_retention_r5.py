@@ -23,6 +23,9 @@ from fastapi import FastAPI, UploadFile
 import httpx
 from routers import script
 from tests.test_support import HANG_SECONDS
+import upload_store
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 TEXT = b'Shareable source paragraph.'
 
@@ -186,7 +189,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); uploads = root / 'uploads'; uploads.mkdir()
             app = FastAPI(); app.include_router(script.router)
-            with patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', str(root)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app, raise_app_exceptions=False),
                                              base_url='http://fixture') as client:
                     yield root, uploads, client
@@ -256,7 +259,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
                     retained = uploads / 'book.source.epub'
                     # The shared dedupe cache may already hold the original
                     # version; authority must read bytes independently of it.
-                    script._get_upload_hash(str(retained))
+                    upload_store._get_upload_hash(str(retained))
                     before = retained.stat()
                     if replacement:
                         staging = uploads / 'restored.epub'

@@ -15,6 +15,8 @@ from unittest.mock import Mock, patch
 import find_nicknames
 import generate_script
 import llm_provider
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class SetupReached(Exception):
@@ -157,8 +159,8 @@ class NicknameRegressionTests(unittest.TestCase):
             with patch.object(core, "DATA_DIR", tmp), \
                  patch.object(core, "process_state", state), \
                  patch.object(core, "_task_claims", {}), \
-                 patch.object(routes, "SCRIPTS_DIR", tmp), \
-                 patch.object(routes, "process_state", state), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
                  patch.object(routes, "check_global_gpu_lock"), \
                  patch.object(routes, "claim_gpu_task"), \
                  patch.object(routes, "_init_task_log", return_value=str(Path(tmp, "task.log"))), \

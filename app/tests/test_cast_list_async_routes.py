@@ -16,6 +16,9 @@ from routers import script
 from tests.test_support import get_deep_json_array
 from three_pass_generate import get_cast_from_data
 from utils import atomic_json_write, file_lock
+import batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 CAST = [{'name': 'ALICE', 'aliases': []}]
@@ -31,9 +34,9 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         atomic_json_write({'input_file_path': str(source)}, self.root / 'state.json')
         self.cast_path = Path(get_cast_list_path(str(source), str(self.root)))
         save_cast_list(str(self.cast_path), CAST)
-        data_patch = patch.object(script, 'DATA_DIR', str(self.root))
-        data_patch.start()
-        self.addCleanup(data_patch.stop)
+        data_patch = patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(self.root))
+        data_patch.__enter__()
+        self.addCleanup(data_patch.__exit__, None, None, None)
         application = FastAPI()
         application.include_router(script.router)
 
@@ -208,7 +211,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                 release.wait(10)
             return original(path, *args, **kwargs)
 
-        with patch.object(script, 'safe_load_json', side_effect=read):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'safe_load_json', side_effect=read):
             result = await self.require_responsive_request('GET', entered, release, threads)
         self.assertEqual({'cast': CAST, 'count': 1, 'written': None, 'edited': False}, result)
 
@@ -234,7 +237,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         holder.start()
         try:
             self.assertTrue(await asyncio.to_thread(acquired.wait, 1))
-            with patch.object(script, 'file_lock', observed_lock):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'file_lock', observed_lock):
                 return await self.require_responsive_request(method, entered, release, threads)
         finally:
             release.set()
@@ -315,7 +318,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_build_snapshots_shared_saved_controls_and_source_digest(self):
         config = {'generation': {'cast_list_incremental': True, 'cast_list_source_chars': 1234, 'cast_list_max_tokens': 12000}}
-        with patch.object(script, 'load_app_config', return_value=config), patch.object(script, 'schedule_claimed_background_task') as schedule:
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value=config), patch.object(script, 'schedule_claimed_background_task') as schedule:
             response = await self.client.post('/api/cast_list/build', json={'strip_front_matter': False})
         self.assertEqual(200, response.status_code, response.text)
         command = schedule.call_args.args[3]
@@ -324,7 +327,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('1234', command[command.index('--source-chars') + 1])
         self.assertEqual('12000', command[command.index('--max-tokens') + 1])
         self.assertEqual(self.cast_path.stem, command[command.index('--source-sha256') + 1])
-        with patch.object(script, 'load_app_config', return_value=config), patch.object(script, 'schedule_claimed_background_task') as schedule:
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value=config), patch.object(script, 'schedule_claimed_background_task') as schedule:
             response = await self.client.post('/api/cast_list/build', json={'incremental': False, 'max_tokens': 16000})
         self.assertEqual(200, response.status_code)
         self.assertIn('--no-incremental', schedule.call_args.args[3])
@@ -341,12 +344,12 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         command = script.build_generate_script_command(str(self.root / 'book.txt'), cast_file=str(self.cast_path), cast_aliases=True)
         self.assertIn('--cast-aliases', command)
         settings = {'cast_aliases': True}
-        first = script.get_cast_sizing_settings(settings, self.cast_path)
+        first = batch_script_jobs.get_cast_sizing_settings(settings, self.cast_path)
         self.assertEqual([['ALICE']], first['cast']['alias_groups'])
         save_cast_list(str(self.cast_path), [{'name': 'ALICE', 'aliases': ['THE PILOT']}])
-        second = script.get_cast_sizing_settings(settings, self.cast_path)
+        second = batch_script_jobs.get_cast_sizing_settings(settings, self.cast_path)
         self.assertNotEqual(first['cast']['sha256'], second['cast']['sha256'])
-        ordinary = script.get_cast_sizing_settings({}, self.cast_path)
+        ordinary = batch_script_jobs.get_cast_sizing_settings({}, self.cast_path)
         self.assertNotIn('cast_aliases', ordinary)
         self.assertEqual(['ALICE'], ordinary['cast']['names'])
         self.assertEqual(second['cast']['sha256'], ordinary['cast']['sha256'])
@@ -373,7 +376,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotEqual(self.cast_path, frozen)
                     self.assertEqual(self.cast_path.read_bytes(), frozen.read_bytes())
                     return 0, None
-                with patch.object(script, '_stream_subprocess_to_logs', side_effect=run), patch.object(script, 'get_active_reasoning_effort', return_value=None):
+                with patch.object(script, '_stream_subprocess_to_logs', side_effect=run), patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None):
                     script._run_claimed_batch_script_job(job, state, str(self.root / 'log'), 1)
                 self.assertIn('--incremental', commands[0])
                 self.assertIn('1234', commands[0])

@@ -14,6 +14,7 @@ import docx_publication
 from source_upload_stage import OwnedSourceUploadStage
 from tests import test_upload_publication_source as fixtures
 from tests.test_docx_preview import archive
+import upload_store
 
 
 class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
@@ -253,7 +254,7 @@ class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
             before = {p.name: p.read_bytes() for p in uploads.iterdir()}
             state = root / 'state.json'; state.write_text('{"active_book_id":"prior"}')
             previous = state.read_bytes()
-            with patch.object(script, 'apply_book_input_selection', side_effect=ValueError('controlled refusal')):
+            with patch.object(upload_store, 'apply_book_input_selection', side_effect=ValueError('controlled refusal')):
                 response = await client.post('/api/uploads/select', json={'filename': name})
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual(previous, state.read_bytes())

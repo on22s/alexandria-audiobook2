@@ -32,6 +32,8 @@ from routers import (editor, script, scripts_library as library,
 from tests import test_narration_markup as markup_fixtures
 import utils
 from utils import file_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ChunkEditLockOrderTests(unittest.TestCase):
@@ -478,10 +480,10 @@ class RecoveryClassRouteTests(unittest.TestCase):
                     (script, 'CONFIG_PATH', str(config)),
                     (core, 'process_state', states), (script, 'process_state', states),
                     (core, '_task_claims', {}), (core, '_gpu_leases', {})):
-                stack.enter_context(patch.object(obj, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if obj is script else patch.object(obj, name, value))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
-            stack.enter_context(patch.object(script, 'get_active_reasoning_effort', return_value=None))
-            stack.enter_context(patch.object(script, 'three_pass_refusal', return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'three_pass_refusal', return_value=None))
             stack.enter_context(patch.object(script, 'get_existing_cast_list', return_value=None))
             stack.enter_context(patch.object(script, 'build_generate_script_command', return_value=[]))
             yield root, source, state

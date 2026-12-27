@@ -14,6 +14,8 @@ import unittest
 from unittest import mock
 
 from fastapi import HTTPException
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class FilenameAndPathGuards(unittest.TestCase):
@@ -132,20 +134,21 @@ class ReviewAndDiskGuards(unittest.TestCase):
 class RouteGuards(unittest.TestCase):
     def test_recovery_without_a_failed_unit_is_a_409_and_the_wrong_chunk_too(self):
         from routers import script
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
-                script, DATA_DIR=tmp, SCRIPT_PATH=os.path.join(tmp, "annotated_script.json"),
-                CONFIG_PATH=os.path.join(tmp, "config.json")):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", os.path.join(tmp, "annotated_script.json")), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", os.path.join(tmp, "config.json")):
             source = os.path.join(tmp, "source.txt")
             with open(source, "w", encoding="utf-8") as stream:
                 stream.write("Synthetic source.")
             with open(os.path.join(tmp, "state.json"), "w", encoding="utf-8") as stream:
                 json.dump({"input_file_path": source, "book_generation": "fixture-generation"}, stream)
-            with mock.patch.object(script, "_load_failed_checkpoint", return_value=None):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "_load_failed_checkpoint", return_value=None):
                 with self.assertRaises(HTTPException) as ctx:
                     script._require_failed_unit(3)
                 self.assertEqual(409, ctx.exception.status_code)
             ckpt = {"failed": {"pass": "segment", "chunk": 7}}
-            with mock.patch.object(script, "_load_failed_checkpoint", return_value=ckpt):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "_load_failed_checkpoint", return_value=ckpt):
                 with self.assertRaises(HTTPException) as ctx:
                     script._require_failed_unit(3)
                 self.assertEqual(409, ctx.exception.status_code)

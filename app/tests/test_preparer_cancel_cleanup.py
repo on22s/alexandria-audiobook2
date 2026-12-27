@@ -26,6 +26,8 @@ import core
 from routers import preparer as preparer_router
 from routers import script as script_router
 from tests import test_api as api
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class PreparersCancelCleanupTests(unittest.TestCase):
@@ -39,17 +41,17 @@ class PreparersCancelCleanupTests(unittest.TestCase):
         for patcher in (
             patch.object(core, "process_state", self.state),
             patch.object(preparer_router, "process_state", self.state),
-            patch.object(script_router, "process_state", self.state),
+            patch_family(SCRIPT_ROUTER_FAMILY, "process_state", self.state),
             patch.object(core, "_task_claims", {}),
             patch.object(core, "_gpu_leases", {}),
             patch.object(core, "DATA_DIR", str(self.root)),
             patch.object(core, "RUN_HISTORY_DIR", str(self.root / "runs")),
-            patch.object(script_router, "DATA_DIR", str(self.root)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)),
             patch.object(core, "acquire_gpu_lock", return_value=None),
             patch.object(core, "llm_is_on_this_gpu", return_value=True),
         ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
         self.addCleanup(self._release_claims)
 
     def _release_claims(self):

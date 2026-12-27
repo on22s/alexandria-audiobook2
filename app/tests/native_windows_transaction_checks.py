@@ -17,6 +17,8 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _wrong_host_status():
@@ -828,8 +830,8 @@ class NativeWindowsBookRootSharingTests(unittest.TestCase):
                             files={'file': (name, payload)})
                         self.assertEqual(200, response.status_code, response.text)
                         self.assertEqual(payload, (uploads / name).read_bytes())
-            with patch.object(script, 'DATA_DIR', str(root)), \
-                    patch.object(script, 'UPLOADS_DIR', str(uploads)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
                     process_in_directory(uploads):
                 asyncio.run(run())
             self.assertEqual(0, get_upload_stage_inventory(uploads)['count'])

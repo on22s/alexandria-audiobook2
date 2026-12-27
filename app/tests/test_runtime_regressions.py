@@ -13,6 +13,7 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import epub_text_import
 import numpy as np
 import soundfile as sf
 from fastapi import HTTPException
@@ -37,6 +38,9 @@ from tests.test_frontend_regressions import _read_frontend_source
 import hf_utils
 import project as project_module
 from tests.test_support import _Upload, use_private_cpu_fixture_lock
+import batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class RuntimeTests(unittest.TestCase):
@@ -88,7 +92,7 @@ class RuntimeTests(unittest.TestCase):
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr("first.xhtml", "one")
                 archive.writestr("second.xhtml", "two")
-            with patch.dict(script_module.validate_epub_archive.__globals__,
+            with patch.dict(epub_text_import.validate_epub_archive.__globals__,
                             {"EPUB_MAX_MEMBERS": 1}):
                 with self.assertRaisesRegex(ValueError, "too many entries"):
                     script_module.extract_epub_text(path)
@@ -324,8 +328,8 @@ class RuntimeTests(unittest.TestCase):
                 return await asyncio.gather(upload(), upload())
 
             with patch.object(core_module, "DATA_DIR", tmp), \
-                 patch.object(script_module, "UPLOADS_DIR", uploads), \
-                 patch.object(script_module, "DATA_DIR", tmp):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", uploads), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                 results = asyncio.run(upload_both())
 
             self.assertEqual([False, True], sorted(result["reused"] for result in results))
@@ -343,8 +347,8 @@ class RuntimeTests(unittest.TestCase):
                 return await script_module.upload_file(source)
 
             with patch.object(core_module, "DATA_DIR", tmp), \
-                 patch.object(script_module, "UPLOADS_DIR", uploads), \
-                 patch.object(script_module, "DATA_DIR", tmp):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", uploads), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                 first = asyncio.run(upload("book.txt"))
                 second = asyncio.run(upload("book.txt"))
 
@@ -361,8 +365,8 @@ class RuntimeTests(unittest.TestCase):
             Path(uploads, "ignore.epub").write_bytes(b"archive")
 
             with patch.object(core_module, "DATA_DIR", tmp), \
-                 patch.object(script_module, "UPLOADS_DIR", uploads), \
-                 patch.object(script_module, "DATA_DIR", tmp):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", uploads), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                 listed = script_module._get_reusable_uploads()
                 selected = script_module._select_upload("book.txt")
 
@@ -378,7 +382,7 @@ class RuntimeTests(unittest.TestCase):
             Path(script).write_text("old", encoding="utf-8")
             Path(tmp, "book_2.json").write_text("version", encoding="utf-8")
 
-            versioned = script_module._get_versioned_script_path(script)
+            versioned = batch_script_jobs._get_versioned_script_path(script)
             backup = utils.backup_file_with_timestamp(script)
 
             self.assertEqual(os.path.join(tmp, "book_3.json"), versioned)

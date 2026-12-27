@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import script
 import core
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class TaskDiscoveryTests(unittest.TestCase):
@@ -28,7 +30,7 @@ class TaskDiscoveryTests(unittest.TestCase):
                                 'logs':['private failure'],'process':object()}}
         before={name:dict(state) for name,state in states.items()}
         app=FastAPI();app.include_router(script.router)
-        with patch.object(script,'process_state',states),TestClient(app) as client:
+        with patch_family(SCRIPT_ROUTER_FAMILY,'process_state',states),TestClient(app) as client:
             res=client.get('/api/status')
             self.assertEqual(200,res.status_code,res.text)
             self.assertEqual({'review':{'running':True,'ownership_unconfirmed':False,'status':'running'},
@@ -45,7 +47,7 @@ class TaskDiscoveryTests(unittest.TestCase):
                 'persona':{'running':False,'logs':['private persona log']},
                 'future_task':{'running':False}}
         app=FastAPI();app.include_router(script.router)
-        with patch.object(script,'process_state',states),TestClient(app) as client:
+        with patch_family(SCRIPT_ROUTER_FAMILY,'process_state',states),TestClient(app) as client:
             res=client.get('/api/status')
             self.assertEqual(200,res.status_code,res.text)
             body=res.json()

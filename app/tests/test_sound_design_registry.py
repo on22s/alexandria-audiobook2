@@ -20,6 +20,8 @@ from tests.test_sound_design_cues import recipe
 from tests import test_saved_book_publication as saved_publication
 from tests.test_support import (book_publication_mutations, intercept_book_publications,
                                can_symlink, skip_unless_symlink)
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 from routers import scripts_library, script
@@ -278,11 +280,11 @@ class SoundDesignSavedBookTests(unittest.TestCase):
             state['script_generation_selection'] = capture_generation_selection(str(root), str(source))
             state['script_generation_run_id'] = 'a' * 32
             state_path.write_text(json.dumps(state))
-            with patch.object(script, 'DATA_DIR', str(root)), \
-                    patch.object(script, 'SCRIPTS_DIR', str(root / 'scripts')), \
-                    patch.object(script, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(root / 'scripts')), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
                     patch.object(script, 'VOICE_CONFIG_PATH', str(root / 'voice_config.json')), \
-                    patch.object(script, 'process_state', {'script': {'running': True}}), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', {'script': {'running': True}}), \
                     patch.dict(core._task_claims, {'script': {'id': 'a' * 32, 'phase': 'started'}}), \
                     TestClient(api) as client:
                 response = client.post('/api/generate_script/snapshot', json={'name': 'prefix'})

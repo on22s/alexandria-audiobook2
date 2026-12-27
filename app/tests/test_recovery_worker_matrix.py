@@ -19,6 +19,8 @@ from fastapi import FastAPI
 from routers import script
 from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 SOURCE = '"Where is he?" said Holmes. "Gone," said me. Then the door closed.'
 
@@ -91,25 +93,25 @@ class AdmittedWorkerMatrix(unittest.TestCase):
             core._task_claims['script'] = {'id': claim_id, 'phase': 'pending'}
             return claim_id
 
-        patches = [patch.object(script, 'DATA_DIR', str(root)),
-                   patch.object(script, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
-                   patch.object(script, 'CONFIG_PATH', str(root / 'config.json')),
+        patches = [patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)),
+                   patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
+                   patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')),
                    patch.object(script, 'check_global_gpu_lock'),
-                   patch.object(script, 'get_active_reasoning_effort', return_value=None),
+                   patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None),
                    patch.object(script, 'reserve_background_task', side_effect=reserve),
                    patch.object(script, 'register_claimed_background_task',
                                 side_effect=lambda *a, **kw: scheduled.append(a)),
                    patch.object(core, 'process_state', states),
-                   patch.object(script, 'process_state', states),
+                   patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states),
                    patch.object(core, '_task_claims', {}),
                    patch.object(core, '_gpu_leases', {}),
                    patch.object(core, 'acquire_gpu_lock', return_value=None),
                    patch.object(worker, 'get_runtime_data_dir', return_value=str(root))]
         for item in patches:
-            item.start()
+            item.__enter__()
         self.addCleanup(tmp.cleanup)
         for item in reversed(patches):
-            self.addCleanup(item.stop)
+            self.addCleanup(item.__exit__, None, None, None)
         return root, source, scheduled
 
     def _admit(self, root, source, scheduled):
@@ -201,12 +203,12 @@ class AdmittedWorkerMatrix(unittest.TestCase):
                 patches = ([patch.object(script, 'build_generate_script_command',
                                          side_effect=builder)] if builder else [])
                 for item in patches:
-                    item.start()
+                    item.__enter__()
                 try:
                     command, receipt_path, _digest = self._admit(root, source, scheduled)
                 finally:
                     for item in reversed(patches):
-                        item.stop()
+                        item.__exit__(None, None, None)
                 # Modern admission always emits 'keep'; the Segment case below is
                 # a supported worker CLI 'fail' invocation, not modern admission.
                 self.assertEqual('keep', command[command.index('--pass2-on-exhaustion') + 1])

@@ -10,6 +10,8 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams
 from tests.test_three_pass_generate import _client_returning
 from tests.test_support import intercept_book_publications
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class DeliveryFallbackTests(unittest.TestCase):
@@ -749,13 +751,13 @@ class DeliveryReviewApiTests(unittest.TestCase):
             for entry in state.values():
                 entry["running"] = False
             client = _client_returning([[{"n": 0, "head": rows[0]["text"], "instruct": "Quiet, measured."}]])
-            with patch.object(core, "process_state", state), patch.object(script, "process_state", state), \
+            with patch.object(core, "process_state", state), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
                     patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
                     patch.object(core, "acquire_gpu_lock", return_value=None), \
                     patch.object(core, "llm_is_on_this_gpu", return_value=True), \
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
-                    patch.object(core, "DATA_DIR", tmp), patch.object(script, "DATA_DIR", tmp), \
-                    patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
+                    patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                     patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=client), \
                     patch.object(tp, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
@@ -818,13 +820,13 @@ class DeliveryReviewApiTests(unittest.TestCase):
             client = _client_returning([[
                 {"n": 0, "head": rows[1]["text"], "answers": None, "action": "invite",
                  "delivery": "soft", "gap": "beat"}]])
-            with patch.object(core, "process_state", state), patch.object(script, "process_state", state), \
+            with patch.object(core, "process_state", state), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
                     patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
                     patch.object(core, "acquire_gpu_lock", return_value=None), \
                     patch.object(core, "llm_is_on_this_gpu", return_value=True), \
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
-                    patch.object(core, "DATA_DIR", tmp), patch.object(script, "DATA_DIR", tmp), \
-                    patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
+                    patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                     patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=client), \
                     patch.object(tp, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
@@ -890,13 +892,13 @@ class DeliveryReviewApiTests(unittest.TestCase):
             state = copy.deepcopy(core.process_state)
             for entry in state.values():
                 entry["running"] = False
-            with patch.object(core, "process_state", state), patch.object(script, "process_state", state), \
+            with patch.object(core, "process_state", state), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
                     patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
                     patch.object(core, "acquire_gpu_lock", return_value=None), \
                     patch.object(core, "llm_is_on_this_gpu", return_value=True), \
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
-                    patch.object(core, "DATA_DIR", tmp), patch.object(script, "DATA_DIR", tmp), \
-                    patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
+                    patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                     patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=native_client):
                 review = script.ensure_delivery_review_response()

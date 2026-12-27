@@ -15,6 +15,8 @@ import core
 from routers import script
 from tests.test_support import get_deep_json_array
 from utils import atomic_json_write, file_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class AliasRegistryAdmissionTests(unittest.TestCase):
@@ -28,7 +30,7 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(script.router)
             patches = [
-                patch.object(script, 'DATA_DIR', tmp),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp),
                 patch.object(script, 'CHARACTER_ALIASES_PATH', str(aliases)),
                 patch.object(core, 'DATA_DIR', tmp),
                 patch.object(core, 'process_state', {}),
@@ -36,13 +38,13 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
                 patch.object(core, '_gpu_leases', {}),
             ]
             for item in patches:
-                item.start()
+                item.__enter__()
             try:
                 with TestClient(app) as client:
                     yield root, aliases, client
             finally:
                 for item in reversed(patches):
-                    item.stop()
+                    item.__exit__(None, None, None)
 
     def _leave_journal(self, root):
         class Crash(BaseException):
@@ -65,13 +67,13 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
         with self.fixture() as (root, aliases, client):
             editor = '/api/character_aliases?include_reasons=true'
             expected = {'aliases': {'EXISTING': 'ROOT'}, 'discovered_aliases': []}
-            with books.ensure_book_state(root), patch.object(
-                    script, 'ensure_book_state', wraps=books.ensure_book_state) as admission:
+            with books.ensure_book_state(root), patch_family(
+                    SCRIPT_ROUTER_FAMILY, 'ensure_book_state', wraps=books.ensure_book_state) as admission:
                 response = client.get(editor)
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual(expected, response.json())
                 self.assertEqual(0, admission.call_args.kwargs['timeout'])
-            with file_lock(str(aliases)), patch.object(script, 'file_lock', wraps=file_lock) as registry:
+            with file_lock(str(aliases)), patch_family(SCRIPT_ROUTER_FAMILY, 'file_lock', wraps=file_lock) as registry:
                 response = client.get(editor)
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual(expected, response.json())
@@ -118,7 +120,7 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
                 atomic_json_write(*args, **kwargs)
                 raise RuntimeError('interrupted')
 
-            with patch.object(script, 'atomic_json_write', side_effect=interrupt_after_write), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=interrupt_after_write), \
                  self.assertRaisesRegex(RuntimeError, 'interrupted'):
                 client.post('/api/character_aliases', json={})
             self.assertEqual({}, json.loads(aliases.read_text()))

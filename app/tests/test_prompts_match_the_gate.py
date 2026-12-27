@@ -7,6 +7,8 @@ import os
 import unittest
 
 from pass_quality import validate_segment_quality
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -305,7 +307,7 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
                 (core, "_task_claims", {}),
                 (core, "_gpu_leases", {}),
             ):
-                stack.enter_context(patch.object(target, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if target is script else patch.object(target, name, value))
             for target, name, options in (
                 (script, "check_global_gpu_lock", {}),
                 (script, "get_active_reasoning_effort", {"return_value": None}),
@@ -315,7 +317,7 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
                 (core, "acquire_gpu_lock", {"return_value": None}),
                 (tp, "get_runtime_data_dir", {"return_value": str(root)}),
             ):
-                stack.enter_context(patch.object(target, name, **options))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, **options) if target is script else patch.object(target, name, **options))
             stack.enter_context(patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}))
             app = FastAPI()
             app.add_exception_handler(core.AppError, core.handle_app_error)
@@ -329,7 +331,7 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
             with (
                 patch.object(default_prompts, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
                 patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
-                patch.object(script, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
+                patch_family(SCRIPT_ROUTER_FAMILY, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
             ):
                 started = client.post("/api/generate_script", json={})
                 self.assertEqual(200, started.status_code, started.text)

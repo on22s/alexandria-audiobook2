@@ -21,6 +21,9 @@ from routers import script
 from tests.test_script_recovery import _write_first_chunk_failed_run, _write_run_receipt, SOURCE
 from tests.test_support import HANG_SECONDS, capture_script_worker_starts, intercept_book_publications
 from pass_quality import split_outer_quote_regions
+import script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ScriptRecoveryTransactionTests(unittest.TestCase):
@@ -37,7 +40,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
                                      (script,'CONFIG_PATH',str(root/'config.json')),
                                      (script,'process_state',states),(core,'process_state',states),
                                      (core,'_task_claims',{}),(core,'_gpu_leases',{})):
-                stack.enter_context(patch.object(owner,name,value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
             yield root,path
 
     @staticmethod
@@ -72,8 +75,8 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
     def test_all_passes_filter_provider_finish_reasons_via_shared_helper(self):
         import generate_script
         import inspect
-        self.assertIs(script.get_display_finish_reason, generate_script.get_display_finish_reason)
-        self.assertNotIn('tool_calls', inspect.getsource(script.build_recovery_detail))
+        self.assertIs(script_recovery_admission.get_display_finish_reason, generate_script.get_display_finish_reason)
+        self.assertNotIn('tool_calls', inspect.getsource(script_recovery_admission.build_recovery_detail))
         marker = 'SYNTHETIC_REJECTED_REPLY'
         supported = ['stop', 'length', 'tool_calls', 'content_filter', 'function_call']
         unrecognized = [marker, 'STOP', '', [marker], {'reason': 'stop'}, 7, True]
@@ -118,10 +121,10 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             def __eq__(self, other):
                 return other == 'error.llm.auth'
 
-        self.assertEqual({}, script.get_recovery_error_message('not-a-dict'))
-        self.assertEqual({}, script.get_recovery_error_message({'message_key': _StringLikeKey()}))
-        self.assertEqual({}, script.get_recovery_error_message({'message_key': _EvilStrSubclass('EVIL_CANARY')}))
-        self.assertEqual({}, script.get_recovery_error_message({'message_key': 'unknown'}))
+        self.assertEqual({}, script_recovery_admission.get_recovery_error_message('not-a-dict'))
+        self.assertEqual({}, script_recovery_admission.get_recovery_error_message({'message_key': _StringLikeKey()}))
+        self.assertEqual({}, script_recovery_admission.get_recovery_error_message({'message_key': _EvilStrSubclass('EVIL_CANARY')}))
+        self.assertEqual({}, script_recovery_admission.get_recovery_error_message({'message_key': 'unknown'}))
         secret_body = 'SYNTHETIC_SECRET_PROVIDER_BODY'
         secret_value = 'SYNTHETIC_SECRET_VALUE'
         xss = '<img src=x onerror=alert(1)>'
@@ -241,7 +244,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             after={str(p):p.read_bytes() for p in root.rglob('*')
                    if p.is_file() and not p.name.endswith('.lock')}
             self.assertEqual(before,after)
-            self.assertEqual(script.ensure_failed_checkpoint()['failed']['reason'],'updated failed unit')
+            self.assertEqual(script_recovery_admission.ensure_failed_checkpoint()['failed']['reason'],'updated failed unit')
             self.assertTrue(script.apply_manual_recovery(self.entries(),'manual')['accepted'])
             self.assertEqual(get_generation_checkpoint_artifacts(checkpoint_path),[checkpoint_path])
             self.assertIsNone(json.loads(Path(checkpoint_path).read_text())['failed'])
@@ -268,7 +271,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             (root/'state.json').write_text(json.dumps(book_state))
             core._task_claims['script']={'id':'a'*32,'phase':'started'}
             library=root/'scripts'
-            with patch.object(script,'SCRIPTS_DIR',str(library)),\
+            with patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPTS_DIR',str(library)),\
                  patch.object(script,'VOICE_CONFIG_PATH',str(root/'missing-voices.json')),\
                  patch.object(script,'_saved_book_meta_path',side_effect=lambda name:str(library/(name+'.meta.json'))):
                 source.write_text('A different source.')
@@ -387,8 +390,18 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
 import asyncio,os,sys
 import book_state_transaction as books
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.test_support import intercept_book_publications
-script.DATA_DIR=sys.argv[1];script.SCRIPT_PATH=sys.argv[2];script.CONFIG_PATH=os.path.join(sys.argv[1],'config.json');script.process_state['script']['running']=False
+states = {'script': {'running': False, 'logs': [], 'cancel': False}}
+_patches = [
+    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', sys.argv[1]),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', sys.argv[2]),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', os.path.join(sys.argv[1], 'config.json')),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states),
+]
+for _p in _patches:
+    _p.__enter__()
 boundary=sys.argv[3];point=int(sys.argv[4]);count=0
 def stop(*args,**kwargs):
  global count
@@ -409,7 +422,15 @@ else:
         recovery='''
 import asyncio,json,os,sys
 from routers import script
-script.DATA_DIR=sys.argv[1];script.SCRIPT_PATH=sys.argv[2];script.CONFIG_PATH=os.path.join(sys.argv[1],'config.json')
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+_patches = [
+    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', sys.argv[1]),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', sys.argv[2]),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', os.path.join(sys.argv[1], 'config.json')),
+]
+for _p in _patches:
+    _p.__enter__()
 print(json.dumps(asyncio.run(script.generate_script_recovery())))
 '''
         # Each row is one publication on both protocols: a v4 exchange is
@@ -478,9 +499,9 @@ class StartOverAdmissionTests(unittest.TestCase):
             states = copy.deepcopy(core.process_state)
             for value in states.values(): value['running'] = False
             for obj, name, value in [(core, 'DATA_DIR', tmp), (script, 'DATA_DIR', tmp), (script, 'SCRIPT_PATH', str(output)), (script, 'CONFIG_PATH', str(config)), (core, 'process_state', states), (script, 'process_state', states), (core, '_task_claims', {}), (core, '_gpu_leases', {})]:
-                stack.enter_context(patch.object(obj, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if obj is script else patch.object(obj, name, value))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
-            stack.enter_context(patch.object(script, 'get_active_reasoning_effort', return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None))
             self.start_over_workers = {}
             start_thread = core.start_claimed_task_thread
 
@@ -859,7 +880,7 @@ class StartOverAdmissionTests(unittest.TestCase):
             source.write_text('Changed source after checkpoint.')
             before = {path: path.read_bytes() for path in (checkpoint, manifest, state)}
             tasks = BackgroundTasks()
-            with patch.object(script, 'get_script_recovery_manifest', return_value={'status':'failed'}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'get_script_recovery_manifest', return_value={'status':'failed'}):
                 with self.assertRaises(HTTPException) as refused:
                     script.start_script_generation(tasks, str(source), None, require_recovery=True)
             self.assertEqual(409, refused.exception.status_code)
@@ -892,7 +913,7 @@ class StartOverAdmissionTests(unittest.TestCase):
             state.write_text(json.dumps(data))
             before = checkpoint.read_bytes()
             tasks = BackgroundTasks()
-            with patch.object(script, 'get_script_recovery_manifest', return_value={'status':'failed'}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'get_script_recovery_manifest', return_value={'status':'failed'}):
                 with self.assertRaises(HTTPException) as missing:
                     script.start_script_generation(tasks, str(source), None, require_recovery=True)
                 self.assertEqual(409, missing.exception.status_code)
@@ -918,7 +939,7 @@ class StartOverAdmissionTests(unittest.TestCase):
         from fastapi import BackgroundTasks
         with self.fixture() as (root, source, checkpoint, manifest, state):
             tasks = BackgroundTasks()
-            with patch.object(script, 'apply_book_state_locked', side_effect=OSError('synthetic state publication failure')):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=OSError('synthetic state publication failure')):
                 with self.assertRaisesRegex(OSError, 'state publication'):
                     script.start_script_generation(tasks, str(source), script.GenerateScriptRequest(start_over=True))
             self.assertNotIn('script', core._task_claims)
@@ -996,7 +1017,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                 with patch.object(script, 'run_process', return_value=0) as worker:
                     with patch.object(books, '_save_journal', side_effect=fail_journal), \
                             patch.object(books, '_finish_transaction', side_effect=fail_cleanup), \
-                            patch.object(script, 'atomic_json_write', side_effect=fail_legacy_write):
+                            patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=fail_legacy_write):
                         response = self.post_generation(client, route, json=request)
                     self.assertTrue(failed)
                     if phase != 'cleanup':
