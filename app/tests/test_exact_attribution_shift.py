@@ -15,6 +15,8 @@ import generate_script as gs
 import pass_quality as pq
 import three_pass_generate as tp
 from response_codecs import get_codec
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 SOURCE = '“Yes,” said Alice.'
 FROZEN = [{'type': 'SPOKEN', 'text': 'Yes,', 'uid': 'quote'},
@@ -83,7 +85,7 @@ class ExactShiftTests(unittest.TestCase):
             maps.append(kwargs['tag_evidence'])
             return native(*args, **kwargs)
         with patch.object(pq,'get_attribution_tag_proofs',wraps=pq.get_attribution_tag_proofs) as proof, \
-             patch.object(tp,'validate_attribution',side_effect=record), \
+             patch_family(THREE_PASS_FAMILY,'validate_attribution',side_effect=record), \
              patch.object(pq,'validate_attribution',side_effect=record):
             self.batch()
         self.assertEqual(1,proof.call_count)
@@ -484,7 +486,7 @@ class ExactShiftTests(unittest.TestCase):
         original=gs.call_llm_for_entries
         def call(*args,**kw):
             return original(*args,**kw,codec=salvage)
-        with patch.object(tp,'call_llm_for_entries',side_effect=call):
+        with patch_family(THREE_PASS_FAMILY,'call_llm_for_entries',side_effect=call):
             result,attempts,_=self.batch()
         self.assertEqual('ALICE',result[0]['speaker'])
         self.assertIn('accepted_entry_transform',attempts[-1])
@@ -525,8 +527,8 @@ class ExactShiftTests(unittest.TestCase):
     def test_runtime_split_forwards_opt_in_without_stale_parent_proposal(self):
         client = Client([[SHIFT[0]], [{'n':0,'speaker':'ALICE'}], [{'n':0,'speaker':'NARRATOR'}]])
         original = tp.attribute_batch
-        with patch.object(tp,'get_exhausted_runtime_batch_ranges',return_value=[(0,1),(1,2)]), \
-             patch.object(tp,'attribute_batch',wraps=original) as call:
+        with patch_family(THREE_PASS_FAMILY,'get_exhausted_runtime_batch_ranges',return_value=[(0,1),(1,2)]), \
+             patch_family(THREE_PASS_FAMILY,'attribute_batch',wraps=original) as call:
             result, attempts, _ = self.batch(client=client)
         self.assertEqual(['ALICE','NARRATOR'], [r['speaker'] for r in result])
         self.assertEqual(3, call.call_count)

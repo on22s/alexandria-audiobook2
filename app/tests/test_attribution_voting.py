@@ -2,6 +2,8 @@ import unittest
 from unittest.mock import patch
 
 from three_pass_generate import majority_vote
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class MajorityVoteTest(unittest.TestCase):
@@ -84,7 +86,7 @@ class VotedAttributionTest(unittest.TestCase):
             return [{"speaker": "UNKNOWN", "text": "Are you okay, Zavi?", "attribution_unchecked": {}},
                     {"speaker": "UNKNOWN", "text": "Sorry.", "attribution_unchecked": {}}]
         exhausted = []
-        with patch("three_pass_generate.attribute_batch", side_effect=attribute):
+        with patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=attribute):
             entries, confidence = attribute_batch_voted(None, "m", self.BATCH,
                 LLMGenParams(), [], votes=3, on_exhaustion="fallback", exhaustion_sink=exhausted)
         self.assertEqual(valid, entries)
@@ -100,7 +102,7 @@ class VotedAttributionTest(unittest.TestCase):
             kwargs.get("exhaustion_sink", []).append(True)
             return fallback
         exhausted = []
-        with patch("three_pass_generate.attribute_batch", side_effect=attribute):
+        with patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=attribute):
             entries, confidence = attribute_batch_voted(None, "m", self.BATCH,
                 LLMGenParams(), [], votes=3, on_exhaustion="fallback", exhaustion_sink=exhausted)
         self.assertEqual(fallback, entries)
@@ -109,7 +111,7 @@ class VotedAttributionTest(unittest.TestCase):
 
     def test_single_vote_delegates_to_greedy(self):
         from three_pass_generate import attribute_batch_voted
-        with patch("three_pass_generate.attribute_batch") as greedy:
+        with patch_family(THREE_PASS_FAMILY, "attribute_batch") as greedy:
             greedy.return_value = [{"speaker": "VELA"}, {"speaker": "ZAVI"}]
             entries, conf = attribute_batch_voted(
                 None, "m", self.BATCH, object(), roster=[], votes=1)
@@ -132,7 +134,7 @@ class VotedAttributionTest(unittest.TestCase):
             [{"speaker": "VELA"}, {"speaker": "VELA"}],
             [{"speaker": "PIREN"}, {"speaker": "ZAVI"}],
         ]
-        with patch("three_pass_generate.attribute_batch", side_effect=ballots) as m:
+        with patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=ballots) as m:
             entries, conf = attribute_batch_voted(
                 None, "m", self.BATCH, P(), roster=[], votes=3)
         self.assertEqual(m.call_count, 3)
@@ -156,7 +158,7 @@ class VotedAttributionTest(unittest.TestCase):
             seen.append(params.seed)
             return [{"speaker": "VELA"}, {"speaker": "ZAVI"}]
 
-        with patch("three_pass_generate.attribute_batch", side_effect=record):
+        with patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=record):
             attribute_batch_voted(None, "m", self.BATCH, P(), roster=[], votes=3)
         self.assertEqual(seen, vote_seeds(3))
 
@@ -171,7 +173,7 @@ class VotedAttributionTest(unittest.TestCase):
             attribute_temperature: float = 0.0
 
         ballots = [None, [{"speaker": "VELA"}, {"speaker": "ZAVI"}], []]
-        with patch("three_pass_generate.attribute_batch", side_effect=ballots):
+        with patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=ballots):
             entries, conf = attribute_batch_voted(
                 None, "m", self.BATCH, P(), roster=[], votes=3)
         self.assertEqual([e["speaker"] for e in entries], ["VELA", "ZAVI"])

@@ -21,6 +21,7 @@ from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 SOURCE = '"Where is he?" said Holmes. "Gone," said me. Then the door closed.'
 
@@ -106,7 +107,7 @@ class AdmittedWorkerMatrix(unittest.TestCase):
                    patch.object(core, '_task_claims', {}),
                    patch.object(core, '_gpu_leases', {}),
                    patch.object(core, 'acquire_gpu_lock', return_value=None),
-                   patch.object(worker, 'get_runtime_data_dir', return_value=str(root))]
+                   patch_family(THREE_PASS_FAMILY, 'get_runtime_data_dir', return_value=str(root))]
         for item in patches:
             item.__enter__()
         self.addCleanup(tmp.cleanup)

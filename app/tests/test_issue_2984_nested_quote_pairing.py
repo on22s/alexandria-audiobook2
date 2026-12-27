@@ -5,6 +5,9 @@ import dialogue_spans as ds
 import pass_quality as pq
 import three_pass_generate as tp
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
 
 
 def rows(*parts):
@@ -165,7 +168,7 @@ class NestedQuotePairingTests(unittest.TestCase):
         params = tp.LLMGenParams(segmentation="auto")
         for source in ('"Run!"', "\u201cRun!\u201d"):
             with self.subTest(source=source):
-                with patch.object(tp, "get_forecast_quote_entries",
+                with patch_family(THREE_PASS_FAMILY, "get_forecast_quote_entries",
                                   wraps=tp.get_forecast_quote_entries) as forecast:
                     plan = tp.get_three_pass_planning_entries(
                         source, {"chunk_size": 3000, "segmentation": "auto"}, params)
@@ -174,8 +177,8 @@ class NestedQuotePairingTests(unittest.TestCase):
 
                 def reply(*args, **kwargs):
                     return kwargs["transform_entries"]([{"text": source, "type": "SPOKEN"}])
-                with patch.object(tp, "call_llm_for_entries", side_effect=reply):
-                    result = tp._call_segment(None, "stub", source, "BASE", source, params, "SEGMENT", 0,
+                with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries", side_effect=reply):
+                    result = sylphiette_segment_step._call_segment(None, "stub", source, "BASE", source, params, "SEGMENT", 0,
                                               None, quote_analysis=pq.analyze_outer_quote_regions(source))
                 self.assertEqual([{"text": "Run!", "type": "SPOKEN"}], result["entries"])
                 self.assertEqual(["stripped_dialogue_delimiters"], [c["code"] for c in result["changes"]])

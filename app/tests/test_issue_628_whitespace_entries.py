@@ -6,7 +6,8 @@ finding #7 (an empty unit may be a LOST line and must reach the gate) is
 kept for every other case."""
 import unittest
 
-from three_pass_generate import drop_whitespace_entries, _call_segment
+from three_pass_generate import drop_whitespace_entries
+from sylphiette_segment_step import _call_segment
 from pass_quality import validate_segment_quality
 import default_prompts
 

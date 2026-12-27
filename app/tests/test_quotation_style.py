@@ -19,6 +19,8 @@ from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_issue_3250_3098_step1_recovery import _Step1CancelHarness
 from tests.test_issue_3784_long_single_quotes import read_rows
 from tests.test_text_check_growth import count_calls
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 # `[ ]` stands for the marks of a speech and `{ }` for the marks inside it.
 STORY = (
@@ -448,19 +450,19 @@ class SavedStyleTests(unittest.TestCase):
             if not options.get("earlier_reading"):  # The cuts of every run come from the earlier reading.
                 styles.append(options.get("style"))
             return real(chunks, *args, **options)
-        with patch.object(worker, "iter_chunk_quote_analyses", note):
+        with patch_family(THREE_PASS_FAMILY, "iter_chunk_quote_analyses", note):
             harness.run_and_cancel(self.respond, cancel_after_chunks=2)
         return set(styles)
 
     def test_a_run_saves_the_style_and_resumes_in_it(self):
         harness = self.get_harness()
         self.assertEqual("‘’", self.start_and_cancel(harness).get(qs.QUOTATION_STYLE_KEY))
-        with patch.object(worker, "get_book_style", side_effect=AssertionError("a saved run looks for a style again")):
+        with patch_family(THREE_PASS_FAMILY, "get_book_style", side_effect=AssertionError("a saved run looks for a style again")):
             self.assertEqual({"‘’"}, self.resume(harness))
 
     def test_a_run_saved_before_the_styles_resumes_without_one(self):
         harness = self.get_harness()
-        with patch.object(worker, "get_book_style", return_value=""):
+        with patch_family(THREE_PASS_FAMILY, "get_book_style", return_value=""):
             self.assertNotIn(qs.QUOTATION_STYLE_KEY, self.start_and_cancel(harness))
         self.assertEqual({""}, self.resume(harness))
 
@@ -497,8 +499,8 @@ class SavedStyleTests(unittest.TestCase):
                 seen.append((part, options["quote_analysis"].get("marks")))
                 return [{"type": "NARRATOR", "text": part}]
             with self.subTest(style=style), contextlib.redirect_stdout(io.StringIO()), \
-                    patch.object(worker, "segment_chunk", return_value=[]), patch.object(worker, "_get_marks_split", return_value=None), \
-                    patch.object(worker, "segment_chunk_adaptively", note):
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]), patch_family(THREE_PASS_FAMILY, "_get_marks_split", return_value=None), \
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", note):
                 split(None, "stub", chunk, LLMGenParams(segmentation="auto"), quote_analysis=get_analyses([chunk], style)[0],
                       quote_decision=(None, None))
                 self.assertEqual(2, len(seen))

@@ -14,6 +14,9 @@ from compact_pass1 import segment_chunk_compact, split_units
 from generate_script import LLMGenParams
 from llm_provider import ConfiguredOpenAI, FailoverClient
 from lmstudio_settings import TokenBudgetError
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
 
 
 class SegmentOutputBudgetTests(unittest.TestCase):
@@ -38,9 +41,9 @@ class SegmentOutputBudgetTests(unittest.TestCase):
         for quoted, unquoted in ((True, False), (False, True), (True, True)):
             params = replace(self.params, segmentation="auto", context_length=64000,
                              quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
-            with self.subTest(quoted=quoted, unquoted=unquoted), patch.object(
-                    tp, "quote_regions_decision", return_value=(None, None)), patch.object(
-                    tp, "get_segment_request_prompts", wraps=tp.get_segment_request_prompts) as prompts:
+            with self.subTest(quoted=quoted, unquoted=unquoted), patch_family(
+                    THREE_PASS_FAMILY, "quote_regions_decision", return_value=(None, None)), patch_family(
+                    THREE_PASS_FAMILY, "get_segment_request_prompts", wraps=tp.get_segment_request_prompts) as prompts:
                 tp.get_segment_chunk_records(self.source, 50000, params, relocate_source_cuts=True)
                 self.assertTrue(prompts.called)
                 self.assertEqual(quoted and unquoted, prompts.call_args.kwargs["quote_analysis"] is not None)
@@ -53,7 +56,7 @@ class SegmentOutputBudgetTests(unittest.TestCase):
                               finish_reason=finish)], usage=None)
 
     def call_segment(self, client, params=None, retries=0, attempts=None):
-        return tp._call_segment(
+        return sylphiette_segment_step._call_segment(
             client, "fixture", self.source, "Segment the source.", self.source,
             params or self.params, "SEGMENT", retries, None,
             attempt_observer=None if attempts is None else attempts.append)
@@ -136,7 +139,7 @@ class SegmentOutputBudgetTests(unittest.TestCase):
             resolved = gs.ensure_run_request_params(c, bounded)
             seen.append((resolved.max_tokens, resolved.hard_max_tokens))
             return self.entries
-        with patch.object(tp, "call_llm_for_entries", side_effect=dispatch):
+        with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries", side_effect=dispatch):
             for profile in ({}, {"max_output_tokens": 8000}, {"max_output_tokens": 300}):
                 client.ensure_active_runtime_profile.return_value = {
                     "config": profile, "context_length": 16384}
@@ -223,7 +226,7 @@ class SegmentOutputBudgetTests(unittest.TestCase):
 
     def test_large_target_context_admission_uses_source_aware_estimate(self):
         params = replace(self.params, context_length=16384)
-        with patch.object(tp, "resolve_completion_ceiling",
+        with patch_family(THREE_PASS_FAMILY, "resolve_completion_ceiling",
                           wraps=tp.resolve_completion_ceiling) as ceiling:
             records = tp.get_segment_chunk_records(self.source, 50000, params)
         self.assertEqual([self.source], [r["text"] for r in records])
@@ -561,7 +564,7 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
         for changes, expected in (({}, budget), ({"context_length": 1200}, None)):
             with self.subTest(changes=changes):
                 sent.clear()
-                tp._call_segment(client, "fixture", self.zh, "Segment the source.", self.zh,
+                sylphiette_segment_step._call_segment(client, "fixture", self.zh, "Segment the source.", self.zh,
                                  replace(self.params, **changes), "SEGMENT", 0, None)
                 self.assertEqual(1, len(sent))
                 if expected is None:
@@ -571,7 +574,7 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
                     self.assertEqual(expected, sent[0])
         create_mock = Mock()
         attempts = []
-        self.assertEqual([], tp._call_segment(
+        self.assertEqual([], sylphiette_segment_step._call_segment(
             NS(chat=NS(completions=NS(create=create_mock))), "fixture", self.zh,
             "Segment the source.", self.zh, replace(self.params, max_input_tokens=10),
             "SEGMENT", 0, None, attempt_observer=attempts.append))
@@ -605,7 +608,7 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
         fresh = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
         # A layout saved before #3433 replays with characters / 3 and never
         # calls the per-character estimate, so its chunk digests still match.
-        with patch.object(tp, "get_unspaced_output_token_estimate",
+        with patch_family(THREE_PASS_FAMILY, "get_unspaced_output_token_estimate",
                           side_effect=AssertionError("replay used the request estimate")):
             saved = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True,
                                                  count_unspaced_scripts=False)
@@ -727,8 +730,8 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
                 if len(planned) > 60:
                     raise AssertionError("suggestion search does not terminate")
                 return ["x" * int(candidate["chunk_size"] * 1.2)], None, {0: None}, None
-            with patch.object(tp, "_get_three_pass_quote_plan", side_effect=plan), \
-                    patch.object(tp, "get_largest_segment_completion",
+            with patch_family(THREE_PASS_FAMILY, "_get_three_pass_quote_plan", side_effect=plan), \
+                    patch_family(THREE_PASS_FAMILY, "get_largest_segment_completion",
                                  side_effect=lambda chunks, params: int(
                                      max(len(chunk) for chunk in chunks) * tokens_per_char)):
                 size = tp.get_accepted_chunk_size("source", settings, self.params, ceiling, ["x" * open_length])
@@ -806,7 +809,7 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
         rows = _reply_rows(dense.replace("\n\n", ""), opener, closer)
         self.assertEqual(4 * 30, len(rows))
         self.assertGreaterEqual(self.get_budget(dense), _expected_reply_tokens(rows))
-        with patch.object(tp, "get_unspaced_reply_rows", lambda line: [line]):
+        with patch_family(THREE_PASS_FAMILY, "get_unspaced_reply_rows", lambda line: [line]):
             self.assertLess(self.get_budget(dense), _expected_reply_tokens(rows))
         sent = []
 

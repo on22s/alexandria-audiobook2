@@ -2,6 +2,8 @@ import unittest
 
 from generate_script import LLMGenParams
 from three_pass_generate import (ReasoningAllowance, resolve_completion_ceiling)
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class ResolveCompletionCeilingTest(unittest.TestCase):
@@ -177,9 +179,9 @@ class SegmentAllowanceLiveTest(unittest.TestCase):
             return [] if first else [{"type": "NARRATOR", "text": chunk}]
 
         params = LLMGenParams(max_tokens=500, temperature=0, segmentation="llm")
-        with patch.object(tp, "_call_segment", side_effect=fake_call), \
-             patch.object(tp, "attribute_batch", return_value=[]), \
-             patch.object(tp, "instruct_batch", return_value=[]):
+        with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=fake_call), \
+             patch_family(THREE_PASS_FAMILY, "attribute_batch", return_value=[]), \
+             patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=[]):
             try:
                 tp.run_three_pass(None, "m", self.CHUNK, params, chunk_size=6000)
             except Exception:

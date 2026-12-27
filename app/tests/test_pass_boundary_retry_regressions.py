@@ -9,6 +9,8 @@ from unittest.mock import patch
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from literal_fidelity import audit_literal_words
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def client_for(responses):
@@ -50,11 +52,11 @@ class QuoteBoundaryTests(unittest.TestCase):
         text = 'Still speaking here.”'
         analysis = tp.analyze_outer_quote_regions(text, initial_depth=1)
         sink = []
-        with patch.object(tp, 'segment_chunk', return_value=[]):
+        with patch_family(THREE_PASS_FAMILY, 'segment_chunk', return_value=[]):
             out = tp.segment_chunk_adaptively(None, 'm', text, LLMGenParams(segmentation='llm'), quote_analysis=analysis, resolution_sink=sink)
             self.assertTrue(audit_literal_words(text, out)['passed'])
             self.assertEqual(['quote_continuation_fallback'], sink)
-            with patch.object(tp, 'validate_segment_for_params', return_value={'passed': False}), patch.object(tp, 'split_failed_chunk', return_value=None):
+            with patch_family(THREE_PASS_FAMILY, 'validate_segment_for_params', return_value={'passed': False}), patch_family(THREE_PASS_FAMILY, 'split_failed_chunk', return_value=None):
                 self.assertEqual([], tp.segment_chunk_adaptively(None, 'm', text, LLMGenParams(segmentation='llm'), quote_analysis=analysis))
 
     def test_adaptive_halves_keep_depth_and_recombined_fidelity(self):
@@ -67,7 +69,7 @@ class QuoteBoundaryTests(unittest.TestCase):
             analysis = kwargs['quote_analysis']
             seen.append(analysis)
             return analysis['regions']
-        with patch.object(tp, 'segment_chunk', side_effect=segment), patch.object(tp, 'split_failed_chunk', return_value=parts):
+        with patch_family(THREE_PASS_FAMILY, 'segment_chunk', side_effect=segment), patch_family(THREE_PASS_FAMILY, 'split_failed_chunk', return_value=parts):
             out = tp.segment_chunk_adaptively(None, 'm', text, LLMGenParams(segmentation='llm'))
         self.assertEqual([0, 1], [a['initial_depth'] for a in seen])
         self.assertEqual([1, 0], [a['final_depth'] for a in seen])
@@ -89,9 +91,9 @@ class QuoteBoundaryTests(unittest.TestCase):
         marked = source.replace(' Synthetic', '\n\n“Synthetic')
         for book in (source, marked):
             with self.subTest(marked=book == marked), tempfile.TemporaryDirectory() as tmp, \
-                    patch.object(tp, 'segment_chunk', side_effect=segment) as attempts, \
+                    patch_family(THREE_PASS_FAMILY, 'segment_chunk', side_effect=segment) as attempts, \
                     patch.object(tp, 'attribute_batch_voted', side_effect=attribute), \
-                    patch.object(tp, 'instruct_batch', side_effect=instruct):
+                    patch_family(THREE_PASS_FAMILY, 'instruct_batch', side_effect=instruct):
                 mode = 'lexical' if book == marked else 'auto'
                 out = tp.run_three_pass(None, 'm', book, LLMGenParams(segmentation=mode), 150,
                                         output_path=os.path.join(tmp, 'script.json'))
@@ -174,7 +176,7 @@ class AttributionCountRetryTests(unittest.TestCase):
             return [{**e, 'instruct': 'Neutral.'} for e in named]
         source = 'Alice said. “Hello.” “Goodbye.”'
         params = LLMGenParams(segmentation='auto', max_tokens=500, user_prompt_template='{batch}')
-        with tempfile.TemporaryDirectory() as tmp, patch.object(tp, 'instruct_batch', side_effect=instruct):
+        with tempfile.TemporaryDirectory() as tmp, patch_family(THREE_PASS_FAMILY, 'instruct_batch', side_effect=instruct):
             out = tp.run_three_pass(client, 'm', source, params, 3000, output_path=os.path.join(tmp, 'script.json'), on_exhaustion='keep')
             self.assertTrue(audit_literal_words(source, out)['passed'])
             self.assertEqual(['NARRATOR', 'ALICE', 'ALICE'], [e['speaker'] for e in out])

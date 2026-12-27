@@ -12,6 +12,8 @@ import bracket_roles
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 MOTTO = "He kept the old motto in mind, “We never close.”"
@@ -4056,7 +4058,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             client.chat.completions.create.return_value = SimpleNamespace(choices=[SimpleNamespace(
                 message=SimpleNamespace(content="[]"), finish_reason="stop")], usage=None)
             with (self.subTest(after_pause=after_pause),
-                  patch.object(worker, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as split):
+                  patch_family(THREE_PASS_FAMILY, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as split):
                 self.assertEqual(1, analysis["initial_depth"])
                 worker.segment_chunk_adaptively(client, "mock", chunk, self.params, quote_analysis=analysis)
                 self.assertIs(after_pause, split.call_args_list[0].kwargs["after_pause"])

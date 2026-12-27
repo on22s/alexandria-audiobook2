@@ -14,12 +14,15 @@ from unittest.mock import patch
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from tests.test_support import write_three_pass_completion_manifest
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 if os.environ.get('THREE_PASS_PLANNING_SOURCE'):
     spec = importlib.util.spec_from_file_location('saved_planning', os.environ['THREE_PASS_PLANNING_SOURCE'])
     tp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tp)
     tp.DEFAULT_MODEL_PROFILES_PATH = str(Path(__file__).resolve().parent.parent / "three_pass_model_profiles.json")
+_TP_FAMILY = (tp,) if os.environ.get('THREE_PASS_PLANNING_SOURCE') else THREE_PASS_FAMILY
 
 
 class ThreePassPlanningWorkTests(unittest.TestCase):
@@ -39,9 +42,9 @@ class ThreePassPlanningWorkTests(unittest.TestCase):
                             params = LLMGenParams(max_tokens=4096, segmentation=mode)
                             expected = tp.planned_calls_from_preflight(tp.build_three_pass_request_preflight(
                                 source, settings, 32768, 1, params=params))
-                            with patch.object(tp, 'load_segment_prompts', side_effect=AssertionError('no prompt loading')), \
-                                 patch.object(tp, 'build_attribute_request', side_effect=AssertionError('no attribution formatting')), \
-                                 patch.object(tp, 'build_instruct_request', side_effect=AssertionError('no instruction formatting')):
+                            with patch_family(_TP_FAMILY, 'load_segment_prompts', side_effect=AssertionError('no prompt loading')), \
+                                 patch_family(_TP_FAMILY, 'build_attribute_request', side_effect=AssertionError('no attribution formatting')), \
+                                 patch_family(_TP_FAMILY, 'build_instruct_request', side_effect=AssertionError('no instruction formatting')):
                                 actual = tp.get_three_pass_planned_calls(source, settings, params)
                             self.assertEqual(expected, actual)
 
@@ -63,7 +66,7 @@ class ThreePassPlanningWorkTests(unittest.TestCase):
                  patch.object(tp, 'ensure_ideal_settings', return_value=(None, {'context_length':32768}, 'fixture')), \
                  patch.object(tp, 'make_run_client', return_value=object()), \
                  patch.object(tp, 'run_three_pass', side_effect=run) as dispatched, \
-                 patch.object(tp, 'build_three_pass_request_preflight', side_effect=AssertionError('CLI formatted full report')):
+                 patch_family(_TP_FAMILY, 'build_three_pass_request_preflight', side_effect=AssertionError('CLI formatted full report')):
                 tp.main()
             self.assertEqual({1:0, 2:1, 3:1}, dispatched.call_args.kwargs['planned_calls'])
             self.assertEqual('result', json.loads(output.read_text())[0]['text'])
@@ -104,7 +107,7 @@ class ThreePassPlanningWorkTests(unittest.TestCase):
             output = str(Path(tmp) / 'book.json')
             fingerprint = tp.three_pass_fingerprint(source,'fixture',6000,params,on_exhaustion='fallback',attribute_batch_size=1)
             tp._save_three_pass_checkpoint(output,fingerprint,'attribute',segmented,1,named,[],['quote_presegmented'])
-            with patch.object(tp, 'build_roster', side_effect=scan), patch.object(tp, 'build_attribute_request', side_effect=request):
+            with patch_family(_TP_FAMILY, 'build_roster', side_effect=scan), patch_family(_TP_FAMILY, 'build_attribute_request', side_effect=request):
                 entries = tp.run_three_pass(client,'fixture',source,params,6000,output_path=output,on_exhaustion='fallback',attribute_batch_size=1)
             checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
             self.assertEqual(entries, checkpoint['annotated'])

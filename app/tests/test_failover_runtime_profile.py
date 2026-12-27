@@ -18,6 +18,9 @@ import review_script as review
 import find_nicknames as nick
 import generate_personas as personas
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
 
 
 class RuntimeTransport(httpx2.BaseTransport):
@@ -359,8 +362,8 @@ class RuntimeSwitchRaceTests(unittest.TestCase):
         params.segment_system_prompt = 'SEGMENT'
         resolutions = []
         with self.status(), tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch.object(
-                tp, '_rescue_prompt_fits', wraps=tp._rescue_prompt_fits) as fits:
+                side_effect=lambda name: str(Path(tmp) / name)), patch_family(
+                THREE_PASS_FAMILY, '_rescue_prompt_fits', wraps=sylphiette_segment_step._rescue_prompt_fits) as fits:
             output = tp.rescue_chunk_with_context(client, 'remote', chunks, 1, params,
                 resolution_sink=resolutions, windows=(20000, 500), max_retries=0)
         self.assertEqual([{'type': 'NARRATOR', 'text': target}], output)

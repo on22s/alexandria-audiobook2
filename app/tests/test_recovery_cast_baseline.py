@@ -25,6 +25,7 @@ from three_pass_generate import (_save_three_pass_checkpoint, run_three_pass,
 from utils import atomic_json_write
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class RecoveryCastBaselineTests(unittest.TestCase):
@@ -364,7 +365,7 @@ class RecoveryCastBaselineTests(unittest.TestCase):
             self.assertEqual(1, len(scheduled))
 
     def test_deep_state_cannot_clear_a_fence_or_replace_the_book_on_roster_approval(self):
-        from three_pass_generate import _refuse_fenced_active_checkpoint
+        from sylphiette_three_pass_checkpoint import _refuse_fenced_active_checkpoint
 
         with tempfile.TemporaryDirectory() as tmp:
             script_path = Path(tmp, 'annotated_script.json')
@@ -392,7 +393,7 @@ class RecoveryCastBaselineTests(unittest.TestCase):
             called = []
             from unittest.mock import patch
             import three_pass_generate as three_pass
-            with patch.object(three_pass, 'segment_chunk_adaptively',
+            with patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively',
                               side_effect=lambda *a, **k: called.append(True)):
                 with self.assertRaises(RuntimeError) as caught:
                     run_three_pass(object(), 'fixture-model', SOURCE, LLMGenParams(), 1000,
@@ -402,6 +403,6 @@ class RecoveryCastBaselineTests(unittest.TestCase):
             self.assertEqual(before, checkpoint.read_bytes())
             self.assertFalse(Path(three_pass_manifest_path(str(output))).exists())
             self.assertFalse(output.exists())
-            from three_pass_generate import _refuse_fenced_active_checkpoint
+            from sylphiette_three_pass_checkpoint import _refuse_fenced_active_checkpoint
             batch = data_dir / 'batch.json'
             _refuse_fenced_active_checkpoint(str(batch))

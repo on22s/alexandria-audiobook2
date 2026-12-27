@@ -20,6 +20,8 @@ import compact_pass1 as cp
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from pass_quality import analyze_outer_quote_regions
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class SplitUnitsTest(unittest.TestCase):
@@ -298,7 +300,7 @@ class SegmentChunkCompactTest(unittest.TestCase):
 
     def test_gate_rejection_returns_empty_for_fallback(self):
         reply = json.dumps([{"n": 1, "type": "NARRATOR"}, {"n": 2, "type": "SPOKEN"}, {"n": 3, "type": "NARRATOR"}])
-        with patch.object(tp, "validate_segment_for_params",
+        with patch_family(THREE_PASS_FAMILY, "validate_segment_for_params",
                           return_value={"passed": False, "findings": [{"code": "low_source_token_recall"}],
                                         "metrics": {}}):
             self.assertEqual([], cp.segment_chunk_compact(
@@ -313,7 +315,7 @@ class RunThreePassHookTest(unittest.TestCase):
         params = LLMGenParams(max_tokens=500, temperature=0.1, pass1_format=fmt)
         with tempfile.TemporaryDirectory() as d, \
              patch.object(tp, "segment_chunk_compact", return_value=compact_result) as compact, \
-             patch.object(tp, "segment_chunk_adaptively", return_value=self.ENTRIES) as ordinary:
+             patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=self.ENTRIES) as ordinary:
             out = os.path.join(d, "book.json")
             entries = tp.run_three_pass(_client("[]"), "m", self.SOURCE, params, chunk_size=6000,
                                         output_path=out)
@@ -344,9 +346,9 @@ class RunThreePassHookTest(unittest.TestCase):
         source = "“Hello,” she said. The door shut."
         params = LLMGenParams(max_tokens=500, temperature=0.1, pass1_format="compact", segmentation="auto")
         with patch.object(tp, "segment_chunk_compact") as compact, \
-             patch.object(tp, "segment_chunk_adaptively", wraps=tp.segment_chunk_adaptively) as ordinary, \
-             patch.object(tp, "attribute_batch", return_value=[{"n": 0, "speaker": "SHE"}]), \
-             patch.object(tp, "instruct_batch", return_value=[]):
+             patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", wraps=tp.segment_chunk_adaptively) as ordinary, \
+             patch_family(THREE_PASS_FAMILY, "attribute_batch", return_value=[{"n": 0, "speaker": "SHE"}]), \
+             patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=[]):
             try:
                 tp.run_three_pass(_client("[]"), "m", source, params, chunk_size=6000)
             except Exception:
@@ -382,7 +384,7 @@ class SettingsTest(unittest.TestCase):
         config = {"llm": {"model_name": "m"}, "generation": gen}
         if profile is not None:
             config["generation"]["three_pass_model_profiles"] = {"m": profile}
-        with patch.object(tp, "get_active_llm_config", return_value=config["llm"]):
+        with patch_family(THREE_PASS_FAMILY, "get_active_llm_config", return_value=config["llm"]):
             return tp.resolve_three_pass_generation_settings(config)["pass1_format"]
 
     def test_default_global_and_profile_override(self):

@@ -43,6 +43,7 @@ import ruijerd_script_recovery_admission
 import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 # Read through the modules so each test fails on its own where they are absent.
 SPAN_CHARS = 80
@@ -1506,7 +1507,7 @@ class ContextBleedTests(unittest.TestCase):
         def call_segment(*args, validate=None, **kwargs):
             reports.append(validate(rows))
             return []
-        with patch.object(tp, "_call_segment", side_effect=call_segment):
+        with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=call_segment):
             tp.segment_chunk_with_context(None, "model", self.CHUNK, self.BEFORE, "", LLMGenParams())
         return reports[0]
 

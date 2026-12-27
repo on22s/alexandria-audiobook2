@@ -142,7 +142,7 @@ def main():
     source = trim_front_matter(source)
     gold = json.load(open(gold_path, encoding="utf-8"))
 
-    import generate_script, three_pass_generate
+    import generate_script, sylphiette_segment_cut_plan, three_pass_generate
     from generate_script import LLMGenParams
     from openai import OpenAI
 
@@ -163,6 +163,7 @@ def main():
     for arm, chunker in (("production", baseline_records),
                          ("quote_aware", quote_aware_records)):
         three_pass_generate.split_into_chunk_records = chunker
+        sylphiette_segment_cut_plan.split_into_chunk_records = chunker
         n_chunks = len(chunker(source, args.chunk_size))
         print(f"\n=== {arm}: {n_chunks} chunks ===", flush=True)
         started = time.time()
@@ -180,6 +181,7 @@ def main():
               f"{hit/max(len(rows),1)*100:.1f}%  "
               f"({results[arm]['seconds']}s)", flush=True)
     three_pass_generate.split_into_chunk_records = baseline_records
+    sylphiette_segment_cut_plan.split_into_chunk_records = baseline_records
 
     a = {r["id"]: r["correct"] for r in arms["production"]}
     b = {r["id"]: r["correct"] for r in arms["quote_aware"]}

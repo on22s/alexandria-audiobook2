@@ -9,12 +9,14 @@ from generate_script import LLMGenParams
 import three_pass_generate as tp
 from tests.test_speaker_traits import _client
 from tests.test_three_pass_keep_exhausted import DURGAN_LINE, DURGAN_SOURCE
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class LineTraitsHookTests(unittest.TestCase):
     def attribute(self, frozen, answer, mode, source=None, cast=None):
         original = tp.get_named_from_answer
-        with patch.object(tp, "get_named_from_answer", original), contextlib.redirect_stdout(io.StringIO()):
+        with patch_family(THREE_PASS_FAMILY, "get_named_from_answer", original), contextlib.redirect_stdout(io.StringIO()):
             install_line_traits()
             return tp.attribute_batch(
                 _client(answer), "fixture", frozen,

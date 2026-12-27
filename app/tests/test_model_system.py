@@ -28,6 +28,7 @@ from utils import atomic_json_write
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def get_rows(*pairs):
@@ -421,7 +422,7 @@ class ModelSystemTests(unittest.TestCase):
     def test_run_three_pass_forwards_auto_policy_to_bracket_paragraphs(self):
         source = "Mara waited.\n\nSkill “Dash acquired.\n\n[Over here!]"
         reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", "Skill “Dash acquired."), ("SPOKEN", "[Over here!]"))
-        with patch("three_pass_generate.get_bracket_paragraphs", wraps=bracket_roles.get_bracket_paragraphs) as seen:
+        with patch_family(THREE_PASS_FAMILY, "get_bracket_paragraphs", wraps=bracket_roles.get_bracket_paragraphs) as seen:
             rows, _ = support.run_book("auto", source, reply, model_system=True, bracket_roles=ROLES)
         self.assertEqual([("NARRATOR", "Mara waited."), ("SYSTEM", "Skill “Dash acquired."), ("MARA", "[Over here!]")],
                          [(r["speaker"], r["text"]) for r in rows])

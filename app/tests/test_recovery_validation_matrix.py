@@ -35,6 +35,7 @@ from three_pass_generate import (three_pass_checkpoint_path, three_pass_manifest
 from utils import atomic_json_write
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 MATRIX_ARTIFACT = os.environ.get(
     'AA2_RECOVERY_MATRIX_ARTIFACT', '/tmp/opencode/recovery_validation_matrix.json')
@@ -235,7 +236,7 @@ class _Harness:
             patch.object(core, '_task_claims', {}),
             patch.object(core, '_gpu_leases', {}),
             patch.object(core, 'acquire_gpu_lock', return_value=None),
-            patch.object(worker, 'get_runtime_data_dir', return_value=str(self.root)),
+            patch_family(THREE_PASS_FAMILY, 'get_runtime_data_dir', return_value=str(self.root)),
         ]
         for item in self.patches:
             item.__enter__()
@@ -1377,7 +1378,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             prepared, = script.get_prepared_batch_script_jobs(request)
             self.assertEqual(str(output), prepared['output_path'])
             # Simulate a writer that predates relocation and the saved-cut gate.
-            with patch.object(worker, 'get_admitted_segment_cut', return_value=None), \
+            with patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut', return_value=None), \
                     patch.object(worker, '_save_three_pass_checkpoint', stop_at_prefix), \
                     self.assertRaises(Interrupted):
                 harness.worker([v for v in command if v != '--relocate-source-cuts'], _factory(_payloads()))
@@ -1437,7 +1438,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 output = harness.root / 'book.json'
                 command = script.build_generate_script_command(str(harness.source), output_path=str(output))
                 if legacy:
-                    with patch.object(worker, 'get_admitted_segment_cut', return_value=None):
+                    with patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut', return_value=None):
                         calls = []
                         rc = harness.worker([v for v in command if v != '--relocate-source-cuts'],
                                             _factory(_payloads(), fail=('segment',), calls=calls))
@@ -1721,7 +1722,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 harness = _Harness({}, config=_config(custom_chunk=len(left)), source_text=left + ' Ash.')
                 try:
                     # Only the initial native writer predates the saved-cut guard.
-                    with patch.object(worker, 'get_admitted_segment_cut', return_value=None):
+                    with patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut', return_value=None):
                         self.assertEqual(1, harness.worker(harness.admit_legacy(),
                             _factory(_payloads(), fail=('attribute',)), policy='fail'))
                     before = harness.snapshot()
@@ -1759,7 +1760,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             if args[2] == 'segment' and args[4] == 1:
                 raise Interrupted
 
-        with self.assertRaises(Interrupted), patch.object(worker, 'get_admitted_segment_cut', return_value=None), \
+        with self.assertRaises(Interrupted), patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut', return_value=None), \
                 patch.object(worker, '_save_three_pass_checkpoint', interrupt):
             harness.worker(command, _factory(_payloads()))
         before = harness.snapshot()
@@ -2337,7 +2338,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         for failed_pass, chunks_done in (('segment', 1), ('attribute', 2)):
             with self.subTest(failed_pass=failed_pass):
                 harness, command = self._admit(source, ' Green.', auto=True)
-                with patch.object(worker, 'get_admitted_segment_cut', return_value=None):
+                with patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut', return_value=None):
                     self.assertEqual(1, harness.worker(
                         command, _factory(_payloads(), fail=(failed_pass,)), policy='fail'))
                 checkpoint = self._checkpoint(harness)
@@ -2364,7 +2365,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 raise Interrupted
             return result
 
-        with self.assertRaises(Interrupted), patch.object(worker, 'get_admitted_segment_cut',
+        with self.assertRaises(Interrupted), patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut',
                  return_value=None), patch.object(worker, '_save_three_pass_checkpoint', interrupt):
             harness.worker(command, _factory(_payloads()))
         checkpoint = self._checkpoint(harness)
@@ -2511,8 +2512,8 @@ class ReviewRegressionTests(unittest.TestCase):
                 self.assertEqual(worker.get_segment_chunk_digests(records), receipt['spec']['chunk_digests'])
                 # Issue the failure an older worker saved at the second chunk.
                 segment = worker.segment_chunk_adaptively
-                with (patch.object(worker, 'get_admitted_segment_cut', return_value=None),
-                      patch.object(worker, 'segment_chunk_adaptively', side_effect=lambda *a, **k: (
+                with (patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut', return_value=None),
+                      patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively', side_effect=lambda *a, **k: (
                           [] if a[2] == self.LEAD else segment(*a, **k)))):
                     self.assertEqual(1, harness.worker(command, _factory(_payloads())))
                 checkpoint = worker.load_generation_delta_checkpoint(harness.artifact_paths()['checkpoint'])

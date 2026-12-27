@@ -129,6 +129,8 @@ import unittest
 from unittest import mock
 
 from pass_quality import (analyze_outer_quote_regions, validate_segment_quality)
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 try:  # Importable on the pre-fix tree, so the differential digest can be checked there.
     from pass_quality import get_single_quoted_speech_spans
 except ImportError:  # pragma: no cover - only on origin/main before #2331
@@ -1095,7 +1097,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         analysis = analyze_outer_quote_regions(SECOND)
         failed = {"passed": False,
                   "findings": [{"code": "mixed_quote_region"}]}
-        with mock.patch.object(tp, "validate_segment_quality",
+        with patch_family(THREE_PASS_FAMILY, "validate_segment_quality",
                                return_value=failed):
             output = io.StringIO()
             with mock.patch("sys.stdout", output):

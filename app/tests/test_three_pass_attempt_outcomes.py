@@ -16,11 +16,15 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams, get_effective_max_tokens
 from llm_provider import OpenAI
 from tests.test_three_pass_generate import _load_orchestration_fixture_cast
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_annotate_steps
 
 if os.environ.get('THREE_PASS_ATTEMPT_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_attempt_saved', os.environ['THREE_PASS_ATTEMPT_SOURCE'])
     tp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tp)
+_TP_FAMILY = (tp,) if os.environ.get('THREE_PASS_ATTEMPT_SOURCE') else THREE_PASS_FAMILY
 
 
 def client_for(contents):
@@ -76,7 +80,7 @@ class ThreePassAttemptOutcomeTests(unittest.TestCase):
             kwargs['failure_sink'].append({'context_required'})
             return []
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
-             patch.object(tp, 'segment_chunk_adaptively', side_effect=initial_failure):
+             patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=initial_failure):
             output = str(Path(tmp) / 'book.json')
             run = lambda: tp.run_three_pass(client, 'fixture', 'Target.',
                          LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off'),
@@ -1895,7 +1899,7 @@ class ProviderSplitTests(unittest.TestCase):
                 kwargs['exhaustion_sink'].extend(sinks[min(idx, len(sinks) - 1)])
                 raise tp.PassExhausted('offline')
 
-            with self.subTest(direct=label), patch.object(tp, 'attribute_batch', fake), \
+            with self.subTest(direct=label), patch_family(_TP_FAMILY, 'attribute_batch', fake), \
                     self.assertRaises(tp.PassExhausted) as caught:
                 tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
             self.assertEqual(expect_calls, len(calls))
@@ -1903,11 +1907,11 @@ class ProviderSplitTests(unittest.TestCase):
             self.assertEqual(expect_sink, sink)
 
         # Direct _is_full_batch_outage boundary checks (size 0, 1, >256, tuple arity).
-        self.assertFalse(tp._is_full_batch_outage([], 0))
-        self.assertTrue(tp._is_full_batch_outage([(0, outage)], 1))
-        self.assertTrue(tp._is_full_batch_outage([(i, outage) for i in range(300)], 300))
-        self.assertFalse(tp._is_full_batch_outage([(0, outage, 'extra'), (1, outage)], 2))
-        self.assertFalse(tp._is_full_batch_outage([(0,), (1, outage)], 2))
+        self.assertFalse(sylphiette_annotate_steps._is_full_batch_outage([], 0))
+        self.assertTrue(sylphiette_annotate_steps._is_full_batch_outage([(0, outage)], 1))
+        self.assertTrue(sylphiette_annotate_steps._is_full_batch_outage([(i, outage) for i in range(300)], 300))
+        self.assertFalse(sylphiette_annotate_steps._is_full_batch_outage([(0, outage, 'extra'), (1, outage)], 2))
+        self.assertFalse(sylphiette_annotate_steps._is_full_batch_outage([(0,), (1, outage)], 2))
 
         # First vote outage followed by a non-raising vote records the observed vote count.
         calls = []
@@ -1921,7 +1925,7 @@ class ProviderSplitTests(unittest.TestCase):
             return [{'type': 'dialogue', 'text': 'North.', 'speaker': 'NELL'},
                     {'type': 'dialogue', 'text': 'South.', 'speaker': 'OMAR'}]
 
-        with patch.object(tp, 'attribute_batch', outage_then_reply), \
+        with patch_family(_TP_FAMILY, 'attribute_batch', outage_then_reply), \
                 self.assertRaises(tp.PassExhausted) as caught:
             tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
         self.assertEqual(2, len(calls))
@@ -1933,7 +1937,7 @@ class ProviderSplitTests(unittest.TestCase):
             kwargs['exhaustion_sink'].extend([(0, outage), (1, outage)])
             raise tp.PassExhausted('offline')
 
-        with patch.object(tp, 'attribute_batch', always_outage), \
+        with patch_family(_TP_FAMILY, 'attribute_batch', always_outage), \
                 self.assertRaises(tp.PassExhausted) as caught:
             tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3)
         self.assertEqual(3, caught.exception.votes_observed)
@@ -1952,7 +1956,7 @@ class ProviderSplitTests(unittest.TestCase):
                     kwargs['exhaustion_sink'].append((0, None))
                     return [{'type': 'dialogue', 'text': 'North.', 'speaker': 'UNKNOWN'}]
 
-                with self.subTest(votes=votes, position=position), patch.object(tp, 'attribute_batch', fake), \
+                with self.subTest(votes=votes, position=position), patch_family(_TP_FAMILY, 'attribute_batch', fake), \
                         self.assertRaises(tp.PassExhausted) as caught:
                     tp.attribute_batch_voted(None, 'fixture', [{'type': 'dialogue', 'text': 'North.'}],
                                              params, [], votes=votes, exhaustion_sink=[])
@@ -1976,7 +1980,7 @@ class ProviderSplitTests(unittest.TestCase):
             kwargs['exhaustion_sink'].extend([(0, outage), (1, outage)])
             raise tp.PassExhausted('offline')
 
-        with patch.object(tp, 'attribute_batch', fallback_then_full_outage), \
+        with patch_family(_TP_FAMILY, 'attribute_batch', fallback_then_full_outage), \
                 self.assertRaises(tp.PassExhausted) as caught:
             tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
         self.assertEqual(tp.vote_seeds(3)[:2], calls)
@@ -2458,7 +2462,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
 
     def test_source_cut_stops_before_any_provider_attempt(self):
         hold = {'code': 'unresolved_source_cut', 'message': 'Held by the cut plan.'}
-        with patch.object(tp, 'get_admitted_segment_cut', return_value=hold):
+        with patch_family(_TP_FAMILY, 'get_admitted_segment_cut', return_value=hold):
             failed = self.run_failure('Rain fell.', [])
         self.assertEqual([], self.calls)
         self.assertEqual([], failed['attempts'])
@@ -2466,7 +2470,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual('source_cut', failed['stop_reason'])
 
     def test_failure_without_a_blocker_has_a_stop_reason_and_nonempty_code(self):
-        with patch.object(tp, 'segment_chunk_adaptively', return_value=[]):
+        with patch_family(_TP_FAMILY, 'segment_chunk_adaptively', return_value=[]):
             failed = self.run_failure('Rain fell.', [])
         self.assertEqual([], failed['attempts'])
         self.assertEqual('split_exhausted', failed['stop_reason'])
@@ -2478,7 +2482,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
             failure_sink.append({'output_source_ratio', 'low_source_token_recall'})
             return []
 
-        with patch.object(tp, 'segment_chunk_adaptively', side_effect=fail):
+        with patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=fail):
             failed = self.run_failure('Rain fell.', [])
         self.assertEqual('split_exhausted', failed['stop_reason'])
         self.assertEqual(['low_source_token_recall', 'output_source_ratio'], failed.get('failure_codes'))
@@ -2702,7 +2706,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
 
         good = [(json.dumps([{'type': 'NARRATOR', 'text': part}]), 'stop') for part in (left, *parts[2:])]
         bad = ('no array', 'stop')
-        with patch.object(tp, 'validate_segment_for_params', side_effect=reject_right_seam):
+        with patch_family(_TP_FAMILY, 'validate_segment_for_params', side_effect=reject_right_seam):
             failed = self.run_failure(source, [bad, good[0], bad, *good[1:]], temperature=0)
         self.assertEqual('recombination_rejected', failed['stop_reason'])
         evidence, = failed['rejection_evidence']
@@ -2719,7 +2723,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
                 return {'passed': False, 'metrics': {}, 'findings': [{'code': 'output_source_ratio'}]}
             return validate(text, entries, *args, **kwargs)
 
-        with patch.object(tp, 'validate_segment_for_params', side_effect=reject_seam):
+        with patch_family(_TP_FAMILY, 'validate_segment_for_params', side_effect=reject_seam):
             failed = self.run_failure(source, [('bad', 'stop'), *good], temperature=0)
         self.assertIn('recombination REJECTED', self.log)
         self.assertEqual(['output_source_ratio'], failed['failure_codes'])

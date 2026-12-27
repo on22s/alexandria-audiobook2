@@ -21,6 +21,8 @@ import three_pass_generate as tp
 from chunk_quality import is_segment_near_miss
 from generate_script import LLMGenParams, _build_retry_feedback_message
 from pass_quality import validate_segment_quality
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 PROSE = ("The morning bell rang across the courtyard and every student hurried toward the "
          "great hall, where the instructors were already waiting in a long and silent line. ")
@@ -152,7 +154,7 @@ class MissingSourceRunRetryTests(unittest.TestCase):
             return []
 
         resolutions = []
-        with patch.object(tp, "segment_chunk", side_effect=fake_segment), \
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", side_effect=fake_segment), \
                 contextlib.redirect_stdout(io.StringIO()):
             entries = tp.segment_chunk_adaptively(
                 None, "m", chunk, LLMGenParams(max_tokens=2000, segmentation="llm"),

@@ -10,6 +10,7 @@ and marked "THE PRIEST" wrong for gold "A PRIEST".
 import unittest
 
 import pass_quality
+import sylphiette_cast_context
 import three_pass_generate
 from pass_quality import (NAME_ATTESTATION_UNATTESTED,
                           get_name_attestation_verdict, validate_attribution)
@@ -179,13 +180,15 @@ class BackgroundSpeakingArmGateTest(unittest.TestCase):
 
     def setUp(self):
         self._verdicts = (pass_quality.get_name_attestation_verdict,
-                          three_pass_generate.get_name_attestation_verdict)
+                          three_pass_generate.get_name_attestation_verdict,
+                          sylphiette_cast_context.get_name_attestation_verdict)
         self._admits = ab.is_described_in_source
         self.addCleanup(self._restore)
 
     def _restore(self):
         (pass_quality.get_name_attestation_verdict,
-         three_pass_generate.get_name_attestation_verdict) = self._verdicts
+         three_pass_generate.get_name_attestation_verdict,
+         sylphiette_cast_context.get_name_attestation_verdict) = self._verdicts
         ab.is_described_in_source = self._admits
 
     def _assert_control_rejects(self):

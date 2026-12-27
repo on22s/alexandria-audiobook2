@@ -9,6 +9,7 @@ import unittest
 from pass_quality import validate_segment_quality
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -199,7 +200,7 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
         source = 'She sat down. "I should leave now," Mara thought.'
         params = LLMGenParams(segmentation="llm")
         new_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
-        with patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)):
+        with patch_family(THREE_PASS_FAMILY, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)):
             old_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
         self.assertNotEqual(old_fp["settings_sha256"], new_fp["settings_sha256"])
 
@@ -240,7 +241,7 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
         ]
         params = LLMGenParams(segmentation="llm")
         new_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
-        with patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)):
+        with patch_family(THREE_PASS_FAMILY, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)):
             old_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
 
         self.assertEqual(old_fp["source_sha256"], new_fp["source_sha256"])
@@ -330,7 +331,7 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
 
             with (
                 patch.object(default_prompts, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
-                patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
+                patch_family(THREE_PASS_FAMILY, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
                 patch_family(SCRIPT_ROUTER_FAMILY, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
             ):
                 started = client.post("/api/generate_script", json={})

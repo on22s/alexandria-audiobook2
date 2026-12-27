@@ -42,6 +42,7 @@ from tests.test_support import HANG_SECONDS, get_deep_json_array
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 GOLDEN = Path(__file__).parent / "fixtures" / "bracket_roles_default_golden.json"
 ALL_SPEECH = dict.fromkeys(br.BRACKET_SHAPES, "speech")
@@ -571,7 +572,7 @@ class PipelineTests(unittest.TestCase):
             windows.append([entry["text"] for entry in entries])
             return real(entries, *args, **kwargs)
         roles = {"square": "system", "lenticular": "system"}
-        with patch.object(tp, "get_attribute_sizing_request", side_effect=capture):
+        with patch_family(THREE_PASS_FAMILY, "get_attribute_sizing_request", side_effect=capture):
             tp.build_three_pass_request_preflight(
                 source, {**settings, "bracket_roles": br.get_bracket_roles(roles)}, params.context_length, 1)
         self.assertEqual(["He waited by the door.", "[Hello?]", "Nothing moved.", "Stay back,",
@@ -1514,7 +1515,7 @@ class HtmlContextTests(unittest.TestCase):
                          tp.quote_regions_decision("auto", source, analysis, with_reason=True))
 
     def test_quotes_uses_marks_for_borderline_lines_without_a_segment_request(self):
-        with patch.object(tp, "segment_chunk", wraps=tp.segment_chunk) as request:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", wraps=tp.segment_chunk) as request:
             rows, _ = support.run_book("quotes", self.SOURCE, self.REPLY, bracket_roles=self.ROLES)
         request.assert_not_called()
         for tag in ("<input disabled>", "<audio muted>"):
@@ -1535,7 +1536,7 @@ class HtmlContextTests(unittest.TestCase):
                 params = support.get_params("auto", bracket_roles=self.ROLES)
                 system, _ = tp.get_segment_request_prompts(params, chunk=source)
                 self.assertIn("target lines 1, 3", system)
-                with patch.object(tp, "segment_chunk", wraps=tp.segment_chunk) as request:
+                with patch_family(THREE_PASS_FAMILY, "segment_chunk", wraps=tp.segment_chunk) as request:
                     rows, _ = support.run_book("auto", source, reply, bracket_roles=self.ROLES)
                 request.assert_called_once()
                 self.assertEqual(["SYSTEM", "NARRATOR"], [r["speaker"] for r in rows[:2]])
@@ -1589,7 +1590,7 @@ class HtmlContextTests(unittest.TestCase):
         prose = " ".join(f"Lamp {i} went dark." for i in range(40))
         source = prose + "\n\n<input disabled>\n\n<audio muted>\n\n" + prose
         params = support.get_params("lexical", bracket_roles={"angle": "speech"})
-        with patch.object(tp, "segment_chunk", return_value=[]) as request:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]) as request:
             self.assertEqual([], tp.segment_chunk_adaptively(None, "stub", source, params))
         whole, left, right = request.call_args_list
         self.assertEqual(source, whole.args[2])
@@ -1601,7 +1602,7 @@ class HtmlContextTests(unittest.TestCase):
     def test_pure_markup_is_local_and_compact_numbers_the_hint_units(self):
         source = "<FORM>\n\n<input disabled>\n\n</FORM>"
         params = support.get_params("auto", bracket_roles=self.ROLES)
-        with patch.object(tp, "segment_chunk", return_value=[]) as request:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]) as request:
             rows = tp.segment_chunk_adaptively(None, "stub", source, params)
         request.assert_not_called()
         self.assertEqual([{"type": "NARRATOR", "text": source}], rows)
@@ -1632,7 +1633,7 @@ class HtmlContextTests(unittest.TestCase):
                                       ('<A HREF="x">', '</a>', 'NARRATOR')):
             source = f'{opening}\n\nWait.\n\n{end}\n\n“Stop,” Mara said.'
             draft = [{"type": "NARRATOR", "text": source.split("“")[0].strip()}, *self.REPLY[2:]]
-            with patch.object(tp, "segment_chunk", wraps=tp.segment_chunk) as request:
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk", wraps=tp.segment_chunk) as request:
                 rows, _ = support.run_book("auto", source, draft, bracket_roles=self.ROLES)
             request.assert_not_called()
             matches = [r for r in rows if opening in r["text"]]
@@ -1665,7 +1666,7 @@ class HtmlContextTests(unittest.TestCase):
         def replace_entry(prior, item, direction):
             return {"text": prior["text"], "speaker": prior["speaker"], "instruct": item["instruct"]}
 
-        with patch.object(tp, "get_directed_entry", side_effect=replace_entry) as delivery:
+        with patch_family(THREE_PASS_FAMILY, "get_directed_entry", side_effect=replace_entry) as delivery:
             rows, _ = support.run_book("auto", self.SOURCE, self.REPLY, bracket_roles={"angle": "speech"})
         self.assertTrue(any(call.args[0]["text"] == "<input disabled>" for call in delivery.call_args_list))
         story = _row(rows, "<input disabled>")

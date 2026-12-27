@@ -4,6 +4,8 @@ import unittest
 import dialogue_spans as ds
 import pass_quality as pq
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def rows(*parts):
@@ -331,8 +333,8 @@ class OpenQuoteTests(unittest.TestCase):
                     source, initial_depth=1, initial_outer_opener="“", allow_open_end=open_end,
                     unverified_continuation=doubtful, auto_quote_roles=False)
                 self.assertEqual(doubtful, tp.is_marks_split_unvouched(parent))
-                with patch.object(tp, "segment_chunk", return_value=[]) as attempt, \
-                        patch.object(tp, "validate_segment_for_params", return_value={"passed": False}) as gate:
+                with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]) as attempt, \
+                        patch_family(THREE_PASS_FAMILY, "validate_segment_for_params", return_value={"passed": False}) as gate:
                     self.assertEqual([], tp.segment_chunk_adaptively(
                         None, "m", source, LLMGenParams(segmentation="llm"), quote_analysis=parent))
                 if not doubtful:
@@ -1071,7 +1073,7 @@ class OpenQuoteTests(unittest.TestCase):
             self.assertFalse(fits([second], 1, [first].__getitem__, True))
             return records
 
-        with patch.object(tp, "split_into_chunk_records", side_effect=propose):
+        with patch_family(THREE_PASS_FAMILY, "split_into_chunk_records", side_effect=propose):
             tp.get_segment_chunk_records(source, 31000, params, relocate_source_cuts=True)
 
     def test_worker_split_keeps_previous_ending_and_accepts_narration(self):
@@ -1209,7 +1211,7 @@ class OpenQuoteTests(unittest.TestCase):
         self.assertEqual(2, len(receipt["spec"]["chunk_digests"]))
         # Reproduce a saved failure on the second chunk of an admitted book.
         segment = tp.segment_chunk_adaptively
-        with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda *a, **kw: (
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=lambda *a, **kw: (
                 [] if a[2] == right else segment(*a, **kw))):
             self.assertEqual(1, harness.worker(command, _factory(_payloads()), policy="fail"))
         saved = tp.load_generation_delta_checkpoint(harness.artifact_paths()["checkpoint"])
@@ -1225,14 +1227,14 @@ class OpenQuoteTests(unittest.TestCase):
         from generate_script import LLMGenParams
 
         chunks = ["“Go home.", "Rain fell."]
-        with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]) as attempt:
             _, second = pq.iter_chunk_quote_analyses(chunks)
             with self.subTest(cut_after_speech=True):
                 self.assertEqual([], tp.segment_chunk_adaptively(
                     None, "m", chunks[1], LLMGenParams(segmentation="llm"), quote_analysis=second))
                 attempt.assert_called()
         chunks = ["“Go home.\n\nThe lights went down.", "Rain fell."]
-        with patch.object(tp, "segment_chunk", return_value=[]):
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]):
             for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks), strict=True):
                 with self.subTest(chunk=chunk):
                     self.assertEqual([], tp.segment_chunk_adaptively(
@@ -1253,7 +1255,7 @@ class OpenQuoteTests(unittest.TestCase):
                 with self.subTest(mode=mode, carried=len(chunks) > 1):
                     analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))[-1]
                     self.assertTrue(tp.is_marks_split_unvouched(analysis))
-                    with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+                    with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]) as attempt:
                         result = tp.segment_chunk_adaptively(None, "m", chunks[-1], params, quote_analysis=analysis)
                     self.assertEqual([], result)
                     self.assertEqual([chunks[-1], *chunks[-1].split("\n\n")],
@@ -1262,7 +1264,7 @@ class OpenQuoteTests(unittest.TestCase):
                         self.assertTrue(tp.is_marks_split_unvouched(call.kwargs["quote_analysis"]))
             with self.subTest(mode=mode, marked=True):
                 _, analysis = pq.iter_chunk_quote_analyses([speech, marked], auto_quote_roles=policy)
-                with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+                with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]) as attempt:
                     result = tp.segment_chunk_adaptively(None, "m", marked, params, quote_analysis=analysis)
                 self.assertEqual(rows(("SPOKEN", "Take the lantern,"),
                                       ("NARRATOR", "he said. " + lights + "\n\n" + rain)), result)
@@ -1272,7 +1274,7 @@ class OpenQuoteTests(unittest.TestCase):
         # that evidence from the first half. The new cut still needs proof.
         source = speech + "\n\n" + lights + "”"
         self.assertFalse(tp.is_marks_split_unvouched(pq.analyze_outer_quote_regions(source)))
-        with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", return_value=[]) as attempt:
             self.assertEqual([], tp.segment_chunk_adaptively(None, "m", source, LLMGenParams(segmentation="llm")))
         self.assertTrue(tp.is_marks_split_unvouched(attempt.call_args.kwargs["quote_analysis"]))
 

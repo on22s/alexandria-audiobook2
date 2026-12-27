@@ -30,6 +30,7 @@ from routers import script
 from tests.test_recovery_validation_matrix import _config, _Harness
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 # Narration only: 3 chunks at 12,000 characters, 6 when sized to the context.
 GATES = "\n\n".join(
@@ -541,7 +542,7 @@ class MissingLabelTests(SavedRunTestCase):
                 output = self.root / "annotated_script.json" if form == "default" else self.output
                 argv = [self.write_book(HARBOR, "auto", max_tokens=2048)]
                 argv += ["--output", str(output)] if form == "explicit" else []
-                with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+                with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=False):
                     self.run_command_line(argv, output=output, edit=_drop_word)
                 saved = self.get_saved(output)
                 self.assertEqual(["quote_presegmented", "clean"], saved["resolutions"])
@@ -562,7 +563,7 @@ class MissingLabelTests(SavedRunTestCase):
             return sent
 
         def seed(command, output):
-            with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+            with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=False):
                 run_worker([part for part in command if part != "--relocate-source-cuts"], _drop_word)
             saved = self.get_saved(output)
             self.assertEqual(["quote_presegmented", "clean"], saved["resolutions"])

@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import openai
 import three_pass_generate
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 SCRIPT = Path(__file__).parents[1] / 'experiments/cascade.py'
@@ -38,10 +40,10 @@ class CascadeInputIdentityTests(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.dict('os.environ', env))
             stack.enter_context(patch.object(openai, 'OpenAI', return_value=object()))
-            stack.enter_context(patch.object(three_pass_generate, 'attribute_batch', side_effect=attribute))
+            stack.enter_context(patch_family(THREE_PASS_FAMILY, 'attribute_batch', side_effect=attribute))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             if altered_prompt:
-                stack.enter_context(patch.object(three_pass_generate, 'load_attribute_prompts',
+                stack.enter_context(patch_family(THREE_PASS_FAMILY, 'load_attribute_prompts',
                                                  return_value=('Changed system.', '{roster}\n{batch}')))
             try:
                 exec(compile(tree, str(SCRIPT), 'exec'), {'__file__': str(SCRIPT), '__name__': '__main__'})

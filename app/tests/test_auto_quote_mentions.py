@@ -9,6 +9,8 @@ from unittest.mock import patch
 import pass_quality as pq
 import three_pass_generate as tp
 from dialogue_spans import PAIRED
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def narrator(text):
@@ -281,6 +283,6 @@ class AutoQuoteMentionTests(unittest.TestCase):
         def answer(*args, transform_entries, **kwargs):
             return transform_entries([narrator(text)])["entries"]
 
-        with patch.object(tp, "call_llm_for_entries", side_effect=answer):
+        with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries", side_effect=answer):
             rows = tp.segment_chunk(None, "stub", text, tp.LLMGenParams(segmentation="auto"))
         self.assertEqual([narrator("彼は"), spoken("『青い空』を読め"), narrator("と言った。")], rows)

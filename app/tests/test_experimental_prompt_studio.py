@@ -12,6 +12,8 @@ from default_prompts import load_instruct_prompts
 from routers import system
 from tests import test_prompt_preset_transactions_js as js_fixtures
 import ruijerd_batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 FAMILIES = ('pass1_compact', 'pass3_gaps', 'pass3_directed')
 
@@ -212,7 +214,7 @@ for(const pass of ['pass1_compact','pass3_gaps','pass3_directed']){
                 self.assertTrue(builder.called)
                 self.assertEqual('Synthetic system {literal braces}', builder.call_args.args[1])
             else:
-                with patch.object(tp, 'build_instruct_request', wraps=tp.build_instruct_request) as builder:
+                with patch_family(THREE_PASS_FAMILY, 'build_instruct_request', wraps=tp.build_instruct_request) as builder:
                     tp.build_three_pass_request_preflight(source, settings, 32000, 1)
                 self.assertTrue(builder.called)
                 self.assertEqual(mode, builder.call_args.args[1].delivery_direction)

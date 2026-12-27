@@ -26,6 +26,7 @@ import ruijerd_script_recovery_admission
 import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 PARA_A = (
@@ -287,7 +288,7 @@ class _Step1CancelHarness:
             patch.object(core, "_task_claims", {}),
             patch.object(core, "_gpu_leases", {}),
             patch.object(core, "acquire_gpu_lock", return_value=None),
-            patch.object(worker, "get_runtime_data_dir", return_value=str(self.root)),
+            patch_family(THREE_PASS_FAMILY, "get_runtime_data_dir", return_value=str(self.root)),
         ]
         for item in self.patches:
             item.__enter__()
@@ -970,7 +971,7 @@ class Step1RecoveryBranchTests(unittest.TestCase):
         }
         records = [{"text": text} for text in (PARA_A, PARA_B, CHUNK2)]
         cut = {"code": "held", "message": "held"}
-        with patch.object(worker, "get_checkpoint_segment_cut", return_value=cut):
+        with patch_family(THREE_PASS_FAMILY, "get_checkpoint_segment_cut", return_value=cut):
             self.assertIs(cut, worker.get_interrupted_checkpoint_cut(records, checkpoint, dict(_QUOTED_OFF)))
             with self.assertRaises(ValueError):
                 worker.get_interrupted_checkpoint_cut(records, dict(checkpoint, segmented=rows[:-1] + [
@@ -994,12 +995,12 @@ class Step1RecoveryBranchTests(unittest.TestCase):
                     return []
                 return [{"type": "NARRATOR", "text": chunk}]
 
-            with patch.object(worker, "segment_chunk_adaptively", side_effect=first):
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=first):
                 worker.run_three_pass(delivery_client(), "fixture", source, params, 18,
                                       output_path=path, collect_all_failures=True)
             checkpoint_path = Path(worker.three_pass_checkpoint_path(path))
             self.assertEqual([1, 0, 1], json.loads(checkpoint_path.read_text())["segment_chunk_counts"])
-            with patch.object(worker, "segment_chunk_adaptively",
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively",
                               side_effect=lambda client, model, chunk, params, **kwargs: [
                                   {"type": "NARRATOR", "text": chunk}]):
                 worker.run_three_pass(delivery_client(), "fixture", source, params, 18,

@@ -28,6 +28,8 @@ import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from tests import hypothesis_profile  # noqa: F401  (loads the bounded profile)
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 WORDS = ("Mara", "went", "to", "the boys’", "the Smiths’", "goin’", "’em", "o’", "it’s", "late", "home", "the _Tern_’s")
 sentences = st.lists(st.sampled_from(WORDS), min_size=2, max_size=5).map(lambda words: "Now " + " ".join(words) + " again")
@@ -73,7 +75,7 @@ def run_step1(cases, rows, spell=str, spell_reply=None):
     """-> the saved [(role, text)], or None where Step 1 refuses the rows"""
     chunk, rows = spell("\n\n".join(text for text, _ in cases)), spell_rows(rows, spell_reply or spell)
     sent = {}
-    with patch.object(worker, "call_llm_for_entries", side_effect=lambda *args, **kwargs: sent.update(kwargs)), \
+    with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries", side_effect=lambda *args, **kwargs: sent.update(kwargs)), \
             contextlib.redirect_stdout(io.StringIO()):
         worker.segment_chunk(None, "stub", chunk, LLMGenParams(segmentation="auto"),
                              quote_analysis=next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True)))

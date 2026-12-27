@@ -7,6 +7,8 @@ from generate_script import LLMGenParams
 from pass_quality import (get_attribution_tag_evidence, get_attribution_tag_proofs,
                           validate_attribution)
 from tests.test_three_pass_generate import _client_returning
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class SourceTagTests(unittest.TestCase):
@@ -819,7 +821,7 @@ class SourceTagTests(unittest.TestCase):
 
     def test_real_retry_corrects_the_label_without_changing_text(self):
         wrong, right = [{'n': 0, 'speaker': 'ELENA'}], [{'n': 0, 'speaker': 'MARA'}]
-        with patch('generate_script.time.sleep'), patch('three_pass_generate.get_attribution_tag_evidence', wraps=get_attribution_tag_evidence) as evidence:
+        with patch('generate_script.time.sleep'), patch_family(THREE_PASS_FAMILY, 'get_attribution_tag_evidence', wraps=get_attribution_tag_evidence) as evidence:
             requests = []
             result = self.run_batch([wrong, right], requests=requests)
         self.assertEqual([{'text': self.TEXT, 'speaker': 'MARA'}], result)

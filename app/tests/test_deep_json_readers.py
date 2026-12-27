@@ -22,7 +22,7 @@ REVIEWED_READERS = {
         routers/script.py:start_book_preflight routers/voices.py:get_validated_voice_changes
         script_recovery_facts.py:is_checkpoint_from_different_source
         script_recovery_facts.py:has_selected_source_checkpoint script_recovery_guard.py:_get_prepared_text_sha256
-        sound_design_delivery.py:ensure_sound_delivery_stage three_pass_generate.py:_load_three_pass_checkpoint
+        sound_design_delivery.py:ensure_sound_delivery_stage sylphiette_three_pass_checkpoint.py:_load_three_pass_checkpoint
         """,
     "only the display uses the default, and saving reasons explicitly requires a readable file": """
         alias_registry_apply.py:get_alias_reasons
@@ -40,7 +40,7 @@ REVIEWED_READERS = {
         routers/editor.py:_get_chapter_export_listing_locked routers/editor.py:_get_listed_chapter_path
         routers/editor.py:_build_chapter_zip_response routers/script.py:get_book_preflight_result*2
         routers/script.py:get_completed_book_preflight_summary*2 routers/script.py:_get_alias_editor
-        routers/voicelab.py:voicelab_inspect three_pass_generate.py:get_preflight_sample_info
+        routers/voicelab.py:voicelab_inspect sylphiette_three_pass_preflight.py:get_preflight_sample_info
         """,
 }
 

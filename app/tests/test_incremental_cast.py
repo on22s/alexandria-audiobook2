@@ -17,6 +17,8 @@ import cast_list
 from generate_script import LLMGenParams
 from three_pass_generate import build_attribute_request, get_attribute_sizing_request, get_cast_from_data, three_pass_fingerprint
 from attribution_prompt_variants import VARIANTS, build_variant_request
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class Client:
@@ -898,7 +900,7 @@ class ExperimentalPass2AliasTests(unittest.TestCase):
         from three_pass_generate import run_three_pass
         for enabled in (False, True):
             output = io.StringIO()
-            with patch('three_pass_generate.validate_instruct_context_chars', side_effect=RuntimeError('fixture stop')), contextlib.redirect_stdout(output):
+            with patch_family(THREE_PASS_FAMILY, 'validate_instruct_context_chars', side_effect=RuntimeError('fixture stop')), contextlib.redirect_stdout(output):
                 with self.assertRaisesRegex(RuntimeError, 'fixture stop'):
                     run_three_pass(None, 'fixture', 'Synthetic dialogue.', LLMGenParams(cast_aliases=enabled), 3000)
             self.assertEqual(enabled, 'no cast aliases loaded' in output.getvalue())
