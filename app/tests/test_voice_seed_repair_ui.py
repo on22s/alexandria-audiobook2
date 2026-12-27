@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from routers import voices
 from repair_voice_config import apply_unseeded_voice_seeds
 from utils import character_voice_seed
+from tests.frontend_source import build_frontend_js_dir
 
 
 class VoiceSeedRepairTests(unittest.TestCase):
@@ -115,7 +116,7 @@ class VoiceSeedRepairUiTests(unittest.TestCase):
             path.write_text(json.dumps(raw))
             (root / 'annotated_script.json').write_text(json.dumps([{'speaker': name, 'text': name} for name in raw]))
             native = client.get('/api/voice_config/snapshot').json()
-        source = Path(__file__).parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         harness = r"""
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const native=JSON.parse(process.argv[2]),source=fs.readFileSync(process.argv[1],'utf8');

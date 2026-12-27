@@ -25,8 +25,8 @@ import cliff_review_source_order
 import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
 from routers import script
-from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 APP = Path(__file__).resolve().parent.parent
 
@@ -121,7 +121,7 @@ class ReviewFailureMarkerTests(unittest.TestCase):
         self.assertTrue(message.endswith('\u2026'), 'a truncated message must say so')
 
     def test_js_start_over_decision_uses_the_kind_literal_from_python(self):
-        source = (APP / 'static/js/app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         self.assertIn("status?.failure_kind === '" + review_script.RESUME_MISALIGNED_KIND + "'", source)
         self.assertNotIn('/start the review over/i', source)
 

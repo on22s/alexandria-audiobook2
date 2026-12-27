@@ -12,7 +12,7 @@ const html = fs.readFileSync(path.join(root, 'app/static/index.html'), 'utf8');
 const start = html.indexOf('<details id="character-roster-panel"'); assert(start > 0);
 const panel = html.slice(start, html.indexOf('</details>', start) + 10);
 const source = fs.readFileSync(path.join(root, 'app/static/js/app-character-roster.js'), 'utf8');
-const core = fs.readFileSync(path.join(root, 'app/static/js/app-core.js'), 'utf8');
+const core = require(path.join(root, 'app/tests/frontend_source.cjs')).readCoreSource(path.join(root, 'app/static'));
 const book = core.slice(core.indexOf("        let currentBookFilename = '';"), core.indexOf('        function getCurrentBookName('));
 const A = 'character_' + 'a'.repeat(20), B = 'character_' + 'b'.repeat(20), C = 'character_' + 'c'.repeat(20);
 const entry = (id, name) => ({id, canonical_name: name, aliases: [], evidence: [{source_quote: name, start_char: 0, end_char: name.length}]});

@@ -4,9 +4,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-training.js'
-CORE = SOURCE.with_name('app-core.js')
+CORE = (build_frontend_js_dir() / 'app-core.js')
 SETUP = r"""
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8'),core=fs.readFileSync(process.argv[2],'utf8');

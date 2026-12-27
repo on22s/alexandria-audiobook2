@@ -41,8 +41,18 @@ class FrontendSourceTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_current_page_is_byte_identical(self):
-        original = (STATIC / 'js' / 'app-core.js').read_bytes()
-        self.assertEqual(original, read_core_source(expected_order=['app-core.js']).encode('utf-8'))
+        expected = (
+            'app-core.js', 'app-eris-setup.js', 'app-eris-script-source.js',
+            'app-eris-script-generate.js', 'app-eris-script-runs.js', 'app-eris-review.js',
+            'app-eris-cast-list.js', 'app-eris-review-progress.js', 'app-eris-personas.js',
+            'app-eris-voice-cards.js', 'app-eris-voice-actions.js',
+            'app-eris-voice-suggestions.js', 'app-eris-cast-series.js',
+            'app-eris-voice-states.js', 'app-eris-voice-save.js',
+            'app-eris-editor-integrity.js', 'app-eris-editor.js', 'app-eris-export.js',
+            'app-eris-task-polling.js',
+        )
+        original = b''.join((STATIC / 'js' / name).read_bytes() for name in expected)
+        self.assertEqual(original, read_core_source(expected_order=expected).encode('utf-8'))
         joined = build_frontend_js_dir()
         self.assertEqual(original, (joined / 'app-core.js').read_bytes())
         self.assertEqual((STATIC / 'js' / 'app-ui-followups.js').read_bytes(),
@@ -50,8 +60,19 @@ class FrontendSourceTests(unittest.TestCase):
         self.run_node("""
             const fs = require('node:fs');
             const path = require('node:path');
-            const original = path.join(path.dirname(process.argv[1]), '../static/js/app-core.js');
-            assert.deepEqual(Buffer.from(readCoreSource()), fs.readFileSync(original));
+            const jsDir = path.join(path.dirname(process.argv[1]), '../static/js');
+            const names = [
+                'app-core.js', 'app-eris-setup.js', 'app-eris-script-source.js',
+                'app-eris-script-generate.js', 'app-eris-script-runs.js', 'app-eris-review.js',
+                'app-eris-cast-list.js', 'app-eris-review-progress.js', 'app-eris-personas.js',
+                'app-eris-voice-cards.js', 'app-eris-voice-actions.js',
+                'app-eris-voice-suggestions.js', 'app-eris-cast-series.js',
+                'app-eris-voice-states.js', 'app-eris-voice-save.js',
+                'app-eris-editor-integrity.js', 'app-eris-editor.js', 'app-eris-export.js',
+                'app-eris-task-polling.js',
+            ];
+            const original = Buffer.concat(names.map(name => fs.readFileSync(path.join(jsDir, name))));
+            assert.deepEqual(Buffer.from(readCoreSource()), original);
         """)
 
     def test_classic_scripts_restore_voice_review_visibility_at_startup(self):
@@ -82,9 +103,7 @@ class FrontendSourceTests(unittest.TestCase):
         # Splitting app-core.js after initTheme() must never call
         # restoreVoiceReviewVisibility() before its defining script executes.
         self.run_node("""
-            const fs = require('node:fs');
-            const path = require('node:path');
-            const core = fs.readFileSync(path.join(path.dirname(process.argv[1]), '../static/js/app-core.js'), 'utf8');
+            const core = readCoreSource();
             const splitAt = core.indexOf('        initTheme();') + '        initTheme();'.length;
             assert(splitAt > '        initTheme();'.length);
             const part1 = core.slice(0, splitAt);

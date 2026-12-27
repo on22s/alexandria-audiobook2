@@ -9,7 +9,9 @@ from tests.test_editor_render_barrier import HARNESS
 from tests.test_editor_repair_js import UI_SETUP
 from tests.test_take_history_js import SETUP as TAKE_SETUP
 from tests.test_editor_review_js import SETUP as REVIEW_SETUP
+from tests.frontend_source import build_frontend_js_dir
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 PY = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');'''
@@ -19,13 +21,13 @@ class EditorFeedbackFollowupTests(unittest.TestCase):
     def run_barrier(self, body):
         with tempfile.TemporaryDirectory() as tmp:
             script = HARNESS.replace('console:{error(){},log(){}}', 'console:console') + body
-            result = subprocess.run(['node', '-e', script, str(STATIC / 'js/app-core.js'), str(Path(tmp) / 'chunks.json')], capture_output=True, text=True, timeout=15)
+            result = subprocess.run(['node', '-e', script, str((build_frontend_js_dir() / 'app-core.js')), str(Path(tmp) / 'chunks.json')], capture_output=True, text=True, timeout=15)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def run_review(self, body):
         script = (DOM_FIXTURE + REVIEW_SETUP + 'context.URLSearchParams=URLSearchParams;\n'
                   + body + '\ncompleted=true;finished=true;})().catch(e=>{console.error(e);process.exitCode=1;});')
-        result = subprocess.run(['node', '-e', script, str(STATIC / 'js/app-editor-review.js'), str(STATIC / 'index.html')], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', script, str(build_frontend_js_dir(STATIC) / 'app-editor-review.js'), str(STATIC / 'index.html')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def run_repair_render(self, body):
@@ -35,7 +37,7 @@ class EditorFeedbackFollowupTests(unittest.TestCase):
                 "for(const p of ['cancelRender','renderAll','renderBatchFast','startRender']){context[p]=context.window[p];}")
         script = (DOM_FIXTURE + UI_SETUP + '\n' + core + '\n' + body
                   + '\nfinished=true;finished=true;})().catch(e=>{console.error(e);process.exitCode=1;});')
-        result = subprocess.run(['node', '-e', script, str(STATIC / 'js/app-editor-repair.js')], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', script, str(build_frontend_js_dir(STATIC) / 'app-editor-repair.js')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def run_take(self, body):

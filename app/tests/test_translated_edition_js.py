@@ -5,9 +5,10 @@ from pathlib import Path
 import subprocess
 import unittest
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 SOURCE = Path(__file__).resolve().parents[1] / 'static/js/app-translated-edition.js'
-CORE = Path(__file__).resolve().parents[1] / 'static/js/app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 INDEX = Path(__file__).resolve().parents[1] / 'static/index.html'
 SETUP = r'''
 vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'),context);

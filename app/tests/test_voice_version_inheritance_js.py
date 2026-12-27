@@ -2,10 +2,11 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 class VoiceVersionInheritanceTests(unittest.TestCase):
     def test_flush_failure_or_changed_book_refuses_creation_and_no_ryan_override_is_sent(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         script=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');let posts=[],events=[],resolveFlush,fail=false,choice={name:'teen',description:'teen'};
 const card={dataset:{voice:'Alice 日本語'},isConnected:true},button={disabled:false,closest:()=>card};const c={window:null,currentBookFilename:'A',showPresetEditor:async()=>choice,showToast(){},flushVoiceSaves:async()=>{events.push('flush');if(fail){throw Error('unsaved');}await new Promise(r=>resolveFlush=r);},API:{post:async(p,b)=>{events.push('post');posts.push(b);}},loadVoices:async()=>events.push('refresh')};c.window=c;vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]]));vm.runInContext(s.slice(s.indexOf('function showActionError('),s.indexOf('function showConfirm(')),c);const a=s.indexOf('window.addVoiceVersion =');vm.runInContext(s.slice(a,s.indexOf('window.saveNarratorStrategy',a)),c);

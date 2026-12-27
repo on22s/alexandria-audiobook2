@@ -36,8 +36,10 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 
+from tests.frontend_source import build_frontend_js_dir
+
 JS = Path(__file__).resolve().parent.parent / 'static' / 'js'
-CORE = JS / 'app-core.js'
+CORE = build_frontend_js_dir() / 'app-core.js'
 TRAINING = JS / 'app-training.js'
 VOICELAB = JS / 'app-voicelab.js'
 # Every file this guard covers. A file added here is scanned by every test

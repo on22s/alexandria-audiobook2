@@ -3,7 +3,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent/'static'
 SETUP = r'''
@@ -1316,7 +1318,7 @@ document.getElementById('editor-line-recorded-binding').remove();context.renderE
 ''')
 
     def run_js(self, script):
-        result = subprocess.run(['node','-e',DOM_FIXTURE+SETUP+script+"\ncompleted=true;})().catch(error=>{console.error(error);process.exitCode=1;});",str(STATIC/'js/app-editor-review.js'),str(STATIC/'index.html')], capture_output=True,text=True,timeout=15)
+        result = subprocess.run(['node','-e',DOM_FIXTURE+SETUP+script+"\ncompleted=true;})().catch(error=>{console.error(error);process.exitCode=1;});",str(build_frontend_js_dir(STATIC)/'app-editor-review.js'),str(STATIC/'index.html')], capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_editor_shortcuts_leave_focused_controls_and_plain_keys_alone(self):
@@ -1653,6 +1655,6 @@ await context.refreshEditorReview();assert.equal(document.getElementById('editor
         self.assertFalse(p.ids['btn-play-seq'][0][1]);self.assertFalse(p.ids['btn-batch-fast'][0][1])
         self.assertTrue(p.ids['btn-editor-batch'][0][1])
         self.assertLess(html.index('app-editor-review.js'),html.index('app-reports.js'))
-        core=(STATIC/'js/app-core.js').read_text()
+        core=((build_frontend_js_dir() / 'app-core.js')).read_text()
         self.assertIn('window.refreshEditorReview?.();',core);self.assertIn('window.markEditorReviewStale?.();',core);self.assertIn('window.resetEditorReview?.();',core)
         self.assertIn('selectEditorReviewLineById(${chunk.id})',core)

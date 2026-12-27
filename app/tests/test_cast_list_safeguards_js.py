@@ -3,8 +3,9 @@ from pathlib import Path
 import os
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(os.environ.get('CAST_UI_SOURCE', Path(__file__).resolve().parent.parent / "static/js/app-core.js"))
+SOURCE = Path(os.environ.get('CAST_UI_SOURCE', (build_frontend_js_dir() / 'app-core.js')))
 
 class CastListSafeguardsJsTests(unittest.TestCase):
     def test_delete_cancel_book_switch_and_confirm(self):

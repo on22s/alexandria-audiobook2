@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 ROOT = Path(__file__).resolve().parent.parent
 SETUP = r'''
@@ -31,7 +32,7 @@ class SavedBookAliasRefreshJsTests(unittest.TestCase):
     def run_js(self, scenario):
         result = subprocess.run(['node', '-e', SETUP + "let finished=false;process.on('beforeExit',()=>assert(finished,'scenario must finish'));(async()=>{" + scenario +
             "})().then(()=>{finished=true;}).catch(e=>{console.error(e);process.exitCode=1;});",
-            str(ROOT / 'static/js/app-core.js'), str(ROOT / 'static/js/app-scripts.js')],
+            str((build_frontend_js_dir() / 'app-core.js')), str(ROOT / 'static/js/app-scripts.js')],
             capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
 

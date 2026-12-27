@@ -27,9 +27,10 @@ import review_script as review
 from routers import system
 from tests import test_prompt_preset_transactions_js as fixtures
 from tests.test_pass_boundary_retry_regressions import client_for
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
-SOURCE = STATIC / 'js' / 'app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 I18N = STATIC / 'i18n'
 LOCALES = ('en', 'zh-CN', 'ja', 'es-419')
 LABEL_KEY = 'setup.prompts.review-labels-only.label'

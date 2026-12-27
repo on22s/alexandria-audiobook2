@@ -11,6 +11,7 @@ import re
 import subprocess
 import unittest
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 
@@ -60,7 +61,7 @@ class SettingsDiscoveryTests(unittest.TestCase):
                               locale_setup+"vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context);")
         result = subprocess.run(['node', '-e', "eval(require('fs').readFileSync(0,'utf8'));",
                                  str(STATIC/'js/app-help.js'), str(STATIC/'js/app-settings.js'),
-                                 str(STATIC/'js/app-core.js'), str(STATIC/'js/app-workbench.js'),
+                                 str((build_frontend_js_dir() / 'app-core.js')), str(STATIC/'js/app-workbench.js'),
                                  str(STATIC/'js/app-i18n.js')],
                                 input=DOM_FIXTURE+setup+script,
                                 capture_output=True, text=True, timeout=15)

@@ -24,8 +24,9 @@ from routers.voices import (
 )
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
-CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 SINGLE = Path(__file__).resolve().parent.parent / 'static/js/app-single-voice.js'
 GUIDES = Path(__file__).resolve().parent.parent / 'static/js/app-guides.js'
 

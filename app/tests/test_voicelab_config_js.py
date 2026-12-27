@@ -2,11 +2,12 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 
 class VoicelabConfigJsTests(unittest.TestCase):
     def test_failed_refresh_replaces_ready_badge_without_erasing_editable_settings(self):
-        source = Path(__file__).resolve().parent.parent / "static/js/app-voicelab.js"
+        source = build_frontend_js_dir() / "app-voicelab.js"
         script = r"""
 const assert = require('assert'), fs = require('fs'), vm = require('vm');
 const source = fs.readFileSync(process.argv[1], 'utf8');

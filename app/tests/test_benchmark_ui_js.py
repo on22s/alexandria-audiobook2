@@ -2,8 +2,9 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-reports.js"
+SOURCE = build_frontend_js_dir() / "app-reports.js"
 
 
 class BenchmarkUiJsTests(unittest.TestCase):
@@ -27,7 +28,7 @@ let finished=false;process.on('beforeExit',()=>assert(finished,'retained benchma
     def run_js(self, script):
         setup = "const sharedSource = require('fs').readFileSync(process.argv[2], 'utf8'); const sharedPollingCode = 'function restoreTab() {}\\n' + sharedSource.slice(sharedSource.indexOf('function showActionError('),sharedSource.indexOf('function showConfirm(')) + sharedSource.slice(sharedSource.indexOf('const _pollGen ='), sharedSource.indexOf('// A run can pause ITSELF')) + sharedSource.slice(sharedSource.indexOf('function getTaskOwnershipMessage('), sharedSource.indexOf('function renderActivity('));\n"
         script = setup + script.replace('vm.runInNewContext(code,context)', 'vm.runInNewContext(sharedPollingCode + code,context)').replace("vm.runInContext(source.slice(source.indexOf('let _benchmarkPreflightId =')),ctx)", "vm.runInContext(sharedPollingCode + source.slice(source.indexOf('let _benchmarkPreflightId =')),ctx)")
-        result = subprocess.run(["node", "-e", script, str(SOURCE), str(SOURCE.parent / 'app-core.js')], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", script, str(SOURCE), str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_manifest_object_contract_blocks_arrays_before_api_requests(self):

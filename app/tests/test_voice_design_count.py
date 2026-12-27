@@ -23,6 +23,7 @@ from tests import test_voice_design_text_range as design_tests
 from tests.test_voice_design_text_range import FakeEngine, run_main
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 OLD_VOICE = {"type": "clone", "ref_audio": "designed_voices/persona/old/preview.wav", "ref_text": "Okay",
              "description": "Bright, quick voice.", "seed": 7}
@@ -190,7 +191,7 @@ class DesignCountRouteTests(unittest.TestCase):
 
 
 class DesignCountUiTests(unittest.TestCase):
-    CORE = Path(__file__).resolve().parent.parent / "static/js/app-core.js"
+    CORE = (build_frontend_js_dir() / 'app-core.js')
 
     def test_card_input_matches_the_server_bound(self):
         markup = re.search(r'<input type="number" class="form-control design-count"[^>]*>', self.CORE.read_text())

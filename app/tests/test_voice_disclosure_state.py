@@ -10,9 +10,10 @@ import unittest
 
 from tests.test_dropdown_layers import find_browser
 from tests.test_table_themes import extract_function
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parents[1] / 'static'
-CORE = Path(os.environ.get('VOICE_DISCLOSURE_SOURCE', STATIC / 'js/app-core.js'))
+CORE = Path(os.environ.get('VOICE_DISCLOSURE_SOURCE', (build_frontend_js_dir() / 'app-core.js')))
 
 
 def run_storage_case(case):

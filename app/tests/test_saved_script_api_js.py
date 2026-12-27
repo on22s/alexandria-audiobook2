@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static/js'
 SOURCE = Path(os.environ.get('SAVED_SCRIPT_SOURCE', STATIC / 'app-scripts.js'))
@@ -25,7 +26,7 @@ const operations=c=>[()=>c.ctx.saveScript(),()=>c.ctx.loadScript('Book #? 日本
 class SavedScriptApiJsTests(unittest.TestCase):
     def run_js(self, code):
         script = SETUP + '\nlet finished=false;process.on("beforeExit",()=>assert(finished,"Saved-script assertions must finish"));\n(async()=>{\n' + code + '\nfinished=true;})().catch(e=>{console.error(e);process.exitCode=1;});'
-        result = subprocess.run(['node', '-e', script, str(SOURCE), str(STATIC / 'app-core.js')], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['node', '-e', script, str(SOURCE), str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_html_http_errors_keep_status_message_and_do_not_apply_success_effects(self):

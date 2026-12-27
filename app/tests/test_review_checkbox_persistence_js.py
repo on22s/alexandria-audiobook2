@@ -12,7 +12,7 @@ STATIC = Path(__file__).resolve().parent.parent / 'static'
 SETUP = r"""
 const assert = require('node:assert/strict'), fs = require('fs'), vm = require('vm');
 const read = file => fs.readFileSync(process.argv[1] + '/' + file, 'utf8');
-const source = read('js/app-core.js'), html = read('index.html');
+const source = require(process.argv[1] + '/../tests/frontend_source.cjs').readCoreSource(process.argv[1]), html = read('index.html');
 const key = 'alexandria.review-checkboxes', store = new Map();
 const mode = 'review-batch-mode', merge = 'review-dedupe-speakers', strip = 'script-strip-front-matter';
 const literal = 'script-literal-source-preserving', force = 'review-force-rerun';

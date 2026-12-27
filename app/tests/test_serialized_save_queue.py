@@ -2,6 +2,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static/js'
 
@@ -23,7 +24,7 @@ let finished=false;process.on('beforeExit',()=>assert(finished,'asynchronous sav
  fail=true;retry.enqueue({text:'older failed'});await assert.rejects(retry.flush(),/disk failure/);retry.enqueue({text:'newer retained'});fail=false;await retry.flush();assert.strictEqual(attempts.at(-1),'newer retained');assert(!retry.isDirty());finished=true;
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
-        result=subprocess.run(['node','-e',code,str(STATIC/'app-core.js')],capture_output=True,text=True,timeout=15)
+        result=subprocess.run(['node','-e',code,str((build_frontend_js_dir() / 'app-core.js'))],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_ambiguous_history_survives_definite_retry_and_blocked_flush_surfaces_onerror(self):
@@ -70,7 +71,7 @@ let finished=false;process.on('beforeExit',()=>assert(finished,'asynchronous ass
  finished=true;
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
-        result=subprocess.run(['node','-e',code,str(STATIC/'app-core.js')],capture_output=True,text=True,timeout=15)
+        result=subprocess.run(['node','-e',code,str((build_frontend_js_dir() / 'app-core.js'))],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_presend_refusal_is_not_sent_but_prior_unknown_stays_ambiguous(self):
@@ -100,7 +101,7 @@ let finished=false;process.on('beforeExit',()=>assert(finished,'asynchronous ass
  finished=true;
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
-        result=subprocess.run(['node','-e',code,str(STATIC/'app-core.js')],capture_output=True,text=True,timeout=15)
+        result=subprocess.run(['node','-e',code,str((build_frontend_js_dir() / 'app-core.js'))],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_actual_dataset_row_handler_serializes_inflight_saves_and_persists_latest_rows(self):
@@ -116,7 +117,7 @@ function fire(){const [key,fn]=timers.entries().next().value;timers.delete(key);
 (async()=>{context.dsbSaveRows();fire();assert.strictEqual(writes.length,1);vm.runInContext('dsbRows=[{text:"newer",emotion:"calm",seed:0}];dsbSaveRows();',context);fire();assert.strictEqual(writes.length,1,'a newer row POST must wait for the in-flight older write');releases.shift()();await new Promise(resolve=>setImmediate(resolve));assert.strictEqual(writes.length,2);releases.shift()();await new Promise(resolve=>setImmediate(resolve));const saved=JSON.parse(fs.readFileSync(artifact));assert.strictEqual(saved.rows[0].text,'newer');assert.strictEqual(saved.rows[0].seed,0);assert.strictEqual(maxActive,1);assert.strictEqual(errors.length,0);finished=true;})().catch(error=>{console.error(error);while(releases.length){releases.shift()();}process.exitCode=1;});
 '''
         with tempfile.TemporaryDirectory() as tmp:
-            result=subprocess.run(['node','-e',code,str(STATIC/'app-core.js'),str(STATIC/'app-workbench.js'),str(Path(tmp)/'state.json')],capture_output=True,text=True,timeout=15)
+            result=subprocess.run(['node','-e',code,str((build_frontend_js_dir() / 'app-core.js')),str(STATIC/'app-workbench.js'),str(Path(tmp)/'state.json')],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
 
@@ -136,5 +137,5 @@ let finished=false;process.on('beforeExit',()=>assert(finished,'voice/book actio
  gates.shift().resolve();await new Promise(resolve=>setImmediate(resolve));assert.strictEqual(writes.length,2);assert.strictEqual(requests,0);assert(!elements['voice-save-status'].innerHTML.includes('>saved'),'older acknowledgement cannot show saved');gates.shift().resolve();await Promise.all([action,initial]);assert.strictEqual(requests,1);assert.strictEqual(errors.length,0);if(operation==='load'){assert.strictEqual(context.getCurrentBookName(),'next');assert(toasts.some(([message,type])=>message.includes('loaded')&&type==='success'));}
 }finished=true;})().catch(error=>{console.error(error);process.exitCode=1;});
 '''
-        result=subprocess.run(['node','-e',code,str(STATIC/'app-core.js'),str(STATIC/'app-scripts.js')],capture_output=True,text=True,timeout=15)
+        result=subprocess.run(['node','-e',code,str((build_frontend_js_dir() / 'app-core.js')),str(STATIC/'app-scripts.js')],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)

@@ -10,8 +10,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import system
 from three_pass_generate import resolve_three_pass_prompt
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+SOURCE=(build_frontend_js_dir() / 'app-core.js')
 
 
 class PassPromptPayloadTests(unittest.TestCase):

@@ -4,11 +4,12 @@ import re
 import subprocess
 import unittest
 from pathlib import Path
+from tests.frontend_source import build_frontend_js_dir
 
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
-CORE = (STATIC / "js" / "app-core.js").read_text(encoding="utf-8")
+CORE = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
 
 
 class CastListUITests(unittest.TestCase):
@@ -67,7 +68,7 @@ const t = (key, english, values = {}) => Object.keys(values)
 eval(take('escapeHtml') + take('getCastListRowHtml'));
 process.stdout.write(getCastListRowHtml({name: '<img src=x onerror=alert(1)>', aliases: ['"><b>X</b>']}));
 '''
-        html = subprocess.run(["node", "-e", script, str(STATIC / "js" / "app-core.js")],
+        html = subprocess.run(["node", "-e", script, str((build_frontend_js_dir() / 'app-core.js'))],
                               check=True, capture_output=True, text=True).stdout
         self.assertNotIn("<img", html)
         self.assertNotIn("<b>", html)

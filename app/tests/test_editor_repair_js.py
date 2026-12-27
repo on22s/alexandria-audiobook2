@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from tests.test_editor_render_barrier import HARNESS
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent/'static'
 UI_SETUP = r'''
@@ -75,7 +76,7 @@ assert.equal(document.getElementById('editor-repair-start').disabled,true);
         with tempfile.TemporaryDirectory() as root:
             source = (STATIC/'js/app-editor-repair.js').read_text(); helper=source[source.index('function getEditorRepairSelection('):source.index('async function generateEditorRepair(')]
             extra="\nconst helper="+__import__('json').dumps(helper)+";\n"+code
-            result=subprocess.run(['node','-e',HARNESS+extra,str(STATIC/'js/app-core.js'),str(Path(root)/'rows.json')],capture_output=True,text=True,timeout=15)
+            result=subprocess.run(['node','-e',HARNESS+extra,str((build_frontend_js_dir() / 'app-core.js')),str(Path(root)/'rows.json')],capture_output=True,text=True,timeout=15)
             self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_batch_selection_confirmation_cancellation_and_change(self):

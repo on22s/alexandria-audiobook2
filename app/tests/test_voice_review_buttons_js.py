@@ -6,7 +6,7 @@ import unittest
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 HARNESS = r'''
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
-const source = fs.readFileSync(process.argv[1] + '/js/app-core.js', 'utf8');
+const source = require(process.argv[1] + '/../tests/frontend_source.cjs').readCoreSource(process.argv[1]);
 let saved = null, blocked = false, failure = false, reloads = 0, errors = [], posts = [];
 const classes = new Set(), toggle = {checked: true}, config = {ready: true};
 const card = {dataset: {voice: 'Fixture'}, isConnected: true};

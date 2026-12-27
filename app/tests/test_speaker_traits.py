@@ -14,6 +14,7 @@ import speaker_traits as st
 import three_pass_generate as tp
 from attribution_prompt_variants import _texts_for
 from generate_script import LLMGenParams
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -560,7 +561,7 @@ class SettingAndPageTest(unittest.TestCase):
 
     def test_switch_is_off_by_default_and_saved(self):
         html = (STATIC / "index.html").read_text(encoding="utf-8")
-        js = (STATIC / "js" / "app-core.js").read_text(encoding="utf-8")
+        js = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
         tag = re.search(r'<input\b[^>]*id="tp-speaker-traits"[^>]*>', html).group(0)
         self.assertIn('type="checkbox"', tag)
         self.assertNotRegex(tag, r'\bchecked(?:\s|=|>)')
@@ -599,7 +600,7 @@ process.stdout.write(JSON.stringify([
   getTraitBadgeHtml(null)]));
 '''
         skip, hostile, none = json.loads(subprocess.run(
-            ["node", "-e", script, str(STATIC / "js" / "app-core.js")],
+            ["node", "-e", script, str((build_frontend_js_dir() / 'app-core.js'))],
             check=True, capture_output=True, text=True).stdout)
         self.assertIn("male · child → male · adult", skip)
         self.assertNotIn("<img", hostile)

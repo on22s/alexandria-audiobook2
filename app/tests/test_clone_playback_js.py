@@ -15,6 +15,7 @@ real shared Voices-tab player from app-core.js:
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 APP = Path(__file__).resolve().parent.parent
 SETUP = r'''
@@ -44,7 +45,7 @@ class ClonePlaybackTests(unittest.TestCase):
     def run_js(self, body):
         script = SETUP + '(async()=>{try{' + body + '\nfinished=true;}finally{process.removeListener(\'unhandledRejection\',listener);}})().catch(error=>{console.error(error);process.exitCode=1;});'
         result = subprocess.run(['node', '-e', script, str(APP / 'static/js/app-scripts.js'),
-                                 str(APP / 'static/js/app-core.js')], capture_output=True, text=True, timeout=15)
+                                 str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_play_failures_are_reported_and_an_empty_reference_starts_nothing(self):

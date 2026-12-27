@@ -4,8 +4,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class CoreDomInputTests(unittest.TestCase):
@@ -155,7 +156,7 @@ vm.runInContext(source.slice(source.indexOf('async function loadConfig()'),sourc
                 self.assertTrue(all(set(attrs) == {'class'} for _, attrs in parsed.tags))
 
     def test_collapsed_nav_closes_through_the_actual_large_breakpoint(self):
-        root = SOURCE.parent.parent
+        root = Path(__file__).resolve().parent.parent / 'static'
         self.assertIn('navbar-expand-lg', (root / 'index.html').read_text())
         self.assertIn('@media (min-width:992px){.navbar-expand-lg', (root / 'vendor/bootstrap-5.3.0/bootstrap.min.css').read_text())
         self.run_js(r"""

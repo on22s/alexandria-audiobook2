@@ -7,9 +7,10 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class InputParser(HTMLParser):

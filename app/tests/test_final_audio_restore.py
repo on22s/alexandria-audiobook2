@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor
+from tests.frontend_source import build_frontend_js_dir
 
 
 class FinalAudioRestoreTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class FinalAudioRestoreTests(unittest.TestCase):
                 self.assertEqual(404, client.head('/api/audiobook').status_code)
 
     def test_native_result_tab_restores_download_and_rejects_stale_missing_or_failed_checks(self):
-        source = Path(__file__).parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         script = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8'),pending=[],elements={};

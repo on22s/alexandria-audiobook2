@@ -12,6 +12,7 @@ import socket
 import sys
 import time
 from tests.test_designer_response_identity_js import SETUP, SOURCE
+from tests.frontend_source import build_frontend_js_dir
 
 SCRIPT = r'''(async()=>{
 const rows=[];
@@ -42,7 +43,7 @@ console.log(JSON.stringify(rows));
 class LocalAudioUrlTests(unittest.TestCase):
     def get_actual_ui_urls(self, native_files=False):
         script = SCRIPT.replace("legacy?voice.wav", "legacy&voice.wav").replace("#?%2F.wav", "#&%2F.wav") if native_files and os.name == "nt" else SCRIPT
-        result = subprocess.run(['node', '-e', SETUP + script, str(SOURCE), str(SOURCE.with_name('app-core.js'))],
+        result = subprocess.run(['node', '-e', SETUP + script, str(SOURCE), str((build_frontend_js_dir() / 'app-core.js'))],
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)

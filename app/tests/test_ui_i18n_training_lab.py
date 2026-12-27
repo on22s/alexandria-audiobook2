@@ -108,7 +108,11 @@ class LocaleTestCase(unittest.TestCase):
         return '\n'.join(calls)
 
     def slice_source(self, name, start, end):
-        text = (STATIC / 'js' / name).read_text(encoding='utf-8')
+        if name == 'app-core.js':
+            from tests.frontend_source import read_core_source
+            text = read_core_source(STATIC)
+        else:
+            text = (STATIC / 'js' / name).read_text(encoding='utf-8')
         first, second = text.index(start), text.index(end, text.index(start))
         return text[first:second]
 

@@ -32,7 +32,7 @@ class ReportFilenameHandlerTests(unittest.TestCase):
                      '日本語 #?%.md', "x');reportInjected=true;viewReport('other"]
         markup = self.run_node(r'''
 const fs=require('fs'),vm=require('vm'),app=process.argv[1],names=JSON.parse(process.argv[2]);
-const core=fs.readFileSync(app+'/static/js/app-core.js','utf8');
+const core=require(app+'/tests/frontend_source.cjs').readCoreSource(app+'/static');
 const escape=core.slice(core.indexOf('function escapeHtml('),core.indexOf('\n        }',core.indexOf('function escapeHtml('))+10);
 const t=(key,english,values)=>Object.keys(values||Object()).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english));
 const list={};const context={t,formatUiSafetyText:t,tSafety:(key,english,values)=>({primary:t(key,english,values),secondary:null}),

@@ -16,6 +16,7 @@ from tests import test_review12_regressions as prior
 from tests.test_review7_regressions import MULTI_SOURCE
 from tests.test_support import FramedHttpFixtureHandler, capture_script_worker_starts
 from utils import atomic_json_write
+from tests.frontend_source import build_frontend_js_dir
 
 fixtures = prior.fixtures
 script = prior.script
@@ -252,7 +253,7 @@ class Review13Regressions(unittest.TestCase):
         self.assertTrue(combined.json()['recoverable'])
         self.assertIsNone(combined.json()['detail'])
         panel = subprocess.run(
-            ['node', '-e', _ASSERT_PANEL, str(prior.APP_DIR / 'static/js/app-core.js'),
+            ['node', '-e', _ASSERT_PANEL, str((build_frontend_js_dir() / 'app-core.js')),
              combined.text, summary.text], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, panel.returncode, panel.stderr)
         before = h.snapshot()

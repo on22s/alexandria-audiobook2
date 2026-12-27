@@ -85,10 +85,11 @@ await context.applyUiLocaleAndSearchStatus('en');assert.equal(label.textContent,
 assert.equal(document.getElementById('script-ingest-source-state').textContent,'Selected source verified');
 ''')
     def run_js(self, code):
+        from tests.frontend_source import build_frontend_js_dir
         result = subprocess.run(
             ['node', '-e', DOM_FIXTURE + SETUP + "\n(async()=>{\n" + code
              + "\n})().catch(error=>{console.error(error);process.exitCode=1;});",
-             str(STATIC / 'js' / 'app-i18n.js')],
+             str(build_frontend_js_dir(STATIC) / 'app-i18n.js')],
             capture_output=True, text=True, encoding='utf-8', timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         return result

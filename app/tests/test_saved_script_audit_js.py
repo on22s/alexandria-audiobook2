@@ -5,7 +5,8 @@ from script_preflight import audit_script
 import subprocess
 import unittest
 
-SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-scripts.js"
+from tests.frontend_source import build_frontend_js_dir
+SOURCE = build_frontend_js_dir() / "app-scripts.js"
 
 
 class SavedScriptAuditJsTests(unittest.TestCase):

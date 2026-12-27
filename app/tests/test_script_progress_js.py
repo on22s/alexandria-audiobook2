@@ -9,8 +9,9 @@ indeterminate rather than showing a stalled 100% (#2037).
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 
 HARNESS = r"""
 const assert = require('assert'), fs = require('fs'), vm = require('vm');

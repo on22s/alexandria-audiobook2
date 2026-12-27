@@ -14,9 +14,10 @@ import unittest
 from pathlib import Path
 
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
-CORE = STATIC / 'js' / 'app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 INDEX = STATIC / 'index.html'
 TOKENS = STATIC / 'css' / 'navbar-theme.css'
 HELPERS_START = 'const THEMES = ['

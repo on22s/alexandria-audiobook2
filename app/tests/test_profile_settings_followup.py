@@ -24,6 +24,7 @@ import routers.system as system_module
 from config_settings import AppConfig, LLMConfig
 from lmstudio_settings import (get_active_llm_config, get_failover_llm_config,
                                is_executable_failover_profile)
+from tests.frontend_source import build_frontend_js_dir
 
 LOCAL = "http://127.0.0.1:5555/v1"
 HOSTED = "https://api.openai.com/v1"
@@ -744,7 +745,7 @@ class AdapterOnlyPrecedenceTests(unittest.TestCase):
 
 FORM_JS = r"""
 const fs = require('fs'), vm = require('vm');
-const source = fs.readFileSync('static/js/app-core.js', 'utf8');
+const source = require('./tests/frontend_source.cjs').readCoreSource('static');
 const profiles = JSON.parse(fs.readFileSync(0, 'utf8'));
 const elements = {};
 const document = {getElementById(id) { return elements[id] ??= {value: ''}; }};
@@ -1009,7 +1010,7 @@ process.stdout.write(JSON.stringify({llm:payload.llm,llm_local:payload.llm_local
 
 
 def _payload_via_js(tmp, document, mode, preset=None):
-    source = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "static/js/app-core.js"),
+    source = open(str(build_frontend_js_dir() / 'app-core.js'),
                   encoding="utf-8").read()
     start = source.index("        function buildConfigPayload(")
     depth = 0

@@ -2,10 +2,11 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 class ConfigRefreshReuseTests(unittest.TestCase):
     def test_actual_callback_success_and_independent_retry(self):
-        s=(Path(__file__).resolve().parent.parent/'static/js/app-core.js').read_text()
+        s=((build_frontend_js_dir() / 'app-core.js')).read_text()
         a=s.index('await saveConfigPayload(config, async () => {')+len('await saveConfigPayload(config, async () => {');body=s[a:s.index('\n                });',a)]
         a=s.index('async function reloadPromptPresets(');helper=s[a:s.index('        window.savePromptPreset',a)]
         js=r'''

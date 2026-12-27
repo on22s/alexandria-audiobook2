@@ -3,18 +3,19 @@ import subprocess
 import unittest
 
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 
 class EpubExtractionReportJsTests(unittest.TestCase):
     def test_localized_encoding_warning_alone_and_with_rebuilt_navigation(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = DOM_FIXTURE + r'''
 const source=fs.readFileSync(process.argv[1],'utf8');
 const start=source.indexOf('function renderEpubExtractionReport(');
 vm.runInContext(source.slice(start,source.indexOf('window.renderEpubExtractionReport =',start)),context);
 const key='script.upload.ambiguous-navigation';
 for(const locale of ['en','zh-CN','ja','es-419']){
-    const catalog=JSON.parse(fs.readFileSync(require('path').resolve(process.argv[1],'../../i18n/ui.'+locale+'.json'),'utf8'));
+    const catalog=JSON.parse(fs.readFileSync(require('path').join(process.argv[2],'ui.'+locale+'.json'),'utf8'));
     assert.ok(catalog[key],locale);
     assert.ok(catalog['script.upload.missing-nav-target'].includes('{href}'),locale);
     assert.ok(catalog['error.upload.epub_corrupt'],locale);
@@ -35,12 +36,12 @@ for(const locale of ['en','zh-CN','ja','es-419']){
     assert.ok(missing.startsWith(catalog[key]+' ')&&missing.includes('pip install x')&&!missing.includes('Fallback'),missing);
 }
 '''
-        result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', code, str(source), str(Path(__file__).resolve().parent.parent / 'static/i18n')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_real_upload_handler_fences_reports_and_uses_text_only(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
-        markup = (source.parent.parent / 'index.html').read_text(encoding='utf-8')
+        source = (build_frontend_js_dir() / 'app-core.js')
+        markup = (Path(__file__).resolve().parent.parent / 'static/index.html').read_text(encoding='utf-8')
         for element_id in ('epub-extraction-report-enabled', 'epub-extraction-report-panel', 'epub-extraction-report-json'):
             self.assertIn(f'id="{element_id}"', markup)
         code = DOM_FIXTURE + r'''
@@ -114,11 +115,11 @@ await link;
 assert.ok(document.getElementById('upload-status').innerHTML.includes('Falta OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
-        result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', code, str(source), str(Path(__file__).resolve().parent.parent / 'static/i18n')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_api_report_flag_is_explicit_and_does_not_change_batch_default(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8'),requests=[];
@@ -129,5 +130,5 @@ assert.equal(requests[0].url,'/api/upload?select_active=true');assert.equal(requ
 assert.equal(requests[2].url,'/api/upload?select_active=true&include_extraction_report=true');
 assert(requests.every(row=>row.options.method==='POST'));})().catch(error=>{console.error(error);process.exitCode=1;});
 '''
-        result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', code, str(source), str(Path(__file__).resolve().parent.parent / 'static/i18n')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)

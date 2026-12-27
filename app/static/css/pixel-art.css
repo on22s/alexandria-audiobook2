@@ -44,7 +44,7 @@
 @keyframes pa-m-cyber  { to { transform: translateY(-100%); } }
 @keyframes pa-m-pc98   { to { transform: translateY(-100%); } }
 @keyframes pa-m-pc98d  { to { transform: translateY(-100%); } }
-/* Pause decorative pixel art and indeterminate bars while the browser tab is hidden (set in app-core.js). */
+/* Pause decorative pixel art and indeterminate bars while the browser tab is hidden (set in app-eris-task-polling.js). */
 html.pa-hidden .pixel-art::before,
 html.pa-hidden .tp-indeterminate::before { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .pixel-art::before { animation: none; } }

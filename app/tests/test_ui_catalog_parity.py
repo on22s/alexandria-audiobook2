@@ -423,7 +423,8 @@ class RealCatalogTests(unittest.TestCase):
                 'setup.auto-config.settings-changed', 'setup.auto-config.suggested',
                 'setup.auto-config.suggested-external', 'setup.auto-config.failed',
                 'setup.auto-config.failed-recovery')
-        core = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        from tests.frontend_source import read_core_source
+        core = read_core_source(STATIC)
         for key in keys:
             with self.subTest(key=key):
                 self.assertIn(f"'{key}'", core, 'the Auto-Configure flow must use this key')
@@ -440,7 +441,8 @@ class RealCatalogTests(unittest.TestCase):
                 'script.recovery.cast-changed-detail',
                 'script.recovery.cast-changed-guidance',
                 'script.recovery.cast-changed-start-over')
-        core = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        from tests.frontend_source import read_core_source
+        core = read_core_source(STATIC)
         for key in keys:
             with self.subTest(key=key):
                 self.assertIn(f"'{key}'", core, 'the fenced recovery panel must use this key')

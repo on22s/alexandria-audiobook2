@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 from tests.test_dropdown_layers import find_browser
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 FIXTURE = Path(__file__).with_name("table_themes_fixture.js")
@@ -33,7 +34,7 @@ def render_theme_cases():
     pc98 = (STATIC / "css/pc98-theme.css").read_text(encoding="utf-8")
     source = source.replace("<style>", "<style>" + vendor + "</style><style>", 1)
     source = source.replace("</head>", "<style>" + pc98 + "</style></head>", 1)
-    core = (STATIC / "js/app-core.js").read_text(encoding="utf-8")
+    core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
     escape = extract_function(core, "escapeHtml")
     theme_list = re.search(r"const THEMES = \[[\s\S]*?\];", core)
     if not theme_list:

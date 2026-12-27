@@ -11,6 +11,7 @@ from project import ProjectManager
 from routers.voices import get_voice_rows
 from tests.test_book_workspace_js import SETUP, STATIC
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 
 class WorkspaceNavigationCapabilityJsTests(unittest.TestCase):
@@ -40,7 +41,7 @@ class WorkspaceNavigationCapabilityJsTests(unittest.TestCase):
         old, new = self.payloads()
         result = subprocess.run(
             ['node', '-e', DOM_FIXTURE + SETUP + script,
-             str(STATIC / 'app-workspace.js'), str(STATIC / 'app-core.js'),
+             str(STATIC / 'app-workspace.js'), str((build_frontend_js_dir() / 'app-core.js')),
              str(STATIC / 'app-workbench.js'), json.dumps(old), json.dumps(new)],
             capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

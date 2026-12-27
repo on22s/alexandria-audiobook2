@@ -70,8 +70,9 @@ class VoicesPageCase(unittest.TestCase):
         """The saves of one open page. Each step is what is typed before that save, and no step is
         one save like the design button's. `rewrites`: every type was switched and set back first."""
         snapshot = self.client.get("/api/voice_config/snapshot").json()
+        from tests.frontend_source import build_frontend_js_dir
         page = subprocess.run(["node", str(TESTS / "voice_card_page_save_fixture.js"),
-                               str(TESTS.parent / "static/js/app-core.js")],
+                               str(build_frontend_js_dir() / "app-core.js")],
                               input=json.dumps({"voices": snapshot["voices"], "models": MODELS, "steps": steps or [{}],
                                                 "switched": self.rewrites}),
                               capture_output=True, text=True, encoding="utf-8", timeout=60)

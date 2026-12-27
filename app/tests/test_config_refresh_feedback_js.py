@@ -2,8 +2,9 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 class ConfigRefreshFeedbackJsTests(unittest.TestCase):
     def test_confirmed_save_with_failed_ui_callback_and_rejected_save(self):

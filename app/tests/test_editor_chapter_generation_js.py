@@ -19,9 +19,10 @@ import unittest
 from tests.test_editor_render_barrier import HARNESS
 from tests.test_editor_repair_js import UI_SETUP
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
-CORE = (STATIC / 'js/app-core.js').read_text(encoding='utf-8')
+CORE = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
 PARSER = CORE[CORE.index('function parseChapterSelection('):CORE.index('function chapterExportParams(')]
 PANEL_SETUP = r'''
 vm.runInContext(%s,context);
@@ -87,7 +88,7 @@ assert.match(chapterEl('summary').textContent,/^1 of 3 chapters fully generated,
             source = (STATIC / 'js/app-editor-repair.js').read_text(encoding='utf-8')
             helper = source[source.index('function getEditorRepairSelection('):source.index('async function generateEditorRepair(')]
             extra = '\nconst helper=' + json.dumps(helper) + ';\n' + code
-            result = subprocess.run(['node', '-e', HARNESS + extra, str(STATIC / 'js/app-core.js'), str(Path(root) / 'rows.json')],
+            result = subprocess.run(['node', '-e', HARNESS + extra, str((build_frontend_js_dir() / 'app-core.js')), str(Path(root) / 'rows.json')],
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

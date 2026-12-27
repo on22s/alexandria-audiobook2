@@ -10,6 +10,7 @@ from routers import script
 import core
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 
 class TaskDiscoveryTests(unittest.TestCase):
@@ -134,7 +135,7 @@ assert.equal(attached.book_token,book);assert(requests.includes('/api/status/out
 """)
 
     def run_js(self,code):
-        result=subprocess.run(['node','-e',HARNESS+code+'\n})().catch(e=>{console.error(e);process.exitCode=1;});',str(SOURCE),str(SOURCE.with_name('app-core.js'))],capture_output=True,text=True)
+        result=subprocess.run(['node','-e',HARNESS+code+'\n})().catch(e=>{console.error(e);process.exitCode=1;});',str(SOURCE),str((build_frontend_js_dir() / 'app-core.js'))],capture_output=True,text=True)
         self.assertEqual(0,result.returncode,result.stderr)
 
     def test_remote_persona_and_local_voicelab_both_restore(self):

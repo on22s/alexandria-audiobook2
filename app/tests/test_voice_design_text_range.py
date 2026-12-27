@@ -19,6 +19,7 @@ from config_settings import TTSConfig
 from persona_validation import (get_bounded_sample, get_design_text_candidates,
                                 get_design_text_range, get_selectable_design_texts)
 from routers import voices
+from tests.frontend_source import build_frontend_js_dir
 
 LONG_LINE = " ".join(f"Sentence number {index} keeps the lantern lit." for index in range(40))
 
@@ -97,7 +98,7 @@ class DesignTextConfigTests(unittest.TestCase):
         write.assert_not_called()
 
     def test_setup_round_trips_both_fields(self):
-        source = Path(__file__).parent.parent.joinpath("static", "js", "app-core.js").read_text(encoding="utf-8")
+        source = (build_frontend_js_dir() / 'app-core.js').read_text(encoding="utf-8")
         page = Path(__file__).parent.parent.joinpath("static", "index.html").read_text(encoding="utf-8")
         for field, element in (("design_text_min_chars", "design-text-min-chars"),
                                ("design_text_max_chars", "design-text-max-chars")):

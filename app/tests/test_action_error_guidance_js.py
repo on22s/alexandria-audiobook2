@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 class ActionErrorGuidanceJsTests(unittest.TestCase):
     def test_settings_refusal_restores_toggle_and_refreshes_authoritative_status(self):
@@ -24,7 +25,7 @@ assert(toggle.checked);assert(!toggle.disabled);assert.strictEqual(refreshes,2);
 assert.strictEqual(messages.at(-1)[1],'success');done=true;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 process.on('beforeExit',()=>assert(done,'settings failure checks must complete'));'''
-        result = subprocess.run(['node', '-e', code, str(base/'app-core.js'),
+        result = subprocess.run(['node', '-e', code, str((build_frontend_js_dir() / 'app-core.js')),
                                  str(base/'app-workbench.js')], capture_output=True,
                                 text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -50,7 +51,7 @@ failure=null;await c.window.saveVoicelabConfig();assert.strictEqual(loads,1);
 assert.strictEqual(messages.at(-1)[1],'success');done=true;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 process.on('beforeExit',()=>assert(done,'Voice Lab save checks must complete'));'''
-        result = subprocess.run(['node', '-e', code, str(base/'app-core.js'),
+        result = subprocess.run(['node', '-e', code, str((build_frontend_js_dir() / 'app-core.js')),
                                  str(base/'app-voicelab.js')], capture_output=True,
                                 text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -75,7 +76,7 @@ assert(!button.disabled);failure=null;await c.window.cancelLoraTraining();
 assert(status.innerHTML.includes('Cancellation requested'));assert(button.disabled);done=true;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 process.on('beforeExit',()=>assert(done,'training cancellation checks must complete'));'''
-        result = subprocess.run(['node', '-e', code, str(base/'app-core.js'),
+        result = subprocess.run(['node', '-e', code, str((build_frontend_js_dir() / 'app-core.js')),
                                  str(base/'app-training.js')], capture_output=True,
                                 text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -97,13 +98,13 @@ assert(list.innerHTML.includes('Missing &lt;reports&gt;'));assert(!list.innerHTM
 failure=null;await c.loadReports();assert(list.innerHTML.includes('No reports yet'));done=true;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 process.on('beforeExit',()=>assert(done,'report failure checks must complete'));'''
-        result = subprocess.run(['node', '-e', code, str(base/'app-core.js'),
+        result = subprocess.run(['node', '-e', code, str((build_frontend_js_dir() / 'app-core.js')),
                                  str(base/'app-reports.js')], capture_output=True,
                                 text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_insert_failure_checks_for_completed_write_before_retry(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(process.argv[1],'utf8');let messages=[],posts=[],refreshes=0,done=false;
 let failure=new TypeError('Failed to fetch');
@@ -128,7 +129,7 @@ process.on('beforeExit',()=>assert(done,'insert failure checks must complete'));
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_export_refusal_releases_admission_without_polling_or_false_success(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(process.argv[1],'utf8');let releases=[],polls=[],done=false;
 const status={},fields={'audacity-status':status};let failure=new TypeError('Failed to fetch');
@@ -178,13 +179,13 @@ assert(!fields['design-status'].innerHTML.includes('Could not reach Alexandria')
 assert.strictEqual(fields['btn-design-preview'].disabled,false);done=true;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 process.on('beforeExit',()=>assert(done,'preview failure checks must complete'));'''
-        result = subprocess.run(['node', '-e', code, str(base/'app-core.js'),
+        result = subprocess.run(['node', '-e', code, str((build_frontend_js_dir() / 'app-core.js')),
                                  str(base/'app-scripts.js')], capture_output=True,
                                 text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_version_and_cast_failures_keep_details_without_claiming_success(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(process.argv[1],'utf8');let messages=[],casts=[],refresh=0,done=false;
 const c={window:{},_voiceCardsBookToken:'a'.repeat(64),API:{post:async(path,body)=>{assert.strictEqual(body.book_token,'a'.repeat(64));throw new TypeError('Failed to fetch');},
@@ -213,7 +214,7 @@ process.on('beforeExit',()=>assert(done,'version and cast checks must complete')
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_voice_approval_failure_requires_checking_saved_state(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(process.argv[1],'utf8');let messages=[],posts=[],reloads=0,done=false;
 let failure=new TypeError('Failed to fetch');
@@ -244,7 +245,7 @@ process.on('beforeExit',()=>{assert(done,'async approval checks must complete');
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_transport_recovery_and_validation_details(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         code=r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');const s=fs.readFileSync(process.argv[1],'utf8');let messages=[];const c={showToast:(...args)=>messages.push(args)};vm.createContext(c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});vm.runInContext(s.slice(s.indexOf('function showActionError('),s.indexOf('function showConfirm(')),c);for(const detail of ['Failed to fetch','NetworkError when attempting to fetch resource.','Load failed']){c.showActionError('Save failed',new Error(detail),'Check required fields.');const [text,type]=messages.at(-1);assert(text.includes('Could not reach Alexandria'));assert(text.includes('Review the current status before retrying'));assert(text.includes(detail));assert(text.includes('Check required fields.'));assert.strictEqual(type,'error');}for(const detail of ['Field X must be positive.','NetworkError is not an allowed model name']){const error=new Error(detail);error.status=422;c.showActionError('Save refused',error,'Check required fields.');const text=messages.at(-1)[0];assert(text.includes('Check required fields.'));assert(text.includes(detail));assert(!text.includes('Could not reach Alexandria'));}c.showActionError('Action failed',new Error('missing module'),'Repair installation.');assert(messages.at(-1)[0].includes('Repair installation.'));assert(messages.at(-1)[0].includes('missing module'));'''
         result=subprocess.run(['node','-e',code,str(source)],capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)

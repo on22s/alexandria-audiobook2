@@ -25,6 +25,7 @@ from tests import test_script_recovery_read_feedback_js as feedback
 from tests.test_ui_api_error_js import SETUP as API_ERROR_SETUP
 from tests.test_ui_help_js import DOM_FIXTURE
 import ruijerd_script_recovery_admission
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 I18N = STATIC / 'i18n'
@@ -39,7 +40,7 @@ def run_api_error_js(test, code):
     result = subprocess.run(
         ['node', '-e', DOM_FIXTURE + API_ERROR_SETUP + "\n(async()=>{\n" + code
          + "\n})().catch(error=>{console.error(error);process.exitCode=1;});",
-         str(STATIC / 'js' / 'app-i18n.js'), str(STATIC / 'js' / 'app-core.js')],
+         str(STATIC / 'js' / 'app-i18n.js'), str((build_frontend_js_dir() / 'app-core.js'))],
         capture_output=True, text=True, encoding='utf-8', timeout=30)
     test.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

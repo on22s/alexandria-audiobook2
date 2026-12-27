@@ -2,6 +2,7 @@ import json
 import unittest
 
 from tests.test_ui_i18n_voices_casting import LocaleTestCase, STATIC, js
+from tests.frontend_source import build_frontend_js_dir
 
 
 TOOLS = ('designer', 'casting', 'preparer', 'dataset', 'training', 'voicelab', 'reports')
@@ -92,7 +93,7 @@ assert.strictEqual(JSON.stringify(raw),before);console.log(JSON.stringify(result
         markup = (STATIC / 'index.html').read_text(encoding='utf-8')
         self.assertIn('data-i18n="setup.llm.active.loading" id="llm-active-mode-badge"', markup)
         self.assertNotIn('>Active: Local</span>', markup)
-        source = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         start = source.index('        function renderActiveLlmModeBadge()')
         end = source.index('        function onLlmModeChange(', start)
         script = self.catalogs_js() + """

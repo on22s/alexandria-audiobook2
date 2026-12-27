@@ -860,7 +860,8 @@ class PreparerBatchPageTests(unittest.TestCase):
         cls.controls = PageControls().controls
 
     def run_page(self, body):
-        result = subprocess.run(["node", "-e", PAGE.replace("BODY", body), str(STATIC / "js"), json.dumps(self.controls)],
+        from tests.frontend_source import build_frontend_js_dir
+        result = subprocess.run(["node", "-e", PAGE.replace("BODY", body), str(build_frontend_js_dir(STATIC)), json.dumps(self.controls)],
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)

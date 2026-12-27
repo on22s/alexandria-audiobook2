@@ -179,7 +179,7 @@ audio.duration=10;c.seekEditorWaveform({clientX:NaN});assert.equal(audio.current
         self.run_js(r"""
 const assert=require('assert'),fs=require('fs'),vm=require('vm'),root=process.argv[1];
 const label={textContent:'',setAttribute(){},removeAttribute(){}},c={window:{},document:{getElementById:()=>label},t:(k,s,v={})=>s.replace(/\{(\w+)\}/g,(_,n)=>v[n])};
-vm.createContext(c);const core=fs.readFileSync(root+'/js/app-core.js','utf8');c.escapeHtml=String;
+vm.createContext(c);const core=require(root+'/../tests/frontend_source.cjs').readCoreSource(root);c.escapeHtml=String;
 vm.runInContext(core.slice(core.indexOf('function _driftBadge('),core.indexOf('function applyDriftFilter(')),c);
 vm.runInContext(core.slice(core.indexOf('function isChunkPendingRender('),core.indexOf('window.renderAll =')),c);
 vm.runInContext(fs.readFileSync(root+'/js/app-ui-followups.js','utf8'),c);
@@ -204,7 +204,7 @@ const c={window:{},document:{getElementById:el},currentLlmMode:'local',getEdited
  API:{post:()=>new Promise(r=>resolve=r)},performance:{now:()=>100},escapeHtml:String,
  t:(k,s,v={})=>s.replace(/\{(\w+)\}/g,(_,n)=>v[n])};
 vm.createContext(c);vm.runInContext(fs.readFileSync(root+'/js/app-ui-followups.js','utf8'),c);
-const core=fs.readFileSync(root+'/js/app-core.js','utf8');
+const core=require(root+'/../tests/frontend_source.cjs').readCoreSource(root);
 c.URL=URL;vm.runInContext(core.slice(core.indexOf('function setFieldFeedback('),core.indexOf('function showConfirm(')),c);vm.runInContext(core.slice(core.indexOf('async function testLlmConnection('),core.indexOf('const generationControlFields')),c);
 let finished=false;process.on('beforeExit',()=>assert(finished));
 (async()=>{const pending=c.testLlmConnection();assert(el('llm-test-result').innerHTML.includes('spinner-border'));

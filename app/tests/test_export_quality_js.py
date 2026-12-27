@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import unittest
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 SETUP = r'''
@@ -25,7 +26,7 @@ class ExportQualityJsTests(unittest.TestCase):
     def run_js(self, code):
         result = subprocess.run(['node', '-e', DOM_FIXTURE + SETUP + code +
             '\nfinished=true;})().catch(e=>{console.error(e);process.exitCode=1;});',
-            str(STATIC / 'js/app-export-quality.js'), str(STATIC / 'js/app-core.js')],
+            str(STATIC / 'js/app-export-quality.js'), str((build_frontend_js_dir() / 'app-core.js'))],
             capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

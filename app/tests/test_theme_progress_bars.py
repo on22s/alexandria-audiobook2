@@ -28,6 +28,7 @@ import re
 import struct
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / "app" / "static"
@@ -37,7 +38,7 @@ PC98_CSS_PATH = STATIC / "css" / "pc98-theme.css"
 PIXEL_ART_CSS_PATH = STATIC / "css" / "pixel-art.css"
 MASK_DIR = STATIC / "img" / "progress"
 MASK_TOOL = ROOT / "tools" / "progress_bars" / "make_masks.py"
-CORE_JS = STATIC / "js" / "app-core.js"
+CORE_JS = (build_frontend_js_dir() / 'app-core.js')
 VOICELAB_JS = STATIC / "js" / "app-voicelab.js"
 WORKBENCH_JS = STATIC / "js" / "app-workbench.js"
 TRAINING_JS = STATIC / "js" / "app-training.js"

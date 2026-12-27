@@ -4,7 +4,8 @@ import os
 import subprocess
 import unittest
 
-SOURCE = Path(os.environ.get('CLONE_IMPORT_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-scripts.js'))
+from tests.frontend_source import build_frontend_js_dir
+SOURCE = Path(os.environ.get('CLONE_IMPORT_SOURCE', build_frontend_js_dir() / 'app-scripts.js'))
 SETUP = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv[1],'utf8');
 const fields={},uploads=[],toasts=[],listeners=[];let hides=0,shows=0,refreshes=0;
