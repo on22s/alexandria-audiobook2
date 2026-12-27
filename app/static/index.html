@@ -571,6 +571,13 @@
             min-width: 0; font-size: .8rem; flex-wrap: wrap;
         }
         .status-pill > span { padding: .12rem .35rem; border: 1px solid rgba(255,255,255,.16); border-radius: .35rem; background: rgba(255,255,255,.06); white-space: nowrap; }
+        #sys-eta { max-width: 100%; white-space: normal; }
+        #sys-eta-size {
+            display: grid; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+        }
+        #sys-eta-size > span, #sys-eta-size::before, #sys-eta-size::after { grid-area: 1 / 1; }
+        #sys-eta-size[data-duration-size]::before { content: attr(data-duration-size); visibility: hidden; }
+        #sys-eta-size[data-hour-size]::after { content: attr(data-hour-size); visibility: hidden; }
         :root { --card-elevation: 0 2px 10px rgba(25,35,50,.07); }
         html[data-theme="night"] { --card-elevation: 0 3px 12px rgba(0,0,0,.18); }
         html[data-theme="super-night"] { --card-elevation: 0 2px 10px rgba(255,255,255,.035); }
@@ -1574,7 +1581,7 @@
                     <div data-i18n-attr="title:shell.nav.title,aria-label:shell.nav.aria-label" class="nav-item small d-flex align-items-center status-cluster" title="System Status" aria-label="System status" role="status" aria-live="polite" aria-atomic="true">
                         <span class="status-pill">
                         <span data-i18n-attr="title:shell.sys-build.sys-build.title" id="sys-build" class="text-light d-flex align-items-center" title="Runtime build"><i class="fas fa-code-branch me-1 text-secondary"></i><span data-i18n="shell.status.build.label" class="visually-hidden">Runtime build: </span><span data-i18n-skip id="sys-build-val" style="font-family: monospace;">build ?</span></span>
-                        <span id="sys-eta" class="text-light align-items-center" style="display: none;"><i class="fas fa-clock me-1 text-secondary"></i><span data-i18n="shell.status.eta.label" class="visually-hidden">Time remaining: </span><span id="sys-eta-val" style="font-family: monospace;"></span></span>
+                        <span id="sys-eta" class="text-light align-items-center" style="display: none;"><i class="fas fa-clock me-1 text-secondary"></i><span data-i18n="shell.status.eta.label" class="visually-hidden">Time remaining: </span><span id="sys-eta-size" style="font-family: monospace;"><span id="sys-eta-val"></span></span></span>
                         <span id="sys-gpu" class="text-light d-flex align-items-center"><i class="fas fa-microchip me-1 text-secondary"></i><span data-i18n="shell.status.gpu.label" class="visually-hidden">GPU memory: </span><span data-i18n="shell.status.unavailable" id="sys-gpu-val" style="font-family: monospace;">Unavailable</span><span id="sys-gpu-warning" class="visually-hidden"></span></span>
                         <span id="sys-disk" class="text-light d-flex align-items-center"><i class="fas fa-hdd me-1 text-secondary"></i><span data-i18n="shell.status.disk.label" class="visually-hidden">Free disk space: </span><span data-i18n="shell.status.unavailable" id="sys-disk-val" style="font-family: monospace;">Unavailable</span><span id="sys-disk-warning" class="visually-hidden"></span></span>
                         </span>

@@ -160,7 +160,7 @@ Object.assign(context,{loadConfig:()=>new Promise(resolve=>{completeConfig=()=>{
  loadVoices:async()=>{voiceCalls++;context.window._voiceRosterFilename=context.currentBookFilename;},showActionError:()=>{throw Error('unexpected');},
  loadCastList:()=>{},loadSavedScripts:()=>{},loadDesignedVoices:()=>{},dsbLoadProjects:()=>{},updateSystemStats:()=>{},updateEtaStatus:()=>{},pollLmStudioStatus:()=>{},reattachRunningPollers:()=>{},setInterval:()=>{}});
 context.document.addEventListener=()=>{};
-let chunkCalls=0;Object.assign(context,{invalidateEditorIntegrity:()=>{},deliveryReviewView:0,refreshEditorIntegrity:()=>{},refreshDeliveryReview:async()=>{},
+let chunkCalls=0;Object.assign(context,{invalidateEditorIntegrity:()=>{},deliveryReviewView:0,loadChunksTimer:null,refreshEditorIntegrity:()=>{},refreshDeliveryReview:async()=>{},
  ensureChunkRefresh:async()=>{chunkCalls++;const html=context.buildSpeakerSelect({id:0,speaker:'Alice'});return html;}});
 const chunksStart=source.indexOf('async function loadChunks(');const chunksEnd=source.slice(chunksStart).match(/^        }$/m);vm.runInContext(source.slice(chunksStart,chunksStart+chunksEnd.index+chunksEnd[0].length),context);
 vm.runInContext(workbench.slice(workbench.indexOf('// Init'),workbench.indexOf('// ── Preparer')),context);

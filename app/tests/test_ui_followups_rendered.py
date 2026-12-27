@@ -233,6 +233,72 @@ def get_localized_page_source():
 
 
 class RenderedUiFollowupTests(unittest.TestCase):
+    def test_audio_timer_keeps_neighboring_navbar_items_in_place(self):
+        self.check_timer_layout(['9/345', '10/345', '100/345'])
+
+    def test_batch_progress_keeps_neighboring_navbar_items_in_place(self):
+        self.check_timer_layout(['item 1/12 (9/345)', 'item 1/12 (10/345)', 'item 12/12 (345/345)'])
+
+    def check_timer_layout(self, progress):
+        source = get_localized_page_source()
+        workbench = (STATIC / 'js/app-workbench.js').read_text(encoding='utf-8')
+        scripts = (STATIC / 'js/app-i18n.js').read_text(encoding='utf-8')
+        scripts += '\n' + extract_function(workbench, 'applySystemStatusText')
+        scripts += workbench[workbench.index('        function formatDuration('):
+                             workbench.index('        async function updateEtaStatus(')]
+        for locale in ('zh-CN', 'ja', 'es-419'):
+            messages = json.loads((STATIC / f'i18n/ui.{locale}.json').read_text(encoding='utf-8'))
+            scripts += '\nuiCatalogs.set(' + json.dumps(locale) + ',{messages:' + json.dumps(messages) + '});'
+        scripts += '\nconst progress = ' + json.dumps(progress) + ';'
+        scripts += r'''
+        const node = id => document.getElementById(id);
+        node('sys-eta').style.display = 'flex';
+        const value = node('sys-eta-val'), pill = value.closest('.status-pill');
+        const measurements = [];
+        for (const locale of UI_SUPPORTED_LOCALES) {
+            document.documentElement.lang = uiLocale = locale;
+            for (const field of ['eta_seconds', 'elapsed_seconds', null]) {
+                _etaStatusSnapshot = {running:true, label:'Audio generation'};
+                const rows = [0, 9, 10, 59, 60, 69, 70, 600, 3599, 3600, 4200, 36000, 86399].map(seconds => {
+                    if (field) { _etaStatusSnapshot[field] = seconds; }
+                    _etaStatusSnapshot.progress = progress[seconds < 10 ? 0 : seconds < 70 ? 1 : 2];
+                    renderEtaLocaleChrome();
+                    const range = document.createRange();
+                    range.selectNodeContents(value);
+                    const selection = document.getSelection();
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                    const positions = ['theme-toggle', 'sys-build', 'sys-eta', 'sys-gpu', 'sys-disk'].map(id => {
+                        const {x,y,width,height} = node(id).getBoundingClientRect();
+                        return [x,y,width,height];
+                    });
+                    return {positions, text:value.textContent, selected:selection.toString(),
+                        spill:node('sys-eta').getBoundingClientRect().right > pill.getBoundingClientRect().right,
+                        overflow:document.documentElement.scrollWidth > innerWidth};
+                });
+                measurements.push({locale, field, rows});
+            }
+        }
+        fetch('/results', {method:'POST', body:JSON.stringify(measurements)});
+        '''
+        source = source.replace('</body>', '<script>' + scripts + '</script></body>')
+        for width in (1024, 1440, 1920):
+            results = get_browser_result(source, width)
+            self.assertIsInstance(results, list, results)
+            for group in results:
+                with self.subTest(width=width, locale=group['locale'], field=group['field']):
+                    first = group['rows'][0]['positions']
+                    self.assertTrue(all(item_width > 0 for _, _, item_width, _ in first))
+                    self.assertIn(progress[0], group['rows'][0]['text'])
+                    self.assertIn(progress[-1], group['rows'][-1]['text'])
+                    if group['locale'] == 'en' and group['field']:
+                        self.assertIn('23h 59m', group['rows'][-1]['text'])
+                    for row in group['rows']:
+                        self.assertEqual(first, row['positions'], row['text'])
+                        self.assertEqual(row['text'], row['selected'])
+                        self.assertFalse(row['spill'], row['text'])
+                        self.assertFalse(row['overflow'], row['text'])
+
     def test_populated_collection_keeps_locale_overflow_inside_its_container(self):
         from collection_overview import _unreadable_book_row
         source = get_localized_page_source()

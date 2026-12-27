@@ -66,7 +66,7 @@ add('chunk-load-status');const table=add('chunks-table-body');const row=table.ap
 table.rows=[new Element('tr'),row];
 context.invalidateEditorIntegrity=()=>{};context.markEditorReviewStale=()=>{};
 run(source('app-i18n.js'));
-run('let deliveryReviewView=0;');
+run('let deliveryReviewView=0, loadChunksTimer=null;');
 run(section('app-core.js','async function loadChunks(','function getChunkAudioIdentity('));
 let error=Object.assign(Error('The selected source has no published script; previous book files were preserved. <unsafe>'),{status:409});
 context.ensureChunkRefresh=async()=>{throw error;};await context.loadChunks(true);

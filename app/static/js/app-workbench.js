@@ -1633,19 +1633,40 @@
         // shown next to the GPU/disk stats so it's visible from any tab.
         let _etaStatusPending = false;
         let _etaStatusSnapshot = null;
+        function clearEtaDurationSize(node) {
+            node?.removeAttribute('data-duration-size');
+            node?.removeAttribute('data-hour-size');
+        }
+
         function renderEtaLocaleChrome() {
             const eta = _etaStatusSnapshot;
+            const size = document.getElementById('sys-eta-size');
+            clearEtaDurationSize(size);
             if (eta?.ownership_unconfirmed) {
                 applySystemStatusText('sys-eta-val', getTaskOwnershipMessage(eta));
                 return;
             }
             if (!eta?.running) { return; }
-            let text = eta.task ? getTaskLabel(eta.task) : eta.label;
-            if (eta.progress) { text = t('core.eta.with-progress', '{label} — {progress}', {label: text, progress: eta.progress}); }
-            if (eta.eta_seconds != null) {
-                text = t('core.eta.with-remaining', '{label} (ETA {remaining})', {label: text, remaining: formatDuration(eta.eta_seconds)});
-            } else if (eta.elapsed_seconds != null) {
-                text = t('core.eta.with-elapsed', '{label} (running {elapsed})', {label: text, elapsed: formatDuration(eta.elapsed_seconds)});
+            const task = eta.task ? getTaskLabel(eta.task) : eta.label;
+            const withProgress = progress => progress
+                ? t('core.eta.with-progress', '{label} — {progress}', {label: task, progress})
+                : task;
+            const progress = eta.progress;
+            // Batch status can include counts for both the book and its current pass.
+            const sizedProgress = typeof progress === 'string'
+                ? progress.replace(/\b\d+\/(\d+)\b/g, '$1/$1') : progress;
+            let text = withProgress(progress);
+            const sizedLabel = withProgress(sizedProgress);
+            if (eta.eta_seconds != null || eta.elapsed_seconds != null) {
+                const withDuration = (label, seconds) => eta.eta_seconds != null
+                    ? t('core.eta.with-remaining', '{label} (ETA {remaining})', {label, remaining: formatDuration(seconds)})
+                    : t('core.eta.with-elapsed', '{label} (running {elapsed})', {label, elapsed: formatDuration(seconds)});
+                // Reserve the width and wrapped height of both localized forms.
+                size?.setAttribute('data-duration-size', withDuration(sizedLabel, 3599));
+                size?.setAttribute('data-hour-size', withDuration(sizedLabel, 359999));
+                text = withDuration(text, eta.eta_seconds ?? eta.elapsed_seconds);
+            } else if (sizedProgress !== progress) {
+                size?.setAttribute('data-duration-size', sizedLabel);
             }
             applySystemStatusText('sys-eta-val', text);
         }
@@ -1669,6 +1690,7 @@
                 _etaStatusSnapshot = null;
                 console.error('Failed to update ETA status', e);
                 if (wrap.style.display !== 'none' && valEl.textContent) {
+                    clearEtaDurationSize(document.getElementById('sys-eta-size'));
                     if (!valEl.title) { valEl.title = valEl.textContent; }
                     applySystemStatusText('sys-eta-val', t('core.eta.unavailable', 'Status unavailable — a task may still be running'));
                 }

@@ -89,6 +89,7 @@ table.tHead=table.appendChild(new Element('thead'));table.rows=[table.tHead.appe
 table.insertAdjacentHTML=(where,html)=>{assert.equal(where,'beforeend');table.appendChild(new Element('tbody')).innerHTML=html;};
 context.loadChunksTimer=null;context.chunkSnapshotRevision=null;context.cachedChunks=[];
 context.API.get=async()=>({book_token:'c'.repeat(64),revision:'r',full:true,chunks:[],changed_ids:[],total:0});
+vm.runInContext(core.slice(core.indexOf('let editorIntegrityView ='),core.indexOf('function showFailedEditorIntegrity(')),context);
 const start=core.indexOf('async function refreshChunkSnapshot('),end=core.indexOf('\n        window.toggleChunkExpand',start);vm.runInContext(core.slice(start,end),context);await context.refreshChunkSnapshot(true);
 assert.equal(container.children.length,0);assert.equal(context.chunkSnapshotBookToken,'c'.repeat(64));
 assert.strictEqual(table.children[0],table.tHead);assert.match(table.children[1].innerHTML,/No chunks found/);

@@ -347,6 +347,10 @@ coreSlice('window.cancelScript =', 'window.pauseResumeScript');
 coreSlice('const API = {', 'function getTaskLogUpdate(');
 wbSlice('function applySystemStatusText(', 'let _systemStatsPending');
 wbSlice('function formatDuration(', 'function pollLmStudioStatus()');
+Object.assign(el('sys-eta-size'), {
+    setAttribute(name, value) { this[name] = String(value); },
+    removeAttribute(name) { delete this[name]; },
+});
 context.currentTabName = 'script';
 context.getActionErrorMessage = () => 'unconfirmed';
 context.showToast = () => {};

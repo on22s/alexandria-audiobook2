@@ -50,7 +50,504 @@ let completed=false;process.on('beforeExit',()=>assert(completed,'scenario must 
 '''
 
 
+POLL_SETUP = r'''
+// Run the real status delta, save queue, badge, review and speech controls together.
+Object.assign(context, context.window);
+context.window = context;
+let poll, delta = {}, review = () => savedFacts(), integrity = () => ({status:'differences', hunks:Array(6)});
+Object.assign(context, {
+    URLSearchParams, isPlayingSequence:false, isAudioPlaying:()=>false, isRenderingAll:false,
+    chunkRefreshPromise:null, chunkRefreshAgain:false, chunkRefreshForced:false, loadChunksTimer:null,
+    setTimeout(callback, delay) { assert.equal(delay, 2000); poll = callback; return 1; },
+    clearTimeout() {}, updateChunkRow() {}, _driftKey:JSON.stringify,
+});
+run(core.slice(core.indexOf('let editorIntegrityView ='), core.indexOf('async function refreshRuntimeEstimate(')));
+run(core.slice(core.indexOf('const pendingChunkEdits ='), core.indexOf('async function flushChunkEdits(')));
+run(core.slice(core.indexOf('function ensureChunkRefresh('), core.indexOf('window.toggleChunkExpand =')));
+run(fs.readFileSync(process.argv[1].replace('app-editor-review.js','app-speech-verification.js'),'utf8'));
+context.refreshRuntimeEstimate = context.refreshDeliveryReview = async () => {};
+tbody.rows = [{}, ...rows.values()];
+const badge = el('editor-integrity-badge');
+const get = id => document.getElementById('editor-' + id);
+const [line, saved] = context.cachedChunks;
+line.status = 'generating';
+saved.audio_revision = 'take';
+saved.speech_verification = {uid:saved.uid, book_token:context.chunkSnapshotBookToken,
+    audio_revision:'take', expected_text:saved.text, audio:{sha256:'digest'}};
+function savedFacts() {
+    const data = facts();
+    data.rows[0].outlier = {status:'not_rendered'};
+    return data;
+}
+context.API.get = async url => {
+    if (url.startsWith('/api/chunks/status?revision=')) {
+        return {book_token:context.chunkSnapshotBookToken, revision:context.chunkSnapshotRevision,
+            total:2, full:false, chunks:[], changed_ids:[], ...delta};
+    }
+    if (url === '/api/editor/integrity') { return integrity(); }
+    if (url.startsWith('/api/chunks/quality?')) { return review(); }
+    throw Error(url);
+};
+await context.loadChunks();
+await tick();
+assert(context.selectEditorReviewLineById(0, false));
+function display() {
+    return [badge.textContent, badge.className, get('quality-binding').textContent,
+        get('line-quality').textContent, get('line-outlier').textContent,
+        get('line-speech').textContent, get('line-speech-recheck').disabled];
+}
+assert.equal(badge.textContent, '6 word differences');
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+assert.match(get('line-quality').textContent, /^Audio not rendered/);
+assert.equal(get('line-outlier').textContent, 'Not rendered');
+assert.equal(get('line-speech').textContent, 'No current speech check');
+'''
+
+
+TIMED_POLL_SETUP = "context._bookSelectionEpoch = 0;\n" + POLL_SETUP + r'''
+// Keep the real GET deadline and error handling. Drive only the network and clock.
+run(core.slice(core.indexOf('const API = {'), core.indexOf('function getTaskLogUpdate(')));
+const status = el('chunk-load-status'), timers = new Map();
+let reads = 0, retries = 0, signal;
+context.AbortController = AbortController;
+context.describeApiError = error => error.message;
+context.setTimeout = (callback, delay) => {
+    if (delay === 2000) { retries++; }
+    timers.set(callback, delay);
+    return callback;
+};
+context.clearTimeout = callback => timers.delete(callback);
+function fire(delay) {
+    assert.equal(timers.size, 1);
+    const [[callback, wait]] = timers;
+    assert.equal(wait, delay);
+    timers.delete(callback);
+    return callback();
+}
+const reply = (data, status = 200) => ({ok:status === 200, status, json:async () => data});
+'''
+
+
+POLL_RETRY_SETUP = TIMED_POLL_SETUP + r'''
+context.fetch = async (url, options) => {
+    if (url === '/api/editor/integrity') { return reply(integrity()); }
+    if (url.startsWith('/api/chunks/quality?')) { return reply(savedFacts()); }
+    assert.match(url, /^\/api\/chunks\/status\?/);
+    if (++reads === 1) {
+        if (failure === 'timeout') {
+            signal = options.signal;
+            return reply(new Promise(() => {}));
+        }
+        if (typeof failure === 'number') {
+            return reply({detail:'Failed'}, failure);
+        }
+        throw new TypeError('Disconnected');
+    }
+    return reply({book_token:context.chunkSnapshotBookToken, revision:'d'.repeat(64), total:2,
+        full:false, changed_ids:[0], chunks:[{...line, status:'done', audio_path:'take.wav'}]});
+};
+'''
+
+
 class EditorReviewJsTests(unittest.TestCase):
+    def test_generation_polls_keep_current_badge_and_inspector_while_checking(self):
+        self.run_js(POLL_SETUP + r'''
+for (const id of [0, 1]) {
+    assert(context.selectEditorReviewLineById(id, false));
+    const before = display();
+    assert.equal(get('line-speech-recheck').disabled, id === 0);
+    let finishReview, finishIntegrity, reads = 0;
+    review = () => new Promise(resolve => { reads++; finishReview = resolve; });
+    integrity = () => new Promise(resolve => { reads++; finishIntegrity = resolve; });
+    const reading = poll();
+    assert.deepEqual(display(), before, 'while reading chunk status');
+    await reading;
+    assert.deepEqual(display(), before, 'while rechecking the same revision');
+    await poll();
+    assert.deepEqual(display(), before, 'next tick during a slow check');
+    assert.equal(reads, 2, 'each check has only one request in flight');
+    finishReview(savedFacts());
+    finishIntegrity({status:'differences', hunks:Array(6)});
+    await tick();
+    assert.deepEqual(display(), before);
+}
+''')
+
+    def test_generation_poll_updates_external_facts_and_rejects_failed_status(self):
+        self.run_js(POLL_SETUP + r'''
+let finish;
+const slow = new Promise(resolve => { finish = resolve; });
+review = () => slow.then(() => {
+    const data = savedFacts();
+    data.rows[0].outlier.status = 'flagged';
+    return data;
+});
+integrity = () => slow.then(() => ({status:'verified'}));
+await poll();
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+assert.equal(get('line-outlier').textContent, 'Not rendered');
+finish(); await tick();
+assert.match(get('line-outlier').textContent, /Acoustic outlier/);
+assert.equal(badge.textContent, 'Saved text matches source');
+// Speech rechecks call the shared snapshot reader directly.
+delta = {revision:'f'.repeat(64)};
+integrity = () => ({status:'differences', hunks:[{}]});
+await context.ensureChunkRefresh(false); await tick();
+assert.equal(badge.textContent, '1 word difference');
+context.API.get = async () => { throw Error('status failed'); };
+await poll();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(badge.textContent, 'Source check pending');
+''')
+
+    def test_single_line_poll_retries_only_transient_failures_for_the_same_selection(self):
+        for failure in (500, 'network', 'timeout', 400, 409, 422, 'switch', 'reselect', 'batch'):
+            with self.subTest(failure=failure):
+                self.run_js(f"const failure = {failure!r};\n" + POLL_RETRY_SETUP + r'''
+const pending = poll();
+if (failure === 'timeout') {
+    const overlap = context.loadChunks(false, {generationPoll:true});
+    await tick();
+    assert.equal(signal.aborted, false);
+    fire(10000);
+    assert.equal(signal.aborted, true);
+    await overlap;
+}
+await pending;
+assert.equal(reads, 1);
+assert.match(status.innerHTML, /alert-warning/);
+assert.equal(context.cachedChunks[0].status, 'generating');
+if ([400, 409, 422].includes(failure)) {
+    assert.match(status.innerHTML, /Open Script/);
+    assert.equal(timers.size, 0);
+} else {
+    assert.equal(retries, 1, 'schedule just one retry after a failed status read');
+    if (failure === 'switch') { context.currentBookFilename = 'Book B'; }
+    if (failure === 'reselect') { context._bookSelectionEpoch++; }
+    if (failure === 'batch') { context.isRenderingAll = true; }
+    await fire(2000);
+    await tick();
+    if (['switch', 'reselect', 'batch'].includes(failure)) {
+        assert.equal(reads, 1, 'the old poll must stop');
+    } else {
+        assert.equal(reads, 2);
+        assert.equal(context.cachedChunks[0].status, 'done');
+        assert.equal(status.innerHTML, '');
+        assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+    }
+    assert.equal(timers.size, 0);
+}
+''')
+
+    def test_retry_chunks_preserves_only_the_current_single_line_poll(self):
+        for outcome in (500, 400, 409, 422, 'switch', 'reselect', 'batch'):
+            with self.subTest(outcome=outcome):
+                self.run_js(f"const failure = 500, outcome = {outcome!r};\n" + POLL_RETRY_SETUP + r'''
+await poll();
+assert.equal(reads, 1);
+assert.equal(timers.size, 1);
+const [scheduled] = timers.keys();
+assert.equal(timers.get(scheduled), 2000);
+const retry = status.innerHTML.match(/onclick="(loadChunks\(true\))"[^>]*>Retry chunks/);
+assert.ok(retry, status.innerHTML);
+
+if (outcome === 'switch') { context.currentBookFilename = 'Book B'; }
+if (outcome === 'reselect') { context._bookSelectionEpoch++; }
+if (outcome === 'batch') { context.isRenderingAll = true; }
+
+// The button requests a full snapshot before the scheduled poll can run.
+const fetch = context.fetch;
+context.fetch = async url => {
+    assert.equal(url, '/api/chunks/status');
+    reads++;
+    return reply({detail:'Failed'}, typeof outcome === 'number' ? outcome : 500);
+};
+await run(retry[1]);
+context.fetch = fetch;
+assert.equal(reads, 2);
+assert.equal(timers.has(scheduled), false);
+assert.equal(context.cachedChunks[0].status, 'generating');
+assert.match(status.innerHTML, /alert-warning/);
+if (outcome === 500) {
+    await fire(2000);
+    await tick();
+    assert.equal(reads, 3);
+    assert.equal(context.cachedChunks[0].status, 'done');
+    assert.equal(status.innerHTML, '');
+}
+assert.equal(timers.size, 0);
+''')
+
+    def test_generation_poll_rejects_failures_and_late_results_after_edits(self):
+        self.run_js(POLL_SETUP + r'''
+review = async () => { throw Error('review failed'); };
+integrity = async () => { throw Error('integrity failed'); };
+await poll(); await tick();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.match(get('line-quality').textContent, /unavailable or stale/);
+assert.equal(badge.textContent, 'Source comparison unavailable');
+review = savedFacts;
+integrity = () => ({status:'verified'});
+await poll(); await tick();
+assert.match(get('quality-binding').textContent, /^Saved/);
+let finish, save;
+const slow = new Promise(resolve => { finish = resolve; });
+const prior = savedFacts();
+review = () => slow.then(() => prior);
+integrity = () => slow.then(() => ({status:'verified'}));
+await poll();
+assert.equal(run('editorReviewFresh'), true);
+const field = fields.get('u0').text;
+field.value = 'New line';
+field.fire('input');
+assert.match(get('line-state').textContent, /Unsaved row edits/);
+context.API.post = () => new Promise(resolve => { save = resolve; });
+const editing = context.applyChunkEdits(0, {text:field.value});
+finish(); await tick();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(badge.textContent, 'Edits awaiting save');
+await poll(); await tick();
+assert.equal(get('line-text').textContent, 'New line');
+assert.equal(run('editorReviewFresh'), false);
+assert.equal(badge.textContent, 'Save edits before checking source');
+save({text:'New line'}); await editing; await tick();
+assert.equal(context.chunkSnapshotRevision, null);
+assert.equal(run('editorReviewFresh'), false);
+''')
+
+    def test_generation_poll_invalidates_rendered_revision_and_discards_old_book(self):
+        self.run_js(POLL_SETUP + r'''
+delta = {revision:'c'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'new.wav'}]};
+let finish;
+const slow = new Promise(resolve => { finish = resolve; });
+review = () => slow.then(savedFacts);
+integrity = () => slow.then(() => ({status:'verified'}));
+await poll();
+assert.equal(context.cachedChunks[0].status, 'done');
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.match(get('line-speech').textContent, /unavailable or stale/);
+assert.equal(badge.textContent, '6 word differences', 'audio-only changes preserve the source verdict');
+run(core.slice(core.indexOf('function applyCurrentBookFilename('), core.indexOf('function enqueueBookSelection(')));
+context.applyCurrentBookFilename('Book B');
+finish(); await tick();
+assert.equal(run('editorReviewFresh'), false);
+assert.equal(get('line-content').hidden, true);
+assert.equal(badge.textContent, 'Source check pending');
+''')
+
+    def test_generation_poll_invalidates_a_changed_text_snapshot(self):
+        self.run_js(POLL_SETUP + r'''
+let finish;
+integrity = () => new Promise(resolve => { finish = resolve; });
+delta = {revision:'e'.repeat(64), changed_ids:[0], chunks:[{...line, text:'New saved text'}]};
+await poll();
+assert.equal(badge.textContent, 'Source check pending');
+finish({status:'verified'});
+await tick();
+assert.equal(badge.textContent, 'Saved text matches source');
+''')
+
+    def test_explicit_refresh_retires_a_pre_voice_save_review(self):
+        self.run_js(POLL_SETUP + r'''
+const beforeSave = savedFacts();
+beforeSave.rows[0].outlier.status = 'flagged';
+let releaseQuality, releaseSnapshot;
+review = () => new Promise(resolve => { releaseQuality = resolve; });
+await poll();
+const getStatus = context.API.get;
+context.API.get = async url => url.startsWith('/api/chunks/status')
+    ? new Promise(resolve => { releaseSnapshot = resolve; }) : getStatus(url);
+context.currentTabName = 'editor';
+context.refreshEditorForVoiceChange();
+await tick();
+releaseQuality(beforeSave);
+await tick();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(get('line-outlier').textContent, 'Outlier evidence is unavailable. Refresh review.');
+review = savedFacts;
+releaseSnapshot({book_token:context.chunkSnapshotBookToken, revision:context.chunkSnapshotRevision,
+    total:2, full:false, chunks:[], changed_ids:[]});
+await tick();
+assert.match(get('quality-binding').textContent, /^Saved/);
+assert.equal(get('line-outlier').textContent, 'Not rendered');
+''')
+
+    def test_batch_status_failure_invalidates_only_the_active_render(self):
+        for scenario in ('canceled', 'replaced', 'active'):
+            with self.subTest(scenario=scenario):
+                self.run_js(f"const scenario = {scenario!r};\n" + TIMED_POLL_SETUP + r'''
+run(core.slice(core.indexOf('const _pollGen ='), core.indexOf('const PAUSE_BUTTON_FOR_TASK =')));
+run(core.slice(core.indexOf('async function cancelTask('), core.indexOf('const scriptCancellationRequests')));
+run(core.slice(core.indexOf('window.cancelRender ='), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+line.status = 'pending';
+integrity = () => ({status:'verified'});
+const pending = [];
+context.fetch = async url => {
+    if (url === '/api/generate_batch_fast') { return reply({total_chunks:1}); }
+    if (url === '/api/cancel_audio') { return reply({success:true}); }
+    if (url === '/api/status/audio') { return new Promise(resolve => pending.push(resolve)); }
+    return reply(await context.API.get(url));
+};
+await context.loadChunks();
+await tick();
+assert(await context.renderBatchFast());
+assert.equal(pending.length, 1);
+if (scenario !== 'active') {
+    await context.cancelRender();
+    await tick();
+    if (scenario === 'replaced') { assert(await context.renderBatchFast()); }
+}
+assert.equal(badge.textContent, 'Saved text matches source');
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+const before = display();
+pending[0](reply({detail:'Status unavailable'}, 500));
+await tick();
+if (scenario === 'active') {
+    assert.equal(badge.textContent, 'Source check pending');
+    assert.match(get('quality-binding').textContent, /^Stale/);
+    assert.equal(retries, 1);
+} else {
+    assert.deepEqual(display(), before);
+    assert(![...timers.values()].includes(2000), 'the canceled batch must not poll again');
+    assert.equal(pending.length, scenario === 'replaced' ? 2 : 1);
+}
+''')
+
+    def test_cancel_keeps_following_a_batch_that_is_still_running(self):
+        for scenario in ('refused', 'failed read'):
+            with self.subTest(scenario=scenario):
+                self.run_js(f"const scenario = {scenario!r};\n" + TIMED_POLL_SETUP + r'''
+run(core.slice(core.indexOf('const _pollGen ='), core.indexOf('const PAUSE_BUTTON_FOR_TASK =')));
+run(core.slice(core.indexOf('async function cancelTask('), core.indexOf('const scriptCancellationRequests')));
+run(core.slice(core.indexOf('window.cancelRender ='), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context.getActionErrorMessage = (...args) => args.join(' ');
+line.status = 'pending';
+let failRead = false;
+context.fetch = async url => {
+    if (url === '/api/generate_batch_fast') { return reply({total_chunks:1}); }
+    if (url === '/api/cancel_audio') { return scenario === 'refused' ? reply({detail:'Busy'}, 409) : reply({status:'cancelling'}); }
+    if (url === '/api/status/audio') { return new Promise(() => {}); }
+    if (failRead && url.startsWith('/api/chunks/status')) { failRead = false; return reply({detail:'Failed'}, 500); }
+    return reply(await context.API.get(url));
+};
+await context.loadChunks();
+await tick();
+assert(await context.renderBatchFast());
+line.status = 'generating';
+failRead = scenario === 'failed read';
+await context.cancelRender();
+await tick();
+assert.equal(failRead, false);
+const next = [...timers].find(([, delay]) => delay === 2000);
+assert(next, 'the worker still owns a line, so the Editor must read it again');
+delta = {revision:'e'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'take.wav'}]};
+timers.delete(next[0]);
+await next[0]();
+await tick();
+assert.equal(context.cachedChunks[0].status, 'done');
+assert(![...timers.values()].includes(2000), 'a finished batch must not poll again');
+''')
+
+    def test_cancel_before_admission_keeps_following_the_batch_that_starts(self):
+        self.run_js(TIMED_POLL_SETUP + r'''
+run(core.slice(core.indexOf('const _pollGen ='), core.indexOf('const PAUSE_BUTTON_FOR_TASK =')));
+run(core.slice(core.indexOf('async function cancelTask('), core.indexOf('const scriptCancellationRequests')));
+run(core.slice(core.indexOf('window.cancelRender ='), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context.getActionErrorMessage = (...args) => args.join(' ');
+line.status = 'pending';
+let admit;
+context.fetch = async url => {
+    if (url === '/api/generate_batch_fast') { return new Promise(resolve => { admit = resolve; }); }
+    if (url === '/api/cancel_audio') { return reply({status:'not_running', reset_chunks:0}); }
+    if (url === '/api/status/audio') { return reply({running:true}); }
+    return reply(await context.API.get(url));
+};
+await context.loadChunks();
+await tick();
+const render = context.renderBatchFast();
+await tick();
+assert(admit, 'the batch request must be waiting for its answer');
+await context.cancelRender();
+await tick();
+assert(![...timers.values()].includes(2000), 'no line renders yet');
+admit(reply({total_chunks:1}));
+assert(await render);
+await tick();
+const next = () => [...timers].find(([, delay]) => delay === 2000);
+for (const [status, revision] of [['generating', 'd'], ['done', 'e']]) {
+    const poll = next();
+    assert(poll, 'the batch started after Cancel, so the Editor must read its rows');
+    delta = {revision:revision.repeat(64), changed_ids:[0], chunks:[{...line, status}]};
+    timers.delete(poll[0]);
+    await poll[0]();
+    await tick();
+    assert.equal(context.cachedChunks[0].status, status);
+}
+assert(!next(), 'a finished batch must not poll again');
+''')
+
+    def test_batch_generation_polls_refresh_the_inspector_on_completion(self):
+        self.run_js(POLL_SETUP + r'''
+run(core.slice(core.indexOf('async function _runBatchRender('), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+let fetchState, running = true;
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context._startPolling = (name, fetch) => { assert.equal(name, 'render_batch'); fetchState = fetch; };
+context.API.post = async () => ({total_chunks:1, workers:1});
+const getStatus = context.API.get;
+context.API.get = async url => url === '/api/status/audio' ? {running} : getStatus(url);
+await context.renderBatchFast(false);
+const before = display();
+await fetchState(); await tick();
+assert.deepEqual(display(), before);
+let finish;
+const slow = new Promise(resolve => { finish = resolve; });
+review = () => slow.then(savedFacts);
+delta = {revision:'d'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'new.wav'}]};
+running = false;
+await fetchState();
+assert.match(get('line-quality').textContent, /unavailable or stale/);
+finish(); await tick();
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+assert.match(get('line-quality').textContent, /Nonempty audio file present/);
+context.API.get = async () => { throw Error('batch status failed'); };
+await assert.rejects(fetchState(), /batch status failed/);
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(badge.textContent, 'Source check pending');
+''')
+
+    def test_running_batch_does_not_flash_the_review_as_rows_finish(self):
+        self.run_js(POLL_SETUP + r'''
+run(core.slice(core.indexOf('async function _runBatchRender('), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+let fetchState, running = true;
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context._startPolling = (name, fetch) => { fetchState = fetch; };
+context.API.post = async () => ({total_chunks:2, workers:1});
+const getStatus = context.API.get;
+context.API.get = async url => url === '/api/status/audio' ? {running} : getStatus(url);
+await context.renderBatchFast(false);
+const shown = [];
+for (const [index, revision] of ['c', 'd', 'e'].entries()) {
+    delta = {revision:revision.repeat(64), changed_ids:[1], chunks:[{...saved, status:'done', audio_path:index + '.wav'}]};
+    review = () => ({...savedFacts(), revision:revision.repeat(64)});
+    await fetchState();
+    shown.push(display());
+    await tick();
+    shown.push(display());
+}
+for (const state of shown) { assert.deepEqual(state, shown[0], 'the review text must hold still while rows finish'); }
+running = false;
+await fetchState(); await tick();
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+''')
+
     def test_dismissal_confirms_the_displayed_warnings_and_refreshes_review(self):
         self.run_js(r'''
 const snapshot = facts(), list = document.getElementById('editor-quality-list');
