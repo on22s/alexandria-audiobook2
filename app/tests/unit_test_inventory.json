@@ -25435,6 +25435,7 @@
   ]
   , "test_speech_verification_compare": [
     "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_a_rate_read_with_its_currency_name_is_not_a_repeated_phrase"
+    , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_a_shortened_country_name_in_front_of_the_amount_names_its_dollar"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_an_amount_read_with_its_currency_word_is_never_material"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_currency_amounts_keep_their_scale_across_sound_notes"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_currency_confirmation_ignores_minor_amounts_but_keeps_the_unit"

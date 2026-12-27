@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from hypothesis import example, given, strategies as st
+from hypothesis import assume, example, given, strategies as st
 
 import speech_verification_compare as comparison_module
 from speech_verification_compare import (get_speech_comparison, get_material_regions,
@@ -1156,9 +1156,18 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('S$500', '500 Singaporean dollars', 0), ('500 Jamaican dollars', 'J$500', 0),
                 ('500 American dollars', '$500', 0), ('500 American dollars', 'US$500', 0),
                 ('USD 500', '500 US dollars', 0), ('CAD 5 million', '5 million Canadian dollars', 0),
+                # Style guides also shorten the country name in front of the amount.
+                ('Can$500', '500 Canadian dollars', 0), ('Cdn. $500', '500 Canadian dollars', 0),
+                ('Aus$5 million', '5 million Australian dollars', 0), ('USD3,200', '3,200 US dollars', 0),
+                ('$A3,200', '3,200 Australian dollars', 0), ('USD4.75', '4.75 US dollars', 0),
+                ('$A3 million', '3 million Australian dollars', 0), ('USD3 million', '3 million US dollars', 0),
+                ('500 Canadian dollars', 'Can$500', 0), ('U.S. $500/week', '$500 U.S. a week', 0),
                 # A currency the table knows is evidence of a change, and so is a lost code.
                 ('US$500', '500 Canadian dollars', 1), ('J$500', '500 Canadian dollars', 1),
                 ('USD 500', '500 Canadian dollars', 1), ('usher 500', 'usher 500 US dollars', 1),
+                ('Can$500', '500 US dollars', 1), ('Aus$500', '500 Canadian dollars', 1),
+                ('USD3 million', '3 million Canadian dollars', 1), ('SRD 500', '500 Singapore dollars', 1),
+                ('a $500 note', 'a 500 Australian dollars note', 1), ('U. S. $500', '500 Singapore dollars', 1),
                 ('J$500', '500 dollars', 1), ('J$500', '500. Jamaican dollars', 1)):
             with self.subTest(written=written, heard=heard):
                 result = get_speech_comparison(line.format(written), line.format(heard))
@@ -2280,6 +2289,20 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
             repeated=get_speech_comparison(text,
                 line.format(f'{amount}{scale} {name} dollars earns at the inn {spoken}'))
             self.assertTrue(get_corroborated_regions(repeated,repeated))
+
+    @given(name=st.sampled_from(['Canadian','Australian','New Zealand','Hong Kong','Singapore','New Taiwan']),
+           picks=st.lists(st.integers(1,10),max_size=3,unique=True),
+           gap=st.sampled_from(['$','$ ',' $','. $',' ',': ','-']),amount=st.sampled_from(['7','3,200','5 million']))
+    @example(name='Canadian',picks=[2,3],gap='$',amount='7')
+    @example(name='Australian',picks=[1,2],gap='$',amount='5 million')
+    def test_a_shortened_country_name_in_front_of_the_amount_names_its_dollar(self, name, picks, gap, amount):
+        letters=name.casefold().replace(' ','')
+        code=name[0]+''.join(letters[i] for i in sorted(picks) if i < len(letters))
+        assume(not comparison_module._get_spaced_dollar_code(code))
+        line='The captain paid {} for the lamp that evening.'
+        for heard,refused in ((name,False),('US',True)):
+            result=get_speech_comparison(line.format(code+gap+amount),line.format(f'{amount} {heard} dollars'))
+            self.assertEqual(refused,bool(get_corroborated_regions(result,result)))
 
     @given(words=st.lists(st.sampled_from(('ฟ้า','น้ำ','क्षेत्र','हिंदी','بيت','שיר','abc_def')),
                           min_size=1,max_size=10))

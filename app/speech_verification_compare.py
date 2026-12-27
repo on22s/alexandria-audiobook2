@@ -79,6 +79,12 @@ _DOLLAR_CODE_SUFFIX = re.compile(
     rf'[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?'
     rf'(?:{_AMOUNT_SPACE}+(?ai:{"|".join(sorted(_AMOUNT_SCALES))}))?{_AMOUNT_SPACE}+'
     rf'([a-zA-Z]{{2,3}}|{_DOTTED_DOLLAR_CODE})(?!\w)')
+# "Can$500", "Cdn. $500", "USD 500" and "$A3,200" write the currency in front of the amount.
+# The last initial of "U. S. $5" is not a code of its own.
+_WRITTEN_DOLLAR_CODE = re.compile(rf'(?<![\w.])(?<!\b[a-zA-Z]\.{_AMOUNT_SPACE})'
+                                  r'([a-zA-Z](?:[a-zA-Z]{0,3}|(?:\.[a-zA-Z]){1,2}))'
+                                  rf'\.?[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}$:()*_{_AMOUNT_SPACES}]{{0,6}}'
+                                  r'(?:\d{1,4}[.,])*\d*$')
 # A doubled dash can be a clause break. Only excuse it in a unit reading
 # if the corresponding digits carry the same endpoint sign on both sides.
 _SIGNED_RANGE = re.compile(
@@ -423,6 +429,19 @@ def _get_spaced_dollar_code(code):
     return None
 
 
+def _is_written_dollar_name(text, name):
+    """Return whether the last letters in the text can shorten the name, as "Cdn$" does for "canadian"."""
+    match = _WRITTEN_DOLLAR_CODE.search(text[-40:])
+    if not match or name not in _DOLLAR_NAMES:
+        return False
+    code = _get_spaced_dollar_code(match[1])
+    if code:
+        return _DOLLAR_PREFIX_NAMES.get(code, '').casefold() == name
+    letters = [char for char in match[1].casefold() if char.isalpha()]
+    remaining = iter(name + ' dollar')
+    return match[1][0].isupper() and letters[0] == name[0] and all(char in remaining for char in letters)
+
+
 def _get_dollar_suffixes(text, rows):
     """Bind a trailing code to its dollar amount and retain its token span."""
     if '$' not in text:
@@ -436,6 +455,9 @@ def _get_dollar_suffixes(text, rows):
         spelling = match[2]
         dotted = '.' in spelling
         code = _get_spaced_dollar_code(spelling)
+        if dotted and not code:
+            # The next word can look like a third initial, as in "$5 U.S. a day".
+            code = _get_spaced_dollar_code(spelling.rsplit(None, 1)[0])
         if code:
             name = _DOLLAR_PREFIX_NAMES.get(code)
             end = first + (len(code) if dotted else 1)
@@ -642,6 +664,13 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
         following += 1
     amount = _get_currency_amount_start(symbol_side, index, reading_break_positions if from_transcript else ())
     if amount is None:
+        # "USD3 million" keeps the code and the digits in one token.
+        while index and rows[index - 1][0] in _AMOUNT_SCALES:
+            index -= 1
+        if (index and words[-1] in ('dollar', 'dollars')
+                and not _has_reading_break(unit_text, unit_rows[first - 1][2], unit_rows[first][1], skip_sound_notes=True)
+                and _is_written_dollar_name(text[:rows[index - 1][2]], ' '.join(words[:-1]))):
+            return 'numeric_normalization', None
         return None, None
     prefix = _get_amount_prefix(symbol_side, amount)
     symbol = prefix[-1:]
@@ -721,6 +750,8 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
         number = [unit_rows[i][0] for i in range(begin, first) if not unit_notes[i]]
         phrase = ' '.join([*number, *name.split(), words[-1]])
         return 'currency_unit_mismatch', (amount, phrase)
+    if not split and words[-1] in ('dollar', 'dollars') and _is_written_dollar_name(text[:rows[amount][1]], name):
+        return reading, None
     if symbol == '$' and words[-1] in ('dollar', 'dollars'):
         if amount in prefixes or (amount and prefix == '$'):
             named_dollar = prefixes.get(amount, (None, None))[1]
@@ -739,10 +770,6 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
     if symbol in ('£', '€') and symbol == spoken_sign:
         return reading, None
     if words[-1] in ('dollar', 'dollars') and name in _DOLLAR_NAMES:
-        # "USD 500" names its currency in front of the amount.
-        code = text[rows[amount - 1][1]:rows[amount - 1][2]] if amount and not prefix else ''
-        if not split and _DOLLAR_PREFIX_NAMES.get(_get_spaced_dollar_code(code), '').casefold() == name:
-            return reading, None
         return 'unverified_dollar_qualifier', None
     # A nearby digit alone cannot excuse a unit across a clause break.
     return ('reading_break' if split else None), None
