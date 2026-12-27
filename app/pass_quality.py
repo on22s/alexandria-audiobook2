@@ -19,6 +19,7 @@ from typing import NamedTuple
 from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
                                 HUMAN_ROLE_NOUNS as _HUMAN_ROLE_NOUNS,
                                 get_canonical_noun_head as _canonical_role_stem)
+from lazy_regex import lazy_compile
 from recall_core import tokens, ngrams, counter_recall
 from quotation_style import (BookMarks, Doubt, get_book_style, get_plain_copy, get_reply_reading, get_saved_reading,
                              has_style_opener, is_apostrophe_style, QUOTATION_STYLE_KEY)
@@ -89,7 +90,7 @@ _CURLY_AND_JAPANESE_OPEN = set(QUOTE_MARKS) - {'"', '＂', '«', '»'}
 # A finished sentence before a second opening quote marks a run-on quote (#624).
 _SENTENCE_END = set('.!?…。！？')
 # A Hangul syllable or jamo, as in the particle of `‘…했다.’라고` (#3054).
-_KOREAN_GLUED_PARTICLE = re.compile("[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
+_KOREAN_GLUED_PARTICLE = lazy_compile("[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 _CURLY_AND_JAPANESE_CLOSE = ({closer for _opener, closer in _PAIRED
                               if closer not in ('"', '＂', '«', '»')} | {'”'})
 _SELF_PAIRED = {'"', '＂'}
@@ -101,7 +102,7 @@ _SINGLE_QUOTE_MAX_SPAN = 500
 _SINGLE_QUOTE_OPEN_CLOSE = {"\u2018": "\u2019", "'": "'"}
 _SINGLE_QUOTE_MARKS = frozenset("\u2018\u2019'")
 # A straight single quote also elides: 'tis, 'em, '90s open a word, not speech.
-_STRAIGHT_SINGLE_ELISION = re.compile(
+_STRAIGHT_SINGLE_ELISION = lazy_compile(
     r"(?:\d|tis|twas|twere|twill|em|cause|cos|round|bout|til|till|n)(?![A-Za-z])",
     re.IGNORECASE)
 # A curly mark whose own word shows an elision (#3322): `em` (them) or `n`
@@ -143,7 +144,7 @@ _ELIDED_WORDS = frozenset("""
 # word after it, so a speech cannot end on one, and the elision search never
 # takes one as the closer a speech left behind (`said “thanks” to the ol’ man`).
 _MID_PHRASE_ELISIONS = frozenset(("an", "o", "ol", "wi", "th"))
-_FINAL_WORD = re.compile(r"(?<![^\W\d_])[^\W\d_]+$")
+_FINAL_WORD = lazy_compile(r"(?<![^\W\d_])[^\W\d_]+$")
 # The other-convention pairs a single-quoted speech can quote someone with.
 # Derived from dialogue_spans' single PAIRED table (Rule 15) so guillemets and
 # corner brackets cannot drift out of this set.
@@ -1561,7 +1562,7 @@ _REPORTING_VERBS = (
 # must stay conservative and monolingual. The dash-tag decision has its own
 # multilingual, closed table there (#2390 review 3 nit 10). Changing one does
 # not change the other, by design.
-_REPORTING_VERB_TAIL = re.compile(
+_REPORTING_VERB_TAIL = lazy_compile(
     rf"\b{_REPORTING_VERBS},?\s+([^\n]{{1,120}})$", re.IGNORECASE)
 
 
@@ -1577,9 +1578,9 @@ def _get_reporting_verb_tail(text):
     return _REPORTING_VERB_TAIL.search(text, max(0, len(before) - 10))
 
 
-_NEXT_LABEL_WORD = re.compile(r"\w")
-_SOURCE_LABEL_TAIL = re.compile(r"[^\r\n\u2028\u2029]{1,60}")
-_METADATA_PARAGRAPH = re.compile(
+_NEXT_LABEL_WORD = lazy_compile(r"\w")
+_SOURCE_LABEL_TAIL = lazy_compile(r"[^\r\n\u2028\u2029]{1,60}")
+_METADATA_PARAGRAPH = lazy_compile(
     r"^(?:Light Novel Adaptation found in|Original Web Novel Chapter|"
     r"Original Translation by)\b", re.IGNORECASE)
 
@@ -1652,7 +1653,7 @@ def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next
 
 _PAIRED_CLOSERS = frozenset(closer for _opener, closer in _PAIRED)
 _PAIRED_QUOTE_CHARS = frozenset(mark for pair in _PAIRED for mark in pair)
-_NEXT_SINGLE_MARK = re.compile(r"[^\S\r\n\u2028\u2029]+(['‘])")
+_NEXT_SINGLE_MARK = lazy_compile(r"[^\S\r\n\u2028\u2029]+(['‘])")
 
 
 def _has_unclosed_nested_prefix(text, failed_ranges):
@@ -1664,7 +1665,7 @@ def _has_unclosed_nested_prefix(text, failed_ranges):
                for pos, c in enumerate(text))
 
 
-_SINGLE_LINE_BREAK = re.compile(r"(?:\r\n|[\r\n\u2028\u2029])[ \t]*")
+_SINGLE_LINE_BREAK = lazy_compile(r"(?:\r\n|[\r\n\u2028\u2029])[ \t]*")
 
 
 def _is_possessive_shaped_mark(text, index):
@@ -1750,8 +1751,8 @@ def _is_paragraph_continuation_opener(text, index):
 
 
 _ATTRIBUTION_WINDOW = 160  # how far back the paragraph's last clause is read
-_ATTRIBUTION_CLAUSE_BREAK = re.compile(r"[,!?…—–]")
-_NESTED_CLAUSE_BREAK = re.compile(r"[.,!?…—–“”»]")
+_ATTRIBUTION_CLAUSE_BREAK = lazy_compile(r"[,!?…—–]")
+_NESTED_CLAUSE_BREAK = lazy_compile(r"[.,!?…—–“”»]")
 
 
 def _is_reopen_after_attribution(text, index, *, nested=False, at_boundary=False):
@@ -1857,7 +1858,7 @@ def is_paragraph_initial_opener(text, index):
     return False
 
 
-_CURLY_DOUBLE_MARK = re.compile("[“”]")
+_CURLY_DOUBLE_MARK = lazy_compile("[“”]")
 
 
 def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None, *, content_marks=(), keep_open_turn=False):
@@ -2284,7 +2285,7 @@ def _get_wrapped_line_start(text, at):
 
 
 # The words before a title that name it as a source (`— Excerpt from “War and Peace.”`), and before its author.
-_CREDIT_LEAD = re.compile(
+_CREDIT_LEAD = lazy_compile(
     r"(?:(?:excerpt |extract |passage |taken |adapted |quoted |abridged )?from|quoted in|"
     r"(?:introduction|preface|foreword|epigraph) to|"
     r"(?:отрывок |фрагмент |цитата |выдержка )?из|(?:указатель|предисловие|примечания) к|(?:auszug |zitat )?aus|"
@@ -2292,25 +2293,25 @@ _CREDIT_LEAD = re.compile(
     r"(?:fragment |cytat |wyjątek )?z|fragment|uit)"
     r"(?P<work>(?: [^\W\d_]+){0,2})",  # `from the poem`, `из романа`
     re.I)
-_CREDIT_AUTHOR_LEAD = re.compile(
+_CREDIT_AUTHOR_LEAD = lazy_compile(
     r"^(?:(?:(?:translated |edited )?(?:from the [^\W\d_]+ )?by|(?:trans|tr|ed|trad|übers)\.|von|van|par|por|di|de) |d’)",
     re.I)
-_CREDIT_LOCATOR = re.compile(
+_CREDIT_LOCATOR = lazy_compile(
     r"(?:[#§] ?|\d{1,2}\.? )?(?:[^\W\d_]+\.? )?(?:[\d:.–-]+|[IVXLCDM]+(?:\. ?[ivxlcdm\d]+)?\.?)")  # `1869`, `Scene 1`, `III. i`
 # A part of a work by its name, in either case (`act III`, `scene i`, `chapter four`, `erster Teil`, `том первый`).
-_CREDIT_PLACE = re.compile(
+_CREDIT_PLACE = lazy_compile(
     r"\b(?:acts?|scenes?|cantos?|books?|chapters?|parts?|vols?|volumes?|sections?|stanzas?|verses?|lines?|pages?|pp?|"
     r"letters?|epilogue|prologue|preface|edition|acte|scène|livre|chapitre|tome|partie|strophe|chant|"
     r"acto|escena|libro|capítulo|parte|tomo|estrofa|atto|scena|capitolo|ato|cena|livro|"
     r"akt|szene|aufzug|auftritt|teil|buch|kapitel|band|gesang|tom|rozdział|część|księga|pieśń|"
     r"глава|часть|том|книга|акт|действие|сцена|явление|песнь|песня|строфа|эпилог|hoofdstuk|deel|boek|bedrijf)\b", re.I)
 _CREDIT_WORK = r"(?:novel|poem|play|story|tale|essay|song|letter|book|speech|sonnet|ballad|hymn)"
-_CREDIT_COLLECTION = re.compile(r"(?:in|from) (?=[A-Z])")  # `“The Awful German Language” in A Tramp Abroad`
-_CREDIT_TITLE_JOIN = re.compile(
+_CREDIT_COLLECTION = lazy_compile(r"(?:in|from) (?=[A-Z])")  # `“The Awful German Language” in A Tramp Abroad`
+_CREDIT_TITLE_JOIN = lazy_compile(
     rf"[{_HORIZONTAL_SPACE},;]*(?:(?:and|&|und|et|y|e|i|и|in|from)[{_HORIZONTAL_SPACE},;]*)?", re.I)
-_CREDIT_PUBLISHER_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+(?:издательство|издательский дом)[{_HORIZONTAL_SPACE}]+", re.I)
-_CREDIT_ALIAS_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+он[аои]? же[{_HORIZONTAL_SPACE}]+", re.I)
-_CREDIT_PSEUDONYM_LEAD = re.compile(
+_CREDIT_PUBLISHER_JOIN = lazy_compile(rf",[{_HORIZONTAL_SPACE}]+(?:издательство|издательский дом)[{_HORIZONTAL_SPACE}]+", re.I)
+_CREDIT_ALIAS_JOIN = lazy_compile(rf",[{_HORIZONTAL_SPACE}]+он[аои]? же[{_HORIZONTAL_SPACE}]+", re.I)
+_CREDIT_PSEUDONYM_LEAD = lazy_compile(
     rf"(?:(?:его|е[её]|их|перв\w+|втор\w+|последн\w+|все|всё|ранн\w+|поздн\w+"
     rf"|[^\W\d_]+(?:ые|ие|ый|ий|ой|ая|яя|ое|ее))[{_HORIZONTAL_SPACE}]+){{0,3}}"
     rf"(?:стихи|стихотворени[ея]|рассказы|романы|очерки|переводы|пьес[аы]|роман|повест[ьи]|поэм[аы]"
@@ -2325,11 +2326,11 @@ _CREDIT_PSEUDONYM_LEAD = re.compile(
     rf"[{_HORIZONTAL_SPACE}]+под[{_HORIZONTAL_SPACE}]+(?:этим[{_HORIZONTAL_SPACE}]+)?псевдонимом", re.I)
 # The speaker's or the listener's own work is speech. Books print `моё` as `мое`,
 # and `твой`, `свой`, and `мной` end like `большой`.
-_SPOKEN_RU_LEAD = re.compile(
+_SPOKEN_RU_LEAD = lazy_compile(
     r"(?<![^\W_])(?:(?:мо|тво|сво)[йяиеё]|твоих|[нв]аш[аеи]?|я|ты|[мв]ы"
     r"|мне|меня|мной|мною|тебе|тебя|тобой|тобою|собой|собою"
     r"|[нв]ас|[нв]ам|[нв]ами|как(?:ой|ая|ое|ие))(?![^\W_])", re.I)
-_RUSSIAN_DIALOGUE_VERB = re.compile(
+_RUSSIAN_DIALOGUE_VERB = lazy_compile(
     r"(?<![^\W_])(?:"
     r"пиш(?:у|ешь|ет|ем|ете|ут|и|ите)|писал[аи]?|написал[аи]?|"
     r"чита(?:ю|ешь|ет|ем|ете|ют|л[аи]?|й|йте)|прочитал[аи]?|"
@@ -2342,16 +2343,16 @@ _RUSSIAN_DIALOGUE_VERB = re.compile(
     r"говор(?:ю|ишь|ит|им|ите|ят|ил[аи]?)|сказал[аи]?|скаж(?:у|и|ите)|"
     r"подписыва(?:юсь|ется|лся|лась)|называ(?:юсь|ется|ют)|зна(?:ю|ешь|ет|ем|ете|ют)"
     r")(?![^\W_])", re.I)
-_CREDIT_TITLE_LEAD = re.compile(r"(?<=\w), (?:in|from|dans|en|em|aus|из|в|w|da)$", re.I)
+_CREDIT_TITLE_LEAD = lazy_compile(r"(?<=\w), (?:in|from|dans|en|em|aus|из|в|w|da)$", re.I)
 # `the opening of`, `The first line of`, `Opening line of`, `From a letter in`
-_CREDIT_PHRASE_LEAD = re.compile(
+_CREDIT_PHRASE_LEAD = lazy_compile(
     rf"(?:(?:from )?(?:the|a|an) (?:[^\W\d_]+ ){{1,3}}|[^\W\d_]+ (?:{_CREDIT_PLACE.pattern} )?)(?:of|from|in)$", re.I)
 _CREDIT_ANON_WORDS = frozenset((
     "anonymous", "anon", "anon.", "unknown",
     "anonym", "anonyme", "anónimo", "anónima", "anônimo", "anônima",
     "anonimo", "anonima", "аноним", "анонимный", "anonim",
 ))
-_CREDIT_ELIDED_PARTICLE = re.compile(r"^(?:d|l)[’'](?=\w)")
+_CREDIT_ELIDED_PARTICLE = lazy_compile(r"^(?:d|l)[’'](?=\w)")
 _CREDIT_MAX_NAME_WORDS = 8
 # A pronoun or a helper verb outside the title shows a clause (`— Paul, “The Gate,” is it yours?`). No list of the parts
 # of a credit is complete, so a line shaped like a credit without one of these words is left to the reply. A word that is
@@ -2362,37 +2363,37 @@ _CREDIT_CLAUSE_WORDS = (
     r"je|tu|il(?= (?:a|avait|est|était|ne|n[’']|m[’']|l[’']|lit|dit|va|peut|veut|doit|faut|fait|fut)(?![^\W_]))|"
     r"elle|nous|vous|ils|elles|est|sont|était|ich|wir|ist|sind|yo|tú|él|ella|está|"
     r"io|lui|lei|noi|è|sono|ho|eu|você|ele|ela|é|ja|jest|są|я|ты|(?:он[аи]?)(?! же(?![^\W_]))|мы|вы|это|был|была|было")
-_CREDIT_CLAUSE_WORD = re.compile(
+_CREDIT_CLAUSE_WORD = lazy_compile(
     rf"^\W*(?i:(?:{_CREDIT_CLAUSE_WORDS}|come)(?![^\W_])|"
     rf"(?:read|say|leí|lee|li|lis|lisez|lies|leggo|czytam|czytałem|czytałam|"
     rf"przeczytałem|przeczytałam|читал|читала|прочти)(?![^\W_]|,))"  # but `Lee, “The Recess,”` is an author
     rf"|(?<![^\W_])(?:I(?=[’'] ?\w| (?!(?:of|in|from|to|at|on|by|for|with|as)(?![^\W_]))[^\W\d_]*[a-zà-ÿ]{{2}})|"
     rf"{_CREDIT_CLAUSE_WORDS}|me|him|us|them|will|would|can|could|should|must|мне|тебе)(?![^\W_])")
-_CREDIT_ABBREVIATION = re.compile(r"[^\W\d_]{1,4}\.")
-_CREDIT_CONJUNCTION = re.compile(
+_CREDIT_ABBREVIATION = lazy_compile(r"[^\W\d_]{1,4}\.")
+_CREDIT_CONJUNCTION = lazy_compile(
     r"\W*(?:and|but|or|so|then|mais|aber|pero|ma|mas|ale|maar|а|но"
     r"|en(?![^\W_]* (?:\d|(?:la|el|los|las|une?|una|cette)(?![^\W_])|l[’']|[a-zà-ÿ]+\.?$))"  # `en 1885`, `en la edición`
     r"|(?:et|und|y|e|i|и)(?! (?:notes?|notas|anmerkungen|przypisy|примечания|an[oóô]nim\w*|anonym\w*)(?![^\W_]))"
     r")(?![^\W_]|\.)", re.I)  # not `А. П. Чехов`
 # `“The Raven,” as it was first printed`, `„Die Lorelei“, was jeder kennt`: the verb belongs to the words about the title.
-_CREDIT_RELATIVE = re.compile(r"\W*(?:as|where|which|who|when|was|wie|où|que|donde|dove|onde|gdzie|где|как) ")
+_CREDIT_RELATIVE = lazy_compile(r"\W*(?:as|where|which|who|when|was|wie|où|que|donde|dove|onde|gdzie|где|как) ")
 _CREDIT_MAX_LEAD_WORDS = 9
 # An opening word of 4-5 letters with a stop followed by more words can be a short title (`Prof. Smith,`, `Chap. III,`).
-_CREDIT_SHORT_OPENING = re.compile(r"\W*[^\W\d_]{4,5}\. ")
+_CREDIT_SHORT_OPENING = lazy_compile(r"\W*[^\W\d_]{4,5}\. ")
 # The words that join a source to the title after it. Such a lead needs no comma after the title (`Opening of “Emma” in 1815.`).
 _CREDIT_LINK = r"(?:of|from|in|to|von|aus|zu|de|du|di|da|do|van|uit|из|к|z)"
-_CREDIT_LINKED_LEAD = re.compile(rf"(?:.* )?{_CREDIT_LINK}", re.I)
-_CREDIT_LINKED_TAIL = re.compile(r"(?:in|from|as|im|aus|nach|dans|en|em|nel|da|w|z|в|из|по|к|ко|uit) ")
+_CREDIT_LINKED_LEAD = lazy_compile(rf"(?:.* )?{_CREDIT_LINK}", re.I)
+_CREDIT_LINKED_TAIL = lazy_compile(r"(?:in|from|as|im|aus|nach|dans|en|em|nel|da|w|z|в|из|по|к|ко|uit) ")
 # A year or an edition behind such a word shows the credit without a joining word in the lead (`Начало «Обломова» по изданию 1862 года.`).
-_CREDIT_EDITION = re.compile(
+_CREDIT_EDITION = lazy_compile(
     r"(?<![^\W_])(?:1[4-9]\d\d|editions?|printing|ausgabe|fassung|édition|edición|edizione|edição|wydaniu|uitgave|издани\w+)(?![^\W_])", re.I)
 # At the start of the turn, "No." can be a complete reply. Inside a longer lead it can stand for "number".
-_STANDALONE_NO = re.compile(rf"[{_HORIZONTAL_SPACE}—–]*No\.[{_HORIZONTAL_SPACE}]*", re.I)
-_STOPPED_DASH_LEAD = re.compile(
+_STANDALONE_NO = lazy_compile(rf"[{_HORIZONTAL_SPACE}—–]*No\.[{_HORIZONTAL_SPACE}]*", re.I)
+_STOPPED_DASH_LEAD = lazy_compile(
     r"(?<![^\W_])(?:(?!(?:mr|mrs|ms|dr|st|jr|sr|vs|cf|ed|tr|no|ch|chap|fr|prof|capt|gen|col|rev|sgt|vol|pp|introd|pref|гл|ср|см)\.)[^\W\d_]{2,}"
     r"|\d+(?:-[^\W\d_]+|st|nd|rd|th|er|re|e|[ºª])?)\.$", re.I)
 # The words behind a quotation, up to the end of the line, without a mark inside them.
-_QUOTE_FIRST_TAG = re.compile(
+_QUOTE_FIRST_TAG = lazy_compile(
     rf"[{_HORIZONTAL_SPACE},;:.!?…]*([^\s,;:.!?…—–\"“”„«»][^\r\n,;:.!?…—–\"“”„«»]*[.!?…]*)[{_HORIZONTAL_SPACE}\r]*")
 _POSSESSIVE_CONTRACTION_STEMS = frozenset((
     "he", "she", "it", "that", "what", "who", "there", "here", "let",
@@ -4383,7 +4384,7 @@ _REPORTING_SUBJECT = (
     r"(?i:the)\s+(?:[\w’'-]+\s+){0,3}[\w’'-]+|"
     r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3})"
 )
-_DIALOGUE_QUOTE_PREFIX = re.compile(
+_DIALOGUE_QUOTE_PREFIX = lazy_compile(
     rf"\b{_REPORTING_VERBS}\b(?:\s+[\w’'-]+ly)?"
     rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*(?:[,;:]\s*)?$", re.IGNORECASE)
 _PERSONAL_PRONOUN_SUBJECT = r"(?i:i|you|he|she|we|they)"
@@ -4461,11 +4462,11 @@ _MIMICRY_VERB_PHRASE = (
     r"\s+(?i:repeated|echoed|mimicked)(?:\s+[\w’'-]+ly)?"
     r"(?:\s+(?i:(?:the\s+)?(?:words?|term|phrase)))?\s*(?:[,;:]\s*)?$"
 )
-_MIMICRY_PRONOUN_PREFIX = re.compile(rf"\b{_PERSONAL_PRONOUN_SUBJECT}{_MIMICRY_VERB_PHRASE}")
-_MIMICRY_NAMED_PREFIX = re.compile(
+_MIMICRY_PRONOUN_PREFIX = lazy_compile(rf"\b{_PERSONAL_PRONOUN_SUBJECT}{_MIMICRY_VERB_PHRASE}")
+_MIMICRY_NAMED_PREFIX = lazy_compile(
     rf"{_WRITTEN_MIMIC_CLAUSE_BOUNDARY}(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
     rf"{_PROPER_NAME_SUBJECT}{_MIMICRY_VERB_PHRASE}")
-_WRITTEN_MIMIC_PREFIX = re.compile(
+_WRITTEN_MIMIC_PREFIX = lazy_compile(
     rf"(?:"
     rf"{_WRITTEN_MIMIC_SENT_BOUNDARY}"
     rf"(?:(?i:{_WRITTEN_MIMIC_PLURAL_NOUN})|"
@@ -4477,32 +4478,32 @@ _WRITTEN_MIMIC_PREFIX = re.compile(
     rf"(?:{_WRITTEN_MIMIC_PLURAL_NOUN}|{_WRITTEN_MIMIC_SINGULAR_NOUN}))"
     rf")\b{_WRITTEN_PREP_PHRASE}{_MIMICRY_VERB_PHRASE}",
 )
-_ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
+_ACTIVE_CALLED_QUOTE_PREFIX = lazy_compile(
     rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})"
     r"(?:\s+[\w’'-]+ly)?\s+called\s*(?:[,;:]\s*)?$")
-_CALLED_QUOTE_PREFIX = re.compile(r"\bcalled\s*(?:[,;:]\s*)?$", re.IGNORECASE)
-_DIALOGUE_QUOTE_SUFFIX = re.compile(
+_CALLED_QUOTE_PREFIX = lazy_compile(r"\bcalled\s*(?:[,;:]\s*)?$", re.IGNORECASE)
+_DIALOGUE_QUOTE_SUFFIX = lazy_compile(
     rf"^\s*(?:[,;:]\s*)?(?:{_REPORTING_SUBJECT}\s+"
     rf"(?:[\w’'-]+ly\s+)?(?i:{_REPORTING_VERBS})\b|"
     rf"(?i:{_REPORTING_VERBS})\s+{_REPORTING_SUBJECT}\b)")
-_LEXICAL_RELATION_CONTEXT = re.compile(
+_LEXICAL_RELATION_CONTEXT = lazy_compile(
     r"(?:\b(?:known|classified)\s+as|\breferred\s+to\s+as|"
     r"\b(?:rated|ranked)(?:\s+as)?|"
     r"\b(?:called|named)|\bmeans)"
     r"(?:\s+(?:a|an|the))?\s*$", re.IGNORECASE)
-_LEXICAL_TITLE_CONTEXT = re.compile(
+_LEXICAL_TITLE_CONTEXT = lazy_compile(
     r"\b(?:renamed|(?:is|was)\s+titled)(?:\s+(?:a|an|the))?\s*$", re.IGNORECASE)
-_LEXICAL_LABEL_CONTEXT = re.compile(
+_LEXICAL_LABEL_CONTEXT = lazy_compile(
     rf"\b(?:the\s+)?{_LEXICAL_LABEL}(?:\s+(?:is|was|of))?\s*$",
     re.IGNORECASE)
-_LEXICAL_USAGE_CONTEXT = re.compile(
+_LEXICAL_USAGE_CONTEXT = lazy_compile(
     r"(?:\b(?:his|her|their)|\b(?:use|uses|using))"
     r"\s*$", re.IGNORECASE)
-_LEXICAL_QUOTE_SUFFIX = re.compile(
+_LEXICAL_QUOTE_SUFFIX = lazy_compile(
     r"^[ \t]+(?:magic|skill|spell|ability|technique|concept)\b")
-_QUOTED_CLAUSE_END = re.compile(r"[.!?…。！？,;:，、]\s*$")
-_TRAILING_QUOTE_PUNCT = re.compile(r"(?<![.!?…。！？,;:，、\s])[.!?…。！？,;:，、\s]+$")
-_INTERNAL_SPEECH_BREAK = re.compile(r"[;!?！？…]\s+\S|\b[a-z]{2,}\.\s+\S+\s+\S")
+_QUOTED_CLAUSE_END = lazy_compile(r"[.!?…。！？,;:，、]\s*$")
+_TRAILING_QUOTE_PUNCT = lazy_compile(r"(?<![.!?…。！？,;:，、\s])[.!?…。！？,;:，、\s]+$")
+_INTERNAL_SPEECH_BREAK = lazy_compile(r"[;!?！？…]\s+\S|\b[a-z]{2,}\.\s+\S+\s+\S")
 
 
 def _has_internal_clause_break(quoted_text):
@@ -4570,13 +4571,13 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
 # Auto only needs an alternative to its punctuation split when an outer mark
 # can belong to narration, or another convention occurs in the narration.
 # Keep the original offsets: two occurrences of a word can have different roles.
-_AUTO_ARTICLE = re.compile(r"\b(?:the|an?|this|that|these|those)\s+$", re.I)
-_AUTO_LABEL_RELATION = re.compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
-_AUTO_WRITTEN_SUFFIX = re.compile(
+_AUTO_ARTICLE = lazy_compile(r"\b(?:the|an?|this|that|these|those)\s+$", re.I)
+_AUTO_LABEL_RELATION = lazy_compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
+_AUTO_WRITTEN_SUFFIX = lazy_compile(
     r"^\s+(?:was|is|had been)\s+(?:printed|painted|engraved|inscribed|written)\b", re.I)
-_AUTO_REFERENCE_LEAD = re.compile(r"\b(?:about|under|beside|beneath|on)\s+$", re.I)
-_AUTO_WORDS = re.compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
-_SYSTEM_WORDS = re.compile(r"\.{3}|" + _AUTO_WORDS.pattern)
+_AUTO_REFERENCE_LEAD = lazy_compile(r"\b(?:about|under|beside|beneath|on)\s+$", re.I)
+_AUTO_WORDS = lazy_compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
+_SYSTEM_WORDS = lazy_compile(r"\.{3}|" + _AUTO_WORDS.pattern)
 
 
 LEGACY_AUTO_QUOTE_ROLES = "mixed_v1"
@@ -4625,7 +4626,7 @@ def is_attached_auto_quote_policy(policy):
 
 _AUTO_CONTEXT = 120
 _AUTO_BOUND_CONTEXT = 240
-_AUTO_NEIGHBOUR = re.compile(r"""["“「『«‘]|(?<!\w)'(?=\S)""")
+_AUTO_NEIGHBOUR = lazy_compile(r"""["“「『«‘]|(?<!\w)'(?=\S)""")
 _AUTO_DISPLAY_DETERMINER = r"(?:the|an?|this|that|my|your|his|her|our|their|[\w’'-]+[’']s)"
 _AUTO_DISPLAY_SUBJECT = (
     rf"{_AUTO_DISPLAY_DETERMINER}\s+"
@@ -4634,13 +4635,13 @@ _AUTO_DISPLAY_SUBJECT = (
     r"(?:\s+(?:on|at|in|by|near|beside|above|under)\s+(?:the|an?)\s+"
     r"(?:[\w’'-]+\s+){0,2}[\w’'-]+)?")
 _AUTO_DISPLAY_VERB = r"(?:reads?|bore|display(?:ed|s)|show(?:ed|s)|listed)"
-_AUTO_DISPLAY_LEAD = re.compile(
+_AUTO_DISPLAY_LEAD = lazy_compile(
     rf"(?:^|[.!?;,:])\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}\s*(?:[:,=]\s*)?$", re.I)
-_AUTO_DISPLAY_TAIL = re.compile(
+_AUTO_DISPLAY_TAIL = lazy_compile(
     rf"^\s*(?:,\s*)?{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}(?=\s*[.!?;]|\s*$)", re.I)
-_AUTO_BARE_READ = re.compile(r"\breads?\s*(?:[:,]\s*)?$", re.I)
-_AUTO_NOUN_HEAD = re.compile(r"^[ \t]+(?:[a-z]|[A-Z]{2,}\b)")
-_AUTO_TERM_PREDICATE = re.compile(r"^\s+(?:was|is|means|meant|needed|needs)\b", re.I)
+_AUTO_BARE_READ = lazy_compile(r"\breads?\s*(?:[:,]\s*)?$", re.I)
+_AUTO_NOUN_HEAD = lazy_compile(r"^[ \t]+(?:[a-z]|[A-Z]{2,}\b)")
+_AUTO_TERM_PREDICATE = lazy_compile(r"^\s+(?:was|is|means|meant|needed|needs)\b", re.I)
 
 
 # Keep the issuing grammar above for saved grounded_v1 jobs. In the fresh
@@ -4683,25 +4684,25 @@ _AUTO_DOC_PREP_PHRASE = (
 )
 _AUTO_DOC_MODIFIER = rf"(?![\w’'-]+(?:ing|ed)\b){_AUTO_COMMON_WORD}"
 _AUTO_READ_DOC_NOUN = rf"(?:{_AUTO_WRITTEN_DOCUMENT}|decree|note|scroll|paper|message)"
-_AUTO_READ_LEAD = re.compile(
+_AUTO_READ_LEAD = lazy_compile(
     rf"(?:{_AUTO_GROUNDED_SUBJECT}|"
     rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+(?:{_AUTO_DOC_MODIFIER}\s+)?{_AUTO_READ_DOC_NOUN})\s+"
     rf"reads?(?:,?\s+(?:as\s+follows|thus))?",
     re.I,
 )
-_AUTO_READ_IN_DOC_LEAD = re.compile(
+_AUTO_READ_IN_DOC_LEAD = lazy_compile(
     rf"(?:(?:(?:and|then|so)\s+)?(?:this|that)\s+(?:is|was)\s+what\s+"
     rf"(?:{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_PROPER_RECIPIENT})|{_AUTO_GROUNDED_SUBJECT})\s+"
     rf"read\s+in\s+{_AUTO_DOC_SUBJECT_PREFIX}\s+{_AUTO_WRITTEN_DOCUMENT}",
     re.I,
 )
-_AUTO_WROTE_LEAD = re.compile(
+_AUTO_WROTE_LEAD = lazy_compile(
     rf"(?:{_AUTO_GROUNDED_SUBJECT}|"
     rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+[\w’'-]+,\s*[^.!?;:\n]{{1,40}},)\s+"
     rf"wrote\s+(?:to\s+)?(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT})",
     re.I,
 )
-_AUTO_LETTER_DOC_LEAD = re.compile(
+_AUTO_LETTER_DOC_LEAD = lazy_compile(
     rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+"
     rf"(?:{_AUTO_DOC_MODIFIER}\s+){{0,1}}{_AUTO_WRITTEN_DOCUMENT}"
     rf"(?:\s+{_AUTO_DOC_PREP_PHRASE})?"
@@ -4745,11 +4746,11 @@ _AUTO_LOCATION = _get_auto_location_pattern(_AUTO_NOMINAL, _AUTO_LOCATION_PREP)
 # that chanted"). A lower-case word follows the quote.
 # A body with clause punctuation or a dash anywhere, or a final full stop
 # before any nested closing mark or emphasis marker, is shaped like speech.
-_AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
-_AUTO_TERM_MODIFIER_HEAD = re.compile(r"[ \t]+[a-z]")
+_AUTO_TERM_MODIFIER_LEAD = lazy_compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
+_AUTO_TERM_MODIFIER_HEAD = lazy_compile(r"[ \t]+[a-z]")
 # One set of clause marks for the #2759 term check and the #2791 hint shapes (Rule 15).
 _AUTO_CLAUSE_MARKS = ",;:!?…。！？，、—–"
-_AUTO_CLAUSE_SHAPED_BODY = re.compile(rf"[{_AUTO_CLAUSE_MARKS}]|--|\.[\"'’”»」』)\]_*]*\s*$")
+_AUTO_CLAUSE_SHAPED_BODY = lazy_compile(rf"[{_AUTO_CLAUSE_MARKS}]|--|\.[\"'’”»」』)\]_*]*\s*$")
 _AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
 _AUTO_PLACEMENT_PREP = rf"(?:{_AUTO_LOCATION_PREP}|beneath|below)"
 _AUTO_QUALIFIED_LOCATION = (rf"(?:(?i:right|just|directly|immediately)\s+)?"
@@ -4763,8 +4764,8 @@ def _compile_auto_display_clauses(attachment):
         rf"{_AUTO_DISPLAY_DETERMINER}\s+(?P<noun>{_AUTO_NOMINAL})"
         rf"{attachment}{_AUTO_ADVERBS}"
         rf"(?:\s+(?:flashed|blinked|lit\s+up)\s+and{_AUTO_ADVERBS})?\s+(?P<verb>{_AUTO_DISPLAY_VERB})")
-    return (re.compile(rf"(?:^|[.!?;,:])\s*{clause}\s*(?:[:,=]\s*)?$", re.I),
-            re.compile(rf"^\s*(?:,\s*)?{clause}(?=\s*[.!?;]|\s*$)", re.I))
+    return (lazy_compile(rf"(?:^|[.!?;,:])\s*{clause}\s*(?:[:,=]\s*)?$", re.I),
+            lazy_compile(rf"^\s*(?:,\s*)?{clause}(?=\s*[.!?;]|\s*$)", re.I))
 
 
 _AUTO_DISPLAY_CLAUSES = {
@@ -4772,17 +4773,17 @@ _AUTO_DISPLAY_CLAUSES = {
     ATTACHED_AUTO_QUOTE_ROLES: _compile_auto_display_clauses(rf"(?:\s+{_AUTO_LOCATION})?"),
     GOVERNING_AUTO_QUOTE_ROLES: _compile_auto_display_clauses(_AUTO_SUBJECT_ATTACHMENT),
 }
-_AUTO_TERM_SUBJECT = re.compile(rf"\b(?:{_LEXICAL_LABEL}|phrase|expression|name|slogan|sentence)\s+$", re.I)
-_AUTO_AUDIBLE_PREDICATE = re.compile(
+_AUTO_TERM_SUBJECT = lazy_compile(rf"\b(?:{_LEXICAL_LABEL}|phrase|expression|name|slogan|sentence)\s+$", re.I)
+_AUTO_AUDIBLE_PREDICATE = lazy_compile(
     rf"^\s*(?:{_AUTO_MODIFIER}\s+){{0,2}}(?:(?:rang|rings?)\s+(?:out|through|across|in)|"
     r"echo(?:ed|es)?|resound(?:ed|s)?|reverberat(?:ed|es?)|"
     r"(?:was|could be)\s+(?:heard|overheard|shouted|whispered|uttered))\b", re.I)
-_AUTO_BOUND_AUDIBLE_PREDICATE = re.compile(
+_AUTO_BOUND_AUDIBLE_PREDICATE = lazy_compile(
     rf"^\s*(?:{_AUTO_MODIFIER}\s+){{0,2}}(?:(?:rang|rings?)\s+(?:out|through|across|in|around|round|along|"
     r"down|up|from|beyond|outside|inside|over|under|by|near|beside|past|off|into|to|against|between)|"
     r"echo(?:ed|es)?|resound(?:ed|s)?|reverberat(?:ed|es?)|"
     r"(?:was|could be)\s+(?:heard|overheard|shouted|whispered|uttered))\b", re.I)
-_AUTO_ORIGIN_PREDICATE = re.compile(
+_AUTO_ORIGIN_PREDICATE = lazy_compile(
     rf"^\s*(?:{_AUTO_MODIFIER}\s+){{0,2}}(?:came|comes?|emanat(?:ed|es?)|burst|bursts)\s+from\s+"
     rf"(?P<source>(?:(?:the|an?)\s+)?(?:{_AUTO_NP_WORD}\s+){{0,4}}{_AUTO_NP_WORD})", re.I)
 
@@ -4834,8 +4835,8 @@ def _is_auto_reporting_subject(match, *, attached):
                                                   has_human_voice_manner=False))
 
 
-_AUTO_ARTICLE_CLAUSE_SUFFIX = re.compile(r"^[ \t]+(?:which|that|being)\b", re.I)
-_AUTO_SPEECH_STRUCTURE_BODY = re.compile(
+_AUTO_ARTICLE_CLAUSE_SUFFIX = lazy_compile(r"^[ \t]+(?:which|that|being)\b", re.I)
+_AUTO_SPEECH_STRUCTURE_BODY = lazy_compile(
     r"[!?！？]\s+\S"
     r"|,\s*(?:my\s+(?:love|dear|friend|darling)|sir|madam|ma[’']am|miss)\b",
     re.I,
@@ -5022,7 +5023,7 @@ def _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next):
     return role, is_default
 
 
-_AUTO_SENTENCE_START = re.compile(r"(?<=[.!?…])[\"”’»)\]]*\s+(?=\S)|\n\s*(?=\S)")
+_AUTO_SENTENCE_START = lazy_compile(r"(?<=[.!?…])[\"”’»)\]]*\s+(?=\S)|\n\s*(?=\S)")
 
 
 def _get_auto_event_prefix(context, limit, reach, *, whole_sentences=True, adjacent_clause=True):
@@ -5071,7 +5072,7 @@ def _get_auto_event_prefix(context, limit, reach, *, whole_sentences=True, adjac
 
 
 _INCH_OR_CLOSER_OPENERS = {"”": "“", '"': '"', "＂": "＂"}
-_INCH_OR_CLOSER_MARK = re.compile('[”"＂]')
+_INCH_OR_CLOSER_MARK = lazy_compile('[”"＂]')
 
 
 def _has_inch_or_reopen_mark(text):
@@ -5119,7 +5120,7 @@ def _has_inch_or_reopen_mark(text):
     return False
 
 
-_LOW_HIGH_MARK = re.compile("[„“”]")
+_LOW_HIGH_MARK = lazy_compile("[„“”]")
 
 
 def _has_ambiguous_low_high_pair(text, paired, german_closes):
@@ -5150,10 +5151,10 @@ def _has_ambiguous_low_high_pair(text, paired, german_closes):
 # Cheap candidates only. Pairing and the whole body decide whether the
 # marks belong to a pause. A cut can leave just one dot on either side.
 _PAUSE_OPENER = "[‘'" + re.escape("".join(QUOTE_MARKS)) + "]"
-_PAUSE_CANDIDATE = re.compile(_PAUSE_OPENER + r"\s*(?:[—–―?!？！-]{1,2}\s*)?(?:[…⋯‥]|\.\s*\.|・・|。。)")
+_PAUSE_CANDIDATE = lazy_compile(_PAUSE_OPENER + r"\s*(?:[—–―?!？！-]{1,2}\s*)?(?:[…⋯‥]|\.\s*\.|・・|。。)")
 _PAUSE_HALF = r"[\s.…⋯‥・。—–―?!？！-]+"
-_LEADING_PAUSE_HALF = re.compile(_PAUSE_HALF + "[’" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "]")
-_TRAILING_PAUSE_HALF = re.compile(_PAUSE_OPENER + _PAUSE_HALF + r"\Z")
+_LEADING_PAUSE_HALF = lazy_compile(_PAUSE_HALF + "[’" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "]")
+_TRAILING_PAUSE_HALF = lazy_compile(_PAUSE_OPENER + _PAUSE_HALF + r"\Z")
 
 
 def _is_pause_opener(text, start):
@@ -5183,10 +5184,10 @@ def _get_auto_pause_singles(text, singles, opened=False, open_end=False):
 
 # A closing-kind mark typed straight against the next word after punctuation:
 # a closer typo or an apostrophe (`'Hi.'She`, `left,'she`, `‘Hi,’she`).
-_GLUED_SINGLE_CLOSER = re.compile(r"(?<=[^\w\s])['’](?=[^\W\d_])")
+_GLUED_SINGLE_CLOSER = lazy_compile(r"(?<=[^\w\s])['’](?=[^\W\d_])")
 # Any single-quote mark, including the prime and reversed marks a scanner
 # refuses as closers (#3322).
-_SINGLE_QUOTE_MARK = re.compile("['‘’′‛]")
+_SINGLE_QUOTE_MARK = lazy_compile("['‘’′‛]")
 
 
 def _get_pause_bounds(before, text, after):
@@ -5453,14 +5454,14 @@ def _is_unsettled_pause_neighbor(text, start, end):
 # Joins chunks in the text that `_get_single_turns` reads. Every pattern reads it as whitespace.
 _CHUNK_EDGE = "\x1f"
 # A lower-case word that `_STRAIGHT_SINGLE_ELISION` lists is no speech right after another word (`hold 'em!`).
-_PLAIN_ELISION = re.compile(r"(?<=[A-Za-z] )'[a-z\d]")
+_PLAIN_ELISION = lazy_compile(r"(?<=[A-Za-z] )'[a-z\d]")
 # A straight mark opens a pause only where a quotation can open.
 _BEFORE_OPENER = r"""(?<![^\s(\[{«»“”„"'‘’])"""
-_SINGLE_PAUSE = re.compile(rf"‘{_PAUSE_HALF}’|{_BEFORE_OPENER}'{_PAUSE_HALF}'")
-_PAUSE_MARK = re.compile(_BEFORE_OPENER + _PAUSE_OPENER)
+_SINGLE_PAUSE = lazy_compile(rf"‘{_PAUSE_HALF}’|{_BEFORE_OPENER}'{_PAUSE_HALF}'")
+_PAUSE_MARK = lazy_compile(_BEFORE_OPENER + _PAUSE_OPENER)
 _CLAUSE_PUNCT = frozenset(",;:—–-)]}、，；：）］」』")
-_QUOTED_PAUSE = re.compile(_PAUSE_OPENER + _LEADING_PAUSE_HALF.pattern)
-_WORDED_SINGLE_MARK = re.compile(r"[‘'](?=[^\w‘’']*\w)")
+_QUOTED_PAUSE = lazy_compile(_PAUSE_OPENER + _LEADING_PAUSE_HALF.pattern)
+_WORDED_SINGLE_MARK = lazy_compile(r"[‘'](?=[^\w‘’']*\w)")
 
 
 def _get_single_turn_source(chunks, padded=False):
@@ -5535,35 +5536,35 @@ def _has_certain_double_end(text, at, ranges, open_ranges):
 # `‘You said that?’9`: a closer can stand between the punctuation of a speech and the number of a footnote.
 _FOOTNOTE_LEAD = _SENTENCE_END | {","}
 # A thin space can keep an opener apart from a mark or a dash (`‘ “Go,” he said …’`, `‘ ’Tis late.’`, `‘ —Very young?’`).
-_PADDED_SINGLE_OPENER = re.compile(r"(?<!\S)[‘']\s[“\"‘’'—](?=\w)")
-_TAG_LEAD_PUNCTUATION = re.compile(r"[,.!?…](?=\s)")
+_PADDED_SINGLE_OPENER = lazy_compile(r"(?<!\S)[‘']\s[“\"‘’'—](?=\w)")
+_TAG_LEAD_PUNCTUATION = lazy_compile(r"[,.!?…](?=\s)")
 # The first dot of `...` or `. . .` is no full stop, nor is the point of `.5`.
 _FULL_STOP = r"\.(?!\s?[.…]|\d)"
 # These signs show that the mark before them closes (`'He said "run"', said Mara.`). Dots can begin a speech.
-_NOT_BEHIND_OPENER = re.compile(rf"[,;:!?)\]]|{_FULL_STOP}")
+_NOT_BEHIND_OPENER = lazy_compile(rf"[,;:!?)\]]|{_FULL_STOP}")
 # A mark that no opener of its kind asks for can still be the closer of a speech (`‘We left.' He nodded.`).
-_WRONG_CLOSER = re.compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
+_WRONG_CLOSER = lazy_compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
 # Automatic quote conversion turns the apostrophe of a dropped letter the wrong way (`and ‘twas good`).
 # A capital starts a speech there (`He said, ‘Till then we wait.`).
-_TURNED_ELISION = re.compile(rf"(?:(?<=[^\W_] )|(?<=[^\W_][,;] ))‘(?={_STRAIGHT_SINGLE_ELISION.pattern})")
+_TURNED_ELISION = lazy_compile(rf"(?:(?<=[^\W_] )|(?<=[^\W_][,;] ))‘(?={_STRAIGHT_SINGLE_ELISION.pattern})")
 # A closer can lack the space behind it (`‘Hi,’she said`). An apostrophe can stand there too (`‘Well,’ow is he?’`).
-_GLUED_CLOSER = re.compile(rf"(?<=[,.!?…;:—–])['’](?=[^\W\d_])(?!{_STRAIGHT_SINGLE_ELISION.pattern})", re.IGNORECASE)
+_GLUED_CLOSER = lazy_compile(rf"(?<=[,.!?…;:—–])['’](?=[^\W\d_])(?!{_STRAIGHT_SINGLE_ELISION.pattern})", re.IGNORECASE)
 # German closes with the sign that opens an English speech (`‚Komm!‘, sagte er.`, `‚Aber ich –‘, sagte er.`).
-_GERMAN_SINGLE_QUOTE = re.compile("‚[^‚‘]*‘")
+_GERMAN_SINGLE_QUOTE = lazy_compile("‚[^‚‘]*‘")
 # Its opener can stand in an earlier chunk. No English speech starts with these signs. It can start with a pause (`‘... and`).
-_GERMAN_CLOSER = re.compile(r"(?<=\S)‘(?=[,;:)\]])|(?<=[.!?…])‘(?=[.!?](?!\s?\.))")
+_GERMAN_CLOSER = lazy_compile(r"(?<=\S)‘(?=[,;:)\]])|(?<=[.!?…])‘(?=[.!?](?!\s?\.))")
 # What goes on with a sentence behind a term in Japanese, Chinese or Korean: a particle, `という`, `是` or a comma.
-_CJK_TERM_TAIL = re.compile(r"[はがをのにもで、，的是不就也便和之則则了麼吗嗎已雖虽“”‘’\"']|とい[うっ]|[은는이가을를의에도와과로]")
-_CJK_LETTER = re.compile(r"[\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
+_CJK_TERM_TAIL = lazy_compile(r"[はがをのにもで、，的是不就也便和之則则了麼吗嗎已雖虽“”‘’\"']|とい[うっ]|[은는이가을를의에도와과로]")
+_CJK_LETTER = lazy_compile(r"[\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 # No word holds an apostrophe there, and no space has to follow a closer (`‘我们走吧。’她说`, `‘가자’고 말했다`).
-_CLOSER_BEFORE_CJK = re.compile(rf"(?:’|(?<=\S)')(?={_CJK_LETTER.pattern})")
+_CLOSER_BEFORE_CJK = lazy_compile(rf"(?:’|(?<=\S)')(?={_CJK_LETTER.pattern})")
 # Such a closer can also stand before a comma or before a line that goes on (`‘走吧’，她说`). Before an empty line any mark closes.
-_CLOSER_BEHIND_CJK = re.compile(
+_CLOSER_BEHIND_CJK = lazy_compile(
     r"(?<=[\u3001-\u30ff\u3400-\u9fff\uff01-\uff60])['’](?=[，、；：]|[^\S\n]*\n[^\S\n]*[^\s'‘’])")
 # A typed mark right behind a word opens nothing, also when italics marks, the dot of a short form or the dash of a hidden
 # name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`). The same goes for the Dutch words `'t` and `'s`
 # (`'t Regende.`) if no mark behind punctuation follows in the paragraph.
-_GLUED_APOSTROPHE = re.compile(
+_GLUED_APOSTROPHE = lazy_compile(
     r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])"
     r"|[‘'](?=[st]\s)(?!(?:[^\n]|\n(?![^\S\n]*\n)){0,500}?[^\w\s]['’])")
 
@@ -5597,10 +5598,10 @@ def _has_explicit_dash_tag(text, start, end):
 
 
 # A single mark that is no apostrophe inside or behind a Latin word. `——风很大。` beside `‘走吧。’他说。` has none.
-_SINGLE_OPENER_ON_LINE = re.compile(rf"‘|(?:(?<![^\W_])|(?<={_CJK_LETTER.pattern}))'")
+_SINGLE_OPENER_ON_LINE = lazy_compile(rf"‘|(?:(?<![^\W_])|(?<={_CJK_LETTER.pattern}))'")
 # Single marks around speech beside Chinese, Japanese or Korean: the words follow a colon or a word of saying, end on a
 # stop or have a word of saying after them (`‘Hello world’라고`, `‘走吧’她说`). A title has none of these.
-_CJK_SINGLE_SPEECH = re.compile(
+_CJK_SINGLE_SPEECH = lazy_compile(
     rf"(?:(?P<lead>[:：][{_HORIZONTAL_SPACE}\u3000]*|[说說问問喊答曰])|(?<![A-Za-z\d]))(?:‘|'(?!(?i:{_STRAIGHT_SINGLE_ELISION.pattern})))"
     r"(?:[^‘’'\n]|\n(?![^\S\n]*\n)|(?<=[A-Za-z])['’](?=[A-Za-z]))+"
     r"(?(lead)['’]|(?:(?<=[,.!?…。！？，、；;—–-])['’]"
@@ -5609,27 +5610,27 @@ _CJK_SINGLE_SPEECH = re.compile(
 )
 # Naming, writing and reference uses (`이라고 부른다`, `と言う名前`, `说的是`) share a quotative marker
 # with speech tags, so they keep the line deferred instead of splitting out a quoted name as spoken.
-_CJK_NAMING_TAG = re.compile(
+_CJK_NAMING_TAG = lazy_compile(
     r"\s*(?:이?라[고며]\s*(?:부르|부른|불러|불리|불린|적혀|적힌|적은|쓰|쓴|쓰여|쓰인|표기|지칭|칭하)"
     r"|と言[うわ]|[^\W\d_、，。]{0,4}[说說]的是)")
 # Touching punctuation shows the script. A corner bracket can also touch a name directly.
-_CJK_STOP_BESIDE_QUOTE = re.compile(r"[。！？：，][“‘「『]|[”’」』][。！？：，]|[^\W\d_][「『]")
-_CJK_PADDED_NAME_TAG = re.compile(rf"[{_HORIZONTAL_SPACE}\u3000—–]*[^\W\d_]+[：，][{_HORIZONTAL_SPACE}\u3000]+")
-_CJK_TRAILING_STOP = re.compile(rf"{_CJK_LETTER.pattern}[。！？][{_HORIZONTAL_SPACE}\u3000]*$")
-_HANGUL_PARTICLE_AT_END = re.compile(r"\b(?:[가-힣]{2,}|[씨님군양])(?:[은는이가을를]|에[게서])$")
+_CJK_STOP_BESIDE_QUOTE = lazy_compile(r"[。！？：，][“‘「『]|[”’」』][。！？：，]|[^\W\d_][「『]")
+_CJK_PADDED_NAME_TAG = lazy_compile(rf"[{_HORIZONTAL_SPACE}\u3000—–]*[^\W\d_]+[：，][{_HORIZONTAL_SPACE}\u3000]+")
+_CJK_TRAILING_STOP = lazy_compile(rf"{_CJK_LETTER.pattern}[。！？][{_HORIZONTAL_SPACE}\u3000]*$")
+_HANGUL_PARTICLE_AT_END = lazy_compile(r"\b(?:[가-힣]{2,}|[씨님군양])(?:[은는이가을를]|에[게서])$")
 _LATIN_LABEL_CHARS = r"A-Za-zÀ-ÖØ-öø-ɏ0-9"
 _LATIN_WORD = rf"[{_LATIN_LABEL_CHARS}]+(?:[-'’][{_LATIN_LABEL_CHARS}]+)*"
 _CJK_WORDS = rf"{_CJK_LETTER.pattern}+(?:[{_HORIZONTAL_SPACE}\u3000]+{_CJK_LETTER.pattern}+)*"
-_CJK_MIXED_LABEL = re.compile(  # `제목 e-mail note:`, `app store 제목:`, `标题 help desk:`
+_CJK_MIXED_LABEL = lazy_compile(  # `제목 e-mail note:`, `app store 제목:`, `标题 help desk:`
     rf"(?:{_CJK_WORDS}(?:[{_HORIZONTAL_SPACE}\u3000]+{_LATIN_WORD})+"
     rf"|(?P<latin>{_LATIN_WORD}(?:[{_HORIZONTAL_SPACE}\u3000]+{_LATIN_WORD})*)"
     rf"[{_HORIZONTAL_SPACE}\u3000]+{_CJK_WORDS})"
     rf"[{_HORIZONTAL_SPACE}\u3000]*[:：]")
-_CJK_SAYING_AT_END = re.compile(r"[说說道问問喊叫答曰][，：,:]?\s*$")
+_CJK_SAYING_AT_END = lazy_compile(r"[说說道问問喊叫答曰][，：,:]?\s*$")
 # `——de Gaulle说“走吧。”`: Chinese, Japanese and Korean set a foreign word or a quotation mark beside
 # their own letters. A Western sentence sets a foreign word off with spaces (`— The kanji 山 means “hill”`).
-_CJK_TOUCHES_WORD = re.compile(rf"{_CJK_LETTER.pattern}[A-Za-zÀ-ɏ]|[A-Za-zÀ-ɏ]{_CJK_LETTER.pattern}")
-_CJK_TOUCHES_QUOTE = re.compile(
+_CJK_TOUCHES_WORD = lazy_compile(rf"{_CJK_LETTER.pattern}[A-Za-zÀ-ɏ]|[A-Za-zÀ-ɏ]{_CJK_LETTER.pattern}")
+_CJK_TOUCHES_QUOTE = lazy_compile(
     rf"{_CJK_LETTER.pattern}[“‘「『]|[”’」』]{_CJK_LETTER.pattern}|[”」』][^\W\d_]")
 
 
@@ -5645,7 +5646,7 @@ def _is_cjk_pause_dash_line(line_body, outside_line, chunk_is_cjk):
 
 # A line of words without any Chinese, Japanese or Korean letter (`Ann sat down.`).
 _LETTER_PAIR = r"[^\W\d_] [^\W\d_]"
-_WESTERN_LINE = re.compile(rf"^(?!.*{_CJK_LETTER.pattern}).*{_LETTER_PAIR}", re.M)
+_WESTERN_LINE = lazy_compile(rf"^(?!.*{_CJK_LETTER.pattern}).*{_LETTER_PAIR}", re.M)
 
 
 def _is_quotation_framed_by_cjk(line_body, chunk_is_cjk, has_western_line=False):
@@ -6534,7 +6535,7 @@ def _is_false_strict_continuation_pairing(text, strict, paired, continuations):
     )
 
 
-_COPY_MARK = re.compile(r"[“”]|\n[^\S\n]*\n\s*(?:[_*]*(“))?")
+_COPY_MARK = lazy_compile(r"[“”]|\n[^\S\n]*\n\s*(?:[_*]*(“))?")
 
 
 def _get_copy_speeches(text, continuations):
@@ -6689,16 +6690,16 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 # In `In the comic "Wham!" Nora gave the`, the first quote is a title inside the sentence.
 # In `In the hall Nora shouted "Wait!"`, it is speech that ends the sentence.
-_AUTO_FRONTED_QUOTE = re.compile(
+_AUTO_FRONTED_QUOTE = lazy_compile(
     r"(?:^|[.!?…][\"”’')\]]*\s+)(?:above|at|below|beneath|beside|in|inside|near|on|under|upon)\s"
     r"(?P<phrase>[^.!?…,;:\"“”]*)$", re.I)
-_AUTO_FRONTED_REPORT = re.compile(
+_AUTO_FRONTED_REPORT = lazy_compile(
     # The last subject speaks: "at the foot of the hill Nora shouted".
     rf"(?s:.*)\s(?P<subject>{_REPORTING_SUBJECT}|(?i:an?|my|his|her|our|their|your)\s+[\w’'-]+|(?i:someone|somebody|everyone|everybody))"
     rf"(?:\s+(?i:[a-z]+ly))?\s+"
     rf"(?i:{_REPORTING_VERBS}|(?P<names>called)|gasped|muttered|roared|screamed|yelled)(?:\s+out)?"
     r"(?:\s+(?i:[a-z]+ly))?\s*$")
-_AUTO_FRONTED_RELATIVE = re.compile(r"\s(?:that|which|who|whom|whose)\b", re.I)
+_AUTO_FRONTED_RELATIVE = lazy_compile(r"\s(?:that|which|who|whom|whose)\b", re.I)
 
 
 def _get_auto_quoted_lead(text, spans, index):
@@ -6947,7 +6948,7 @@ def _get_settled_nested_openers(text, adopted):
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
 # or a paragraph break, and reaches at most this far on each side.
 _AUTO_SENTENCE_REACH = 300
-_AUTO_SENTENCE_BREAK = re.compile(rf"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|{_BLANK_LINE.pattern}")
+_AUTO_SENTENCE_BREAK = lazy_compile(rf"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|{_BLANK_LINE.pattern}")
 
 
 def _is_auto_quoted_noun_modifier(text, start, end):
@@ -6985,8 +6986,8 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
 # What a reply can leave out inside a `ReplyRange`.
 _SILENT_RANGE_SIGNS = _PAIRED_QUOTE_CHARS.union(_APOSTROPHE_VARIANTS, "—–―")
 # Dashes and dots that begin what is told behind a quotation. A dash right before a number can be a minus.
-_SILENT_TAIL = re.compile(r"((?:(?<!\S)[.…⋯‥]+|(?<![—–―‒-])[—–―‒-]+)\s*)$")
-_SILENT_LEAD = re.compile(r"\s*(?=[—–―‒…⋯‥-]|\.\s?\.)(?![\s.…⋯‥—–―‒-]*\d)([\s.…⋯‥—–―‒-]+)")
+_SILENT_TAIL = lazy_compile(r"((?:(?<!\S)[.…⋯‥]+|(?<![—–―‒-])[—–―‒-]+)\s*)$")
+_SILENT_LEAD = lazy_compile(r"\s*(?=[—–―‒…⋯‥-]|\.\s?\.)(?![\s.…⋯‥—–―‒-]*\d)([\s.…⋯‥—–―‒-]+)")
 
 
 def _is_outer_system_quote(source, start, end, row_words, *, at_row_start, continuations=()):
@@ -7253,15 +7254,15 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
 
 # #3076: the same evidence applies in every script. Explicit written
 # frames can introduce a complete sentence, including its punctuation.
-_AUTO_WRITTEN_LEAD = re.compile(
+_AUTO_WRITTEN_LEAD = lazy_compile(
     r"\b(?:called(?:\s+(?:in\s+the\s+(?:printed\s+)?volume|the\s+(?:book|sermon|story)))?,?"
     r"|(?:the|these|those)\s+words(?:\s+appended,?)?|words\s+appended,?"
     r"|the\s+(?:signification|meaning)\s+of"
     r"|the\s+title(?:\s+of\s+the\s+book)?\s*(?:[,—–-]+\s*(?:it\s+)?)?(?:was|is))\s*$", re.I)
-_AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
-_AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
+_AUTO_HINT_LETTER = lazy_compile(r"[A-Z][+\-−]{0,2}")
+_AUTO_HINT_DASH_AFTER = lazy_compile(r"\s*[—–-]")
 _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
-_AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:…[?!]|—…)\s*")
+_AUTO_ELLIPSIS_BODY = lazy_compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:…[?!]|—…)\s*")
 
 # Keep the older spaced dots (including two dots) for a lone ellipsis.
 # With other punctuation require an ellipsis or three dots (#3292, #3305).
@@ -7269,19 +7270,19 @@ _AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:�
 # a spaced dash, the horizontal bar and two leading marks (`?!…`).
 # Take each row of dots whole. There are many ways to split one: each four dots more took almost five times longer (#3926).
 # AFTER-PY310: use possessive repeats, `\.{3,}+` instead of `\.{3,}(?!\.)`, the same for `・` and `。` (3.11)
-_PAUSE_BODY = re.compile(
+_PAUSE_BODY = lazy_compile(
     r"(?P<bare>(?=[\s.…⋯‥]*(?:[…⋯‥]|\.\s*\.))[\s.…⋯‥]+|\s*(?:・{2,}|。{2,})\s*)|"
     r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}(?!\.)|・{2,}(?!・)|。{2,}(?!。))+(?:[?!？！]{1,2}|[—–―-])?\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # #2928: a comma right before the quote, and a comma or a full stop in it, leave a guess to the model.
 _AUTO_HINT_LEAD_COMMAS = ",，"
-_AUTO_HINT_SOFT_MARKS = re.compile(rf"[,，、。]|{_FULL_STOP}|\.(?=\d)")
+_AUTO_HINT_SOFT_MARKS = lazy_compile(rf"[,，、。]|{_FULL_STOP}|\.(?=\d)")
 # The marks that close a quote in one language or another.
 _AUTO_HINT_CLOSERS = "”\"’'»」』“‘«›‹"
 # `“You said,” he went on, “that …”`: the comma beside the mark before shows that this quote goes on with its sentence.
 # The comma can stand behind the mark too (`»Ja«, sagte sie, »das ist er.«`).
-_AUTO_HINT_INTERRUPTED = re.compile(
+_AUTO_HINT_INTERRUPTED = lazy_compile(
     rf"(?:[,，][{_AUTO_HINT_CLOSERS}]|[{_AUTO_HINT_CLOSERS}][,，])"
     r"(?:[^“”\"„«»‘’'「」『』.!?…。！？]|(?<=\w)['’])*[,，]\s*$")
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
@@ -7290,24 +7291,24 @@ _AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|ret
 # A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
 # A reporting lead needs a subject and the past tense, but a name after any
 # tense of an utterance verb stays bound, so those forms are added here.
-_AUTO_HINT_ANY_SPEECH_VERB = re.compile(
+_AUTO_HINT_ANY_SPEECH_VERB = lazy_compile(
     rf"\b(?:{_AUTO_SPEECH_VERB}|says|say|saying|mumbled|mumbles|mutters|whispers|shouts|"
     r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
     r"added|repeated|went)\b", re.IGNORECASE)
-_AUTO_HINT_SPEECH_VERB = re.compile(rf"{_AUTO_HINT_ANY_SPEECH_VERB.pattern}[ \t]*(?:[,:][ \t]*)?$", re.IGNORECASE)
+_AUTO_HINT_SPEECH_VERB = lazy_compile(rf"{_AUTO_HINT_ANY_SPEECH_VERB.pattern}[ \t]*(?:[,:][ \t]*)?$", re.IGNORECASE)
 # The same evidence in other languages, before the quote or behind it (`Elle dit, « … »`, `„…“, sagte er`, `她说，“…”`).
 # A word too many here only keeps the older reading. `fit` is an English word too.
-_AUTO_HINT_FOREIGN_SPEECH_VERB = re.compile(
+_AUTO_HINT_FOREIGN_SPEECH_VERB = lazy_compile(
     rf"\b(?:{'|'.join(form for form in _DASH_TAG_FORMS if form not in _DASH_ENGLISH_FORMS and form != 'fit')}"
     r"|sagt|sagen|sprach|sprachen|schrie|schrien|versetzte|bemerkte|wiederholte|dachte|zei|zeiden|vroeg|riep|antwoordde)\b"
     r"|[说說道问問答喊叫嚷曰]|言[っいう]|話し|尋ね|聞い|呟|囁|말하|말했|말한|물었|묻|대답|외쳤|외치|소리쳤|소리치|속삭|중얼", re.IGNORECASE)
 # Without a comma only a verb right before the quote counts, as in English.
-_AUTO_HINT_FOREIGN_SPEECH_LEAD = re.compile(rf"(?:{_AUTO_HINT_FOREIGN_SPEECH_VERB.pattern})\w*[\s,，、]*$", re.IGNORECASE)
+_AUTO_HINT_FOREIGN_SPEECH_LEAD = lazy_compile(rf"(?:{_AUTO_HINT_FOREIGN_SPEECH_VERB.pattern})\w*[\s,，、]*$", re.IGNORECASE)
 # More English tags. Only #2928 asks for these, so the older hints stay as they were.
-_AUTO_HINT_LATER_SPEECH_VERB = re.compile(
+_AUTO_HINT_LATER_SPEECH_VERB = lazy_compile(
     rf"\b(?:{'|'.join(sorted(_DASH_ENGLISH_FORMS))}|observed|remarked|returned|resumed|thought|told|went\s+on)\b", re.IGNORECASE)
-_AUTO_HINT_INITIAL = re.compile(r"\b([A-Z])\.(?=\s+[A-Z])")  # `replied M. Morrel, “…”`
-_AUTO_HINT_TAIL_CLAUSE = re.compile(r"(?:[^.!?…。！？\n]|\n(?!\s*\n)){0,40}")
+_AUTO_HINT_INITIAL = lazy_compile(r"\b([A-Z])\.(?=\s+[A-Z])")  # `replied M. Morrel, “…”`
+_AUTO_HINT_TAIL_CLAUSE = lazy_compile(r"(?:[^.!?…。！？\n]|\n(?!\s*\n)){0,40}")
 
 
 def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
@@ -7474,15 +7475,15 @@ def matches_auto_quote_roles(source, entries, spans, continuations=()):
 
 
 # What a reply can spell another way than the book: a quotation mark, an apostrophe, a run of dots and a run of dashes.
-_SPELLING_PIECE = re.compile(
+_SPELLING_PIECE = lazy_compile(
     rf"(?P<mark>[{re.escape(''.join(sorted(_PAIRED_QUOTE_CHARS.union(_APOSTROPHE_VARIANTS))))}])"
     r"|(?P<dots>[.⋯‥]*[…⋯‥][.…⋯‥]*|\.(?:[^\S\n]*\.)+)|(?P<dash>[—–―‒-]+)|[^\w\s]")
 _SPELLING_FOLDS = {"mark": "", "dots": "…", "dash": "—"}
 # A comma or a full stop right behind the mark that closes a quotation. `.5` and `…` are no such sign.
-_SIGN_BEHIND_CLOSER = re.compile(rf"\s*([,;:，。；：、?!](?![.…\d])|{_FULL_STOP})")
+_SIGN_BEHIND_CLOSER = lazy_compile(rf"\s*([,;:，。；：、?!](?![.…\d])|{_FULL_STOP})")
 # In a copy `“` and `”` are the outer marks and nothing else. A speech ends with its paragraph at the latest.
-_COPY_SPEECH = re.compile(r"“((?:[^“”\n]|\n(?!\s*\n))*)")
-_SPACED_STOP = re.compile(rf"\s+(?:,|{_FULL_STOP})")
+_COPY_SPEECH = lazy_compile(r"“((?:[^“”\n]|\n(?!\s*\n))*)")
+_SPACED_STOP = lazy_compile(rf"\s+(?:,|{_FULL_STOP})")
 
 
 def _fold_spelling(text):
@@ -7729,10 +7730,10 @@ _DIVIDER_RULE_CHARS = frozenset("-–—―‒−－~～〜=≡#+·・･")
 _DIVIDER_ESCAPE_TARGETS = frozenset("*_-~=#")
 _DIVIDER_VARIATION_SELECTORS = frozenset("\ufe0e\ufe0f")
 _DIVIDER_WRAPPERS = dict(itertools.chain.from_iterable(BRACKET_SHAPES.values())) | {"(": ")", "（": "）", "{": "}"}
-_DIVIDER_FRAME_EDGE = re.compile(
+_DIVIDER_FRAME_EDGE = lazy_compile(
     rf"(?=[{re.escape(''.join(_DIVIDER_WRAPPERS))}])|(?<=[{re.escape(''.join(_DIVIDER_WRAPPERS.values()))}])")
 # One ornament can hold several signs, e.g. "* * *". The voice makes one pause of them.
-_DIVIDER_PAUSES = re.compile(rf"{SCENE_BREAK_MARKER}(?:\s*{SCENE_BREAK_MARKER})*")
+_DIVIDER_PAUSES = lazy_compile(rf"{SCENE_BREAK_MARKER}(?:\s*{SCENE_BREAK_MARKER})*")
 
 
 def _is_divider_only_text(text, *, for_source=False):
@@ -8710,7 +8711,7 @@ def _get_single_role_findings(source_text, entries, roles, *, quoted_must_be_spo
 
 # A word, joined across a hyphen or any apostrophe form `script_preflight`
 # lists (Rule 15). `_get_unverified_entry_numbers` keys it by `normalize_text`.
-_ROW_PLACEMENT_WORDS = re.compile(rf"\w+(?:[{re.escape(_APOSTROPHE_VARIANTS)}-]\w+)*")
+_ROW_PLACEMENT_WORDS = lazy_compile(rf"\w+(?:[{re.escape(_APOSTROPHE_VARIANTS)}-]\w+)*")
 
 
 def _get_undecided_nested_openers(text, adopted):
@@ -8877,7 +8878,7 @@ def _get_reopened_letter_ranges(source_text):
     ]
 
 
-_NON_SPACE = re.compile(r"\S+")
+_NON_SPACE = lazy_compile(r"\S+")
 
 
 class _RegionTokens(NamedTuple):
@@ -8962,13 +8963,13 @@ def _index_region_tokens(text):
 
 
 # The characters that `normalize_text` keeps. Combining marks are not among them.
-_ROW_WORD_CHAR = re.compile(r"\w")
+_ROW_WORD_CHAR = lazy_compile(r"\w")
 _ROW_OPENING_MARKS = _PAIR_OPENERS | frozenset(_SINGLE_QUOTE_OPEN_CLOSE)
 # Protect a whole whitespace token with path, mailbox, fragment, query
 # or port syntax. A path needs no host, and a time like 10:30 is prose.
-_ROW_ADDRESS_MARKER = re.compile(
+_ROW_ADDRESS_MARKER = lazy_compile(
     r"[/\\@#]|\bmailto:|\bwww\.|\?[^?]*[=&]|(?<!\d):\d", re.IGNORECASE)
-_ROW_INTERNAL_DOT = re.compile(r"\w\.\w")
+_ROW_INTERNAL_DOT = lazy_compile(r"\w\.\w")
 
 
 def _is_address_token(token):
@@ -9233,12 +9234,12 @@ class _RoleMatchItem(NamedTuple):
     is_unadopted_single: bool
 
 
-_ROW_QUOTED_THOUGHT_TAG = re.compile(
+_ROW_QUOTED_THOUGHT_TAG = lazy_compile(
     rf"^\s*(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})\s+(?i:thought)\s*[.!?]"
 )
 
 
-_ROW_TAG_ADJUNCT = re.compile(
+_ROW_TAG_ADJUNCT = lazy_compile(
     r"\s+(?:at\s+last|with\s+a\s+(?:(?:small|faint|quiet)\s+)?(?:smile|sigh|shrug))(?=\s*[.!?])",
     re.IGNORECASE,
 )
@@ -9867,37 +9868,37 @@ _PATH_NOUNS = frozenset({"bridge", "corridor", "lane", "passage", "path", "road"
 _DESTINATION_PREPOSITION = r"(?:across|along|by|into|over|past|through|to|towards?)"
 
 
-_DESTINATION_TAIL = re.compile(
+_DESTINATION_TAIL = lazy_compile(
     rf"\b{_DESTINATION_PREPOSITION}\s+(?:(the|an?)\s+)?([A-Za-z]+)\.$")
 _STATEMENT_START = r"""(?:^|[.!?]["”’'»]?)\s*"""
 _POSSESSIVE = r"(?:my|your|his|her|their|our)"
 _MARKING = r"(?:badge|label|card|plaque|plate|sign|nameplate|tablet|roster|inscription|placard|stone)"
 _MARKED_SUBJECT = rf"(?:the|an?|{_POSSESSIVE})\s+(?:[\w'-]+\s+)?{_MARKING}"
-_PRINTED_LABEL = re.compile(
+_PRINTED_LABEL = lazy_compile(
     rf"{_STATEMENT_START}(?P<surface>{_MARKED_SUBJECT})\s+"
     r"(?:read|bore|displayed|proclaimed|listed|showed|said)\s*(?:[:=]\s*)?$", re.I)
-_EXPLICIT_NAME = re.compile(
+_EXPLICIT_NAME = lazy_compile(
     rf"{_STATEMENT_START}(?:{_POSSESSIVE}\s+(?:full\s+)?name\s+(?:was|is)|"
     rf"{_MARKED_SUBJECT}(?:\s+on\s+{_MARKED_SUBJECT})?\s+(?:clearly\s+)?(?:gave|listed|recorded|identified|named)\s+"
     rf"(?:{_POSSESSIVE}\s+(?:full\s+)?name|him|her|them)\s+as)\s+$", re.I)
-_QUOTED_ASSIGNMENT = re.compile(
+_QUOTED_ASSIGNMENT = lazy_compile(
     rf"{_STATEMENT_START}(?:they|she|he|we|I)\s+(?:called|addressed)\s+"
     r"(?:him|her|them|me|us|you)\s+(?:as\s+)?$", re.I)
-_PRINTED_POST = re.compile(
+_PRINTED_POST = lazy_compile(
     rf"{_STATEMENT_START}{_MARKED_SUBJECT}\s+listed (?:the bearer['’]s|the) post(?: of [^.!?]+)?\.\s*"
     rf"(?:it|{_MARKED_SUBJECT}) read\s*$", re.I)
 
 
 # The naming clause can extend through a completed past event. An instruction
 # with a prospective time clause ("March until I give the signal") stays open.
-_PAST_NAME_DURATION = re.compile(
+_PAST_NAME_DURATION = lazy_compile(
     r"\s+(?:until|(?:long\s+)?after)\s+(?:she|he|they|we|I)\s+"
     r"(?:had\s+(?:been|gone|left|[a-z]+ed)|left|was|were)\b", re.I)
-_PRINTED_ROLE = re.compile(
+_PRINTED_ROLE = lazy_compile(
     r"(?:personal|senior|consulting|research|field|relief)\s+"
     r"(?:physician|assistant|liaison)(?:\s+(?:temporarily\s+)?(?:assigned|reassigned))?\s+to", re.I)
 # In a naming or inscription predicate the assertion itself must be true.
-_TITLE_IDENTITY = re.compile(
+_TITLE_IDENTITY = lazy_compile(
     rf"\s+(?:appear(?:ed|s)\s+on\s+{_MARKED_SUBJECT}\b|"
     rf"(?:was|were|is)\s+(?:{_POSSESSIVE}\s+(?:full\s+)?name|"
     r"(?:the|an?)\s+(?:minister|doctor))\b)")
@@ -9925,7 +9926,7 @@ _REGULAR_PAST = (r"(?:answered|arrived|bolted|carried|cleaned|closed|delivered|e
                  rf"referred{_PERSONAL_REFERENCE}|rescued|returned|signed|unlocked|waited|walked|welcomed|worked)")
 _PARTICIPLE = (rf"(?:{_REGULAR_PAST}|brought|caught|come|found|gone|heard|held|kept|left|made|"
                rf"met|put|read|said|sat|seen|spoken|swept|stood{_STAND_COMPLEMENT}|taken|told|written)")
-_TITLE_ACTION = re.compile(
+_TITLE_ACTION = lazy_compile(
     rf"\s+(?:{_ACTION_MODIFIER}\s+)*(?:(?:did|does|do)(?:\s+not|n['’]t)?\s+"
     rf"(?:{_ACTION_MODIFIER}\s+)*{_ACTION_BASE}|"
     rf"(?:was|were|is|are)(?:\s+not|n['’]t)?\s+(?:{_ACTION_MODIFIER}\s+)*"
@@ -9943,15 +9944,15 @@ _MODAL = r"(?:may|might|would|could)"
 _CLAUSE_SUBJECT = rf"(?:it|{_REPORTING_SUBJECT})"
 _OBJECT_NOUN = (rf"(?:the|an?|{_POSSESSIVE})\s+"
                 r"(?:(?!(?:and|or|but|if|that|which|who|whom)\b)[a-z]+\s+){1,4}")
-_SUBORDINATE_MODAL = re.compile(
+_SUBORDINATE_MODAL = lazy_compile(
     rf"\s+{_OBJECT_NOUN}(?:(?:that|which|who|whom)\s+(?:{_CLAUSE_SUBJECT}\s+)?|"
     rf"{_CLAUSE_SUBJECT}\s+)(?P<modal>{_MODAL})\s+[a-z]+\b")
-_REPORTED_MODAL = re.compile(
+_REPORTED_MODAL = lazy_compile(
     rf"\s+(?:that\s+)?{_CLAUSE_SUBJECT}\s+(?P<modal>{_MODAL})\s+[a-z]+\b")
 
 # A particle and a role complement can predicate adoption of the expression
 # itself ("took off as a name"). Its grammatical subject need not be a person.
-_LABEL_COMPLEMENT = re.compile(
+_LABEL_COMPLEMENT = lazy_compile(
     # Particles and predicative complements ("took hold", "looked promising")
     # can precede a subject role. A determiner starts a separate object.
     rf"\s+(?P<before_role>(?:(?!(?:an?|the|{_POSSESSIVE}|me|him|them|it|us|you|she|he|they|"
@@ -9961,7 +9962,7 @@ _LABEL_COMPLEMENT = re.compile(
 # In these transitive frames the proposed role belongs to the object.
 # A direct quotation arrives as "quoted words". Keep "read well as a name"
 # and "looked promising as a name" available as descriptions of the subject.
-_LABELED_OBJECT = re.compile(
+_LABELED_OBJECT = lazy_compile(
     r"(?:(?:write|writes|wrote|written|writing)(?: down)?|put (?:down|forward)|"
     r"(?:read|reads|reading) out) (?!(?:down|itself)\b)[a-z]+(?: [a-z]+)*|"
     r"(?:say|said|speak|speaks|spoke|spoken|speaking|read|reads|reading) "
@@ -9971,7 +9972,7 @@ _LABELED_OBJECT = re.compile(
 # A bare "caught on", including a time or place adjunct, can describe
 # adoption. A prepositional object and a second, physical result sharing the
 # subject distinguish a person snagging on something.
-_CAUGHT_ON = re.compile(r"\s+on\b")
+_CAUGHT_ON = lazy_compile(r"\s+on\b")
 _GARMENT = rf"{_POSSESSIVE}\s+(?:coat|sleeve|shirt|belt|jacket|dress|skirt|cloak)\b"
 _RESCUER = rf"(?:{_REPORTING_SUBJECT}|(?:two|three|several|both)\s+[a-z]+)"
 _ATTACHMENT_PARTICIPLE = (
@@ -9979,7 +9980,7 @@ _ATTACHMENT_PARTICIPLE = (
     rf"(?:dangling|hanging)\s+(?:there\s+)?(?:by|from)\s+{_POSSESSIVE}\s+[a-z]+)"
     rf"(?:\s+(?:as|while|when|before|until)\s+(?:{_REPORTING_SUBJECT}|it)\s+"
     r"(?:[a-z]+\s+){0,5}[a-z]+)?")
-_ATTACHMENT_RESULT = re.compile(
+_ATTACHMENT_RESULT = lazy_compile(
     rf"\s+on\s+(?:the|an?|{_POSSESSIVE})\s+(?:"
     r"(?:[\w'-]+\s+){1,4}"
     r"and\s+(?:(?:dangled?|hang|hung|stay(?:ed)? suspended)\s+(?:there\s+)?"
@@ -9989,20 +9990,20 @@ _ATTACHMENT_RESULT = re.compile(
     rf"(?:(?:struggled?\s+to\s+)?free|tear|tore)\s+{_GARMENT}|"
     r"(?:freed? (?:himself|herself|themselves)|pull(?:ed)? (?:himself|herself|themselves) free))\b|"
     rf"(?:[\w'-]+\s+){{0,3}}[\w'-]+(?P<participle_aside>,\s+{_ATTACHMENT_PARTICIPLE})(?=$|[,;:—(]))")
-_REFERENCE_CORRECTION = re.compile(r"(?:the|that|this) name (?:instead )?refer(?:red|s) to\b", re.I)
+_REFERENCE_CORRECTION = lazy_compile(r"(?:the|that|this) name (?:instead )?refer(?:red|s) to\b", re.I)
 
-_UNASSERTED = re.compile(
+_UNASSERTED = lazy_compile(
     r"\b(?:if|unless|whether|perhaps|supposedly|reportedly|allegedly|apparently|"
     r"supposed|rumou?red|mistakenly|incorrectly|according to|or so|as though|"
     rf"was said to|{_MODAL})\b", re.I)
 _FICTION = r"(?:imagined|fictional|fictitious|imaginary|hypothetical|purported|alleged|unconfirmed|unverified|made[- ]up|invented)"
-_FICTIONAL_MARKING = re.compile(rf"\b{_FICTION}\b", re.I)
-_FICTIONAL_FRAME = re.compile(
+_FICTIONAL_MARKING = lazy_compile(rf"\b{_FICTION}\b", re.I)
+_FICTIONAL_FRAME = lazy_compile(
     rf"\b(?:in|within|from|during)\s+(?:(?:an?|the|{_POSSESSIVE})\s+)?"
     r"(?:(?!(?:to|of|about|by|the|an?|and|that|he|she|they|his|her)\b)[a-z]+\s+){0,3}"
     rf"(?:dreams?|imagination|mind|fantas(?:y|ies)|fiction|stor(?:y|ies)|novel|tale|{_FICTION})\b"
     rf"|\b{_FICTION}\s+(?:name|identity|character)\b", re.I)
-_REPORT_AFTER_STOP = re.compile(
+_REPORT_AFTER_STOP = lazy_compile(
     r"(?i:(?:or so|according to|but only|as if)\b|"
     r"(?:this|that|it) (?:was|is) (?:a lie|untrue|false|only a dream)\b)|"
     rf"(?i:so\s+)?{_REPORTING_SUBJECT}\s+(?:[\w'-]+ly\s+)?"
@@ -10010,25 +10011,25 @@ _REPORT_AFTER_STOP = re.compile(
 # A retrospective qualification needs a referent. A different allegation,
 # a different rehearsal event, or weather in a dream says nothing about the
 # preceding assertion. Keep the evidence within the following sentence.
-_NOMINAL_REPORT = re.compile(
+_NOMINAL_REPORT = lazy_compile(
     r"(?:this|that|it) (?:was|is) (?:(?:only|merely|just|simply) )?"
     rf"(?:(?:the |an? )?(?:[\w'-]+ ){{0,2}}[\w'-]+['’]s |{_POSSESSIVE} |the |an? )?"
     r"(?:(?:unverified|unconfirmed|unsupported) )?(?:claim|allegation|supposition|guess|invention)"
     rf"(?: (?:by|from) {_REPORTING_SUBJECT})?\s*[.!?]", re.I)
 _LETTERING = r"(?:letters?|lettering|words?|name|inscription)"
-_IMAGINED_WORDS = re.compile(
+_IMAGINED_WORDS = lazy_compile(
     rf"(?:those|these) (?:{_LETTERING} (?:existed|were) only (?:in|within) "
     rf"(?:{_POSSESSIVE}|the) (?:imagination|dream)\b|"
     rf"were (?:only |merely |just )?the {_LETTERING} "
     rf"(?:(?:that|which) )?{_REPORTING_SUBJECT} (?:had )?imagined"
     rf"(?: on {_MARKED_SUBJECT})?\s*[.!?])", re.I)
 _REHEARSAL = r"(?:in|during) (?:(?:the|a) )?(?:dress )?rehearsal\b"
-_REHEARSAL_FRAME = re.compile(_REHEARSAL, re.I)
+_REHEARSAL_FRAME = lazy_compile(_REHEARSAL, re.I)
 _MARKING_PREDICATE = r"(?:bear|bore|read|show(?:ed)?|display(?:ed)?|spell(?:ed)?)"
 _REFERENCED_MARK = rf"{_MARKING_PREDICATE}\s+(?:that|those|these|the|this)\s+{_LETTERING}\b"
-_RESTRICTED_MARK = re.compile(
+_RESTRICTED_MARK = lazy_compile(
     rf"it\s+{_REFERENCED_MARK}\s+only\s+{_REHEARSAL}", re.I)
-_FRAME_REFERENCE = re.compile(
+_FRAME_REFERENCE = lazy_compile(
     rf"\s*(?:[.!?]|,?\s*(?:(?:that|this)\s+(?:is|was)\b|"
     rf"(?:the\s+(?:{_MARKING}|{_LETTERING}))\b|"
     rf"it\s+{_REFERENCED_MARK}|"
@@ -10037,13 +10038,13 @@ _FRAME_REFERENCE = re.compile(
 # qualify the observer's sight alone. Require the real counterpart to be
 # blank and bind both surface mentions to the asserted inscription.
 _SURFACE_REFERENCE = rf"(?:it|{_MARKED_SUBJECT})"
-_CONTRAST_SEPARATOR = re.compile(
+_CONTRAST_SEPARATOR = lazy_compile(
     r"(?:\s*[.!]\s+|(?:,\s*(?:and|but|yet)|;\s*(?:and|but|yet)?|\s+(?:and|but))\s+)", re.I)
-_RESTRICTED_PERCEPTION = re.compile(
+_RESTRICTED_PERCEPTION = lazy_compile(
     rf"only\s+(?:{_FICTIONAL_FRAME.pattern}|{_REHEARSAL})"
     rf"\s*,?\s*(?:could|did)\s+{_REPORTING_SUBJECT}\s+(?:see|read)\s+"
     rf"(?:those|these|that|this)\s+{_LETTERING}\s+on\s+({_SURFACE_REFERENCE})\b", re.I)
-_REAL_BLANK_SURFACE = re.compile(
+_REAL_BLANK_SURFACE = lazy_compile(
     rf"in (?:waking life|real life|reality),?\s+({_SURFACE_REFERENCE})\s+"
     rf"(?:(?:was|is)\s+blank|(?:bore|bears|had|has)\s+no\s+{_LETTERING})\b", re.I)
 # A real, earlier marking can explain why the same surface is blank now.
@@ -10056,23 +10057,23 @@ _ERASURE = r"(?:erased|destroyed|removed|scraped|sanded|rubbed|wiped|painted ove
 _WEATHERING = (
     r"(?:had\s+(?:worn|faded|weathered|washed|flaked|peeled|rusted)|"
     r"wore|faded|weathered|washed|flaked|peeled|rusted)(?:\s+(?:away|off|out))?")
-_MARK_HISTORY = re.compile(
+_MARK_HISTORY = lazy_compile(
     rf"(?:(?P<actor>{_REPORTING_SUBJECT}|(?i:someone))\s+(?:(?:himself|herself|had|already)\s+)*"
     rf"(?:{_ERASURE}(?:\s+(?:away|off|out))?|remembered|recalled)\s+{_SPECIFIC_LETTERS}|"
     rf"(?i:{_RECALLED_LETTERS})\s+(?:(?:had been|was|were)\s+{_ERASURE}(?:\s+(?:away|out))?|{_WEATHERING})|"
     rf"(?P<surface>(?i:{_SURFACE_REFERENCE}))\s+(?:had been|was) stripped of its {_LETTERING})\b")
-_HISTORY_LOCATION = re.compile(rf"\s+(?:from|on|off)\s+({_SURFACE_REFERENCE})\b", re.I)
-_HISTORY_CONTENT = re.compile(r"(?:\s+reading|,?\s+(?:which|that)\s+(?:read|said))\s+", re.I)
+_HISTORY_LOCATION = lazy_compile(rf"\s+(?:from|on|off)\s+({_SURFACE_REFERENCE})\b", re.I)
+_HISTORY_CONTENT = lazy_compile(r"(?:\s+reading|,?\s+(?:which|that)\s+(?:read|said))\s+", re.I)
 _INSCRIPTION_QUOTE_PAIRS = frozenset((*_DOUBLE_QUOTE_PAIRS, *_SINGLE_QUOTE_OPEN_CLOSE.items()))
-_HISTORY_SITE = re.compile(
+_HISTORY_SITE = lazy_compile(
     r"\s+(?P<site>(?:at|in|by|near|beside|behind|outside|inside)\s+the\s+[\w'-]+)\b", re.I)
 _HISTORY_PAST_VERB = (
     r"(?:[a-z]+ed|began|built|came|chose|fell|found|gave|got|grew|kept|"
     r"led|left|lost|made|met|put|ran|rose|said|saw|sent|set|sold|spent|stood|took|told|went|won|wrote)")
-_HISTORY_SUBJECT = re.compile(
+_HISTORY_SUBJECT = lazy_compile(
     rf"\s+{_REPORTING_SUBJECT}\s+(?:{_MODAL}|did|was|were|had|{_HISTORY_PAST_VERB})\b")
-_HISTORY_TIME_CLAUSE = re.compile(r"\s+(?:(?:long|shortly)\s+)?(?:before|after|when|since|while)\b", re.I)
-_HISTORY_TIME = re.compile(
+_HISTORY_TIME_CLAUSE = lazy_compile(r"\s+(?:(?:long|shortly)\s+)?(?:before|after|when|since|while)\b", re.I)
+_HISTORY_TIME = lazy_compile(
     r"(?:\s*[.!]?$|\s+(?:during|yesterday|(?:the )?(?:last|previous|following)|"
     r"(?:(?:the|a|one) )?(?:day|week|month|year)s? (?:before|earlier|ago)|"
     rf"(?:from|in) {_POSSESSIVE} (?:youth|childhood)|"
@@ -10080,7 +10081,7 @@ _HISTORY_TIME = re.compile(
     r"(?:storms?|fire|flood|rain|salt air|wind|weather|decades?|years?|winters?)|"
     r"over (?:the )?(?:years?|winters?|decades?|centuries|time)|"
     r"as (?:it|they) had|(?:he|she|they) (?:remembered|recalled) from)\b)", re.I)
-_NEGATION = re.compile(r"\b(?:no|not|never|neither|nowhere|nobody|failed to)\b|n['’]t\b", re.I)
+_NEGATION = lazy_compile(r"\b(?:no|not|never|neither|nowhere|nobody|failed to)\b|n['’]t\b", re.I)
 
 # Require a complete description of the physical marking. A preposition
 # alone also introduces guesses, accounts and imaginary settings.
@@ -10093,11 +10094,11 @@ _PLACE_OR_MEDIUM = (r"(?:ink|enamel|letter(?:s|ing)|handwriting|capitals|italics
 # An explicitly spatial relation takes an ordinary landmark. The more
 # ambiguous "in", "under" and "with" also need a physical medium or surface.
 _MODIFIER = r"(?!(?:about|of|from|that|as|who|he|she|they|was|were|is|are)\b)[a-z]+[ -]"
-_MARKING_OBJECT = re.compile(rf"(?:{_MODIFIER})*{_PLACE_OR_MEDIUM}")
-_LANDMARK = re.compile(rf"(?:the|an?|{_POSSESSIVE})\s+(?:{_MODIFIER}){{0,2}}[a-z]+")
+_MARKING_OBJECT = lazy_compile(rf"(?:{_MODIFIER})*{_PLACE_OR_MEDIUM}")
+_LANDMARK = lazy_compile(rf"(?:the|an?|{_POSSESSIVE})\s+(?:{_MODIFIER}){{0,2}}[a-z]+")
 _MANNER = r"(?:awkwardly|unevenly|evenly|neatly|faintly|crookedly|boldly|clearly|prominently|legibly)"
 _DEGREE = r"(?:slightly|quite|rather|a little)"
-_CORROBORATION = re.compile(
+_CORROBORATION = lazy_compile(
     r"as (?:the|an?|her|his|their) (?:original |surviving )?"
     r"(?:photograph|photo|rubbing|record|records|copy|inscription) "
     r"(?:confirm(?:ed|s)?|show(?:ed|s)?|prove(?:d|s)?)")
@@ -10444,9 +10445,11 @@ def is_attested_destination_cut(left, right, *, punctuation=SEAM_PUNCTUATION, ev
 # Every affirmative title reading needs a narrative marking/assignment or a
 # sentence-initial title. Removing the terminal anchors also finds frames
 # completed partway through a paragraph. A hit only requests the exact check.
-_TITLE_FRAME_STARTS = tuple(re.compile(frame.pattern.removesuffix("$"), frame.flags)
+# Keep re.I explicit here so reading frame.flags never forces eager compile at
+# import time; test_lazy_regex checks these flags stay in sync with the frames.
+_TITLE_FRAME_STARTS = tuple(lazy_compile(frame.pattern.removesuffix("$"), re.I)
                            for frame in (_EXPLICIT_NAME, _PRINTED_LABEL, _PRINTED_POST, _QUOTED_ASSIGNMENT))
-_TITLE_AT_STATEMENT_START = re.compile(
+_TITLE_AT_STATEMENT_START = lazy_compile(
     _STATEMENT_START + r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES | {"rev"})) + r")\.", re.I)
 
 
@@ -10506,13 +10509,13 @@ def get_admitted_segment_cut(records, index, *, quoted_must_be_spoken,
 
 # Spoken rows drop every mark a PAIRED convention opens or closes with, so the
 # saved-prefix comparison strips exactly those (#2730).
-_CHECKPOINT_QUOTE_MARK = re.compile("[" + re.escape("".join(sorted(_PAIRED_QUOTE_CHARS))) + "]")
+_CHECKPOINT_QUOTE_MARK = lazy_compile("[" + re.escape("".join(sorted(_PAIRED_QUOTE_CHARS))) + "]")
 # A closer can end a spoken row right before the narrator's punctuation.
-_CHECKPOINT_CLOSER_BEFORE_PUNCTUATION = re.compile(
+_CHECKPOINT_CLOSER_BEFORE_PUNCTUATION = lazy_compile(
     "[" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "](?=[.,!?;:])")
 # Retained single-quote closers stay in the spoken row, so a split before
 # trailing punctuation adds a space there too (`stairs’` + `, he`).
-_CHECKPOINT_SINGLE_CLOSER_BEFORE_PUNCT = re.compile(
+_CHECKPOINT_SINGLE_CLOSER_BEFORE_PUNCT = lazy_compile(
     "(?<=[" + re.escape("".join(sorted(_SINGLE_QUOTE_OPEN_CLOSE.values()))) + "])(?=[.,!?;:])")
 
 
@@ -10663,10 +10666,10 @@ def _get_checkpoint_word_end(rows, cursor, source, model_system, *, final=False)
     return None
 
 
-_TYPED_APOSTROPHE = re.compile(r"[^']?(?:[^\W_]|(?<=\w)[_*]|\.)'[^\W\d_]")  # `boy's`, `_Tern_'s`, `Co.'s`
+_TYPED_APOSTROPHE = lazy_compile(r"[^']?(?:[^\W_]|(?<=\w)[_*]|\.)'[^\W\d_]")  # `boy's`, `_Tern_'s`, `Co.'s`
 
 
-_COPY_OUTER_MARK = re.compile("[“”]")
+_COPY_OUTER_MARK = lazy_compile("[“”]")
 
 
 def _read_single_marks(text, is_cut, next_head):
@@ -10708,7 +10711,7 @@ def _read_single_marks(text, is_cut, next_head):
     return BookMarks(text, "".join(copy), tuple(doubts), text)
 
 
-_TURNED_APOSTROPHE = re.compile(r"‘(?=em\b)")  # Word processors turn the first mark of `’em` over.
+_TURNED_APOSTROPHE = lazy_compile(r"‘(?=em\b)")  # Word processors turn the first mark of `’em` over.
 _CARRIED_LEAD = "So, "  # What stands for the start of a speech that a chunk before left open.
 
 
@@ -11131,10 +11134,10 @@ def validate_segment_for_controls(
 
 # Keep a run intact until its word position identifies the source turns.
 # One ellipsis can itself contain spaced periods or several glyphs.
-_REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
-_REPLY_PAUSE = re.compile(
+_REPLY_ELLIPSIS = lazy_compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
+_REPLY_PAUSE = lazy_compile(
     r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
-_SINGLE_PAUSE_DASH = re.compile(r"([—–-])\s*’")
+_SINGLE_PAUSE_DASH = lazy_compile(r"([—–-])\s*’")
 
 
 def _get_pause_row_texts(rows, regions):
@@ -11178,7 +11181,7 @@ def _get_pause_groups(match, window, tail, head):
     return groups
 
 
-_MARK_RUN = re.compile(r"[^\w\s]+(?:\s+[^\w\s]+)*")
+_MARK_RUN = lazy_compile(r"[^\w\s]+(?:\s+[^\w\s]+)*")
 _QUOTE_DELIMITERS = frozenset(QUOTE_MARKS) | _PAIRED_CLOSERS
 
 
@@ -12380,7 +12383,7 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
         source_cut=source_cut, check_added_runs=check_added_runs)
 
 
-_DASH_CHECKPOINT_SEPARATOR = re.compile(r"(?<![^\W_])[—–,]|[—–,](?![^\W_])")
+_DASH_CHECKPOINT_SEPARATOR = lazy_compile(r"(?<![^\W_])[—–,]|[—–,](?![^\W_])")
 
 
 def _matches_older_dash_rows(rows, chunk, analysis):
@@ -12702,8 +12705,8 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     return match_from(0, 0)
 
 
-_GLUED_GUILLEMET_PAUSE = re.compile(r"[«»]\s*((?:…|\.{3}|[?!])[…?!]*)\s*[«»](?=[^\s.,;:!?…«»])")
-_GUILLEMET_PAIR = re.compile("[«»]([^«»]*)[«»]")
+_GLUED_GUILLEMET_PAUSE = lazy_compile(r"[«»]\s*((?:…|\.{3}|[?!])[…?!]*)\s*[«»](?=[^\s.,;:!?…«»])")
+_GUILLEMET_PAIR = lazy_compile("[«»]([^«»]*)[«»]")
 
 
 def _get_rows_with_spoken_glued_pauses(rows, chunks):
@@ -13932,7 +13935,7 @@ def _get_placed_rows_end(source_text, entries):
     return end
 
 
-_ROW_WORDS = re.compile(r"\w+(?:['’-]\w+)*")
+_ROW_WORDS = lazy_compile(r"\w+(?:['’-]\w+)*")
 
 
 def _get_unsourced_entry_number(source_text, entries):
@@ -14167,7 +14170,7 @@ ENTRY_TYPE_NAMES = frozenset({"SPOKEN", "NARRATION", "NARRATIVE", "DIALOGUE"})
 # the batch burns its retries and the line ships as UNKNOWN. Measured
 # 2026-09-20: the A3B IQ3_XXS adapter did it on 79 of 663 PDNC rows (12%),
 # IQ1_M on 52. The head is a name WE wrote, so undoing the echo is exact.
-_ROSTER_ALIAS_ECHO = re.compile(r"^(.*\S)\s*\(also:.*\)\s*$", re.DOTALL)
+_ROSTER_ALIAS_ECHO = lazy_compile(r"^(.*\S)\s*\(also:.*\)\s*$", re.DOTALL)
 
 
 def strip_roster_alias_echo(speaker):
@@ -14201,19 +14204,19 @@ NAME_ATTESTATION_UNVERIFIABLE = "unverifiable"
 # only once or twice keeps an empty roster (same roster outcome as main, which
 # admitted no uncased name at all).
 UNCASED_MIN_NAME_ATTESTATIONS = 3
-_UNSPACED_SCRIPT_RE = re.compile(
+_UNSPACED_SCRIPT_RE = lazy_compile(
     r"[\u3005\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
     r"\uf900-\ufaff\uff65-\uff9f\U00020000-\U0002ffff"
     r"\u0e00-\u0e7f\u0e80-\u0eff\u1000-\u109f\u1780-\u17ff]"
 )
-_ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]")
-_HEBREW_CHAR_RE = re.compile(r"[\u0590-\u05ff]")
-_HANGUL_CHAR_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
+_ARABIC_CHAR_RE = lazy_compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]")
+_HEBREW_CHAR_RE = lazy_compile(r"[\u0590-\u05ff]")
+_HANGUL_CHAR_RE = lazy_compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 # Unvocalized proclitic prefixes: Arabic (wa/fa + bi/li/ka) and Hebrew (ve/she + be/le/ke/me/ha).
-_ARABIC_PREFIX_RE = re.compile(r"(?:[وف]?[بلك]|[وف])$")
-_HEBREW_PREFIX_RE = re.compile(r"(?:[וש]?[בלכמה]|[וש])$")
+_ARABIC_PREFIX_RE = lazy_compile(r"(?:[وف]?[بلك]|[وف])$")
+_HEBREW_PREFIX_RE = lazy_compile(r"(?:[וש]?[בלכמה]|[וש])$")
 # Korean honorifics and postpositional particles attached without a space.
-_KOREAN_SUFFIX_RE = re.compile(
+_KOREAN_SUFFIX_RE = lazy_compile(
     r"(?:씨|님|군|양)?"
     r"(?:(?:이시다|이셨다|이셔서|이시며|이시고|이시라|이신|이시|인)|"
     r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
@@ -14221,7 +14224,7 @@ _KOREAN_SUFFIX_RE = re.compile(
 )
 # A consonant-final given name can insert 이 before a particle.
 # Keep this distinct from the subject particle 이 and the honorifics above.
-_KOREAN_EPENTHETIC_SUFFIX_RE = re.compile(
+_KOREAN_EPENTHETIC_SUFFIX_RE = lazy_compile(
     r"이(?:께서|에게서|에게|한테서|한테|로부터|부터|까지|보다|처럼|하고|마저|조차|라고|라서|여서|였다|[가를의에로와랑야께])[은는도만]?"
 )
 # The source-tag regex shares the dotted title vocabulary with sentence
@@ -14291,7 +14294,7 @@ _NUMBER_WORDS = frozenset({
     "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
     "seventeen", "eighteen", "nineteen", "twenty", "hundred", "thousand",
 })
-_INTERJECTION_NAME = re.compile(r"(?:a+h+|o+h+|u+h+|h+m+|h+a+|w+o+w+)", re.IGNORECASE)
+_INTERJECTION_NAME = lazy_compile(r"(?:a+h+|o+h+|u+h+|h+m+|h+a+|w+o+w+)", re.IGNORECASE)
 
 
 def is_weak_sentence_name(name):
@@ -14566,7 +14569,7 @@ _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + _COMBINING_MARK_CHARS + r"-]*
 # _TAG_DOTTED_TITLE is defined above from DOTTED_TITLE_PREFIXES (#2386, Rule 15).
 # St. may also introduce a direct tag, but only with a titled match.
 _TAG_ALIAS_TITLE = r"st\."
-_DOTTED_TITLE_START = re.compile(rf"^(?:{_TAG_DOTTED_TITLE}|{_TAG_ALIAS_TITLE})[ \t]", re.IGNORECASE)
+_DOTTED_TITLE_START = lazy_compile(rf"^(?:{_TAG_DOTTED_TITLE}|{_TAG_ALIAS_TITLE})[ \t]", re.IGNORECASE)
 # A name is never a bare known dotted title. When the words after "Mr. Vale"
 # do not complete a tag ("says Mr. Vale with the air of a man,"), the matcher
 # used to back off to the bare title and read "Mr" as the whole name, with
@@ -14604,12 +14607,12 @@ _SOURCE_TAG_VERBS = (
 )
 # The subject and reporting verb must belong to this quotation; a tag in a
 # preceding sentence or beside a neighbouring quote cannot lend its role.
-_AUTO_SPEECH_LEAD = re.compile(
+_AUTO_SPEECH_LEAD = lazy_compile(
     rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_SPEECH_VERB})\b\s*(?:[,:]\s*)?$")
 _AUTO_REPORTING_VERB = rf"(?:{_SOURCE_TAG_VERBS}|yelled|yells)"
-_AUTO_REPORTED_LEAD = re.compile(
+_AUTO_REPORTED_LEAD = lazy_compile(
     rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})\s*[,:]\s*$")
-_AUTO_SPEECH_TAIL = re.compile(
+_AUTO_SPEECH_TAIL = lazy_compile(
     rf"^\s*(?:[,;:]\s*)?(?:{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})"
     rf"|(?i:{_AUTO_REPORTING_VERB})\s+{_REPORTING_SUBJECT})(?=\s*[,.;:!?]|\s*$)")
 # Unicode words and explicit nominal subjects share the same bounded tag
@@ -14620,15 +14623,15 @@ _AUTO_READING = (r"reads?\s+(?:(?:the|an?|his|her|their)\s+(?:[\w’'-]+\s+){1,3
                  r"(?:aloud|out\s+loud)(?:\s+from\s+(?:the|an?)\s+[\w’'-]+)?")
 _AUTO_TAG_VERB = rf"(?i:{_AUTO_REPORTING_VERB}|{_AUTO_READING})"
 _AUTO_SUBJECT_VERB = rf"(?P<subject>{_AUTO_TAG_SUBJECT}){_AUTO_TAG_ADVERB}\s+{_AUTO_TAG_VERB}{_AUTO_TAG_ADVERB}"
-_AUTO_GROUNDED_LEAD = re.compile(rf"\b{_AUTO_SUBJECT_VERB}\s*(?:[:,]\s*)?$")
-_AUTO_GROUNDED_TAIL = re.compile(
+_AUTO_GROUNDED_LEAD = lazy_compile(rf"\b{_AUTO_SUBJECT_VERB}\s*(?:[:,]\s*)?$")
+_AUTO_GROUNDED_TAIL = lazy_compile(
     rf"^\s*(?:[,;:]\s*)?(?:{_AUTO_SUBJECT_VERB}|{_AUTO_TAG_VERB}\s+(?P<inverted>{_AUTO_TAG_SUBJECT}){_AUTO_TAG_ADVERB})"
     rf"(?=\s*[,.;:!?]|\s*$)")
 # A modifier has a following noun, which can itself govern a finite verb.
 # A finite predicate directly after the closing mark instead has a quoted subject.
 _AUTO_AUXILIARY = rf"(?:{_MODAL}|will|shall|can|must|is|are|was|were|had|has)"
 _AUTO_FINITE_VERB = rf"(?:{_HISTORY_PAST_VERB}|{_AUTO_AUXILIARY}|stuck|rang|broke|shut|hung|lay)"
-_AUTO_FINITE_PREDICATE = re.compile(rf"^\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_FINITE_VERB}\b", re.I)
+_AUTO_FINITE_PREDICATE = lazy_compile(rf"^\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_FINITE_VERB}\b", re.I)
 
 
 # High-precision allowlist for native Auto noun-modifier quotes (#3261).
@@ -14652,11 +14655,11 @@ _AUTO_DUAL_USE_NOUNS = frozenset({
 _AUTO_MENTAL_NOUNS = frozenset({"fear", "feeling", "idea", "thought", "worry"})
 # No "sound" here: `a "Bang!" sound` is a noise, and nobody says it.
 _AUTO_MEDIA_NOUNS = frozenset({"voice"})
-_AUTO_UTTERANCE_HEAD = re.compile(
+_AUTO_UTTERANCE_HEAD = lazy_compile(
     r"^[ \t]+(?:(?:battle|war|rallying|desperate|distress)[ \t]+)?(?P<head>[a-z]+)(?![\w’'-])", re.I)
 # Retain the relative-clause label rule for native Auto while older policies
 # keep their saved reading via earlier_reading=True.
-_AUTO_LABEL_RELATIVE = re.compile(
+_AUTO_LABEL_RELATIVE = lazy_compile(
     r"\s+(?:[a-z]+\s+)?(?:(?:button|lever|mode|sign|label|icon|field|experiment)s?|box(?:es)?)"
     r"\s+(?:that|which)\b", re.I)
 
@@ -14727,7 +14730,7 @@ _AUTO_WRITTEN_VERB_WORDS = (
     r"ink|chalk|crayon|pencil|paint|watercolou?r|charcoal|neon|bronze|marble|granite|cardboard|brass|parchment|"
     r"handwriting|handwritten|spray-?painted|typewritten|bold|italic(?:s)?|capitals?"
 )
-_AUTO_WRITTEN_VETO = re.compile(
+_AUTO_WRITTEN_VETO = lazy_compile(
     rf"(?<![\w’'-])(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_TEXT_PART_WORDS}|{_AUTO_WRITTEN_VERB_WORDS})(?![\w’'-])|"
     r"(?:['’]s|\b(?:the|his|her|their|its|my|our|your|old|last))\s+will(?![\w’'-])|"
     r"\b(?:on|onto|across|against|along|above|upon|stuck\s+to|pinned\s+to|nailed\s+to|taped\s+to|"
@@ -14737,7 +14740,7 @@ _AUTO_WRITTEN_VETO = re.compile(
     r"(?<![\w’'-])statements?(?![\w’'-])",
     re.I,
 )
-_AUTO_FIGURATIVE_VETO = re.compile(
+_AUTO_FIGURATIVE_VETO = lazy_compile(
     r"\b(?:ages|centuries|dreams?|ears?|fictional|generations?|heads?|hearts?|imaginary|imaginations?|memor(?:y|ies)|minds?|"
     r"nightmares?|skulls?|souls?|thoughts?|years|childhood|the\s+past)\b",
     re.I,
@@ -14771,25 +14774,25 @@ _AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | froze
     "arguably doubtful doubtless evidently granted hopefully potentially reputedly "
     "once whenever wherever "
     "android chrome excel firefox linux outlook safari slack reuters variety vogue punch".split())
-_AUTO_WRITTEN_WORD_RE = re.compile(
+_AUTO_WRITTEN_WORD_RE = lazy_compile(
     rf"(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_TEXT_PART_WORDS}|{_AUTO_WRITTEN_VERB_WORDS}|"
     r"wood|wooden|stone|paper|metal|brass|plastic|glass|will)",
     re.I,
 )
-_AUTO_ROMAN_NUMERAL_RE = re.compile(r"(?:II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|[IVXLC]{2,})")
+_AUTO_ROMAN_NUMERAL_RE = lazy_compile(r"(?:II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|[IVXLC]{2,})")
 
-_AUTO_THREE_DOTS = re.compile(r"(?:\.[^\S\n]*){2,}\.")
-_AUTO_DOT_FOOTNOTE = re.compile(
+_AUTO_THREE_DOTS = lazy_compile(r"(?:\.[^\S\n]*){2,}\.")
+_AUTO_DOT_FOOTNOTE = lazy_compile(
     r"(?P<stop>[.!?…])(?P<closers>[\"”’')]*)"
     r"(?:[^\S\n]*(?:[*§¶†‡‖ªº¹²³⁰ⁱ⁴-⁹ᵃ-ᶻ]|\[(?:\d+|[*§¶†‡]|[a-z])\]))+(?=\s|[^\Wa-z\d_])")
 _AUTO_EXTRA_ABBREVS = _TAG_ABBREVIATIONS | frozenset({
     "mr", "mrs", "ms", "dr", "rev", "messrs", "insp", "sra", "srta", "mme", "ltd",
     "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
 })
-_AUTO_TITLE_DOT = re.compile(r"(?<![\w’'-])(?P<word>[^\W\d_]{1,6})\.(?=\s+(?P<next>[^\W\d_]+))")
-_AUTO_SENTENCE_SPLIT = re.compile(r"[.!?…][\"”’')\]]*\s+(?=\W*[^\Wa-z\d_]|$)|\n[^\S\n]*\n")
+_AUTO_TITLE_DOT = lazy_compile(r"(?<![\w’'-])(?P<word>[^\W\d_]{1,6})\.(?=\s+(?P<next>[^\W\d_]+))")
+_AUTO_SENTENCE_SPLIT = lazy_compile(r"[.!?…][\"”’')\]]*\s+(?=\W*[^\Wa-z\d_]|$)|\n[^\S\n]*\n")
 
-_AUTO_HEARD_LEAD = re.compile(
+_AUTO_HEARD_LEAD = lazy_compile(
     r"^(?P<subject>.+?)\s+(?:(?:barely|faintly|suddenly|clearly|just|only)\s+)?"
     r"(?:hears?|heard|overhears?|overheard)(?:\s+(?:barely|faintly|suddenly|clearly|just|only))?\s+$",
     re.I,
@@ -14801,7 +14804,7 @@ _AUTO_DELIVERY_ADVERB = (
     r"gravely|grimly|gruffly|harshly|hastily|hoarsely|hurriedly|immediately|impatiently|instantly|just|loudly|"
     r"nervously|only|politely|promptly|proudly|quickly|quietly|roughly|sadly|sharply|shrilly|slowly|softly|solemnly|"
     r"sternly|stiffly|suddenly|then|urgently|warmly|weakly|wearily|wildly")
-_AUTO_ISSUING_VERB = re.compile(
+_AUTO_ISSUING_VERB = lazy_compile(
     rf"^(?P<subject>.+?)\s+(?:(?:{_AUTO_DELIVERY_ADVERB})\s+)?"
     r"(?:(?P<unspecified>gave|gives|issued|issues)|"
     r"barked|barks|bawled|bellowed|bellows|called(?:\s+out)?|calls(?:\s+out)?|cried|cries|"
@@ -14822,7 +14825,7 @@ _AUTO_HEARD_PLACE_WORD = frozenset(
     "lake lane market night pew pier platform quay river rocks shed shore sky station trees trench village wharf "
     "window".split())
 _AUTO_SPOKEN_CHANNEL = frozenset({"intercom", "loudspeaker", "megaphone", "mic", "microphone", "pa", "phone", "radio", "speaker", "telephone"})
-_AUTO_HEARD_RELATIVE = re.compile(
+_AUTO_HEARD_RELATIVE = lazy_compile(
     r"\s+(?:that|which)\s+(?:burst|came|drifted|echoed|rang|rose|sounded|floated|carried|boomed|pierced|cut|"
     r"shattered|followed|woke|startled|made|stopped|reached|hit|struck)\b",
     re.I,
@@ -14837,20 +14840,20 @@ _AUTO_PHRASE_STOP = (
     r"\s*(?:[,.;:!?…]|--|[—–]|$)|\s+(?:and|before|but|until|when|while)\b|"
     r"\s+(?:just\s+)?as\s+(?:(?:he|i|she|they|we|you)|"
     rf"(?:(?:the|his|her|my|our|their|your)\s+[\w’'-]+|(?-i:[A-Z])[\w’'-]*)\s+{_HISTORY_PAST_VERB})\b")
-_AUTO_NOD_DELIVERY = re.compile(r"(?:\s*,\s*|\s+)with\s+a\s+nod\b", re.I)
-_AUTO_PLACE_STEP = re.compile(
+_AUTO_NOD_DELIVERY = lazy_compile(r"(?:\s*,\s*|\s+)with\s+a\s+nod\b", re.I)
+_AUTO_PLACE_STEP = lazy_compile(
     rf"\s+(?P<prep>{_AUTO_PLACE_PREP})\s+(?:(?:behind|beyond|inside|near|outside)\s+)?"
     rf"(?:(?:the|an?|his|her|my|our|their|your)\s+)?(?:(?!no\b)[a-z][\w’'-]*\s+){{0,2}}?(?P<head>[^\W\d_][\w’'-]*)"
     rf"(?=\s+{_AUTO_PLACE_PREP}\s|{_AUTO_NOD_DELIVERY.pattern}|{_AUTO_PHRASE_STOP})",
     re.I,
 )
-_AUTO_PHRASE_END = re.compile(_AUTO_PHRASE_STOP, re.I)
-_AUTO_SILENT_DELIVERY = re.compile(
+_AUTO_PHRASE_END = lazy_compile(_AUTO_PHRASE_STOP, re.I)
+_AUTO_SILENT_DELIVERY = lazy_compile(
     r"\b(?:hand\s+signals?|sign\s+language|silent\s+gestures?|raised\s+hand|"
     r"without\s+(?:speaking|saying\s+(?:a|one)\s+word)|before\s+(?:anyone|anybody)\s+spoke)\b",
     re.I,
 )
-_AUTO_SILENT_DELIVERY_START = re.compile(
+_AUTO_SILENT_DELIVERY_START = lazy_compile(
     r"\s*(?:[,;:—–]\s*)?(?:in\s+(?:(?:complete|total)\s+)?silence|silently|wordlessly|saying\s+nothing(?!\s+(?:else|more)\b)|"
     r"without\s+(?:a\s+(?:murmur|sound|whisper|word)(?!\s+(?:from|of)\b)|"
     r"(?:making|saying|uttering)\s+(?:anything|a\s+(?:single\s+)?(?:noise|sound|thing|word)))|"
@@ -14864,10 +14867,10 @@ _AUTO_SILENT_DELIVERY_START = re.compile(
 )
 _AUTO_TAIL_ADVERB = (
     r"(?:\s+(?:again|once\s+more|twice|loud\s+and\s+clear|clearly|faintly|loudly|sharply|softly|suddenly|for\s+miles)(?![\w’'-]))?")
-_AUTO_BARE_VOCAL_PREDICATE = re.compile(r"\s+(?:rang|echoed|sounded)\s*(?:[.!?…]|$)", re.I)
+_AUTO_BARE_VOCAL_PREDICATE = lazy_compile(r"\s+(?:rang|echoed|sounded)\s*(?:[.!?…]|$)", re.I)
 # The rest of the clause is closed as well. "Rose from the crowd" is a voice,
 # "rose from forty percent" is a poll, and "was shouted down" is no quotation.
-_AUTO_SUBJECT_AUDIBLE_TAIL = re.compile(
+_AUTO_SUBJECT_AUDIBLE_TAIL = lazy_compile(
     r"^\s+(?:"
     r"(?:burst(?:s|ed|ing)?|rang|ring(?:s|ing)?|rose|boomed|drifted|floated|wafted|sounded)"
     rf"(?=\s+{_AUTO_PLACE_PREP}\s)|"
@@ -14880,12 +14883,12 @@ _AUTO_SUBJECT_AUDIBLE_TAIL = re.compile(
     rf"){_AUTO_TAIL_ADVERB}(?![\w’'-])",
     re.I,
 )
-_AUTO_MOVED_VERB = re.compile(
+_AUTO_MOVED_VERB = lazy_compile(
     rf"\s+(?:came|echo(?:es|ed|ing)?)(?:\s+(?:back|down|out|up)(?=\s+from\b))?"
     rf"(?P<out>\s+out(?={_AUTO_PHRASE_STOP}))?(?!\s+(?:at|to|towards?|into)\b)",
     re.I,
 )
-_AUTO_THOUGHT_TAIL = re.compile(
+_AUTO_THOUGHT_TAIL = lazy_compile(
     r"^\s+(?:suddenly\s+)?(?:"
     r"(?:buzzed|burned|came|crept|crossed|darted|echoed|entered|flashed|gnawed|hit|leapt|lingered|passed|popped|"
     r"raced|ran|rang|settled|shot|spun|stayed|stole|struck|stuck|tugged|weighed)\s+"
@@ -14901,7 +14904,7 @@ _AUTO_THOUGHT_TAIL = re.compile(
     re.I,
 )
 # "Too faint to read aloud" and "impossible to read aloud" say that nobody read it.
-_AUTO_ALOUD_TAIL = re.compile(
+_AUTO_ALOUD_TAIL = lazy_compile(
     r"^\s+(?:"
     rf"(?P<done>(?:is|was|were|are)\s+(?:(?:{_AUTO_DELIVERY_ADVERB})\s+)?read"
     rf"(?:\s+(?:{_AUTO_DELIVERY_ADVERB}))?|"
@@ -14917,7 +14920,7 @@ _AUTO_ALOUD_TAIL = re.compile(
     re.I,
 )
 # "Read aloud by nobody" and "hard to read aloud, so she skipped it" take the reading back.
-_AUTO_ALOUD_PHRASE = re.compile(
+_AUTO_ALOUD_PHRASE = lazy_compile(
     r"(?:\s+(?:(?:just|only)(?:\s+(?:once|twice)\b|(?=\s+(?:at|by|in|to)\b))|"
     r"(?!(?:0|and|as|because|but|few|if|neither|never|no|nobody|none|nor|not|nowhere|only|or|so|than|that|though|unless|until|"
     r"when|which|while|without|yet|zero)\b)[\w’'-]+)){0,8}(?:\s*(?P<stop>[.!?…]|$))?", re.I)
@@ -14926,7 +14929,7 @@ _AUTO_HEDGE_ASIDE_VERB = (
     r"(?:appears?|appeared|believes?|believed|claims?|claimed|guess(?:ed|es)?|hope[ds]?|"
     r"imagine[ds]?|seems?|seemed|suppose[ds]?|thinks?|thought)"
 )
-_AUTO_UNCONFIRMED_READ = re.compile(
+_AUTO_UNCONFIRMED_READ = lazy_compile(
     rf"\b(?:{_AUTO_HEDGE_ADVERB}|but\b(?!\s+only\s+(?:once|twice)\b)|"
     r"if|in\s+(?:principle|theory)|or\s+(?:so|(?:was|were|is|are)\s+(?:it|they))|"
     rf"only\s+in\b(?!\s+(?:(?:the|an?|his|her|our|their)\s+(?:[\w’'-]+\s+)?)?"
@@ -14937,26 +14940,26 @@ _AUTO_UNCONFIRMED_READ = re.compile(
     r",\s*(?:he|i|it|she|they|we)\s+[\w’'-]+\s*[.!?…]?\s*$", re.I)
 # A comment right after the clause can take it back: "or did it?", "it seemed", "unless it was the wind".
 # "Or rather" and "if only faintly" keep it.
-_AUTO_UNCERTAIN_ASIDE = re.compile(
+_AUTO_UNCERTAIN_ASIDE = lazy_compile(
     rf"\s*(?:or\b(?!\s+(?:even|rather)\b)|if\b(?!\s+(?:only|you)\b)|unless\b|not\s+that\b|"
     r"though\s+(?:no\s+(?:sound|voice|word)|(?:nobody|no\s+one)\s+(?:had\s+)?(?:called|cried|made|said|spoke|spoken))\b|"
     r"(?:is|are|was|were|do|does|did|has|had|would|could)(?:n[’']t)?\s+(?:he|i|it|she|that|there|they|we|you)\b|"
     rf"(?:(?:then\s+again\s*,\s*)?(?:{_AUTO_HEDGE_ADVERB})|"
     rf"(?:he|i|it|she|they|we|you)\s+{_AUTO_HEDGE_ASIDE_VERB})(?=\s*[,!.?…]|\s*$))", re.I)
 # "As if she meant it", "even if nobody heard", and "once or twice" doubt nothing.
-_AUTO_QUALIFIER_BOUNDARY = re.compile(
+_AUTO_QUALIFIER_BOUNDARY = lazy_compile(
     r"[,;:—–…]|--|\b(?=(?:and|but|only|then)\b)|(?<!\bas\s)(?<!\beven\s)\b(?=if\b)|"
     r"\b(?=or\s+(?:not|so|thought|imagined|is|are|was|were|do|does|did|has|had|would|could)\b)", re.I)
-_AUTO_NEXT_CLAUSE = re.compile(r"\s(?:and|as|before|but|until|when|while)\b", re.I)
-_AUTO_FURTHER_CLAUSE = re.compile(r"\s*(?:and|but|then)\b", re.I)
-_AUTO_JOINED_MANNER = re.compile(r"\s*(?:and|but)\s+", re.I)
-_AUTO_CLAUSE_STOP = re.compile(r"\s*(?:[,.;:!?…—–]|$)")
-_AUTO_SAME_DELIVERY = re.compile(
+_AUTO_NEXT_CLAUSE = lazy_compile(r"\s(?:and|as|before|but|until|when|while)\b", re.I)
+_AUTO_FURTHER_CLAUSE = lazy_compile(r"\s*(?:and|but|then)\b", re.I)
+_AUTO_JOINED_MANNER = lazy_compile(r"\s*(?:and|but)\s+", re.I)
+_AUTO_CLAUSE_STOP = lazy_compile(r"\s*(?:[,.;:!?…—–]|$)")
+_AUTO_SAME_DELIVERY = lazy_compile(
     r"\s*(?:(?:and|but)\s+)?(?:(?:he|i|she|they|we|you)\s+)?(?:do|does|did)\s+(?:it|so)\s+",
     re.I,
 )
 _AUTO_IMAGINED_PLACE = rf"(?:an?|the|{_POSSESSIVE})\s+(?:dreams?|head|imagination|mind)"
-_AUTO_IMAGINED_DELIVERY = re.compile(
+_AUTO_IMAGINED_DELIVERY = lazy_compile(
     r"\s*(?:(?:and|but)\s+)?(?:(?:it|that)\s+(?:is|was)\s+)?"
     rf"(?:only\s+(?:to\s+(?:herself|himself|myself|ourselves|themselves|yourself|yourselves)\s*,\s*)?"
     rf"(?:in|inside)\s+{_AUTO_IMAGINED_PLACE}\b"
@@ -14966,19 +14969,19 @@ _AUTO_IMAGINED_DELIVERY = re.compile(
 _AUTO_SPOKEN_PARTICIPLE = (
     r"adding|barking|calling|crying|declaring|hissing|murmuring|saying(?!\s+(?:not|nothing)\b)|shouting|speaking|warning|whispering|yelling"
 )
-_AUTO_EXCLUSIVE_METHOD = re.compile(r"\s*(?:(?:,|--|[—–…])\s*)?(?:(?:and|but)\s+)?only\s+by\s+", re.I)
+_AUTO_EXCLUSIVE_METHOD = lazy_compile(r"\s*(?:(?:,|--|[—–…])\s*)?(?:(?:and|but)\s+)?only\s+by\s+", re.I)
 _AUTO_SPOKEN_CHANNEL_PATTERN = "|".join(sorted(_AUTO_SPOKEN_CHANNEL))
-_AUTO_SPOKEN_METHOD = re.compile(
+_AUTO_SPOKEN_METHOD = lazy_compile(
     rf"(?:{_AUTO_SPOKEN_PARTICIPLE}|(?:the\s+)?(?:{_AUTO_SPOKEN_CHANNEL_PATTERN}))\b", re.I)
 _AUTO_ASIDE_START = r"\s*(?:,|--|[—–…])\s*"
-_AUTO_ASIDE_ADVERBS = re.compile(
+_AUTO_ASIDE_ADVERBS = lazy_compile(
     rf"{_AUTO_ASIDE_START}(?!only\b)(?:{_AUTO_DELIVERY_ADVERB})\b"
     rf"(?:\s+(?:(?:and|but)\s+)?(?:{_AUTO_DELIVERY_ADVERB}|[a-z]+ly)\b)*", re.I)
-_AUTO_ASIDE_METHOD = re.compile(
+_AUTO_ASIDE_METHOD = lazy_compile(
     rf"\s+(?:(?P<spoken>{_AUTO_SPOKEN_PARTICIPLE})\b|(?P<by>by)\s+|(?:an?|with|[\w’'-]+ing)\b)", re.I)
 # "Gave the order" does not say that anybody spoke. After a comma or dash, a new clause or a voice keeps it spoken.
 # "With a curt nod", "by lamp", and "signed and sealed" do not.
-_AUTO_SPOKEN_ASIDE = re.compile(
+_AUTO_SPOKEN_ASIDE = lazy_compile(
     rf"{_AUTO_ASIDE_START}(?:(?![\w\s])|(?!only\b)"
     r"(?:and|as|because|but|for|however|loud|so|then|until|when|which|while|who|"
     rf"(?:{_AUTO_SPOKEN_PARTICIPLE})|"
@@ -14986,7 +14989,7 @@ _AUTO_SPOKEN_ASIDE = re.compile(
     rf"(?:by|over|through)\s+(?:the\s+)?(?:{_AUTO_SPOKEN_CHANNEL_PATTERN})|"
     r"(?:[\w’'-]+\s+){0,2}(?:his|her|my|our|their|your)\s+voices?|(?:in|with)\s+(?:an?|his|her)\s+(?:[\w’'-]+\s+){0,2}(?:roar|shout|tone|voice|whisper))\b|"
     rf"(?:he|i|she|they|we|you|the\s+[\w’'-]+|(?-i:[A-Z])[\w’'-]*)\s+{_HISTORY_PAST_VERB}\b)", re.I)
-_AUTO_VOCATIVE_CLAUSE = re.compile(
+_AUTO_VOCATIVE_CLAUSE = lazy_compile(
     r"ah|attention|aye|easy|fire|good(?:bye|\s+(?:day|evening|god|heavens|lord|morning|night))|"
     r"hello|help|hey|hi|hold\s+your\s+fire|hurry|no|now|oh|please|quick|quiet|sorry|take\s+cover|"
     r"thanks|thank\s+you|well|yes|are\s+you\s+there|(?:what|why)\s+now|(?:is|was)\s+(?:it|that|this)\s+you|"
@@ -14995,7 +14998,7 @@ _AUTO_VOCATIVE_CLAUSE = re.compile(
     re.I,
 )
 # "It's Captain Vane!" needs the title. "It's Always Sunny!" has none.
-_AUTO_TITLE_ADDRESS = re.compile(
+_AUTO_TITLE_ADDRESS = lazy_compile(
     rf"(?:here|it|that|there|what|where|who)[’']s\s+(?P<name>(?:{'|'.join(sorted(_AUTO_HONORIFICS))})\b[^!?]*)[!?]",
     re.I,
 )
@@ -15226,7 +15229,7 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
 
 
 def _compile_auto_modified_noun(location):
-    return re.compile(
+    return lazy_compile(
         rf"^\s+{_AUTO_NOMINAL}(?:\s+{location})?\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
         rf"(?:{_AUTO_FINITE_VERB}|(?!as\b|across\b)[\w'-]+s)\b", re.I)
 
@@ -15241,15 +15244,15 @@ _AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_OBJECT_PHRASE = rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?"
-_AUTO_OBJECT_END = re.compile(rf"{_AUTO_OBJECT_PHRASE}(?=\s*[,.;!?]|\s*$)", re.I)
-_AUTO_POSSESSIVE_OBJECT = re.compile(
+_AUTO_OBJECT_END = lazy_compile(rf"{_AUTO_OBJECT_PHRASE}(?=\s*[,.;!?]|\s*$)", re.I)
+_AUTO_POSSESSIVE_OBJECT = lazy_compile(
     rf"{_AUTO_OBJECT_PHRASE}(?=\s*(?:[,.;!?]|\b(?:and|or)\b)|\s*$)",
     re.I,
 )
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
 # A second predicate needs a clause boundary or a complement. Otherwise a
 # participle inside the location ("in the newly painted hall") looks finite.
-_AUTO_NOUN_PREDICATE = re.compile(
+_AUTO_NOUN_PREDICATE = lazy_compile(
     rf"(?:\s+{_AUTO_QUALIFIED_LOCATION})?\s+(?:(?:{_AUTO_MODIFIER}|never)\s+){{0,2}}"
     rf"(?:{_AUTO_AUXILIARY}\b|(?:{_AUTO_FINITE_VERB}|fades?|die[sd]?|stops?)\b"
     rf"(?=\s*(?:[.!?,;:]|$)|\s+(?:{_AUTO_LOCATION_PREP}|away|out|off|down|up|into|through|across|to|"
@@ -15274,7 +15277,7 @@ class _AutoReadingGrammar(NamedTuple):
 
 _AUTO_DISTINCT_READER = r"(?:another|(?:an?|the)\s+(?:second|different|other)|other)"
 _AUTO_PERSONAL_READER = r"(?:he|she|they|we|you|I)"
-_AUTO_CONJUNCTION = re.compile(r"\s+and\s+", re.I)
+_AUTO_CONJUNCTION = lazy_compile(r"\s+and\s+", re.I)
 
 
 _AUTO_COMPOUND_SPATIAL_PREPS = (
@@ -15334,7 +15337,7 @@ _AUTO_READING_CONTENT = (
     rf"{_AUTO_READING_HEAD}|it|them)"
 )
 _AUTO_READING_COUNT = rf"(?:[1-9]\d*|{'|'.join(sorted(_NUMBER_WORDS - {'zero'}))})"
-_AUTO_COUNTED_REFERENCE = re.compile(
+_AUTO_COUNTED_REFERENCE = lazy_compile(
     rf"\b(?P<lead>(?:these|those|that|this)\s+(?:[a-z]+\s+)?){_AUTO_READING_COUNT}\s+"
     rf"(?=(?:[a-z]+\s+)?{_AUTO_READING_HEAD}\b)", re.I)
 
@@ -15399,7 +15402,7 @@ def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, cur
     qualifier = rf"(?:\s+{placement}|\s*,\s*{placement}\s*,)"
     head = rf"(?:{_AUTO_COMMON_NOMINAL}|{_AUTO_PERSONAL_READER})" if current else _AUTO_COMMON_NOMINAL
     reader = rf"(?:\s+(?P<reader>{_AUTO_PERSONAL_READER}))?" if current else ""
-    subject = re.compile(
+    subject = lazy_compile(
         rf"(?:{determiner}\s+)?(?P<noun>{head})"
         rf"(?:\s+(?P<complement>{_AUTO_OF_PHRASE}))?(?P<qualifier>{qualifier})?{reader}"
         rf"(?={_AUTO_CONJUNCTION.pattern}|$)", re.I)
@@ -15412,21 +15415,21 @@ def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, cur
         rf"(?P<subjects>{subject_start}(?:,\s*{placement}\s*,[\w’'\s-]*?)?)(?:(?<!\s)|(?=\s\S))"
         rf"(?:\s+both)?(?P<adverbs>{_AUTO_ADVERBS})(?:\s+(?:flashed|blinked|lit\s+up)\s+and{_AUTO_ADVERBS})?"
         rf"\s+(?P<verb>{_AUTO_DISPLAY_VERB}){manner_part}")
-    lead = re.compile(rf"(?:^|[.!?;,:])\s*{statement}\s*(?:[:,=]\s*)?$", re.I)
-    tail = re.compile(rf"^\s*(?:,\s*)?{statement}(?=\s*[.!?;]|\s*$)", re.I)
+    lead = lazy_compile(rf"(?:^|[.!?;,:])\s*{statement}\s*(?:[:,=]\s*)?$", re.I)
+    tail = lazy_compile(rf"^\s*(?:,\s*)?{statement}(?=\s*[.!?;]|\s*$)", re.I)
     sound_adv = (
         rf"(?:{_AUTO_MODIFIER}|never|soon|seldom|already|no\s+longer|just|only|even)"
         if bound else rf"(?:{_AUTO_MODIFIER}|never|soon)"
     )
-    sound = re.compile(
+    sound = lazy_compile(
         rf"^(?P<placement>{qualifier})?\s+(?:{sound_adv}\s+){{0,2}}"
         rf"(?P<verb>{finite_predicate})\b", re.I)
     inverted = audible_location = None
     if reader_event:
-        audible_location = re.compile(
+        audible_location = lazy_compile(
             rf"^\s+{location}(?:\s+{location}){{0,2}}(?=\s*(?:[.!?;,]|$)|"
             r"\s+(?:but|and|until|as|while|when|before|after|where|though|because)\b)", re.I)
-        inverted = re.compile(
+        inverted = lazy_compile(
             rf"^\s*(?:,\s*)?(?P<verb>reads?){manner_part}\s+"
             rf"(?P<subjects>{subject_start}(?:,\s*{placement}\s*,[\w’'\s-]*?)?)(?:(?<!\s)|(?!\s))(?=\s*[.!?;]|\s*$)", re.I)
     return _AutoReadingGrammar(lead, tail, subject, sound, inverted, audible_location)
@@ -15493,16 +15496,16 @@ _AUTO_GROUNDED_FREQUENCY_FINITE = _get_auto_frequency_predicate(
 _AUTO_SOUND_PAST = r"(?:bounced|drifted|travelled|traveled|carried|echoed|ricocheted|ricochetted|floated|rolled)"
 _AUTO_SCOPED_FREQUENCY_FINITE = _get_auto_frequency_predicate(
     rf"(?(placement)(?:{_AUTO_BOUND_PAST_IRREGULAR}|{_AUTO_BOUND_SOUND_PRESENT}|{_AUTO_SOUND_PAST})|{_AUTO_SOUND_LEXICAL_VERB})")
-_AUTO_LANDMARK_PARTICIPLE = re.compile(
+_AUTO_LANDMARK_PARTICIPLE = lazy_compile(
     rf"^(?!(?:{_AUTO_SOUND_PAST}|{_AUTO_BOUND_PAST_IRREGULAR})\b)[a-z]+ed\s+(?:by|with)\s+(?:[\w'-]+\s+){{1,5}}{_AUTO_SOUND_FREQUENCY}{_AUTO_SOUND_CLAUSE_END}", re.I)
 # Sound and manner complements support a matrix predicate. A passive
 # landmark such as "the screen carried by a porter" licenses a local agent.
-_AUTO_SOUND_ADJUNCT = re.compile(
+_AUTO_SOUND_ADJUNCT = lazy_compile(
     rf"^(?:swelled|pulsed|throbbed|vibrated|reverberated|resounded|faded|rumbled)\s+"
     rf"(?:by\s+(?:degrees|stages)|with\s+(?:[\w'-]+\s+){{0,4}}"
     rf"(?:rumble|throb|beat|roar|hum|rhythm|pulse|force|intensity|volume|strength|speed))"
     rf"\s+{_AUTO_SOUND_FREQUENCY}{_AUTO_SOUND_CLAUSE_END}", re.I)
-_AUTO_CARRIED_LANDMARK = re.compile(
+_AUTO_CARRIED_LANDMARK = lazy_compile(
     rf"^carried\s+by\s+(?:an?|the)\s+(?:[\w'-]+\s+){{0,2}}"
     rf"(?:caretaker|porter|guard|worker|bearer|watchman)\s+{_AUTO_SOUND_FREQUENCY}{_AUTO_SOUND_CLAUSE_END}", re.I)
 _AUTO_READING_GRAMMARS = {
@@ -15541,7 +15544,7 @@ _AUTO_READING_GRAMMARS[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS
 
 _AUTO_COLLECTIVE_HEADS = frozenset({"board", "court", "panel", "press"})
 _AUTO_MATERIALS = frozenset({"brass", "bronze", "copper", "iron", "metal", "steel", "stone", "wood", "wooden"})
-_AUTO_VOICE_SUBJECT = re.compile(
+_AUTO_VOICE_SUBJECT = lazy_compile(
     rf"^\s*(?P<owner>their|{'|'.join(sorted(_NUMBER_WORDS))})\s+voices\s+"
     rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}(?:crackl(?:e|ed)|echo(?:ed)?|rang|resound(?:ed)?|reverberat(?:e|ed))\b", re.I)
 
@@ -15574,18 +15577,18 @@ _AUTO_BOUND_GROUP_READERS = _AUTO_GROUP_READERS | frozenset({
     "them", "their", "us", "our",
 })
 _AUTO_BOUND_ALL_READER_WORDS = _AUTO_BOUND_READER_NOUNS | _AUTO_BOUND_GROUP_READERS
-_AUTO_VOICE_CONFIRMATION = re.compile(
+_AUTO_VOICE_CONFIRMATION = lazy_compile(
     rf"^\s*(?P<owner>their|{'|'.join(sorted(_NUMBER_WORDS))})\s+voices\s+"
     rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}"
     rf"(?:(?:were|are)\s+(?:{_AUTO_MODIFIER}\s+)?audible|(?:could|can)\s+(?:{_AUTO_MODIFIER}\s+)?be\s+heard|"
     r"carr(?:y|ied)|travel(?:led|ed)?|crackl(?:e|ed)|echo(?:ed)?|rang(?:\s+out)?|resound(?:ed)?|reverberat(?:e|ed))"
     rf"(?:\s+{_AUTO_MODIFIER}){{0,2}}(?=\s*(?:[.!?;]|$)|\s+(?:{_AUTO_CLAUSE_PREPS}|beyond)\b)", re.I)
-_AUTO_SEPARATE_TIME = re.compile(r"\b(?:later|afterwards?|subsequently|eventually|previously|earlier|then|the next (?:day|morning|evening))\b", re.I)
-_AUTO_BOUND_SEPARATE_TIME = re.compile(
+_AUTO_SEPARATE_TIME = lazy_compile(r"\b(?:later|afterwards?|subsequently|eventually|previously|earlier|then|the next (?:day|morning|evening))\b", re.I)
+_AUTO_BOUND_SEPARATE_TIME = lazy_compile(
     r"\b(?:later|afterwards?|subsequently|eventually|previously|earlier|then|"
     r"(?:the\s+(?:next|following)|that|all)\s+(?:day|morning|afternoon|evening|night|week)|"
     r"(?:in\s+the\s+(?:morning|afternoon|evening)|at\s+(?:dawn|dusk|noon|midnight|night|vespers|matins)))\b", re.I)
-_AUTO_SILENCE_CONFIRMATION = re.compile(
+_AUTO_SILENCE_CONFIRMATION = lazy_compile(
     r"^\s*(?:they|(?:each|every)\s+(?:member|reader)|(?:all|the)\s+members)\s+"
     r"(?:(?:kept|remained|stayed|were|was)\s+(?:entirely\s+)?silent|"
     rf"read\s+(?:{_AUTO_SILENT_MANNER})|(?:did\s+not|didn['’]t)\s+(?:speak|utter\s+a\s+word))"
@@ -15608,20 +15611,20 @@ _AUTO_SILENCE_ACTION = (
 _AUTO_NEG_SILENCE_ACTION = (
     r"(?:spoke|uttered\s+a\s+word|said\s+a\s+word|made\s+a\s+sound)\b"
 )
-_AUTO_BOUND_VOICE_CONFIRM = re.compile(
+_AUTO_BOUND_VOICE_CONFIRM = lazy_compile(
     rf"^\s*(?:(?P<pron>their)\s+(?:own\s+)?voices|"
     rf"(?:(?:all|the)\s+)?(?P<num>{'|'.join(sorted(_NUMBER_WORDS))})\s+voices|"
     rf"(?:(?:all\s+)?the\s+)?(?:(?P<owner_head>[\w’'-]+)\s+of\s+(?:the\s+)?)?"
     rf"(?P<owner_noun>[\w’'-]+?)(?:[’']s|[’'])\s+(?:own\s+)?voices|"
     rf"(?:the\s+)?voices\s+of\s+(?:(?:all\s+)?the\s+)?(?P<owner_of>[\w’'-]+))\s+"
     + _AUTO_VOICE_ACTION, re.I)
-_AUTO_BOUND_SILENCE_CONFIRM = re.compile(
+_AUTO_BOUND_SILENCE_CONFIRM = lazy_compile(
     r"^\s*(?:(?P<pron>they)|"
     r"(?:each|every|all)\s+of\s+(?:the\s+)?(?P<owner_part>[\w’'-]+)|"
     r"(?:each|every)\s+(?:single\s+)?(?P<owner_each>[\w’'-]+)(?:\s+(?:member|reader))?|"
     r"(?:all\s+(?:the\s+)?|the\s+)(?P<owner_group>[\w’'-]+)(?:\s+themselves)?)\s+"
     + _AUTO_SILENCE_ACTION, re.I)
-_AUTO_BOUND_NEG_SILENCE_CONFIRM = re.compile(
+_AUTO_BOUND_NEG_SILENCE_CONFIRM = lazy_compile(
     r"^\s*(?:(?:none|neither)\s+of\s+(?:(?P<pron>them)|(?:the\s+)?(?P<owner_of>[\w’'-]+))|"
     r"(?:no|neither|not\s+(?:a(?:\s+single)?|one))\s+(?P<owner_no>[\w’'-]+))\s+"
     + _AUTO_NEG_SILENCE_ACTION, re.I)
@@ -15638,7 +15641,7 @@ _AUTO_EVENT_OR_TIME_NOUNS = frozenset({
     "play", "act", "scene", "show", "game", "match", "race", "break", "intermission", "pause",
     "recess", "chorus", "closing",
 })
-_AUTO_CONFIRM_ADV = re.compile(
+_AUTO_CONFIRM_ADV = lazy_compile(
     rf"^(?:{_AUTO_POS_VOICE_ADV}|together|in\s+(?:unison|chorus|silence)|without\s+a\s+sound)\b", re.I)
 _AUTO_CONFIRM_LOC_PREPS = (
     rf"(?:{_AUTO_COMPOUND_SPATIAL_PREPS}|{_AUTO_READING_PREPS}|"
@@ -15649,7 +15652,7 @@ _AUTO_CONFIRM_LOC_NP = rf"(?:the|an?|this|that|these|those|my|your|his|her|our|t
 
 
 def _compile_auto_confirmation_location(nominal):
-    return re.compile(
+    return lazy_compile(
         rf"^(?:{_AUTO_SPATIAL_MODIFIER}\s+){{0,2}}"
         rf"(?:between\s+{nominal}\s+and\s+{nominal}|"
         rf"{_AUTO_CONFIRM_LOC_PREPS}\s+(?:{nominal}(?:\s+of\s+{nominal})?|"
@@ -15673,11 +15676,11 @@ _AUTO_LOCATION_ADJECTIVE = (
 _AUTO_ADJACENT_LOCATION = _compile_auto_confirmation_location(
     rf"{_AUTO_DETERMINER}\s+(?:(?:{_AUTO_LOCATION_ADJECTIVE}\s+){{1,3}}[a-z]+ing\s+{_AUTO_READING_LOC_WORD}|"
     rf"{_AUTO_CONFIRM_LOC_WORD}(?:\s+{_AUTO_READING_LOC_WORD}){{0,3}})")
-_AUTO_CONFIRM_READING_PP = re.compile(
+_AUTO_CONFIRM_READING_PP = lazy_compile(
     r"^(?:during|throughout)\s+(?:the|this|that)\s+(?:reading|announcement|warning|notice|passage)\b", re.I)
 
 def _compile_auto_reading_subordinate(subject):
-    return re.compile(
+    return lazy_compile(
         r"^(?:,\s*)?(?:while|as|when)\s+"
         rf"(?:(?P<sub_subj>{subject})\s+reads?|reading)"
         rf"(?:\s+(?:through|over|out))?(?:\s+{_AUTO_READING_CONTENT})?"
@@ -15685,13 +15688,13 @@ def _compile_auto_reading_subordinate(subject):
 
 
 _AUTO_CONFIRM_READING_SUB = _compile_auto_reading_subordinate(r"they|(?:the\s+)?[\w’'-]+")
-_AUTO_CONFIRM_FOLLOWUP = re.compile(
+_AUTO_CONFIRM_FOLLOWUP = lazy_compile(
     r"(?:^|\s+)and\s+(?:then\s+)?(?:fell\s+silent|stopped|faded(?:\s+away)?|died\s+away|"
     r"(?:marked|signed|noted|initialed|initialled|folded|lowered|closed|filed|passed|returned|checked)\b[^;!?]*)$", re.I)
-_AUTO_COORDINATED_PAIR = re.compile(
+_AUTO_COORDINATED_PAIR = lazy_compile(
     r"\b(?:(?:the|an?|this|that|my|your|his|her|our|their)\s+)?(?P<a>[\w’'-]+)\s+and\s+"
     r"(?:(?:the|an?|this|that|my|your|his|her|our|their)\s+)?(?P<b>[\w’'-]+)\b", re.I)
-_AUTO_OTHER_RIVAL = re.compile(r"\bother\s+(?P<word>[\w’'-]+)\b", re.I)
+_AUTO_OTHER_RIVAL = lazy_compile(r"\bother\s+(?P<word>[\w’'-]+)\b", re.I)
 
 
 # Keep the complete owner apart from the predicate. Both possessive orders and
@@ -15701,29 +15704,29 @@ _AUTO_OWNER_NP = rf"{_AUTO_READER_WORD}(?:\s+{_AUTO_READER_WORD}){{0,3}}?"
 _AUTO_READER_PLACE = rf"{_AUTO_CONFIRM_LOC_PREPS}\s+(?:the\s+|an?\s+)?{_AUTO_OWNER_NP}"
 _AUTO_OWNER = rf"{_AUTO_OWNER_NP}(?:\s+of\s+(?:the\s+)?{_AUTO_OWNER_NP})?(?:\s+{_AUTO_READER_PLACE})?"
 _AUTO_OWNER_READING_SUB = _compile_auto_reading_subordinate(rf"(?:the\s+)?{_AUTO_OWNER}")
-_AUTO_OWNER_VOICE = re.compile(
+_AUTO_OWNER_VOICE = lazy_compile(
     rf"^(?:(?P<pron>his|her|their|our|my|your)\s+(?:own\s+)?voices?|"
     rf"(?:(?:all|the)\s+)?(?P<number>{'|'.join(sorted(_NUMBER_WORDS))})\s+voices|"
     rf"(?:the\s+)?(?P<possessor>{_AUTO_OWNER})(?:['’]s|['’])\s+(?:own\s+)?voices?|"
     rf"(?:the\s+)?voices?\s+of\s+(?:the\s+)?(?P<owner>{_AUTO_OWNER}))\s+"
     rf"(?P<action>{_AUTO_VOICE_ACTION})", re.I)
-_AUTO_OWNER_SILENCE = re.compile(
+_AUTO_OWNER_SILENCE = lazy_compile(
     rf"^(?:(?P<pron>he|she|they|we|you|I)|(?:(?:each|all|every)\s+of\s+(?:the\s+)?|"
     rf"(?:each|every)\s+(?:single\s+)?|all\s+(?:the\s+)?|the\s+)?"
     rf"(?P<owner>{_AUTO_OWNER})(?:\s+(?:member|reader|themselves))?)\s+"
     rf"(?P<action>{_AUTO_SILENCE_ACTION})", re.I)
-_AUTO_OWNER_NEG_SILENCE = re.compile(
+_AUTO_OWNER_NEG_SILENCE = lazy_compile(
     rf"^(?:(?:none|neither)\s+of\s+(?:(?P<pron>them)|(?:the\s+)?(?P<owner>{_AUTO_OWNER}))|"
     rf"(?:no|neither|not\s+(?:a(?:\s+single)?|one))\s+(?P<member>{_AUTO_OWNER}))\s+"
     rf"(?P<action>{_AUTO_NEG_SILENCE_ACTION})", re.I)
-_AUTO_AUDIBLE_CONTENT = re.compile(
+_AUTO_AUDIBLE_CONTENT = lazy_compile(
     rf"^{_AUTO_READING_CONTENT}\s+(?:were|was|are|is)\s+(?:{_AUTO_POS_VOICE_ADV}\s+)?audible\b", re.I)
-_AUTO_SAME_READING_PP = re.compile(
+_AUTO_SAME_READING_PP = lazy_compile(
     rf"{_AUTO_CONFIRM_READING_PP.pattern}(?:\s+of\s+{_AUTO_READING_CONTENT})?", re.I)
-_AUTO_READING_TIME = re.compile(
+_AUTO_READING_TIME = lazy_compile(
     r"^(?:that\s+(?:day|morning|afternoon|evening|night)|in\s+the\s+(?:morning|afternoon|evening)|"
     r"at\s+(?:dawn|dusk|noon|midnight|night))\b", re.I)
-_AUTO_READING_REFERENCE = re.compile(rf"\b{_AUTO_READING_CONTENT}\b", re.I)
+_AUTO_READING_REFERENCE = lazy_compile(rf"\b{_AUTO_READING_CONTENT}\b", re.I)
 
 
 def _is_auto_reading_reference(phrase, grounded):
@@ -15740,15 +15743,15 @@ def _is_auto_reading_reference(phrase, grounded):
     return True
 
 
-_AUTO_REFERENCE_OBJECT = re.compile(rf"\b{_AUTO_READING_CONTENT}$", re.I)
-_AUTO_AMBIENT_CLAUSE = re.compile(
+_AUTO_REFERENCE_OBJECT = lazy_compile(rf"\b{_AUTO_READING_CONTENT}$", re.I)
+_AUTO_AMBIENT_CLAUSE = lazy_compile(
     r"^(?:as|while)\s+(?:the\s+)?(?:music|bells?|thunder)\s+(?:played|rang|sounded|continued|echoed)$", re.I)
-_AUTO_READER_MODIFIERS = re.compile(
+_AUTO_READER_MODIFIERS = lazy_compile(
     rf"\b(?:the|an?|these|those|other)\s+((?:(?!{_AUTO_BOUND_PREPS}\b|the\b|and\b)"
     rf"{_AUTO_READER_WORD}\s+){{0,3}})$", re.I)
-_AUTO_READER_QUALIFIER = re.compile(rf"^\s*({_AUTO_READER_PLACE})(?=\s*$|\s*[,;.!?]|\s+(?:"
+_AUTO_READER_QUALIFIER = lazy_compile(rf"^\s*({_AUTO_READER_PLACE})(?=\s*$|\s*[,;.!?]|\s+(?:"
                                      rf"{_AUTO_BOUND_FINITE}|sat|sang|{_AUTO_BOUND_PREPS})\b)", re.I)
-_AUTO_OWNER_PARTS = re.compile(rf"(?P<noun>{_AUTO_OWNER_NP})(?:\s+(?P<place>{_AUTO_READER_PLACE}))?", re.I)
+_AUTO_OWNER_PARTS = lazy_compile(rf"(?P<noun>{_AUTO_OWNER_NP})(?:\s+(?P<place>{_AUTO_READER_PLACE}))?", re.I)
 
 
 _AUTO_READER_PRONOUNS = {
@@ -15779,7 +15782,7 @@ def _matches_auto_reader(reference, actor):
             and (not reference.place or reference.place == actor.place))
 
 
-_AUTO_DISTINCT_READER_PREFIX = re.compile(
+_AUTO_DISTINCT_READER_PREFIX = lazy_compile(
     rf"\b{_AUTO_DISTINCT_READER}\s+(?P<modifiers>(?:(?!(?:the|an?|and|of|{_AUTO_BOUND_PREPS})\b)"
     rf"{_AUTO_READER_WORD}\s+){{0,3}})(?P<group>of\s+(?:the\s+)?)?$", re.I)
 
@@ -15820,7 +15823,7 @@ def _get_auto_reader_rivals(text, readers, plural, *, voices_carry_reading, dist
     return rivals
 
 
-_AUTO_PHYSICAL_ATTACHMENT = re.compile(
+_AUTO_PHYSICAL_ATTACHMENT = lazy_compile(
     rf"^(?:{_AUTO_MODIFIER}\s+)?(?:mounted|bolted|nailed|riveted|screwed|glued|welded|affixed|fastened|propped)\b", re.I)
 
 
@@ -15986,20 +15989,20 @@ _AUTO_SMALL_COUNTS = (
     "zero one two three four five six seven eight nine ten eleven twelve "
     "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
 ).split()
-_AUTO_ONLY_WORDS = re.compile(
+_AUTO_ONLY_WORDS = lazy_compile(
     rf"(?:^|[.!?])\s*only\s+(?P<count>{_AUTO_READING_COUNT})\s+words\s+"
     r"(?:(?:were|are)\s+(?:printed|written|displayed)|appeared)\s+on\s+"
     r"the\s+(?:only|sole)\s+[\w-]+\s*$", re.I)
-_AUTO_ONLY_CONTENT = re.compile(
+_AUTO_ONLY_CONTENT = lazy_compile(
     rf"(?:^|[.!?])\s*there\s+(?:was|is)\s+(?:just|only)\s+one\s+"
     rf"(?P<head>{_AUTO_READING_HEAD})\s+to\s+read\s*$", re.I)
 
 
-_AUTO_COMPETING_UTTERANCE_v1 = re.compile(
+_AUTO_COMPETING_UTTERANCE_v1 = lazy_compile(
     r"\b(?:recording|radio|loudspeaker|broadcast|voice)\s+"
     r"(?:repeated|announced|recited|played|called|uttered|spoke|was playing)\b", re.I)
-_AUTO_SILENT_SOURCE_v1 = re.compile(r"\b(?:muted|inaudible|silenced|switched off|turned off)\b", re.I)
-_AUTO_SOURCE_PLACE_v1 = re.compile(r"\b(?:in|inside)\s+(?:the|a)\s+(?:soundproof\s+)?([\w-]+)", re.I)
+_AUTO_SILENT_SOURCE_v1 = lazy_compile(r"\b(?:muted|inaudible|silenced|switched off|turned off)\b", re.I)
+_AUTO_SOURCE_PLACE_v1 = lazy_compile(r"\b(?:in|inside)\s+(?:the|a)\s+(?:soundproof\s+)?([\w-]+)", re.I)
 
 
 def _has_competing_auto_utterance_v1(prior, confirmation):
@@ -16017,35 +16020,35 @@ def _has_competing_auto_utterance_v1(prior, confirmation):
 
 _AUTO_SOURCE = r"(?:recording|radio|loudspeaker|speaker|broadcast|voice)"
 _AUTO_EMISSION_VERB = r"(?:repeated|announced|recited|played|called|uttered|spoke|(?:is|was) (?:still )?playing)"
-_AUTO_COMPETING_UTTERANCE = re.compile(
+_AUTO_COMPETING_UTTERANCE = lazy_compile(
     rf"\b(?P<owner>{_AUTO_SOURCE})\s+"
     rf"{_AUTO_EMISSION_VERB}\b", re.I)
 _AUTO_SILENT_STATE = r"(?:muted|inaudible|silent|silenced|gone|absent|switched off|turned off)"
-_AUTO_SILENT_SOURCE = re.compile(
+_AUTO_SILENT_SOURCE = lazy_compile(
     rf"\b(?:(?:{_AUTO_SILENT_STATE}|no)\s+(?P<modified>{_AUTO_SOURCE})|"
     rf"(?P<subject>{_AUTO_SOURCE})\s+(?:is|was|remained|stayed|had been)\s+{_AUTO_SILENT_STATE})\b", re.I)
 # A past day dates an emitter event and the silence evidence alike.
-_AUTO_PAST_DAY = re.compile(
+_AUTO_PAST_DAY = lazy_compile(
     r"\b(?:yesterday|last\s+(?:night|evening|week)|the\s+day\s+before|"
     r"the\s+(?:previous|prior)\s+(?:day|night|evening|morning|week))\b", re.I)
-_AUTO_FRESH_PAST_DAY = re.compile(
+_AUTO_FRESH_PAST_DAY = lazy_compile(
     rf"{_AUTO_PAST_DAY.pattern}|\b(?:a\s+fortnight\s+(?:earlier|ago|before)|last\s+fortnight)\b", re.I)
 # Silence stated inside a complement, a condition or a report is not asserted
 # by the narration ("The log denied that no radio was audible").
-_AUTO_UNASSERTED = re.compile(
+_AUTO_UNASSERTED = lazy_compile(
     r"\b(?:whether|if|unless|lest|den(?:y|ies|ied)|doubt(?:s|ed)?|disput(?:e|es|ed)|"
     r"question(?:s|ed)?|wonder(?:s|ed)?|ask(?:s|ed)?|claim(?:s|ed)?|suppos(?:e|es|ed)|"
     r"imagin(?:e|es|ed)|pretend(?:s|ed)?|hop(?:e|es|ed)|fear(?:s|ed)?|wish(?:es|ed)?|"
     r"guess(?:es|ed)?|assum(?:e|es|ed)|believ(?:e|es|ed)|thinks?|thought|says?|said|"
     r"insist(?:s|ed)?|alleg(?:e|es|ed)|rumou?red|argu(?:e|es|ed)|suggest(?:s|ed)?)\b", re.I)
-_AUTO_COMPLEMENT_THAT = re.compile(
+_AUTO_COMPLEMENT_THAT = lazy_compile(
     r"\bthat\s+(?=(?:no|not|the|a|an|its|his|her|their|our|my|your|this|these|those|"
     r"every|each|some|any|none|nothing|there|it|he|she|they|we|i)\b)", re.I)
 # A factive report keeps its complement asserted unless it is itself negated.
-_AUTO_FACTIVE_THAT = re.compile(
+_AUTO_FACTIVE_THAT = lazy_compile(
     r"\b(?:confirm(?:s|ed)?|show(?:s|ed)?|shown|prov(?:e|es|ed)|proven|establish(?:es|ed)?|"
     r"verif(?:y|ies|ied)|not(?:es|ed)|record(?:s|ed)?|found|knew|knows?)\s+$", re.I)
-_AUTO_NEGATION = re.compile(r"\b(?:not|never|no\s+longer|nobody|no\s+one)\b|n[’']t\b", re.I)
+_AUTO_NEGATION = lazy_compile(r"\b(?:not|never|no\s+longer|nobody|no\s+one)\b|n[’']t\b", re.I)
 
 
 def _is_auto_asserted_state(clause, start, end, terminator, *, qualifier_policy=False, source=None):
@@ -16097,16 +16100,16 @@ def _is_auto_asserted_state(clause, start, end, terminator, *, qualifier_policy=
     return True
 
 
-_AUTO_TIME_TRANSITION = re.compile(
+_AUTO_TIME_TRANSITION = lazy_compile(
     r"\b(?:the (?:following|next) (?:day|morning|evening)|(?:days|weeks|months|years) later)\b", re.I)
 # End the place at its nominal head. Adjacent heads form names such as
 # "gallery annex". An unrecognized room gives no evidence of separation.
 _AUTO_ROOM_HEAD = r"(?:booth|annex|room|hall|hallway|gallery|corridor|studio|chamber|office|theatre|theater)"
-_AUTO_SOURCE_PLACE = re.compile(
+_AUTO_SOURCE_PLACE = lazy_compile(
     r"\b(?:in|inside)\s+(?:the|a)\s+(?P<isolated>soundproof\s+)?"
     rf"(?P<room>(?:(?!(?:a|an|the|{_AUTO_ROOM_HEAD})\b)[\w-]+\s+){{0,5}}"
     rf"{_AUTO_ROOM_HEAD}\b(?:\s+{_AUTO_ROOM_HEAD}\b)*)", re.I)
-_AUTO_DEVICE_MODIFIERS = re.compile(
+_AUTO_DEVICE_MODIFIERS = lazy_compile(
     r"\b(?P<article>the|a|an)\s+(?P<modifiers>(?:(?!(?:the|a|an)\b)[\w-]+\s+)*)$", re.I)
 
 
@@ -16117,14 +16120,14 @@ def _get_auto_device_identity(prefix, noun, *, definite=False):
     return (*phrase["modifiers"].casefold().split(), noun.casefold())
 
 
-_AUTO_EVENT_ASIDE = re.compile(
+_AUTO_EVENT_ASIDE = lazy_compile(
     r"\([^()]*\)|\[[^\[\]]*\]|—[^—]*—|,\s*(?:which|who)\b[^,;.!?]*,", re.I)
 # A relative inside a fronted time adjunct belongs to that adjunct. Retain
 # its opening words and closing comma for the assertion and date checks.
-_AUTO_ADJUNCT_RELATIVE = re.compile(
+_AUTO_ADJUNCT_RELATIVE = lazy_compile(
     r"(\b(?:during|at|before|after)\s+(?:the|a|an)\s+[^,;.!?]*?)\s+"
     r"(?:that|which)\b[^,;.!?]*(?=,)", re.I)
-_AUTO_DATE_COMPLEMENT = re.compile(
+_AUTO_DATE_COMPLEMENT = lazy_compile(
     r"\b(?:which|that\s+(?:the|a|an|they|we|he|she)|about|despite)\b", re.I)
 
 
@@ -16188,17 +16191,17 @@ _AUTO_ASIDE_CLOSERS = {"(": ")", "[": "]"}
 # "in 1914–1918–played"). A single hyphen ("well-known") and a dash between
 # digits ("1914–1918") are not dashes (#2625 rounds 34-35), nor is a bar
 # printed as a minus sign before a digit ("at –5 degrees", #2692).
-_AUTO_DASH_ASIDE = re.compile(r"—[^—.!?;\n]*—")
+_AUTO_DASH_ASIDE = lazy_compile(r"—[^—.!?;\n]*—")
 _AUTO_HYPHEN_DASH = r"(?<!-)-{2,}(?!-)"
 _AUTO_DASH_SIDE = r"[^\W\d_]|\s"
 _AUTO_ASIDE_BARS = "–―‒⸺⸻"
-_AUTO_FRESH_DASH_ASIDE = re.compile("|".join(
+_AUTO_FRESH_DASH_ASIDE = lazy_compile("|".join(
     # The lazy body ends the aside at the first closing dash of the same spelling.
     rf"{dash}[^.!?;\n]*?{dash}" for dash in (
         "—", _AUTO_HYPHEN_DASH,
         *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}(?!\d)|{bar}(?={_AUTO_DASH_SIDE}))" for bar in _AUTO_ASIDE_BARS))))
-_AUTO_COMMA_RELATIVE = re.compile(r",\s*(?:which|who)\b[^,;.!?]*,", re.I)
-_AUTO_RELATIVE_ASIDE = re.compile(r"\s*(?:which|who|whom|whose|that|where|when)\b", re.I)
+_AUTO_COMMA_RELATIVE = lazy_compile(r",\s*(?:which|who)\b[^,;.!?]*,", re.I)
+_AUTO_RELATIVE_ASIDE = lazy_compile(r"\s*(?:which|who|whom|whose|that|where|when)\b", re.I)
 
 
 def _is_auto_sentence_dot(text, index):
@@ -16266,7 +16269,7 @@ def _mask_auto_abbreviation_dots(text, *, spans=False):
     return "".join(chars) if changed else text
 
 
-_AUTO_SOURCE_WORD = re.compile(rf"\b{_AUTO_SOURCE}\b", re.I)
+_AUTO_SOURCE_WORD = lazy_compile(rf"\b{_AUTO_SOURCE}\b", re.I)
 
 
 def _mask_auto_relative_dots(text):
@@ -16337,26 +16340,26 @@ def _blank_auto_spans(text, spans):
 
 
 # Masked asides leave whitespace between the words of a host predicate.
-_AUTO_HOST_EMISSION = re.compile(_AUTO_COMPETING_UTTERANCE.pattern.replace(" ", r"\s+"), re.I)
-_AUTO_HOST_SILENCE = re.compile(_AUTO_SILENT_SOURCE.pattern.replace(" ", r"\s+"), re.I)
+_AUTO_HOST_EMISSION = lazy_compile(_AUTO_COMPETING_UTTERANCE.pattern.replace(" ", r"\s+"), re.I)
+_AUTO_HOST_SILENCE = lazy_compile(_AUTO_SILENT_SOURCE.pattern.replace(" ", r"\s+"), re.I)
 _AUTO_FRESH_SOURCE = rf"(?:{_AUTO_SOURCE}|intercom)"
 _AUTO_FRESH_EMISSION_VERB = (
     rf"(?:{_AUTO_EMISSION_VERB}|sounded|blared|began to play|had been playing)".replace(" ", r"\s+"))
-_AUTO_FRESH_EMISSION = re.compile(rf"\b(?P<owner>{_AUTO_FRESH_SOURCE})\s+{_AUTO_FRESH_EMISSION_VERB}\b", re.I)
-_AUTO_FRESH_SILENCE = re.compile(_AUTO_HOST_SILENCE.pattern.replace(_AUTO_SOURCE, _AUTO_FRESH_SOURCE), re.I)
+_AUTO_FRESH_EMISSION = lazy_compile(rf"\b(?P<owner>{_AUTO_FRESH_SOURCE})\s+{_AUTO_FRESH_EMISSION_VERB}\b", re.I)
+_AUTO_FRESH_SILENCE = lazy_compile(_AUTO_HOST_SILENCE.pattern.replace(_AUTO_SOURCE, _AUTO_FRESH_SOURCE), re.I)
 # Only a direct device subject binds a date to its emission. In a passive
 # "played by the radio" can also mean "played beside the radio". Leave
 # that attachment, an intervening owner or a damaged aside undecided (#2925).
-_AUTO_UNCERTAIN_EMISSION = re.compile(
+_AUTO_UNCERTAIN_EMISSION = lazy_compile(
     rf"\b(?:{_AUTO_FRESH_EMISSION_VERB}\s+(?:by|over)|came\s+over)\s+"
     rf"(?:[\w-]+\s+){{0,4}}{_AUTO_FRESH_SOURCE}s?\b|"
     rf"\b{_AUTO_FRESH_SOURCE}s\s+{_AUTO_FRESH_EMISSION_VERB}\b|"
     rf"\b{_AUTO_FRESH_SOURCE}s?\b(?:\s+(?:then|[\w-]+ly)\s+|"
     rf"\s+(?:of|in|near|on|at|by|from|under|behind)\s+(?:[\w’'-]+\x00?\s+){{1,5}}|"
     rf"\s*(?:[\[(—{_AUTO_ASIDE_BARS}]|{_AUTO_HYPHEN_DASH})[^.;!?\n]*?\b){_AUTO_FRESH_EMISSION_VERB}\b", re.I)
-_AUTO_COMMA_INTERRUPTED_EMISSION = re.compile(
+_AUTO_COMMA_INTERRUPTED_EMISSION = lazy_compile(
     rf"\b{_AUTO_FRESH_SOURCE},(?:[^,.;:!?]*,)+\s+{_AUTO_FRESH_EMISSION_VERB}\b", re.I)
-_AUTO_DEVICE_ABSENCE_TAIL = re.compile(r"\s+(?:was|is)\s+audible\b", re.I)
+_AUTO_DEVICE_ABSENCE_TAIL = lazy_compile(r"\s+(?:was|is)\s+audible\b", re.I)
 
 
 def _get_auto_device_patterns(joined, fresh):
@@ -16393,13 +16396,13 @@ def _get_auto_device_mentions(clause, start=0, stop=None, *, joined=False, fresh
 
 # A negative determiner governs its nominal, up to the next determiner or
 # clause boundary. An intervening balanced modifier is already blank here.
-_AUTO_NEGATIVE_DEVICE = re.compile(
+_AUTO_NEGATIVE_DEVICE = lazy_compile(
     r"\b(?:no|(?:neither|nor)(?:\s+the)?|not\s+(?:one|a\s+single))\s+"
     r"(?:(?!(?:a|an|the|this|that|its|their|my|our|his|her)\b)[\w-]+\s+)*$", re.I)
-_AUTO_REPORT_CONTENT = re.compile(
+_AUTO_REPORT_CONTENT = lazy_compile(
     r"\b(?:quoted|cited|repeated|relayed)\s+(?:an?|the)\s+(?:[\w-]+\s+){0,3}"
     r"(?:rumou?r|allegation|claim|guess|supposition)\s*$", re.I)
-_AUTO_DEVICE_CONDITION = re.compile(r"\b(?:if|unless|whether)\b", re.I)
+_AUTO_DEVICE_CONDITION = lazy_compile(r"\b(?:if|unless|whether)\b", re.I)
 
 
 def _get_auto_fronted_report_span(clause, predicate_start):
@@ -16449,52 +16452,52 @@ def _is_auto_unasserted_emission(clause, event, *, source, qualifier_policy):
     return bool(_AUTO_NEGATIVE_DEVICE.search(before) or conditional)
 
 
-_AUTO_QUALIFIER_OPENER = re.compile(
+_AUTO_QUALIFIER_OPENER = lazy_compile(
     r"(?:according\s+to|or\s+so|(?:only\s+)?(?:if|unless)|as\s+(?:if|though))\b", re.I)
-_AUTO_QUALIFIER_AS_FAR_AS = re.compile(r"as\s+far\s+as\b", re.I)
-_AUTO_QUALIFIER_AS_FAR_EPISTEMIC = re.compile(
+_AUTO_QUALIFIER_AS_FAR_AS = lazy_compile(r"as\s+far\s+as\b", re.I)
+_AUTO_QUALIFIER_AS_FAR_EPISTEMIC = lazy_compile(
     r"\b(?:know[ns]?|knew|tell|remember(?:s|ed)?|recall(?:s|ed)?|believ(?:e|es|ed)|"
     r"suspect(?:s|ed)?|understand(?:s)?|understood|see[ns]?|saw|hear[ds]?|aware)\b", re.I)
 # Equative "as <adj/adv> as" introduces timing or manner rather than a report.
-_AUTO_QUALIFIER_EQUATIVE_AS = re.compile(
+_AUTO_QUALIFIER_EQUATIVE_AS = lazy_compile(
     r"as\s+(?!far\s+as\b|the\b|an?\b|this\b|that\b|these\b|those\b|"
     r"my\b|your\b|his\b|her\b|its\b|our\b|their\b|"
     r"was\b|were\b|is\b|are\b|had\b|has\b|have\b)[\w'-]+\s+as\b", re.I)
 # "as Tom as well as Harrow believed", "as Tom as well believed": the second
 # "as" opens "as well" or "as much" rather than the standard of a comparison,
 # so "Tom" is (part of) a subject, not an equative head.
-_AUTO_QUALIFIER_AS_COORDINATOR = re.compile(r"\s+(?:well|much)\b", re.I)
-_AUTO_QUALIFIER_STRANDED_PREP = re.compile(r"\s+(?:at|to|of|on|upon|about|for|against|with|over|by)\b", re.I)
+_AUTO_QUALIFIER_AS_COORDINATOR = lazy_compile(r"\s+(?:well|much)\b", re.I)
+_AUTO_QUALIFIER_STRANDED_PREP = lazy_compile(r"\s+(?:at|to|of|on|upon|about|for|against|with|over|by)\b", re.I)
 # "as for", "as to" and "as against" set a topic or a contrast. The source
 # group can name where the host claim came from, as "according to" does
 # ("as per the report", "as in the clerk's account", "as of today's report",
 # "as with the clerk's other claims"), so its lead cannot decide alone (#2625).
-_AUTO_QUALIFIER_PREP_AS = re.compile(r"as\s+(?:(?P<source>per|in|of|at|with)|for|to|against)\b", re.I)
-_AUTO_QUALIFIER_NON_COMMENT_LEAD = re.compile(
+_AUTO_QUALIFIER_PREP_AS = lazy_compile(r"as\s+(?:(?P<source>per|in|of|at|with)|for|to|against)\b", re.I)
+_AUTO_QUALIFIER_NON_COMMENT_LEAD = lazy_compile(
     r"(?:which|who|whom|whose|that|where|when|whenever|wherever|while|whilst|"
     r"after|before|until|till|since|once|because|although|though|whereas|even)\b", re.I)
-_AUTO_QUALIFIER_FRONTED_ADJUNCT = re.compile(
+_AUTO_QUALIFIER_FRONTED_ADJUNCT = lazy_compile(
     r"(?:as|when|whenever|while|whilst|after|before|until|till|since|once|"
     r"because|although|though|even)\b", re.I)
-_AUTO_QUALIFIER_SEGMENT_LEAD = re.compile(
+_AUTO_QUALIFIER_SEGMENT_LEAD = lazy_compile(
     rf"\b(?:{_AUTO_QUALIFIER_OPENER.pattern}|{_AUTO_QUALIFIER_FRONTED_ADJUNCT.pattern})", re.I)
-_AUTO_QUALIFIER_HEAD_SUBORDINATOR = re.compile(
+_AUTO_QUALIFIER_HEAD_SUBORDINATOR = lazy_compile(
     r"\b(?:when|whenever|while|whilst|before|after|until|till|since|because|"
     r"although|though|if|unless|whether|whereas)\b", re.I)
-_AUTO_QUALIFIER_NOUN_PREFIX = re.compile(
+_AUTO_QUALIFIER_NOUN_PREFIX = lazy_compile(
     r"(?:^|\s)(?:the|an?|this|that|these|those|my|your|his|her|its|our|their|"
     r"some|any|each|every|no|such|[\w’'-]+[’']s)\s+$", re.I)
-_AUTO_QUALIFIER_CLAUSE_NEG = re.compile(
+_AUTO_QUALIFIER_CLAUSE_NEG = lazy_compile(
     r"\b(?:not|never|no\s+longer|nobody|no\s+one|none|neither|nor|no(?!\s+doubt\b)|"
     r"hardly|scarcely|(?:fail(?:s|ed)?|refus(?:e|es|ed)|unable)\s+to)\b|n[’']t\b", re.I)
-_AUTO_QUALIFIER_EPISTEMIC_ADV = re.compile(
+_AUTO_QUALIFIER_EPISTEMIC_ADV = lazy_compile(
     r"\b(?:perhaps|maybe|possibly|probably|apparently|supposedly|presumably|"
     r"allegedly|reportedly|purportedly|ostensibly|mistakenly|wrongly|falsely|incorrectly)\b", re.I)
-_AUTO_QUALIFIER_BARE_UNCERTAIN = re.compile(
+_AUTO_QUALIFIER_BARE_UNCERTAIN = lazy_compile(
     r"(?:(?:not|never)\s+(?:confirmed|verified|proved|proven|established|certain|sure)|"
     r"unconfirmed|unverified|uncertain|unclear|doubtful|questionable|"
     r"purportedly|ostensibly|rumou?red|alleged|supposed|suspected)", re.I)
-_AUTO_QUALIFIER_VERB = re.compile(
+_AUTO_QUALIFIER_VERB = lazy_compile(
     r"\b(?:"
     r"(?P<report>claim(?:s|ed)?|suppos(?:e|es|ed)|imagin(?:e|es|ed)|pretend(?:s|ed)?|"
     r"guess(?:es|ed)?|assum(?:e|es|ed)|believ(?:e|es|ed)|thinks?|thought|says?|said|"
@@ -16521,7 +16524,7 @@ _AUTO_PUBLIC_REPORT_VERB = (
     r"complain(?:s|ed)?|contend(?:s|ed)?|declar(?:e|es|ed)|explain(?:s|ed)?|hint(?:s|ed)?|"
     r"maintain(?:s|ed)?|mention(?:s|ed)?|proclaim(?:s|ed)?|protest(?:s|ed)?|remark(?:s|ed)?|"
     r"stat(?:e|es|ed)|swear(?:s)?|swore|sworn|testif(?:y|ies|ied)")
-_AUTO_FRESH_QUALIFIER_VERB = re.compile(_AUTO_QUALIFIER_VERB.pattern.replace(
+_AUTO_FRESH_QUALIFIER_VERB = lazy_compile(_AUTO_QUALIFIER_VERB.pattern.replace(
     "(?P<report>", f"(?P<report>{_AUTO_PUBLIC_REPORT_VERB}|", 1), re.I)
 _AUTO_QUALIFIER_ADJUNCT_PIECE = (
     r"(?:"
@@ -16575,7 +16578,7 @@ _AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY_ADJUNCT}?(?:
 
 
 def _compile_auto_qualifier_tail(adjunct):
-    return re.compile(
+    return lazy_compile(
         rf"^(?:\s+to\s+(?:have\s+)?(?:know[ns]?|verif(?:y|ied)|confirm(?:ed)?|prov(?:e|ed|en)|"
         rf"believ(?:e|ed)|suspect(?:ed)?|remember(?:ed)?|recall(?:ed)?|seen|heard|witnessed))?"
         rf"(?:\s+{adjunct}){{0,2}}\s*$", re.I)
@@ -16594,14 +16597,14 @@ _AUTO_QUALIFIER_TAILS = {
 # Read the finite matrix predicate from the left. Once its subject and verb
 # are accounted for, the existing tail grammar decides whether its object
 # is open. The spelling or length of an embedded subject is immaterial.
-_AUTO_REPORT_GOVERNOR = re.compile(rf"\b(?:{_AUTO_QUALIFIER_VERB.pattern}|{_HISTORY_PAST_VERB})\b", re.I)
+_AUTO_REPORT_GOVERNOR = lazy_compile(rf"\b(?:{_AUTO_QUALIFIER_VERB.pattern}|{_HISTORY_PAST_VERB})\b", re.I)
 # A restrictive relative in the matrix subject has its own finite head.
 # Once its predicate and object are complete, the matrix report can follow.
-_AUTO_REPORT_RELATIVE_HEAD = re.compile(
+_AUTO_REPORT_RELATIVE_HEAD = lazy_compile(
     rf"\b(?:(?i:who|whom|that)(?:\s+{_CLAUSE_SUBJECT})?|"
     rf"(?i:which|whose)(?:\s+{_AUTO_CLAUSE_NOMINAL})?)"
     rf"(?:\s+(?i:{_AUTO_AUXILIARY}|{_AUTO_MODIFIER}))*\s+$")
-_AUTO_REPORT_NOMINAL_LEAD = re.compile(
+_AUTO_REPORT_NOMINAL_LEAD = lazy_compile(
     rf"{_AUTO_DETERMINER}\s+(?:{_AUTO_MODIFIER}\s+)*$", re.I)
 
 # Protect a prenominal participle only with a nominal head still to come.
@@ -16613,7 +16616,7 @@ _AUTO_REPORT_NOUN = (
     rf"(?!(?:{_AUTO_REPORT_DET}|{_AUTO_AUXILIARY}|{_AUTO_MODIFIER}|{_AUTO_BOUND_SINGLE_PREPS}|"
     rf"who|whom|whose|which|and|but|or|of|that|just|earlier|later|yesterday|today|tonight|"
     rf"tomorrow|last|next|all|{_HISTORY_PAST_VERB}|thought)\b){_AUTO_COMMON_WORD}")
-_AUTO_REPORT_PREMODIFIERS = re.compile(
+_AUTO_REPORT_PREMODIFIERS = lazy_compile(
     rf"^(?:{_AUTO_REPORT_DET}\s+)?(?:{_AUTO_LOCATION_ADJECTIVE}\s+){{0,3}}"
     rf"(?:(?:{_AUTO_REPORT_ADVERB}\s+){{0,4}}{_AUTO_REPORT_PARTICIPLE}\s+){{1,3}}"
     rf"(?=(?P<head>(?-i:(?=[a-z])){_AUTO_REPORT_NOUN}\b))", re.I)
@@ -16629,15 +16632,15 @@ _AUTO_REPORT_REL_PREDICATE = (
     rf"(?:{_AUTO_REPORT_ADVERB}\s+){{0,2}}(?:"
     rf"(?:{_AUTO_AUXILIARY}|did|does|do|have)\s+(?:(?:not|been|{_AUTO_MODIFIER})\s+){{0,3}}[\w’'-]+|"
     rf"{_HISTORY_PAST_VERB}|{_AUTO_QUALIFIER_VERB.pattern}|[a-z]+s)")
-_AUTO_REPORT_OBJECT_RELATIVE = re.compile(
+_AUTO_REPORT_OBJECT_RELATIVE = lazy_compile(
     rf"{_AUTO_REPORT_NP}(?:\s+(?:of|{_AUTO_BOUND_SINGLE_PREPS})\s+{_AUTO_REPORT_NP}){{0,2}}?"
     rf"\s+(?:(?P<marker>whom|which|that)\s+)?(?P<actor>{_AUTO_REPORT_REL_SUBJECT})"
     rf"\s+{_AUTO_REPORT_REL_PREDICATE}\b", re.I)
-_AUTO_REPORT_EMBEDDED_CLAUSE = re.compile(
+_AUTO_REPORT_EMBEDDED_CLAUSE = lazy_compile(
     rf"\s+(?:that\s+)?{_AUTO_REPORT_REL_SUBJECT}\s+{_AUTO_REPORT_REL_PREDICATE}\b", re.I)
 # "after the hearing" can date the relative, or "after the clerk guessed" can
 # be a clause that leaves no matrix verb. Neither reading is chosen.
-_AUTO_REPORT_RELATIVE_SUBORDINATE = re.compile(rf"\s+{_AUTO_QUALIFIER_HEAD_SUBORDINATOR.pattern}", re.I)
+_AUTO_REPORT_RELATIVE_SUBORDINATE = lazy_compile(rf"\s+{_AUTO_QUALIFIER_HEAD_SUBORDINATOR.pattern}", re.I)
 
 
 def _get_auto_report_subject_span(clause):
@@ -17363,17 +17366,17 @@ def _get_auto_reading_role(prefix, suffix, has_next, policy, *, body="", starts_
     return None
 
 
-_AUTO_SOUND_HEAD = re.compile(r"^\s+(?:echoes|rings)\b", re.I)
-_AUTO_PREDICATE_COMPLEMENT = re.compile(
+_AUTO_SOUND_HEAD = lazy_compile(r"^\s+(?:echoes|rings)\b", re.I)
+_AUTO_PREDICATE_COMPLEMENT = lazy_compile(
     rf"^\s*(?:$|[.!?,;:]|(?:{_AUTO_MODIFIER}|{_AUTO_PLACEMENT_PREP}|away|out|off|down|up|into|through|across|to|"
     r"the|an?|his|her|their|our|us|them|me|him|each|every)\b)", re.I)
 
 
 # Terrain names supply scale evidence against human carriage. A portable
 # landmark leaves the ordinary passive attachment available.
-_AUTO_TERRAIN_HEAD = re.compile(
+_AUTO_TERRAIN_HEAD = lazy_compile(
     r"\b(?:mountain|cliff|ridge|valley|canyon|ravine|plateau|glacier|volcano|summit)\s*$", re.I)
-_AUTO_DRIVEN_PULSE = re.compile(r"^pulsed\s+with\s+(?:an?\s+)?(?:calibration|test|drive|electrical)\s+pulse\b", re.I)
+_AUTO_DRIVEN_PULSE = lazy_compile(r"^pulsed\s+with\s+(?:an?\s+)?(?:calibration|test|drive|electrical)\s+pulse\b", re.I)
 
 
 def _get_auto_sound_role(tail, policy):
@@ -17418,7 +17421,7 @@ def _compile_auto_reporting_clauses(subject, attachment, location, *, inverted=N
     tail = (rf"^\s*(?:[,;:]\s*)?(?:{subject_verb}{_AUTO_ADVERBS}|"
             rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{inverted or subject}){_AUTO_ADVERBS})"
             rf"(?:\s+{location})?(?=\s*[,.;:!?]|\s*$)")
-    return re.compile(lead), re.compile(tail)
+    return lazy_compile(lead), lazy_compile(tail)
 
 
 _AUTO_TITLE = rf"(?i:{_TAG_DOTTED_TITLE}|{'|'.join(sorted(NAME_TITLE_PREFIXES - {'the', 'his', 'her'}))})"
@@ -17439,9 +17442,9 @@ _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 # _TAG_ABBREVIATIONS and _TAG_OTHER_TITLE are defined above (Rule 15).
-_TAG_OTHER_TITLE_START = re.compile(_TAG_OTHER_TITLE, re.I)
-_TAG_PERIOD = re.compile(r"[ \t]*\.")
-_SOURCE_SPEECH_TAG = re.compile(
+_TAG_OTHER_TITLE_START = lazy_compile(_TAG_OTHER_TITLE, re.I)
+_TAG_PERIOD = lazy_compile(r"[ \t]*\.")
+_SOURCE_SPEECH_TAG = lazy_compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>(?:{_TAG_ALIAS_TITLE}[ \t]+)?{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
     rf"(?:(?P<verb_before>{_SOURCE_TAG_VERBS})(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
@@ -17458,7 +17461,7 @@ _TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS).union(_SINGLE_QUOTE_OPEN_CLOSE)
 _PARAGRAPH_BREAK = _BLANK_LINE
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
 # can be separated by one line break or by one blank line (#2388 gate 3).
-_TAG_NEXT_QUOTE_WRAP = re.compile(
+_TAG_NEXT_QUOTE_WRAP = lazy_compile(
     rf"[ \t]*(?:{_LINE_BREAK}[ \t]*){{1,2}}")
 
 
@@ -17741,7 +17744,7 @@ _CONTINUATION_TAG_CORE = (
     rf"[ \t]+(?P<verb_b>{_SOURCE_TAG_VERBS})(?:[ \t]+{_TAG_ADVERB})?)|"
     rf"(?P<verb_c>{_SOURCE_TAG_VERBS})[ \t]+(?P<after>{_TAG_NAME})(?:[ \t]+{_TAG_ADVERB})?)"
 )
-_BARE_CONTINUATION_TAG = re.compile(
+_BARE_CONTINUATION_TAG = lazy_compile(
     _CONTINUATION_TAG_CORE + r"[ \t]*[,.!?:;][ \t]*$", re.IGNORECASE)
 # Clause-shaped tags use reporting verbs the direct tag rule deliberately does
 # not carry (began, went on, cut in, put in). This list is used ONLY to decide
@@ -17789,7 +17792,7 @@ _CONTINUATION_CLAUSE_VERBS = (
 _CONTINUATION_CLAUSE_BREAK = (
     r"[ \t]*(?:,[ \t]*|[\u2014\u2013][ \t]*|-[ \t]+)"
 )
-_CONTINUATION_OWN_TAG_CLAUSE = re.compile(
+_CONTINUATION_OWN_TAG_CLAUSE = lazy_compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
     rf"(?:(?P<pronoun>{_CONTINUATION_TAG_PRONOUN_ALT})|(?P<subject>{_TAG_NAME}))"
     rf"(?:[ \t]+(?:{_CONTINUATION_OWN_TAG_VERBS})\b"
@@ -17801,7 +17804,7 @@ _CONTINUATION_OWN_TAG_CLAUSE = re.compile(
 # Verb-first clause tags are the same own-tag shape inverted ("began Kit.",
 # "put in Kit."). A direct reporting verb in that position is already the
 # direct rule's verb-first form, so only the clause verbs are needed here.
-_CONTINUATION_OWN_TAG_INVERTED = re.compile(
+_CONTINUATION_OWN_TAG_INVERTED = lazy_compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
     rf"(?:{_CONTINUATION_OWN_TAG_VERBS})[ \t]+(?P<subject>{_TAG_NAME})"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?=[ \t]*[,.!?:;])", re.IGNORECASE)
@@ -17811,7 +17814,7 @@ _CONTINUATION_OWN_TAG_INVERTED = re.compile(
 # lowercase and the next word must start uppercase, so a lowercase non-name
 # clause ("somebody began.", "she added afterwards,") and a participle that
 # names a character later ("fixing her eyes upon Elinor,") stay continuations.
-_CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
+_CONTINUATION_OWN_TAG_VERB_FIRST = lazy_compile(
     r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
     r"(?-i:[a-z])[^\W\d_]*[ \t]+"
     r"(?P<subject>(?-i:[A-Z])[\w’'-]*)"
@@ -17823,7 +17826,7 @@ _CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
 # words. Any other word there is too often a preposition or a participle
 # ("with a sudden inspiration.", "turning her head,"), which is an action of
 # the same speaker, so the quotation still continues.
-_CONTINUATION_OWN_TAG_DETERMINER_INVERTED = re.compile(
+_CONTINUATION_OWN_TAG_DETERMINER_INVERTED = lazy_compile(
     r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
     r"(?-i:came|comes|was|is)[ \t]+"
     rf"(?-i:{'|'.join(sorted(_CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS))})"
@@ -17834,7 +17837,7 @@ _CONTINUATION_OWN_TAG_DETERMINER_INVERTED = re.compile(
 # (#2454). The subject must be a capitalised name: a pronoun or a determiner
 # phrase there ("She said this after a pause.") may be the speaker the
 # quotation continues, so it keeps the continuation.
-_CONTINUATION_OWN_TAG_NAMED_CLAUSE = re.compile(
+_CONTINUATION_OWN_TAG_NAMED_CLAUSE = lazy_compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?(?P<subject>{_TAG_NAME})[ \t]+"
     rf"{_SOURCE_TAG_VERBS}\b", re.IGNORECASE)
 # A direct reporting verb followed by a capitalised word is the quotation's
@@ -17843,7 +17846,7 @@ _CONTINUATION_OWN_TAG_NAMED_CLAUSE = re.compile(
 # words before punctuation, so a longer tail used to let the quotation inherit
 # the earlier speaker (#2387 F1). Up to five words are read, so the word after
 # the name shows whether the subject is coordinated ("Kit and Ben").
-_CONTINUATION_OWN_TAG_INVERTED_NAMED = re.compile(
+_CONTINUATION_OWN_TAG_INVERTED_NAMED = lazy_compile(
     r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
     rf"{_SOURCE_TAG_VERBS}[ \t]+"
     rf"(?P<title>{_TAG_DOTTED_TITLE}[ \t]+)?"
@@ -17853,8 +17856,8 @@ _CONTINUATION_COORDINATORS = frozenset({"and", "or"})
 # in parentheses ("No" (Kit said).) (#2454). A parenthesis holds a tag only
 # when it is subject-first: a stage direction there ("(apostrophising Adèle)",
 # "(with a faltering voice)") is the same speaker's action.
-_CONTINUATION_COLON_INTRODUCER = re.compile(r"^[ \t]*:")
-_CONTINUATION_PARENTHESISED_TAG = re.compile(r"^[ \t]*\((?P<tag>[^()]{1,80})\)")
+_CONTINUATION_COLON_INTRODUCER = lazy_compile(r"^[ \t]*:")
+_CONTINUATION_PARENTHESISED_TAG = lazy_compile(r"^[ \t]*\((?P<tag>[^()]{1,80})\)")
 # A period inside a title abbreviation ("Mrs. Bennet said.", "Col. Brandon
 # said.") is a character _TAG_WORD cannot cross, so the continuation guards
 # would miss the quotation's own tag or beat. This is a shape, not a second
@@ -17870,13 +17873,13 @@ _CONTINUATION_PARENTHESISED_TAG = re.compile(r"^[ \t]*\((?P<tag>[^()]{1,80})\)")
 # conjunction as "&" ("Mr. & Mrs. Bennet said."); the guard shapes read words,
 # so "&" is normalised to "and" before matching (#2391 r7 LOW 2), with or
 # without spaces around it ("Mr.&Mrs. Bennet said.", #2454).
-_CONTINUATION_AMPERSAND = re.compile(r"[ \t]*&[ \t]*")
-_CONTINUATION_DOTTED_ABBREVIATION = re.compile(
+_CONTINUATION_AMPERSAND = lazy_compile(r"[ \t]*&[ \t]*")
+_CONTINUATION_DOTTED_ABBREVIATION = lazy_compile(
     r"\b(?P<title>[A-Z][a-z]{0,5})\.(?=[ \t]+(?:[A-Z]|and\b))")
 # A tag attached by a dash directly after the closing mark is the quotation's
 # own tag for the continuation guard. It must NOT become direct-tag evidence:
 # #2388 disclosed the em-dash gap and this PR leaves it in place.
-_DASH_TAG_INTRODUCER = re.compile(r"^[ \t]*[\u2014\u2013-][ \t]*")
+_DASH_TAG_INTRODUCER = lazy_compile(r"^[ \t]*[\u2014\u2013-][ \t]*")
 
 # Referent-bound attribution evidence for mixed single-quoted siblings and
 # displayed-object clauses (#2446 / #2534): link the exact quote interval to
@@ -17975,9 +17978,9 @@ _NON_SUBJECT_TAG_WORDS = (
     })
 )
 _EVIDENCE_WORD_PAT = r"[^\W\d_](?:[\w'-]*\w)?"
-_SENTENCE_SPLIT_RE = re.compile(r"[.!?…。！？\r\n\u2028\u2029]+")
-_CONTRAST_CLAUSE_SPLIT_RE = re.compile(r"\b(?:while|whereas|but)\b", re.IGNORECASE)
-_CLAUSE_TOKEN_RE = re.compile(r"(?:\d+|[^\W\d_](?:[\w’'-]*\w)?(?:['’]s|['’])?)")
+_SENTENCE_SPLIT_RE = lazy_compile(r"[.!?…。！？\r\n\u2028\u2029]+")
+_CONTRAST_CLAUSE_SPLIT_RE = lazy_compile(r"\b(?:while|whereas|but)\b", re.IGNORECASE)
+_CLAUSE_TOKEN_RE = lazy_compile(r"(?:\d+|[^\W\d_](?:[\w’'-]*\w)?(?:['’]s|['’])?)")
 _NP_BOUNDARY_WORDS = _NON_SUBJECT_TAG_WORDS | frozenset({
     "and", "beside", "between", "he", "her", "him", "it", "its", "me", "near",
     "or", "she", "them", "they", "us", "we", "you",
@@ -17996,7 +17999,7 @@ _VISUAL_SPEECH_CARRIER_PAT = (
 _EXTERNAL_DEPICTION_CARRIER_PAT = (
     r"(?:portrait|picture|statue|figurine|carving|drawing|sketch|painting|mural)"
 )
-_LABEL_CODE_TOKEN_RE = re.compile(
+_LABEL_CODE_TOKEN_RE = lazy_compile(
     r"(?:\d[^\W_]*(?:[-'.][^\W_]+)*|"
     r"[^\W\d_][^\W_]{0,2}(?:-[^\W_]{1,3})*(?:\.[^\W_]{1,4})+)"
 )
@@ -18013,7 +18016,7 @@ _DEVICE_NAMING_VERB_PAT = (
 )
 _DEVICE_MARK_VERB_PAT = r"(?:labelled|labeled|marked|inscribed|stamped|tagged)"
 _CAUSATIVE_VERB_PAT = r"(?:have|had|get|got|gotten)"
-_LOCAL_LABELED_OBJECT_RE = re.compile(
+_LOCAL_LABELED_OBJECT_RE = lazy_compile(
     rf"\b(?P<kind>{_EVIDENCE_WORD_PAT})\s+"
     rf"(?:(?:on|in|by|beside|near|at|along)\s+(?:a|an|the)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}})?"
     r"(?:(?P<aux>is|was|are|were|being)\s+(?:(?P<now>now|still)\s+)?)?"
@@ -18021,7 +18024,7 @@ _LOCAL_LABELED_OBJECT_RE = re.compile(
     rf"(?:(?:a|an|the)\s+)?[“\"«「『'‘]?(?P<term>{_LABEL_TERM_START_PAT})",
     re.IGNORECASE,
 )
-_LOCAL_POSSESSIVE_LABELED_OBJECT_RE = re.compile(
+_LOCAL_POSSESSIVE_LABELED_OBJECT_RE = lazy_compile(
     rf"\b(?P<kind>{_EVIDENCE_WORD_PAT})(?:'s|’s)\s+"
     rf"(?:(?P<surf>(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}}{_EVIDENCE_WORD_PAT})\s+"
     rf"(?P<aux2>is|was)\s+(?:(?:(?P<now2>now|still)|also)\s+)?(?P<naming>{_DEVICE_MARK_VERB_PAT})\s+"
@@ -18030,14 +18033,14 @@ _LOCAL_POSSESSIVE_LABELED_OBJECT_RE = re.compile(
     rf"(?:(?:a|an|the)\s+)?[“\"«「『'‘]?(?P<term>{_LABEL_TERM_START_PAT})",
     re.IGNORECASE,
 )
-_LOCAL_COPULAR_LABELED_OBJECT_RE = re.compile(
+_LOCAL_COPULAR_LABELED_OBJECT_RE = lazy_compile(
     rf"[“\"«「『'‘](?P<term>{_LABEL_TERM_START_PAT}(?:\s+{_LABEL_TERM_START_PAT}){{0,4}})[”\"»」』'’]\s+"
     r"(?P<aux>is|was)\s+(?:(?P<now>now|still)\s+)?(?:(?:a|an|the)\s+)?"
     rf"(?:(?:(?P<mod>{_CURRENT_LABEL_MOD_PAT})\s+)?(?P<slot>{_DEVICE_LABEL_NOUN_PAT})\s+(?:of|for|on)\s+(?:(?:a|an|the|this|that)\s+)?(?P<kind2>{_EVIDENCE_WORD_PAT})"
     rf"|(?P<kind>{_EVIDENCE_WORD_PAT})(?:(?:'s|’s)\s+(?:(?P<mod2>{_CURRENT_LABEL_MOD_PAT})\s+)?(?P<slot2>{_DEVICE_LABEL_NOUN_PAT}))?)\b",
     re.IGNORECASE,
 )
-_LOCAL_DEICTIC_LABELED_OBJECT_RE = re.compile(
+_LOCAL_DEICTIC_LABELED_OBJECT_RE = lazy_compile(
     rf"\b(?:it\s+(?P<aux>is|was)\s+(?:(?:(?P<now>now|still)|also)\s+)?(?P<naming>{_DEVICE_NAMING_VERB_PAT})"
     rf"|{_CAUSATIVE_VERB_PAT}\s+(?P<causative_obj>it)\s+(?P<naming2>{_DEVICE_NAMING_VERB_PAT})"
     rf"|its\s+(?P<surf>(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}}{_EVIDENCE_WORD_PAT})\s+"
@@ -18046,7 +18049,7 @@ _LOCAL_DEICTIC_LABELED_OBJECT_RE = re.compile(
     rf"\s+(?:(?:a|an|the)\s+)?[“\"«「『'‘]?(?P<term>{_LABEL_TERM_START_PAT})",
     re.IGNORECASE,
 )
-_LOCAL_GLOSSED_OBJECT_RE = re.compile(
+_LOCAL_GLOSSED_OBJECT_RE = lazy_compile(
     rf"\b(?P<term>{_EVIDENCE_WORD_PAT})"
     r"(?:\s*(?:,\s*)?which\s+(?:means|denotes|signifies|translates\s+(?:as|to))\s+|"
     r"\s+(?:means|denotes|signifies|translates\s+(?:as|to))\s+|"
@@ -18056,7 +18059,7 @@ _LOCAL_GLOSSED_OBJECT_RE = re.compile(
     rf"[“\"«「『'‘]?(?P<gloss>{_EVIDENCE_WORD_PAT})",
     re.IGNORECASE,
 )
-_LOCAL_META_WORD_RE = re.compile(
+_LOCAL_META_WORD_RE = lazy_compile(
     r"\b(?:the\s+)?(?:word|term|letters|characters|glyphs)\s+"
     rf"(?:for\s+(?:(?:a|an|the)\s+)?{_EVIDENCE_WORD_PAT}\s+(?:is|was)\s+)?"
     rf"[“\"«「『'‘]?(?P<term>{_EVIDENCE_WORD_PAT})",
@@ -18064,7 +18067,7 @@ _LOCAL_META_WORD_RE = re.compile(
 )
 # Passive surface inscription ONLY: requires explicit `be` auxiliary or a
 # preceding text-carrier noun (`the word/letters X printed/painted on ...`).
-_LOCAL_PASSIVE_BE_SURFACE_RE = re.compile(
+_LOCAL_PASSIVE_BE_SURFACE_RE = lazy_compile(
     rf"\b(?P<term>{_EVIDENCE_WORD_PAT})\s+(?:is|was|are|were)\s+"
     r"(?:printed|written|inscribed|carved|engraved|etched|drawn|painted|"
     r"stamped|chalked|scrawled|embossed)\s+"
@@ -18072,7 +18075,7 @@ _LOCAL_PASSIVE_BE_SURFACE_RE = re.compile(
     rf"(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}}{_RENDERING_SURFACE_PAT}\b",
     re.IGNORECASE,
 )
-_LOCAL_HEAD_INSCRIBED_SURFACE_RE = re.compile(
+_LOCAL_HEAD_INSCRIBED_SURFACE_RE = lazy_compile(
     r"\b(?:word|term|letters|name|text|label|sign|inscription|characters|"
     rf"glyphs|mark|symbol)\s+[“\"«「『'‘]?(?P<term>{_EVIDENCE_WORD_PAT})[”\"»」』'’]?\s+"
     r"(?:printed|written|inscribed|carved|engraved|etched|drawn|painted|"
@@ -18080,31 +18083,31 @@ _LOCAL_HEAD_INSCRIBED_SURFACE_RE = re.compile(
     r"(?:on|in|into|onto|along|across|upon)\b",
     re.IGNORECASE,
 )
-_LOCAL_INSCRIBED_OBJECT_RE = re.compile(
+_LOCAL_INSCRIBED_OBJECT_RE = lazy_compile(
     r"\b(?:printed|written|carved|painted|drawn|etched|engraved|inscribed|"
     r"stamped|chalked|scrawled|typed|blinking|glowing|flashing|illuminated|"
     rf"embossed|raised)\s+(?P<term>{_EVIDENCE_WORD_PAT})",
     re.IGNORECASE,
 )
-_LOCAL_DET_NON_ASCII_RE = re.compile(
+_LOCAL_DET_NON_ASCII_RE = lazy_compile(
     r"\b(?:a|an|the|this|that|these|those|each|every|some|several|"
     r"two|three|four|five|six|seven|eight|nine|ten)\s+"
     rf"(?P<term>{_EVIDENCE_WORD_PAT})",
     re.IGNORECASE,
 )
-_EPONYM_CLAUSE_STRIP_RE = re.compile(
+_EPONYM_CLAUSE_STRIP_RE = lazy_compile(
     r"\b(?:called|labelled|labeled|named|termed|titled|marked|inscribed)\s+"
     rf"(?:(?:a|an|the)\s+)?[“\"«「『'‘]?{_EVIDENCE_WORD_PAT}[”\"»」』'’]?"
     r"[ \t]*(?:,[ \t]*)?(?:after|in[ \t]+honou?r[ \t]+of|for)\b.*",
     re.IGNORECASE,
 )
-_DISTANT_PERSON_RE = re.compile(
+_DISTANT_PERSON_RE = lazy_compile(
     r"\b(?:miles\s+away|far\s+away|lives?\s+abroad|abroad|absent|at\s+home|"
     r"from\s+home|in\s+another\s+(?:room|city|town|building)|across\s+town|"
     r"remotely|online|dead|deceased|long\s+gone)\b",
     re.IGNORECASE,
 )
-_LOCAL_HUMAN_REFLEXIVE_RE = re.compile(
+_LOCAL_HUMAN_REFLEXIVE_RE = lazy_compile(
     rf"\b(?P<term>{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}})\s+(?:himself|herself)\b",
     re.IGNORECASE,
 )
@@ -18112,14 +18115,14 @@ _STRICT_NON_LIVE_PREDICATE_PAT = (
     r"(?:muted|printed|illustrated|drawn|carved|sculpted|recorded|projected|"
     r"engraved|etched|bound|published|laminated|on\s+page\b)"
 )
-_SURFACE_DEPICTION_PREDICATE_RE = re.compile(
+_SURFACE_DEPICTION_PREDICATE_RE = lazy_compile(
     r"^(?:is|was|are|were)\s+(?:painted|sketched|framed|displayed|shown)\s+"
     rf"(?:(?:on|onto|into|upon|across|along)\s+(?:a|an|the)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}}{_RENDERING_SURFACE_PAT}\b|"
     rf"with\s+(?:a|an)\s+{_VISUAL_SPEECH_CARRIER_PAT}\b|"
     r"as\s+(?:a|an)\s+(?:portrait|figure|mural|cartoon|comic|character|illustration|drawing|sketch)\b)",
     re.IGNORECASE,
 )
-_COPULAR_PRINT_PREDICATE_RE = re.compile(
+_COPULAR_PRINT_PREDICATE_RE = lazy_compile(
     r"^(?:(?:is|was|are|were)\s+(?:(?:only|just|merely|simply)\s+)?|"
     r",\s+(?:(?:only|just|merely|simply)\s+)?|"
     r";\s*it\s+(?:is|was)\s+(?:(?:only|just|merely|simply)\s+)?)"
@@ -18152,36 +18155,36 @@ _DEPICTION_SPEECH_ORIGIN_PP_PAT = _DEPICTION_SPEECH_ORIGIN_PREFIX + _DEPICTION_A
 _DEPICTION_CONTAINED_LANDMARK_PP_PAT = (
     rf"(?:in|inside|within)\s+{_DEPICTION_LANDMARK_NP}\s+(?:in|inside|within)\s+{_DEPICTION_ART_NP}"
 )
-_DEPICTION_LOCATION_RE = re.compile(
+_DEPICTION_LOCATION_RE = lazy_compile(
     rf"^(?:(?:then|now|meanwhile|still)\s*,?\s*)?"
     rf"(?:{_DEPICTION_LOCATION_PP_PAT}|{_DEPICTION_SPEECH_ORIGIN_PP_PAT}),?\s+",
     re.IGNORECASE,
 )
-_DEPICTION_POST_SUBJECT_LOC_RE = re.compile(
+_DEPICTION_POST_SUBJECT_LOC_RE = lazy_compile(
     rf"^(?:(?:still|right)\s+)?(?:{_DEPICTION_LOCATION_PP_PAT}|{_DEPICTION_CONTAINED_LANDMARK_PP_PAT})",
     re.IGNORECASE,
 )
-_DEPICTION_LOCATION_SEARCH_RE = re.compile(
+_DEPICTION_LOCATION_SEARCH_RE = lazy_compile(
     rf"\b{_DEPICTION_LOCATION_PP_PAT}",
     re.IGNORECASE,
 )
 # An unfamiliar medium can be identified by its own depiction predicate.
 _DEPICTION_ORIGIN_ART_NP = rf"(?:{_DEPICTION_ART_NP}|(?:the|this|that)\s+(?P<medium>{_EVIDENCE_WORD_PAT}))"
-_DEPICTING_SUBJECT_RE = re.compile(
+_DEPICTING_SUBJECT_RE = lazy_compile(
     rf"^(?:the|this|that|a|an)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}}?(?P<head>{_EVIDENCE_WORD_PAT})"
     r"(?:\s+(?:marked|labelled|labeled|titled)\s+(?:“[^”]+”|\"[^\"]+\"))?"
     r"\s+(?:depicts?|portrays?|illustrates?)\s+",
     re.I,
 )
-_DEPICTION_SPEECH_ORIGIN_SEARCH_RE = re.compile(
+_DEPICTION_SPEECH_ORIGIN_SEARCH_RE = lazy_compile(
     rf"\b{_DEPICTION_SPEECH_ORIGIN_PREFIX}{_DEPICTION_ORIGIN_ART_NP}",
     re.IGNORECASE,
 )
-_DEPICTION_LOC_NEGATED_RE = re.compile(
+_DEPICTION_LOC_NEGATED_RE = lazy_compile(
     r"\b(?:not|never|rather\s+than|instead\s+of)\s*$",
     re.IGNORECASE,
 )
-_DEPICTION_VERB_TRIGGER_RE = re.compile(
+_DEPICTION_VERB_TRIGGER_RE = lazy_compile(
     rf"\b{_DEPICTION_MEDIUM}\s+"
     r"(?:(?:beside|by|near|above|below|under|behind|opposite|"
     r"labelled|labeled|marked|titled|captioned|inscribed)\s+"
@@ -18189,23 +18192,23 @@ _DEPICTION_VERB_TRIGGER_RE = re.compile(
     r"(?:depicts?|illustrates?|portrays?|shows?|draws?|sketches?|paints?|features?)\s+",
     re.IGNORECASE,
 )
-_CARRIER_PREP_TRIGGER_RE = re.compile(
+_CARRIER_PREP_TRIGGER_RE = lazy_compile(
     rf"\b(?P<carrier>{_VISUAL_SPEECH_CARRIER_PAT})\s+"
     r"(?:for|of|above|beside|under|below|from)\s+",
     re.IGNORECASE,
 )
-_POSSESSIVE_CARRIER_RE = re.compile(
+_POSSESSIVE_CARRIER_RE = lazy_compile(
     rf"\b(?P<role>{_EVIDENCE_WORD_PAT})(?:'s|’s)\s+"
     rf"(?:{_EVIDENCE_WORD_PAT}\s+)?{_VISUAL_SPEECH_CARRIER_PAT}\b",
     re.IGNORECASE,
 )
-_POLYSEMOUS_READ_VERB_RE = re.compile(
+_POLYSEMOUS_READ_VERB_RE = lazy_compile(
     r"\b(?:read|reads|reading|open|opens|"
     r"flip\s+through)\s+(?:a|an|the|this|that|our|my|his|her|their)\s+"
     rf"(?P<np>{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}})\b",
     re.IGNORECASE,
 )
-_POLYSEMOUS_LISTEN_VERB_RE = re.compile(
+_POLYSEMOUS_LISTEN_VERB_RE = lazy_compile(
     r"\b(?:listen\s+to|speak\s+(?:to|with)|talk\s+(?:to|with)|ask)\s+"
     r"(?:a|an|the|our|my|his|her|their)\s+"
     rf"(?P<np>{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}})\b",
@@ -18218,23 +18221,23 @@ _EMBODIED_LIVE_VERBS_PAT = (
     r"sat|shook|shrugged|sighed|sits?|smiles?|smiled|speaks?|spoke|stands?|"
     r"steps?|stepped|stood|turns?|turned|waits?|waited|walks?|walked|wants\s+to\s+ask)"
 )
-_DEPICTION_COORD_VERB_SPLIT_RE = re.compile(
+_DEPICTION_COORD_VERB_SPLIT_RE = lazy_compile(
     rf"\b(?:and|to)\s+(?=(?:{_SOURCE_TAG_VERBS}|ask|asks|asked|speak|speaks|spoke|"
     r"say|says|said|pose|poses|posed|utter|utters|uttered|voice|voices|voiced)\b)",
     re.IGNORECASE,
 )
-_DEPICTION_EMBODIED_PRED_RE = re.compile(
+_DEPICTION_EMBODIED_PRED_RE = lazy_compile(
     rf"^(?:is|was|are|were|{_EMBODIED_LIVE_VERBS_PAT})"
     r"(?:\s+(?:forward|closer|back|near|out|up|down|still|quietly|softly|slowly|then|now|again|"
     r"(?:to|toward|towards)\s+(?:me|us|him|her|them)))*$",
     re.IGNORECASE,
 )
-_DEPICTION_STATIC_POSTURE_PRED_RE = re.compile(
+_DEPICTION_STATIC_POSTURE_PRED_RE = lazy_compile(
     r"^(?:is|was|are|were|stands?|stood|sits?|sat|knelt|kneels?|waits?|waited|stays?|stayed|remains?|remained)"
     r"(?:\s+(?:still|quietly|softly|then|now|again))*$",
     re.IGNORECASE,
 )
-_DEPICTION_SPEECH_PRED_RE = re.compile(
+_DEPICTION_SPEECH_PRED_RE = lazy_compile(
     r"^(?:(?:will|shall|would|can)\s+)?"
     rf"(?:{_SOURCE_TAG_VERBS}|ask|asks|asked|speak|speaks|spoke|say|says|said|pose|poses|posed|utter|utters|uttered|voice|voices|voiced)"
     r"(?:\s+out)?"
@@ -18247,24 +18250,24 @@ _DEPICTION_SPEECH_PRED_RE = re.compile(
     r"herself|himself|themselves|in\s+person|personally|face[- ]to[- ]face))*$",
     re.IGNORECASE,
 )
-_DEPICTION_SPEECH_RESET_RE = re.compile(
+_DEPICTION_SPEECH_RESET_RE = lazy_compile(
     r"(?:^(?:asks?|asked|speaks?|spoke|says?|said|poses?|posed)\b|"
     r"\b(?:and\s+(?:asks?|asked|speaks?|spoke|says?|said|poses?|posed)|"
     r"to\s+(?:ask|speak|say|pose))\b)",
     re.IGNORECASE,
 )
-_ROLE_FRONTED_SUBORDINATE_RE = re.compile(
+_ROLE_FRONTED_SUBORDINATE_RE = lazy_compile(
     r"^(?:although|though|even\s+though|while|whereas)\s+(?P<sub_body>[^,;]+),\s+(?P<main>.+)$",
     re.IGNORECASE,
 )
-_ROLE_CLAUSE_SPLIT_RE = re.compile(
+_ROLE_CLAUSE_SPLIT_RE = lazy_compile(
     r";(?!\s*it\s+(?:is|was)\b)|,\s*\b(?:but|yet|however|while|whereas)\b|\b(?:but|yet|however|while|whereas)\b|,\s+and\b",
     re.IGNORECASE,
 )
 _POSTURE_VERBS_PAT = (
     r"(?:knelt|leaned|looked|nodded|pointed|sat|stepped|stood|turned|waited)"
 )
-_CO_PRESENCE_PHRASE_RE = re.compile(
+_CO_PRESENCE_PHRASE_RE = lazy_compile(
     r"\b(?:(?:beside|next\s+to|in\s+front\s+of|before|across\s+from|facing|near)\s+"
     r"(?:her|him|them|me|us|the\s+(?:guide|clerk|curator|nurse|usher|messenger|speaker))\b|"
     r"at\s+(?:her|his|their|my|our)\s+side\b|"
@@ -18272,27 +18275,27 @@ _CO_PRESENCE_PHRASE_RE = re.compile(
     r"under\s+(?:his|her|their)\s+nose\b)",
     re.IGNORECASE,
 )
-_IDIOMATIC_STOOD_TO_RE = re.compile(r"\bstood\s+to\s+[^\W\d_]+\b", re.IGNORECASE)
-_DISPLAYED_OBJECT = re.compile(
+_IDIOMATIC_STOOD_TO_RE = lazy_compile(r"\bstood\s+to\s+[^\W\d_]+\b", re.IGNORECASE)
+_DISPLAYED_OBJECT = lazy_compile(
     rf"(?P<open>['‘])(?P<speech>[^\s'‘’\"“”«»「」『』.,;:!?…]+,?)(?P<close>['’]) "
     rf"(?P<report>(?P<head>[^,\r\n]{{1,60}}?) (?i:{_REPORTING_VERBS}), "
     r"(?P<action>holding(?: up)?) "
     r"(?P<object_open>['‘])(?P<object_body>[^'‘’\r\n]{2,80})(?P<object_close>['’])"
     r" to (?P<target>[^.\r\n]{2,120})\."
     r"(?P<trailing>(?:[ \t][^\r\n\u2028\u2029]+)?))")
-_SIBLING_TAG_LEADING_PUNCT = re.compile(r"^[ \t]*[,;:][ \t]*")
-_SIBLING_TAG_VERB_RE = re.compile(rf"\b(?P<verb>{_SOURCE_TAG_VERBS})\b", re.IGNORECASE)
-_SIBLING_TAG_VERB_FIRST_RE = re.compile(
+_SIBLING_TAG_LEADING_PUNCT = lazy_compile(r"^[ \t]*[,;:][ \t]*")
+_SIBLING_TAG_VERB_RE = lazy_compile(rf"\b(?P<verb>{_SOURCE_TAG_VERBS})\b", re.IGNORECASE)
+_SIBLING_TAG_VERB_FIRST_RE = lazy_compile(
     rf"^(?P<verb>{_SOURCE_TAG_VERBS})[ \t]+(?P<after>.+)", re.IGNORECASE)
 _TAG_ADVERBIAL_PHRASE = (
     r"(?:at[ \t]+(?:last|once|length)|in[ \t]+turn|"
     r"once[ \t]+(?:more|again)|then|again|now|still|just|almost|also|never|always)"
 )
-_SIBLING_TAG_ADVERBIAL_TAIL = re.compile(rf"(?:[ \t]+{_TAG_ADVERBIAL_PHRASE})+$", re.I)
-_SIBLING_TAG_INTERJECTION_TAIL = re.compile(
+_SIBLING_TAG_ADVERBIAL_TAIL = lazy_compile(rf"(?:[ \t]+{_TAG_ADVERBIAL_PHRASE})+$", re.I)
+_SIBLING_TAG_INTERJECTION_TAIL = lazy_compile(
     rf"(?:{_CONTINUATION_CLAUSE_BREAK}(?:{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,5}})"
     rf"{_CONTINUATION_CLAUSE_BREAK}|[ \t]*\([^)\n]{{1,40}}\)[ \t]*)$")
-_SIBLING_TAG_INV_SUBJECT_SPLIT = re.compile(
+_SIBLING_TAG_INV_SUBJECT_SPLIT = lazy_compile(
     r"[,;:(.!?…。！？]|[ \t]+(?:in|with|from|at|on|under|as|while|aloud|out[ \t]+loud)\b",
     re.IGNORECASE,
 )
@@ -18304,14 +18307,14 @@ _PHYSICAL_VOCAL_VERBS = frozenset({
     "replied", "replies", "responded", "responds", "retorted", "retorts",
     "shouted", "shouts", "stammered", "stammers", "whispered", "whispers",
 })
-_HUMAN_VOICE_MANNER_RE = re.compile(
+_HUMAN_VOICE_MANNER_RE = lazy_compile(
     r"(?:\b(?:aloud|out[ \t]+loud)\b|"
     r"\bin[ \t]+(?:(?:a|an|the|his|her|their|my|our|your)[ \t]+)?"
     r"(?:[^\W\d_][\w’'-]*[ \t]+){0,2}(?:voice|whisper|tone|murmur)\b|"
     r"\bunder[ \t]+(?:his|her|their|my|our|your)[ \t]+breath\b)",
     re.IGNORECASE,
 )
-_PRINTED_MEDIUM_PHRASE_RE = re.compile(
+_PRINTED_MEDIUM_PHRASE_RE = lazy_compile(
     r"(?:\bin[ \t]+(?:[^\W\d_][\w’'-]*[ \t]+){0,2}"
     r"(?:ink|paint|chalk|print|type|typeface|font|letters?|capitals?|bold|italics?|neon|pencil|crayon|marker|charcoal)\b|"
     r"\bon[ \t]+(?:page[ \t]+\w+|the[ \t]+(?:front|back|next|title|cover|first|second|third|last)[ \t]+page)\b|"
@@ -18323,18 +18326,18 @@ _PRINTED_REPORTING_VERBS = (
     r"read|reads|stated|states|warned|warns|announced|announces|"
     r"noted|notes|proclaimed|proclaims)"
 )
-_PRINTED_CLAUSE_VERB_RE = re.compile(
+_PRINTED_CLAUSE_VERB_RE = lazy_compile(
     rf"\b(?P<verb>{_PRINTED_REPORTING_VERBS}|held|holds|showed|shows|bore|bears)\b",
     re.IGNORECASE,
 )
-_PRINTED_NON_ACTION_VERB_RE = re.compile(rf"^{_PRINTED_REPORTING_VERBS}$", re.IGNORECASE)
+_PRINTED_NON_ACTION_VERB_RE = lazy_compile(rf"^{_PRINTED_REPORTING_VERBS}$", re.IGNORECASE)
 _SIBLING_TAG_AFTER_WORDS = frozenset({
     "across", "after", "again", "aloud", "and", "as", "at", "away", "back",
     "before", "behind", "beside", "down", "from", "in", "into", "now", "off",
     "on", "once", "onto", "out", "over", "still", "then", "through", "to",
     "toward", "towards", "under", "up", "while", "with", "without",
 })
-_SIBLING_TAG_NEXT_TOKEN_RE = re.compile(r"^[ \t]+([^\s.,;:!?…—–\-\(\[\)\]]+)")
+_SIBLING_TAG_NEXT_TOKEN_RE = lazy_compile(r"^[ \t]+([^\s.,;:!?…—–\-\(\[\)\]]+)")
 _SIBLING_TAG_NOT_PARTICIPLE = frozenset({
     "anything", "everything", "nothing", "something", "thing",
 })
@@ -18602,7 +18605,7 @@ _MEDIA_DEVICE_ANCHORS = (
     })
 )
 _USAGE_DEVICE_HEAD_PAT = "(?:" + "|".join(sorted(_MEDIA_DEVICE_ANCHORS)) + r")(?:es|s)?"
-_LOCAL_ACTIVE_USAGE_RE = re.compile(
+_LOCAL_ACTIVE_USAGE_RE = lazy_compile(
     rf"(?:(?P<caller>(?:(?:the|our|their|his|her|my|this|that|another|an?)\s+(?:(?:very\s+)?same\s+)?"
     rf"(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}})?{_EVIDENCE_WORD_PAT})\s+"
     r"(?P<use>(?:still|now|no longer)\s+calls?|stopped\s+calling)|(?P<universal>nobody|no one)\s+calls?)\s+"
@@ -18630,7 +18633,7 @@ _UPCOMING_QUOTE_HEAD = (
     r"(?:words?|lines?|questions?|prompts?|remarks?|utterances?|"
     r"sentences?|messages?|statements?)"
 )
-_UPCOMING_QUOTE_HEAD_RE = re.compile(rf"\b{_UPCOMING_QUOTE_HEAD}\b", re.IGNORECASE)
+_UPCOMING_QUOTE_HEAD_RE = lazy_compile(rf"\b{_UPCOMING_QUOTE_HEAD}\b", re.IGNORECASE)
 _UPCOMING_QUOTE_MOD = (
     r"(?:(?:recorded|taped|pre-?recorded|stored|broadcast|automated|"
     r"printed|written|displayed|projected|spoken)\s+)"
@@ -18647,7 +18650,7 @@ _QUOTE_CONTENT_NP = (
     rf"|what\s+follows)"
 )
 _ELLIPTIC_ORDINAL_NP = rf"(?:(?:the|this)\s+{_UPCOMING_ORDINAL_PAT}(?:\s+one)?)"
-_ELLIPTIC_ORDINAL_NP_RE = re.compile(rf"\b{_ELLIPTIC_ORDINAL_NP}\b", re.IGNORECASE)
+_ELLIPTIC_ORDINAL_NP_RE = lazy_compile(rf"\b{_ELLIPTIC_ORDINAL_NP}\b", re.IGNORECASE)
 _PLAYBACK_QUOTE_NP = (
     rf"(?:{_QUOTE_CONTENT_NP}"
     rf"|(?:the|this|that)\s+(?:(?:very|same)\s+)?{_UPCOMING_QUOTE_HEAD}"
@@ -18677,16 +18680,16 @@ _ORIGIN_VERB_CLAUSE_PAT = (
     r"emerges?|emerged|emerge|arrives?|arrived|arrive)"
     r"\s+(?:from|over|through)\s+(?P<source>.+)$"
 )
-_MEDIA_ORIGIN_RE = re.compile(
+_MEDIA_ORIGIN_RE = lazy_compile(
     rf"(?:\b{_QUOTE_CONTENT_NP}|^(?:the|this)\s+{_UPCOMING_QUOTE_HEAD}(?=\s+comes?\s+from\b))"
     rf"\s+{_ORIGIN_VERB_CLAUSE_PAT}",
     re.IGNORECASE,
 )
-_ELLIPTIC_MEDIA_ORIGIN_RE = re.compile(
+_ELLIPTIC_MEDIA_ORIGIN_RE = lazy_compile(
     rf"\b{_ELLIPTIC_ORDINAL_NP}\s+{_ORIGIN_VERB_CLAUSE_PAT}",
     re.IGNORECASE,
 )
-_MEDIA_SURFACE_RE = re.compile(
+_MEDIA_SURFACE_RE = lazy_compile(
     rf"\b{_QUOTE_CONTENT_NP}\s+{_PRED_ADVERB_PAT}"
     r"(?:(?:will|shall|would|can|could|may|might|"
     rf"(?:is|was|are|were)\s+{_PRED_ADVERB_PAT}(?:(?:about|going|set|ready)\s+)?to)\s+{_PRED_ADVERB_PAT})?"
@@ -18732,19 +18735,19 @@ _DELIVERY_PASSIVE_PARTICIPLE_PAT = (
     r"spoken|asked|posed|issued|heard|voiced|uttered|"
     rf"{_STRICT_PLAYBACK_PARTICIPLE_PAT})"
 )
-_DELIVERY_PASSIVE_SOURCE_RE = re.compile(
+_DELIVERY_PASSIVE_SOURCE_RE = lazy_compile(
     rf"\b{_PLAYBACK_QUOTE_NP}\s+{_PRED_ADVERB_PAT}{_PASSIVE_AUX_PAT}\s+{_PRED_ADVERB_PAT}"
     rf"{_DELIVERY_PASSIVE_PARTICIPLE_PAT}(?:\s+{_LY_MODIFIER})?\s+"
     r"(?:by|from|over|through|on)\s+(?P<source>.+)$",
     re.IGNORECASE,
 )
-_ELLIPTIC_DELIVERY_PASSIVE_SOURCE_RE = re.compile(
+_ELLIPTIC_DELIVERY_PASSIVE_SOURCE_RE = lazy_compile(
     rf"\b{_ELLIPTIC_ORDINAL_NP}\s+{_PRED_ADVERB_PAT}{_PASSIVE_AUX_PAT}\s+{_PRED_ADVERB_PAT}"
     rf"{_DELIVERY_PASSIVE_PARTICIPLE_PAT}(?:\s+{_LY_MODIFIER})?\s+"
     r"(?:by|from|over|through|on)\s+(?P<source>.+)$",
     re.IGNORECASE,
 )
-_EMBEDDED_INTERROGATIVE_RE = re.compile(
+_EMBEDDED_INTERROGATIVE_RE = lazy_compile(
     r"\b(?:whether|"
     r"(?:wonders?|wondered|wondering|asks?|asked|asking|doubts?|doubted|doubting|"
     r"questions?|questioned|questioning|checks?|checked|checking|"
@@ -18757,11 +18760,11 @@ _EMBEDDED_INTERROGATIVE_RE = re.compile(
     r"if(?=\s+(?:the|this|that|a|an|he|she|they|it|someone|somebody)\b))\b",
     re.IGNORECASE,
 )
-_EPISTEMIC_UNCERTAINTY_ADVERB_RE = re.compile(
+_EPISTEMIC_UNCERTAINTY_ADVERB_RE = lazy_compile(
     r"\b(?:perhaps|maybe|possibly|probably|apparently|supposedly|presumably)\b",
     re.IGNORECASE,
 )
-_EPISTEMIC_POSSIBILITY_MODAL_RE = re.compile(
+_EPISTEMIC_POSSIBILITY_MODAL_RE = lazy_compile(
     r"\b(?:may|might|could(?!['’]t\b|\s+(?:not|never)\b))\b",
     re.IGNORECASE,
 )
@@ -18770,13 +18773,13 @@ _EPISTEMIC_POSSIBILITY_MODAL_RE = re.compile(
 _REST_OF_LINE = r"(?:\S.*|.)"
 # A line has one place where `before` can start, and a run of spaces has one place where
 # `before` can end. The text never starts with a space: the caller strips it (#3807).
-_RELATIVE_SOURCE_CLAUSE_RE = re.compile(
+_RELATIVE_SOURCE_CLAUSE_RE = lazy_compile(
     r"(?m:^)(?P<before>.+?)(?:,\s*|(?<!\s)\s+)"
     r"(?P<prep>from|by|over|through|on|in)\s+(?P<rel>which|whom)\s+"
     rf"(?P<body>{_REST_OF_LINE})$",
     re.IGNORECASE,
 )
-_RELATIVE_SOURCE_BODY_RE = re.compile(
+_RELATIVE_SOURCE_BODY_RE = lazy_compile(
     rf"^(?:{_PLAYBACK_QUOTE_NP}\s+{_PRED_ADVERB_PAT}"
     rf"(?:{_PASSIVE_AUX_PAT}\s+{_PRED_ADVERB_PAT}{_DELIVERY_PASSIVE_PARTICIPLE_PAT}|"
     r"(?:(?:will|shall|would|can|could|may|might|is\s+about\s+to|is\s+going\s+to)\s+)?"
@@ -18791,11 +18794,11 @@ _RELATIVE_SOURCE_BODY_RE = re.compile(
     rf"{_PLAYBACK_QUOTE_NP})\b",
     re.IGNORECASE,
 )
-_RELATIVE_SUBJECT_PREFIX_RE = re.compile(
+_RELATIVE_SUBJECT_PREFIX_RE = lazy_compile(
     r"^(?P<before>.+?)(?:,\s*|\s+)(?P<rel>which|who|that)(?P<after_rel>.*)$",
     re.IGNORECASE,
 )
-_PLAYBACK_NEGATION_RE = re.compile(
+_PLAYBACK_NEGATION_RE = lazy_compile(
     r"\b(?:not|never|no\s+longer|neither|nor|without|instead\s+of|"
     r"won't|won’t|wouldn't|wouldn’t|can't|can’t|cannot|couldn't|couldn’t|"
     r"doesn't|doesn’t|don't|don’t|didn't|didn’t|isn't|isn’t|wasn't|wasn’t|"
@@ -18806,7 +18809,7 @@ _PLAYBACK_NEGATION_RE = re.compile(
     r"switches?\s+off|switched\s+off|switching\s+off)\b",
     re.IGNORECASE,
 )
-_PLAYBACK_ACTIVE_RE = re.compile(
+_PLAYBACK_ACTIVE_RE = lazy_compile(
     rf"(?P<verb_phrase>{_PLAYBACK_MODAL_PAT}\b"
     rf"(?:{_PLAY_VERB_PAT}\s+back|(?P<play>{_PLAY_VERB_PAT})|{_OTHER_PLAYBACK_VERB_PAT}))\s+"
     rf"(?:{_PLAYBACK_QUOTE_NP}|(?P<recipient>{_SOURCE_ARGUMENT})\s+{_PLAYBACK_QUOTE_NP})"
@@ -18814,13 +18817,13 @@ _PLAYBACK_ACTIVE_RE = re.compile(
     r"(?=$|[,;]|\s+(?:for|to|into|over|on|from|at|in|by|while|as|so|before|beside|near|until|with|out|through|live|and\s+also)\b)",
     re.IGNORECASE,
 )
-_PLAYBACK_PASSIVE_RE = re.compile(
+_PLAYBACK_PASSIVE_RE = lazy_compile(
     rf"\b{_PLAYBACK_QUOTE_NP}\s+{_PRED_ADVERB_PAT}"
     rf"(?:is|was|will\s+{_PRED_ADVERB_PAT}be|is\s+{_PRED_ADVERB_PAT}being|was\s+{_PRED_ADVERB_PAT}being|gets|got)\s+"
     rf"{_PRED_ADVERB_PAT}{_STRICT_PLAYBACK_PARTICIPLE_PAT}\b",
     re.IGNORECASE,
 )
-_PLAYBACK_RELATIVE_RE = re.compile(
+_PLAYBACK_RELATIVE_RE = lazy_compile(
     r"\b(?:wait(?:s|ed|ing)?\s+for|listen(?:s|ed|ing)?\s+to|hears?|heard|hearing|"
     r"expect(?:s|ed|ing)?|await(?:s|ed|ing)?|watch(?:es|ed|ing)?|read(?:s|ing)?)\s+"
     rf"{_PLAYBACK_QUOTE_NP}\s+(?:(?:that|which)\s+)?"
@@ -18849,19 +18852,19 @@ _INANIMATE_DELIVERY_VERB_PAT = (
 _ACTIVE_DELIVERY_PREDICATE = (
     rf"(?:\b(?:did|does|do|had|has)\s+|{_PLAYBACK_MODAL_PAT}(?:\bhave\s+)?)\b{_INANIMATE_DELIVERY_VERB_PAT}"
 )
-_INANIMATE_DELIVERY_ACTIVE_RE = re.compile(
+_INANIMATE_DELIVERY_ACTIVE_RE = lazy_compile(
     rf"(?P<verb_phrase>{_ACTIVE_DELIVERY_PREDICATE})\s+"
     rf"(?:{_PLAYBACK_QUOTE_NP}|(?P<recipient>{_SOURCE_ARGUMENT})\s+{_PLAYBACK_QUOTE_NP})"
     r"(?=$|[,;]|\s+(?:for|to|into|over|on|from|at|in|by|while|as|so|before|beside|near|until|with|out|through|live|herself|himself|themselves|personally|aloud|directly|instead|again|now|then|first|and\s+also)\b)",
     re.IGNORECASE,
 )
-_ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE = re.compile(
+_ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE = lazy_compile(
     rf"(?P<verb_phrase>{_ACTIVE_DELIVERY_PREDICATE})\s+"
     rf"(?:{_ELLIPTIC_ORDINAL_NP}|(?P<recipient>{_SOURCE_ARGUMENT})\s+{_ELLIPTIC_ORDINAL_NP})"
     r"(?=$|[,;]|\s+(?:for|to|into|over|on|from|at|in|by|while|as|so|before|beside|near|until|with|out|through|live|herself|himself|themselves|personally|aloud|directly|instead|again|now|then|first|and\s+also)\b)",
     re.IGNORECASE,
 )
-_ELLIPTIC_PLAYBACK_ACTIVE_RE = re.compile(
+_ELLIPTIC_PLAYBACK_ACTIVE_RE = lazy_compile(
     rf"(?P<verb_phrase>{_PLAYBACK_MODAL_PAT}\b"
     rf"(?:{_PLAY_VERB_PAT}\s+back|(?P<play>{_PLAY_VERB_PAT})|{_OTHER_PLAYBACK_VERB_PAT}))\s+"
     rf"(?:{_ELLIPTIC_ORDINAL_NP}|(?P<recipient>{_SOURCE_ARGUMENT})\s+{_ELLIPTIC_ORDINAL_NP})"
@@ -18869,7 +18872,7 @@ _ELLIPTIC_PLAYBACK_ACTIVE_RE = re.compile(
     r"(?=$|[,;]|\s+(?:for|to|into|over|on|from|at|in|by|while|as|so|before|beside|near|until|with|out|through|live|and\s+also)\b)",
     re.IGNORECASE,
 )
-_PICTURED_QUOTE = re.compile(
+_PICTURED_QUOTE = lazy_compile(
     r"(?:\bit|\b(?:the|this|that|a|an)\s+(?:comic|cartoon|panel|poster|picture|"
     r"portrait|drawing|painting|illustration|mural|strip|page|board|sign|screen|"
     r"display|card))\s+"
@@ -18878,11 +18881,11 @@ _PICTURED_QUOTE = re.compile(
     r"(?:(?:speech|word|dialogue)\s+)?(?:bubble|balloon|caption)\b",
     re.IGNORECASE,
 )
-_HEARER_FOR_ADJUNCT_RE = re.compile(
+_HEARER_FOR_ADJUNCT_RE = lazy_compile(
     rf"(?:,|(?<!\s))\s+for\s+{_SOURCE_ARGUMENT}\s+to\s+(?:hear|listen(?:\s+to)?|read|see|watch)$",
     re.IGNORECASE,
 )
-_LIVE_SPEECH_OR_OVERRIDE_RE = re.compile(
+_LIVE_SPEECH_OR_OVERRIDE_RE = lazy_compile(
     rf"\b(?:{_SOURCE_TAG_VERBS}|ask|asks|asked|asking|say|says|said|saying|"
     r"speak|speaks|spoke|speaking|tell|tells|told|telling|"
     r"pose|poses|posed|utter|utters|uttered|voice|voices|voiced|"
@@ -18892,7 +18895,7 @@ _LIVE_SPEECH_OR_OVERRIDE_RE = re.compile(
     r"mutes?|(?:stops?|stopped)(?!\s+to\s+(?:listen|hear|watch|read)\b)|cancels?|overrides?|replaces?|ignores?)\b",
     re.IGNORECASE,
 )
-_LISTENER_NEGATION_RE = re.compile(
+_LISTENER_NEGATION_RE = lazy_compile(
     r"\b(?:not|never|no\s+longer|neither|nor|"
     r"won't|won’t|wouldn't|wouldn’t|can't|can’t|cannot|couldn't|couldn’t|"
     r"doesn't|doesn’t|don't|don’t|didn't|didn’t|isn't|isn’t|wasn't|wasn’t|"
@@ -18922,18 +18925,18 @@ _LISTENER_POSTURE_VP_PAT = (
     r"remains?\s+(?:quiet|still|silent))|"
     r"listening|waiting|watching)\b"
 )
-_LISTENER_VP_RE = re.compile(
+_LISTENER_VP_RE = lazy_compile(
     rf"^(?:(?:{_LY_MODIFIER}|also|still|just|only|merely|nearby|there|here|both|all)\s+)*"
     rf"(?:{_LISTENER_DIRECT_VP_PAT}|{_LISTENER_POSTURE_VP_PAT})",
     re.IGNORECASE,
 )
-_LISTENER_PARTICIPLE_TAIL_RE = re.compile(
+_LISTENER_PARTICIPLE_TAIL_RE = lazy_compile(
     r"^,\s*(?:listening|waiting|watching|keeping\s+(?:quiet|still|silent)|"
     r"staying\s+(?:quiet|still|silent)|remaining\s+(?:quiet|still|silent)|"
     r"holding\s+(?:still|silent|quiet))\b",
     re.IGNORECASE,
 )
-_LISTENER_TAIL_FORBIDDEN_RE = re.compile(
+_LISTENER_TAIL_FORBIDDEN_RE = lazy_compile(
     rf"[,;]|\bto\s+(?:{_STRICT_PLAYBACK_VERB_PAT}|{_INANIMATE_DELIVERY_VERB_PAT})\b|"
     r"\b(?:but|however|whereas|yet|so|while|although|though|because|since|"
     r"when|whenever|if|unless|until|before|after|that|which|who|whom|whose|then|"
@@ -18944,12 +18947,12 @@ _LISTENER_TAIL_FORBIDDEN_RE = re.compile(
     r"becomes?|became|gets?|got|interrupts?|interrupted)\b",
     re.IGNORECASE,
 )
-_LISTENER_CLAUSE_SPLIT_RE = re.compile(
+_LISTENER_CLAUSE_SPLIT_RE = lazy_compile(
     r",?\s*\b(?:while|whereas|although|though|even\s+though|but|yet|however)\b\s*"
     r"|,\s*\b(?:and|as|so)\b\s*",
     re.IGNORECASE,
 )
-_PURE_LISTENER_ACTION_RE = re.compile(
+_PURE_LISTENER_ACTION_RE = lazy_compile(
     r"^(?:(?:then|now|meanwhile|still|also)\s*,?\s*)?"
     r"(?:(?:the|a|an|this|that|these|those|our|my|his|her|their|both|all|each|every)\s+)?"
     rf"(?:{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,4}}"
@@ -18972,14 +18975,14 @@ _OBSERVER_INACTION_VERB_PAT = (
     r"says?\s+(?:anything|a\s+word)|utters?\s+(?:anything|a\s+word)|"
     r"makes?\s+a\s+sound|repl(?:y|ies)|answers?|responds?|interrupts?|interjects?)"
 )
-_OBSERVER_NEGATED_INACTION_VP_RE = re.compile(
+_OBSERVER_NEGATED_INACTION_VP_RE = lazy_compile(
     rf"^(?:(?:{_LY_MODIFIER}|also|still|just|only|merely|nearby|there|here|both|all)\s+)*"
     rf"{_OBSERVER_NEG_AUX_PAT}\s+"
     rf"(?:(?:{_LY_MODIFIER}|even|so\s+much\s+as)\s+)?"
     rf"{_OBSERVER_INACTION_VERB_PAT}\b",
     re.IGNORECASE,
 )
-_OBSERVER_NEGATED_INACTION_RE = re.compile(
+_OBSERVER_NEGATED_INACTION_RE = lazy_compile(
     r"^(?:(?:then|now|meanwhile|still|also)\s*,?\s*)?"
     r"(?:(?:the|a|an|this|that|these|those|our|my|his|her|their|both|all|each|every)\s+)?"
     rf"(?:{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,4}}"
@@ -19002,9 +19005,9 @@ def _strip_emphatic_reflexive(tokens):
     return tokens
 
 
-_QUOTED_NAME_OPERAND = re.compile(r"“([^“”]+)”")
-_QUOTED_NAME_REFERENCE = re.compile(r"“#([0-9]{1,18})”")
-_SOURCE_TERM_RE = re.compile(rf"{_QUOTED_NAME_REFERENCE.pattern}|{_CLAUSE_TOKEN_RE.pattern}")
+_QUOTED_NAME_OPERAND = lazy_compile(r"“([^“”]+)”")
+_QUOTED_NAME_REFERENCE = lazy_compile(r"“#([0-9]{1,18})”")
+_SOURCE_TERM_RE = lazy_compile(rf"{_QUOTED_NAME_REFERENCE.pattern}|{_CLAUSE_TOKEN_RE.pattern}")
 
 
 def _get_source_operand_text(phrase, context):
@@ -19379,7 +19382,7 @@ def _is_pure_listener_clause(clause, full_context=""):
 
 # Temporal heads take either adverbial degree or a measure of time.
 _DEGREE_MODIFIER = rf"(?:{_LY_MODIFIER}|very|quite|rather|almost|just|right)"
-_FRONTED_SUBORDINATE_RE = re.compile(
+_FRONTED_SUBORDINATE_RE = lazy_compile(
     rf"^(?:(?:{_DEGREE_MODIFIER}\s+)*(?:{_DURATION}\s+)?(?=before\b|after\b))?"
     r"(?P<conj>although|though|even\s+though|even\s+if|while|whereas|"
     r"because|since|if|unless|when|whenever|after|before|as|despite|in\s+spite\s+of)\s+"
@@ -19390,20 +19393,20 @@ _FACTUAL_SUBORDINATE_CONJS = frozenset({
     "although", "though", "even though", "while", "whereas",
     "because", "since", "when", "as",
 })
-_PLAYBACK_CANCEL_RE = re.compile(
+_PLAYBACK_CANCEL_RE = lazy_compile(
     r"\b(?:instead|own\s+question|switches?\s+off|turns?\s+off|shuts?\s+off|"
     r"mutes?|(?:stops?|stopped)(?!\s+to\s+(?:listen|hear|watch|read)\b)|"
     r"cancels?|overrides?|replaces?|ignores?|fails?\s+to|refuses?\s+to|ceases?\s+to)\b",
     re.IGNORECASE,
 )
-_SUBJECT_NEGATION_RE = re.compile(
+_SUBJECT_NEGATION_RE = lazy_compile(
     r"\b(?:not|never|no\s+longer|neither|nor|"
     r"won['’]t|wouldn['’]t|can['’]t|cannot|couldn['’]t|"
     r"doesn['’]t|don['’]t|didn['’]t|isn['’]t|wasn['’]t|aren['’]t|weren['’]t|"
     r"fails?\s+to|failed\s+to|refuses?\s+to|refused\s+to)\b",
     re.IGNORECASE,
 )
-_DEVICE_CANCEL_ACTION_RE = re.compile(
+_DEVICE_CANCEL_ACTION_RE = lazy_compile(
     r"\b(?:cancels?|cancelled|canceled|overrides?|overrode|replaces?|replaced|ignores?|ignored|"
     r"fails?\s+to|failed\s+to|refuses?\s+to|refused\s+to|ceases?\s+to|ceased\s+to)\b",
     re.IGNORECASE,
@@ -19424,27 +19427,27 @@ _SHUTDOWN_MANNER = (
 # Use these patterns with `fullmatch` only: a search can start inside a run and then finds less.
 _TO_GAP = r"(?:(?<!\s)|(?<=\A.))"
 _WORDS_TO_GAP = r"(?:\S.*?(?<!\s)|[^\S\n](?=\n*\s\S))"
-_SHUTDOWN_PASSIVE = re.compile(
+_SHUTDOWN_PASSIVE = lazy_compile(
     rf"(?P<target>.+?)(?:{_TO_GAP}\s+(?:is|was|got|(?:has|had)\s+{_SHUTDOWN_MANNER}been)\s*|['’]s\s+(?:{_SHUTDOWN_MANNER}been\s*)?)"
     rf"{_SHUTDOWN_MANNER}(?:silenced|muted|unplugged|disconnected|stopped|(?:switched|turned|shut|powered)\s+off)", re.I,
 )
-_SHUTDOWN_ACTIVE = re.compile(
+_SHUTDOWN_ACTIVE = lazy_compile(
     rf"(?P<actor>.+?){_TO_GAP}\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:{_SHUTDOWN_VERB}\s+(?P<object>{_REST_OF_LINE})"
     rf"|{_POWER_VERB}\s+(?:off\s+(?P<after>{_REST_OF_LINE})|(?P<before>\S.*|[^\S\n](?=\n*\s\S))(?:\n\s*|\s)off))", re.I,
 )
-_DEVICE_STOPPED = re.compile(
+_DEVICE_STOPPED = lazy_compile(
     rf"(?P<target>.+?){_TO_GAP}\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:stopped|stops)(?:\s+playing)?", re.I,
 )
-_SPEAKING_STEP = re.compile(rf"(?P<actor>.+?){_TO_GAP}\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
+_SPEAKING_STEP = lazy_compile(rf"(?P<actor>.+?){_TO_GAP}\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
 # A room modifier can distinguish devices with the same head noun.
 _DEVICE_ROOMS = frozenset({"attic", "cellar", "corridor", "foyer", "gallery", "kitchen", "library", "lobby"})
 _DEVICE_PLACE = rf"{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}}"
-_DEVICE_IN_PLACE = re.compile(rf"(?P<device>.+?){_TO_GAP}\s+in\s+the\s+(?P<place>{_DEVICE_PLACE})", re.I)
+_DEVICE_IN_PLACE = lazy_compile(rf"(?P<device>.+?){_TO_GAP}\s+in\s+the\s+(?P<place>{_DEVICE_PLACE})", re.I)
 # Prefer the shortest complete origin before the directional phrase.
 # "back into" starts the direction, whereas "back room into" finishes the room.
 _DEVICE_ORIGIN = _DEVICE_PLACE + "?"
 _DEVICE_TRANSPORT = r"(?:moved|carried|wheeled|rolled|transported|transferred|relocated|brought)"
-_DEVICE_MOVE = re.compile(
+_DEVICE_MOVE = lazy_compile(
     rf"(?:(?P<subject>.+?){_TO_GAP}\s+(?:is|was|has\s+been|had\s+been)\s+(?:{_DEVICE_TRANSPORT}|taken)|"
     rf"(?P<agent>.+?){_TO_GAP}\s+(?:{_DEVICE_TRANSPORT}|moves?|carr(?:y|ies)|wheels?|rolls?|transports?|"
     rf"transfers?|relocates?|brings?|takes?|took)\s+(?P<object>{_WORDS_TO_GAP}))"
@@ -19458,7 +19461,7 @@ _RESTART_AUXILIARY = (
     r"(?P<negative>never|(?:did|does|has|had)\s+not|(?:did|does|has|had|could|would|should)n['’]t|"
     r"cannot|can['’]t|won['’]t)\s+(?:have\s+)?|(?P<asserted_aux>does|did|has|had)\s+)?"
 )
-_DEVICE_RESUMED = re.compile(
+_DEVICE_RESUMED = lazy_compile(
     rf"(?P<target>.+?){_TO_GAP}\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}"
     r"(?:(?:resume[sd]?|start(?:s|ed)?|began|begins?|begun)\s+"
     r"(?:(?:playing|to\s+play)(?:\s+again)?|again)|(?:came|comes?)\s+back\s+on|"
@@ -19466,13 +19469,13 @@ _DEVICE_RESUMED = re.compile(
     r"(?:unmuted|restarted|brought\s+back\s+online(?:\s+when\s+it\s+was\s+(?:switched|turned)\s+back\s+on)?|"
     r"(?:switched|turned)\s+on\s+again|switched\s+back\s+on|turned\s+back\s+on))", re.I,
 )
-_DEVICE_RESTART_ACTIVE = re.compile(
+_DEVICE_RESTART_ACTIVE = lazy_compile(
     rf"(?P<actor>.+?){_TO_GAP}\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}(?:(?:unmute[sd]?|restart(?:ed|s)?)\s+(?P<object>{_REST_OF_LINE})"
     rf"|(?:switch(?:ed|es)?|turn(?:ed|s)?)\s+(?:(?P<before>{_WORDS_TO_GAP})\s+back\s+on|back\s+on\s+(?P<after>{_REST_OF_LINE})))", re.I,
 )
 # A stated intention to speak is only prospective. Its actor can still
 # withdraw it: silence, a negated speech act or a change of mind.
-_SPEECH_WITHDRAWAL_RE = re.compile(
+_SPEECH_WITHDRAWAL_RE = lazy_compile(
     r"\b(?:(?:decided|decides|chose|chooses|resolved|preferred|opted|elected)\s+(?:to\s+)?)?(?:"
     r"(?:stay(?:ed|s)?|remain(?:ed|s)?|kept|keeps?|fell|falls?|went|goes|sat|sits?|stood|stands?|was|is)\s+"
     r"(?:silent|quiet|mute|wordless|speechless)|"
@@ -19485,20 +19488,20 @@ _SPEECH_WITHDRAWAL_RE = re.compile(
     r")\b", re.I,
 )
 # Restart wording the transition parser could not attach to a device.
-_RESTART_WORDING_RE = re.compile(
+_RESTART_WORDING_RE = lazy_compile(
     r"\b(?:resum(?:ed|es)|restart(?:ed|s)|unmut(?:ed|es)|(?:came|comes)\s+back\s+on|"
     r"(?:switched|switches|turned|turns|put|puts)\s+(?:[\w'’-]+\s+){0,3}back\s+on\b|"
     r"(?:started|starts|began|begins)\s+(?:playing|again|to\s+play))", re.I,
 )
-_RESUMED_PERSONAL_ACTIVITY_RE = re.compile(
+_RESUMED_PERSONAL_ACTIVITY_RE = lazy_compile(
     r"(?P<actor>.+?) (?:resumed|resumes) (?:his|her|their) (?:shift|work|duties|rounds|break|meal|knitting|sewing)", re.I,
 )
 # A fronted time adverbial does not change the clause's subject.
-_FRONTED_TIME_RE = re.compile(
+_FRONTED_TIME_RE = lazy_compile(
     r"^(?:(?:a|one)\s+(?:moment|second|minute|while)\s+later|moments?\s+later|seconds?\s+later|"
     r"later|then|soon|afterwards?|suddenly|finally|again|at\s+once|immediately|eventually)\s*,?\s+", re.I,
 )
-_WITHDRAWAL_SUBJECT_SPLIT_RE = re.compile(r"[,;]|\b(?:and|but|then|yet|so|however)\b", re.I)
+_WITHDRAWAL_SUBJECT_SPLIT_RE = lazy_compile(r"[,;]|\b(?:and|but|then|yet|so|however)\b", re.I)
 # A finite speech predicate must govern the replacement, including in an
 # elliptical conjunct. Merely planning or mentioning one's own question
 # does not interrupt the current source.
@@ -19507,18 +19510,18 @@ _OWN_UTTERANCE_PAT = (
     r"(?:a\s+)?(?:question|words?|line|remark|prompt)\s+of\s+(?:his|her|their|my|our)\s+own|"
     r"(?:a\s+different|another)\s+(?:question|prompt|line|remark))"
 )
-_HANDOFF_VERB_RE = re.compile(r"\b(?:(?:takes?|took|taking|taken)\s+over|interrupt(?:s|ed|ing)?)\b", re.I)
+_HANDOFF_VERB_RE = lazy_compile(r"\b(?:(?:takes?|took|taking|taken)\s+over|interrupt(?:s|ed|ing)?)\b", re.I)
 # A named object or predecessor belongs to the handoff only when the following
 # delivery identifies the utterance, e.g. "interrupted the host to ask the next question".
-_HANDOFF_BEFORE_DELIVERY_RE = re.compile(
+_HANDOFF_BEFORE_DELIVERY_RE = lazy_compile(
     rf"(?:(?:(?:did|does|do)\s+)?{_SHUTDOWN_MANNER}(?:(?:takes?|took)\s+over|interrupt(?:s|ed)?)|"
     rf"(?:has|have|had)\s+{_SHUTDOWN_MANNER}(?:taken\s+over|interrupted))"
     rf"(?:\s+(?:from\s+)?{_SOURCE_ARGUMENT})?", re.I,
 )
-_COMPLETED_DELIVERY_LEAD_RE = re.compile(
+_COMPLETED_DELIVERY_LEAD_RE = lazy_compile(
     rf"(?:(?:has|have|had)\s+)?{_SHUTDOWN_MANNER}(?:managed|manages?|proceeded|proceeds?|went on|goes on)", re.I,
 )
-_LIVE_TAKEOVER_RE = re.compile(
+_LIVE_TAKEOVER_RE = lazy_compile(
     rf"\b(?:(?:has|have|had|did|does|do)\s+)?{_SHUTDOWN_MANNER}(?:"
     r"(?:interrupt(?:s|ed)?|(?:takes?|took)\s+over)(?:\s+(?:it|the (?:playback|broadcast|recording)))?"
     r"(?=$|,?\s+(?:and|but)\b|\s+to\s+(?:ask|speak|pose|say)\b)|"
@@ -19530,10 +19533,10 @@ _LIVE_TAKEOVER_RE = re.compile(
     r"(?:speaks?|spoke|asks?|asked|talks?|talked|(?:steps?|stepped|cuts?|breaks?|broke|chimes?|chimed)\s+in|"
     r"voices?|voiced|reads?|delivers?|delivered)(?:\s+up)?\s+(?:instead|first)\b)", re.I,
 )
-_NO_UPCOMING_QUOTE_RE = re.compile(rf"\bno\s+{_UPCOMING_QUOTE_HEAD}\b", re.IGNORECASE)
-_PLAYBACK_QUOTE_NP_RE = re.compile(rf"\b{_PLAYBACK_QUOTE_NP}\b", re.IGNORECASE)
+_NO_UPCOMING_QUOTE_RE = lazy_compile(rf"\bno\s+{_UPCOMING_QUOTE_HEAD}\b", re.IGNORECASE)
+_PLAYBACK_QUOTE_NP_RE = lazy_compile(rf"\b{_PLAYBACK_QUOTE_NP}\b", re.IGNORECASE)
 _SCENE_LINE_BREAK = rf"(?:{_LINE_BREAK}|[\u2028\u2029])"
-_SCENE_BREAK_RE = re.compile(
+_SCENE_BREAK_RE = lazy_compile(
     rf"(?:{_SCENE_LINE_BREAK}[ \t]*)+(?:\*[ \t]*\*[ \t]*\*|-{{3,}}|={{3,}}|#{{3,}}|~[ \t]*~[ \t]*~)"
     rf"[ \t]*(?:{_SCENE_LINE_BREAK}[ \t]*)+"
 )
@@ -19543,7 +19546,7 @@ _SUBJECT_PRONOUNS = frozenset({
 })
 
 
-_LOCAL_NEG_IN_CLAUSE_RE = re.compile(
+_LOCAL_NEG_IN_CLAUSE_RE = lazy_compile(
     r"\b(?:not|never|without|no\s+longer|neither|nor|"
     r"won['’]t|wouldn['’]t|can['’]t|cannot|couldn['’]t|"
     r"doesn['’]t|don['’]t|didn['’]t|isn['’]t|wasn['’]t|aren['’]t|weren['’]t|"
@@ -19901,13 +19904,13 @@ def _mentions_competing_device(sentence, source_np, context):
 # A lone intransitive activity gives the following pronoun a single subject.
 # Restrict the predicate so an object, relative clause or location suffix
 # cannot silently become part of that subject.
-_DEVICE_ACTIVITY = re.compile(
+_DEVICE_ACTIVITY = lazy_compile(
     rf"(?P<target>.+?)\s+{_SHUTDOWN_MANNER}(?:[a-z]+ed|hums?|crackles?|"
     r"flickers?|buzz(?:es)?|rattles?|hiss(?:es)?|blinks?|"
     r"beeps?|clicks?|rang|fell silent|went quiet)(?:\s+again)?", re.I)
 _DISTINCT_DEVICE_WORDS = frozenset({"another", "different", "second", "new", "separate"})
-_OTHER_DEVICE_MENTION = re.compile(r"(?:another|a (?:second|different|separate|new))\s+", re.I)
-_DEVICE_STATIONARY_PLACE = re.compile(
+_OTHER_DEVICE_MENTION = lazy_compile(r"(?:another|a (?:second|different|separate|new))\s+", re.I)
+_DEVICE_STATIONARY_PLACE = lazy_compile(
     rf"(?:(?:stood|stayed|remained|was|sat)\s+)?in the (?P<place>{_DEVICE_PLACE})", re.I)
 
 
@@ -19964,23 +19967,23 @@ _CONJUNCT_ADVERB = (
     r"(?:also|then|still|even|soon|later|now|again|just|only|"
     r"immediately|quickly|quietly|softly|loudly|repeatedly)"
 )
-_LEADING_CONJUNCT_ADVERB_RE = re.compile(rf"^(?:{_CONJUNCT_ADVERB}\s+)+", re.I)
-_EXPLICIT_CLAUSE_SUBJECT_START_RE = re.compile(
+_LEADING_CONJUNCT_ADVERB_RE = lazy_compile(rf"^(?:{_CONJUNCT_ADVERB}\s+)+", re.I)
+_EXPLICIT_CLAUSE_SUBJECT_START_RE = lazy_compile(
     r"^(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|"
     r"he|she|they|i|we|it|someone|somebody|nobody|everyone|everybody|"
     r"both|all|each|either|neither|\d+)\b",
     re.IGNORECASE,
 )
-_QUOTE_CONTENT_NP_START_RE = re.compile(rf"^{_QUOTE_CONTENT_NP}\b", re.IGNORECASE)
-_TRAILING_CONCESSION_RE = re.compile(
+_QUOTE_CONTENT_NP_START_RE = lazy_compile(rf"^{_QUOTE_CONTENT_NP}\b", re.IGNORECASE)
+_TRAILING_CONCESSION_RE = lazy_compile(
     rf"(?:,|(?<!\s))\s+\b(?P<conj>although|though|even\s+though)\b\s+(?P<tail>{_REST_OF_LINE})$",
     re.IGNORECASE,
 )
-_TRAILING_COORD_RE = re.compile(
+_TRAILING_COORD_RE = lazy_compile(
     rf"(?:(?:,|(?<!\s))\s+\b(?P<conj>while|as|and)\b|,\s*then)\s+(?P<tail>{_REST_OF_LINE})$",
     re.IGNORECASE,
 )
-_SUBJECT_MODAL_RE = re.compile(
+_SUBJECT_MODAL_RE = lazy_compile(
     r"^(?P<modal>will|shall|would|can|could|may|might|must|"
     r"is\s+(?:about|going|set|ready)\s+to|was\s+(?:about|going|set|ready)\s+to|"
     r"begins?\s+to|began\s+to|starts?\s+to|started\s+to|is|was)\b",
@@ -20006,7 +20009,7 @@ def _has_explicit_clause_subject(text):
     return _matches_noun_set(tok, _HUMAN_ROLE_NOUNS)
 
 
-_CLAUSE_VERB_STOP_RE = re.compile(
+_CLAUSE_VERB_STOP_RE = lazy_compile(
     rf"^(?:{_STRICT_PLAYBACK_VERB_PAT}|{_INANIMATE_DELIVERY_VERB_PAT}|"
     rf"{_SOURCE_TAG_VERBS}|{_EMBODIED_LIVE_VERBS_PAT})$",
     re.IGNORECASE,
@@ -20132,7 +20135,7 @@ _SOURCE_PREP_STOPS = frozenset({
     "past", "through", "to", "toward", "towards", "under", "with",
     "without",
 })
-_SENTENCE_WITH_DELIM_RE = re.compile(r"([.!?…。！？;\r\n\u2028\u2029]+)")
+_SENTENCE_WITH_DELIM_RE = lazy_compile(r"([.!?…。！？;\r\n\u2028\u2029]+)")
 
 
 def _split_evidence_sentences_with_spans(nfc):
@@ -20194,16 +20197,16 @@ _UNQUOTED_LABEL_TAIL_STOPS = frozenset({
 })
 # Bare compounds are open vocabulary. End one only at an attested adjunct
 # or an adverb with a productive adjective-forming suffix (care-ful-ly).
-_NAMING_ADVERB_RE = re.compile(
+_NAMING_ADVERB_RE = lazy_compile(
     rf"{_CONJUNCT_ADVERB}|(?:brief|casual|clear|direct|exact|final|formal|official|"
     r"immediate|independent|local|open|plain|private|prompt|public|quiet|recent|"
     r"slow|swift|temporary|wide)ly|[a-z]+(?:ably|ibly|ately|ently|antly|"
     r"ously|ively|ically|fully|lessly|arily|ionally)"
 )
-_UNQUOTED_LABEL_NEXT_TOKEN_RE = re.compile(
+_UNQUOTED_LABEL_NEXT_TOKEN_RE = lazy_compile(
     rf"[ \t]+(?P<tok>{_LABEL_CODE_TOKEN_RE.pattern}|{_EVIDENCE_WORD_PAT})"
 )
-_HYPOTHETICAL_LABEL_LEAD_RE = re.compile(
+_HYPOTHETICAL_LABEL_LEAD_RE = lazy_compile(
     r"(?:^|,\s*|\b(?:and|but|or)\s+)"
     r"(?:(?:even\s+)?if|unless|whether|in\s+case|suppos(?:e|ing)|"
     r"imagin(?:e|ing)|assum(?:e|ing)|pretend(?:ing)?|hypothetically|"
@@ -20225,45 +20228,45 @@ _MODAL_FUTURE_PAT = (
     r"(?:will|shall|would|may|might|can|could|must|should|(?:'ll|’ll)|"
     r"(?:am|is|are|was|were)\s+(?:going|about|set|meant|supposed|scheduled|expected|due)\s+to)"
 )
-_SCHEDULED_DELIVERY_RE = re.compile(rf"(?:{_MODAL_FUTURE_PAT}|to)\b", re.I)
-_NAMING_CLAUSE_BREAK_RE = re.compile(
+_SCHEDULED_DELIVERY_RE = lazy_compile(rf"(?:{_MODAL_FUTURE_PAT}|to)\b", re.I)
+_NAMING_CLAUSE_BREAK_RE = lazy_compile(
     r"(?:[,;]|\b(?:but|yet|though|although|while|whereas)\b)",
     re.IGNORECASE,
 )
-_NAMING_CONTRAST_BREAK_RE = re.compile(
+_NAMING_CONTRAST_BREAK_RE = lazy_compile(
     r"(?:;|\b(?:but|yet|though|although|while|whereas)\b)",
     re.IGNORECASE,
 )
 _NONCOMPLETION_VERB_PAT = rf"(?:{_INTENTION_VERB_PAT}|fail(?:ed|s|ing)?)"
 _INTENT_INFINITIVE_PAT = rf"(?:\s+(?:not|never|{_NAMING_ADVERB_RE.pattern})){{0,3}}\s+to"
-_DIRECT_NONASSERTED_CAUSATIVE_RE = re.compile(
+_DIRECT_NONASSERTED_CAUSATIVE_RE = lazy_compile(
     rf"(?:\b{_NONCOMPLETION_VERB_PAT}{_INTENT_INFINITIVE_PAT}|\b{_MODAL_FUTURE_PAT}|\b(?:not|never)|n['’]t)"
     rf"(?:\s+(?:not|never|already|soon|later|eventually|probably|likely|still|also|now|then|"
     rf"officially|formally|have|had))*\s+{_CAUSATIVE_VERB_PAT}\s*$", re.I,
 )
-_COORD_NONASSERTED_CAUSATIVE_RE = re.compile(
+_COORD_NONASSERTED_CAUSATIVE_RE = lazy_compile(
     rf"(?:\b{_INTENTION_VERB_PAT}{_INTENT_INFINITIVE_PAT}\b.*\b(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?(?:to\s+)?(?:have|get)"
     rf"|\b{_MODAL_FUTURE_PAT}\b.*\b(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?(?:have|get))"
     r"\s+(?:(?:the|a|an|this|that)\s+)?$",
     re.IGNORECASE,
 )
-_COMMA_COORD_INFINITIVE_CAUSATIVE_RE = re.compile(
+_COMMA_COORD_INFINITIVE_CAUSATIVE_RE = lazy_compile(
     rf"\b{_INTENTION_VERB_PAT}{_INTENT_INFINITIVE_PAT}\b[^;]*,\s*(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?to\s+(?:have|get)"
     r"\s+(?:(?:the|a|an|this|that)\s+)?$",
     re.IGNORECASE,
 )
 # Only a paired, prepositional aside between the governor and its infinitive
 # is transparent. A finite conjunct can assert a separate completed event.
-_NAMING_INTENT_ASIDE_RE = re.compile(
+_NAMING_INTENT_ASIDE_RE = lazy_compile(
     rf"\b({_INTENTION_VERB_PAT}),\s*(?:(?:even )?(?:after|before|despite|during|with|without) "
     rf"(?:{_EVIDENCE_WORD_PAT} ){{0,4}}{_EVIDENCE_WORD_PAT}),\s*(?=to\b)", re.I,
 )
-_INTENDED_WAIT_RE = re.compile(
+_INTENDED_WAIT_RE = lazy_compile(
     rf"(?:\b{_NONCOMPLETION_VERB_PAT}{_INTENT_INFINITIVE_PAT}|\b{_MODAL_FUTURE_PAT}|\bnever|\bnot|n['’]t)\s+wait\s+until\s+"
     rf"(?:(?!(?:and|or|but|after|before|then)\b){_EVIDENCE_WORD_PAT}\s+)+{_CAUSATIVE_VERB_PAT}\s*$",
     re.I,
 )
-_SAFE_RETRACTION_TAIL_RE = re.compile(
+_SAFE_RETRACTION_TAIL_RE = lazy_compile(
     r"^(?:(?:by\s+(?:anyone|anybody)|at\s+all|any\s*more|now|today|here|locally|"
     r"nowadays|officially|formally|either)(?:\s+|$))*$",
     re.IGNORECASE,
@@ -20340,8 +20343,8 @@ def _get_device_label_operand(match):
     return tuple(words), end
 
 
-_SOURCE_PREP_BOUNDARY_RE = re.compile(r"\b(?:" + "|".join(sorted(_SOURCE_PREP_STOPS)) + r")\b", re.I)
-_DEVICE_OWNER_MODIFIERS_RE = re.compile(
+_SOURCE_PREP_BOUNDARY_RE = lazy_compile(r"\b(?:" + "|".join(sorted(_SOURCE_PREP_STOPS)) + r")\b", re.I)
+_DEVICE_OWNER_MODIFIERS_RE = lazy_compile(
     rf"\b(?P<det>the|an?|this|that|another|some|one)\s+(?P<mods>(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}})$",
     re.I,
 )
@@ -20352,12 +20355,12 @@ _HUMAN_AGENT_SUBJECT_WORDS = frozenset({
     "board", "committee", "family", "people", "everyone", "everybody",
     "someone", "somebody", "anyone", "anybody",
 })
-_CAUSATIVE_DEVICE_OBJ_RE = re.compile(
+_CAUSATIVE_DEVICE_OBJ_RE = lazy_compile(
     rf"\b(?P<verb>{_CAUSATIVE_VERB_PAT})\s+(?:(?:the|an?|this|that|another|some|one)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}})?"
     rf"(?P<kind>{_EVIDENCE_WORD_PAT})\s+{_DEVICE_NAMING_VERB_PAT}\b",
     re.I,
 )
-_DEVICE_NAME_RETRACTION_RE = re.compile(
+_DEVICE_NAME_RETRACTION_RE = lazy_compile(
     rf"^(?:(?:the|this|that|an?|another|some|one)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}})?"
     rf"(?P<owner>{_EVIDENCE_WORD_PAT})\s+"
     rf"(?:(?:is|was)\s+no\s+longer\s+(?:known\s+by\s+that\s+name(?P<known_tail>.*)|"
@@ -20365,7 +20368,7 @@ _DEVICE_NAME_RETRACTION_RE = re.compile(
     rf"|no\s+longer\s+(?:uses|answers\s+to|goes\s+by)\s+that\s+name(?P<known_tail2>.*))",
     re.I,
 )
-_OLD_DESIGNATION_REMOVAL_RE = re.compile(
+_OLD_DESIGNATION_REMOVAL_RE = lazy_compile(
     r"^(?:the\s+)?(?:old|previous|earlier|former|original|prior)\s+"
     r"(?P<slot>name|nickname|label|call\s*sign|title|tag|code|mark|inscription|stamp|designation)"
     r"(?:\s+(?P<on_surface>on\s+.+?))?\s+"
@@ -20493,8 +20496,8 @@ _SURFACE_NON_HEAD_WORDS = (
         "same", "original", "other", "different", "separate", "additional",
     })
 )
-_DEVICE_SURFACE_LEAD_RE = re.compile(r"^on\s+(?P<det>the|its|an?|another|that|this)\s+", re.I)
-_SURFACE_WORD_RE = re.compile(rf"(?P<tok>{_EVIDENCE_WORD_PAT})")
+_DEVICE_SURFACE_LEAD_RE = lazy_compile(r"^on\s+(?P<det>the|its|an?|another|that|this)\s+", re.I)
+_SURFACE_WORD_RE = lazy_compile(rf"(?P<tok>{_EVIDENCE_WORD_PAT})")
 
 
 def _resolve_mark_surface(det, mods, head, prior, position, *, owner_head=None):
@@ -20554,7 +20557,7 @@ def _extract_leading_surface(tail, prior, position, *, owner_head=None):
 
 
 _WEEKDAY_PAT = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
-_DEVICE_SCENE_STATE_RE = re.compile(
+_DEVICE_SCENE_STATE_RE = lazy_compile(
     rf"^(?:the|this|our) (?P<event>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT})??) "
     r"(?:(?P<active>is (?:in progress|underway|under way|active|ongoing|happening(?: now)?|"
     r"still (?:going(?: on)?|underway|in progress))|has (?:started|begun))|"
@@ -20565,30 +20568,30 @@ _DEVICE_SCENE_STATE_RE = re.compile(
     r"(?:ended|finished|concluded)(?: (?:at \w+|(?:an?|one|two|three|several) (?:hours?|minutes?|days?) ago))?)$",
     re.I,
 )
-_DEVICE_CURRENT_DAY_RE = re.compile(
+_DEVICE_CURRENT_DAY_RE = lazy_compile(
     rf"^(?:it is|today is|it['’]s|now it is)\s+(?P<day>{_WEEKDAY_PAT})(?:\s+(?:now|today))?$",
     re.I,
 )
-_DEVICE_DURING_RE = re.compile(
+_DEVICE_DURING_RE = lazy_compile(
     r"^(?:(?P<only>only)\s+)?during\s+(?:the\s+|this\s+|a\s+|an\s+|our\s+)?"
     r"(?P<event>[\w-]+(?: [\w-]+)?)(?:\s+(?P<post_only>only))?$",
     re.I,
 )
-_DEVICE_FOR_ONLY_RE = re.compile(
+_DEVICE_FOR_ONLY_RE = lazy_compile(
     r"^(?:only\s+for\s+(?:the\s+|this\s+|a\s+|an\s+|our\s+)?(?P<e1>[\w-]+(?: [\w-]+)?)|"
     r"for\s+(?:the\s+|this\s+|a\s+|an\s+|our\s+)?(?P<e2>[\w-]+(?: [\w-]+)?)\s+only)$",
     re.I,
 )
-_DEVICE_UNTIL_RE = re.compile(
+_DEVICE_UNTIL_RE = lazy_compile(
     r"^until\s+(?:the\s+|this\s+|a\s+|an\s+|our\s+)?(?P<event>[\w-]+(?: [\w-]+)?)\s+"
     r"(?:ends|is over|finishes|concludes)$",
     re.I,
 )
-_DEVICE_WEEKDAY_SCOPE_RE = re.compile(
+_DEVICE_WEEKDAY_SCOPE_RE = lazy_compile(
     rf"^(?:(?P<only>only)\s+)?on\s+(?P<day>{_WEEKDAY_PAT})s?(?:\s+(?P<post_only>only))?$",
     re.I,
 )
-_DEVICE_FRONTED_SCOPE_RE = re.compile(
+_DEVICE_FRONTED_SCOPE_RE = lazy_compile(
     rf"^(?P<scope>(?:only\s+)?during\s+(?:the\s+|this\s+|a\s+|an\s+|our\s+)?[\w-]+(?: [\w-]+)??"
     rf"|(?:only\s+)?on\s+{_WEEKDAY_PAT}s?(?:\s+only)?"
     rf"|only\s+for\s+(?:the\s+|this\s+|a\s+|an\s+|our\s+)?[\w-]+(?: [\w-]+)??"
@@ -20597,7 +20600,7 @@ _DEVICE_FRONTED_SCOPE_RE = re.compile(
     r"(?:,\s*|\s+(?=(?:the|this|that|one|an?|it|its|was|were|is|are)\b))",
     re.I,
 )
-_DEVICE_GLOBAL_TAIL_RE = re.compile(
+_DEVICE_GLOBAL_TAIL_RE = lazy_compile(
     r"^,?\s*(?:(?:everywhere|here|locally|now|currently|today|officially|formally|publicly|"
     r"independently|openly|widely|promptly|immediately|finally|eventually|at last|already|"
     r"permanently|for good|henceforth|hereafter|going forward|from now on|"
@@ -20606,7 +20609,7 @@ _DEVICE_GLOBAL_TAIL_RE = re.compile(
     r"(?:,\s*|\s+|$))*$",
     re.I,
 )
-_DEVICE_OVERWRITE_TAIL_RE = re.compile(
+_DEVICE_OVERWRITE_TAIL_RE = lazy_compile(
     r"^,?\s*(?:in place of|instead of|replacing)\s+(?:the\s+)?"
     r"(?:old|previous|earlier|former|original|prior)\s+"
     r"(?P<slot>name|nickname|label|call\s*sign|title|tag|code|mark|inscription|stamp|designation)$",
@@ -21065,14 +21068,14 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
     return {"kind": "unresolved"}
 
 
-_COMMA_ADJUNCT_RE = re.compile(r"(?:,[^,]+)+,")
-_LEADING_COMMA_ADJUNCT_RE = re.compile(rf"^{_COMMA_ADJUNCT_RE.pattern}\s*")
-_ASSERTIVE_THAT_CLAUSE_RE = re.compile(r"\bthat\b", re.IGNORECASE)
-_LEADING_EPISTEMIC_ADV_COMMA_RE = re.compile(
+_COMMA_ADJUNCT_RE = lazy_compile(r"(?:,[^,]+)+,")
+_LEADING_COMMA_ADJUNCT_RE = lazy_compile(rf"^{_COMMA_ADJUNCT_RE.pattern}\s*")
+_ASSERTIVE_THAT_CLAUSE_RE = lazy_compile(r"\bthat\b", re.IGNORECASE)
+_LEADING_EPISTEMIC_ADV_COMMA_RE = lazy_compile(
     r"^\s*(?:perhaps|maybe|possibly|probably|apparently|supposedly|presumably)\s*,",
     re.IGNORECASE,
 )
-_TRAILING_INTERROGATIVE_INTRO_RE = re.compile(
+_TRAILING_INTERROGATIVE_INTRO_RE = lazy_compile(
     r"\b(?:whether|if|perhaps|maybe|possibly|probably|apparently|supposedly|presumably|"
     r"wonders?|wondered|wondering|asks?|asked|asking|doubts?|doubted|doubting|"
     r"questions?|questioned|questioning|checks?|checked|checking|"
@@ -21550,7 +21553,7 @@ def _role_phrases_compatible(role_a_cf, role_b_cf):
 
 # An adjacent subject pronoun can continue a named person's intransitive
 # action. An object or coordinated subject would introduce another candidate.
-_PRONOUN_ANTECEDENT_RE = re.compile(
+_PRONOUN_ANTECEDENT_RE = lazy_compile(
     rf"^(?P<subject>(?:{_EVIDENCE_WORD_PAT}\s+){{0,5}}{_EVIDENCE_WORD_PAT})\s+"
     rf"(?:{_POSTURE_VERBS_PAT}|[a-z]+ed|spoke|(?:is|was) (?:here|there))"
     r"(?: (?:away|back|forward|aside|up|down))?"
@@ -21559,7 +21562,7 @@ _PRONOUN_ANTECEDENT_RE = re.compile(
 )
 
 
-_PERSONAL_GESTURE_RE = re.compile(
+_PERSONAL_GESTURE_RE = lazy_compile(
     rf"^(?P<subject>(?:{_EVIDENCE_WORD_PAT}\s+){{0,5}}{_EVIDENCE_WORD_PAT})\s+"
     r"(?:raised|lifted|lowered|nodded|shook|bowed|tipped)\s+"
     r"(?P<possessive>her|his|their)\s+(?:hands?|arms?|head|cap|hat)$", re.I,
@@ -21567,14 +21570,14 @@ _PERSONAL_GESTURE_RE = re.compile(
 
 
 # A gendered predicate noun says which third-person pronoun fits its subject.
-_GENDER_PREDICATE_RE = re.compile(
+_GENDER_PREDICATE_RE = lazy_compile(
     rf"^(?P<subject>(?:{_EVIDENCE_WORD_PAT}\s+){{0,5}}{_EVIDENCE_WORD_PAT})\s+(?:is|was)\s+"
     r"(?:the\s+only|the|an?|one)\s+(?:[a-z]+\s+)?(?P<noun>woman|girl|lady|man|boy|gentleman)\b(?![\'’-]).*$", re.I,
 )
 _GENDER_NOUN_PRONOUNS = {"woman": "she", "girl": "she", "lady": "she", "man": "he", "boy": "he", "gentleman": "he"}
 
 
-_PERSONAL_ACTION_OBJECT_RE = re.compile(
+_PERSONAL_ACTION_OBJECT_RE = lazy_compile(
     rf"(?:he|she|they) (?:greeted|thanked|addressed|met|called|"
     rf"(?:nodded|waved|gestured|pointed|smiled|spoke|bowed) (?:to|at)) "
     rf"(?P<object>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,4}}?)"
@@ -21908,8 +21911,8 @@ def _get_live_override_actor(sentence, full_context, *, before_delivery=False):
     return last_override
 
 
-_SOURCE_CONTRAST_RE = re.compile(r"(?:,\s*|(?<!\s)\s+|)\b(?:but|however|whereas|yet)\b\s*|,\s+\bso\b\s+", re.I)
-_DREAM_SETTING_RE = re.compile(r"\bin\s+(?:a|the|my|your|his|her|our|their)\s+(?:dreams?|nightmares?)\b", re.I)
+_SOURCE_CONTRAST_RE = lazy_compile(r"(?:,\s*|(?<!\s)\s+|)\b(?:but|however|whereas|yet)\b\s*|,\s+\bso\b\s+", re.I)
+_DREAM_SETTING_RE = lazy_compile(r"\bin\s+(?:a|the|my|your|his|her|our|their)\s+(?:dreams?|nightmares?)\b", re.I)
 
 
 def _is_dream_framed_delivery(clause):
@@ -22102,12 +22105,12 @@ def _mask_nested_quote_spans(text, *, keep_names=False):
     return "".join(out)
 
 
-_EVENT_RETRACTION_RE = re.compile(
+_EVENT_RETRACTION_RE = lazy_compile(
     r"(?:none of (?:it|that|this) (?:really |actually )?happened|"
     r"(?:it|that|this) (?:never (?:really |actually )?happened|did(?: not|n['’]t) (?:really |actually )?happen)|"
     r"(?:it|that|this) was (?:all |only |just )*(?:a dream|imagined))", re.I,
 )
-_DEVICE_LABEL_DESCRIPTION = re.compile(
+_DEVICE_LABEL_DESCRIPTION = lazy_compile(
     rf"its {_DEVICE_LABEL_NOUN_PAT} (?:reads|is|was) {_QUOTED_NAME_REFERENCE.pattern}", re.I,
 )
 
@@ -22710,11 +22713,11 @@ def _resolve_addressee_presence(trailing, recipient_stem, recipient_mods, *, phy
     return present
 
 
-_ROLE_REPORT_LEAD_ADV_RE = re.compile(
+_ROLE_REPORT_LEAD_ADV_RE = lazy_compile(
     r"^(?:(?:then|now|instead|next|finally|meanwhile)\s*,?\s*)+",
     re.IGNORECASE,
 )
-_ROLE_REPORT_COMPETING_SPEECH_RE = re.compile(
+_ROLE_REPORT_COMPETING_SPEECH_RE = lazy_compile(
     rf"\b(?:{_SOURCE_TAG_VERBS}|ask|asks|asked|asking|say|says|said|saying|"
     r"speak|speaks|spoke|speaking|tell|tells|told|telling|"
     r"pose|poses|posed|utter|utters|uttered|voice|voices|voiced|"
@@ -22734,12 +22737,12 @@ _ROLE_REPORT_SUBJECT = (
     rf"(?P<subject>{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,7}}?)"
     rf"(?:\s+(?:in|inside|within)\s+(?P<location>{_DEPICTION_LANDMARK_NP}))?"
 )
-_ROLE_REPORT_SPEAKER_RE = re.compile(
+_ROLE_REPORT_SPEAKER_RE = lazy_compile(
     rf"{_ROLE_REPORT_SUBJECT}"
     rf"(?:\s+(?P<outside>(?:outside|beside|near|in\s+front\s+of|across\s+from)\s+{_DEPICTION_LANDMARK_NP}))?",
     re.I,
 )
-_ROLE_PREDICATE_MODIFIER_RE = re.compile(
+_ROLE_PREDICATE_MODIFIER_RE = lazy_compile(
     rf"(?<!\S)(?:for\s+{_DURATION}|{_TAG_ADVERBIAL_PHRASE}|{_CONJUNCT_ADVERB}|{_DEGREE_MODIFIER})\Z", re.I,
 )
 _ROLE_EVENT_NP = rf"(?:the|this|that)\s+{_EVIDENCE_WORD_PAT}"
@@ -22747,8 +22750,8 @@ _ROLE_REPORT_ADJUNCT = (
     rf"(?:during\s+{_ROLE_EVENT_NP}|without\s+(?:pausing|hesitation)"
     r"|with\s+(?:(?:great|obvious)\s+)?(?:care|delight))"
 )
-_ROLE_REPORT_ADJUNCT_RE = re.compile(rf"(?<!\S){_ROLE_REPORT_ADJUNCT}\Z", re.I)
-_ROLE_REPORT_PREDICATE_RE = re.compile(
+_ROLE_REPORT_ADJUNCT_RE = lazy_compile(rf"(?<!\S){_ROLE_REPORT_ADJUNCT}\Z", re.I)
+_ROLE_REPORT_PREDICATE_RE = lazy_compile(
     r"(?<!\S)"
     r"(?:(?P<pre_personal>herself|himself|themselves)\s+)?"
     r"(?:(?P<modal>will|shall)\s+)?"
@@ -22763,7 +22766,7 @@ _ROLE_REPORT_PREDICATE_RE = re.compile(
 )
 
 
-_ROLE_REPORT_ACTIVITY_RE = re.compile(
+_ROLE_REPORT_ACTIVITY_RE = lazy_compile(
     rf"(?:{_DEGREE_MODIFIER}\s+)*"
     rf"(?:(?:pointing|looking|gesturing|nodding|waving)\s+(?:at|to|towards?)|[^\W\d_]+ing)\s+"
     rf"{_DEPICTION_LANDMARK_NP}"
@@ -22775,7 +22778,7 @@ _ROLE_REPORT_ACTIVITY_RE = re.compile(
 
 # A directed gesture takes a landmark as its object. Location modifiers
 # inside that object do not locate the subject of a coordinated report.
-_ROLE_DIRECTED_GESTURE_RE = re.compile(
+_ROLE_DIRECTED_GESTURE_RE = lazy_compile(
     rf"{_ROLE_REPORT_SUBJECT}\s+(?:point(?:s|ed)?|gestur(?:e|es|ed)|"
     rf"look(?:s|ed)?|nod(?:s|ded)?|wav(?:e|es|ed))\s+(?:at|to|towards?)\s+"
     rf"{_DEPICTION_LANDMARK_NP}(?:\s+(?:in|inside|within|on)\s+{_DEPICTION_LANDMARK_NP})*",
@@ -22788,12 +22791,12 @@ _ROLE_NEGATION = rf"(?: (?:{_ROLE_IDENTITY_ADVERB} )*(?:not|never|no longer)|n['
 _ROLE_ASSERTED_PAIR_ADV_PAT = (
     r"(?:(?:in fact|in reality|actually|really|indeed|clearly|plainly|simply|still|now) )*"
 )
-_ROLE_PAIR_CORRECTION_RE = re.compile(
+_ROLE_PAIR_CORRECTION_RE = lazy_compile(
     rf"(?:are|were)(?:{_ROLE_NEGATION}(?:one and )?the same person"
     rf"| {_ROLE_ASSERTED_PAIR_ADV_PAT}(?:two )?(?:different|distinct|separate) (?:people|persons))(?=\s|$)"
 )
-_ROLE_CORRECTION_LEAD_RE = re.compile(r"^(?:in fact|actually|in reality)\s*,?\s+", re.I)
-_ROLE_PLACE_ADJUNCT_RE = re.compile(
+_ROLE_CORRECTION_LEAD_RE = lazy_compile(r"^(?:in fact|actually|in reality)\s*,?\s+", re.I)
+_ROLE_PLACE_ADJUNCT_RE = lazy_compile(
     rf"^(?:at|on|in|inside|outside|near|by|under|beside|between|before|after|during|as of)\s+"
     rf"(?P<landmark>(?:{'|'.join(sorted(_DISPLAYED_DETERMINERS | {'its'}))})\s+"
     rf"{_LANDMARK_NOMINAL}),?\s+(?=the\s|an?\s|both\s)", re.I,
@@ -22801,7 +22804,7 @@ _ROLE_PLACE_ADJUNCT_RE = re.compile(
 # A reporting subject can follow a free adverb, but an identity assertion
 # cannot discard its modality ("hypothetically, A was B"). Admit only a
 # bounded temporal complement before the subject of an identity claim.
-_ROLE_IDENTITY_TIME_RE = re.compile(
+_ROLE_IDENTITY_TIME_RE = lazy_compile(
     rf"^(?:at|by|before|after|during|on|as of)\s+"
     rf"{_EVIDENCE_WORD_PAT},?\s+", re.I,
 )
@@ -22809,7 +22812,7 @@ _ROLE_IDENTITY_TIME_RE = re.compile(
 # unless it supplies a time for the matrix assertion.
 _WEEKDAY = r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
 _CALENDAR_TIME = rf"{_WEEKDAY}(?: (?:morning|afternoon|evening|night))?"
-_ROLE_ASSERTION_TIME_RE = re.compile(
+_ROLE_ASSERTION_TIME_RE = lazy_compile(
     rf"^(?:(?:{_DURATION}\s+)?(?:before|after)\s+{_ROLE_EVENT_NP},"
     rf"|(?:during|as of)\s+{_ROLE_EVENT_NP},"
     rf"|following\s+(?:the|this|that)\s+{_EVIDENCE_WORD_PAT}ing,"
@@ -22820,13 +22823,13 @@ _ROLE_ASSERTION_TIME_RE = re.compile(
 )
 _ROLE_FREQUENCY_ADVERBS = frozenset({"always", "frequently", "often", "rarely", "regularly", "seldom", "usually"})
 
-_ROLE_SUBJECT_ADJUNCT_RE = re.compile(
+_ROLE_SUBJECT_ADJUNCT_RE = lazy_compile(
     rf"^(?:(?:at|on|in|before|after|by|during|as of)\s+{_EVIDENCE_WORD_PAT}(?:(?:\s+{_EVIDENCE_WORD_PAT})*,)?"
     rf"|(?:together|{_CONJUNCT_ADVERB}|{_LY_MODIFIER}),?)\s+", re.I,
 )
 
 
-_MEASURED_TEMPORAL_BOUNDARY_RE = re.compile(
+_MEASURED_TEMPORAL_BOUNDARY_RE = lazy_compile(
     rf"\b{_TIME_UNIT}\s+(?=before\b|after\b)",
     re.I,
 )
@@ -23049,7 +23052,7 @@ def _is_role_pair_description(description, pair):
     return all(role.split()[-len(suffix):] == suffix for role in pair)
 
 
-_ROLE_DENIAL_LOCAL_LEAD_RE = re.compile(
+_ROLE_DENIAL_LOCAL_LEAD_RE = lazy_compile(
     r"^(?:here|today|now|locally|tonight|nowadays|"
     r"this\s+(?:morning|afternoon|evening|week|shift|time)|"
     rf"(?:on|in)\s+this\s+{_EVIDENCE_WORD_PAT}),?\s+",
@@ -23058,7 +23061,7 @@ _ROLE_DENIAL_LOCAL_LEAD_RE = re.compile(
 _ROLE_NAMED_TEAM_PAT = rf"the (?:{_EVIDENCE_WORD_PAT} ){{1,3}}team"
 _ROLE_TEAM_PAT = rf"(?P<team>(?:this|our|that) team|{_ROLE_NAMED_TEAM_PAT})"
 _ROLE_TEAM_PREP_PAT = r"(?:on|in|for(?: (?:members|players|staff|personnel|people) of)?|among)"
-_ROLE_CURRENT_TEAM_RE = re.compile(
+_ROLE_CURRENT_TEAM_RE = lazy_compile(
     r"^(?:(?:here|today|now|right now|currently),?\s+)?"
     r"(?:(?:we(?:'re|’re| are)|i(?:'m|’m| am)) (?:(?:on|in|with|part of|a member of|members? of) )?"
     r"|(?:we|i) (?:(?:now|currently) )?(?:play (?:for|on)|belong to|represent|serve (?:on|in)|work (?:on|for|in)) "
@@ -23066,10 +23069,10 @@ _ROLE_CURRENT_TEAM_RE = re.compile(
     r"(?:\s+(?:today|now|right now|currently|here))?$",
     re.I,
 )
-_ROLE_ATTACHED_TEAM_RE = re.compile(rf" (?P<only>only )?{_ROLE_TEAM_PREP_PAT} {_ROLE_TEAM_PAT}$", re.I)
-_ROLE_FRONTED_TEAM_RE = re.compile(rf"^(?P<only>only )?{_ROLE_TEAM_PREP_PAT} {_ROLE_TEAM_PAT},? ", re.I)
+_ROLE_ATTACHED_TEAM_RE = lazy_compile(rf" (?P<only>only )?{_ROLE_TEAM_PREP_PAT} {_ROLE_TEAM_PAT}$", re.I)
+_ROLE_FRONTED_TEAM_RE = lazy_compile(rf"^(?P<only>only )?{_ROLE_TEAM_PREP_PAT} {_ROLE_TEAM_PAT},? ", re.I)
 _ROLE_SCOPE_PREDICATE = r"(?:true|valid|accurate|correct|so|the case)"
-_ROLE_DEICTIC_SCOPE_RE = re.compile(
+_ROLE_DEICTIC_SCOPE_RE = lazy_compile(
     r"^(?:that|this) (?:"
     rf"(?P<only>(?:is|was) (?:only {_ROLE_SCOPE_PREDICATE}|(?:{_ROLE_SCOPE_PREDICATE} )?only)"
     r"|(?:applies|applied|holds|held) only|only (?:applies|applied|holds|held))"
@@ -23126,7 +23129,7 @@ def _has_new_plural_object(clause, active_pair=()):
             and _is_plural_human_form(core[-1]))
 
 
-_UNIQUE_PERSON_RE = re.compile(
+_UNIQUE_PERSON_RE = lazy_compile(
     rf"(?P<subject>(?:the )?{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,4}}?) (?:is|was) the only "
     rf"(?P<noun>{'|'.join(_GENDER_NOUN_PRONOUNS)})(?: (?:here|there|present|awake|in the room))?", re.I,
 )
@@ -23321,7 +23324,7 @@ def _has_role_identity(statements, subject, tag):
     return _has_role_identity_pairs(statements, [(subject, tag)], [(subject, tag)])
 
 
-_ROLE_OBJECT_LOCATION_RE = re.compile(rf"\b(?:in|inside|within)\s+(?P<landmark>{_DEPICTION_LANDMARK_NP})$", re.I)
+_ROLE_OBJECT_LOCATION_RE = lazy_compile(rf"\b(?:in|inside|within)\s+(?P<landmark>{_DEPICTION_LANDMARK_NP})$", re.I)
 
 
 def _is_role_artwork_landmark(landmark, prior_sentences):
@@ -23714,7 +23717,7 @@ def _is_quote_free_trailing_narration(trailing):
     return True
 
 
-_DISPLAY_TITLE = re.compile(r'(?P<open>["“])(?P<body>[^"“”\r\n]{1,120})(?P<close>["”])')
+_DISPLAY_TITLE = lazy_compile(r'(?P<open>["“])(?P<body>[^"“”\r\n]{1,120})(?P<close>["”])')
 
 
 def _is_display_lead_in_tag(prefix):
@@ -24051,9 +24054,9 @@ def _is_unverified_reporting_clause(tail, prior_context=""):
 # spells the break: CRLF, a lone CR or LF (#2391 r7 BLOCKER 1). When the next
 # quotation starts its own line the line break is a new turn, not a
 # continuation of the tag before it (#2391 r6 BLOCKER 1).
-_CONTINUATION_LINE_WRAP = re.compile(rf"[ \t]*{_LINE_BREAK}[ \t]*")
-_CONTINUATION_TRAILING_LINE_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*$")
-_DIRECT_TAG_LINE_BREAK = re.compile(_LINE_BREAK)
+_CONTINUATION_LINE_WRAP = lazy_compile(rf"[ \t]*{_LINE_BREAK}[ \t]*")
+_CONTINUATION_TRAILING_LINE_BREAK = lazy_compile(rf"{_LINE_BREAK}[ \t]*$")
+_DIRECT_TAG_LINE_BREAK = lazy_compile(_LINE_BREAK)
 # A beat's pre-subject adverb is sentence-initial, so its first letter may be
 # uppercase ("Slowly, Kit shook his head."); _TAG_ADVERB is lowercase-only.
 _CONTINUATION_BEAT_ADVERB = (
@@ -24082,7 +24085,7 @@ _CONTINUATION_BEAT_REPEAT_ALT = "again|once|twice|too|also"
 _CONTINUATION_LONG_SUBJECT = (
     rf"(?:{'|'.join(sorted(_CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS))})"
     rf"(?:[ \t]+{_TAG_WORD}){{1,11}}")
-_CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
+_CONTINUATION_OWN_TAG_LONG_SUBJECT = lazy_compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?(?:"
     rf"(?P<subject>{_CONTINUATION_LONG_SUBJECT})[ \t]+{_SOURCE_TAG_VERBS}\b"
     rf"|{_SOURCE_TAG_VERBS}[ \t]+(?P<subject_after>{_CONTINUATION_LONG_SUBJECT}))"
@@ -24306,7 +24309,7 @@ def _has_continuation_own_tag(tail):
 # and a repeat word ("Then again Kit laughed.") are skipped so the beat's real
 # subject is still read. This guard only ever adds an abstention.
 _CONTINUATION_SENTENCE_OPENER_ALT = "|".join(sorted(_SENTENCE_OPENING_WORDS))
-_CONTINUATION_ACTION_BEAT = re.compile(
+_CONTINUATION_ACTION_BEAT = lazy_compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
     rf"(?:(?i:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]*){{0,2}}"
     rf"(?:(?P<adverb>{_CONTINUATION_BEAT_ADVERB_PHRASE})[ \t]*,?[ \t]*)?"

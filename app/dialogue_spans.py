@@ -30,6 +30,7 @@ import math
 import re
 import unicodedata
 
+from lazy_regex import lazy_compile
 from speaker_identity import get_speaker_identity_key, is_speaker_merge_allowed
 from source_normalization import PARAGRAPH_BREAK as BLANK_LINE, iter_source_paragraph_ranges
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
@@ -80,13 +81,13 @@ _DASH_SEPS = frozenset(mark for mark, _length, _strength in DASH_MARKS)
 _DASH_BY_LENGTH = tuple(sorted(DASH_MARKS, key=lambda row: row[1], reverse=True))
 # The whole-book convention, and with it the chunk cuts, counts dash lines with these spaces only.
 _BOOK_DASH_SPACE = " \t\xa0\u202f"
-DASH_LINE = re.compile(
+DASH_LINE = lazy_compile(
     rf"^[{_BOOK_DASH_SPACE}]*{_DASH_MARK_PATTERN}[{_BOOK_DASH_SPACE}]*(\S.*)$", re.M)
 # A chunk also knows the typographic spaces beside a dash: Russian Wikisource prints
 # `—\u2007Не думаю,\u202f—\u2009ответил он.` The CJK indent U+3000 is not one of them.
 HORIZONTAL_SPACE = (_BOOK_DASH_SPACE + "\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
                     "\u2007\u2008\u2009\u200a\u205f")
-_CHUNK_DASH_LINE = re.compile(
+_CHUNK_DASH_LINE = lazy_compile(
     rf"^[{HORIZONTAL_SPACE}]*{_DASH_MARK_PATTERN}[{HORIZONTAL_SPACE}]*(\S.*)$", re.M)
 
 # An epigraph attribution or signature line opens with the same dash as
@@ -105,7 +106,7 @@ _CHUNK_DASH_LINE = re.compile(
 _DASH_ATTRIBUTION_PARTICLES = frozenset(
     ("de", "van", "von", "der", "den", "da", "di", "du", "la", "le", "del",
      "della", "dos", "das", "of", "bin", "ibn", "al", "el", "y", "e"))
-_DASH_ITALIC_NOTE = re.compile(r"[_*][^_*\r\n]+[_*]")
+_DASH_ITALIC_NOTE = lazy_compile(r"[_*][^_*\r\n]+[_*]")
 _DASH_SENTENCE_END = ".!?…。！？"
 _DASH_ATTRIBUTION_MAX_WORDS = 5
 
@@ -159,11 +160,11 @@ def _starts_like_speech(body):
 # of shapes, which is enough for the gate repros: a heading word, a
 # day-and-month row, or a one-or-two word item. Attribution is the separate
 # `_weak_dash_is_attribution` question (`--J. B. Smith, Esq.`).
-_DASH_HEADING_SHAPE = re.compile(
+_DASH_HEADING_SHAPE = lazy_compile(
     r"^(?:contents|table of contents|chapter|volume|part|book|section|act|scene|"
     r"interlude|appendix|preface|foreword|prologue|epilogue|index)\b",
     re.IGNORECASE)
-_DASH_DIARY_SHAPE = re.compile(r"^\d{1,2}\s+[^\W\d_]+\.\s")
+_DASH_DIARY_SHAPE = lazy_compile(r"^\d{1,2}\s+[^\W\d_]+\.\s")
 _DASH_SHORT_ITEM_WORDS = 2
 # The gate's hard-wrap repro starts directly under a line that continues the
 # sentence. Dialogue normally starts a paragraph or follows a finished line.
@@ -305,7 +306,7 @@ def _weak_dash_refused_ranges(text):
 # the tight form is also how these books open speech after narration, and the
 # guard certified such speech NARRATOR where main keeps the model's speaker.
 # Routing is the safe direction.
-_WEAK_DASH_RUN = re.compile(r"-{2,}")
+_WEAK_DASH_RUN = lazy_compile(r"-{2,}")
 
 
 def _weak_dash_run_joins_words(text, start, stop):
@@ -681,11 +682,11 @@ _DASH_FRENCH_COMPOUND_PARTICIPLES = frozenset(
     "soupiré répliqué rétorqué interrompu remarqué conclu avoué continué repris répété".split())
 # One reporting verb as a whole word, with an optional Spanish enclitic
 # pronoun (`preguntóle`, `contestóles`, `díjole`).
-_DASH_TAG_TOKEN = re.compile(r"[^\W\d_]+")
-_WEAK_DASH_VERB = re.compile(
+_DASH_TAG_TOKEN = lazy_compile(r"[^\W\d_]+")
+_WEAK_DASH_VERB = lazy_compile(
     rf"(?:{_DASH_ANCHOR_VERBS})(?:les|le|me|te|se|lo|la)?(?!\w)",
     re.IGNORECASE)
-_DASH_VERB = re.compile(
+_DASH_VERB = lazy_compile(
     rf"(?:{_DASH_STRONG_VERBS})(?!\w)|{_WEAK_DASH_VERB.pattern}",
     re.IGNORECASE)
 # Words before a reporting verb may name a subject but never an object,
@@ -803,18 +804,18 @@ _DASH_IMPERATIVE_OBJECT_PREPOSITIONS = frozenset(
 # continuing their command (`— Allons! avoue.`, `— ¡Vamos! contesta.`;
 # #2390 gate 2 G1-c).
 _DASH_IMPERATIVE_INTRODUCERS = (",", "!", "?", "…", "...")
-_DASH_MARK_RE = re.compile(_DASH_MARK_PATTERN)
-_DASH_BREAK = re.compile(rf"\.{{3}}|{_DASH_MARK_PATTERN}|[,!?…]")
+_DASH_MARK_RE = lazy_compile(_DASH_MARK_PATTERN)
+_DASH_BREAK = lazy_compile(rf"\.{{3}}|{_DASH_MARK_PATTERN}|[,!?…]")
 _DASH_TAG_INTRODUCERS = "!?…"
 _DASH_CLOSE_QUOTES = frozenset(close for _open, close in PAIRED if _open not in ("»", "„")) | {"’"}
 # A possible turn after narration, with a second dash introducing its tag.
 # Its formatting establishes uncertainty, not speech or a speaker identity.
-INTERIOR_DASH_TURN = re.compile(
+INTERIOR_DASH_TURN = lazy_compile(
     rf"[.!?。！？…][{HORIZONTAL_SPACE}]+{_DASH_MARK_PATTERN}[{HORIZONTAL_SPACE}]*"
     rf"(\S(?:(?!{_DASH_MARK_PATTERN})[^\r\n])*?[,!?！？…])[{HORIZONTAL_SPACE}]+"
     rf"{_DASH_MARK_PATTERN}[{HORIZONTAL_SPACE}]+\S")
 # Script form: a speaker label, a colon, then the line.
-LABEL_LINE = re.compile(r"^[ \t]*([A-Z][A-Z .'’-]{1,30}):[ \t]+(\S.*)$", re.M)
+LABEL_LINE = lazy_compile(r"^[ \t]*([A-Z][A-Z .'’-]{1,30}):[ \t]+(\S.*)$", re.M)
 
 
 def _label_line_ranges(text):
@@ -845,19 +846,19 @@ _DOUBLE_GUILLEMET_PAIRS = tuple(
     (opener, closer) for opener, closer in PAIRED if opener in ("«", "»"))
 _SINGLE_GUILLEMET_PAIRS = (("‹", "›"), ("›", "‹"))
 _OTHER_PAIRED_SPECS = (
-    (re.compile(r"‘((?:[^‘’\n]|’(?=\w))+)’(?!\w)"), "‘", "’", "single_curly"),
-    *((re.compile(rf"{opener}([^{opener}{closer}]+){closer}"), opener, closer,
+    (lazy_compile(r"‘((?:[^‘’\n]|’(?=\w))+)’(?!\w)"), "‘", "’", "single_curly"),
+    *((lazy_compile(rf"{opener}([^{opener}{closer}]+){closer}"), opener, closer,
        "double_guillemet") for opener, closer in _DOUBLE_GUILLEMET_PAIRS),
-    *((re.compile(rf"{opener}([^{opener}{closer}\n]+){closer}"), opener, closer,
+    *((lazy_compile(rf"{opener}([^{opener}{closer}\n]+){closer}"), opener, closer,
        "single_guillemet") for opener, closer in _SINGLE_GUILLEMET_PAIRS),
     # Low-high single marks (‚…‘). The opener is never an apostrophe, so it
     # anchors the pair on its own; the closer is the next ‘ after it.
-    (re.compile(r"‚([^‚‘\n]+)‘"), "‚", "‘", "low_high_single"),
+    (lazy_compile(r"‚([^‚‘\n]+)‘"), "‚", "‘", "low_high_single"),
     # German low-high is secondary speech in an otherwise non-German book; it
     # is included in PAIRED only when dense enough to be that book's convention.
     # get_other_speech_spans skips pairs already found by _paired_spans.
-    (re.compile(r"„([^„“\n]+)“"), "„", "“", "german_low_high"),
-    (re.compile(r"„([^„”\n]+)”"), "„", "”", "polish_low_high"),
+    (lazy_compile(r"„([^„“\n]+)“"), "„", "“", "german_low_high"),
+    (lazy_compile(r"„([^„”\n]+)”"), "„", "”", "polish_low_high"),
 )
 OTHER_PAIRED = [pattern for pattern, _opener, _closer, _kind in _OTHER_PAIRED_SPECS]
 # A mark here can ALSO close a different pair - `“` closes `„…“` - so a caller
@@ -869,7 +870,7 @@ UNCLOSED_OPENERS = {"“": "”", "「": "」", "『": "』", "„": "“"}
 # locates. ‘ and ’ are absent on purpose - ’ is the apostrophe, and removing it
 # breaks every contraction.
 QUOTE_MARKS = '"“”„「」『』＂'
-_QUOTE_MARKS_RE = re.compile(f"[{QUOTE_MARKS}]")
+_QUOTE_MARKS_RE = lazy_compile(f"[{QUOTE_MARKS}]")
 # Where a quote can START, for the one place that must recognise a mark without
 # pairing it (a printed speaker name sits immediately before one). Derived from
 # PAIRED so a newly paired convention cannot be forgotten here.
@@ -884,10 +885,10 @@ QUOTE_OPENERS = "".join(dict.fromkeys(opener for opener, _closer in PAIRED))
 # read a single CRLF hard wrap as a blank line (#2507). A pattern string, the
 # same reading as `pass_quality._LINE_BREAK`, so that module can share it.
 LINE_BREAK = r"(?:\r\n|\r(?!\n)|\n)"
-_LINE_BREAK_RE = re.compile(LINE_BREAK)
+_LINE_BREAK_RE = lazy_compile(LINE_BREAK)
 # One non-whitespace character. An unclosed opener whose paragraph body holds
 # none of these is not speech: there are no words to speak.
-_NON_WHITESPACE = re.compile(r"\S")
+_NON_WHITESPACE = lazy_compile(r"\S")
 # French typography spaces a quote from its marks with these (`«\xa0Bonjour\xa0»`).
 _NO_BREAK_SPACES = "\xa0\u202f"
 
@@ -1115,7 +1116,7 @@ def _clause_separator_outside_the_final_run(text, start, end):
 
 
 # `\w`, the same class `_has_word_character` documents, compiled once.
-_WORD_CHARACTER = re.compile(r"\w")
+_WORD_CHARACTER = lazy_compile(r"\w")
 
 
 def _has_word_character(text, start, end):
@@ -1483,8 +1484,8 @@ def _ambiguous_mark_roles(text):
 # which mark closes it, so it casts no vote (`„6“”` and `„We leave at 6“.”`
 # both read either way). The ambiguous shape is exactly the digit-ended speech
 # the inch decision handles, so it must not settle the convention itself.
-_CLEAR_GERMAN_LOW_HIGH = re.compile(r"„[^„“”\n]+“(?!”)")
-_CLEAR_POLISH_LOW_HIGH = re.compile(r"„[^„“”\n]+”")
+_CLEAR_GERMAN_LOW_HIGH = lazy_compile(r"„[^„“”\n]+“(?!”)")
+_CLEAR_POLISH_LOW_HIGH = lazy_compile(r"„[^„“”\n]+”")
 _low_high_convention_cache = (None, None)
 
 
@@ -1631,20 +1632,20 @@ def is_opener_shaped(text, position):
 # A reply begins with a word. Marks may stand before it, but no stop or closing
 # bracket, except an ellipsis. A reply can also be an ellipsis alone.
 # The bound keeps a long run of marks linear: each mark looks 40 signs ahead.
-_REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_){0,40}(?:[^\W_]|(?<=[.…])[\"＂])")
-_UNSPACED = re.compile(r"(?:[^\w\s]|_){0,40}[\u3040-\u30ff\u3400-\u9fff]")
+_REPLY_START = lazy_compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_){0,40}(?:[^\W_]|(?<=[.…])[\"＂])")
+_UNSPACED = lazy_compile(r"(?:[^\w\s]|_){0,40}[\u3040-\u30ff\u3400-\u9fff]")
 # A full-width sign is as good as a letter: `"OK！"Tom说` has no word spaces either.
-_UNSPACED_BEFORE = re.compile(
+_UNSPACED_BEFORE = lazy_compile(
     rf"(?:[\u3040-\u30ff\u3400-\u9fff]|[，。、；！？～）〉》」』】]|——|……)(?:[^\w\s]|_){{0,8}}[{HORIZONTAL_SPACE}]?\Z")
-_INDENT = re.compile(r"[^\S\r\n]*")
-_PARAGRAPH_BEGIN = re.compile(r"[\r\n]|\s\s")  # an empty or an indented line
-_STRAIGHT_BESIDE_UNSPACED = re.compile(r"[\"＂][\u3040-\u30ff\u3400-\u9fff]")
+_INDENT = lazy_compile(r"[^\S\r\n]*")
+_PARAGRAPH_BEGIN = lazy_compile(r"[\r\n]|\s\s")  # an empty or an indented line
+_STRAIGHT_BESIDE_UNSPACED = lazy_compile(r"[\"＂][\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
-_UNSPACED_WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
-_UNSPACED_TERM = re.compile(r"[^\W_](?:[^\n。！？!?；;：:]{0,18}[^\s。！？!?；;：:，,、])?")
+_UNSPACED_WORD = lazy_compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_UNSPACED_TERM = lazy_compile(r"[^\W_](?:[^\n。！？!?；;：:]{0,18}[^\s。！？!?；;：:，,、])?")
 _CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،؛۔·।॥")
-_FOOTNOTE_MARK = re.compile(r"(?:\[(?:\d{1,4}|[A-Za-z])\]|\d{1,4}|[*†‡]{1,3})(?=[\s.,;:!?)\]—–-]|$)")
+_FOOTNOTE_MARK = lazy_compile(r"(?:\[(?:\d{1,4}|[A-Za-z])\]|\d{1,4}|[*†‡]{1,3})(?=[\s.,;:!?)\]—–-]|$)")
 _SHAPE_OPEN = 1
 _SHAPE_CLOSE = 2
 _SHAPE_NEUTRAL = 0
@@ -1732,7 +1733,7 @@ _CLOSER_SENTENCE_END = frozenset(".!?。！？")
 # Hiragana, Katakana (full/ext/halfwidth), CJK Ideographs (BMP/Ext A/Compat/Ext B-I),
 # and Hangul Syllables, Jamo (NFD), and Compatibility Jamo (excludes invisible
 # Hangul fillers U+115F, U+1160, U+3164, and U+FFA0).
-_CJK_OR_HANGUL_FOLLOW = re.compile(
+_CJK_OR_HANGUL_FOLLOW = lazy_compile(
     r"[\u1100-\u115e\u1161-\u11ff\u3040-\u30ff\u3130-\u3163\u3165-\u318f"
     r"\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff"
     r"\uff65-\uff9f\U00020000-\U0003ffff]"
@@ -1783,7 +1784,7 @@ for _pair_opener, _pair_closer in PAIRED:
 # Every mark a convention pairs, so a measurement can end with a different
 # quote character than the inch mark that opened it (`6" and 8”`, `6" and 8»`).
 _PAIRED_MARKS = frozenset(mark for pair in PAIRED for mark in pair)
-_PAIRED_MARK_RE = re.compile("[" + re.escape("".join(sorted(_PAIRED_MARKS))) + "]")
+_PAIRED_MARK_RE = lazy_compile("[" + re.escape("".join(sorted(_PAIRED_MARKS))) + "]")
 
 
 def _closer_marks(opener):
@@ -2144,7 +2145,7 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     return _is_closer_shaped(text, next_position)
 
 
-_NESTED_MARK_RE = re.compile("[" + re.escape("".join(sorted(
+_NESTED_MARK_RE = lazy_compile("[" + re.escape("".join(sorted(
     _PAIRED_MARKS | {c for _, op, cl, _ in _OTHER_PAIRED_SPECS for c in (op, cl)}))) + "]")
 
 
@@ -2154,11 +2155,11 @@ _NESTED_CLOSERS = frozenset(closer for pairs in (PAIRED, [spec[1:3] for spec in 
 
 # Local curly elisions (`give ‘em a hand`, `rock ‘n roll`, `rock ‘n’ roll`,
 # #3322) shared with `pass_quality` (Rule 15).
-LOCAL_ELISION_RE = re.compile(r"(?<=[A-Za-z] )‘(?:(?:em|n)(?= [a-z])|n(?=’))")
+LOCAL_ELISION_RE = lazy_compile(r"(?<=[A-Za-z] )‘(?:(?:em|n)(?= [a-z])|n(?=’))")
 # Additional dash-line-only elision boundaries (`Get ‘em, said the boys’.`,
 # `Get ‘em—said the boys’.`, `‘Tis true — said the boys’.`,
 # `He said “Give ‘em, Joe”`), never used in `pass_quality` (#3322).
-_SECONDARY_ELISION_RE = re.compile(
+_SECONDARY_ELISION_RE = lazy_compile(
     r"(?:(?<=[A-Za-z] )‘(?:em|er|im|un|n)"
     r"|(?<![A-Za-z])‘(?:[Tt](?:is|was|were|will)|cause|cos|round|bout|till?|neath|\d\ds?))"
     r"(?![A-Za-z0-9’])"
@@ -2456,24 +2457,24 @@ _REPLY_STACKED_HONORIFICS = frozenset((
 # speaker_names corroboration. Populate this frozenset to re-enable stateless
 # role nouns without touching any other code.
 _REPLY_STATELESS_ROLE_NOUNS = frozenset()
-_REPLY_PAIR_RE = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+")
+_REPLY_PAIR_RE = lazy_compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+")
 _REPLY_NAME_PART = rf"[^\W\d_](?:[^\W\d_]|[{_LABEL_COMBINING_MARKS}])*"
 _REPLY_NAME_TOKEN = rf"{_REPLY_NAME_PART}(?:['’-]{_REPLY_NAME_PART})*"
 _REPLY_ENGLISH_VERB_ALT = "|".join(_REPLY_ENGLISH_VERBS)
-_REPLY_TITLED_SUBJECT_RE = re.compile(
+_REPLY_TITLED_SUBJECT_RE = lazy_compile(
     rf"((?:(?:[^\W\d_]{{1,5}}\.|Miss|Sir|Lady|Lord) ){{1,2}})"
     rf"({_REPLY_NAME_TOKEN}(?: {_REPLY_NAME_TOKEN})?) ({_REPLY_ENGLISH_VERB_ALT})\b"
 )
-_REPLY_BARE_NAME_RE = re.compile(
+_REPLY_BARE_NAME_RE = lazy_compile(
     rf"({_REPLY_NAME_TOKEN}(?: {_REPLY_NAME_TOKEN})?) ({_REPLY_ENGLISH_VERB_ALT})\b"
 )
-_REPLY_ROLE_SUBJECT_RE = re.compile(
+_REPLY_ROLE_SUBJECT_RE = lazy_compile(
     rf"(the|a|an|The|A|An) ([a-z]+(?:[- ][a-z]+)?) ({_REPLY_ENGLISH_VERB_ALT})\b"
 )
-_REPLY_ROLE_INVERTED_RE = re.compile(
+_REPLY_ROLE_INVERTED_RE = lazy_compile(
     rf"({_REPLY_ENGLISH_VERB_ALT}) (the|a|an) ([a-z]+(?:[- ][a-z]+)?)\b"
 )
-_REPLY_TERMINAL_RE = re.compile(r"(?:[!?]+|\.(?!\.))")
+_REPLY_TERMINAL_RE = lazy_compile(r"(?:[!?]+|\.(?!\.))")
 
 
 def _is_capitalized_name(token):
@@ -3973,7 +3974,7 @@ _ZH_FORBIDDEN_TAIL_CHARS = frozenset(
     "的地得着著了过過不也都就才还還只又再能会會要声聲话話"
 )
 # Longest reporting verbs first so manner+verb phrases split cleanly from the subject.
-_ZH_REPORTING_TAG_RE = re.compile(
+_ZH_REPORTING_TAG_RE = lazy_compile(
     r"^([\u4e00-\u9fffA-Za-z·]{1,5}?)"
     r"(?:(?:[对對向](?:他们|她们|他們|她們|他|她))|又)?"
     r"(低声答道|低聲答道|轻声答道|輕聲答道|淡淡地说|淡淡地說|冷冷地说|冷冷地說"
@@ -3992,7 +3993,7 @@ _JA_FORBIDDEN_SUBJECT_PREFIXES = (
     "私", "僕", "俺", "自分", "我", "吾", "貴方", "貴様", "お前", "君",
     "皆", "誰", "何", "一人", "誰か", "誰も", "何か", "何も",
 )
-_JA_REPORTING_TAG_RE = re.compile(
+_JA_REPORTING_TAG_RE = lazy_compile(
     r"^と([おご]?[\u4e00-\u9fff\u30a0-\u30ff々ー・]{1,8}"
     r"(?:さん|くん|ちゃん|さま|様|君|氏|先生|殿|たち|達|ら)?)"
     r"[はがも]"
@@ -4377,14 +4378,14 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
     return parts, unverified, first_break, unverified_ranges
 
 
-_QUOTE_TURN_GAP = re.compile(rf"([,;:.!?…]*)[{HORIZONTAL_SPACE}]*({_DASH_MARK_PATTERN})?[{HORIZONTAL_SPACE}]*")
-_DASH_FRENCH_PLURAL_NOMINAL = re.compile(
+_QUOTE_TURN_GAP = lazy_compile(rf"([,;:.!?…]*)[{HORIZONTAL_SPACE}]*({_DASH_MARK_PATTERN})?[{HORIZONTAL_SPACE}]*")
+_DASH_FRENCH_PLURAL_NOMINAL = lazy_compile(
     rf"[{HORIZONTAL_SPACE}]*(?:les|des|ces|mes|tes|ses|nos|vos|leurs)[{HORIZONTAL_SPACE}]+", re.I)
-_DASH_FRENCH_PLURAL_PERFECT = re.compile(rf"(?:ont|avaient)[{HORIZONTAL_SPACE}]+")
+_DASH_FRENCH_PLURAL_PERFECT = lazy_compile(rf"(?:ont|avaient)[{HORIZONTAL_SPACE}]+")
 # A comma clause between two quotations (`“stay,” she added, “here.”`), without a mark inside it.
-_QUOTE_INCISE = re.compile(
+_QUOTE_INCISE = lazy_compile(
     rf"(?:[{HORIZONTAL_SPACE}]*(,))?[{HORIZONTAL_SPACE}]*([^\W\d_][^,;:.!?…—–]*),[{HORIZONTAL_SPACE}]*")
-_DASH_WORK_TITLE_LEAD = re.compile(
+_DASH_WORK_TITLE_LEAD = lazy_compile(
     rf"\b(?:book|novel|poem|story|chapter|play|volume)[{HORIZONTAL_SPACE}]+"
     rf"(?:(?:was|is)[{HORIZONTAL_SPACE}]+)?(?:called|titled|entitled)"
     rf"(?:[{HORIZONTAL_SPACE}]*:)?[{HORIZONTAL_SPACE}]*$", re.I)
@@ -4466,7 +4467,7 @@ def _has_quotation_with_its_own_tag(line, nested, parts):
     return False
 
 
-_REPEATED_DASH = re.compile(rf"(?<=[—–])[{HORIZONTAL_SPACE}]*[—–]")
+_REPEATED_DASH = lazy_compile(rf"(?<=[—–])[{HORIZONTAL_SPACE}]*[—–]")
 
 
 def _get_masked_line_reading(line, masked, spans):
@@ -4501,15 +4502,15 @@ def _get_masked_line_reading(line, masked, spans):
 # (`“Keep out!” was painted there.`, `“Time’s up.” became the school motto.`).
 # Bare `is`/`was`/`had`/`became` also reports speech (`“Never!” was the reply.`).
 _DASH_QUOTED_SUBJECT_AUX = rf"(?:is|are|was|were|has|had|est|était|sont|étaient)[{HORIZONTAL_SPACE}]+"
-_DASH_QUOTED_SUBJECT_AUXILIARY = re.compile(_DASH_QUOTED_SUBJECT_AUX)
-_DASH_QUOTED_SUBJECT_PREDICATE = re.compile(
+_DASH_QUOTED_SUBJECT_AUXILIARY = lazy_compile(_DASH_QUOTED_SUBJECT_AUX)
+_DASH_QUOTED_SUBJECT_PREDICATE = lazy_compile(
     rf"(?:is|are|was|were|has|had|became|est|était|sont|étaient)[{HORIZONTAL_SPACE}]+(?:"
     rf"(?:(?:been|now|still|also|once|[^\W\d_]+ly|bien|encore|toujours)[{HORIZONTAL_SPACE}]+){{0,2}}"
     r"(?:painted|written|printed|carved|engraved|inscribed|scrawled|scratched|stamped|chalked|lettered|embroidered"
     r"|(?:écrit|peint|inscrit|gravé|imprimé|affiché)e?s?)"
     rf"|(?:the|its|his|her|their|my|your|our|le|son|les)[{HORIZONTAL_SPACE}]+(?:[^\W\d_][^\s,;:.!?…]*[{HORIZONTAL_SPACE}]+){{0,2}}"
     r"(?:title|heading|headline|caption|inscription|motto|banner|titre))\b")
-_DASH_QUOTED_REPLY_PREDICATE = re.compile(
+_DASH_QUOTED_REPLY_PREDICATE = lazy_compile(
     rf"(?:is|are|was|were|has|had|became|est|était|sont|étaient)[{HORIZONTAL_SPACE}]+(?:(?:been|été)[{HORIZONTAL_SPACE}]+)?(?:"
     r"said|heard|spoken|cried|shouted|yelled|whispered|muttered"
     rf"|all[{HORIZONTAL_SPACE}]+(?:he|she|they)[{HORIZONTAL_SPACE}]+said"
@@ -4517,7 +4518,7 @@ _DASH_QUOTED_REPLY_PREDICATE = re.compile(
     rf"(?:(?:last|only|first|spoken|written|seule|unique)[{HORIZONTAL_SPACE}]+)?(?:reply|answer|words?|réponse))\b")
 # These clauses fit a sign and a voice (`“Keep out!” hung on the gate.`, `“Never!” hung on her lips.`,
 # `“Never!” were the last words of the captain.`), so the reply decides.
-_DASH_QUOTED_SUBJECT_OR_SPEECH = re.compile(
+_DASH_QUOTED_SUBJECT_OR_SPEECH = lazy_compile(
     rf"(?:{_DASH_QUOTED_SUBJECT_AUX}(?:"
     rf"(?:(?:been|now|still|also|once|[^\W\d_]+ly)[{HORIZONTAL_SPACE}]+){{0,2}}(?:hung|faded)"
     rf"|(?:the|its|his|her|their|my|your|our|le|son|les)[{HORIZONTAL_SPACE}]+(?:[^\W\d_][^\s,;:.!?…]*[{HORIZONTAL_SPACE}]+){{0,2}}"
@@ -4964,7 +4965,7 @@ def _is_note_fragment(content):
 # Adjacent primary marks rule out inner primary quotes. Secondary marks,
 # vertical brackets, ornamental quotes, measurements and markup also veto.
 _SECONDARY_MARKS = "".join(op + cl for _, op, cl, _ in _OTHER_PAIRED_SPECS)
-_CONTINUATION_BREAK = re.compile(
+_CONTINUATION_BREAK = lazy_compile(
     rf"['{re.escape(_SECONDARY_MARKS)}＇`′″‵‶<>:：]|&(?:lt|gt|quot);")
 
 
@@ -5070,14 +5071,14 @@ _DROPPED_G_PARTICIPLES = frozenset((
     "witherin wobblin wonderin workin worryin woundin wrappin wrestlin wringin "
     "writin yawnin yellin yelpin yieldin zippin zoomin"
 ).split())
-_DROPPED_G_PROGRESSIVE = re.compile(
+_DROPPED_G_PROGRESSIVE = lazy_compile(
     r"\b(?:(?:[Ii]['’]m|(?:[Ww]e|[Yy]ou)['’]re)[ \t]+[a-z]+in|"
     r"(?:I['’]M|(?:WE|YOU)['’]RE)[ \t]+[A-Z]+IN)['’](?!\w)")
 
 
 def _is_dropped_g_progressive(match):
     return match.group().split()[1][:-1].lower() in _DROPPED_G_PARTICIPLES
-_FRENCH_MODAL = re.compile(
+_FRENCH_MODAL = lazy_compile(
     r"(?:je (?:peux|dois|vais)|tu (?:peux|dois|vas)|nous (?:pouvons|devons|allons)|"
     r"vous (?:pouvez|devez|allez))\b", re.IGNORECASE)
 
@@ -5175,15 +5176,15 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
 
 
 _GERMAN_INDEFINITE = r"(?:niemand|(?:irgend)?jemand|irgendwer|(?:kein|jed)(?:er|es|e)|alle)"
-_GERMAN_INDEFINITE_SUBJECT_TAG = re.compile(
+_GERMAN_INDEFINITE_SUBJECT_TAG = lazy_compile(
     rf"({_GERMAN_INDEFINITE})((?:\s+\S+)*?)\s+((?:{_GERMAN_REPORTING_VERBS})\b.*)",
     re.IGNORECASE,
 )
-_GERMAN_INDEFINITE_VERB_TAG = re.compile(
+_GERMAN_INDEFINITE_VERB_TAG = lazy_compile(
     rf"(?:{_GERMAN_REPORTING_VERBS})\s+{_GERMAN_INDEFINITE}",
     re.IGNORECASE,
 )
-_GERMAN_SURNAME_ATTACHED = re.compile(
+_GERMAN_SURNAME_ATTACHED = lazy_compile(
     rf"[\w\-‐‑‒–—−'’{_LABEL_COMBINING_MARKS}]"
 )
 # Structured noble and compound surname prefixes after a German indefinite.
@@ -5200,7 +5201,7 @@ _GERMAN_SURNAME_PREFIXES = frozenset((
         | frozenset("zu zum zur des ter ten af".split())
     )
 )
-_GERMAN_SURNAME_HEAD = re.compile(r"(?:[a-z]+['’])?([^\W\d_])")
+_GERMAN_SURNAME_HEAD = lazy_compile(r"(?:[a-z]+['’])?([^\W\d_])")
 _REPORTING_TITLE_ABBREVS = frozenset(
     title.removesuffix(".").lower() for title in _REPLY_HONORIFICS if title.endswith(".")
 ) | frozenset("frl st gen sgt mag ing dipl mlle srta dokt".split())
@@ -5214,7 +5215,7 @@ _TITLE_HORIZONTAL_SPACE = r"[^\S\r\n\v\f\x1c-\x1f\x85\u2028\u2029]"
 # Consume dotted academic qualifiers and initials together, only after a title.
 # Unicode horizontal spaces (including thin spaces) and hyphens inside degrees
 # or initials (Dr.-Ing., M.-L.) are allowed; a line break ends the title span.
-_REPORTING_TITLE_QUALIFIERS = re.compile(
+_REPORTING_TITLE_QUALIFIERS = lazy_compile(
     rf"(?:(?:{_TITLE_HORIZONTAL_SPACE}*|[-‐‑])"
     rf"(?:ès{_TITLE_HORIZONTAL_SPACE}+)?"
     rf"(?:(?:{_REPORTING_TITLE_QUALIFIER_WORDS})\."
@@ -5328,7 +5329,7 @@ _REPORTING_CLAUSE_COLUMNS = 40
 _REPORTING_LINE_COLUMNS = 60
 
 
-_KANA_OR_HANGUL = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")
+_KANA_OR_HANGUL = lazy_compile(r"[\u3040-\u30ff\uac00-\ud7af]")
 
 
 def _is_short_line(paragraph, wide):
@@ -5364,7 +5365,7 @@ def _has_one_short_middle(paragraphs, wide=None):
 # Below this many words on either side, a book cannot say how its speech or its
 # narration reads. Measured on 1,572 cases from public-domain books.
 _MIN_VOICE_WORDS = 1000
-_VOICE_WORD = re.compile(r"[^\W\d_]+")
+_VOICE_WORD = lazy_compile(r"[^\W\d_]+")
 
 
 def _get_voice_words(text):
@@ -5949,7 +5950,7 @@ _LABEL_TAIL_TOKEN_RE = (
     r"['’]?[^\W_]" + _LABEL_COMB_RE
     + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){0,20}"
 )
-LABEL_BEFORE_QUOTE = re.compile(
+LABEL_BEFORE_QUOTE = lazy_compile(
     # A label may begin with an invisible character (#2316) and include Unicode
     # combining marks (NFD Latin, Indic/Malayalam ZWJ chillu, Persian ZWNJ); fold below.
     r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*(' + _LABEL_TOKEN_RE

@@ -1,4 +1,4 @@
-"""Tests for app/lazy_regex.py and deferred regexes in qwen_align and speaker_identity."""
+"""Tests for app/lazy_regex.py and deferred regexes in core analysis modules."""
 
 from concurrent.futures import ThreadPoolExecutor
 import copy
@@ -17,7 +17,9 @@ from unittest.mock import patch
 
 from hypothesis import given, strategies as st
 
+import dialogue_spans
 import lazy_regex
+import pass_quality
 import qwen_align
 import speaker_identity
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
@@ -203,7 +205,12 @@ class LazyRegexTests(unittest.TestCase):
         self.assertTrue(_is_compiled(p4))
 
     def test_g1_compile_all_verifies_deferred_modules_and_metadata(self):
-        for mod, expected_min in ((qwen_align, 60), (speaker_identity, 35)):
+        for mod, expected_min in (
+            (dialogue_spans, 65),
+            (pass_quality, 600),
+            (qwen_align, 60),
+            (speaker_identity, 35),
+        ):
             with self.subTest(module=mod.__name__):
                 patterns = _collect_lazy_patterns(mod)
                 self.assertGreaterEqual(len(patterns), expected_min)
@@ -216,12 +223,86 @@ class LazyRegexTests(unittest.TestCase):
                     self.assertEqual(eager.groups, pat.groups)
                     self.assertEqual(dict(eager.groupindex), dict(pat.groupindex))
 
+        # Keep _TITLE_FRAME_STARTS flags in sync with its four source frames.
+        frames = (
+            pass_quality._EXPLICIT_NAME,
+            pass_quality._PRINTED_LABEL,
+            pass_quality._PRINTED_POST,
+            pass_quality._QUOTED_ASSIGNMENT,
+        )
+        self.assertEqual(len(frames), len(pass_quality._TITLE_FRAME_STARTS))
+        for frame, start_pat in zip(frames, pass_quality._TITLE_FRAME_STARTS, strict=True):
+            self.assertEqual(frame.flags, start_pat.flags)
+            self.assertEqual(frame.pattern.removesuffix("$"), start_pat.pattern)
+
+    def test_g3_fresh_app_import_keeps_deferred_modules_lazy(self):
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONOPTIMIZE", None)
+        probe = """
+import json, types
+import app, dialogue_spans, lazy_regex, pass_quality, qwen_align, speaker_identity
+
+def find_lazy(mod):
+    found, seen, stack = [], set(), [mod]
+    while stack:
+        cur = stack.pop()
+        cid = id(cur)
+        if cid in seen:
+            continue
+        if isinstance(cur, lazy_regex.LazyPattern):
+            seen.add(cid)
+            found.append(cur)
+        elif isinstance(cur, types.ModuleType):
+            seen.add(cid)
+            for v in vars(cur).values():
+                if not isinstance(v, types.ModuleType):
+                    stack.append(v)
+        elif isinstance(cur, dict):
+            seen.add(cid)
+            stack.extend(cur.values())
+        elif isinstance(cur, (list, tuple, set, frozenset)):
+            seen.add(cid)
+            stack.extend(cur)
+    return found
+
+stats = {}
+for mod in (dialogue_spans, pass_quality, qwen_align, speaker_identity):
+    pats = find_lazy(mod)
+    stats[mod.__name__] = {
+        'total': len(pats),
+        'compiled': sum('search' in p.__dict__ for p in pats),
+    }
+print(json.dumps(stats))
+"""
+        done = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=APP,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        self.assertEqual(0, done.returncode, done.stderr)
+        import json
+
+        stats = json.loads(done.stdout.strip().splitlines()[-1])
+        for name, expected_min in (
+            ("dialogue_spans", 65),
+            ("pass_quality", 600),
+            ("qwen_align", 60),
+            ("speaker_identity", 35),
+        ):
+            with self.subTest(module=name):
+                self.assertGreaterEqual(stats[name]["total"], expected_min)
+                self.assertEqual(0, stats[name]["compiled"])
+
     def test_fresh_no_site_import_stays_lazy_and_reloads_cleanly(self):
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.pop("PYTHONPATH", None)
         env.pop("PYTHONOPTIMIZE", None)
         probe = """
-import importlib, json, types
+import dialogue_spans, importlib, json, types
 import lazy_regex, qwen_align, speaker_identity
 
 def find_lazy(mod):
@@ -248,7 +329,7 @@ def find_lazy(mod):
     return found
 
 stats = {}
-for mod in (qwen_align, speaker_identity):
+for mod in (dialogue_spans, qwen_align, speaker_identity):
     pats = find_lazy(mod)
     stats[mod.__name__] = {
         'total': len(pats),
@@ -257,6 +338,7 @@ for mod in (qwen_align, speaker_identity):
 
 reloaded = importlib.reload(lazy_regex)
 assert reloaded is lazy_regex
+assert importlib.reload(dialogue_spans) is dialogue_spans
 assert importlib.reload(qwen_align) is qwen_align
 assert importlib.reload(speaker_identity) is speaker_identity
 print(json.dumps(stats))
@@ -273,6 +355,8 @@ print(json.dumps(stats))
         import json
 
         stats = json.loads(done.stdout.strip())
+        self.assertGreaterEqual(stats["dialogue_spans"]["total"], 65)
+        self.assertEqual(0, stats["dialogue_spans"]["compiled"])
         self.assertGreaterEqual(stats["qwen_align"]["total"], 60)
         self.assertEqual(0, stats["qwen_align"]["compiled"])
         self.assertGreaterEqual(stats["speaker_identity"]["total"], 35)

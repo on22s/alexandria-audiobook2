@@ -23,8 +23,6 @@ import pass_quality as pq
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
 
 SPACE_RUNS = (' ', '\n', ' \n', '\u3000')
-GRAMMARS = {id(g): g for g in pq._AUTO_READING_GRAMMARS.values()}.values()
-CLAUSES = {id(c): c for c in [*pq._AUTO_REPORTING_CLAUSES.values(), *pq._AUTO_DISPLAY_CLAUSES.values()]}.values()
 
 
 def get_best_time(call, text):
@@ -58,6 +56,12 @@ class GrowthCase(unittest.TestCase):
 class PatternGrowthTests(GrowthCase):
     """Each pattern on its own slow text: a run of spaces that no match can follow."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.GRAMMARS = tuple({id(g): g for g in pq._AUTO_READING_GRAMMARS.values()}.values())
+        cls.CLAUSES = tuple({id(c): c for c in [*pq._AUTO_REPORTING_CLAUSES.values(), *pq._AUTO_DISPLAY_CLAUSES.values()]}.values())
+
     def check_runs(self, patterns, before, after='x', how='search', units=SPACE_RUNS, start=250):
         for name, pattern in patterns.items():
             for unit in units:
@@ -73,20 +77,20 @@ class PatternGrowthTests(GrowthCase):
             self.check_runs({name: getattr(pq, name) for name in names}, before)
         self.check_runs({'_AUTO_HINT_SPEECH_VERB': pq._AUTO_HINT_SPEECH_VERB}, 'He said', units=(' ', '\t'))
         for before in ('He said', 'The sign reads'):
-            self.check_runs({f'clause lead {i}': lead for i, (lead, _) in enumerate(CLAUSES)}, before)
-        self.check_runs({f'grammar lead {i}': g.lead for i, g in enumerate(GRAMMARS)}, 'The sign reads')
+            self.check_runs({f'clause lead {i}': lead for i, (lead, _) in enumerate(self.CLAUSES)}, before)
+        self.check_runs({f'grammar lead {i}': g.lead for i, g in enumerate(self.GRAMMARS)}, 'The sign reads')
 
     def test_an_optional_mark_before_a_tail(self):
         self.check_runs({name: getattr(pq, name) for name in (
             '_DIALOGUE_QUOTE_SUFFIX', '_AUTO_DISPLAY_TAIL', '_AUTO_SPEECH_TAIL', '_AUTO_GROUNDED_TAIL')}, '')
-        self.check_runs({f'clause tail {i}': tail for i, (_, tail) in enumerate(CLAUSES)}, '')
-        self.check_runs({f'grammar tail {i}': g.tail for i, g in enumerate(GRAMMARS)}, '')
-        self.check_runs({f'grammar inverted {i}': g.inverted for i, g in enumerate(GRAMMARS) if g.inverted}, '')
+        self.check_runs({f'clause tail {i}': tail for i, (_, tail) in enumerate(self.CLAUSES)}, '')
+        self.check_runs({f'grammar tail {i}': g.tail for i, g in enumerate(self.GRAMMARS)}, '')
+        self.check_runs({f'grammar inverted {i}': g.inverted for i, g in enumerate(self.GRAMMARS) if g.inverted}, '')
 
     def test_the_subject_of_a_reading(self):
-        self.check_runs({f'grammar {i}': g.tail for i, g in enumerate(GRAMMARS)}, 'the sign')
-        self.check_runs({f'grammar {i}': g.tail for i, g in enumerate(GRAMMARS)}, 'the')
-        self.check_runs({f'grammar {i}': g.inverted for i, g in enumerate(GRAMMARS) if g.inverted}, 'reads the sign', ' (')
+        self.check_runs({f'grammar {i}': g.tail for i, g in enumerate(self.GRAMMARS)}, 'the sign')
+        self.check_runs({f'grammar {i}': g.tail for i, g in enumerate(self.GRAMMARS)}, 'the')
+        self.check_runs({f'grammar {i}': g.inverted for i, g in enumerate(self.GRAMMARS) if g.inverted}, 'reads the sign', ' (')
 
     def test_marks_at_a_quote(self):
         self.check_runs({'_PAUSE_CANDIDATE': pq._PAUSE_CANDIDATE}, '“')
