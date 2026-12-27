@@ -1432,8 +1432,7 @@ class EslintGateTests(unittest.TestCase):
         self.assertIn("66 files", result.stdout)
 
     def test_stage1_temp_global_writers_stay_scoped_and_minimal(self):
-        # Assigning a Stage 1 temporary writable global from any other file
-        # must still fail no-global-assign.
+        # A name that no script declares stays undefined, allowlisted or not.
         output = self.check("legacyChunkSize = 1;\n", 1)
         self.assertIn("app/static/js/b.js:1:1: no-undef", output)
         config = (eslint_gate.TOOLS / "eslint.config.mjs").read_text(encoding="utf-8")
@@ -1444,19 +1443,18 @@ class EslintGateTests(unittest.TestCase):
         end = config.index("]);", start)
         block = config[start:end]
         self.assertEqual(3, block.count("new Set("))
-        # Direct ESLint run on an unallowlisted repo script writing legacyChunkSize must fail.
-        target = eslint_gate.ROOT / "app/static/js/app-eris-editor.js"
-        original = target.read_text(encoding="utf-8")
-        try:
-            target.write_text(original + "\nlegacyChunkSize = 99;\n", encoding="utf-8")
-            result = subprocess.run([sys.executable, str(eslint_gate.APP / "eslint_gate.py")],
-                                    cwd=eslint_gate.APP, capture_output=True, text=True)
-            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-            self.assertIn("app/static/js/app-eris-editor.js", result.stdout)
-            self.assertIn("no-global-assign", result.stdout)
-            self.assertIn("legacyChunkSize", result.stdout)
-        finally:
-            target.write_text(original, encoding="utf-8")
+        # The real page and scripts, in the temporary tree: another split file must not write it.
+        static = eslint_gate.ROOT / "app" / "static"
+        shutil.rmtree(self.js)
+        shutil.copytree(static / "js", self.js)
+        shutil.copy(static / "index.html", self.root / "app" / "static" / "index.html")
+        self.script = self.js / "app-eris-editor.js"
+        original = self.script.read_text(encoding="utf-8")
+        self.assertIn("66 files, 0 findings", self.check(original, 0))
+        output = self.check(original + "\nlegacyChunkSize = 99;\n", 1)
+        self.assertIn("app/static/js/app-eris-editor.js", output)
+        self.assertIn("no-global-assign", output)
+        self.assertIn("legacyChunkSize", output)
 
 
 if __name__ == "__main__":

@@ -7,8 +7,7 @@ import subprocess
 import unittest
 from tests.frontend_source import build_frontend_js_dir
 
-STATIC = Path(__file__).resolve().parent.parent / 'static/js'
-SOURCE = Path(os.environ.get('LIBRARY_INLINE_SOURCE', STATIC / 'app-scripts.js'))
+SOURCE = Path(os.environ.get('LIBRARY_INLINE_SOURCE', build_frontend_js_dir() / 'app-scripts.js'))
 
 
 class Buttons(HTMLParser):

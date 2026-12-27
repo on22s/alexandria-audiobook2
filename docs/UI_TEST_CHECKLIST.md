@@ -38,7 +38,8 @@ textareas, and status messages remain usable without clipped labels.
 
 ## Final checks
 
-- [ ] `node --check app/static/js/app-core.js app/static/js/app-eris-*.js`
+- [ ] `printf '%s\n' app/static/js/app-core.js app/static/js/app-eris-*.js | xargs -n1 node --check`
+  (`node --check` reads only the first file it is given)
 - [ ] `git diff --check`
 - [ ] `./ready.sh`
 - [ ] Quick API suite passes; intentional skips are recorded.
