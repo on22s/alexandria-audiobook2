@@ -104,24 +104,106 @@ _NUMBER_GROUP_SPACES = "\u00a0\u2007\u2008\u2009\u202f"
 _NUMBER_AFFIX_SPACES = " " + _NUMBER_GROUP_SPACES
 _NUMBER_SIGNS = "+-−＋﹣－"
 _CURRENCY_CODE = re.compile("[A-Z]+")
+# Unicode Sc through 13.0, plus the symbols assigned in 14.0 and 17.0 when
+# the runtime knows them. Avoid a scan of the entire Unicode range at import.
+_SC_CLASS = (
+    r"[$\u00a2-\u00a5\u058f\u060b\u07fe-\u07ff\u09f2-\u09f3\u09fb\u0af1\u0bf9\u0e3f\u17db"
+    r"\u20a0-\u20bf\ua838\ufdfc\ufe69\uff04\uffe0-\uffe1\uffe5-\uffe6\U00011fdd-\U00011fe0\U0001e2ff\U0001ecb0"
+    + "".join(c for c in "\u20c0\u20c1" if unicodedata.category(c) == "Sc") + "]"
+)
+_UNSPACED_AMOUNT = rf"\d+(?:[.,，．٫٬'’/{_NUMBER_GROUP_SPACES}]\d+)*"
+_SPACE_GROUPS = r"\d{1,3}(?: \d{3})+(?!\d)"
+_FRACTION = r"[.,，．٫]\d+"
+_AFFIX_GAP = rf"[{_NUMBER_AFFIX_SPACES}]?"
+_CURRENCY_SUFFIX = rf"{_AFFIX_GAP}{_SC_CLASS}(?!{_AFFIX_GAP}\d)"
+_AMOUNT_SUFFIX = rf"(?:{_AFFIX_GAP}[%٪％‰‱]|{_CURRENCY_SUFFIX})"
+_AMOUNT_PREFIX = rf"(?:[A-Z]{{1,3}})?{_SC_CLASS}{_AFFIX_GAP}"
+# A space can separate independent numbers. Require currency, fractional
+# notation or accounting parentheses before grouping three-digit blocks.
+_FORMATTED_AMOUNT = re.compile(
+    rf"(?<!\d)(?:(?:{_AMOUNT_PREFIX})?\([{re.escape(_NUMBER_SIGNS)}]?{_SC_CLASS}?{_AFFIX_GAP}"
+    rf"(?:{_SPACE_GROUPS}(?:{_FRACTION})?|{_UNSPACED_AMOUNT}){_AMOUNT_SUFFIX}?\){_AMOUNT_SUFFIX}?"
+    rf"|{_AMOUNT_PREFIX}{_SPACE_GROUPS}(?:{_FRACTION})?{_AMOUNT_SUFFIX}?"
+    rf"|{_SPACE_GROUPS}(?:{_FRACTION}{_AMOUNT_SUFFIX}?|{_CURRENCY_SUFFIX}))"
+)
+
+# WordBreakProperty.txt (Unicode 17), plus geresh and the vertical two-dot leader.
+_MID_LETTER = ":··՟״‧︓﹕：׳︰"
+_HANGUL_NEXT = {"L": ("L", "V", "LV", "LVT"), "LV": ("V", "T"), "V": ("V", "T"),
+                "LVT": ("T",), "T": ("T",)}
+# Unicode 17 GraphemeBreakProperty.txt (Prepend) and DerivedCoreProperties.txt
+# (Indic_Conjunct_Break). General categories alone cannot distinguish these.
+_PREPEND = re.compile(
+    r"[\u0600-\u0605\u06DD\u070F\u0890-\u0891\u08E2\u0D4E\U000110BD\U000110CD\U000111C2-\U000111C3"
+    r"\U000113D1\U0001193F\U00011941\U00011A84-\U00011A89\U00011D46\U00011F02]"
+)
+_INDIC_LINKERS = (
+    "\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D\u1039\u17D2\u1A60\u1B44\u1BAB\uA9C0\uAAF6\U00010A3F\U00011133"
+    "\U000113D0\U0001193E\U00011A47\U00011A99\U00011F42"
+)
+_INDIC_CONSONANT = re.compile(
+    r"[\u0915-\u0939\u0958-\u095F\u0978-\u097F\u0995-\u09A8\u09AA-\u09B0\u09B2\u09B6-\u09B9\u09DC-\u09DD"
+    r"\u09DF\u09F0-\u09F1\u0A95-\u0AA8\u0AAA-\u0AB0\u0AB2-\u0AB3\u0AB5-\u0AB9\u0AF9\u0B15-\u0B28"
+    r"\u0B2A-\u0B30\u0B32-\u0B33\u0B35-\u0B39\u0B5C-\u0B5D\u0B5F\u0B71\u0C15-\u0C28\u0C2A-\u0C39"
+    r"\u0C58-\u0C5A\u0D15-\u0D3A\u1000-\u102A\u103F\u1050-\u1055\u105A-\u105D\u1061\u1065-\u1066"
+    r"\u106E-\u1070\u1075-\u1081\u108E\u1780-\u17B3\u1A20-\u1A54\u1B0B-\u1B0C\u1B13-\u1B33\u1B45-\u1B4C"
+    r"\u1B83-\u1BA0\u1BAE-\u1BAF\u1BBB-\u1BBD\uA989-\uA98B\uA98F-\uA9B2\uA9E0-\uA9E4\uA9E7-\uA9EF"
+    r"\uA9FA-\uA9FE\uAA60-\uAA6F\uAA71-\uAA73\uAA7A\uAA7E-\uAA7F\uAAE0-\uAAEA\uABC0-\uABDA\U00010A00"
+    r"\U00010A10-\U00010A13\U00010A15-\U00010A17\U00010A19-\U00010A35\U00011103-\U00011126\U00011144"
+    r"\U00011147\U00011380-\U00011389\U0001138B\U0001138E\U00011390-\U000113B5\U00011900-\U00011906"
+    r"\U00011909\U0001190C-\U00011913\U00011915-\U00011916\U00011918-\U0001192F\U00011A00"
+    r"\U00011A0B-\U00011A32\U00011A50\U00011A5C-\U00011A83\U00011F04-\U00011F10\U00011F12-\U00011F33]"
+)
 # Give the sentence splitter context beyond the cut without parsing a whole book.
 _REFERENCE_LOOKAHEAD = 256
 
 
-def _get_reference_cluster_cut(text, limit):
-    """Back up over marks, joined emoji and syllables without changing source offsets."""
-    while limit:
-        char = text[limit]
-        # Two preceding characters cover even a decomposed Hangul syllable.
-        before = text[max(0, limit - 2):limit]
-        if (unicodedata.category(char).startswith("M") or char in "ﾞﾟ\u200d"
-                or before.endswith("\u200d") or "🏻" <= char <= "🏿"
-                or unicodedata.normalize("NFC", before + char)
-                != unicodedata.normalize("NFC", before) + unicodedata.normalize("NFC", char)):
-            limit -= 1
-        else:
-            break
-    return limit
+def _get_hangul_type(char):
+    code = ord(char)
+    if 0x1100 <= code <= 0x115F or 0xA960 <= code <= 0xA97C:
+        return "L"
+    if 0x1160 <= code <= 0x11A7 or 0xD7B0 <= code <= 0xD7C6:
+        return "V"
+    if 0x11A8 <= code <= 0x11FF or 0xD7CB <= code <= 0xD7FB:
+        return "T"
+    if 0xAC00 <= code <= 0xD7A3:
+        return "LV" if (code - 0xAC00) % 28 == 0 else "LVT"
+    return None
+
+
+def _is_reference_extend(char):
+    # Cf includes ZWJ and all emoji tag characters. M includes variation selectors.
+    category = unicodedata.category(char)
+    return category.startswith("M") or category == "Cf" or char in "ﾞﾟ" or "🏻" <= char <= "🏿"
+
+
+def _get_reference_cluster_ends(text, limit):
+    """Collect source offsets through the cut in one pass, using UAX #29 GB6–GB13."""
+    ends = {0}
+    previous_hangul = None
+    regional_count = 0
+    base = ""
+    linked = False
+    for index, char in enumerate(text[:limit + 1]):
+        hangul = _get_hangul_type(char)
+        regional = "\U0001f1e6" <= char <= "\U0001f1ff"
+        if char in _INDIC_LINKERS:
+            linked = True
+        elif char == "\u200c":
+            # A non-joiner stays with the preceding marks but ends a conjunct.
+            linked = False
+        elif not _is_reference_extend(char):
+            if index and not (
+                hangul in _HANGUL_NEXT.get(previous_hangul, ())
+                or text[index - 1] == "\u200d" or _PREPEND.fullmatch(text[index - 1])
+                or (linked and _INDIC_CONSONANT.fullmatch(base) and _INDIC_CONSONANT.fullmatch(char))
+                or (regional and regional_count % 2)
+            ):
+                ends.add(index)
+            base, linked = char, False
+        regional_count = regional_count + 1 if regional else 0
+        previous_hangul = hangul
+    return ends
 
 
 def _is_reference_token_char(char):
@@ -142,12 +224,31 @@ def _is_reference_joiner(text, index):
         return True
     if index == 0:
         return False
-    if char in ",，٬:：∶−/" or char in _NUMBER_GROUP_SPACES:
-        return text[index - 1].isdecimal() and text[index + 1].isdecimal()
+    left, right = text[index - 1], text[index + 1]
+    if (char in _NUMBER_SIGNS and left in "eE" and index >= 2
+            and text[index - 2].isdecimal() and right.isdecimal()):
+        return True
+    if (char in ",，٬:：∶−/" or char in _NUMBER_GROUP_SPACES) and left.isdecimal() and right.isdecimal():
+        return True
+    # WB6–WB7c use the letters on either side, ignoring marks and format characters.
+    if char == '"' or char in _MID_LETTER:
+        before, after = index - 1, index + 1
+        while before >= 0 and _is_reference_extend(text[before]):
+            before -= 1
+        while after < len(text) and _is_reference_extend(text[after]):
+            after += 1
+        if before < 0 or after == len(text):
+            return False
+        left, right = text[before], text[after]
+        if not (left.isalpha() and right.isalpha()):
+            return False
+        if char == '"':
+            return "\u0590" <= left <= "\u05ff" and "\u0590" <= right <= "\u05ff"
+        return _is_reference_token_char(left) and _is_reference_token_char(right)
     # A clause dash separates words even when neither side has a space.
-    internal = (char in _TOKEN_POINTS or char in "'’ʼ＇·״׳"
+    internal = (char in _TOKEN_POINTS or char in "'’ʼ＇"
                 or (unicodedata.category(char) in {"Pd", "Pc"} and char not in "—–―"))
-    return internal and _is_reference_token_char(text[index - 1]) and _is_reference_token_char(text[index + 1])
+    return internal and _is_reference_token_char(left) and _is_reference_token_char(right)
 
 
 def _is_number_affix(char):
@@ -204,7 +305,7 @@ def _get_number_prefix_start(text, start):
     return left if _has_number_after_affix(text, left, allow_space=True) else start
 
 
-def _get_reference_word_cut(text, limit):
+def _get_reference_word_cut(text, limit, cluster_ends):
     """Back up to the start of a word or number that crosses the cut."""
     prefix = text[:limit]
     if prefix.endswith(".") and text[limit] == ".":
@@ -223,10 +324,14 @@ def _get_reference_word_cut(text, limit):
         while start:
             if prefix.endswith("..", 0, start):
                 return prefix[:start]
-            previous = _get_reference_cluster_cut(text, start - 1)
+            previous = start - 1
+            while previous not in cluster_ends:
+                previous -= 1
             if _is_reference_joiner(text, previous):
                 continues = True
-            elif not _is_reference_token_char(text[previous]):
+            # A grouped amount can start with a digit but end with a suffix
+            # that separates it from the next word, as in "1 000 €net".
+            elif not _is_reference_token_char(text[previous]) or _is_number_affix(text[start - 1]):
                 break
             start = previous
 
@@ -239,7 +344,7 @@ def _get_reference_word_cut(text, limit):
         return prefix.rstrip()
     # Fall back to a space only if it does not split an amount like "$ 100" or "100 %".
     space = prefix.rfind(" ")
-    if (space > 0 and not prefix[-1].isdecimal() and not _is_number_affix(prefix[-1])
+    if (space > 0 and space in cluster_ends and not prefix[-1].isdecimal() and not _is_number_affix(prefix[-1])
             and _get_number_prefix_start(text, space) == space
             and _get_number_end_before_suffix(text, space + 1) is None):
         return prefix[:space].rstrip()
@@ -255,17 +360,26 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     """
     if len(text) <= max_chars:
         return text
-    max_chars = _get_reference_cluster_cut(text, max_chars)
+    if max_chars <= 0:
+        return ""
+    cluster_ends = _get_reference_cluster_ends(text, max_chars)
+    window = text[:max_chars + _REFERENCE_LOOKAHEAD]
+    # The last-space fallback can land inside an amount even when all of it fits.
+    for amount in _FORMATTED_AMOUNT.finditer(window):
+        if amount.start() >= max_chars:
+            break
+        cluster_ends.difference_update(range(amount.start() + 1, amount.end()))
+    while max_chars not in cluster_ends:
+        max_chars -= 1
     if not max_chars:
         return ""
     prefix = text[:max_chars]
-    window = text[:max_chars + _REFERENCE_LOOKAHEAD]
     sentence_ends = None
     boundary = None
     rejected_ellipsis = None
     for match in _REFERENCE_END.finditer(prefix):
         end = match.end()
-        if _get_reference_cluster_cut(text, end) != end:
+        if end not in cluster_ends:
             continue
         if match["stop"]:
             if match["stop"].endswith(("..", "…")):
@@ -285,7 +399,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
             break
     if boundary is not None:
         return prefix[:boundary]
-    sample = _get_reference_word_cut(text, max_chars)
+    sample = _get_reference_word_cut(text, max_chars, cluster_ends)
     if rejected_ellipsis is not None:
         start, end = rejected_ellipsis
         # At the mark itself a space-based cut can also lose the word before it.

@@ -2,6 +2,8 @@
 
 import functools
 import json
+import re
+import sys
 import tempfile
 import unicodedata
 import unittest
@@ -212,6 +214,39 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                          reply=lambda *args, **kwargs: {"description": "Calm voice.", "ref_choice": 1})
                 saved = json.loads(voices.read_text())["ALICE"]["ref_text"]
                 self.assertEqual(([expected], expected), (engine.texts, saved))
+
+    def test_extended_boundaries_keep_preview_and_saved_text_in_sync(self):
+        prefix = "灯" * 124
+        cases = (
+            ('אב"גד', 500, prefix),
+            ('אב\u05b0"גד', 500, prefix),
+            ("S:t", 126, prefix),
+            ("col\u0387laborar", 500, prefix),
+            ("🇸🇪🇩🇰", 127, prefix + "🇸🇪"),
+            ("abc🇸🇪", 500, prefix + "abc"),
+            ("🏴\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f", 127, prefix),
+            ("ᄀ가", 125, prefix),
+            ("€1 000,50", 500, prefix),
+            ("(1,200)", 500, prefix),
+            ("$(1 200.50)", 500, prefix),
+            ("1 000 €", 500, prefix),
+            ("1 000,50", 500, prefix),
+            ("1.2e−3", 500, prefix),
+            ("1.2E+3", 500, prefix),
+            ("1.2e-3", 500, prefix),
+        )
+        for token, limit, expected in cases:
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
+                line = prefix + token + "到了。" + "x" * 300
+                Path(tmp, "annotated_script.json").write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
+                voices = Path(tmp, "voice_config.json")
+                voices.write_text("{}")
+                engine = FakeEngine(tmp)
+                run_main(tmp, ["--speaker", "ALICE"], engine=engine,
+                         config={"tts": {"design_text_max_chars": limit}},
+                         reply=lambda *args, **kwargs: {"description": "Calm voice.", "ref_choice": 1})
+                self.assertEqual([expected], engine.texts)
+                self.assertEqual(expected, json.loads(voices.read_text())["ALICE"]["ref_text"])
 
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
@@ -721,6 +756,81 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         for unit in ("✈\ufe0f", "ｶﾞ", "灯\U000e0100", "か\u3099", "灯。\ufe0f", "👩\u200d🚀"):
             self.assertEqual(unit, validation.get_bounded_sample(unit + "hello", len(unit) + 1))
 
+    def test_midletter_and_hebrew_quotes_need_matching_letters(self):
+        for mark in ":··՟״׳‧︓︰﹕：":
+            for token in ("S" + mark + "t", "a\u0301" + mark + "\u200eb", "a\u200d" + mark + "b"):
+                for cut in range(1, len(token)):
+                    self.assertEqual("", validation.get_bounded_sample(token, cut), (token, cut))
+        for token in ('אב"גד', 'אב\u05b0"\u05b1גד', 'אב\u200e"\u200dגד', "1.2e−3", "1.2E+3", "1.2e-3"):
+            for cut in range(1, len(token)):
+                self.assertEqual("", validation.get_bounded_sample(token, cut), (token, cut))
+        for left, right in (("Hi", '"Bob'), ("א", '"b'), ("a", '"ב'), ("9", ":a"), ("a", ":9"),
+                            ("灯", ":ab"), ("ab", ":灯"), ("ab", ":\u0301"), ("one", "+42"),
+                            ("2e", "+x"), ("23x", "+5"), ("e", "+3"), ("ab", "\u0387\u200e")):
+            self.assertEqual(left, validation.get_bounded_sample(left + right, len(left)), (left, right))
+        self.assertEqual("", validation.get_bounded_sample("23+5", 2))
+        self.assertEqual("灯:", validation.get_bounded_sample("灯:abc", 3))
+        self.assertFalse(validation._is_reference_joiner('\u200e"ב', 1))
+        self.assertFalse(validation._is_reference_joiner('א"\u0301', 1))
+
+    def test_flag_pairs_reset_and_tag_sequences_stay_whole(self):
+        self.assertEqual("灯", validation.get_bounded_sample("灯🇸🇪", 1))
+        self.assertEqual("", validation.get_bounded_sample("灯🇸🇪", 0))
+        for line, complete in (("🇸🇪🇩🇰🇧🇪", (0, 2, 4, 6)), ("🇦灯🇨🇦", (0, 1, 2, 4)),
+                               ("🏴\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f", (0, 7))):
+            for cut in range(1, len(line) + 1):
+                expected = line[:max(end for end in complete if end <= cut)]
+                self.assertEqual(expected, validation.get_bounded_sample(line + "后", cut), (line, cut))
+        self.assertEqual("🇸🇪", validation.get_bounded_sample("🇸🇪hello", 4))
+
+    def test_prepend_and_indic_conjuncts_keep_source_offsets(self):
+        self.assertEqual("", validation.get_bounded_sample("\u0600١", 1))
+        for text, offsets in (("\u0600١x", {0, 2}), ("क्\u093cषx", {0, 4}), ("क्\u200cषx", {0, 3, 4}),
+                              ("क्aषx", {0, 2, 3, 4}), ("a्षx", {0, 2, 3}), ("क्षषx", {0, 3, 4})):
+            self.assertEqual(offsets, validation._get_reference_cluster_ends(text, len(text) - 1), text)
+
+    def test_conjoining_jamo_use_syllable_boundaries_even_without_nfc_composition(self):
+        # Modern, extended-A and extended-B forms, including each range endpoint.
+        groups = {"L": "\u1100\u115f\ua960\ua97c", "V": "\u1160\u11a7\ud7b0\ud7c6",
+                  "T": "\u11a8\u11ff\ud7cb\ud7fb", "LV": "가하", "LVT": "각힣"}
+        joined = {"L": ("L", "V", "LV", "LVT"), "V": ("V", "T"), "LV": ("V", "T"),
+                  "T": ("T",), "LVT": ("T",)}
+        for first, left in groups.items():
+            for second, right in groups.items():
+                for a in left:
+                    for b in right:
+                        expected = "" if second in joined[first] else a
+                        self.assertEqual(expected, validation.get_bounded_sample(a + b, 1), (first, second, a, b))
+        for syllable in ("ᄀ가", "각", "ᄀ각ᆨ", "가ᅡᆨ"):
+            for cut in range(1, len(syllable)):
+                self.assertEqual("灯", validation.get_bounded_sample("灯" + syllable, 1 + cut))
+
+    def test_currency_class_tracks_the_runtime_unicode_database(self):
+        self.assertEqual("灯", validation.get_bounded_sample("灯₹1 000", 4))
+        currency = re.compile(validation._SC_CLASS)
+        expected = {c for c in map(chr, range(sys.maxunicode + 1)) if unicodedata.category(c) == "Sc"}
+        actual = {c for c in map(chr, range(sys.maxunicode + 1)) if currency.fullmatch(c)}
+        self.assertEqual(expected, actual)
+
+    def test_formatted_amounts_keep_space_groups_and_accounting_parentheses(self):
+        for token in ("€1 000,50", "₹ 1 000", "US$1 000", "−1 000,50", "1 000 €", "1 000,50", "1 234 567.89",
+                      "1 000,50€", "1 000\u202f€", "(1,200)", "$(1 200.50)", "HK$(1 200)", "(€1 200)",
+                      "(-£12.50)", "(1 000 %)", "(1 000)€", "(1,200) %", "€1 000,50 %", "1 000.50 %",
+                      "1 000,50\u00a0€"):
+            with self.subTest(token=token):
+                for cut in range(1, len(token)):
+                    self.assertEqual("灯", validation.get_bounded_sample("灯" + token + "后", 1 + cut), cut)
+                for tail in (" next", "后"):
+                    self.assertEqual(token, validation.get_bounded_sample(token + tail, len(token)))
+                if token.endswith(("%", "€")):
+                    # Cover the suffix in the protected span even when the word fallback also protects it.
+                    self.assertIsNotNone(validation._FORMATTED_AMOUNT.fullmatch(token))
+        for left, right in (("123", " 456"), ("123", " 4567.89"), ("1", " 23 €"), ("123", " 456 $20"),
+                            ("1234", " 567.89"), ("€1", " 0000")):
+            self.assertEqual(left, validation.get_bounded_sample(left + right, len(left) + 2))
+        for amount in ("1 000 €", "1 000.50%", "1 000,50\u00a0€"):
+            self.assertEqual(amount, validation.get_bounded_sample(amount + "net", len(amount) + 1))
+
     def test_punctuation_joins_only_matching_neighbors(self):
         for prefix, token in (("Wait,", "Dr.O’Neil"), ("灯，", "１２．５９"),
                               ("灯'", "well-known"), ("灯-", "Mr.Smith"), ("灯+", "Dr.Smith")):
@@ -1061,6 +1171,18 @@ class PersonaRefCandidateRules(unittest.TestCase):
     @example("Dr.Smith-Jones")
     @example("v1.2.3-beta")
     @example("v_1.2.3")
+    @example('אב"גד')
+    @example('אב\u05b0"גד')
+    @example("S:t")
+    @example("col\u0387laborar")
+    @example("€1 000,50")
+    @example("(1,200)")
+    @example("$(1 200.50)")
+    @example("1 000 €")
+    @example("1 000,50")
+    @example("1.2e−3")
+    @example("1.2E+3")
+    @example("1.2e-3")
     @example("１２.５９")
     @example("１２．５９")
     @example("－１２，３４５．６７")
