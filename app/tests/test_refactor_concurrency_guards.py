@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 from tests.lock_watch import HANG_SECONDS, LockOrder
 from tests.refactor_bindings import (
-    FUNCTIONS, BindingVisitor, NamespaceWrites, get_assigned_values, get_binding, get_copy_source, get_operands,
+    FUNCTIONS, NamespaceWrites, WriteVisitor, get_assigned_values, get_binding, get_copy_source, get_operands,
     walk_module_scope,
 )
 
@@ -136,7 +136,7 @@ def get_name(node):
     return getattr(node, 'id', getattr(node, 'attr', ''))
 
 
-class TableWrites(BindingVisitor):
+class TableWrites(WriteVisitor):
     """Follow shared tables and their bound mutators in the caller's scope."""
 
     methods = {'add', 'append', 'appendleft', 'clear', 'discard', 'extend', 'extendleft', 'insert',
@@ -150,136 +150,196 @@ class TableWrites(BindingVisitor):
         self.path = path
         self.module_assignments = module_assignments
 
-    def _shares_values(self, sources):
-        return any(self.get_dotted(value) in self.shallow_sources for value in sources)
+    def _shadow_parameters(self, args):
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+            if arg:
+                self.aliases[arg.arg] = f'<local mapping>{id(arg)}'
 
-    def _copies_entries(self, call):
+    @staticmethod
+    def _get_key(node):
+        # None represents an unknown key or a borrow of all entries.
+        return node.value if isinstance(node, ast.Constant) else None
+
+    def _record_borrow(self, owner, keys):
+        if owner.startswith('<local mapping>') and keys:
+            self.mappings[owner] = self.mappings.get(owner, set()) | keys
+
+    def _get_origins(self, node, key=None):
+        origins = set()
+        for source in self._get_sources(self.get_dotted(node)):
+            owner, dot, attribute = source.partition('.')
+            borrowed = self.mappings.get(owner)
+            if borrowed and (key is None or None in borrowed or key in borrowed):
+                source = '<table>.copy()' + dot + attribute
+            origins.add(source)
+        return origins
+
+    def _shares_values(self, sources):
+        return any(self._get_origins(value) & self.shallow_sources for value in sources)
+
+    def _get_borrowed_keys(self, value):
+        for source in self._get_sources(self.get_dotted(value)):
+            if source in self.shallow_sources or source == '<table>.items()':
+                yield None
+            else:
+                yield from self.mappings.get(source, ())
+
+    def _get_update_keys(self, call):
         # Both dict() and update() accept a mapping, pairs or **keywords.
-        if self._shares_values(kw.value for kw in call.keywords if kw.arg is None):
-            return True
-        return bool(call.args) and self.get_dotted(call.args[0]) in self.shallow_sources | {'<table>.items()'}
+        if call.args:
+            yield from self._get_borrowed_keys(call.args[0])
+        for kw in call.keywords:
+            if kw.arg is None:
+                yield from self._get_borrowed_keys(kw.value)
+            elif '<table>' in self._get_origins(kw.value):
+                yield kw.arg
 
     def get_dotted(self, node):
-        if isinstance(node, ast.Attribute) and node.attr == 'UNITS':
-            return '<table>'
+        local = f'<local mapping>{id(node)}'
+        if isinstance(node, ast.Attribute):
+            if node.attr == 'UNITS':
+                return '<table>'
+            return self._get_choice({f'{owner}.{node.attr}'
+                                     for owner in self._get_sources(self.get_dotted(node.value))})
         if isinstance(node, ast.Dict):
-            unpacked = (value for key, value in zip(node.keys, node.values, strict=True) if key is None)
-            if self._shares_values(unpacked):
-                return '<table>.copy()'
+            for key, value in zip(node.keys, node.values, strict=True):
+                if key is None:
+                    self._record_borrow(local, set(self._get_borrowed_keys(value)))
+                elif '<table>' in self._get_origins(value):
+                    self._record_borrow(local, {self._get_key(key)})
+            return local
         if isinstance(node, ast.DictComp):
             outer = self.aliases
             self.aliases = outer.copy()
             for generator in node.generators:
                 self._bind_iteration(generator.target, generator.iter)
-            origin = self.get_dotted(node.value)
+            origins = self._get_origins(node.value)
             self.aliases = outer
-            if origin == '<table>':
+            if '<table>' in origins:
                 return '<table>.copy()'
+            return local
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             if self._shares_values((node.left, node.right)):
                 return '<table>.copy()'
+            return local
         if isinstance(node, (ast.IfExp, ast.BoolOp)):
-            shallow = None
-            for value in get_operands(node, results_only=True):
-                origin = self.get_dotted(value)
-                if origin == '<table>.copy()':
-                    shallow = origin
-                elif origin.startswith('<table>') or origin in self.bound_mutators:
-                    return origin
-            if shallow is not None:
-                return shallow
+            return self._get_choice({origin for value in get_operands(node, results_only=True)
+                                     for origin in self._get_sources(self.get_dotted(value))})
         if isinstance(node, ast.Subscript):
-            owner = self.get_dotted(node.value)
-            if owner in self.shallow_sources or owner == '<table>.values()':
+            origins = self._get_origins(node.value, self._get_key(node.slice))
+            if origins & (self.shallow_sources | {'<table>.values()'}):
                 if isinstance(node.slice, ast.Slice) and isinstance(node.ctx, ast.Load):
                     return '<table>.copy()'
                 return '<table>'
-            if owner == '<table>.items()':
+            if '<table>.items()' in origins:
                 return '<pair>'
-            if owner == '<pair>' and isinstance(node.slice, ast.Constant) and node.slice.value == 1:
+            if '<pair>' in origins and isinstance(node.slice, ast.Constant) and node.slice.value == 1:
                 return '<table>'
         if isinstance(node, ast.Call):
-            func = self.get_dotted(node.func).removeprefix('builtins.')
-            owner, _, method = func.rpartition('.')
-            if owner in self.shallow_sources:
-                if method == 'copy' and not (node.args or node.keywords):
-                    # The copy owns its keys and still holds the original values.
-                    return '<table>.copy()'
-                if method in {'get', 'setdefault', 'pop', '__getitem__'}:
-                    return '<table>'
-                if method == 'popitem':
-                    return '<pair>'
-                if method in {'values', 'items'}:
-                    return f'<table>.{method}()'
-            if func == 'dict' and self._copies_entries(node):
-                return '<table>.copy()'
-            if func in {'copy.copy', 'dict.copy'} and self.get_dotted(get_copy_source(node)) in self.shallow_sources:
-                return '<table>.copy()'
-            if func in {'list', 'tuple'} and len(node.args) == 1:
-                # The list is local, but it still contains the original values.
-                origin = self.get_dotted(node.args[0])
-                if origin in {'<table>.items()', '<table>.values()'}:
-                    return origin
+            key = self._get_key(node.args[0]) if node.args else None
+            return self._get_choice({self._get_call_origin(func.removeprefix('builtins.'), node, local)
+                                     for func in self._get_origins(node.func, key)})
         return super().get_dotted(node)
+
+    def _get_call_origin(self, func, node, local):
+        owner, _, method = func.rpartition('.')
+        if owner in self.shallow_sources:
+            if method == 'copy' and not (node.args or node.keywords):
+                # The copy owns its keys and still holds the original values.
+                return '<table>.copy()'
+            if method in {'get', 'setdefault', 'pop', '__getitem__'}:
+                return '<table>'
+            if method == 'popitem':
+                return '<pair>'
+            if method in {'values', 'items'}:
+                return f'<table>.{method}()'
+        if func == 'dict':
+            self._record_borrow(local, set(self._get_update_keys(node)))
+            return local
+        if method in {'get', 'setdefault', 'pop'} and len(node.args) == 2:
+            if '<table>' in self._get_origins(node.args[1]):
+                return '<table>'
+        if func in {'copy.copy', 'dict.copy'}:
+            return '<table>.copy()' if self._shares_values((get_copy_source(node),)) else local
+        if func in {'list', 'tuple'} and len(node.args) == 1:
+            # The list is local, but it still contains the original values.
+            views = self._get_origins(node.args[0]) & {'<table>.items()', '<table>.values()'}
+            if views:
+                return self._get_choice(views)
+        # A factory or argument can supply a private mapping to update later.
+        return local
 
     def visit_Assign(self, node):
         super().visit_Assign(node)
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Subscript):
+                key = self._get_key(target.slice)
+                owners = self._get_sources(self.get_dotted(target.value))
+                if '<table>' in self._get_origins(node.value):
+                    for owner in owners:
+                        self._record_borrow(owner, {key})
+                elif len(owners) == 1 and key is not None and isinstance(node.value, (ast.List, ast.Dict)):
+                    # A definite replacement with a fresh container ends
+                    # this slot's borrow. Other slots can still be shared.
+                    owner = next(iter(owners))
+                    if owner in self.mappings:
+                        self.mappings[owner] = self.mappings[owner] - {key}
         # A module initializer owns its result. Preserve method aliases so
         # that calls from a later function still point at the original table.
         for name in self.module_assignments.get(node, ()):
-            if self.aliases.get(name) not in self.bound_mutators:
+            if not self._get_sources(self.aliases.get(name, '')) & self.bound_mutators:
                 self.aliases[name] = '<table>' if name in TABLES[self.path] else '<global>'
 
     visit_AnnAssign = visit_NamedExpr = visit_Assign
 
     def _bind_iteration(self, target, iterable):
         bindings = {}
-        origin = self.get_dotted(iterable)
-        if origin == '<table>.values()' and isinstance(target, ast.Name):
-            bindings[target.id] = '<table>'
-        elif origin == '<table>.items()':
+        origins = self._get_origins(iterable)
+        if '<table>.items()' in origins:
             if isinstance(target, ast.Name):
                 bindings[target.id] = '<pair>'
             elif isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == 2:
                 value = target.elts[1]
                 if isinstance(value, ast.Name):
                     bindings[value.id] = '<table>'
-        elif isinstance(iterable, (ast.Tuple, ast.List)):
-            for item in iterable.elts:
-                for name, value in get_assigned_values(target, item):
-                    origin = self.get_dotted(value)
-                    if origin in self.shallow_sources or origin in self.bound_mutators:
-                        bindings[name] = origin
+        if '<table>.values()' in origins and isinstance(target, ast.Name):
+            bindings[target.id] = '<table>'
         super()._bind_iteration(target, iterable)
         self.aliases.update(bindings)
 
     def visit_arguments(self, node):
         for value in (*node.defaults, *node.kw_defaults):
-            origin = self.get_dotted(value)
-            if origin == '<table>' or origin in self.bound_mutators:
+            if self._get_origins(value) & ({'<table>'} | self.bound_mutators):
                 raise AssertionError(f'{self.path}:{value.lineno} shared table as a default')
         self.generic_visit(node)
 
     def visit_Call(self, node):
-        if self.get_dotted(node.func) in self.bound_mutators:
+        callees = self._get_sources(self.get_dotted(node.func))
+        if callees & self.bound_mutators:
             raise AssertionError(f'{self.path}:{node.lineno} mutation through {get_name(node.func)}')
         self.generic_visit(node)
-        if (isinstance(node.func, ast.Attribute) and node.func.attr in {'update', '__ior__'}
-                and isinstance(node.func.value, ast.Name) and self._copies_entries(node)):
-            self.aliases[node.func.value.id] = '<table>.copy()'
+        for func in callees:
+            owner, _, method = func.rpartition('.')
+            if method in {'update', '__ior__'}:
+                self._record_borrow(owner, set(self._get_update_keys(node)))
+            elif method in {'setdefault', '__setitem__'} and len(node.args) == 2:
+                if '<table>' in self._get_origins(node.args[1]):
+                    self._record_borrow(owner, {self._get_key(node.args[0])})
 
     def visit_Subscript(self, node):
-        if isinstance(node.ctx, (ast.Store, ast.Del)) and self.get_dotted(node.value) in {'<table>', '<global>'}:
+        if isinstance(node.ctx, (ast.Store, ast.Del)) and self._get_origins(node.value) & {'<table>', '<global>'}:
             raise AssertionError(f'{self.path}:{node.lineno} mutation of {get_name(node.value)}')
         self.generic_visit(node)
 
     def visit_AugAssign(self, node):
-        if self.get_dotted(node.target) == '<table>':
+        if '<table>' in self._get_origins(node.target):
             raise AssertionError(f'{self.path}:{node.lineno} mutation of {get_name(node.target)}')
         self.generic_visit(node)
-        if (isinstance(node.op, ast.BitOr) and isinstance(node.target, ast.Name)
-                and self.get_dotted(node.value) in self.shallow_sources | {'<table>.items()'}):
-            self.aliases[node.target.id] = '<table>.copy()'
+        if isinstance(node.op, ast.BitOr) and isinstance(node.target, ast.Name):
+            keys = set(self._get_borrowed_keys(node.value))
+            for owner in self._get_sources(self.get_dotted(node.target)):
+                self._record_borrow(owner, keys)
 
 
 def check_entry_script(path, tree):
@@ -735,6 +795,72 @@ class RefactorConcurrencyTests(unittest.TestCase):
                     check_entry_script(path, ast.parse(source.replace('TABLE', min(tables))))
             source = 'import copy\ndef run():\n    schema = copy.deepcopy(TABLE)\n    schema["required"].append(1)'
             check_entry_script(path, ast.parse(source.replace('TABLE', min(tables))))
+
+    def test_schema_origins_follow_in_place_updates_and_branch_exits(self):
+        unsafe = (
+            "local = {}; alias = local; alias.update(TABLE); local['field'].append('extra')",
+            "local = {}; alias = local; alias |= TABLE; local['field'].append('extra')",
+            "local = {}; merge = local.update; merge(TABLE); local['field'].append('extra')",
+            "local = {}; merge = local.__ior__; merge(TABLE); local['field'].append('extra')",
+            "local = dict(); merge = local.update; merge(**TABLE); local['field'].append('extra')",
+            "local = {}; get = local.get; local.update(TABLE); get('field').append('extra')",
+            "local = {}; alias = local if active else {}; alias |= TABLE; local['field'].append('extra')",
+            "local = {}\nfor alias in [local]:\n    alias.update(TABLE)\nlocal['field'].append(1)",
+            "local = {}; alias = local; alias.setdefault('field', TABLE['field']).append(1)",
+            "local = {'field': TABLE['field']}; local['other'] = []; local['field'].clear()",
+            "local = {}; local['field'] = TABLE['field']\nif active: local['field'] = []\nlocal['field'].append(1)",
+            "local = TABLE\nfor item in [1]:\n    if active: continue\n    local = {}\nlocal.clear()",
+            "local = TABLE\nif active:\n    local = {}\nlocal.clear()",
+            "local = TABLE\nfor item in items:\n    local = {}\nlocal.clear()",
+            "local = TABLE\nasync for item in items:\n    local = {}\nlocal.clear()",
+            "local = TABLE\nwhile active:\n    local = {}\n    break\nlocal.clear()",
+            "local = TABLE\nfor item in items:\n    break\nelse:\n    local = {}\nlocal.clear()",
+            "local = TABLE\ntry:\n    run()\n    local = {}\nexcept Error:\n    pass\nlocal.clear()",
+            "local = TABLE\ntry:\n    run()\nexcept Error:\n    local = {}\nlocal.clear()",
+            "local = TABLE\ntry:\n    run()\nexcept Error:\n    pass\nelse:\n    local = {}\nlocal.clear()",
+            "local = {}\ntry:\n    local |= TABLE\n    run()\n    local = {}\nexcept Error:\n    local['field'].clear()",
+        )
+        safe = (
+            "local = {}; alias = local; alias |= copy.deepcopy(TABLE); local['field'].append('extra')",
+            "local = TABLE\nlocal = {}\nlocal.clear()",
+            "local = TABLE\nwhile True:\n    local = {}\n    break\nlocal.clear()",
+            "local = {}; alias = local; alias['field'] = TABLE['field']; local['field'] = []; local['field'].append(1)",
+            "local = {}; local.setdefault('field', TABLE['field']); local['private'] = []; local['private'].append(1)",
+            "local = TABLE\ntry:\n    run()\nexcept Error:\n    pass\nfinally:\n    local = {}\nlocal.clear()",
+            "local = TABLE\nfor item in items:\n    pass\nelse:\n    local = {}\nlocal.clear()",
+            "local = {}\ntry:\n    run()\nexcept Error:\n    local |= TABLE\nelse:\n    local['field'] = []; local['field'].clear()",
+            "local = {}\nif active:\n    local |= TABLE\nelse:\n    local['field'] = []\n    local['field'].append('extra')",
+        )
+        for path in EXCEPTIONS:
+            table = min(TABLES[path])
+            for source in (*unsafe, *safe):
+                with self.subTest(path=path, source=source):
+                    body = source.replace('TABLE', table).replace('\n', '\n    ')
+                    tree = ast.parse(f'import copy\n{table} = {{"field": [1]}}\nasync def setup():\n    {body}')
+                    if source in unsafe:
+                        with self.assertRaisesRegex(AssertionError, 'mutation'):
+                            check_entry_script(path, tree)
+                    else:
+                        check_entry_script(path, tree)
+
+    def test_local_mappings_keep_borrowed_values_across_aliases(self):
+        for path, tables in TABLES.items():
+            for store in (
+                "alias['field'] = rows", "alias.setdefault('field', rows)",
+                "alias.__setitem__('field', rows)", "put = alias.setdefault; put('field', rows)",
+                "alias.update(field=rows)", "alias |= {'field': rows}",
+                "alias.update({'field': rows})",
+            ):
+                for value in ("TABLE['field']", "TABLE['field'].copy()"):
+                    source = ("def run():\n    local = {}\n    alias = local\n"
+                              f"    rows = {value}\n    {store}\n    local['field'].append(1)")
+                    tree = ast.parse(source.replace('TABLE', min(tables)))
+                    with self.subTest(path=path, store=store, value=value):
+                        if value.endswith('.copy()'):
+                            check_entry_script(path, tree)
+                        else:
+                            with self.assertRaisesRegex(AssertionError, 'mutation'):
+                                check_entry_script(path, tree)
 
     def test_switch_requires_explicit_false(self):
         for source in ('core.ensure_book_switch_allowed()', 'ensure_book_switch_allowed(hold_task_mutex=True)',

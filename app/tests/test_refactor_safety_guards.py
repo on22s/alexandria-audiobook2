@@ -404,6 +404,66 @@ class RefactorSafetyTests(unittest.TestCase):
             with self.subTest(source=source):
                 check_module_attributes('reader', preamble + source + '\nglobals().update(edits)')
 
+    def test_namespace_updates_keep_bound_copies_and_optional_loop_paths(self):
+        preamble = "edits = {'__getattr__': load}\n"
+        protected = (
+            "make = edits.copy\nsnapshot = make()\nedits.clear()\nglobals().update(snapshot)",
+            "safe = {}\nmake = edits.copy if active else safe.copy\nglobals().update(make())",
+            "get_items = edits.items\nglobals().update(get_items())",
+            "get_items = edits.items if active else {}.items\nview = get_items()\nglobals().update(view)",
+            "get_items = edits.items\nput = globals().update\nput(get_items())",
+            "put = globals().__ior__\nput(edits)",
+            "make = edits.copy\nedits = {}\nglobals().update(make())",
+            "make = edits.copy if active else edits.items\nsnapshot = make()\nedits.clear()\nglobals().update(snapshot)",
+            "edits.clear()\nfor d in [edits]:\n    d.update(__getattr__=load)\nglobals().update(edits)",
+            "for i in [1]:\n    if active: break\n    edits.clear()\nglobals().update(edits)",
+            "view = edits.items()\nfor unused in candidates:\n    edits.clear()\nglobals().update(view)",
+            "async def f():\n    async for item in candidates:\n        edits.clear()\n    globals().update(edits)",
+            "while pending():\n    edits.clear()\nglobals().update(edits)",
+            "for unused in candidates:\n    break\nelse:\n    edits.clear()\nglobals().update(edits)",
+        )
+        for source in protected:
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, "namespace write"):
+                check_module_attributes("writer", preamble + source)
+        for source in (
+            "make = edits.copy\nsnapshot = make()\nsnapshot.clear()\nglobals().update(snapshot)",
+            "get_items = edits.items\nview = get_items()\nedits.clear()\nglobals().update(view)",
+            "get_items = edits.items if active else {}.items\nview = get_items()\nedits.clear()\nglobals().update(view)",
+            "globals().update((edits and {}).copy())",
+            "for d in [edits]:\n    d.clear()\nglobals().update(edits)",
+            "while True:\n    edits.clear()\n    break\nglobals().update(edits)",
+            "while False:\n    globals().update(edits)",
+            "for unused in candidates:\n    pass\nelse:\n    edits.clear()\nglobals().update(edits)",
+            "for unused in candidates:\n    edits.clear()\nedits.clear()\nglobals().update(edits)",
+        ):
+            with self.subTest(source=source):
+                check_module_attributes("reader", preamble + source)
+
+    def test_exception_paths_preserve_possible_namespace_updates(self):
+        preamble = "edits = {'__getattr__': load}\nview = edits.items()\n"
+        for source in (
+            "try:\n    run()\n    edits.clear()\nexcept Error:\n    pass",
+            "try:\n    run()\nexcept Error:\n    edits.pop('__getattr__')",
+            "try:\n    run()\nexcept Error:\n    pass\nelse:\n    edits.clear()",
+            "try:\n    run()\nexcept First:\n    pass\nexcept Second:\n    edits.clear()",
+            "try:\n    run()\nexcept First:\n    pass\nexcept Second:\n    edits.clear()\nelse:\n    edits.clear()",
+            "edits.clear()\ntry:\n    edits.update(__getattr__=load)\n    run()\n    edits.clear()\nexcept Error:\n    pass",
+            "try:\n    run()\nexcept Error:\n    pass\nelse:\n    edits.clear()\nfinally:\n    globals().update(view)",
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, 'namespace write'):
+                check_module_attributes('writer', preamble + source + '\nglobals().update(view)')
+            if hasattr(ast, 'TryStar'):
+                grouped = source.replace('except ', 'except* ')
+                with self.subTest(grouped=grouped), self.assertRaisesRegex(AssertionError, 'namespace write'):
+                    check_module_attributes('writer', preamble + grouped + '\nglobals().update(view)')
+        for source in (
+            "try:\n    run()\nexcept Error:\n    pass\nfinally:\n    edits.clear()",
+            "try:\n    run()\nexcept Error:\n    edits.clear()\nelse:\n    edits.clear()",
+            "try:\n    run()\nexcept First:\n    edits.clear()\nexcept Second:\n    edits.clear()\nelse:\n    edits.clear()",
+        ):
+            with self.subTest(source=source):
+                check_module_attributes('reader', preamble + source + '\nglobals().update(view)')
+
     def test_script_json_route_survives_registration(self):
         import app
         from routers import script

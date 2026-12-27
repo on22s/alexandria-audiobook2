@@ -105,6 +105,10 @@ class _Scripts(HTMLParser):
         elif tag == 'frameset' and not self.templates:
             raise ValueError('Unexpected frameset for core scripts')
         elif tag == 'template':
+            if self.foreign and self.foreign[-1] in {'svg', 'math'}:
+                # A foreign template can be left by an HTML breakout tag.
+                # Treating its contents as inert can hide a script or base.
+                raise ValueError('Unexpected template in foreign content')
             self.templates += 1
         elif tag in {'svg', 'math'} or self.is_html_integration_point(tag, attrs):
             self.foreign.append(tag)

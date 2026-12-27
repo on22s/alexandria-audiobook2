@@ -225,6 +225,33 @@ class FrontendSourceTests(unittest.TestCase):
                     read_core_source(self.static)
                 self.run_node("assert.throws(() => readCoreSource(dir), /base URL/);")
 
+    def test_foreign_template_cannot_hide_a_script_or_base(self):
+        core = tag('app-core')
+        self.write_page(core)
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        index = self.static / 'index.html'
+        page = index.read_text(encoding='utf-8')
+        for wrapper in ('<svg>', '<math>', '<svg><g>', '<svg><foreignObject><svg>'):
+            for hidden in (core, '<base href="https://example.org/">'):
+                with self.subTest(wrapper=wrapper, hidden=hidden):
+                    index.write_text(page + wrapper + '<template><p>' + hidden + '</p></template>', encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, 'foreign'):
+                        read_core_source(self.static)
+                    self.run_node("assert.throws(() => readCoreSource(dir), /foreign/);")
+        for wrapper, close in (
+            ('<svg><foreignObject>', '</foreignObject></svg>'),
+            ('<svg><desc>', '</desc></svg>'),
+            ('<math><mtext>', '</mtext></math>'),
+        ):
+            with self.subTest(wrapper=wrapper):
+                html = wrapper + '<template><p>' + core + '<base href="/"></p></template>' + close
+                index.write_text(page + html, encoding='utf-8')
+                try:
+                    self.assertEqual('let x;', read_core_source(self.static))
+                except ValueError as exc:
+                    self.fail(f'Inert HTML template inside {wrapper} was rejected: {exc}')
+                self.run_node("assert.equal(readCoreSource(dir), 'let x;');")
+
     def test_raw_text_with_native_scripting_and_legacy_parser(self):
         self.write_page(tag('app-core'))
         core = tag('app-core')

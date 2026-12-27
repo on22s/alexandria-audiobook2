@@ -98,8 +98,27 @@ class BindingVisitor(ast.NodeVisitor):
 
     def __init__(self, initial):
         self.aliases = initial.copy()
+        self.choices = {}
         self.deferred = []
         self.class_parent = None
+
+    def _get_sources(self, source):
+        """Resolve each possible binding once, even if choices refer to each other."""
+        if source not in self.choices:
+            return {source}
+        pending = [source]
+        seen = set()
+        results = set()
+        while pending:
+            candidate = pending.pop()
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            if candidate in self.choices:
+                pending.extend(self.choices[candidate])
+            else:
+                results.add(candidate)
+        return results
 
     def visit_Module(self, node):
         self._visit_scope(node.body)
@@ -261,7 +280,140 @@ class BindingVisitor(ast.NodeVisitor):
         return ''
 
 
-class NamespaceWrites(BindingVisitor):
+class WriteVisitor(BindingVisitor):
+    """Track aliases and possible keys across branches in both write guards."""
+
+    def __init__(self, initial):
+        super().__init__(initial)
+        self.mappings = {}
+        self.breaks = []
+        self.continues = []
+
+    def _get_choice(self, sources):
+        if len(sources) == 1:
+            return next(iter(sources))
+        token = f'<path>{len(self.choices)}'
+        self.choices[token] = sources
+        return token
+
+    def _visit_scope(self, body, args=None):
+        # A function under inspection does not execute while its siblings
+        # are defined. Keep its changes to known keys local to this walk.
+        outer = self.mappings
+        self.mappings = outer.copy()
+        super()._visit_scope(body, args)
+        self.mappings = outer
+
+    def _snapshot(self):
+        # Writes replace key sets, so snapshots can share them.
+        return self.aliases.copy(), self.mappings.copy()
+
+    def _join_paths(self, paths):
+        aliases, mappings = zip(*paths, strict=True)
+        self.aliases = {name: self._get_choice({branch.get(name, name) for branch in aliases})
+                        for name in set().union(*aliases)}
+        self.mappings = {owner: set().union(*(branch.get(owner, ()) for branch in mappings))
+                         for owner in set().union(*mappings)}
+
+    def _visit_paths(self, *paths):
+        incoming = self.aliases, self.mappings
+        exits = []
+        for body in paths:
+            self.aliases, self.mappings = self._snapshot()
+            for stmt in body:
+                self.visit(stmt)
+            exits.append((self.aliases, self.mappings))
+            self.aliases, self.mappings = incoming
+        self._join_paths(exits)
+
+    def visit_If(self, node):
+        self.visit(node.test)
+        truth = get_literal_truth(node.test)
+        if truth is not None:
+            for stmt in node.body if truth else node.orelse:
+                self.visit(stmt)
+            return
+        self._visit_paths(node.body, node.orelse)
+
+    def _bind_iteration(self, target, iterable):
+        bindings = {}
+        if isinstance(iterable, (ast.Tuple, ast.List)):
+            for item in iterable.elts:
+                for name, value in get_assigned_values(target, item):
+                    bindings.setdefault(name, set()).add(self.get_dotted(value))
+        super()._bind_iteration(target, iterable)
+        for name, sources in bindings.items():
+            self.aliases[name] = self._get_choice(sources)
+
+    def visit_For(self, node):
+        self.visit(node.iter)
+        self._visit_loop(node, get_literal_truth(node.iter))
+
+    visit_AsyncFor = visit_For
+
+    def visit_While(self, node):
+        self.visit(node.test)
+        self._visit_loop(node, get_literal_truth(node.test))
+
+    def _visit_loop(self, node, truth):
+        # A loop may never bind its target. Only normal exits run its else.
+        outer = self.breaks, self.continues
+        self.breaks, self.continues = [], []
+        if truth is not True:
+            self.continues.append(self._snapshot())
+        if truth is not False:
+            if not isinstance(node, ast.While):
+                self._bind_iteration(node.target, node.iter)
+            for stmt in node.body:
+                self.visit(stmt)
+                if isinstance(stmt, (ast.Break, ast.Continue)):
+                    break
+            else:
+                self.continues.append(self._snapshot())
+        breaks, normal = self.breaks, self.continues
+        self.breaks, self.continues = outer
+        self._visit_loop_else(node, breaks, normal)
+
+    def visit_Break(self, node):
+        self.breaks.append(self._snapshot())
+
+    def visit_Continue(self, node):
+        self.continues.append(self._snapshot())
+
+    def _visit_loop_else(self, node, breaks, normal):
+        if normal:
+            self._join_paths(normal)
+            for stmt in node.orelse:
+                self.visit(stmt)
+            if not breaks:
+                return
+            self._join_paths([*breaks, self._snapshot()])
+        else:
+            self._join_paths(breaks)
+
+    def visit_Try(self, node):
+        # A handler can observe any completed prefix of the try block. Only
+        # normal completion reaches else. All exits pass through finally.
+        interrupted = []
+        for stmt in node.body:
+            if node.handlers:
+                interrupted.append(self._snapshot())
+            self.visit(stmt)
+        if node.handlers:
+            interrupted.append(self._snapshot())
+            for stmt in node.orelse:
+                self.visit(stmt)
+            success = self._snapshot()
+            self._join_paths(interrupted)
+            self._visit_paths(*((handler,) for handler in node.handlers))
+            self._join_paths((success, (self.aliases, self.mappings)))
+        for stmt in node.finalbody:
+            self.visit(stmt)
+
+    visit_TryStar = visit_Try
+
+
+class NamespaceWrites(WriteVisitor):
     """Check explicit writes to special names. Plain reads are harmless.
 
     State names are reserved on objects as well as modules. A lazy hook
@@ -273,17 +425,7 @@ class NamespaceWrites(BindingVisitor):
         self.names = names
         self.label = label
         self.module_only = module_only
-        self.mappings = {}
-        self.choices = {}
         self.conditional = False
-
-    def _visit_scope(self, body, args=None):
-        # A function under inspection does not execute while its siblings
-        # are defined. Keep its changes to known keys local to this walk.
-        outer = self.mappings
-        self.mappings = outer.copy()
-        super()._visit_scope(body, args)
-        self.mappings = outer
 
     def visit_Module(self, node):
         # vars() and locals() without an argument expose the current scope.
@@ -302,32 +444,6 @@ class NamespaceWrites(BindingVisitor):
             if get_literal_truth(operand) is None:
                 self.conditional = True
         self.conditional = outer
-
-    def visit_If(self, node):
-        self.visit(node.test)
-        truth = get_literal_truth(node.test)
-        if truth is not None:
-            for stmt in node.body if truth else node.orelse:
-                self.visit(stmt)
-            return
-        # Inspect both branches from the same bindings. A protected key
-        # survives if either branch retains it, even when the alias changes.
-        incoming, mappings = self.aliases, self.mappings
-        self.aliases, self.mappings = incoming.copy(), mappings.copy()
-        for stmt in node.body:
-            self.visit(stmt)
-        body, changed = self.aliases, self.mappings
-        self.aliases, self.mappings = incoming, mappings
-        for stmt in node.orelse:
-            self.visit(stmt)
-        for owner, keys in changed.items():
-            self.mappings[owner] = self.mappings.get(owner, set()) | keys
-        for name in body.keys() | self.aliases.keys():
-            sources = {body.get(name, name), self.aliases.get(name, name)}
-            if len(sources) > 1:
-                token = f'<choice>{id(node)}:{name}'
-                self.choices[token] = sources
-                self.aliases[name] = token
 
     def get_dotted(self, node):
         if isinstance(node, ast.Constant) and node.value in self.names:
@@ -348,49 +464,40 @@ class NamespaceWrites(BindingVisitor):
         if isinstance(node, ast.Subscript) and self.get_dotted(node.value) == 'sys.modules':
             if '<module name>' in self._get_sources(self.get_dotted(node.slice)):
                 return '<module>'
-        func = self.get_dotted(node.func) if isinstance(node, ast.Call) else ''
-        if func:
-            if func == 'globals' or (func in {'vars', 'locals'} and not node.args and node in self.module_calls):
+        functions = self._get_sources(self.get_dotted(node.func)) if isinstance(node, ast.Call) else set()
+        results = set()
+        if functions:
+            if 'globals' in functions or (functions & {'vars', 'locals'} and not node.args and node in self.module_calls):
                 return '<namespace>'
-            if func == 'vars' and len(node.args) == 1 and self._is_target(node.args[0]):
+            if 'vars' in functions and len(node.args) == 1 and self._is_target(node.args[0]):
                 return '<namespace>'
-            owner, _, method = func.rpartition('.')
-            if method == 'items' and (owner in self.mappings or owner in self.choices) and not (
-                    node.args or node.keywords):
-                # An items view sees later changes to the original mapping.
-                return '<items>' + owner
+            if not (node.args or node.keywords):
+                # A bound items method still returns a live view, even when
+                # the original variable has since been rebound.
+                results.update('<items>' + func.removesuffix('.items')
+                               for func in functions if func.endswith('.items'))
         if isinstance(node, ast.Attribute) and node.attr == '__dict__' and self._is_target(node.value):
             return '<namespace>'
         if (isinstance(node, (ast.Dict, ast.List, ast.Tuple))
                 or isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)
-                or func in {'dict', 'list', 'tuple', 'copy.deepcopy'} or func.endswith('.copy')):
+                or any(source in {'dict', 'list', 'tuple', 'copy.deepcopy'} or source.endswith('.copy')
+                       for source in functions)):
             # Aliases share a mapping. Two equal literals and a copy of
             # the original must each have their own set of protected keys.
             token = f'<mapping>{id(node)}'
-            self.mappings[token] = self.names.intersection(self._get_mapping_keys(node))
-            return token
+            if results:
+                keys = (key for func in functions if not func.endswith('.items')
+                        for key in self._get_call_keys(node, func, pairs_only=False))
+            else:
+                keys = self._get_mapping_keys(node)
+            self.mappings[token] = self.names.intersection(keys)
+            results.add(token)
+        if results:
+            return self._get_choice(results)
         return super().get_dotted(node).removeprefix('builtins.')
 
     def _is_target(self, node):
         return not self.module_only or '<module>' in self._get_sources(self.get_dotted(node))
-
-    def _get_sources(self, source):
-        """Resolve each alternative once, including long chains of reassignments."""
-        if source not in self.choices:
-            return {source}
-        pending = [source]
-        seen = set()
-        results = set()
-        while pending:
-            candidate = pending.pop()
-            if candidate in seen:
-                continue
-            seen.add(candidate)
-            if candidate in self.choices:
-                pending.extend(self.choices[candidate])
-            else:
-                results.add(candidate)
-        return results
 
     def _get_keys(self, node):
         # Keep a string assigned to a local distinct from a variable of the
@@ -430,22 +537,27 @@ class NamespaceWrites(BindingVisitor):
                 elif isinstance(pair, (ast.List, ast.Tuple)) and len(pair.elts) == 2:
                     yield from self._get_keys(pair.elts[0])
         elif isinstance(value, ast.Call):
-            func = self.get_dotted(value.func)
-            if func.endswith('.items'):
-                if isinstance(value.func, ast.Attribute) and not (value.args or value.keywords):
-                    yield from self._get_mapping_keys(value.func.value)
-                else:
-                    yield from self._get_source_keys(self.get_dotted(value))
-            elif func in {'list', 'tuple'} and len(value.args) == 1 and not value.keywords:
-                yield from self._get_mapping_keys(value.args[0], pairs_only=True)
-            elif pairs_only:
-                return
-            elif func == 'dict':
+            for func in self._get_sources(self.get_dotted(value.func)):
+                yield from self._get_call_keys(value, func, pairs_only=pairs_only)
+
+    def _get_call_keys(self, value, func, *, pairs_only):
+        if func.endswith('.items'):
+            if isinstance(value.func, ast.Attribute) and not (value.args or value.keywords):
+                yield from self._get_mapping_keys(value.func.value)
+            else:
+                yield from self._get_source_keys('<items>' + func.removesuffix('.items'))
+        elif func in {'list', 'tuple'} and len(value.args) == 1 and not value.keywords:
+            yield from self._get_mapping_keys(value.args[0], pairs_only=True)
+        elif not pairs_only:
+            if func == 'dict':
                 yield from self._get_mutation_keys(value, 'update')
             elif func in {'dict.copy', 'copy.copy', 'copy.deepcopy'}:
                 yield from self._get_mapping_keys(get_copy_source(value))
-            elif isinstance(value.func, ast.Attribute) and value.func.attr == 'copy':
-                yield from self._get_mapping_keys(value.func.value)
+            elif func.endswith('.copy') and not (value.args or value.keywords):
+                if isinstance(value.func, ast.Attribute):
+                    yield from self._get_mapping_keys(value.func.value)
+                else:
+                    yield from self._get_source_keys(func.removesuffix('.copy'))
 
     def _get_mutation_keys(self, call, method):
         if method in {'update', '__ior__'}:
