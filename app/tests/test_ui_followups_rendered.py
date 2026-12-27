@@ -237,28 +237,60 @@ class RenderedUiFollowupTests(unittest.TestCase):
         source = get_localized_page_source()
         workbench = (STATIC / 'js/app-workbench.js').read_text(encoding='utf-8')
         scripts = (STATIC / 'js/app-i18n.js').read_text(encoding='utf-8')
-        for name in ('applySystemStatusText', 'formatDuration', 'renderEtaLocaleChrome'):
-            scripts += '\n' + extract_function(workbench, name)
+        scripts += '\n' + extract_function(workbench, 'applySystemStatusText')
+        scripts += workbench[workbench.index('        function formatDuration('):
+                             workbench.index('        async function updateEtaStatus(')]
+        for locale in ('zh-CN', 'ja', 'es-419'):
+            messages = json.loads((STATIC / f'i18n/ui.{locale}.json').read_text(encoding='utf-8'))
+            scripts += '\nuiCatalogs.set(' + json.dumps(locale) + ',{messages:' + json.dumps(messages) + '});'
         scripts += r'''
         const node = id => document.getElementById(id);
         node('sys-eta').style.display = 'flex';
-        const _etaStatusSnapshot = {running:true, label:'Audio generation'};
-        const positions = [1, 2, 9, 10, 16, 59, 60, 599, 600, 3599].map(seconds => {
-            _etaStatusSnapshot.elapsed_seconds = seconds;
-            renderEtaLocaleChrome();
-            return ['theme-toggle', 'sys-build', 'sys-eta', 'sys-gpu', 'sys-disk'].map(id => {
-                const {x,y,width} = node(id).getBoundingClientRect();
-                return [x,y,width];
-            });
-        });
-        fetch('/results', {method:'POST', body:JSON.stringify({positions, text:node('sys-eta-val').textContent})});
+        const value = node('sys-eta-val'), pill = value.closest('.status-pill');
+        const measurements = [];
+        for (const locale of UI_SUPPORTED_LOCALES) {
+            document.documentElement.lang = uiLocale = locale;
+            for (const field of ['eta_seconds', 'elapsed_seconds']) {
+                _etaStatusSnapshot = {running:true, label:'Audio generation'};
+                const rows = [0, 9, 10, 59, 60, 69, 70, 600, 3599, 3600, 4200, 36000, 86399].map(seconds => {
+                    _etaStatusSnapshot[field] = seconds;
+                    _etaStatusSnapshot.progress = (seconds < 10 ? 9 : seconds < 70 ? 10 : 100) + '/345';
+                    renderEtaLocaleChrome();
+                    const range = document.createRange();
+                    range.selectNodeContents(value);
+                    const selection = document.getSelection();
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                    const positions = ['theme-toggle', 'sys-build', 'sys-eta', 'sys-gpu', 'sys-disk'].map(id => {
+                        const {x,y,width,height} = node(id).getBoundingClientRect();
+                        return [x,y,width,height];
+                    });
+                    return {positions, text:value.textContent, selected:selection.toString(),
+                        spill:node('sys-eta').getBoundingClientRect().right > pill.getBoundingClientRect().right,
+                        overflow:document.documentElement.scrollWidth > innerWidth};
+                });
+                measurements.push({locale, field, rows});
+            }
+        }
+        fetch('/results', {method:'POST', body:JSON.stringify(measurements)});
         '''
-        result = get_browser_result(source.replace('</body>', '<script>' + scripts + '</script></body>'), 1920)
-        self.assertEqual(result['text'], 'Audio generation (running 59m 59s)')
-        first = result['positions'][0]
-        self.assertTrue(all(width > 0 for _, _, width in first))
-        for positions in result['positions'][1:]:
-            self.assertEqual(first, positions)
+        source = source.replace('</body>', '<script>' + scripts + '</script></body>')
+        for width in (1024, 1440, 1920):
+            results = get_browser_result(source, width)
+            self.assertIsInstance(results, list, results)
+            for group in results:
+                with self.subTest(width=width, locale=group['locale'], field=group['field']):
+                    first = group['rows'][0]['positions']
+                    self.assertTrue(all(item_width > 0 for _, _, item_width, _ in first))
+                    if group['locale'] == 'en':
+                        self.assertIn('9/345', group['rows'][0]['text'])
+                        self.assertIn('100/345', group['rows'][-1]['text'])
+                        self.assertIn('23h 59m', group['rows'][-1]['text'])
+                    for row in group['rows']:
+                        self.assertEqual(first, row['positions'], row['text'])
+                        self.assertEqual(row['text'], row['selected'])
+                        self.assertFalse(row['spill'], row['text'])
+                        self.assertFalse(row['overflow'], row['text'])
 
     def test_populated_collection_keeps_locale_overflow_inside_its_container(self):
         from collection_overview import _unreadable_book_row

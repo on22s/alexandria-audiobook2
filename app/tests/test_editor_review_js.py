@@ -203,13 +203,50 @@ await poll();
 assert.equal(context.cachedChunks[0].status, 'done');
 assert.match(get('quality-binding').textContent, /^Stale/);
 assert.match(get('line-speech').textContent, /unavailable or stale/);
-assert.equal(badge.textContent, 'Source check pending');
+assert.equal(badge.textContent, '6 word differences', 'audio-only changes preserve the source verdict');
 run(core.slice(core.indexOf('function applyCurrentBookFilename('), core.indexOf('function enqueueBookSelection(')));
 context.applyCurrentBookFilename('Book B');
 finish(); await tick();
 assert.equal(run('editorReviewFresh'), false);
 assert.equal(get('line-content').hidden, true);
 assert.equal(badge.textContent, 'Source check pending');
+''')
+
+    def test_generation_poll_invalidates_a_changed_text_snapshot(self):
+        self.run_js(POLL_SETUP + r'''
+let finish;
+integrity = () => new Promise(resolve => { finish = resolve; });
+delta = {revision:'e'.repeat(64), changed_ids:[0], chunks:[{...line, text:'New saved text'}]};
+await poll();
+assert.equal(badge.textContent, 'Source check pending');
+finish({status:'verified'});
+await tick();
+assert.equal(badge.textContent, 'Saved text matches source');
+''')
+
+    def test_explicit_refresh_retires_a_pre_voice_save_review(self):
+        self.run_js(POLL_SETUP + r'''
+const beforeSave = savedFacts();
+beforeSave.rows[0].outlier.status = 'flagged';
+let releaseQuality, releaseSnapshot;
+review = () => new Promise(resolve => { releaseQuality = resolve; });
+await poll();
+const getStatus = context.API.get;
+context.API.get = async url => url.startsWith('/api/chunks/status')
+    ? new Promise(resolve => { releaseSnapshot = resolve; }) : getStatus(url);
+context.currentTabName = 'editor';
+context.refreshEditorForVoiceChange();
+await tick();
+releaseQuality(beforeSave);
+await tick();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(get('line-outlier').textContent, 'Outlier evidence is unavailable. Refresh review.');
+review = savedFacts;
+releaseSnapshot({book_token:context.chunkSnapshotBookToken, revision:context.chunkSnapshotRevision,
+    total:2, full:false, chunks:[], changed_ids:[]});
+await tick();
+assert.match(get('quality-binding').textContent, /^Saved/);
+assert.equal(get('line-outlier').textContent, 'Not rendered');
 ''')
 
     def test_batch_generation_polls_refresh_the_inspector_on_completion(self):

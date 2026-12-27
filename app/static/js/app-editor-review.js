@@ -725,6 +725,7 @@ window._editorVoiceChangeEpoch = 0;
 window.refreshEditorForVoiceChange = () => {
     window._editorVoiceChangeEpoch++;
     if (currentTabName === 'editor') { void loadChunks(); }
+    else { window.markEditorReviewStale?.(); }
 };
 const editorReviewRows = document.getElementById('chunks-table-body');
 editorReviewRows.addEventListener('focusin', event => {

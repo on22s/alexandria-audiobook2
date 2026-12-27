@@ -10715,7 +10715,10 @@
         }
 
         async function loadChunks(forceFullRedraw = false, {generationPoll = false} = {}) {
-            if (!generationPoll) { invalidateEditorIntegrity(); }
+            if (!generationPoll) {
+                invalidateEditorIntegrity();
+                window.markEditorReviewStale?.();
+            }
             ++deliveryReviewView;
             try {
                 const status = document.getElementById('chunk-load-status');
@@ -10919,10 +10922,13 @@
                 throw new Error(t('core.editor.snapshot-incomplete', 'Editor snapshot is incomplete.'));
             }
             const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
-            // A poll alone says nothing about freshness. Retire the old checks
-            // as soon as the server confirms a change, before a redraw can yield.
+            // The source badge compares text. Render and speech status change
+            // the row revision used by the audio review.
             if (tokenAtRead && (!sameBook || snapshot.revision !== chunkSnapshotRevision)) {
-                invalidateEditorIntegrity();
+                if (!sameBook || chunks.length !== cachedChunks.length
+                        || chunks.some((chunk, index) => chunk.text !== cachedChunks[index].text)) {
+                    invalidateEditorIntegrity();
+                }
                 window.markEditorReviewStale?.();
             }
             const hadGeneratingChunk = sameBook && cachedChunks.some(c => c.status === 'generating');
