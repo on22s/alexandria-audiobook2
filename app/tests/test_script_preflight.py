@@ -19,14 +19,19 @@ from routers import scripts_library
 from script_preflight import (audit_script, audit_unicode_text,
                               find_contained_source_duplicates,
                               find_seam_duplicate_narration,
-                              get_boundary_insensitive_counter,
-                              _boundary_insensitive_key,
-                              _build_number_spelling_digit_index,
-                              _claim_crosses_source_boundary,
-                              _comparison_offset_map, _comparison_text,
-                              _number_spelling_digit_lines,
-                              _raw_number_gap,
-                              _trusted_quotation_range)
+                              get_boundary_insensitive_counter)
+from zenith_contained_duplicates import (
+    _build_number_spelling_digit_index,
+    _claim_crosses_source_boundary,
+    _number_spelling_digit_lines,
+    _trusted_quotation_range,
+)
+from zenith_text_normalization import (
+    _boundary_insensitive_key,
+    _comparison_offset_map,
+    _comparison_text,
+    _raw_number_gap,
+)
 from script_repair import build_deterministic_repair
 from speaker_repair import apply_speaker_selections, build_speaker_review
 from content_repair import apply_content_selections, build_content_review
@@ -399,11 +404,11 @@ class ScriptPreflightTests(unittest.TestCase):
         self.assertGreaterEqual(report["counts"]["manual_review"], 2)
 
     def test_reuses_generic_speaker_policy_and_only_reports_narration_for_character(self):
-        import script_preflight
+        import zenith_text_normalization
 
         # Keep the two configured name slots and all pronouns. Replace only
         # the names for this test, preserving the production boundaries and verbs.
-        pattern = script_preflight._NARRATION_RE
+        pattern = zenith_text_normalization._NARRATION_RE
         subjects = re.search(r"\(\?:([^()]*)\)", pattern.pattern)[1].split("|")
         pronouns = ["he", "she", "they"]
         self.assertEqual(pronouns, subjects[:3])
@@ -411,7 +416,7 @@ class ScriptPreflightTests(unittest.TestCase):
         synthetic = ["Sableton", "Orrivale"]
         configured = re.compile(pattern.pattern.replace(
             "|".join(subjects), "|".join(pronouns + synthetic), 1), pattern.flags)
-        with patch.object(script_preflight, "_NARRATION_RE", configured):
+        with patch.object(zenith_text_normalization, "_NARRATION_RE", configured):
             for subject in pronouns + synthetic:
                 with self.subTest(subject=subject):
                     entries = [_entry(f"{subject} looked outside.", "Guard 2"),
@@ -2719,7 +2724,7 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         """
         roman = '"Ⅵ-Ⅶ," she said. "ⅥⅦ," he said.'
         digits = 'The range is 5-6. "56," she said.'
-        with patch("script_preflight._comparison_offset_map",
+        with patch("zenith_contained_duplicates._comparison_offset_map",
                    return_value=None) as offset_map:
             self.assertEqual([], self._duplicate_findings(
                 [_entry("ⅥⅦ.", "C0"), _entry("ⅥⅦ.", "C1")], roman))
@@ -3095,7 +3100,7 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             with self.subTest(ending=ending):
                 source = f'“Go home!” “Wait “Go,” she said,”{ending} She left.'
                 self._assert_capacity(source, "Go home.", 1, 1)
-                with patch("script_preflight._trusted_quotation_range",
+                with patch("zenith_contained_duplicates._trusted_quotation_range",
                            wraps=_trusted_quotation_range) as scan:
                     self._assert_capacity(source, "Go home.", 2, 1)
                 # Including the next opener alone leaves the count unchanged.
@@ -4261,12 +4266,11 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         the fused-run pass, which checked each run's quotation boundaries in
         turn. With thousands of copies that was quadratic in the source.
         """
-        import script_preflight
         source = " ".join('"Go home now, sir," she said. The wind blew %d.' % index
                           for index in range(200))
         entries = [_entry("Gohome now sir.", f"C{index}") for index in range(3)]
-        with patch("script_preflight._claim_crosses_source_boundary",
-                   wraps=script_preflight._claim_crosses_source_boundary) as boundary:
+        with patch("zenith_contained_duplicates._claim_crosses_source_boundary",
+                   wraps=_claim_crosses_source_boundary) as boundary:
             self.assertEqual([], self._duplicate_findings(entries, source))
         self.assertLessEqual(boundary.call_count, 3)
         # The pass still counts every copy a finding needs.
@@ -4285,13 +4289,12 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         Each check now starts at the first body that ends after the run's
         start, and the fallback stops once every emission has a copy.
         """
-        import script_preflight
         copies = 200
         source = " ".join('"Go!" "home now, sir." The wind blew %d.' % index
                           for index in range(copies))
         entries = [_entry("Gohome now sir.", f"C{index}") for index in range(3)]
-        with patch("script_preflight._claim_crosses_source_boundary",
-                   wraps=script_preflight._claim_crosses_source_boundary) as boundary:
+        with patch("zenith_contained_duplicates._claim_crosses_source_boundary",
+                   wraps=_claim_crosses_source_boundary) as boundary:
             self.assertEqual([], self._duplicate_findings(entries, source))
         # One check per run in the fused pass, then at most one per emission.
         self.assertLessEqual(boundary.call_count, copies + 3)
@@ -4302,8 +4305,8 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         # Back to back, each run starts where the previous body ends, and that
         # body is skipped too.
         back_to_back = " ".join('"Go!" "home now, sir."' for _index in range(copies))
-        with patch("script_preflight._claim_crosses_source_boundary",
-                   wraps=script_preflight._claim_crosses_source_boundary) as adjacent:
+        with patch("zenith_contained_duplicates._claim_crosses_source_boundary",
+                   wraps=_claim_crosses_source_boundary) as adjacent:
             self.assertEqual([], self._duplicate_findings(entries, back_to_back))
         for call in boundary.call_args_list + adjacent.call_args_list:
             start, ranges, first = call.args[0], call.args[3], call.kwargs["first"]
@@ -4322,7 +4325,12 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         lines = []
 
         def trace(frame, event, arg):
-            if event == "line" and frame.f_code.co_filename.endswith("script_preflight.py"):
+            if event == "line" and frame.f_code.co_filename.endswith((
+                    "script_preflight.py",
+                    "zenith_text_normalization.py",
+                    "zenith_source_index.py",
+                    "zenith_contained_duplicates.py",
+                    "zenith_duplicate_checks.py")):
                 lines.append(frame.f_lineno)
             return trace
 
@@ -4541,7 +4549,12 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             seen = []
 
             def trace(frame, event, arg):
-                if event == "line" and frame.f_code.co_filename.endswith("script_preflight.py"):
+                if event == "line" and frame.f_code.co_filename.endswith((
+                        "script_preflight.py",
+                        "zenith_text_normalization.py",
+                        "zenith_source_index.py",
+                        "zenith_contained_duplicates.py",
+                        "zenith_duplicate_checks.py")):
                     seen.append(frame.f_lineno)
                 return trace
 

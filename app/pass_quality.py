@@ -40,8 +40,9 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
                            get_unsupported_cyrillic_characters, get_token_diff_spans,
                            get_missing_runs_from_spans, get_output_length_findings, is_extra_text_finding,
                            is_segment_near_miss)
-from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
+from script_preflight import (find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
+from zenith_text_normalization import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS)
 
 from bracket_roles import (BRACKET_SHAPES, SYSTEM_SPEAKER, is_bracket_system_row, is_model_system_allowed, is_model_system_row,
                            is_segment_type_allowed)

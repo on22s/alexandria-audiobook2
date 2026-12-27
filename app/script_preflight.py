@@ -1,6 +1,5 @@
 """Read-only, deterministic checks for annotated audiobook scripts."""
 
-import re
 import shlex
 import sys
 from collections import Counter
@@ -9,13 +8,7 @@ from silent_word_characters import WORD_BOUNDARIES, ZERO_WIDTH_NON_JOINER
 from speaker_identity import get_normalized_speaker_label
 from speech_text import get_speech_normalization
 from utils import get_unsafe_text_controls
-from zenith_contained_duplicates import (
-    _build_number_spelling_digit_index,
-    _claim_crosses_source_boundary,
-    _number_spelling_digit_lines,
-    _trusted_quotation_range,
-    find_contained_source_duplicates,
-)
+from zenith_contained_duplicates import find_contained_source_duplicates
 from zenith_duplicate_checks import (
     find_adjacent_duplicate_blocks,
     find_adjacent_near_duplicate_entries,
@@ -28,18 +21,10 @@ from zenith_source_index import (
     source_occurrences_for_text,
 )
 from zenith_text_normalization import (
-    _APOSTROPHE_FOLD,
-    _APOSTROPHE_VARIANTS,
     _FRONT_MATTER_RE,
-    _NARRATION_RE,
     _WORD_RE,
-    _boundary_insensitive_key,
-    _comparison_offset_map,
-    _comparison_text,
     _finding,
     _normalize,
-    _normalize_words,
-    _raw_number_gap,
     audit_unicode_text,
     get_boundary_insensitive_counter,
     get_comparison_word_view,

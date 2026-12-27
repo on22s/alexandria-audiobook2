@@ -2,6 +2,8 @@ import copy
 import unittest
 from unittest.mock import patch
 import script_preflight as p
+from tests.refactor_patch_helpers import patch_family
+import zenith_text_normalization
 
 
 class PreflightSourceTokenTests(unittest.TestCase):
@@ -11,7 +13,7 @@ class PreflightSourceTokenTests(unittest.TestCase):
         entries = [{'speaker': 'NARRATOR', 'text': text} for text in texts]
         source = '\n'.join(texts) + '\nA quiet ending after the journey.'
         original = copy.deepcopy(entries)
-        with patch.object(p, '_normalize', wraps=p._normalize) as normalize:
+        with patch_family([p, zenith_text_normalization], '_normalize', wraps=p._normalize) as normalize:
             p.audit_script(entries, source)
         self.assertEqual(1, sum(call.args[0] == source for call in normalize.call_args_list))
         self.assertEqual(original, entries)
@@ -20,7 +22,7 @@ class PreflightSourceTokenTests(unittest.TestCase):
         texts = ['The captain raised the lantern before dawn.',
                  'The captain raised his lantern before dawn.']
         source = texts[0] + ' A quiet ending after the journey.'
-        with patch.object(p, '_normalize', wraps=p._normalize) as normalize:
+        with patch_family([p, zenith_text_normalization], '_normalize', wraps=p._normalize) as normalize:
             p.find_adjacent_near_duplicate_entries(texts, source)
         self.assertEqual(1, sum(call.args[0] == source for call in normalize.call_args_list))
 
@@ -28,7 +30,7 @@ class PreflightSourceTokenTests(unittest.TestCase):
         text = 'Straße _MYSELF_  日本語  café\n ＡＢＣ—hello!'
         tokens = p.get_normalized_word_tokens(text)
         self.assertEqual(('strasse', 'myself', '日本語', 'café', 'ａｂｃ', 'hello'), tokens)
-        self.assertEqual(' '.join(tokens), p._normalize_words(text))
+        self.assertEqual(' '.join(tokens), zenith_text_normalization._normalize_words(text))
         first = 'The captain raised the lantern before dawn.'
         second = 'The sailor lowered the anchor beyond noon.'
         entries = [{'speaker': 'NARRATOR', 'text': value} for value in (first, second, first, second)]

@@ -6,6 +6,8 @@ import random
 import unittest
 from unittest.mock import patch
 import script_preflight as p
+from tests.refactor_patch_helpers import patch_family
+import zenith_duplicate_checks
 
 
 class PreflightRatioBoundTests(unittest.TestCase):
@@ -17,7 +19,7 @@ class PreflightRatioBoundTests(unittest.TestCase):
         def measured(matcher):
             calls.append(1)
             return ratio(matcher)
-        with patch.object(difflib.SequenceMatcher, 'ratio', new=measured), patch.object(p, 'find_adjacent_duplicate_blocks', wraps=p.find_adjacent_duplicate_blocks) as exact:
+        with patch.object(difflib.SequenceMatcher, 'ratio', new=measured), patch_family([p, zenith_duplicate_checks], 'find_adjacent_duplicate_blocks', wraps=p.find_adjacent_duplicate_blocks) as exact:
             report = p.audit_script(entries)
         self.assertEqual(1, exact.call_count)
         self.assertEqual(0, len(calls))
@@ -40,7 +42,7 @@ class PreflightRatioBoundTests(unittest.TestCase):
         exact = p.find_adjacent_duplicate_blocks(texts, '')
         original = copy.deepcopy(exact)
         expected = p.find_adjacent_near_duplicate_entries(texts, '')
-        with patch.object(p, 'find_adjacent_duplicate_blocks', side_effect=AssertionError('must reuse supplied exact evidence')):
+        with patch_family([p, zenith_duplicate_checks], 'find_adjacent_duplicate_blocks', side_effect=AssertionError('must reuse supplied exact evidence')):
             current = p.find_adjacent_near_duplicate_entries(texts, '', exact_findings=exact)
         self.assertEqual(expected, current)
         self.assertEqual(original, exact)
