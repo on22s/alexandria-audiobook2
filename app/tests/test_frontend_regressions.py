@@ -22,13 +22,16 @@ from tests.frontend_source import build_frontend_js_dir, read_core_source
 # files, without each test needing to know about the new layout.
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 _FRONTEND_JS_FILES = (
-    "app-core.js", "app-eris-setup.js", "app-eris-script-source.js",
-    "app-eris-script-generate.js", "app-eris-script-runs.js", "app-eris-review.js",
-    "app-eris-cast-list.js", "app-eris-review-progress.js", "app-eris-personas.js",
+    "app-core.js", "app-eris-setup.js", "app-eris-book-state.js",
+    "app-eris-script-source.js", "app-eris-script-pickers.js",
+    "app-eris-script-generate.js", "app-eris-script-runs.js",
+    "app-eris-script-batch.js", "app-eris-review.js", "app-eris-cast-list.js",
+    "app-eris-personas.js", "app-eris-voice-roster.js",
     "app-eris-voice-cards.js", "app-eris-voice-actions.js",
     "app-eris-voice-suggestions.js", "app-eris-cast-series.js",
     "app-eris-voice-states.js", "app-eris-voice-save.js",
-    "app-eris-editor-integrity.js", "app-eris-editor.js", "app-eris-export.js",
+    "app-eris-progress-bars.js", "app-eris-editor-integrity.js",
+    "app-eris-editor.js", "app-eris-playback.js", "app-eris-export.js",
     "app-eris-task-polling.js",
     "app-scripts.js", "app-training.js",
     "app-workbench.js", "app-voicelab.js", "app-reports.js", "app-help.js",

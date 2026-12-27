@@ -23,7 +23,7 @@ if(core.includes('const taskStartButtons =')){load('const taskStartButtons =','/
 load('function getTaskLogUpdate(', '// --- Setup Tab ---');
 if(core.includes('function isTaskFailed(')){load('function isTaskFailed(', '// --- Desktop notifications ---');}
 load('async function generatePersonas()', 'async function cancelPersonas()');load('let personaVoiceRefreshRequest =', 'async function pollPersonaStatus()');
-load('async function pollPersonaStatus()', '// --- Voices Tab ---');
+load('async function pollPersonaStatus()', '// Voice roster dropdowns:');
 if(core.includes('function getLoraModelsById(')){load('function getLoraModelsById(', 'async function suggestVoices(');}
 load('async function suggestVoices(', 'function renderVoiceSuggestions()');
 load('function isExportComplete(', '// --- Chapter-by-chapter export ---');load('window.exportM4B =','// --- Polling Logic ---');

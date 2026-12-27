@@ -20,8 +20,8 @@ function load(start,end){const a=source.indexOf(start);assert(a>=0);const b=end?
 load('const taskStartButtons =','// --- API Helpers ---');
 if(source.includes('function getTaskLogUpdate(')){load('function getTaskLogUpdate(', '// --- Setup Tab ---');}
 load('function _pollScriptBatchLogs()', '// --- Single review');
-load('function pollReviewBatch()', '// --- Persona Generation ---');
-load('async function pollPersonaStatus()', '// --- Voices Tab ---');
+load('function pollReviewBatch()', '// --- Nickname discovery + alias editor ---');
+load('async function pollPersonaStatus()', '// Voice roster dropdowns:');
 load('async function pollLogs(');
 load('function getTaskOwnershipMessage(', 'function renderActivity(');
 const cases=[['batch_script','script-logs',()=>ctx._pollScriptBatchLogs()],['batch_review','script-logs',()=>ctx.pollReviewBatch()],['persona','voices-logs',()=>ctx.pollPersonaStatus()],['logs:script','script-logs',()=>ctx.pollLogs('script','script-logs',null,'activity')]];

@@ -124,10 +124,10 @@ function fire(){const [key,fn]=timers.entries().next().value;timers.delete(key);
     def test_actual_voice_handlers_and_book_actions_wait_for_latest_save_or_abort_on_failure(self):
         code=r'''const assert=require('assert'),fs=require('fs'),vm=require('vm');const core=fs.readFileSync(process.argv[1],'utf8'),scripts=fs.readFileSync(process.argv[2],'utf8');
 const helper=core.slice(core.indexOf('function createSerializedSaveQueue('),core.indexOf('// --- API Helpers ---'));
-const saves=core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
+const saves='let _voiceSaveSnapshot = null;\n'+core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
 const seedSync=core.slice(core.indexOf('let _voiceCardsRevision ='),core.indexOf('window.applyStableVoiceSeeds ='));
 const actions=scripts.slice(scripts.indexOf('async function saveScript()'),scripts.indexOf('async function deleteScript('));
-const bookContext=core.slice(core.indexOf("let currentBookFilename = ''"),core.indexOf('async function loadConfig()'));
+const bookContext=core.slice(core.indexOf("let currentBookFilename = ''"),core.indexOf('// --- Script Tab ---'));
 let finished=false;process.on('beforeExit',()=>assert(finished,'voice/book action assertions must finish'));
 (async()=>{for(const operation of ['save','load','failure']){
  let value={ALICE:{description:'older'}},persisted=null,requests=0;const writes=[],gates=[],errors=[],toasts=[],elements={'voice-save-status':{innerHTML:''},'save-script-name':{value:'saved book'}};

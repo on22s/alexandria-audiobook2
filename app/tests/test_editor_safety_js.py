@@ -543,7 +543,7 @@ run('let cachedChunks=[];');
 // Include the load-state declaration when present, without requiring it on baseline.
 const stateMarker = source.includes('let characterAliasesLoaded')
     ? 'let characterAliasesLoaded' : 'async function loadCharacterAliases(show)';
-load(stateMarker, '// One-line "N changes:');
+load(stateMarker, '// --- Persona Generation ---');
 await context.loadCharacterAliases(true);
 assert.match(elements['nickname-aliases-panel'].innerHTML, /CHARACTER/);
 elements['nickname-aliases-panel'].innerHTML = 'unsaved alias form';
@@ -585,7 +585,7 @@ assert.strictEqual(bannersRemoved, 2);
 
     def test_partial_alias_rows_block_whole_map_save_but_blank_rows_allow_clear(self):
         self.run_scenario(r'''
-load('let characterAliasesLoaded', '// One-line "N changes:');
+load('let characterAliasesLoaded', '// --- Persona Generation ---');
 await context.loadCharacterAliases(true);
 for (const [alias, canonical] of [['NAME',''],['','NAME']]) {
     context.document.querySelectorAll = () => [
@@ -641,7 +641,7 @@ context.chunkSnapshotBook = 'book';
 context.chunkSnapshotBookToken = 'a'.repeat(64);
 run('cachedChunks = [1,2,3,4].map(id => ({id,uid:"row"+id}));');
 load('function captureChunkMutation(', 'window.insertChunkAfter =');
-load('let _lastDeleted =', 'window.stopOthers =');
+load('let _lastDeleted =', 'const pendingChunkEdits =');
 const toastNodes = [];
 context.Date = {now:() => 1};
 context.setTimeout = () => 1;
@@ -707,7 +707,7 @@ context.chunkSnapshotBook = 'book';
 context.chunkSnapshotBookToken = 'a'.repeat(64);
 run('cachedChunks = [1,2,3].map(id => ({id,uid:"row"+id}));');
 load('function captureChunkMutation(', 'window.insertChunkAfter =');
-load('let _lastDeleted =', 'window.stopOthers =');
+load('let _lastDeleted =', 'const pendingChunkEdits =');
 context.API._handleError = async () => {};
 context.loadChunks = async () => {};
 context.bootstrap = {Toast:class { show() {} static getInstance() { return {hide() {}}; } }};

@@ -16,7 +16,7 @@ Object.defineProperty(element('llm-model-options'),'innerHTML',{get:()=>'',set:(
 element('llm-model-refresh').addEventListener=()=>{};element('llm-model').addEventListener=()=>{};
 const validationStart=core.indexOf('function getConfigValidationError(');vm.runInContext(core.slice(validationStart,core.indexOf('function getIntListInput(',validationStart)),ctx);
 const profileStart=core.indexOf('function populateLlmInputs('),profileEnd=core.indexOf('// Reflects the last-SAVED',profileStart);vm.runInContext(core.slice(profileStart,profileEnd),ctx);
-const modelStart=core.indexOf('let llmModelRequestSequence =')>=0?core.indexOf('let llmModelRequestSequence ='):core.indexOf('async function refreshLlmModels()');vm.runInContext(core.slice(modelStart,core.indexOf('// --- Theme ---',modelStart)),ctx);
+const modelStart=core.indexOf('let llmModelRequestSequence =')>=0?core.indexOf('let llmModelRequestSequence ='):core.indexOf('async function refreshLlmModels()');vm.runInContext(core.slice(modelStart,core.indexOf('function toggleTTSMode()',modelStart)),ctx);
 const testStart=core.indexOf('async function testLlmConnection()'),testEnd=core.indexOf('const generationControlFields =',testStart)>=0?core.indexOf('const generationControlFields =',testStart):core.indexOf('async function loadConfig()',testStart);vm.runInContext(core.slice(testStart,testEnd),ctx);
 ctx.API=vm.runInContext('API',ctx);
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}

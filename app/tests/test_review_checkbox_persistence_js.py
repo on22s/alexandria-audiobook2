@@ -25,7 +25,8 @@ function section(start, stop) {
 }
 const code = [
     section('function getLocalStorageValue(', 'function getChapterTemplatePresets('),
-    section('// --- Single review', '// --- Nickname discovery'),
+    section('async function _loadScriptList(', '// Generate resumes saved progress'),
+    section('// --- Single review', '// One-line "N changes:'),
     section('function getLoadedScriptSourceFilename(', '// Pause is SIGSTOP'),
     section('async function _startBatchScript()', 'loadExistingScriptUploads();'),
     section('async function buildCastList()', 'window.cancelCastList ='),
