@@ -199,6 +199,24 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                 self.assertEqual(regions, len(report.get('corroborated_regions', [])))
                 self.assertEqual('corroborated_content_difference' if regions else 'review', report['status'])
 
+    def test_currency_confirmation_uses_the_amount_beyond_a_sound_note(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for source, first, second, status, passes in (
+            ('£5 million', '€5 [music] million', '5 million euros', 'corroborated_content_difference', 2),
+            ('£5', '€5 [music] million', '5 euros', 'review', 1),
+            ('£5', '5 euros', '€5 [music] million', 'review', 2),
+            ('£5', '(-€5)', 'minus [music] 5 euros', 'corroborated_content_difference', 2),
+            ('£5', '“€-5”', '5 euros', 'review', 2),
+            ('£5', '€ [music] -5', '(minus 5 euros)', 'corroborated_content_difference', 2),
+        ):
+            with self.subTest(source=source, first=first):
+                self.transcribe.reset_mock()
+                result = self.run_case(line.format(first), line.format(second), text=line.format(source))
+                self.assertEqual(status, result['status'])
+                self.assertEqual(passes, self.transcribe.call_count)
+
     def test_cross_format_currency_evidence_round_trips_through_report_and_receipt(self):
         if not is_close_owned_cpu_asr_supported():
             return
