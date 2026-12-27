@@ -116,6 +116,17 @@ _CATALAN_PER = (
     "Era una nit de pluja i feia fred. Per primera vegada, era massa tard "
     "per tornar a casa amb els amics i massa aviat per anar a dormir. "
 )
+_CATALAN_INITIALS = (
+    "Els homes són a la plaça. Amb presses, la dona va al mercat. "
+    "Amb un cistell, ella torna a casa."
+)
+_NAMES_IN_PROSE = (
+    ("fr", "Les clefs que les sœurs Amb et Els cherchent sont les clefs que les voisins ont cachées."),
+    ("fr", "Les enfants que les Amb, les Els et les Pel connaissent sont les enfants que les voisins ont vus."),
+    ("es", "El gato de Els estaba en el jardín de Amb. El tío de Pau la vio en el patio."),
+    ("pt", "Na sala da casa do guia, os nomes Peirao e Xente estavam no mapa da vila."),
+    ("pt", "Na sala da casa do guia, os nomes Iraq e Qatar brilhavam na margem do mapa."),
+)
 
 _FORBIDDEN_RULE7_RE = re.compile(
     r"(?:quoted\s+thought|thoughts?\s+inside\s+quote|mimick?(?:ed|ry)?)"
@@ -423,6 +434,22 @@ class AutoDetectorTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(lpp.resolve_active_language_pack("auto", source_text=text))
 
+    def test_sparse_present_tense_and_short_spelling_cues(self):
+        for text in (
+            "Os homes saen cedo cara ao mercado. O pan véndese rápido e as nais volven contentas ao fogar. "
+            "Na praza os cativos corren detrás do can.",
+            "A muller abriu a ventá e mirou o mar pola mañá, mentres os paxaros cantaban no tellado da casa vella.",
+            "Da safe na tafi gari, yara da mace suka wasa da kare.",
+            "Da safe na tafi gari, yara da mace suka wasa da kare a gida.",
+            "O nacemento e o crecemento da vila aparecen no libro do museo.",
+            "El text de la publicació diu que el bosc pertanyi al poble.",
+        ):
+            for sample in (text, text.upper()):
+                with self.subTest(sample=sample):
+                    self.assertEqual("off", lpp.resolve_book_prompt_language("auto", sample))
+        galician = "A idea do benestar xeral está nunha carta da vila ao lado do mapa."
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", galician))
+
     def test_repeated_french_noun_does_not_count_as_catalan(self):
         french = "Les fins de mois, les fins d'année et les fins de semaine sont courtes."
         self.assertEqual("fr", lpp.detect_book_language(french))
@@ -442,6 +469,28 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(code, lpp.resolve_book_prompt_language("auto", text))
+
+    def test_competing_spellings_exclude_native_words(self):
+        for code, text in (
+            ("pt", "O xadrez e o xarope estavam na mesa ao lado do mapa."),
+            ("pt", "O elemento e o xadrez estavam na sala ao lado do mapa."),
+            ("pt", "O elemento e o suplemento estavam na sala ao lado do mapa."),
+            ("pt", "A conversa era diversa da outra na sala ao lado do mapa."),
+            ("es", "El médico va a inyectar el líquido con el inyector en el brazo del paciente."),
+            ("es", "El médico va a inyectar la inyección en el brazo del paciente."),
+            ("es", "El inyector viejo y la inyección estaban sobre la mesa del médico."),
+            ("fr", "L'état des résultats est sur la table que les élèves ont quittée."),
+            ("fr", "L'état des résultats est sur le bureau du directeur depuis hier."),
+            ("fr", "L'état du résultat est que les élèves sont partis avant midi."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(code, lpp.resolve_book_prompt_language("auto", text))
+
+    def test_catalan_sentence_starts_count_even_after_quotation_marks(self):
+        for text in (_CATALAN_INITIALS, "«Els homes van al mercat!» «Amb ella van al poble.»"):
+            for sample in (text, text.upper(), text.lower()):
+                with self.subTest(sample=sample):
+                    self.assertEqual("off", lpp.resolve_book_prompt_language("auto", sample))
 
     def test_grammar_distinguishes_passages_with_shared_articles(self):
         for text in (
@@ -566,6 +615,48 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text))
+
+    def test_shared_nouns_verbs_and_adjectives_need_other_russian_evidence(self):
+        for text in (
+            "Не зная за кой ден става дума, но не искам да чакам до сутринта.",
+            "Моят приятел не работи, а почива.",
+            "Там учител чака, а не спят.",
+            "Наш малий брат не спить вдома.",
+            "Тихий сад, а брат не спить.",
+            "Там тихий сад, а сестра не спить.",
+            "На двары стаяла малая хата.",
+            "На двары высокая сасна стаяла.",
+            "Она данас мирно чека хотел.",
+            "Они после модел градили.",
+            "Учител чека долу, а не спие.",
+            "Там учител чака, а не спие.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text))
+
+    def test_shared_past_forms_with_russian_context(self):
+        for text in (
+            "Он и она после обеда читали книгу.",
+            "Он и она после ужина читали книгу.",
+            "Они после говорили долго.",
+            "Они при встрече говорили долго.",
+            "Они при встрече говорили тихо.",
+            "Она не говорила с ним после обеда.",
+            "Он не читал книгу после обеда.",
+            "Он посмотрел в окно. Она молчала.",
+            "Не зная дороги, путник поднялся по склону к дому.",
+            "Сидевший у реки мальчик глядел на воду.",
+            "Не успел ее догнать и остановить.",
+            "Они после обеда читали газету.",
+            "Они читали книгу до рассвета.",
+            "Она говорила с ним до утра.",
+            "Она смотрела на него и молчала.",
+            "Они говорили после обеда.",
+            "Там не было видно ни огонька.",
+            "Они стояли при входе и ждали.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text))
 
     def test_bulgarian_and_ukrainian_shared_words_do_not_select_russian(self):
         for text in (
@@ -1091,11 +1182,12 @@ class LanguagePackPropertyTests(unittest.TestCase):
         result = lpp.detect_book_language(text)
         self.assertIn(result, ("", *lpp.SUPPORTED_PACK_CODES))
 
-    @given(st.sampled_from((_GALICIAN, _CATALAN_CLAUSES, _CATALAN_PER)),
+    @given(st.sampled_from((_GALICIAN, _CATALAN_CLAUSES, _CATALAN_PER, _CATALAN_INITIALS)),
            st.integers(min_value=1, max_value=120), st.booleans())
     @hyp_example(_GALICIAN, 100, False)
     @hyp_example(_CATALAN_CLAUSES, 1, False)
     @hyp_example(_CATALAN_PER, 1, False)
+    @hyp_example(_CATALAN_INITIALS, 1, False)
     def test_repeating_unsupported_prose_never_activates_a_pack(self, passage, copies, upper):
         text = (passage.upper() if upper else passage) * copies
         self.assertIsNone(lpp.resolve_active_language_pack("auto", source_text=text))
@@ -1115,6 +1207,18 @@ class LanguagePackPropertyTests(unittest.TestCase):
     def test_repeating_shared_cyrillic_grammar_cannot_activate_a_pack(self, text, copies, upper):
         sample = (text + " ") * copies
         self.assertEqual("", lpp.detect_book_language(sample.upper() if upper else sample))
+
+    @given(st.sampled_from(_NAMES_IN_PROSE), st.integers(min_value=1, max_value=12))
+    @hyp_example(_NAMES_IN_PROSE[0], 1)
+    @hyp_example(_NAMES_IN_PROSE[1], 1)
+    @hyp_example(_NAMES_IN_PROSE[2], 1)
+    @hyp_example(_NAMES_IN_PROSE[3], 1)
+    @hyp_example(_NAMES_IN_PROSE[4], 1)
+    def test_capitalized_names_preserve_the_pack_in_uppercase_prose(self, case, copies):
+        code, passage = case
+        text = (passage + " ") * copies
+        for sample in (text, text.upper()):
+            self.assertEqual(code, lpp.resolve_book_prompt_language("auto", sample))
 
     @given(st.sampled_from(("Peña", "Muñoz", "Piñón", "Qom", "Qatar", "Qantas")),
            st.sampled_from(("Peña", "Muñoz", "Piñón", "Qom", "Qatar", "Qantas")), st.booleans())

@@ -57,7 +57,7 @@ _RU_STOPWORDS = frozenset({
     "для", "или", "при", "уже", "если", "сказал", "сказала", "подумал",
     "подумала", "ответил", "ответила", "только", "чтобы", "потом", "здесь",
     "там", "очень", "пока", "сейчас", "себя", "меня", "тебя", "него", "нее",
-    "неё", "них", "этого", "этом", "тоже", "надо", "нет", "даже", "когда",
+    "неё", "ее", "её", "них", "этого", "этом", "тоже", "надо", "нет", "даже", "когда",
     "через", "после", "перед", "между", "можно", "нужно", "сказать",
     "мы", "вы", "ты", "он", "ей", "ему", "кто", "этот", "эта", "эти", "этой", "бы",
     "ещё", "еще", "всё", "все", "вот", "тогда", "теперь", "опять", "совсем", "не",
@@ -74,13 +74,16 @@ _SHARED_CYRILLIC_STOPS = {
 _RU_CONTEXT = frozenset({"и", "в", "на", "с", "у", "а", "к", "за", "по", "под", "из", "от", "о", "но"})
 # Count different words, never repeated letters or runs of vowels.
 _RU_MARKED_WORD_RE = re.compile(r"^(?=.*[бвгджзклмнпрстфхцчшщ]).*(?:[ыэё]|ъ[еюя])")
-# Generic past forms and -ого also occur in neighboring languages.
+# Keep -ел with the weak past forms. It also ends nouns such as учител.
 _RU_INFLECTION_RE = re.compile(
-    r"[а-яё]{2,}(?:ый|ые|ыми|ых|ую|[гкхжчшщ]ий|ая|яя|ое|ел|шл[аи]|ть|[еи]шь|[ая]сь|лся|лась|лись|тся)"
+    r"[а-яё]{2,}(?:ый|ые|ыми|ых|ую|[гкхжчшщ]ий|ая|яя|ое|шл[аи]|ть|[еи]шь|[ая]сь|лся|лась|лись|тся)"
 )
+_SHARED_CYRILLIC_ENDINGS = {"bg": ("ая",), "uk": ("ий", "ть")}
 _RU_PAST_RE = re.compile(r"[а-яё]{2,}[аеия]л[аои]?")
 _RU_PREPOSITIONAL_RE = re.compile(r"[а-яё]{2,}(?:ке|ге|ах|ях|ии)")
-_NON_BELARUSIAN_RE = re.compile(r"[ищъ]|ть$|ый$")
+_NON_BELARUSIAN_RE = re.compile(r"[ищъ]|ть$|ый$|ом$")
+# Serbian lacks these letters and uses у, њим and stems such as књиг- and дуг-.
+_RU_VS_SERBIAN_RE = re.compile(r"[йщъьюя]|^(?:в|ним)$|^(?:книг|долг|встреч|обед|ужин|смотр)")
 _OTHER_CYRILLIC_RE = re.compile(r"дзе|цё|^пры[йш]|^праца|[ую]ва(?:в|л[аи]?)$|[ае]цца$|ць$")
 _OTHER_CYRILLIC_WORDS = frozenset({
     "вона", "вони", "було", "була", "вже", "але", "гэта", "яна", "пад",
@@ -825,13 +828,14 @@ _UNSUPPORTED_LATIN_STOPWORDS = {
         "teño", "dende", "nin", "mentres", "despois", "polo", "pola", "polos", "polas",
         "xunto", "xente", "muller", "mulleres", "nenos", "nenas", "rapaces", "señor", "señora",
         "ten", "á", "ás", "ó", "ós", "tódolos", "tódalas", "persoa", "persoas", "pobo", "ata",
+        "xeral", "xerais", "praza", "prazas", "homes", "nais", "saen", "volven",
     }),
     # Da and na alone can account for nearly every Portuguese hit.
     "ha": frozenset({
         "ya", "ta", "ba", "ko", "kuma", "yana", "shi", "cikin", "wanda", "wannan",
         "kasuwa", "gida", "abinci", "littafi", "yamma",
         "su", "ne", "za", "ke", "ga", "yi", "yin", "duk", "duka", "suna", "kowa", "kowane",
-        "mutum", "yake", "daga", "sai", "sayi", "shiga",
+        "mutum", "yake", "daga", "sai", "sayi", "shiga", "tafi", "suka", "wasa", "yara",
     }),
     "tob": frozenset({
         "ca", "huo", "qataq", "otaq", "mayi", "nache", "so", "ñi",
@@ -863,9 +867,9 @@ _SHARED_LATIN_STOPS = {
     ("nl", "en"): frozenset(),
 }
 _UNSUPPORTED_WORD_PATTERNS = {
-    "ca": re.compile(r"ny|(?:ció|cions|tats?|aven|eixen|íssim)$"),
-    "gl": re.compile(r"ñec|(?:^|[br])x[aeiou]|(?:ións?|aban|ían|[aei]ron|i?ñ[ao]s?|án|ementos?)$"),
-    "ha": re.compile(r"[ɓɗƙƴ]|sh|ts|[kg][wy]|kk|yy|(?:nci|kin|nin|rsa|rsu)$"),
+    "ca": re.compile(r"(?:ny(?:a|es|s|i[ns]?)?|ció|cions|(?:[ie]|er)tats?|aven|eixen|íssim)$"),
+    "gl": re.compile(r"ñec|[br]x[aeiou]|(?:ións?|aban|ían|[aei]ron|i?ñ[aoá]s?|án|cementos?)$"),
+    "ha": re.compile(r"[ɓɗƙƴ]|sh|ts|[kg][wy]|kk|yy|(?:nci|kin|nin|rsu)$"),
     "tob": re.compile(r"q(?!u)|ỹ"),
 }
 _PT_SPELLING_RE = re.compile(r"[ãõç]|lh|nh|(?:[aei]ram|[ai]am)$")
@@ -1034,10 +1038,19 @@ def _has_russian_word_evidence(words: list[str]) -> bool:
         return False
     # Belarusian also uses ы, э and ё. Shared pronouns and those letters
     # alone don't separate the languages.
-    if stops and "be" in rivals and not any(_NON_BELARUSIAN_RE.search(w) for w in vocabulary):
+    if "be" in rivals and not any(_NON_BELARUSIAN_RE.search(w) for w in vocabulary):
         return False
-    if marked - stops:
+    if marked - stops or (marked and len(stops) >= 2):
         return len(marked | stops | inflected) >= 2
+    past = any(_RU_PAST_RE.fullmatch(w) for w in vocabulary - stops)
+    # A past active participle can accompany a finite verb without a pronoun.
+    if past and any(w.endswith(("вший", "вшая", "вшее", "вшие")) for w in vocabulary):
+        return True
+    # A shared ending cannot resolve a tie with that language. Different
+    # words can rule out different rivals, as in тихий and светлая.
+    for code, endings in _SHARED_CYRILLIC_ENDINGS.items():
+        if code in rivals and inflected and all(w.endswith(endings) for w in inflected):
+            return False
     if not stops:
         return len(inflected) >= 2 and not vocabulary.isdisjoint(_RU_CONTEXT)
     if inflected - stops:
@@ -1047,8 +1060,10 @@ def _has_russian_word_evidence(words: list[str]) -> bool:
         return True
     # A past participle can corroborate another cue, never break a tie
     # by itself. Look for a preposition followed by a Russian case ending.
-    if not any(_RU_PAST_RE.fullmatch(w) for w in vocabulary - stops):
+    if not past:
         return False
+    if rivals == {"sr"} and any(_RU_VS_SERBIAN_RE.search(w) for w in vocabulary):
+        return True
     return not rivals or bool(marked) or any(
         prep in {"в", "на", "при", "о", "об"} and _RU_PREPOSITIONAL_RE.fullmatch(noun)
         for prep, noun in pairwise(words)
@@ -1058,9 +1073,20 @@ def _has_russian_word_evidence(words: list[str]) -> bool:
 def _has_latin_competitor(sample: str, words: list[str], best_code: str, best_score: float) -> bool:
     """Compare independent words for each pair after the usual score checks."""
     vocabulary = set(words)
-    # Keep ordinary case-insensitive scoring. In mixed-case prose, names
-    # alone cannot establish a rival language.
-    lowercase = vocabulary if sample.isupper() else {w for w in _WORD_RE.findall(sample) if w.islower()}
+    # Sentence starts can supply function words. Keep capitalized names
+    # inside a sentence out of the comparison in mixed-case prose.
+    uppercase = sample.isupper()
+    initials = set()
+    eligible = set()
+    end = 0
+    for match in _WORD_RE.finditer(sample):
+        word = match.group()
+        if not end or re.search(r"[.!?…]", sample[end:match.start()]):
+            initials.add(word.lower())
+        elif uppercase or word.islower():
+            eligible.add(word.lower())
+        end = match.end()
+    eligible |= initials
     for (competitor, target), shared in _SHARED_LATIN_STOPS.items():
         if best_code != target:
             continue
@@ -1072,12 +1098,18 @@ def _has_latin_competitor(sample: str, words: list[str], best_code: str, best_sc
                 return True
             continue
         pattern = _UNSUPPORTED_WORD_PATTERNS[competitor]
-        evidence = {w for w in lowercase - shared if w in rivals or pattern.search(w)}
+        evidence = {w for w in eligible - shared if w in rivals or pattern.search(w)}
         if len(evidence) < 2:
             continue
-        if competitor == "tob" and len(evidence) == 2 and all(w.startswith("q") for w in evidence):
-            continue
+        # A few names in capitals can look like rival words. Look for
+        # independent support in sentence starts or distinctive spellings.
+        if uppercase and best_code in {"es", "fr", "pt"} and len(evidence) <= 3:
+            if sum(w in initials or bool(pattern.search(w)) for w in evidence) < 2:
+                continue
         specific = vocabulary & (_LATIN_STOPWORDS[best_code] - shared)
+        if competitor == "tob" and len(evidence) == 2:
+            if all(w.startswith("q") for w in evidence) or (uppercase and specific):
+                continue
         if best_code == "pt":
             # Count spellings on both sides. Galician "unha" already
             # counts for the rival, despite containing Portuguese "nh".
