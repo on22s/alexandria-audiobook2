@@ -2714,6 +2714,7 @@ class ProjectManager:
             report=verify_finished_speech(staged_path,speech_input['text'],speech_input['language'],
                 get_verification_runtime(runtime_root),get_verification_runtime(runtime_root,confirmation=True),
                 is_audio_generation_cancelled,
+                source_text=chunk.get('text',''),transformations=preparation.get('transformations',()),
                 ambiguous_expected_regions=regions)
         ensure_audio_generation_active()
         if retry_budget is not None:

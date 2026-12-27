@@ -39,6 +39,56 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                                        [primary, confirmation if confirmation is not None else primary]]
         return verify_finished_speech(self.audio, text, 'English', {}, {})
 
+    def test_render_keeps_dropped_pipe_breaks_through_both_verifier_passes(self):
+        if not is_close_owned_cpu_asr_supported(): return
+        import hashlib
+        from project import ProjectManager
+        from speech_text import get_speech_normalization
+        from speech_verification_receipt import SpeechContentMismatchError
+        from tests.test_speech_verification_receipt import get_identity
+
+        def identity(runtime, role, cancel):
+            result = get_identity(role)
+            result['decoder']['resolved_path'] = shutil.which('ffmpeg')
+            return result
+        self.identity.side_effect = identity
+        manager = ProjectManager(self.root)
+        data = self.audio.read_bytes()
+        audio = dict(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+        transcript = 'The guide collected £five million. Filled the sack.'
+        plain = 'The guide collected five million British pounds filled the sack.'
+        for source, prepared, missing in (
+                (plain, True, False),
+                (plain.replace('guide collected','guide|collected'), True, False),
+                (plain.replace('million British','million | British'), False, True),
+                (plain.replace('million British','million|British'), False, True),
+                (plain.replace('million British','million | British'), True, True),
+                (plain.replace('million British','million|British'), True, True),
+                (plain.replace('British pounds','British|pounds'), True, True)):
+            with self.subTest(source=source, prepared=prepared):
+                preparation = get_speech_normalization(source) if prepared else {'text':source}
+                text = preparation['text']
+                if prepared:
+                    self.assertEqual(plain, text)
+                chunk = dict(uid='line', text=source,
+                    _speech_verification_admission=dict(policy={}, book_token='a'*64),
+                    _speech_input=dict(version=1,text=text,language='English',provenance='fixture',audio=audio))
+                self.transcribe.reset_mock()
+                self.transcribe.return_value = {'transcription':[{'text':transcript}]}
+                if missing:
+                    with self.assertRaises(SpeechContentMismatchError) as rejected:
+                        manager._verify_generated_chunk_speech(chunk,self.audio,self.audio,preparation,'take')
+                    receipt = rejected.exception.receipt
+                    self.assertEqual('corroborated_content_difference',receipt['status'])
+                    self.assertEqual(1,receipt['corroborated_region_count'])
+                    self.assertEqual(2,self.transcribe.call_count)
+                else:
+                    receipt,_ = manager._verify_generated_chunk_speech(chunk,self.audio,self.audio,preparation,'take')
+                    self.assertEqual('review',receipt['status'])
+                    self.assertEqual(1,self.transcribe.call_count)
+                self.assertEqual(text,receipt['expected_text'])
+                self.assertEqual(audio,receipt['audio'])
+
     def test_good_long_take_needs_no_confirmation_and_binds_finished_bytes(self):
         if not is_close_owned_cpu_asr_supported(): return
         import hashlib

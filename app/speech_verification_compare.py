@@ -47,13 +47,6 @@ _CONTRACTION_ENDINGS = tuple(
     for unclear in ({"'d": 'would', "'s": 'is'}, {"'d": 'had', "'s": 'has'}))
 # Whisper writes a sound it did not take for speech as [Music], (sighs) or *laughs*.
 _SOUND_NOTE = re.compile(r'\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|\*[^*]{1,80}\*')
-# Keep decimal points and range markers between digits. A double hyphen
-# can mark a break without spaces. Single hyphens, figure and en dashes,
-# and horizontal bars need spaces on both sides to separate clauses.
-_READING_BREAK = re.compile(
-    r'(?<!\d)(?:\.|--)|(?:\.|--)(?!\d)'
-    r'|(?<=\s)[-\u2010-\u2013\u2015](?=\s)'
-    r'|[!?;:/|…—。！？；：\r\n\v\f\x1c-\x1f\x85\u2028\u2029]')
 _NUMBER_WORDS = frozenset(('zero one two three four five six seven eight nine ten eleven twelve '
     'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty '
     'seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth '
@@ -196,18 +189,31 @@ def _is_junk_candidate_word(word, expected_counts, function_words):
             and word.replace("'", '') not in function_words)
 
 
-def _get_amount_start(rows, index):
-    """Return the token before any trailing scale words, or -1 at the start."""
-    while index and rows[index - 1][0] in _AMOUNT_SCALES:
-        index -= 1
-    return index - 1
+def _is_after_scaled_amount(wanted, index):
+    start = index
+    while start and wanted[start - 1] in _AMOUNT_SCALES:
+        start -= 1
+    return 0 < start < index and _has_digit([wanted[start - 1]])
 
 
 def _has_reading_break(text, start, stop, *, skip_sound_notes=False):
+    """Only known reading characters may join the words of a spoken unit or hashtag."""
     gap = text[start:stop]
     if skip_sound_notes:
         gap = _SOUND_NOTE.sub(' ', gap)
-    return bool(_READING_BREAK.search(gap))
+    gap = map_word_boundaries_to_spaces(gap)
+    for index, char in enumerate(gap):
+        category = unicodedata.category(char)
+        if category[0] in 'LNM' or category in ('Zs', 'Sc') or char in "\t,，،、'’ʼ#":
+            continue
+        if 0 < index < len(gap) - 1:
+            left, right = gap[index - 1], gap[index + 1]
+            if char == '.' and left.isdecimal() and right.isdecimal():
+                continue
+            if char in '-‐‑‒–' and left.isalnum() and right.isalnum():
+                continue
+        return True
+    return False
 
 
 def _get_currency_amount_start(text, rows, index):
@@ -250,7 +256,7 @@ def _get_currency_amount_start(text, rows, index):
 
 
 def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first, last,
-                          *, transcript_notes=None):
+                          *, reading_break_positions, transcript_notes=None):
     """Classify an aligned unit. Only a unit from the transcript has note flags."""
     if not first or not 1 <= len(words) <= 3 or words[-1] not in _CURRENCY_UNITS:
         return None
@@ -272,8 +278,13 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
         if prior < 0 or unit_rows[prior][0] != rows[pos][0]:
             break
         begin = prior
-    split = (_READING_BREAK.search(gap, len(prefix))
-             or _has_reading_break(text, rows[amount][1], rows[index - 1][2])
+    # The original chunk may have contained a separator that became a space
+    # before synthesis. Only use breaks internal to the authored reading.
+    left, right = (amount, index) if transcript_notes is not None else (begin, last + 1)
+    written = remove_silent_word_characters(text[rows[amount][1]:rows[index - 1][2]])
+    split = (any(left < pos < right for pos in reading_break_positions)
+             or _has_reading_break(gap, len(prefix), len(gap))
+             or _has_reading_break(written, 0, len(written))
              or _has_reading_break(unit_text, unit_rows[begin][1], unit_rows[last][2],
                                    skip_sound_notes=transcript_notes is not None))
     reading = 'reading_break' if split else 'numeric_normalization'
@@ -296,11 +307,11 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
     return None
 
 
-def _get_internal_insert_defect(spoken, expected_index, wanted_rows,
+def _get_internal_insert_defect(spoken, expected_index, wanted,
                                 observed_from, observed_to, observed, expected_counts,
                                 function_words):
     # Between two expected words, so a matched word stands on each side.
-    if not 0 < expected_index < len(wanted_rows):
+    if not 0 < expected_index < len(wanted):
         return None
     if not spoken:
         return None
@@ -314,9 +325,8 @@ def _get_internal_insert_defect(spoken, expected_index, wanted_rows,
         return 'junk_insertion'
     # "£250" can come back as "250 pounds", "€20" as "20 euros", "#7" as
     # "number 7", and "£5 million" as "5 million pounds".
-    amount = _get_amount_start(wanted_rows, expected_index)
     if (_has_digit([observed[observed_from - 1], observed[observed_to]])
-            or 0 <= amount < expected_index - 1 and _has_digit([wanted_rows[amount][0]])):
+            or _is_after_scaled_amount(wanted, expected_index)):
         return None
     if any(_is_junk_candidate_word(word, expected_counts, function_words) for word in spoken):
         return 'junk_insertion'
@@ -428,6 +438,30 @@ def get_comparison_tokens(text):
     return [word for word, _, _ in _get_validated_tokens_with_offsets(text)[1]]
 
 
+def get_reading_break_positions(source_text, actual_text, transformations):
+    """Project dropped symbols only where both neighboring words still align."""
+    dropped = {char for change in transformations if change.get('type') == 'dropped_unspeakable'
+               for char in change['symbols'] if _has_reading_break(char, 0, 1)}
+    if not dropped:
+        return ()
+    # Preparation can also remove emoji variation selectors. They must not
+    # reach the validator for combining marks in spoken words.
+    removed = {ord(char): None for change in transformations if change.get('type') == 'dropped_emoji_joiners'
+               for char in change['symbols']}
+    source, rows = _get_validated_tokens_with_offsets(source_text.translate(removed))
+    positions = [i for i in range(1, len(rows))
+                 if not dropped.isdisjoint(source[rows[i - 1][2]:rows[i][1]])]
+    words = [word for word, _, _ in rows]
+    actual = get_comparison_tokens(actual_text)
+    if words == actual:
+        return tuple(positions)
+    if (len(words) + 1) * (len(actual) + 1) > MAX_CELLS:
+        raise SpeechComparisonUnavailable('comparison_limit')
+    return tuple(start + pos - left
+                 for kind, left, right, start, _ in get_speech_token_opcodes(words, actual)
+                 if kind == 'equal' for pos in positions if left < pos < right)
+
+
 def _get_optional_point_groups(word):
     position = -1
     groups = {}
@@ -533,7 +567,7 @@ def _is_numeric(tokens):
 
 
 def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
-                          ambiguous_expected_regions=(), language=None):
+                          ambiguous_expected_regions=(), reading_break_positions=(), language=None):
     """Describe full ordered differences, retaining multiplicity and uncertainty.
 
     Matching-block opcodes are deliberately not labeled minimum-edit WER. Token
@@ -548,6 +582,9 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
         raise SpeechComparisonUnavailable('empty_expected_speech')
     if (len(wanted) + 1) * (len(observed) + 1) > MAX_CELLS:
         raise SpeechComparisonUnavailable('comparison_limit')
+    if (not isinstance(reading_break_positions, (tuple, list)) or len(reading_break_positions) > MAX_TOKENS
+            or any(type(pos) is not int or not 0 < pos < len(wanted) for pos in reading_break_positions)):
+        raise SpeechComparisonUnavailable('invalid_reading_break_positions')
     if (not isinstance(ambiguous_expected_tokens, (tuple, list, set, frozenset))
             or len(ambiguous_expected_tokens) > MAX_TOKENS
             or any(not isinstance(word, str) or len(word) > MAX_TEXT for word in ambiguous_expected_tokens)):
@@ -580,17 +617,18 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             spoken = [observed[index] for index in spoken_indices]
             if spoken:
                 reading = _get_currency_reading(spoken, wanted_text, wanted_rows, left,
-                    observed_text, observed_rows, start, spoken_indices[-1], transcript_notes=note_flags)
+                    observed_text, observed_rows, start, spoken_indices[-1],
+                    reading_break_positions=reading_break_positions, transcript_notes=note_flags)
             if (left < len(wanted) and end < len(observed)
                     and spoken in (['hashtag'], ['hash', 'tag'], ['hash'])):
                 offset = wanted_rows[left][1]
                 if offset and wanted_text[offset - 1] == '#':
                     split = _has_reading_break(observed_text, observed_rows[spoken_indices[0]][1],
-                                               observed_rows[end][1], skip_sound_notes=True)
+                                               observed_rows[end][1] + 1, skip_sound_notes=True)
                     reading = 'reading_break' if split else 'word_boundary_normalization'
         elif kind == 'delete':
             reading = _get_currency_reading(reference, observed_text, observed_rows, start,
-                wanted_text, wanted_rows, left, right - 1)
+                wanted_text, wanted_rows, left, right - 1, reading_break_positions=reading_break_positions)
         currency = reading == 'numeric_normalization'
         # A digit in a sound note cannot turn an unrelated spoken unit into a number.
         if currency or (reading is None and _is_numeric(reference + hypothesis)):
@@ -617,7 +655,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             if reading in ('unknown_dollar_prefix', 'reading_break'):
                 block['internal_defect'] = 'junk_insertion'
                 continue
-            defect = _get_internal_insert_defect(spoken, left, wanted_rows,
+            defect = _get_internal_insert_defect(spoken, left, wanted,
                 start, end, observed, expected_counts, function_words)
             if defect:
                 block['internal_defect'] = defect

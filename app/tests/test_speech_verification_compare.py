@@ -659,10 +659,10 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
     def test_currency_and_hashtag_readings_stay_in_one_clause(self):
         line='The guide collected {} before leaving the shop later.'
-        for joined in ('twenty-five','five-million','hash-tag','20–30','20--30','1.25'):
+        for joined in ('twenty-five','five-million','hash-tag','20–30','20‒30','1.25'):
             with self.subTest(joined=joined):
                 self.assertFalse(comparison_module._has_reading_break(joined,0,len(joined)))
-        for split in ('5--pounds','hashtag--7','5. Pounds','tag.7','20---30'):
+        for split in ('5--pounds','hashtag--7','5. Pounds','tag.7','20--30','20---30'):
             with self.subTest(split=split):
                 self.assertTrue(comparison_module._has_reading_break(split,0,len(split)))
         for mark in ('.','!','?',';',':','/','…','—','。','！','？','；','：',
@@ -696,7 +696,7 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('#winning','hash-tag winning',False),('#winning','Hashtag. Winning',True),
                 ('#winning','hash‐tag winning',False),('#winning','hash‑tag winning',False),
                 ('#winning','hashtag–winning',False),('#winning','hash [music -- softly] tag winning',False),
-                ('#winning','hash- tag winning',False),('#winning','hash -tag winning',False),
+                ('#winning','hash- tag winning',True),('#winning','hash -tag winning',True),
                 ('#7','hashtag--7',True),
                 ('winning','hashtag winning',True),('#winning','hashtag banana winning',True),
                 ('#winning today','winning hashtag today',True),('#winning','banana winning',True)]:
@@ -708,6 +708,58 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                     self.assertNotIn('internal_defect',block)
                     self.assertIn('word_boundary_normalization',block['ambiguity'])
                 self.assertEqual(material,bool(get_corroborated_regions(result,result)))
+
+    def test_reading_breaks_require_an_allowed_character_in_context(self):
+        for joined in ('#€£$','a\tb\u00a0c\u202fd\u200be','a,b，c،d、e',"a'b’cʼd",
+                       'éहिंदीกี่عَلَى','٥.٢','A‐B','1‑2','3‒4','x–y'):
+            with self.subTest(joined=joined):
+                self.assertFalse(comparison_module._has_reading_break(joined,0,len(joined)))
+        for split in ('-x','y-','x-,y','a,-b','a－b','a﹣b','a―b','a⸺b','a⸻b','a—b',
+                      'a\u200b–b','a–\u200bb','a.-b','a.1','1.a','².³','3/4','3\\4',
+                      'a·b','a•b','¡a','¿a','«b»','।','a+b','a^b','a☃b',
+                      'a\x00b','\u2066','\ue000','\u0378','_'):
+            with self.subTest(split=split):
+                self.assertTrue(comparison_module._has_reading_break(split,0,len(split)))
+        note='five [music | softly] million'
+        self.assertTrue(comparison_module._has_reading_break(note,0,len(note)))
+        self.assertFalse(comparison_module._has_reading_break(note,0,len(note),skip_sound_notes=True))
+
+    def test_dropped_separator_applies_only_inside_the_aligned_reading(self):
+        source='The guide collected five million British pounds before leaving the shop.'
+        heard='The guide collected £five million before leaving the shop.'
+        for position in (3,4,5,6,7):
+            with self.subTest(position=position):
+                result=get_speech_comparison(source,heard,reading_break_positions=(position,))
+                self.assertEqual(3<position<7,bool(get_corroborated_regions(result,result)))
+        for invalid in (None,1,[True],[0],[11],[-1],['5'],[5]*(MAX_TOKENS+1)):
+            with self.subTest(invalid=invalid),self.assertRaises(SpeechComparisonUnavailable):
+                get_speech_comparison(source,heard,reading_break_positions=invalid)
+        written='The guide collected £5 million before leaving the shop.'
+        for position in (3,4,5):
+            result=get_speech_comparison(written,'The guide collected 5 million pounds before leaving the shop.',
+                                         reading_break_positions=(position,))
+            self.assertEqual(position==4,bool(get_corroborated_regions(result,result)))
+
+    def test_dropped_separator_positions_follow_the_correct_prepared_occurrence(self):
+        locate=comparison_module.get_reading_break_positions
+        for source,positions in (
+                ('Five million British pounds, then five million|British pounds.',(7,)),
+                ('Five million|British pounds, then five million British pounds.',(2,)),
+                ('Five million | British pounds, then five million|British pounds.',(2,7)),
+                ('She collected $5.50 then five million|British pounds today.',(10,)),
+                ('Five million|British pounds, then she paid $5.50.',(2,)),
+                ('The guide ⚡️ collected five million|British pounds today.',(2,5)),
+                ('The guide collected £5|million before leaving the shop.',(4,))):
+            with self.subTest(source=source):
+                prepared=get_speech_normalization(source)
+                self.assertEqual(positions,locate(source,prepared['text'],prepared['transformations']))
+        dropped=[dict(type='dropped_unspeakable',symbols=['|'])]
+        self.assertEqual((),locate('a|b','a b',[]))
+        self.assertEqual((),locate('a|b','a new b',dropped))
+        self.assertEqual((),locate('a|b','a b',[dict(type='dropped_unspeakable',symbols=['+'])]))
+        self.assertEqual((),locate('a\u200bb','a b',[dict(type='dropped_unspeakable',symbols=['\u200b'])]))
+        with self.assertRaisesRegex(SpeechComparisonUnavailable,'comparison_limit'):
+            locate('a|b '+'c '*1024,'a b '+'d '*1024,dropped)
 
     def test_internal_checks_keep_the_short_line_and_uncertain_number_limits(self):
         for expected, heard, regions in [
@@ -1035,8 +1087,22 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
-    @given(dash=st.sampled_from(('–','―','‒','‐','‑','-','--','---','|')),
-           spacing=st.sampled_from((' ','\t','\xa0','\u202f')))
+    @given(mark=st.characters(categories=('Po','Pd','Sm')).filter(
+        lambda char: char not in ",，،、'#"))
+    @example(mark='⸺')
+    @example(mark='|')
+    @example(mark='؟')
+    @example(mark='।')
+    def test_unapproved_spaced_punctuation_breaks_a_reading(self,mark):
+        gap=f'five million {mark} British pounds'
+        self.assertTrue(comparison_module._has_reading_break(gap,0,len(gap)))
+        expected='The guide collected '+gap+' before leaving the shop.'
+        result=get_speech_comparison(expected,'The guide collected £five million before leaving the shop.')
+        self.assertEqual(['delete'],[r['kind'] for r in get_corroborated_regions(result,result)])
+
+    @given(dash=st.sampled_from(('–','―','‒','‐','‑','-','--','---','|',
+                                '\u2e3a','\u2e3b','\ufe58','\ufe63','\uff0d','\u061b','\u061f')),
+           spacing=st.sampled_from((' ','\t','\xa0','\u202f','\u200b')))
     @example(dash='–',spacing=' ')
     @example(dash='-',spacing=' ')
     @example(dash='--',spacing=' ')
@@ -1046,6 +1112,14 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
     @example(dash='--',spacing='')
     @example(dash='---',spacing='')
     @example(dash='|',spacing='')
+    @example(dash='\u2e3a',spacing='')
+    @example(dash='\u2e3b',spacing='')
+    @example(dash='\ufe58',spacing='')
+    @example(dash='\ufe63',spacing=' ')
+    @example(dash='\uff0d',spacing=' ')
+    @example(dash='–',spacing='\u200b')
+    @example(dash='\u061b',spacing=' ')
+    @example(dash='\u061f',spacing=' ')
     def test_spaced_clause_dashes_keep_currency_and_hashtags_material(self,dash,spacing):
         separator=f'{spacing}{dash}{spacing}'
         for source,heard,kind in (
