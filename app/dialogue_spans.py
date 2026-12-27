@@ -4267,7 +4267,8 @@ def _get_quote_first_reading(masked, close, stopped, parts, *, later_quotes=()):
     if gap.end() >= limit:
         return parts
     tagged = len(parts) > 1
-    if tagged and parts[0][2] > gap.end(1):
+    if (tagged and parts[0][2] > gap.end(1)
+            and (not gap.group(2) or masked[gap.end(1):parts[0][2]].strip(HORIZONTAL_SPACE + "—–"))):
         return None if stopped else parts
     if not tagged:
         return None
@@ -4314,13 +4315,17 @@ def _has_quotation_with_its_own_tag(line, nested, parts):
     return False
 
 
+_REPEATED_DASH = re.compile("(?<=[—–])[—–]")
+
+
 def _get_masked_line_reading(line, masked, spans):
     """Read a dash line behind the mask of its nested quotations.
 
     A stop just inside the closing mark ends the speech before a tag
     (`« Va ! » dit Paul.`). Leave it visible in the closing mark's place.
     """
-    chars = list(masked)
+    # Each dash behind another one reads as a space, so `“Go,”——said Tom.` splits like `“Go,”—said Tom.`
+    chars = list(_REPEATED_DASH.sub(" ", masked))
     quote_stops = set()
     for a, b in spans:
         body = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))
@@ -4337,6 +4342,12 @@ def get_dash_line_reading(text, start, end):
     The last value lists the nested quotes. None says that the marks do not
     settle the line, so the reply chooses its boundaries.
     """
+    # `start` is behind one dash. Read `——“Go!” Tom said.` like `—“Go!” Tom said.`
+    opening = quote_at = start
+    while quote_at < end and text[quote_at] in HORIZONTAL_SPACE + "—–":
+        quote_at += 1
+    if text[start:quote_at].strip(HORIZONTAL_SPACE) and _NESTED_MARK_RE.match(text, quote_at, end):
+        start = quote_at
     line = text[start:end]
     masked, spans, _unmatched, broken = _mask_inner_quotes(line)
     if broken is not None:
@@ -4348,7 +4359,7 @@ def get_dash_line_reading(text, start, end):
         return [("SPOKEN", start, end)], True, (start, tail), [(tail, end)], None
     if not spans:
         # A lone ‘ can be an apostrophe (`‘em`).
-        return (*_split_dash_line_with_break(text, start, end), [])
+        return (*_split_dash_line_with_break(text, opening, end), [])
     masked, (parts, ambiguous, first, tails) = _get_masked_line_reading(line, masked, spans)
     if any(line[a] == "‘" and line[b - 2].isalnum() for a, b in spans):
         # `’` behind a letter can be a possessive, and `‘` an elision (`I like ‘Em — said the
@@ -4359,8 +4370,7 @@ def get_dash_line_reading(text, start, end):
         if plain != parts:
             tail = start + min(rows[0][2] for rows in (plain, parts))
             return [("SPOKEN", start, end)], True, (start, tail), [(tail, end)], None
-    # `start` is behind one dash, so a doubled dash leaves another one before the quotation (`——“Go!” Tom said.`).
-    if not _DASH_MARK_RE.sub("", masked[:spans[0][0]]).strip(HORIZONTAL_SPACE):
+    if not masked[:spans[0][0]].strip(HORIZONTAL_SPACE):
         a, b = spans[0]
         stopped = get_inner_stop(line, a, b) in tuple(".,!?…")
         settled = _get_quote_first_reading(masked, b, stopped, parts, later_quotes=spans[1:])
