@@ -5551,17 +5551,17 @@
 
             // Enabling a dependent option enables its prerequisites. Otherwise
             // an unchecked prerequisite wins, including on entry to batch mode.
-            const getBatchOptions = (values, edits = new Set()) => {
+            const getBatchOptions = (values, changed) => {
                 const checked = box => values?.[box.id] ?? box.checked;
                 const bothWays = checked(twoPass);
-                const enableBoth = edits.has(twoPass) && bothWays;
+                const enableBoth = changed === twoPass && bothWays;
                 const find = checked(discover) || enableBoth;
-                const dedupe = checked(merge) || enableBoth || (edits.has(discover) && find);
+                const dedupe = checked(merge) || enableBoth || (changed === discover && find);
                 return [dedupe, dedupe && find, dedupe && find && bothWays];
             };
             window.syncBatchReviewOptions = changed => {
                 if (!batchMode?.checked || !hasBatchOptions) { return; }
-                [merge.checked, discover.checked, twoPass.checked] = getBatchOptions(null, new Set([changed]));
+                [merge.checked, discover.checked, twoPass.checked] = getBatchOptions(null, changed);
             };
 
             const getSavedOptions = () => {
@@ -5586,24 +5586,28 @@
             }
             if (batchMode?.checked) { toggleReviewBatchMode(); }
 
-            // Keep explicit changes until the browser accepts a write.
-            const pending = new Set();
+            // A batch edit can change other options before the user leaves batch mode.
+            const pending = [];
             const save = ({currentTarget}) => {
-                // Merge explicit edits into the latest choices. The inline handler
-                // may have adjusted hidden options using an older tab's state.
-                pending.add(currentTarget);
+                const batchEdit = batchMode?.checked &&
+                    (currentTarget === batchMode || batchOptions.includes(currentTarget));
+                pending.push({box: currentTarget, checked: currentTarget.checked, batchEdit});
                 const values = getSavedOptions();
                 if (!values) { return; }
-                for (const box of pending) { values[box.id] = box.checked; }
-                const editBatch = batchMode?.checked && (pending.has(batchMode) || batchOptions.some(box => pending.has(box)));
-                if (hasBatchOptions && (editBatch || values[batchModeId] === true)) {
-                    const flags = getBatchOptions(values, pending);
-                    batchOptions.forEach((box, index) => {
-                        values[box.id] = flags[index];
-                        if (editBatch) { box.checked = flags[index]; }
-                    });
+                let syncBatch = false;
+                for (const {box, checked, batchEdit} of pending) {
+                    values[box.id] = checked;
+                    if (hasBatchOptions && (batchEdit || values[batchModeId] === true)) {
+                        [values[merge.id], values[discover.id], values[twoPass.id]] =
+                            getBatchOptions(values, batchEdit ? box : null);
+                        syncBatch ||= batchEdit;
+                    }
                 }
-                if (setLocalStorageValue(key, JSON.stringify(values))) { pending.clear(); }
+                if (syncBatch) {
+                    [merge.checked, discover.checked, twoPass.checked] =
+                        [values[merge.id], values[discover.id], values[twoPass.id]];
+                }
+                if (setLocalStorageValue(key, JSON.stringify(values))) { pending.length = 0; }
             };
             for (const box of boxes) {
                 box.addEventListener('change', save);

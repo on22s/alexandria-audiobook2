@@ -21593,6 +21593,7 @@
   , "test_review_checkbox_persistence_js": [
     "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_batch_changes_use_the_latest_dependencies_across_tabs"
     , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_batch_dependencies_picker_and_restart_buttons"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_batch_prerequisite_changes_survive_storage_recovery_after_leaving_batch"
     , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_defaults_storage_failures_and_partial_preferences"
     , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_every_change_survives_reload"
     , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_open_tabs_keep_unrelated_changes"

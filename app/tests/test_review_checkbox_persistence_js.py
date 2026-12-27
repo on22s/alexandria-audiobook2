@@ -372,3 +372,40 @@ assert.deepEqual(batch.state(), expected);
 assert.deepEqual(JSON.parse(store.get(key)), expected);
 assert.deepEqual((await reload()).state(), expected);
 """)
+
+    def test_batch_prerequisite_changes_survive_storage_recovery_after_leaving_batch(self):
+        self.run_js(r"""
+for (const blocked of [undefined, 'read', 'write']) {
+    store.clear();
+    const failure = {};
+    const page = await reload(failure);
+    page.toggle(mode);
+    page.toggle(twoPass);
+    assert.equal(page.state()[twoPass], true);
+
+    if (blocked) { failure[blocked] = 'SecurityError'; }
+    page.toggle(merge);
+    page.toggle(mode);
+    assert.equal(page.state()[mode], false);
+    assert.equal(page.state()[discover], false);
+    assert.equal(page.state()[twoPass], false);
+    if (blocked) { assert.equal(JSON.parse(store.get(key))[twoPass], true); }
+
+    const other = await reload();
+    other.toggle(strip);
+    delete failure[blocked];
+    page.toggle(force);
+
+    const restored = await reload();
+    assert.deepEqual(restored.state(), {...page.state(), [strip]:false}, blocked);
+    restored.toggle(merge);
+    restored.toggle(mode);
+    assert.equal(restored.state()[merge], true);
+    restored.selected.push({dataset:{name:'One'}});
+    await restored.ctx.startBatchReview();
+    const request = restored.posts['/api/review_script/batch/start'];
+    assert.equal(request.dedupe_speakers, true);
+    assert.equal(request.find_nicknames, false);
+    assert.equal(request.bidirectional, false);
+}
+""")
