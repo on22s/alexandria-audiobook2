@@ -80,37 +80,35 @@ _RU_INFLECTION_RE = re.compile(
     r"[а-яё]{2,}(?:ый|ые|ыми|ых|ую|[гкхжчшщ]ий|ая|яя|ое|шл[аи]|ть|[еи]шь|[ая]сь|лся|лась|лись|тся)"
 )
 _SHARED_CYRILLIC_ENDINGS = {"bg": ("ая",), "uk": ("ий", "ть")}
-_RU_PAST_RE = re.compile(r"(?:[а-яё]+[аеёияу]л[аои]?|ш(?:[её]л|л[аои]))")
+_RU_PAST_RE = re.compile(r"(?:[а-яё]+[аеёияук]л[аои]?|ш(?:[её]л|л[аои]))")
 _RU_PAST_ENDINGS = {"он": "л", "она": "ла", "оно": "ло", "они": "ли"}
-# Match -ит loans whole to preserve verbs such as возит and победит.
-_CYRILLIC_OBJECT_NOUNS = frozenset(
-    "кредит депозит интернет пакет кабинет бюджет букет секрет сюжет комитет факультет кларинет портрет "
-    "визит лимит транзит магнит бандит аудит омлет кревет сонет реквизит факултет".split()
-)
-_LOAN_ENDINGS = ("алет", "илет", "улет", "олет", "клет", "слет", "елет", "итет")
-_RU_VERB_ENDINGS = ("колет", "мелет", "полет", "стелет", "говорит")
+_RU_CLAUSE_WORDS = frozenset("в во вместе возле вчера долго подолгу".split())
 _RU_PRESENT_SINGULAR_RE = re.compile(r"[а-яё]{2,}[еёи]т")
 # Russian writes third-person plural -ат only after a sibilant.
 _RU_PRESENT_PLURAL_RE = re.compile(r"[а-яё]+(?:[а-яё][уюя]|[жчшщ]а)т")
 _RU_SHORT_ADJECTIVE_RE = re.compile(r"(?:[а-яё]{2,}(?:(?:ен|ив|ов)[ао]?|ан[ао])|(?:слаб|худ|бледн|бодр)[ао])")
-_RU_SIBILANT_PRESENT_RE = re.compile(r"[а-яё]{2,}[жчшщ]ит")
-# Serbian writes ј, љ and њ. Ignore runs of vowels and signs.
-_NON_SERBIAN_RE = re.compile(r"^(?=.*[бвгджзклмнпрстфхцчшщ]).*(?:[йщъыьэюяё]|(?:ого|стн[ао])$)")
+_RU_PRESENT_STEM_RE = re.compile(r"(?:колет|мелет|полет|стелет|говорит|шепчет|[а-яё]{2}[жчшщ]ит)$")
+# Serbian shares adverbs in -ого and nouns in -ал with Russian.
+_NON_SERBIAN_RE = re.compile(r"^(?=.*[бвгджзклмнпрстфхцчшщ]).*(?:[йщъыьэяё]|ю(?!т$)|стн[ао]$)")
 _RU_PREPOSITIONAL_RE = re.compile(r"[а-яё]{2,}(?:ке|ге|ах|ях|ии)")
 # Belarusian normally writes unstressed о as а. The instrumental ending -ом is shared.
 _NON_BELARUSIAN_RE = re.compile(r"[ищъ]|ть$|ый$|ёшь$|о[бвгджзклмнпрстфхцчшщ]+о")
 _RU_WITH_INSTRUMENTAL_RE = re.compile(r"\bс\s+[а-яё]+(?:ом|ем|ой|ей)\b")
-_RU_SIT_PAST_RE = re.compile(r"\b(он[аои]?)\b[ \tа-яё]+?\b(сидел[аои]?)[ \t]+у[ \t]+([а-яё]+)\b")
-# These nouns and names keep the same ending after Russian у.
-_RU_INDECLINABLE_U_NOUNS = frozenset({"гуру", "какаду", "кенгуру", "рагу", "рандеву", "табу", "фрау", "чжу", "шоу"})
+# Serbian clitics can follow the whole first phrase, including a coordinated subject.
+_SERBIAN_CLITIC_RE = re.compile(
+    r"\b(?:он[аои]?|после|да|ли|што|овде|сада|тада|онда|увек|(?:после|на|у|и) \w+) (?:су|се|си)\b"
+    r"|\bсу (?:он[аои]?|(?:\w+ )?\w+ли)\b"
+)
+_SERBIAN_CASE_RE = re.compile(
+    r"\b(?:после (?:\w{3,}е|болести|подне|ручка|рада)|до ручка|тешке болести|"
+    r"у (?:банци|школи|торби|башти|руци|граду|дому|хору|[а-яё]+[ое]м [а-яё]+[уи]))\b"
+)
 _SERBIAN_WORDS = frozenset(
     "је смо сте нисам ниси није нисмо нисте нису бих би бисмо бисте ћу ћеш ће ћемо ћете "
     "данас поред испред наглас времену путу користи троши чува врати има".split()
 )
 _OTHER_CYRILLIC_RE = re.compile(r"дзе|цё|^пры[йш]|^праца|[ую]ва(?:в|л[аи]?)$|[ае]цца$|ць$")
-_OTHER_CYRILLIC_WORDS = frozenset(
-    "вона вони було була вже але гэта яна пад каже седи шта таа тоа дека сястра каля".split()
-)
+_OTHER_CYRILLIC_WORDS = frozenset("вона вони було була вже але гэта яна пад каже седи шта таа тоа дека сястра каля".split())
 _BG_STOPWORDS = frozenset({
     "че", "съм", "беше", "трябва", "това", "като", "през", "дали", "към",
     "след", "преди", "каза", "отговори", "попита", "замисли", "той", "тя",
@@ -888,6 +886,13 @@ _ES_SPELLING_RE = re.compile(r"ñ|(?:ción|ciones|ieron|aba|aban|ía)$")
 _PT_SPELLING_RE = re.compile(r"[ãõç]|^(?!alh).*lh|nh|(?:[aei]ram|[ai]am)$")
 _HAUSA_SH_RE = re.compile(r"sh[aeiu]")
 _NAME_QUOTES = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»", "‹": "›"}
+_NAME_END_RE = re.compile(r"""(?:-(\w+))?[ \t\xa0\u202f]*([»›”’"'])[ \t\xa0\u202f]*(\))?""")
+_COMPLETE_CYRILLIC_QUOTE_RE = re.compile(
+    r"""«[^«»\n]*»|‹[^‹›\n]*›|„[^„“”\n]*[“”]|“[^“”\n]*”|‘[^‘’\n]*’|"[^"\n]*"|'[^'\n]*'"""
+)
+_CYRILLIC_QUOTE_EDGE_RE = re.compile(r"""^[^«»‹›„“”‘’"'\n]*[»›“”’"']|[«‹„“‘"'][^«»‹›„“”‘’"'\n]*$""", re.M)
+_RU_SOFT_SIGN_WORDS = frozenset("горько больно жаль даль дверь дочь ель ночь печь пыль речь тень".split())
+_PT_NAIL_RE = re.compile(r"\b(?:uma|a|da|na|minha|sua|tua|esta|essa|aquela|com)[ \t]+unha\b")
 
 
 def get_language_pack(code: str | None) -> LanguagePromptPack | None:
@@ -1011,7 +1016,7 @@ def _get_detection_sample(text: str) -> str:
         while left < right and _splits_detection_word(text, right):
             right -= 1
         slices.append(text[left:right])
-    return "\n".join(slices)
+    return "\n\n".join(slices)
 
 
 def _classify_letter(ch: str) -> str:
@@ -1051,16 +1056,18 @@ def _sanitize_detection_sample(sample: str) -> str:
 def _get_adjacent_word_pairs(sample: str, *, name_prefix: str = "") -> Iterable[tuple[str, str]]:
     """A phrase cannot straddle punctuation or two separate sample slices."""
     for first, second in pairwise(_WORD_RE.finditer(sample.lower())):
-        gap = first.string[first.end():second.start()]
-        if "\n" in gap or "\r" in gap:
+        gap = first.string[first.end():second.start()].replace("\r\n", "\n").replace("\r", "\n")
+        prefix = first.group() == name_prefix
+        if gap.count("\n") > (1 if prefix else 0):
             continue
         if gap.isspace():
             yield first.group(), second.group()
-        elif first.group() == name_prefix:
-            gap = gap.rstrip()
-            closing = second.string[second.end():].lstrip(" \t\xa0\u202f")[:1]
-            if gap[:-1].isspace() and _NAME_QUOTES.get(gap[-1]) == closing:
-                yield first.group(), second.group()
+        elif prefix and (opening := re.fullmatch(r"\s+(\()?(\S)\s*", gap)):
+            closing = _NAME_END_RE.match(second.string, second.end())
+            if closing and _NAME_QUOTES.get(opening[2]) == closing[2] and (not opening[1] or closing[3]):
+                yield name_prefix, second.group()
+                if closing[1]:
+                    yield name_prefix, closing[1]
 
 
 def _has_russian_predicate(sample: str) -> bool:
@@ -1068,52 +1075,52 @@ def _has_russian_predicate(sample: str) -> bool:
     predicates = set()
     for clause in re.split(r"[.!?…,;:\n—]", sample):
         words = _WORD_RE.findall(clause)
-        # A coordinated subject supplies one cue. Serbian can omit the
-        # auxiliary before -ла, -ло and -ли, but spells книга with њ.
-        context = any(
-            (w in _RU_STOPWORDS and w not in _RU_PAST_ENDINGS) or w in {"в", "во", "вместе"} or w.startswith("книг")
-            for w in words
-        ) or any(
-            (prep in {"у", "до"} and len(noun) >= 4 and noun.endswith(("а", "ночи")))
-            or (prep == "с" and noun.endswith(("ом", "ем", "им")))
-            or (prep in {"о", "об"} and noun.endswith("е"))
-            or (prep == "на" and noun.endswith(("у", "е")))
-            for prep, noun in pairwise(words)
+        # Shared negation and на + -у (Serbian locative) cannot turn an object into a verb.
+        context = any(w in _RU_CLAUSE_WORDS or w.startswith("книг") for w in words) or any(
+            (p in {"у", "до", "после"} and len(w) >= 4 and w.endswith(("а", "я", "ри", "чи", "его")))
+            or (p == "после" and w.endswith(("ки", "ги", "ии")))
+            or (p == "с" and w.endswith(("ом", "ем", "им")))
+            or (p in {"о", "об", "при", "на"} and w.endswith("е"))
+            or (p.endswith("ого") and not p.endswith(("много", "строго")) and w.endswith(("а", "я")))
+            for p, w in pairwise(words)
         )
+        fixed_name = any(p in {"у", "о"} and w.endswith("у") for p, w in pairwise(words))
         ending = None
-        predicate_open = False
+        past = predicate_open = False
         for i, word in enumerate(words):
             if word in _RU_PAST_ENDINGS:
                 joint = i >= 2 and words[i - 1] == "и" and words[i - 2] in _RU_PAST_ENDINGS
                 ending = "ли" if joint else _RU_PAST_ENDINGS[word]
-                predicate_open = True
+                past, predicate_open = False, True
             elif ending and _RU_PAST_RE.fullmatch(word):
-                if word.endswith(ending) and (ending == "л" or context):
-                    return True
-                ending = None
+                if word.endswith(ending) and words[i + 1:i + 2] != ["не"]:
+                    if context or fixed_name or past or word.startswith(("говорил", "ходил", "знал")):
+                        return True
+                    past = True
+                else:
+                    ending = None
             elif ending and predicate_open:
-                if word in _RU_PREPOSITIONS or word in _CYRILLIC_OBJECT_NOUNS or word in {"не", "и", "дома"}:
+                if word in _RU_PREPOSITIONS or word in {"не", "и", "дома", "сам"}:
                     continue
-                verb_stem = word.endswith(_RU_VERB_ENDINGS)
-                if word.endswith(_LOAN_ENDINGS) and not verb_stem:
-                    continue
-                # После can also be an adverb directly before the verb.
-                pattern = _RU_PRESENT_PLURAL_RE if ending == "ли" else _RU_PRESENT_SINGULAR_RE
-                present = pattern.fullmatch(word)
+                present = (_RU_PRESENT_PLURAL_RE if ending == "ли" else _RU_PRESENT_SINGULAR_RE).fullmatch(word)
                 if words[i - 1] in _RU_PREPOSITIONS and not (words[i - 1] == "после" and present):
                     continue
-                if present and (context or verb_stem or _RU_SIBILANT_PRESENT_RE.fullmatch(word)):
+                # A fronted object can precede a negated predicate in either language.
+                if present and "не" in words[i + 1:i + 3]:
+                    continue
+                if present and (context or _RU_PRESENT_STEM_RE.search(word)):
                     return True
                 if ending == "ла" and word == "полна" and words[i + 1:i + 2] == ["сил"]:
                     return True
                 coordinated = words[i + 1:i + 2] == ["и"]
                 adjective_ending = ("н", "в") if ending == "л" else ending[-1]
+                if present and words[i - 1] == "и" and (i + 1 == len(words) or words[i + 1] not in _RU_PREPOSITIONS):
+                    continue
                 if present or (word.endswith(adjective_ending) and _RU_SHORT_ADJECTIVE_RE.fullmatch(word)):
                     predicates.add(word)
                     predicate_open = coordinated
                 else:
                     predicate_open = word.endswith("о") or (word.endswith("на") and coordinated)
-    # A single noun can look like a verb or a short adjective.
     return len(predicates) >= 2
 
 
@@ -1126,46 +1133,39 @@ def _has_russian_word_evidence(sample: str) -> bool:
     if bg_hits > sum(word in stops for word in words):
         return False
     rivals = {code for code, shared in _SHARED_CYRILLIC_STOPS.items() if stops <= shared}
-    if len(stops) >= 2 and not rivals:
+    if stops - {"потом"} <= _SHARED_CYRILLIC_STOPS["sr"] and _SERBIAN_CASE_RE.search(sample):
+        return False
+    bulgarian = re.search(r"\b(?:как се|как е|за наем|казаха|на руски)\b", sample)
+    if len(stops) >= 2 and not rivals and not bulgarian:
         return True
     if bg_hits or vocabulary & _OTHER_CYRILLIC_WORDS or any(_OTHER_CYRILLIC_RE.search(w) for w in vocabulary):
         return False
-    # Bulgarian can preserve a Russian soft sign in names and quotations.
-    if rivals == {"bg"}:
-        # A sample slice may omit one of the two quotation marks.
-        quoted = r"""["'«‹„“‘][^\S\r\n]*\w+|\b\w+(?=[^\S\r\n]*["'»›”’“])"""
-        unquoted = set(_WORD_RE.findall(re.sub(quoted, "", sample)))
-        if unquoted & {"горько", "больно", "жаль"} or (
-            re.search(r"\b(?:за|над|под|перед)\s+[а-яё]+(?:ом|ем|ой|ей)\b", sample)
-            and any(re.search(r"[а-яё]ь(?!о)", w) for w in unquoted)
+    if bulgarian or rivals == {"bg"}:
+        # Remove both complete quotations and fragments clipped by the sample.
+        prose = _CYRILLIC_QUOTE_EDGE_RE.sub(" ", _COMPLETE_CYRILLIC_QUOTE_RE.sub(" ", sample))
+        unquoted = set(_WORD_RE.findall(prose))
+        if bulgarian:
+            return bool(unquoted & (_RU_STOPWORDS - _SHARED_CYRILLIC_STOPS["bg"]))
+        context = re.search(r"\b(?:сегодня|в \w+(?:е|ах|ях)|\w{3,}[еи]т)\b", prose)
+        instrumental = re.search(r"\b(?:за|над|под|перед)[ \t]+[а-яё]+(?:ом|ем|ой|ей)\b", prose)
+        if unquoted & _RU_SOFT_SIGN_WORDS or ("ь" in sample and context) or (
+            instrumental and any(re.search(r"[а-яё]ь(?!о)", w) for w in unquoted)
         ):
             return True
     if "sr" in rivals:
-        # Russian also has су and се. Require the Serbian clitic position.
-        pairs = set(_get_adjacent_word_pairs(sample))
-        locative = re.search(r"\bу[ \t]+[а-яё]+[ое]м[ \t]+[а-яё]+[уи]\b", sample)
-        if vocabulary & _SERBIAN_WORDS or locative or any(
-            ((prep in _RU_PAST_ENDINGS or prep == "после") and noun in {"су", "се"})
-            or (prep == "у" and noun in {"банци", "школи", "торби", "башти"})
-            or (prep == "тешке" and noun == "болести")
-            or (prep == "после" and noun in {"подне", "болести"}) or (prep in {"до", "после"} and noun == "ручка")
-            for prep, noun in pairs
-        ):
+        if vocabulary & _SERBIAN_WORDS or _SERBIAN_CLITIC_RE.search(sample):
             return False
-        # An agreeing Russian verb supports a fixed-form name after у.
-        names = {w for subject, verb, w in _RU_SIT_PAST_RE.findall(sample)
-                 if verb == "сиде" + _RU_PAST_ENDINGS[subject]} if "сидел" in sample else set()
-        if any(p in {"у", "о"} and w.endswith("у") and w not in _RU_INDECLINABLE_U_NOUNS
-               and not (p == "у" and w in names) for p, w in pairs):
-            return False
-    # Ukrainian and Belarusian share я. Look for masculine past forms or verbs with Russian от.
+        for clause in re.split(r"[.!?…,;:\n—]", sample):
+            if re.search(r"\b(?:прича|седе|пева)л[аои]?\b", clause) and re.search(r"\b[уо] \w+у\b", clause):
+                return False
+            if subject := re.search(r"\bон[аои]?\b", clause):
+                pairs = pairwise(_WORD_RE.findall(clause[subject.start():]))
+                if any(w == "носи" or (w == "носе" and p not in _RU_PREPOSITIONS) for p, w in pairs):
+                    return False
     if not stops and "я" in vocabulary:
         first_person = set(re.findall(r"\bя\s+(?:сам\s+)?([а-яё]{3,})\b", sample))
-        if sum(
-            (w.endswith("л") and bool(_RU_PAST_RE.fullmatch(w)))
-            or ("от" in vocabulary and w.endswith(("у", "ю")))
-            for w in first_person
-        ) >= 2:
+        if sum((w.endswith("л") and bool(_RU_PAST_RE.fullmatch(w))) or
+               ("от" in vocabulary and w.endswith(("у", "ю"))) for w in first_person) >= 2:
             return True
     # Mongolian also has these letters, so check for Russian context.
     marked = {word for word in vocabulary if _RU_MARKED_WORD_RE.search(word)}
@@ -1183,8 +1183,7 @@ def _has_russian_word_evidence(sample: str) -> bool:
     # A past active participle can accompany a finite verb without a pronoun.
     if past and any(w.endswith(("вший", "вшая", "вшее", "вшие")) for w in vocabulary):
         return True
-    # A shared ending cannot resolve a tie with that language. Different
-    # words can rule out different rivals, as in тихий and светлая.
+    # Different words can rule out different rivals, as in тихий and светлая.
     for code, endings in _SHARED_CYRILLIC_ENDINGS.items():
         if code in rivals and inflected and all(w.endswith(endings) for w in inflected):
             return False
@@ -1233,6 +1232,9 @@ def _has_latin_competitor(sample: str, words: list[str], best_code: str, best_sc
         spellings = {w for w in eligible - shared if pattern.search(w)}
         evidence = ((eligible & rivals) - shared) | spellings
         specific = vocabulary & (_LATIN_STOPWORDS[best_code] - shared)
+        if competitor == "gl" and "unha" in evidence and _PT_NAIL_RE.search(sample.lower()):
+            evidence.discard("unha")
+            spellings.discard("unha")
         if best_code == "pt":
             # Galician "unha" already counts for the rival despite the Portuguese "nh".
             specific |= {w for w in eligible - evidence if _PT_SPELLING_RE.search(w)}

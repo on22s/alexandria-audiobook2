@@ -632,6 +632,29 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("off", "Ela estaba na casa da vila ás doce e foi á feira cando saíu o sol.")
         self._assert_auto_variants("pt", "Ela estava na casa ás doze. Ela estava no campo quando o viu ao longe.")
 
+    def test_wrapped_and_parenthesized_surnames(self):
+        for code, passage in (
+            ("es", "El padre de {amb} vive en el valle. El abuelo de {els} vuelve en el tren."),
+            ("it", "Il padre di {amb} era sotto il balcone. Il nonno di {els} era dietro la porta."),
+        ):
+            for before, after in (("\n", ""), ("\r\n«", "»"), ("(«", "»)")):
+                self._assert_auto_variants(code, passage.format(amb=f"{before}Amb{after}", els=f"{before}Els{after}"))
+        self._assert_auto_variants(
+            "off", "El gat de («Amb») va al poble amb el nen. El gat de («Els») va al forn amb un amic.",
+        )
+        self.assertNotIn(("de", "amb"), list(lpp._get_adjacent_word_pairs("DE\n\n«AMB»", name_prefix="de")))
+        self.assertNotIn(("de", "amb"), list(lpp._get_adjacent_word_pairs("DE («AMB»", name_prefix="de")))
+        self.assertNotIn(("de", "amb"), list(lpp._get_adjacent_word_pairs("DE («AMB”)", name_prefix="de")))
+        self._assert_auto_variants("es", "El padre de «Amb-Pel» vive en el valle. El abuelo de «Amb-Els» vuelve en el tren.")
+
+    def test_portuguese_unha_with_a_determiner_is_a_noun(self):
+        self._assert_auto_variants("pt", "ela viu uma unha na mesa da sala de non e foi ao balcão da casa.")
+        for article in ("uma", "a", "minha", "sua", "tua", "esta", "essa", "aquela"):
+            self._assert_auto_variants("pt", f"Ela viu {article} unha na mesa da sala de Non e foi ao balcão da casa.")
+        for phrase in ("da unha", "na unha", "com unha"):
+            self._assert_auto_variants("pt", f"Ela falou {phrase} na sala de Non e foi ao balcão da casa.")
+        self._assert_auto_variants("off", "Unha nena estaba na porta da casa e non saíu ata a mañá.")
+
     def test_galician_spelling_survives_uppercase_and_shared_contractions(self):
         self._assert_auto_variants("off", "Os nenos van á escola ás oito da mañá, mais non comen nada no patio.")
         self._assert_auto_variants(
@@ -902,6 +925,7 @@ class AutoDetectorTests(unittest.TestCase):
             "Она ходила на работу рано.",
             "Они играли возле старого дома.",
             "Он молчал долго и слушал радио.",
+            "Он молчал и слушал радио дома.",
             "Я говорю, я молчу, я жду от утра до заката.",
             "Я сам говорил, я сам молчал, я сам спал.",
         ):
@@ -1066,6 +1090,7 @@ class AutoDetectorTests(unittest.TestCase):
     def test_soft_sign_distinguishes_russian_from_bulgarian_only(self):
         self._assert_auto_variants("ru", "Как горько в пустом доме, как тихо и тускло за окном.")
         self._assert_auto_variants("ru", "Как тихо за окном, как светла ночь.")
+        self._assert_auto_variants("ru", "Как тихо за окном, как долго спала лошадь.")
         self._assert_auto_variants("ru", "Как тихо, как горько и пусто.")
         self._assert_auto_variants("off", "Как вика името Игорь на снимката, как го произнася?")
         self._assert_auto_variants("off", "Как се пишат имената «Игорь» и «Любовь»? Как ги произнася?")
@@ -1077,6 +1102,113 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("off", "Как да кажа «горько!» на руски?")
         self._assert_auto_variants("off", "Как там нощем пеят, Доньо? Как там по тихите улици се прибираш?")
         self._assert_auto_variants("off", "Там малий хлопчик спить у саду.")
+
+    def test_bulgarian_russian_mentions_and_russian_soft_sign_nouns(self):
+        for text in (
+            "Как се пише договор за наем с Игорь?",
+            "Казаха: «Как горько и больно звучат слова.»",
+            "Казаха: „Как горько и больно звучат слова.“",
+            "Казаха: «Как горько, но вярно звучат слова.»",
+            "Как звучи думата «Мне очень больно» на руски?",
+            "Казаха: «Мне очень жаль, что сегодня темно».",
+            "Как е името Игорь? Там под навесом на гарата ли стои табелата?",
+            "Как се казва израз «как горько плаче» на руски?",
+            "Как се казва „Мне жаль, господин“ на руски, как звучи?",
+            "Как се пише „Мне так больно сегодня“ на руски? Как звучи на глас?",
+            "Как се пише „Мне горько от этих слов“ на руски? Как звучи?",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Там вдали стояла ель, а после дождя темнела даль.")
+        self._assert_auto_variants("ru", "Как на самом деле звучит слово «горько»?")
+        self._assert_auto_variants("ru", "Как сегодня звучит слово «горько»?")
+        self._assert_auto_variants("ru", "Как слово «больно» звучит в стихах?")
+        self._assert_auto_variants("ru", "Как «горько» и «больно» звучит на самом деле.")
+        self._assert_auto_variants("ru", "Как «жаль» и «больно» звучат в песне?")
+        self._assert_auto_variants("ru", "Как жаль, там трудно. После дождя стало так горько.")
+        self._assert_auto_variants(
+            "ru", "Она сказала, что не поняла вопрос. Он ответил, что поможет ей потом. "
+            "— Как се пише на руски? Она только покачала головой.",
+        )
+
+    def test_russian_fixed_names_and_shared_serbian_context(self):
+        for text in (
+            "Она после урока читала у Нацу.",
+            "Она после урока пила чай у Чжоу.",
+            "Она после урока у Лу читала газету.",
+            "Она читала долго у Нацу и ждала подругу.",
+            "Она ждала подругу у Чжоу.",
+            "Она говорила о Ху после завтрака.",
+            "Они остались у Нацу до самого вечера.",
+            "Она после урока стояла у Ху и ждала подругу.",
+            "Она после обеда осталась у Лу и пила какао.",
+            "Она после урока сидела долго у Ху и пила молоко.",
+            "Она после урока о Ху говорила спокойно.",
+            "Он после урока сам читает книгу.",
+            "Она потом читает газету дома.",
+        ):
+            self._assert_auto_variants("ru", text)
+        for text in (
+            "Она после паузе се умила и строго пазила на ред.",
+            "После паузе су они радили до мрака.",
+            "Она после паузе носи торбу и строго пази на сат.",
+            "Они после паузе носе торбе и строго пазе на сат.",
+            "Она предмет и пакет носи до сале.",
+            "Она рукомет не воли, хоче да гледа балет.",
+            "Она после наставе седела у старом дому.",
+            "Он после паузе оста сам и строго пази на сат.",
+            "Он оста сам и строго пази на сат.",
+            "Послао сам пакет после паузе, а она потом строго пази на сат.",
+            "Она после часа читала у граду.",
+        ):
+            self._assert_auto_variants("off", text)
+
+    def test_serbian_clitics_after_phrases_and_finite_nosi(self):
+        for text in (
+            "Овде су они сада нешто нашли.",
+            "Они и гости су на спрату нашли благо.",
+            "Они и други гости су нашли нешто на столу.",
+            "После дугог рада су они нешто нашли.",
+            "После паузе су они радили до мрака.",
+            "Тада се она на месту окренула.",
+            "Тада се она нашла на спрату.",
+            "Она рече да си нешто нашла.",
+            "Он сам тврди да су пронашли благо.",
+            "Он носи журнал у руци сваки дан.",
+            "Он носи плакат „Нашли благо!“",
+            "Они носе плакат „Нашли благо!“",
+            "Они носе бели папир на спрату.",
+            "Она носи ствари на послу сваки дан.",
+        ):
+            self._assert_auto_variants("off", text)
+        for text in (
+            "Она пела ноту си и тут же умолкла.",
+            "Он после обеда нашёл ещё два су.",
+            "Она нашла пятно на носе у кота.",
+            "Она шепчет: «Се истина, се правда».",
+            "Она говорит: носи шляпу каждый день.",
+        ):
+            self._assert_auto_variants("ru", text)
+
+    def test_shared_negation_and_location_do_not_make_a_russian_predicate(self):
+        for word in ("апетит", "дефицит", "квартет", "буфет", "кадет", "предмет", "паркет", "рукомет"):
+            self._assert_auto_variants("off", f"Она {word} уопште не воли.")
+        for word in ("институт", "маршрут", "салют", "атрибут", "регрут"):
+            self._assert_auto_variants("off", f"Они {word} уопште не воле.")
+        for word in ("канал", "журнал", "финал", "сигнал", "скандал", "вокзал", "кристалл", "идеал"):
+            self._assert_auto_variants("off", f"Он сам {word} не гледа често.")
+        self._assert_auto_variants("off", "Она апетит на столу не губи.")
+        self._assert_auto_variants("off", "Она после часа апетит не губи лако.")
+        self._assert_auto_variants("off", "Она строго пазила на децу.")
+        self._assert_auto_variants("off", "Она певала на спрату цео дан.")
+        self._assert_auto_variants("ru", "Она после урока не видит доску.")
+        self._assert_auto_variants("ru", "Они после урока бегут домой.")
+        self._assert_auto_variants("ru", "Они после урока учат слова.")
+        self._assert_auto_variants("ru", "Он после урока читал журнал.")
+        self._assert_auto_variants("ru", "Он вчера читал газету дома.")
+        self._assert_auto_variants("ru", "Он долго молчал за столом.")
+        self._assert_auto_variants("ru", "Он не знал ответа на вопрос.")
+        self._assert_auto_variants("ru", "Они подолгу не играли дома.")
+        self._assert_auto_variants("ru", "Она ждала старого друга дома.")
 
     def test_russian_instrumentals_and_indeclinable_nouns(self):
         for text in (
@@ -1167,7 +1299,7 @@ class AutoDetectorTests(unittest.TestCase):
         large_en = (SAMPLES["en"] + "\n") * 8000
         self.assertGreater(len(large_en), 1_000_000)
         bounded = lpp._get_detection_sample(large_en)
-        self.assertLessEqual(len(bounded), lpp.DETECT_SAMPLE_CHARS + 2)
+        self.assertLessEqual(len(bounded), lpp.DETECT_SAMPLE_CHARS + 4)
         self.assertEqual("en", lpp.detect_book_language(large_en))
         # Sampling start/middle/end detects mixed books even if the middle differs.
         mixed_large = (SAMPLES["fr"] + "\n") * 1500 + (SAMPLES["ru"] + "\n") * 2000 + (SAMPLES["fr"] + "\n") * 1500
@@ -1179,11 +1311,11 @@ class AutoDetectorTests(unittest.TestCase):
                 book = (word + " ") * 3071
                 sample = lpp._get_detection_sample(book)
                 self.assertEqual({word}, set(sample.split()))
-                self.assertEqual(3, len(sample.splitlines()))
+                self.assertEqual(3, len(sample.split("\n\n")))
         # Script detection also supports long runs with no word separators.
         self.assertEqual("zh", lpp.detect_book_language("天空" * 8000))
         aligned = "word " * (lpp.DETECT_SLICE_CHARS // 5)
-        self.assertEqual("\n".join([aligned] * 3), lpp._get_detection_sample(aligned * 4))
+        self.assertEqual("\n\n".join([aligned] * 3), lpp._get_detection_sample(aligned * 4))
         # Separate Spanish excerpts cannot supply the Catalan phrase "va arribar".
         for gap in ("\n", "\r", ". ", ", "):
             self._assert_auto_variants("es", f"El tren va{gap}arribar al puerto en el centro de la ciudad.")
