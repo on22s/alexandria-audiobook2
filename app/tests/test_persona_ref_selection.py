@@ -267,6 +267,45 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 self.assertEqual([prefix], engine.texts)
                 self.assertEqual(prefix, json.loads(voices.read_text())["ALICE"]["ref_text"])
 
+    def test_automatic_references_keep_mixed_stops_and_possessive_names_whole(self):
+        long_quote = '"Then, ' + "keep the lantern burning while I check the empty rooms. " * 5
+        long_quote += 'We can leave when I return."'
+        for prefix, tail, expected in (
+            ("Wait. I interviewed Dr. A.", " He’s missing deputy at the station.", "Wait."),
+            ("Wait. I visited Dr. A.", " He’s training center this morning.", "Wait."),
+            ("Wait. I met Dr. A.", " He’s waiting for us outside.", "Wait. I met Dr. A."),
+            ("Wait. I met Dr. A.", " He's training the new pilots.", "Wait. I met Dr. A."),
+            ("Wait. Press A.", long_quote, "Wait. Press A."),
+            ("灯亮了。「走吧！？?」", "3分钟后见。", "灯亮了。「走吧！？?」"),
+            ("灯亮了。「走吧！？?", "」3分钟后见。", "灯亮了。"),
+            ("انتبه. «هل أنت جاهز؟!", "» سنذهب الآن.", "انتبه."),
+            ("灯亮了。看https://example.com，然后走吧!", "3分钟后见。", "灯亮了。看https://example.com，然后走吧!"),
+            ("灯亮了。看（https://example.com）走吧!", "3分钟后见。", "灯亮了。看（https://example.com）走吧!"),
+            ("灯亮了。看https://example.com?", "参数=你好", "灯亮了。"),
+            ("灯亮了。先选A…", "3分钟后见。", "灯亮了。先选A…"),
+            ("灯亮了。设为3．", "5再出发。", "灯亮了。"),
+        ):
+            count, extra = divmod(499 - validation.get_spoken_length(prefix), 4)
+            padding = "灯" * count + "x" * extra + " "
+            self.assertEqual(500, validation.get_spoken_length(padding + prefix))
+            for lead, cap in (("", len(prefix)), (padding, 500)):
+                for advanced in ([], ["--advanced"]):
+                    for choice in ({"ref_choice": 1}, {"ref_text": lead + expected}):
+                        with self.subTest(text=prefix, cap=cap, advanced=advanced, choice=choice), \
+                             tempfile.TemporaryDirectory() as tmp:
+                            book = Path(tmp, "annotated_script.json")
+                            voices = Path(tmp, "voice_config.json")
+                            line = lead + prefix + tail
+                            book.write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
+                            voices.write_text("{}")
+                            engine = FakeEngine(tmp)
+                            reply = Mock(return_value={"description": "Calm voice.", **choice})
+                            with patch.object(personas, "_discover_batch_characters", return_value=[]):
+                                run_main(tmp, ["--speaker", "ALICE", *advanced], engine=engine,
+                                         config={"tts": {"design_text_max_chars": cap}}, reply=reply)
+                            self.assertEqual([lead + expected], engine.texts)
+                            self.assertEqual(lead + expected, json.loads(voices.read_text())["ALICE"]["ref_text"])
+
     def test_numbered_and_literal_references_keep_complete_words_before_terminal_periods(self):
         cases = (
             ("灯" * 124 + "3.14", ". Then wait."),
@@ -1074,8 +1113,8 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                 with self.subTest(prefix=prefix):
                     self.assertEqual(prefix, validation.get_bounded_sample(
                         prefix + next_sentence, len(prefix), latest_boundary=True))
-        # Two different successive stop marks keep the existing fullwidth boundary.
-        self.assertEqual("走吧！", validation.get_bounded_sample("走吧！!明天见。", 4, latest_boundary=True))
+        # A mixed ending stays together when both marks fit.
+        self.assertEqual("走吧！!", validation.get_bounded_sample("走吧！!明天见。", 4, latest_boundary=True))
 
     def test_word_ending_exactly_at_the_spoken_limit_is_kept(self):
         prefix = "The " + "한" * 124
@@ -1307,6 +1346,67 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.text(alphabet="！？!?؟।۔", min_size=2, max_size=6), st.sampled_from(("", "」", "”】")))
+    @example("！？?", "」")
+    @example("؟!", "”】")
+    @example("।!", ")")
+    @example("۔?", "»")
+    @example("؟！?", "」")
+    def test_adjacent_sentence_marks_and_closers_fit_together(self, marks, closer):
+        first = "灯亮了。"
+        sentence = first + "走吧" + marks + closer
+        line = sentence + "3分钟后见。"
+        for cap in range(len(first), len(sentence)):
+            self.assertEqual(first, validation.get_bounded_sample(line, cap, latest_boundary=True))
+        self.assertEqual(sentence, validation.get_bounded_sample(line, len(sentence), latest_boundary=True))
+        # Without an earlier sentence the word fallback must also drop a partial ending.
+        for cap in range(2, len(sentence) - len(first)):
+            self.assertEqual("走吧", validation.get_bounded_sample(line[len(first):], cap))
+
+    def test_legacy_cjk_stops_can_fit_before_optional_closers(self):
+        for marks in ("。", "！", "？", "。。。"):
+            prefix = "灯亮了。走吧" + marks
+            for cap in range(len(prefix) - len(marks) + 1, len(prefix) + 2):
+                line = prefix + "」】明天见。"
+                self.assertEqual(line[:cap], validation.get_bounded_sample(line, cap, latest_boundary=True))
+
+    def test_url_guard_ends_at_prose_delimiters_but_keeps_queries(self):
+        for url in ("https://example.com", "www.example.com/path"):
+            for delimiter in " \t，、。！？；：｡「」『』【】（）《》〈〉“”‘’«»<>()[]{}\"'＂＇":
+                prefix = "灯亮了。看" + url + delimiter + "然后走吧!"
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + "3分钟后见。", len(prefix), latest_boundary=True), delimiter)
+            for path, query in (("", "参数=你好"), ("/path", "a=1&b=2")):
+                prefix = "灯亮了。看" + url + path + "?"
+                self.assertEqual("灯亮了。", validation.get_bounded_sample(
+                    prefix + query, len(prefix), latest_boundary=True))
+
+    def test_attached_quote_can_close_beyond_sentence_lookahead(self):
+        prefix = "Wait. Press A."
+        for mark in "\"'＂＇":
+            for offset in (254, 255, 256, 257, 1024):
+                speech = "Then, " + "go " * (offset // 3)
+                line = prefix + mark + speech[:offset - 2] + "." + mark
+                self.assertEqual(prefix, validation.get_bounded_sample(line, len(prefix), latest_boundary=True))
+            self.assertEqual("Wait.", validation.get_bounded_sample(
+                prefix + mark + "Then, go.", len(prefix), latest_boundary=True))
+
+    def test_compact_text_can_touch_a_stop_through_a_code_or_number(self):
+        for phrase, tail, fits in (
+            ("先选A…", "3 minutes later.", True),
+            ("Choose A…", "3分钟后见。", True),
+            ("先选AB2!", "3 minutes later.", True),
+            ("Choose A?", "12分钟后见。", True),
+            ("Choose A…", "3 minutes later.", False),
+            ("Choose A!", "3 minutes later.", False),
+            ("版本v3.", "5.2再试。", False),
+            ("版本v3．", "5．2再试。", False),
+            ("编号AB．", "CD再试。", False),
+        ):
+            prefix = "Wait. " + phrase
+            self.assertEqual(prefix if fits else "Wait.", validation.get_bounded_sample(
+                prefix + tail, len(prefix), latest_boundary=True), phrase + tail)
+
     @given(st.sampled_from(("...", "…", '...")', "…”")),
            st.text(alphabet=" \t\n\u00a0\u2009\u202f", min_size=1, max_size=20))
     @example("...", " " * 300)
@@ -1563,9 +1663,12 @@ class PersonaRefCandidateRules(unittest.TestCase):
                 for tail in (" ready.", ", in fact, here.", "!", "?", "…", "”", "'", "】", "۔", ""):
                     line = whole + " " + opener + "She" + apostrophe + "s" + tail
                     self.assertEqual(whole, validation._get_bounded_passage(line, 1, len(whole)), line)
-            for tail in (" deputy.", "-Huang arrived.", "mith arrived."):
+            for tail in (" deputy.", " missing deputy.", " training center.", "-Huang arrived.", "mith arrived."):
                 line = whole + " He" + apostrophe + "s" + tail
                 self.assertEqual("Wait.", validation._get_bounded_passage(line, 1, len(whole)), line)
+            for tail in (" waiting.", " waiting for us.", " training the new pilots.", " been here."):
+                line = whole + " He" + apostrophe + "s" + tail
+                self.assertEqual(whole, validation._get_bounded_passage(line, 1, len(whole)), line)
             for tail in ("-Huang", "‐Huang", "mith", "\u0301mith"):
                 line = whole + " (He" + apostrophe + "s" + tail + ")"
                 self.assertEqual("Wait.", validation._get_bounded_passage(line, 1, len(whole)), line)

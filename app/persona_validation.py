@@ -11,7 +11,8 @@ from bisect import bisect_right
 
 from audio_validation import _count_speech_units
 from qwen_align import (CLOSERS, _RANK_IS_CONTRACTION, _RANK_PRONOUN_CONTRACTION, _RANK_PRONOUNS, _get_sentence_starter,
-                        _is_abbreviation, _is_confident_tts_sentence_start, _is_terminal_acronym)
+                        _has_rank_progressive_complement, _is_abbreviation,
+                        _is_confident_tts_sentence_start, _is_terminal_acronym)
 from utils import get_unsafe_text_controls
 
 
@@ -97,7 +98,9 @@ def get_reference_samples(character_ref, max_chars=2000):
     return samples
 
 
-_REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<stop>[.!?…]+))[{re.escape(CLOSERS)}]*")
+_STRONG_REFERENCE_STOPS = "。！？"
+_REFERENCE_STOPS = ".!?…" + _STRONG_REFERENCE_STOPS
+_REFERENCE_END = re.compile(rf"(?P<stop>[{_REFERENCE_STOPS}]+)[{re.escape(CLOSERS)}]*")
 _NEXT_NONSPACE = re.compile(r"\S")
 _DISCOURSE_STARTERS = {"Then", "However", "Meanwhile", "Later", "Now", "Still", "Yes", "No", "So"}
 _COMMA_STARTERS = _DISCOURSE_STARTERS | {"If", "When", "While"}
@@ -106,7 +109,8 @@ _IS_OR_HAS_CONTRACTION = re.compile(r"['’ʼ]s\b", re.IGNORECASE)
 _INVERTED_STOPS = "¿¡"
 _STRAIGHT_QUOTES = "\"'＂＇"
 _TOKEN_POINTS = ".．․﹒"
-_URL_BEFORE_STOP = re.compile(r"(?:://|www\.)\S*\Z", re.IGNORECASE)
+_URL_DELIMITERS = "，、。！？；：｡「」『』【】（）《》〈〉“”‘’«»<>()[]{}" + _STRAIGHT_QUOTES
+_URL_BEFORE_STOP = re.compile(rf"(?:://|www\.)[^\s{re.escape(_URL_DELIMITERS)}]*\Z", re.IGNORECASE)
 # Unicode 17 SentenceBreakProperty.txt, STerm except ! ? 。 ！ ？ (handled
 # directly above). Map each strong terminator to one stop at its source offset.
 _OTHER_SENTENCE_STOPS = frozenset(
@@ -411,8 +415,9 @@ def _is_reference_opening_mark(char):
     return char in _STRAIGHT_QUOTES or unicodedata.category(char) in {"Ps", "Pi"}
 
 
-def _get_reference_sentence_window(window):
+def _get_reference_sentence_window(text, window_end):
     """Map punctuation to its role without moving source offsets."""
+    window = text[:window_end]
     chars = []
     quoted = set()
     for i, char in enumerate(window):
@@ -420,14 +425,14 @@ def _get_reference_sentence_window(window):
         if char in _STRAIGHT_QUOTES and not _is_reference_joiner(window, i):
             # Close an existing quotation first. Otherwise a bare mark before a
             # word opens it. After a stop a later matching mark can distinguish
-            # an attached opening quote from a lone closer such as 'Come back!"'.
+            # an attached opener from a lone closer, even if the quote is long.
             following = window[i + 1:i + 2]
             attached = following and (following.isalnum() or _is_reference_extend(following)
                                       or _is_reference_opening_mark(following) or following in _INVERTED_STOPS)
             if char in quoted:
                 quoted.remove(char)
             elif (previous.isspace() or previous in "(,:;，：；—–" or _is_compact_reference_char(following)
-                  or (attached and (previous not in CLOSERS + ".!?…。！？" or window.find(char, i + 2) != -1))):
+                  or (attached and (previous not in CLOSERS + _REFERENCE_STOPS or text.find(char, i + 2) != -1))):
                 quoted.add(char)
                 char = "("
         if (char in _INVERTED_STOPS or unicodedata.category(char) in {"Ps", "Pi"}
@@ -439,7 +444,7 @@ def _get_reference_sentence_window(window):
             char = "."
         elif char in "⋯︙‥":
             char = "…"
-        elif (previous in CLOSERS + ".!?…。！？" and
+        elif (previous in CLOSERS + _REFERENCE_STOPS and
               (unicodedata.category(char) in {"Pe", "Pf"} or char in "＂＇" or _is_reference_extend(char))):
             char = ")"
         chars.append(char)
@@ -460,7 +465,9 @@ def _is_reference_starter(text, end, quoted):
     # A bare possessive surname can begin with a pronoun, as in "He's deputy".
     if word not in _IS_OR_HAS_STARTERS:
         return False
-    if _RANK_IS_CONTRACTION.match(text, index):
+    predicate = _RANK_IS_CONTRACTION.match(text, index)
+    if predicate and (not predicate[0].endswith("ing") or _has_rank_progressive_complement(
+            text, predicate.end(), "progressive", starter.start(1))):
         return True
     contraction = _IS_OR_HAS_CONTRACTION.match(text, index)
     if not contraction or not (quoted or word == "It"):
@@ -471,6 +478,18 @@ def _is_reference_starter(text, end, quoted):
     return after.isspace() or unicodedata.category(after) in {"Pe", "Pf", "Po"}
 
 
+def _has_compact_reference_neighbor(text, index, step):
+    """Check for compact text adjoining an attached number or capital-letter code."""
+    while 0 <= index < len(text):
+        char = text[index]
+        if _is_compact_reference_char(char):
+            return True
+        if not (char.isdecimal() or (char.isascii() and char.isupper()) or _is_reference_extend(char)):
+            break
+        index += step
+    return False
+
+
 def _is_terminal_reference_stop(text, match, window):
     """Check the source on both sides of a possible sentence end."""
     dot, end = _get_reference_base_end(text, match.start("stop")), match.end()
@@ -479,9 +498,11 @@ def _is_terminal_reference_stop(text, match, window):
         if not dot or not text[end].isalnum() or _URL_BEFORE_STOP.search(text, 0, dot):
             return False
         before, after = text[dot - 1], text[end]
-        # A fullwidth point can also introduce a fraction, as in ．５９.
-        if stop.endswith(("!", "?", "…", "..")) or (text[match.start()] == "．" and not after.isdecimal()):
-            return before.isalnum() and (_is_compact_reference_char(before) or _is_compact_reference_char(after))
+        # A fullwidth point can join a dotted code or introduce a fraction like ．５９.
+        if stop.endswith(("!", "?", "…", "..")) or (
+                text[match.start()] == "．" and not _is_reference_joiner(text, match.start())):
+            return before.isalnum() and (_has_compact_reference_neighbor(text, dot - 1, -1)
+                                         or _has_compact_reference_neighbor(text, end, 1))
         # An attached Latin initial can complete a compact sentence. Keep
         # periods before digits and inside dotted tokens out of this rule.
         left = _get_reference_base_end(text, dot - 1)
@@ -534,32 +555,42 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
         return ""
     prefix = text[:max_chars]
     boundary = None
-    rejected_ellipsis = None
-    sentence_window = _get_reference_sentence_window(window)
-    for match in _REFERENCE_END.finditer(sentence_window, 0, max_chars):
-        end = match.end()
+    rejected_ending = None
+    sentence_window = _get_reference_sentence_window(text, len(window))
+    for match in _REFERENCE_END.finditer(sentence_window):
+        start, end = match.span()
+        if start >= max_chars:
+            break
+        stop = match["stop"]
+        # The lookahead lets us fit the run and its closers as one span.
+        if end > max_chars:
+            source_marks = text[start:start + len(stop)]
+            # The original CJK stops may end before optional closing marks.
+            # Repeated ideographic periods may also fill the available range.
+            if (len(stop) == 1 and source_marks in _STRONG_REFERENCE_STOPS) or source_marks == "。" * len(stop):
+                end = max_chars
+            else:
+                if len(stop) > 1 or stop == "…":
+                    rejected_ending = (start, end)
+                break
         if end not in cluster_ends:
             continue
-        stop = match["stop"]
-        if stop:
-            if ".." in stop or "…" in stop or (stop.endswith(".") and sentence_window[end] in ".…"):
-                following = _NEXT_NONSPACE.search(text, end)
-                # The entire run, including an emphatic stop and closers, must fit.
-                if sentence_window[end] in CLOSERS + ".…!?" or (
-                        stop.endswith(("..", "…")) and following and following[0].islower()):
-                    rejected_ellipsis = (match.start("stop"), end)
-                    continue
-            if not _is_terminal_reference_stop(text, match, sentence_window):
+        strong = any(char in _STRONG_REFERENCE_STOPS for char in stop)
+        if not strong and stop.endswith(("..", "…")):
+            following = _NEXT_NONSPACE.search(text, end)
+            if following and following[0].islower():
+                rejected_ending = (start, end)
                 continue
+        if not strong and not _is_terminal_reference_stop(text, match, sentence_window):
+            continue
         boundary = end
         if not latest_boundary:
             break
     if boundary is not None:
         return prefix[:boundary]
     sample = _get_reference_word_cut(text, max_chars, cluster_ends)
-    if rejected_ellipsis is not None:
-        start, end = rejected_ellipsis
-        # At the mark itself a space-based cut can also lose the word before it.
+    if rejected_ending is not None:
+        start, end = rejected_ending
         if len(sample) <= end:
             sample = prefix[:start].rstrip()
     # A word or ellipsis cut can leave nested openers, including their combining marks.
