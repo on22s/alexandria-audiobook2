@@ -27,6 +27,7 @@ from tests.refactor_patch_helpers import patch_family
 from tests.review_startup_family import REVIEW_STARTUP_FAMILY
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.frontend_source import build_frontend_js_dir
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 NAME = 'Marigold Thistlewood'
 SOURCE = (f'{NAME} opened the lantern shop at dawn. The kettle hummed on the stove. '
@@ -102,9 +103,9 @@ def run_generation(root, *, fail_attribution=False, exhaust_attribution=False, c
         stack.enter_context(patch.object(tp, 'ensure_ideal_settings',
                                          return_value=(None, {'context_length': 32768}, 'fixture')))
         stack.enter_context(patch.object(tp, 'make_run_client', return_value=object()))
-        stack.enter_context(patch.object(tp, 'segment_chunk_adaptively', side_effect=segment))
+        stack.enter_context(patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively', side_effect=segment))
         stack.enter_context(patch.object(tp, 'attribute_batch_voted', side_effect=attribute))
-        stack.enter_context(patch.object(tp, 'instruct_batch', side_effect=instruct))
+        stack.enter_context(patch_family(THREE_PASS_FAMILY, 'instruct_batch', side_effect=instruct))
         stack.enter_context(redirect_stdout(log))
         try:
             tp.main()
@@ -161,7 +162,7 @@ class GenerationRunInfoTests(unittest.TestCase):
         """An older job keeps its issued Auto policy, not today's default (#2690)."""
         old_plan = tp.GROUNDED_NATIVE_QUOTE_PLAN
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(tp, 'NATIVE_AUTO_QUOTE_PLAN', old_plan):
+            with patch_family(THREE_PASS_FAMILY, 'NATIVE_AUTO_QUOTE_PLAN', old_plan):
                 self.assertIn('fixture interruption', run_generation(tmp, fail_attribution=True))
             self.assertIn('Resuming saved progress', run_generation(tmp))
             first, resumed = [record['run'] for record in get_run_records(tmp)]
@@ -572,7 +573,7 @@ class Step1DecisionLogTests(unittest.TestCase):
 
             with self.subTest(held_chunk=held_index + 1), tempfile.TemporaryDirectory() as tmp, \
                     patch.object(tp, 'get_three_pass_planned_calls', side_effect=plan), \
-                    patch.object(tp, 'get_admitted_segment_cut', side_effect=held):
+                    patch_family(THREE_PASS_FAMILY, 'get_admitted_segment_cut', side_effect=held):
                 log = run_generation(tmp, text=text, extra=('--chunk-size', '80'), expect_exit=True)
                 summary = get_run_records(tmp, 'step1_summary')
                 self.assertIn(f'Step 1 decision for chunk {held_index + 1} (of 3): held by the cut plan '
@@ -687,7 +688,7 @@ class SetupLabelTests(unittest.TestCase):
                 config = {'llm_mode': 'local', 'llm_local': {'model_name': 'fixture-model'},
                           'generation': {field: setup[key],
                                          'three_pass_model_profiles': {'fixture-model': model_profile}}}
-                with patch.object(tp, 'load_default_model_profiles', return_value={}):
+                with patch_family(THREE_PASS_FAMILY, 'load_default_model_profiles', return_value={}):
                     settings = tp.resolve_three_pass_generation_settings(config)
                 source = tp.get_generation_setting_sources(settings['model_profile'], {})[key + '_source']
                 used = settings[resolved_key.get(key, key)]
@@ -1046,7 +1047,7 @@ class RefusalRecordTests(unittest.TestCase):
         def refuse(chars, params=None):
             if params is not None:  # inside run_three_pass, before its checkpoint decision
                 raise RuntimeError('fixture refusal')
-        with tempfile.TemporaryDirectory() as tmp, patch.object(tp, 'validate_instruct_context_chars',
+        with tempfile.TemporaryDirectory() as tmp, patch_family(THREE_PASS_FAMILY, 'validate_instruct_context_chars',
                                                                side_effect=refuse):
             log = run_generation(tmp, expect_exit=True)
             records = [record['run'] for record in get_run_records(tmp)]

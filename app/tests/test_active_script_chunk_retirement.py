@@ -15,6 +15,8 @@ import generate_script as gs
 import three_pass_generate as tp
 from tests import test_generation_model_binding as fixtures
 from tests.test_support import write_three_pass_completion_manifest
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 CONFIG = {'llm_mode': 'local', 'llm_local': {'model_name': 'fixture', 'base_url': 'http://fixture/v1'},
           'generation': {'max_tokens': 4096}}
@@ -80,7 +82,7 @@ class ActiveScriptChunkRetirementTests(unittest.TestCase):
             return entries
 
         with patch.object(sys, 'argv', ['three_pass_generate', str(self.source), '--output', output]), \
-             patch.object(tp, 'get_runtime_data_dir', return_value=str(self.root)), \
+             patch_family(THREE_PASS_FAMILY, 'get_runtime_data_dir', return_value=str(self.root)), \
              patch.object(tp, 'load_app_config', return_value=CONFIG), \
              patch.object(tp, 'ensure_ideal_settings',
                           return_value=(None, {'context_length': 32768}, 'fixture')), \
@@ -170,7 +172,7 @@ class ActiveScriptChunkRetirementTests(unittest.TestCase):
         argv = ['three_pass_generate', str(self.source), '--active-book-token', selection['book_token'],
                 '--active-source-sha256', selection['source_sha256'], '--active-run-id', 'f' * 32]
         with patch.object(sys, 'argv', argv), \
-             patch.object(tp, 'get_runtime_data_dir', return_value=str(self.root)), \
+             patch_family(THREE_PASS_FAMILY, 'get_runtime_data_dir', return_value=str(self.root)), \
              patch.object(tp, 'load_app_config', return_value=CONFIG), \
              patch.object(tp, 'ensure_ideal_settings',
                           return_value=(None, {'context_length': 32768}, 'fixture')), \

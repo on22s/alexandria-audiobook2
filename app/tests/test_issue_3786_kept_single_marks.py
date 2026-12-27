@@ -7,6 +7,8 @@ import three_pass_generate as worker
 from generate_script import LLMGenParams
 from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_issue_3784_long_single_quotes import read_rows
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 PAIRS = ("‘’", "''", "“”", '""', "„“", "„”", "«»", "»«", "「」", "『』", "＂＂")
 
@@ -29,7 +31,7 @@ class KeptSingleMarksTests(unittest.TestCase):
             results.append(transform_entries(read_rows(*rows)))
             return results[0]["entries"]
 
-        with patch.object(worker, "call_llm_for_entries", side_effect=reply):
+        with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries", side_effect=reply):
             worker.segment_chunk(None, "stub", chunk, self.params, quote_analysis=next(pq.iter_chunk_quote_analyses([chunk])))
         return results[0]
 

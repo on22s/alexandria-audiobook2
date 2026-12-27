@@ -8,6 +8,9 @@ from unittest.mock import patch
 
 import generate_script as gs
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
 
 
 def narrator(text):
@@ -53,7 +56,7 @@ class SegmentSplitJoinTests(unittest.TestCase):
         params = gs.LLMGenParams(segmentation=mode, temperature=0, structured_output="off",
                                  api_retry_limit=0, **limits)
         # Interrupt after the real Step 1 save, before assigning any speakers.
-        with patch.object(tp, "get_deterministic_named_entry", side_effect=InterruptedError):
+        with patch_family(THREE_PASS_FAMILY, "get_deterministic_named_entry", side_effect=InterruptedError):
             tp.run_three_pass(client, "fixture", source, params, 6000, output_path=self.output)
 
     def checkpoint(self):
@@ -101,7 +104,7 @@ class SegmentSplitJoinTests(unittest.TestCase):
                      "Rain fell.\n■\nSnow fell.\n◆\nThe door shut.",
                      "Rain fell.\nBolt drew ◇ here.\nSnow fell."):
             with self.subTest(part=part):
-                self.assertEqual(rows, tp._restore_split_dividers(part, rows))
+                self.assertEqual(rows, sylphiette_segment_step._restore_split_dividers(part, rows))
 
     def test_missing_prose_still_refuses_and_records_chunk_relative_seams(self):
         left = self.left + " The sign read 「Closed today.」"
@@ -134,7 +137,7 @@ class SegmentSplitJoinTests(unittest.TestCase):
 
         def repair(pairs, row, *, role="SPOKEN", findings=crossing, text=part):
             reading = {"auto_quote_defaults": [(0, end, role)]}
-            return tp._repair_split_join([text], [(start, reading, [row])],
+            return sylphiette_segment_step._repair_split_join([text], [(start, reading, [row])],
                                          {"outer_quote_pairs": pairs}, findings)
 
         merged = narrator("Wait. Rain fell.")

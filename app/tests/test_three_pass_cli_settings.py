@@ -14,11 +14,14 @@ import three_pass_generate as tp
 from attribution_prompt_variants import builtin_texts
 from tests.test_support import (write_three_pass_completion_manifest,
                                 build_three_pass_completion_manifest)
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 if os.environ.get('THREE_PASS_CLI_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_cli_saved', os.environ['THREE_PASS_CLI_SOURCE'])
     tp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tp)
+_TP_FAMILY = (tp,) if os.environ.get('THREE_PASS_CLI_SOURCE') else THREE_PASS_FAMILY
 
 
 class ThreePassCliSettingsTests(unittest.TestCase):
@@ -79,7 +82,7 @@ class ThreePassCliSettingsTests(unittest.TestCase):
                 return entries
             argv = ['three_pass_generate', str(source), '--active-book-token', selection['book_token'],
                     '--active-source-sha256', selection['source_sha256'], '--active-run-id', 'f'*32]
-            with patch.object(tp.sys, 'argv', argv), patch.object(tp, 'get_runtime_data_dir', return_value=tmp), \
+            with patch.object(tp.sys, 'argv', argv), patch_family(_TP_FAMILY, 'get_runtime_data_dir', return_value=tmp), \
                  patch.object(tp, 'load_app_config', return_value=config), \
                  patch.object(tp, 'ensure_ideal_settings', return_value=(None, {'context_length':32768}, 'fixture')), \
                  patch.object(tp, 'make_run_client', return_value=object()), \
@@ -114,7 +117,7 @@ class ThreePassCliSettingsTests(unittest.TestCase):
                 return entries
             argv = ['three_pass_generate', str(source), '--active-book-token', selection['book_token'],
                     '--active-source-sha256', selection['source_sha256'], '--active-run-id', 'f'*32]
-            with patch.object(tp.sys, 'argv', argv), patch.object(tp, 'get_runtime_data_dir', return_value=tmp), \
+            with patch.object(tp.sys, 'argv', argv), patch_family(_TP_FAMILY, 'get_runtime_data_dir', return_value=tmp), \
                  patch.object(tp, 'load_app_config', return_value=config), \
                  patch.object(tp, 'ensure_ideal_settings', return_value=(None, {'context_length':32768}, 'fixture')), \
                  patch.object(tp, 'make_run_client', return_value=object()), \
@@ -343,7 +346,7 @@ class ThreePassCliSettingsTests(unittest.TestCase):
         def fake_call(client, model_name, chunk, sys_prompt, user_prompt, *args, **kwargs):
             sent.append(user_prompt)
             return [{'type':'NARRATOR', 'text':chunk}]
-        with patch.object(tp, '_call_segment', side_effect=fake_call):
+        with patch_family(_TP_FAMILY, '_call_segment', side_effect=fake_call):
             tp.segment_chunk(None, 'm', 'Alice stood by the door.', params)
         self.assertIn('Alice stood by the door.', sent[0])
         self.assertNotIn('PRESET-MARKER', sent[0])
@@ -478,7 +481,7 @@ class ThreePassCliSettingsTests(unittest.TestCase):
                     '--active-source-sha256', selection['source_sha256'],
                     '--active-run-id', 'f' * 32, '--literal-source-preserving']
             with patch.object(tp.sys, 'argv', argv), \
-                 patch.object(tp, 'get_runtime_data_dir', return_value=tmp), \
+                 patch_family(_TP_FAMILY, 'get_runtime_data_dir', return_value=tmp), \
                  patch.object(tp, 'load_app_config', return_value=config), \
                  patch.object(tp, 'ensure_ideal_settings',
                               return_value=(None, {'context_length': 32768}, 'fixture')), \
@@ -568,7 +571,7 @@ class ThreePassCliSettingsTests(unittest.TestCase):
                         '--active-source-sha256', selection['source_sha256'],
                         '--active-run-id', 'f' * 32, '--literal-source-preserving'] + extra
                 with patch.object(tp.sys, 'argv', argv), \
-                     patch.object(tp, 'get_runtime_data_dir', return_value=tmp), \
+                     patch_family(_TP_FAMILY, 'get_runtime_data_dir', return_value=tmp), \
                      patch.object(tp, 'load_app_config', return_value=config), \
                      patch.object(tp, 'ensure_ideal_settings',
                                   return_value=(None, {'context_length': 32768}, 'fixture')), \
@@ -662,7 +665,7 @@ class StandaloneCompletionBoundaryTests(unittest.TestCase):
             patch.object(tp, 'run_three_pass', side_effect=run),
         ]
         if scripts is not None:
-            patches.append(patch.object(tp, 'atomic_json_write', side_effect=scripts))
+            patches.append(patch_family(_TP_FAMILY, 'atomic_json_write', side_effect=scripts))
         with contextlib.ExitStack() as stack:
             for item in patches:
                 stack.enter_context(item)

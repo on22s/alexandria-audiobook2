@@ -44,6 +44,8 @@ from utils import atomic_json_write
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_three_pass_preflight
 
 
 class _CancelStep1(BaseException):
@@ -474,11 +476,11 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                          "segment_output_ratio": 3.0}
 
         # Omitted relocate_source_cuts defaults to True (relocated).
-        default_chunks, _, _, _ = tp._get_three_pass_quote_plan(rank_book, base_settings, wide_params)
-        true_chunks, _, _, _ = tp._get_three_pass_quote_plan(
+        default_chunks, _, _, _ = sylphiette_three_pass_preflight._get_three_pass_quote_plan(rank_book, base_settings, wide_params)
+        true_chunks, _, _, _ = sylphiette_three_pass_preflight._get_three_pass_quote_plan(
             rank_book, {**base_settings, "relocate_source_cuts": True}, wide_params,
         )
-        false_chunks, _, _, _ = tp._get_three_pass_quote_plan(
+        false_chunks, _, _, _ = sylphiette_three_pass_preflight._get_three_pass_quote_plan(
             rank_book, {**base_settings, "relocate_source_cuts": False}, wide_params,
         )
         self.assertIn("Rev. Alder.", default_chunks[1])
@@ -490,10 +492,10 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
         gate_settings = {"chunk_size": 12000, "segmentation": "llm", "max_tokens": 8192,
                          "segment_output_ratio": 3.0}
         self.assertEqual(
-            5, len(tp._get_three_pass_quote_plan(book, {**gate_settings, "relocate_source_cuts": True}, tight_params)[0])
+            5, len(sylphiette_three_pass_preflight._get_three_pass_quote_plan(book, {**gate_settings, "relocate_source_cuts": True}, tight_params)[0])
         )
         self.assertEqual(
-            3, len(tp._get_three_pass_quote_plan(book, {**gate_settings, "relocate_source_cuts": False}, tight_params)[0])
+            3, len(sylphiette_three_pass_preflight._get_three_pass_quote_plan(book, {**gate_settings, "relocate_source_cuts": False}, tight_params)[0])
         )
 
         # Auto-mode CJK book separates NATIVE_AUTO_QUOTE_PLAN (9), PARSE_AGREEMENT (2), True (8), False (2 / 0 llm).
@@ -514,7 +516,7 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
             (False, 2, 0),
         ):
             with self.subTest(plan=plan):
-                chunks, _, _, _ = tp._get_three_pass_quote_plan(
+                chunks, _, _, _ = sylphiette_three_pass_preflight._get_three_pass_quote_plan(
                     cjk, {**auto_settings, "relocate_source_cuts": plan}, auto_params,
                 )
                 self.assertEqual(expected_chunks, len(chunks))
@@ -648,8 +650,8 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
         client0, _ = _scripted_client()
         argv0 = ["three_pass_generate", str(source), "--output", str(output),
                  "--segmentation", "llm", "--chunk-size", "12000"]
-        with patch.object(tp, "get_fresh_native_cut_plan", return_value=tp.EVENT_PHRASE_RANK_CUT_PLAN), \
-                patch.object(tp, "segment_chunk_adaptively", side_effect=interrupt_at_2):
+        with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=tp.EVENT_PHRASE_RANK_CUT_PLAN), \
+                patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=interrupt_at_2):
             outcome = _run_worker_main(self, root, argv0, client0, context_length=8192, interrupt=KeyboardInterrupt)
         _assert_worker_outcome(self, outcome, "interrupted")
         cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(str(output)))

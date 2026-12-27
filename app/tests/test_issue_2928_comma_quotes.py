@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+import sylphiette_segment_step
 
 TAG = "“Wait here,” Mara said."
 TAIL = [{"type": "SPOKEN", "text": "Wait here,"}, {"type": "NARRATOR", "text": "Mara said."}]
@@ -274,7 +275,7 @@ class CommaQuotesTests(unittest.TestCase):
     def test_when_a_request_fits(self):
         def is_fitting(chunk, output, retry, context):
             params = LLMGenParams(segmentation="auto", max_tokens=output, hard_max_tokens=retry, context_length=context)
-            return worker._does_segment_request_fit(chunk, next(pq.iter_chunk_quote_analyses([chunk])), params)
+            return sylphiette_segment_step._does_segment_request_fit(chunk, next(pq.iter_chunk_quote_analyses([chunk])), params)
 
         story = " ".join([FILLER.strip()] * 40)
         # A retry gets more room than the first try.

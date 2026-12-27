@@ -32,6 +32,8 @@ import review_script as rs
 from tests.test_review_directional_proof import ProofHarness
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(HERE)
@@ -1850,7 +1852,7 @@ class ZeroDriftCheckpointAndOverrideTests(unittest.TestCase):
 
         # Mutating a pack changes its sha256 and therefore checkpoint identity.
         fr_pack = lpp.get_language_pack("fr")
-        with patch.object(tp, "resolve_active_language_pack", return_value=replace(fr_pack, version="99")):
+        with patch_family(THREE_PASS_FAMILY, "resolve_active_language_pack", return_value=replace(fr_pack, version="99")):
             fp_fr_v99 = tp.three_pass_fingerprint(source, "test-model", 3000, p_fr)
         self.assertNotEqual(fp_fr["settings_sha256"], fp_fr_v99["settings_sha256"])
 
@@ -2102,7 +2104,7 @@ class AutoPlanningTests(unittest.TestCase):
                     for mode in ("auto", code)
                 )
                 self.assertEqual(fixed, auto)
-                with patch.object(tp, "_call_segment", side_effect=RuntimeError("reached the model")), \
+                with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=RuntimeError("reached the model")), \
                         patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "reached the model"):
                     tp.run_three_pass(
                         None, "m", text, params, chunk_size=12000, relocate_source_cuts=True,

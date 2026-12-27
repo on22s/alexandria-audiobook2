@@ -19,6 +19,7 @@ from utils import atomic_json_write, file_lock
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 CAST = [{'name': 'ALICE', 'aliases': []}]
@@ -79,7 +80,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(accent, result['cast'])
         self.assertEqual(collision, result['identity_collisions'])
         previous = json.loads(self.cast_path.read_bytes())
-        with patch('three_pass_generate.get_cast_from_data', wraps=get_cast_from_data) as validate:
+        with patch_family(THREE_PASS_FAMILY, 'get_cast_from_data', wraps=get_cast_from_data) as validate:
             saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
         self.assertEqual([call(previous), call(accent, saved=False, kept=frozenset())], validate.call_args_list)
         self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision}, saved)

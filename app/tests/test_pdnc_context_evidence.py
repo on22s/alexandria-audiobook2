@@ -15,6 +15,8 @@ from experiments.pdnc_context_evidence import (
     add_sequence_guidance, get_pilot_decision, isolate_failed_attribution,
     require_passing_pilot, select_targeted_sequence, summarize_paired_rows)
 from three_pass_generate import PassExhausted
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def rows(outcomes):
@@ -47,7 +49,7 @@ class PdncContextEvidenceTests(unittest.TestCase):
             stack.enter_context(patch('default_prompts.load_attribute_prompts', return_value=('BASE', '')))
             stack.enter_context(patch('experiments.pdnc_narrator_prior.get_llama_server_environment', return_value={'controlled': True}))
             stack.enter_context(patch('openai.OpenAI', return_value=Mock()))
-            batch = stack.enter_context(patch('three_pass_generate.attribute_batch', side_effect=attribute))
+            batch = stack.enter_context(patch_family(THREE_PASS_FAMILY, 'attribute_batch', side_effect=attribute))
             stack.enter_context(patch('sys.argv', ['pdnc_context_evidence', '--limit', '2', '--tag', 'error-fixture']))
             try:
                 evidence.main()

@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from generate_script import LLMGenParams
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class AttributionResumeRosterTests(unittest.TestCase):
@@ -32,9 +34,9 @@ class AttributionResumeRosterTests(unittest.TestCase):
                         return [{**row,'speaker':name} for row,name in zip(batch,names)], [1.] * len(batch)
                     def instruct(client, model, batch, request_params, **kwargs):
                         return [{**entry,'instruct':'Read naturally.'} for entry in batch]
-                    with patch.object(tp,'segment_chunk_adaptively',return_value=segmented), \
+                    with patch_family(THREE_PASS_FAMILY,'segment_chunk_adaptively',return_value=segmented), \
                          patch.object(tp,'attribute_batch_voted',side_effect=attribute), \
-                         patch.object(tp,'instruct_batch',side_effect=instruct):
+                         patch_family(THREE_PASS_FAMILY,'instruct_batch',side_effect=instruct):
                         if interrupt_after is not None:
                             with self.assertRaisesRegex(RuntimeError,'fixture interruption'):
                                 tp.run_three_pass(object(),'fixture',source,params,3000,

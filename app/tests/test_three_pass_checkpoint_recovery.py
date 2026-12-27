@@ -17,11 +17,14 @@ from unittest.mock import patch
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 if os.environ.get('THREE_PASS_CHECKPOINT_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_checkpoint_saved', os.environ['THREE_PASS_CHECKPOINT_SOURCE'])
     tp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tp)
+_TP_FAMILY = (tp,) if os.environ.get('THREE_PASS_CHECKPOINT_SOURCE') else THREE_PASS_FAMILY
 
 
 def delivery_client():
@@ -48,13 +51,15 @@ from unittest.mock import patch
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from generation_checkpoint_deltas import GenerationCheckpointDeltas
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 from tests.test_three_pass_checkpoint_recovery import delivery_client
 original=GenerationCheckpointDeltas.save_checkpoint
 def save(self,data,**kwargs):
     original(self,data,**kwargs)
     if data['stage']=='segment' and data['chunks_done']==2:os._exit(93)
 def segment(client,model,chunk,params,**kwargs):return [{'type':'NARRATOR','text':chunk}]
-with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch.object(tp,'segment_chunk_adaptively',segment):
+with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_family(THREE_PASS_FAMILY,'segment_chunk_adaptively',segment):
     tp.run_three_pass(delivery_client(),'fixture',sys.argv[2],LLMGenParams(max_tokens=500,segmentation='llm',structured_output='off'),18,output_path=sys.argv[1])
 '''
             stopped = subprocess.run([sys.executable, '-c', child, output, source],
@@ -64,7 +69,7 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch.objec
             def segment(client, model, chunk, params, **kwargs):
                 replayed.append(chunk)
                 return [{'type': 'NARRATOR', 'text': chunk}]
-            with patch.object(tp, 'segment_chunk_adaptively', side_effect=segment),\
+            with patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=segment),\
                  contextlib.redirect_stdout(io.StringIO()):
                 result = tp.run_three_pass(delivery_client(), 'fixture', source,
                     LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off'),
@@ -90,7 +95,7 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch.objec
                         kwargs['failure_sink'].append({'low_source_token_recall'})
                         return []
                     return [{'type':'NARRATOR', 'text':chunk}]
-                with patch.object(tp, 'segment_chunk_adaptively', side_effect=initial):
+                with patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=initial):
                     partial = tp.run_three_pass(delivery_client(), 'fixture', source, params, 18,
                                                output_path=path, collect_all_failures=True)
                 checkpoint_path = Path(tp.three_pass_checkpoint_path(path))
@@ -104,7 +109,7 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch.objec
                 def repaired(client, model, chunk, params, **kwargs):
                     replay_calls.append(chunk)
                     return [{'type':'NARRATOR', 'text':chunk}]
-                with patch.object(tp, 'segment_chunk_adaptively', side_effect=repaired):
+                with patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=repaired):
                     result = tp.run_three_pass(delivery_client(), 'fixture', source, params, 18,
                                               output_path=path, collect_all_failures=True)
                 final_checkpoint = json.loads(checkpoint_path.read_text())
@@ -190,7 +195,7 @@ class CheckpointShapeTests(unittest.TestCase):
                 with self.subTest(key=key, value=value):
                     state = self.valid_state(fingerprint); state[key] = value
                     raw = json.dumps(state); path.write_text(raw)
-                    with patch.object(tp, 'segment_chunk_adaptively') as segment, patch.object(tp, 'attribute_batch_voted') as attribute, patch.object(tp, 'instruct_batch') as instruct:
+                    with patch_family(_TP_FAMILY, 'segment_chunk_adaptively') as segment, patch.object(tp, 'attribute_batch_voted') as attribute, patch_family(_TP_FAMILY, 'instruct_batch') as instruct:
                         with self.assertRaisesRegex(RuntimeError, 'Invalid three-pass checkpoint'):
                             tp.run_three_pass(None, 'fixture', 'Target.', params, 3000, output_path=output)
                         segment.assert_not_called(); attribute.assert_not_called(); instruct.assert_not_called()
@@ -277,7 +282,7 @@ class UncheckedAttributionResumeTests(unittest.TestCase):
                 return [{**entry, 'instruct': 'Fresh instruction.'} for entry in batch]
 
             with patch.object(tp, 'attribute_batch_voted', side_effect=fake_attribute), \
-                 patch.object(tp, 'instruct_batch', side_effect=fake_instruct), \
+                 patch_family(_TP_FAMILY, 'instruct_batch', side_effect=fake_instruct), \
                  contextlib.redirect_stdout(io.StringIO()):
                 result = tp.run_three_pass(None, 'fixture', source, params, 6000,
                                            output_path=output)
@@ -331,7 +336,7 @@ class CheckpointScopeBindingTests(unittest.TestCase):
             return [{**entry, 'instruct': 'Repeated instruction.'} for entry in batch]
 
         with patch.object(tp, 'attribute_batch_voted', side_effect=fake_attribute), \
-             patch.object(tp, 'instruct_batch', side_effect=fake_instruct), \
+             patch_family(_TP_FAMILY, 'instruct_batch', side_effect=fake_instruct), \
              contextlib.redirect_stdout(io.StringIO()):
             return tp.run_three_pass(None, 'fixture', self.SOURCE, self._params(), 6000,
                                      output_path=output, keep_scope=keep_scope)
@@ -427,7 +432,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     return [{'type': 'NARRATOR', 'text': chunk}]
 
                 with contextlib.redirect_stdout(io.StringIO()), \
-                     patch.object(tp, 'segment_chunk_adaptively', side_effect=first_run):
+                     patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=first_run):
                     tp.run_three_pass(delivery_client(), 'fixture', source, params, 8,
                                       output_path=output, collect_all_failures=True)
                 cp_path = Path(tp.three_pass_checkpoint_path(output))
@@ -448,7 +453,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                         return [{'type': 'NARRATOR', 'text': chunk}]
 
                     with contextlib.redirect_stdout(io.StringIO()), \
-                         patch.object(tp, 'segment_chunk_adaptively', side_effect=repair):
+                         patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=repair):
                         result = tp.run_three_pass(delivery_client(), 'fixture', source, params, 8,
                                                    output_path=output, collect_all_failures=True)
                     self.assertEqual(['Third.', 'Fourth.'], replayed)
@@ -457,9 +462,9 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     self.assertEqual([1, 1, 1, 1], final_cp['segment_chunk_counts'])
                     self.assertEqual('complete', json.loads(manifest_path.read_text(encoding='utf-8'))['status'])
                 else:
-                    with patch.object(tp, 'segment_chunk_adaptively') as segment, \
+                    with patch_family(_TP_FAMILY, 'segment_chunk_adaptively') as segment, \
                          patch.object(tp, 'attribute_batch_voted') as attribute, \
-                         patch.object(tp, 'instruct_batch') as instruct:
+                         patch_family(_TP_FAMILY, 'instruct_batch') as instruct:
                         with self.assertRaisesRegex(RuntimeError, 'Invalid three-pass checkpoint'):
                             tp.run_three_pass(delivery_client(), 'fixture', source, params, 8,
                                               output_path=output, collect_all_failures=True)
@@ -490,7 +495,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     return split_sentences(chunk)
 
                 with contextlib.redirect_stdout(io.StringIO()), \
-                     patch.object(tp, 'segment_chunk_adaptively', side_effect=first_run):
+                     patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=first_run):
                     tp.run_three_pass(delivery_client(), 'fixture', source, params, 22,
                                       output_path=output, collect_all_failures=True)
                 cp_path = Path(tp.three_pass_checkpoint_path(output))
@@ -502,7 +507,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                 cp_path.write_text(raw, encoding='utf-8')
                 if resume_entries == 5:
                     with contextlib.redirect_stdout(io.StringIO()), \
-                         patch.object(tp, 'segment_chunk_adaptively',
+                         patch_family(_TP_FAMILY, 'segment_chunk_adaptively',
                                       side_effect=lambda c, m, ch, p, **kw: split_sentences(ch)):
                         resumed = tp.run_three_pass(delivery_client(), 'fixture', source, params, 22,
                                                     output_path=output, collect_all_failures=True)
@@ -510,7 +515,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     self.assertEqual(expected, [row['text'] for row in resumed])
                     self.assertEqual([2, 3, 1, 2], json.loads(cp_path.read_text(encoding='utf-8'))['segment_chunk_counts'])
                 else:
-                    with patch.object(tp, 'segment_chunk_adaptively') as segment:
+                    with patch_family(_TP_FAMILY, 'segment_chunk_adaptively') as segment:
                         with self.assertRaisesRegex(RuntimeError, 'Invalid three-pass checkpoint'):
                             tp.run_three_pass(delivery_client(), 'fixture', source, params, 22,
                                               output_path=output, collect_all_failures=True)
@@ -784,7 +789,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     return [{'type': 'NARRATOR', 'text': chunk}]
 
                 with contextlib.redirect_stdout(io.StringIO()), \
-                     patch.object(tp, 'segment_chunk_adaptively', side_effect=first_run):
+                     patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=first_run):
                     tp.run_three_pass(delivery_client(), 'fixture', source, params, 8,
                                       output_path=output, collect_all_failures=True)
                 cp_path = Path(tp.three_pass_checkpoint_path(output))
@@ -802,9 +807,9 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     damaged['resolutions'] = ['clean', 'clean', 'fail', 'clean']
                 raw = json.dumps(damaged)
                 cp_path.write_text(raw, encoding='utf-8')
-                with patch.object(tp, 'segment_chunk_adaptively') as segment, \
+                with patch_family(_TP_FAMILY, 'segment_chunk_adaptively') as segment, \
                      patch.object(tp, 'attribute_batch_voted') as attribute, \
-                     patch.object(tp, 'instruct_batch') as instruct:
+                     patch_family(_TP_FAMILY, 'instruct_batch') as instruct:
                     with self.assertRaisesRegex(RuntimeError, 'Invalid three-pass checkpoint'):
                         tp.run_three_pass(delivery_client(), 'fixture', source, params, 8,
                                           output_path=output, collect_all_failures=True)
@@ -821,7 +826,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                 output, fp, 'segment_failed', [self._row('First.')], 1, [], [],
                 ['clean', 'fail'], segment_chunk_counts=[1])
             with contextlib.redirect_stdout(io.StringIO()), \
-                 patch.object(tp, 'segment_chunk_adaptively',
+                 patch_family(_TP_FAMILY, 'segment_chunk_adaptively',
                               side_effect=lambda c, m, ch, p, **kw: [{'type': 'NARRATOR', 'text': ch}]):
                 resumed = tp.run_three_pass(delivery_client(), 'fixture', source, params, 8, output_path=output)
             self.assertEqual(['First.', 'Second.', 'Third.', 'Fourth.'], [r['text'] for r in resumed])
@@ -853,7 +858,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     return row_builder(chunk)
 
                 with contextlib.redirect_stdout(io.StringIO()), \
-                     patch.object(tp, 'segment_chunk_adaptively', side_effect=first_run):
+                     patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=first_run):
                     tp.run_three_pass(delivery_client(), 'fixture', source, params, chunk_size,
                                       output_path=output, collect_all_failures=True)
                 cp_path = Path(tp.three_pass_checkpoint_path(output))
@@ -866,7 +871,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                 started = []
                 if expect_ok:
                     with contextlib.redirect_stdout(io.StringIO()), \
-                         patch.object(tp, 'segment_chunk_adaptively',
+                         patch_family(_TP_FAMILY, 'segment_chunk_adaptively',
                                       side_effect=lambda c, m, ch, p, **kw: row_builder(ch)):
                         resumed = tp.run_three_pass(
                             delivery_client(), 'fixture', source, params, chunk_size,
@@ -874,7 +879,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                             on_run_start=lambda state, _plan: started.append(state))
                     self.assertEqual(['recovered'], started)
                     return resumed, chunks
-                with patch.object(tp, 'segment_chunk_adaptively') as segment:
+                with patch_family(_TP_FAMILY, 'segment_chunk_adaptively') as segment:
                     with self.assertRaisesRegex(RuntimeError, 'Invalid three-pass checkpoint'):
                         tp.run_three_pass(
                             delivery_client(), 'fixture', source, params, chunk_size,

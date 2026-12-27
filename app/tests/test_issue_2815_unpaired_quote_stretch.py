@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pass_quality as pq
 import three_pass_generate as tp
 from generate_script import LLMGenParams
+import sylphiette_segment_step
 
 
 PLAN = "parse_agreement_quote_roles_bounded_splits"
@@ -135,11 +136,11 @@ class MirrorOpenerTests(unittest.TestCase):
     def test_the_repair_helper_takes_the_mirror_predicate(self):
         row = "”That you think so.”"
         chunk = f"She said.\n\n{row}\n\nEnd."
-        self.assertTrue(tp._is_row_mark_paragraph_final_closer(chunk, row, 0, pq.is_paragraph_initial_opener))
-        self.assertFalse(tp._is_row_mark_paragraph_final_closer(chunk, row, 0))
+        self.assertTrue(sylphiette_segment_step._is_row_mark_paragraph_final_closer(chunk, row, 0, pq.is_paragraph_initial_opener))
+        self.assertFalse(sylphiette_segment_step._is_row_mark_paragraph_final_closer(chunk, row, 0))
         # A copy that is not at a paragraph start fails the predicate.
         chunk = f"She said.\n\n{row}\n\nShe said {row}"
-        self.assertFalse(tp._is_row_mark_paragraph_final_closer(chunk, row, 0, pq.is_paragraph_initial_opener))
+        self.assertFalse(sylphiette_segment_step._is_row_mark_paragraph_final_closer(chunk, row, 0, pq.is_paragraph_initial_opener))
 
 
 class UnpairedStretchTests(unittest.TestCase):

@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from generate_script import LLMGenParams
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class InstructionDiagnosticResumeTests(unittest.TestCase):
@@ -17,7 +19,7 @@ class InstructionDiagnosticResumeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output = str(Path(tmp) / 'active.json')
             params = LLMGenParams(max_tokens=500, segmentation='llm')
-            with patch.object(tp, 'segment_chunk') as segment:
+            with patch_family(THREE_PASS_FAMILY, 'segment_chunk') as segment:
                 with self.assertRaisesRegex(RuntimeError, 'checkpoint does not match'):
                     tp.run_three_pass(delivery_client(), 'fixture', 'First narration.', params,
                                       3000, output_path=output, require_matching_checkpoint=True)
@@ -42,9 +44,9 @@ class InstructionDiagnosticResumeTests(unittest.TestCase):
                     failures = []
                 tp._save_three_pass_checkpoint(output,fingerprint,'done',segmented,1,named,annotated,
                                                 diagnostic_failures=failures)
-                with patch.object(tp,'segment_chunk_adaptively') as segment, \
+                with patch_family(THREE_PASS_FAMILY,'segment_chunk_adaptively') as segment, \
                      patch.object(tp,'attribute_batch_voted') as attribute, \
-                     patch.object(tp,'instruct_batch',wraps=tp.instruct_batch) as instruct:
+                     patch_family(THREE_PASS_FAMILY,'instruct_batch',wraps=tp.instruct_batch) as instruct:
                     result = tp.run_three_pass(delivery_client(),'fixture',source,params,3000,
                                                output_path=output,collect_all_failures=True)
                     segment.assert_not_called();attribute.assert_not_called()
@@ -72,7 +74,7 @@ class InstructionDiagnosticResumeTests(unittest.TestCase):
             return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         with tempfile.TemporaryDirectory() as directory:
             output = str(Path(directory,'book.json'))
-            with patch.object(tp,'segment_chunk_adaptively',return_value=segmented):
+            with patch_family(THREE_PASS_FAMILY,'segment_chunk_adaptively',return_value=segmented):
                 first = tp.run_three_pass(client(False),'fixture',source,params,3000,
                     output_path=output,collect_all_failures=True)
             manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
@@ -82,7 +84,7 @@ class InstructionDiagnosticResumeTests(unittest.TestCase):
             self.assertNotIn('instruct_unchecked',first[0])
             self.assertIs(True,first[1]['instruct_unchecked'])
             calls.clear()
-            with patch.object(tp,'segment_chunk_adaptively') as segment, \
+            with patch_family(THREE_PASS_FAMILY,'segment_chunk_adaptively') as segment, \
                  patch.object(tp,'attribute_batch_voted') as attribute:
                 still_failed = tp.run_three_pass(client(None),'fixture',source,params,3000,
                     output_path=output,collect_all_failures=True)
@@ -94,7 +96,7 @@ class InstructionDiagnosticResumeTests(unittest.TestCase):
             self.assertEqual([1],[failure['entry'] for failure in manifest['diagnostic_failures']
                                    if failure['pass'] == 'instruct'])
             calls.clear()
-            with patch.object(tp,'segment_chunk_adaptively') as segment, \
+            with patch_family(THREE_PASS_FAMILY,'segment_chunk_adaptively') as segment, \
                  patch.object(tp,'attribute_batch_voted') as attribute:
                 resumed = tp.run_three_pass(client(True),'fixture',source,params,3000,
                     output_path=output,collect_all_failures=True)

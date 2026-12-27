@@ -60,6 +60,8 @@ from source_normalization import (
     normalize_known_source_corruptions,
 )
 from source_upload_publication import get_retained_epub_path
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 SMIL = "{http://www.w3.org/ns/SMIL}"
 QUOTE = re.compile(r"(“[^”]*”)")
@@ -1552,7 +1554,7 @@ class ReadaloudNormalizationPersistenceTests(unittest.TestCase):
                  patch.object(tp, "load_app_config", return_value=config), \
                  patch.object(tp, "ensure_ideal_settings", return_value=(False, {"context_length": 32768}, "fixture")), \
                  patch.object(tp, "make_run_client", return_value=client), \
-                 patch.object(tp, "DEFAULT_MODEL_PROFILES_PATH", str(Path(__file__).parent.parent / "three_pass_model_profiles.json")):
+                 patch_family(THREE_PASS_FAMILY, "DEFAULT_MODEL_PROFILES_PATH", str(Path(__file__).parent.parent / "three_pass_model_profiles.json")):
                 tp.main()
             manifest = json.loads(Path(tp.three_pass_manifest_path(str(output))).read_text(encoding="utf-8"))
             self.assertEqual("complete", manifest["status"])

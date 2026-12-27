@@ -8,6 +8,8 @@ from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 import elinalise_advanced_personas
 import elinalise_persona_llm
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
 
 class ReviewRegressionTests(unittest.TestCase):
     def test_core_inherits_global_limits_with_cached_client(self):
@@ -39,7 +41,7 @@ class ReviewRegressionTests(unittest.TestCase):
         def attribute(c,m,b,p,**kw):
             sizes.append(len(b))
             return ([{'speaker':'Speaker','text':e['text']} for e in b],None)
-        with patch.object(tp,'attribute_batch_voted',side_effect=attribute),patch.object(tp,'instruct_batch',side_effect=lambda c,m,b,p,**kw:[dict(e,instruct='Neutral.') for e in b]):
+        with patch.object(tp,'attribute_batch_voted',side_effect=attribute),patch_family(THREE_PASS_FAMILY,'instruct_batch',side_effect=lambda c,m,b,p,**kw:[dict(e,instruct='Neutral.') for e in b]):
             entries=tp.run_three_pass(SimpleNamespace(),'fixture',source,params,3000,on_exhaustion='fallback',attribute_context_chars=0)
         self.assertGreater(len(sizes),1);self.assertEqual(20,sum(sizes));self.assertEqual(20,len(entries))
 
@@ -114,13 +116,13 @@ class ReviewFindingFixTests(unittest.TestCase):
         from generate_script import LLMGenParams
         chunk='x'*9000
         # Output estimate (4564) exceeds max_tokens but fits the context.
-        self.assertTrue(tp._rescue_prompt_fits(chunk,'b'*2000,'a'*2000,500,
+        self.assertTrue(sylphiette_segment_step._rescue_prompt_fits(chunk,'b'*2000,'a'*2000,500,
                                                LLMGenParams(max_tokens=4096,context_length=131072)))
-        self.assertFalse(tp._rescue_prompt_fits(chunk,'b'*2000,'a'*2000,500,
+        self.assertFalse(sylphiette_segment_step._rescue_prompt_fits(chunk,'b'*2000,'a'*2000,500,
                                                 LLMGenParams(max_tokens=4096,context_length=6000)))
-        self.assertFalse(tp._rescue_prompt_fits(chunk,'b'*2000,'a'*2000,500,
+        self.assertFalse(sylphiette_segment_step._rescue_prompt_fits(chunk,'b'*2000,'a'*2000,500,
                                                 LLMGenParams(max_tokens=4096,max_input_tokens=1000)))
-        self.assertTrue(tp._rescue_prompt_fits(chunk,'','',500,LLMGenParams(max_tokens=4096)))
+        self.assertTrue(sylphiette_segment_step._rescue_prompt_fits(chunk,'','',500,LLMGenParams(max_tokens=4096)))
 
     def test_setup_migration_does_not_bake_inherited_limits_into_profile(self):
         from routers.system import get_config_local_profile
@@ -178,10 +180,10 @@ class SecondReviewRegressionTests(unittest.TestCase):
                                         get_request_limits({'max_output_tokens':serving.hard_max_tokens},32768))
             self.assertLessEqual(request['max_tokens'],512)
             return [{'type':'NARRATOR','text':'Short source.'}]
-        with patch.object(tp,'call_llm_for_entries',side_effect=dispatch):
+        with patch_family(THREE_PASS_FAMILY,'call_llm_for_entries',side_effect=dispatch):
             for profile in ({},{'max_output_tokens':8000},{'max_output_tokens':256}):
                 client.ensure_active_runtime_profile.return_value={'config':profile,'context_length':32768}
-                result=tp._call_segment(client,'fixture','Short source.','','Short source.',params,
+                result=sylphiette_segment_step._call_segment(client,'fixture','Short source.','','Short source.',params,
                                         'SEGMENT',2,None)
                 self.assertEqual('Short source.',result[0]['text'])
         self.assertEqual([(512,512),(512,512),(256,256)],observed)
@@ -207,7 +209,7 @@ class SecondReviewRegressionTests(unittest.TestCase):
             system,user=tp.get_attribute_sizing_request(b,p,kw.get('roster'),kw.get('neighbor_contexts'),kw.get('surround'))
             get_effective_max_tokens(p.max_tokens,p.context_length,[{'content':system},{'content':user}],p.hard_max_tokens,scale_to_context=False)
             return ([{'speaker':'Speaker','text':e['text']} for e in b],None)
-        with patch.object(tp,'attribute_batch_voted',side_effect=attribute),patch.object(tp,'instruct_batch',side_effect=lambda c,m,b,p,**kw:[dict(e,instruct='Neutral.') for e in b]):
+        with patch.object(tp,'attribute_batch_voted',side_effect=attribute),patch_family(THREE_PASS_FAMILY,'instruct_batch',side_effect=lambda c,m,b,p,**kw:[dict(e,instruct='Neutral.') for e in b]):
             entries=tp.run_three_pass(SimpleNamespace(),'fixture',source,params,3000,on_exhaustion='fail',attribute_context_chars=0)
         self.assertGreater(len(sizes),1)
         self.assertEqual(20,sum(sizes))
@@ -225,7 +227,7 @@ class SecondReviewRegressionTests(unittest.TestCase):
         def attribute(c,m,b,p,**kw):
             sizes.append(len(b))
             return ([{'speaker':'Speaker','text':e['text']} for e in b],None)
-        with patch.object(tp,'attribute_batch_voted',side_effect=attribute),patch.object(tp,'instruct_batch',side_effect=lambda c,m,b,p,**kw:[dict(e,instruct='Neutral.') for e in b]):
+        with patch.object(tp,'attribute_batch_voted',side_effect=attribute),patch_family(THREE_PASS_FAMILY,'instruct_batch',side_effect=lambda c,m,b,p,**kw:[dict(e,instruct='Neutral.') for e in b]):
             tp.run_three_pass(SimpleNamespace(),'fixture',source,params,3000,on_exhaustion='fail',attribute_context_chars=0)
         self.assertEqual([20],sizes)
         params.hard_max_tokens=400

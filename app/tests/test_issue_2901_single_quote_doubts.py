@@ -27,6 +27,8 @@ from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from routers import script
 from three_pass_generate import three_pass_checkpoint_path
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def _rows(*pairs):
@@ -359,7 +361,7 @@ class RecoveryRouteTests(unittest.TestCase):
             with self.subTest(mode=mode, source=text):
                 # Quotes can resolve this chunk without a request. Force the
                 # failure only to create a checkpoint under each run policy.
-                with patch("three_pass_generate.segment_chunk_adaptively", return_value=[]):
+                with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=[]):
                     harness, path, checkpoint = self._failed(text, mode)
                 before = harness.snapshot()
                 response = harness.api("post", "/api/generate_script/inject", {"chunk": 1, "entries": paste})

@@ -9,6 +9,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from generate_script import LLMGenParams
 from script_repair import build_deterministic_repair
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
+import sylphiette_three_pass_checkpoint
 
 
 def _load_orchestration_fixture_cast(names=("ELENA",)):
@@ -418,7 +422,7 @@ class PassHelperTests(unittest.TestCase):
             tp.split_outer_quote_regions(source))
 
     def test_repaired_quote_resolution_is_counted(self):
-        counts = tp._resolution_counts([
+        counts = sylphiette_three_pass_checkpoint._resolution_counts([
             "quote_presegmented", "quote_presegmented_repaired",
             "quote_presegmented_continuation", "quote_continuation_fallback",
             "quote_forced", "quote_forced"])
@@ -579,7 +583,7 @@ class SegmentationModeTests(unittest.TestCase):
     def test_classifier_revision_changes_only_the_lexical_fingerprint(self):
         params = LLMGenParams(segmentation="lexical")
         current = tp.three_pass_fingerprint("text", "m", 3000, params)
-        with patch.object(tp, "LEXICAL_QUOTE_CLASSIFIER_VERSION", 1):
+        with patch_family(THREE_PASS_FAMILY, "LEXICAL_QUOTE_CLASSIFIER_VERSION", 1):
             previous = tp.three_pass_fingerprint("text", "m", 3000, params)
             auto = tp.three_pass_fingerprint(
                 "text", "m", 3000, LLMGenParams(segmentation="auto"))
@@ -596,9 +600,9 @@ class SegmentationModeTests(unittest.TestCase):
         self.assertNotEqual(llm, quotes)
         # the identity every checkpoint before the mode existed was written
         # with: the bool `presegment_quotes`, and no `segmentation` key at all
-        with patch.object(tp, "load_segment_prompts", return_value=("s", "u")), \
-             patch.object(tp, "load_attribute_prompts", return_value=("s", "u")), \
-             patch.object(tp, "load_instruct_prompts", return_value=("s", "u")):
+        with patch_family(THREE_PASS_FAMILY, "load_segment_prompts", return_value=("s", "u")), \
+             patch_family(THREE_PASS_FAMILY, "load_attribute_prompts", return_value=("s", "u")), \
+             patch_family(THREE_PASS_FAMILY, "load_instruct_prompts", return_value=("s", "u")):
             for mode, legacy in (("auto", True), ("llm", False)):
                 seen = {}
                 real = json.dumps
@@ -863,10 +867,10 @@ class EndToEndTests(unittest.TestCase):
 
         for texts in (None, {"system": "Name speakers.", "user": template, "example": ""}):
             with self.subTest(provider=bool(texts)), \
-                 patch.object(tp, "segment_chunk_adaptively", return_value=segmented), \
-                 patch.object(tp, "get_effective_max_tokens", wraps=tp.get_effective_max_tokens) as budget, \
+                 patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=segmented), \
+                 patch_family(THREE_PASS_FAMILY, "get_effective_max_tokens", wraps=tp.get_effective_max_tokens) as budget, \
                  patch.object(tp, "attribute_batch_voted", side_effect=attribute) as voted, \
-                 patch.object(tp, "instruct_batch", side_effect=lambda c, m, batch, p, **kw: [
+                 patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda c, m, batch, p, **kw: [
                      {**entry, "instruct": "Quiet."} for entry in batch]):
                 entries = tp.run_three_pass(object(), "m", source, params, chunk_size=6000,
                                             attribute_prompt_texts=texts)
@@ -990,10 +994,10 @@ class EndToEndTests(unittest.TestCase):
             observed["roster"] = list(kwargs["roster"])
             return named, [1.0]
 
-        with patch.object(tp, "segment_chunk_adaptively",
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively",
                           return_value=segmented), \
              patch.object(tp, "attribute_batch_voted", side_effect=attribute), \
-             patch.object(tp, "instruct_batch", return_value=instructed):
+             patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=instructed):
             entries = tp.run_three_pass(
                 object(), "m", source,
                 LLMGenParams(max_tokens=500, temperature=0.1),
@@ -1016,10 +1020,10 @@ class EndToEndTests(unittest.TestCase):
         def instruct(_client, _model, batch, _params, **_kwargs):
             return [{**entry, "instruct": "Natural."} for entry in batch]
 
-        with patch.object(tp, "segment_chunk_adaptively",
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively",
                           return_value=segmented), \
              patch.object(tp, "attribute_batch_voted", side_effect=attribute), \
-             patch.object(tp, "instruct_batch", side_effect=instruct):
+             patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=instruct):
             entries = tp.run_three_pass(
                 object(), "m", source,
                 LLMGenParams(max_tokens=500, temperature=0.1),
@@ -1069,9 +1073,9 @@ class CheckpointTests(unittest.TestCase):
         source = '"..."'
         segmented = [{"type": "SPOKEN", "text": "..."}]
         params = LLMGenParams(max_tokens=500, temperature=0.1)
-        with patch.object(tp, "segment_chunk_adaptively", return_value=segmented), \
-             patch.object(tp, "attribute_batch") as attribute, \
-             patch.object(tp, "instruct_batch") as instruct:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=segmented), \
+             patch_family(THREE_PASS_FAMILY, "attribute_batch") as attribute, \
+             patch_family(THREE_PASS_FAMILY, "instruct_batch") as instruct:
             entries = tp.run_three_pass(
                 _client_returning([]), "m", source, params, chunk_size=6000)
         attribute.assert_not_called()
@@ -1083,8 +1087,8 @@ class CheckpointTests(unittest.TestCase):
         params = LLMGenParams(max_tokens=500, temperature=0.1)
         successful = [{"type": "NARRATOR", "text": "Second paragraph."}]
         with tempfile.TemporaryDirectory() as d, \
-             patch.object(
-                 tp, "segment_chunk_adaptively", side_effect=[None, successful]), \
+             patch_family(
+                 THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=[None, successful]), \
              patch.object(tp, "should_rescue_with_context", return_value=False):
             out = os.path.join(d, "book.json")
             entries = tp.run_three_pass(
@@ -1104,8 +1108,8 @@ class CheckpointTests(unittest.TestCase):
                      {"type": "SPOKEN", "text": "Second."}]
         params = LLMGenParams(max_tokens=500, temperature=0.1)
         with tempfile.TemporaryDirectory() as d, \
-             patch.object(tp, "segment_chunk_adaptively", return_value=segmented), \
-             patch.object(tp, "attribute_batch", side_effect=tp.PassExhausted):
+             patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=segmented), \
+             patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=tp.PassExhausted):
             out = os.path.join(d, "book.json")
             entries = tp.run_three_pass(
                 _client_returning([]), "m", source, params, chunk_size=6000,
@@ -1128,8 +1132,8 @@ class CheckpointTests(unittest.TestCase):
             return [{**entry, "instruct": tp.default_instruct(entry)} for entry in batch]
 
         with tempfile.TemporaryDirectory() as d, \
-             patch.object(tp, "segment_chunk_adaptively", return_value=segmented), \
-             patch.object(tp, "instruct_batch", side_effect=exhaust_instruct):
+             patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=segmented), \
+             patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=exhaust_instruct):
             out = os.path.join(d, "book.json")
             tp.run_three_pass(_client_returning([]), "m", source, params,
                               chunk_size=6000, output_path=out,
@@ -1157,7 +1161,7 @@ class CheckpointTests(unittest.TestCase):
                 with patch.object(tp, "_load_three_pass_checkpoint", return_value=None) as load, \
                      patch.object(tp, "_save_three_pass_checkpoint"), \
                      patch.object(tp, "_write_manifest"), \
-                     patch.object(tp, "segment_chunk", side_effect=RuntimeError("stop after fingerprint")):
+                     patch_family(THREE_PASS_FAMILY, "segment_chunk", side_effect=RuntimeError("stop after fingerprint")):
                     with self.assertRaises(RuntimeError):
                         tp.run_three_pass(None, "m", source, params, 6000, output_path=out)
                     original = load.call_args.args[1]
@@ -1385,7 +1389,7 @@ class SegmentRepairTypeSafetyTests(unittest.TestCase):
                         completions=SimpleNamespace(create=create)))
                     with patch("generate_script.get_response_log_path",
                                return_value=os.path.join(logs, "responses.log")):
-                        out = tp._call_segment(client, "fixture", source,
+                        out = sylphiette_segment_step._call_segment(client, "fixture", source,
                                                "Segment.", source, params,
                                                "SEGMENT", 0, None)
                     self.assertEqual(expected, out)
@@ -1584,26 +1588,26 @@ class BoundedContextJoinTests(unittest.TestCase):
     def test_tail_and_head_join_match_naive_slice(self):
         chunks = [f"chunk{i}_" * 50 for i in range(20)]  # ~300 chars each
         index = 12
-        for window in tp._CONTEXT_RESCUE_WINDOWS:
+        for window in sylphiette_segment_step._CONTEXT_RESCUE_WINDOWS:
             naive_before = "".join(chunks[:index])[-window:]
             naive_after = "".join(chunks[index + 1:])[:window]
-            bounded_before = tp._tail_join(chunks[:index], max(tp._CONTEXT_RESCUE_WINDOWS))[-window:]
-            bounded_after = tp._head_join(chunks[index + 1:], max(tp._CONTEXT_RESCUE_WINDOWS))[:window]
+            bounded_before = sylphiette_segment_step._tail_join(chunks[:index], max(sylphiette_segment_step._CONTEXT_RESCUE_WINDOWS))[-window:]
+            bounded_after = sylphiette_segment_step._head_join(chunks[index + 1:], max(sylphiette_segment_step._CONTEXT_RESCUE_WINDOWS))[:window]
             self.assertEqual(naive_before, bounded_before)
             self.assertEqual(naive_after, bounded_after)
 
     def test_join_bounded_does_not_materialize_whole_book(self):
         chunks = ["x" * 1000 for _ in range(100)]  # 100k-char "book"
-        joined = tp._tail_join(chunks[:50], max(tp._CONTEXT_RESCUE_WINDOWS))
+        joined = sylphiette_segment_step._tail_join(chunks[:50], max(sylphiette_segment_step._CONTEXT_RESCUE_WINDOWS))
         # Only enough trailing chunks to cover the max window, not all 50.
         self.assertLess(len(joined), 50 * 1000)
-        self.assertGreaterEqual(len(joined), max(tp._CONTEXT_RESCUE_WINDOWS))
+        self.assertGreaterEqual(len(joined), max(sylphiette_segment_step._CONTEXT_RESCUE_WINDOWS))
 
 
 class RescueBudgetTests(unittest.TestCase):
     def test_window_fits_returns_true_when_context_unknown(self):
         p = LLMGenParams(max_tokens=500, temperature=0.1)  # context_length None
-        self.assertTrue(tp._rescue_prompt_fits("x" * 100000, "y" * 6000, "", 500, p))
+        self.assertTrue(sylphiette_segment_step._rescue_prompt_fits("x" * 100000, "y" * 6000, "", 500, p))
 
     def test_custom_windows_control_rescue_attempts(self):
         # finding #12: windows are configurable. A single small window means at
@@ -2230,7 +2234,7 @@ class QuoteContextRescueTests(unittest.TestCase):
                     report = kwargs["validate"](entries)
                     reports.append(report)
                     return entries if report["passed"] else []
-                with patch.object(tp, "_call_segment", side_effect=call):
+                with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=call):
                     out = tp.segment_chunk_with_context(None, "m", chunk, 'He said, "', "", params,
                                                         quote_analysis=analysis)
                 self.assertEqual(passes, reports[0]["passed"], reports)
@@ -2253,7 +2257,7 @@ class QuoteContextRescueTests(unittest.TestCase):
                         report = kwargs["validate"](candidate)
                         reports.append(report)
                         return candidate if report["passed"] else []
-                    with patch.object(tp, "_call_segment", side_effect=call):
+                    with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=call):
                         tp.segment_chunk_with_context(None, "m", chunk, context, "", LLMGenParams(segmentation="lexical"),
                                                       quote_analysis=analysis)
                     self.assertEqual(not bleed, reports[0]["passed"], reports)
@@ -2261,7 +2265,7 @@ class QuoteContextRescueTests(unittest.TestCase):
                         self.assertIn("context_bleed", [f["code"] for f in reports[0]["findings"]])
         # Omitted analysis preserves standalone callers and their lexical gate.
         chunk, _, entries = cases[1]
-        with patch.object(tp, "_call_segment", side_effect=lambda *a, **kw:
+        with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=lambda *a, **kw:
                           entries if kw["validate"](entries)["passed"] else []):
             self.assertEqual(entries, tp.segment_chunk_with_context(None, "m", chunk, "", "", LLMGenParams(segmentation="lexical")))
 
@@ -2269,7 +2273,7 @@ class QuoteContextRescueTests(unittest.TestCase):
         chunks = ['He said, "', 'still talking here." He walked away.', "Afterwards."]
         analysis = tp.analyze_outer_quote_regions(chunks[1], initial_depth=1)
         params = LLMGenParams(segmentation="lexical")
-        with patch.object(tp, "segment_chunk_with_context", return_value=[]) as segment:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk_with_context", return_value=[]) as segment:
             self.assertEqual([], tp.rescue_chunk_with_context(None, "m", chunks, 1, params,
                              windows=(10, 100), max_retries=3, quote_analysis=analysis))
         self.assertEqual(2, segment.call_count)
@@ -2296,8 +2300,8 @@ class QuoteContextRescueTests(unittest.TestCase):
             self.assertEqual(0, kwargs["quote_analysis"]["final_depth"])
             raise ReachedRescue()
         records = [{"text": text, "start": 0, "end": len(text)} for text in chunks]
-        with patch.object(tp, "split_into_chunk_records", return_value=records), \
-             patch.object(tp, "segment_chunk_adaptively", side_effect=normal), \
+        with patch_family(THREE_PASS_FAMILY, "split_into_chunk_records", return_value=records), \
+             patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=normal), \
              patch.object(tp, "rescue_chunk_with_context", side_effect=rescue):
             with self.assertRaises(ReachedRescue):
                 tp.run_three_pass(None, "m", "".join(chunks), LLMGenParams(segmentation="lexical"), 6000)

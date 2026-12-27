@@ -14,11 +14,14 @@ from unittest.mock import patch
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from tests.test_three_pass_generate import _load_orchestration_fixture_cast
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 if os.environ.get('THREE_PASS_QUOTE_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_quote_saved', os.environ['THREE_PASS_QUOTE_SOURCE'])
     tp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tp)
+_TP_FAMILY = (tp,) if os.environ.get('THREE_PASS_QUOTE_SOURCE') else THREE_PASS_FAMILY
 
 
 class ThreePassQuoteDecisionTests(unittest.TestCase):
@@ -43,7 +46,7 @@ class ThreePassQuoteDecisionTests(unittest.TestCase):
                 client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
                 output = str(Path(tmp) / 'book.json'); params = LLMGenParams(max_tokens=500, segmentation=mode, structured_output='off')
                 decision = tp.quote_regions_decision
-                with patch.object(tp,'quote_regions_decision', wraps=decision) as gate:
+                with patch_family(_TP_FAMILY,'quote_regions_decision', wraps=decision) as gate:
                     entries = tp.run_three_pass(client,'fixture',source,params,6000,output_path=output,
                                                cast=_load_orchestration_fixture_cast(('ALICE',)))
                 checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())

@@ -24,6 +24,7 @@ from routers import script
 import three_pass_generate
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def _entry(index, text_length):
@@ -77,7 +78,7 @@ class ReviewPackingTests(unittest.TestCase):
     def test_reuses_step2_windowing(self):
         entries = [_entry(i, 7) for i in range(8)]
         original = three_pass_generate.iter_entry_windows
-        with patch.object(three_pass_generate, "iter_entry_windows", wraps=original) as spy:
+        with patch_family(THREE_PASS_FAMILY, "iter_entry_windows", wraps=original) as spy:
             windows = review_script.get_review_entry_windows(
                 entries, {"review_batch_size": 25, "review_target_chars": 30})
             spy.assert_called_once_with(entries, 25, 30)

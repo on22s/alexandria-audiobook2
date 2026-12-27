@@ -29,6 +29,7 @@ import ghislaine_book_journal
 import ghislaine_book_workspace_cleanup
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 UNEQUAL = r'zip\(\) argument 2 is (shorter|longer) than argument 1'
 
@@ -82,10 +83,10 @@ class GeneratedScriptTests(unittest.TestCase):
 
         source = ' '.join(row['text'] for row in self.ROWS)
         params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off')
-        with patch.object(three_pass, 'segment_chunk_adaptively', return_value=self.ROWS), \
+        with patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively', return_value=self.ROWS), \
              patch.object(three_pass, 'attribute_batch_voted', side_effect=speakers), \
-             patch.object(three_pass, 'instruct_batch', side_effect=delivery), \
-             patch.object(three_pass, 'BATCH_SIZE', 1), \
+             patch_family(THREE_PASS_FAMILY, 'instruct_batch', side_effect=delivery), \
+             patch_family(THREE_PASS_FAMILY, 'BATCH_SIZE', 1), \
              contextlib.redirect_stdout(io.StringIO()):
             return three_pass.run_three_pass(None, 'fixture', source, params, 6000,
                                              output_path=self.output, attribute_batch_size=1)
@@ -120,7 +121,7 @@ class GeneratedScriptTests(unittest.TestCase):
         rows = [{'speaker': 'NARRATOR', 'text': row['text'], 'instruct': 'Plain.', 'instruct_unchecked': True}
                 for row in self.ROWS]
         params = LLMGenParams(max_tokens=500, structured_output='off')
-        with patch.object(three_pass, 'instruct_batch', side_effect=lambda _c, _m, batch, *_a, **_k: batch[:-1]), \
+        with patch_family(THREE_PASS_FAMILY, 'instruct_batch', side_effect=lambda _c, _m, batch, *_a, **_k: batch[:-1]), \
              self.assertRaisesRegex(RuntimeError, 'returned 2 answers for 3 lines. The script was not changed'):
             three_pass.retry_delivery_instructions(None, 'fixture', rows, params)
         self.assertEqual([True] * 3, [row['instruct_unchecked'] for row in rows])

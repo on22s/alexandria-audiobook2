@@ -29,6 +29,7 @@ from utils import atomic_json_write
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 SOURCE = ('"Where is he?" asked Holmes. "Gone," said I. Sherlock Holmes frowned and '
           'looked at the door for a long moment before he spoke again.')
@@ -1703,7 +1704,7 @@ class RecoveryTests(unittest.TestCase):
             output = os.path.join(tmp, "annotated_script.json")
             client = _client_returning([segmented, named])
             with redirect_stdout(io.StringIO()), \
-                    patch.object(three_pass, "instruct_batch", side_effect=unavailable):
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=unavailable):
                 with self.assertRaisesRegex(RuntimeError, "instruct LLM unavailable"):
                     three_pass.run_three_pass(
                         client, "m", source,

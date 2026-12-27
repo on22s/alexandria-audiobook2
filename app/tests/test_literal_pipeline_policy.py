@@ -20,6 +20,8 @@ from project import group_into_chunks, ProjectManager
 from speech_text import get_speech_preparation
 from literal_prompts import LITERAL_RULE, ANNOTATION_SYSTEM, REVIEW_SYSTEM
 from routers.script import GenerateScriptRequest, build_generate_script_command
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def row(text):
@@ -293,7 +295,7 @@ class LiteralPipelinePolicyTests(unittest.TestCase):
                     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply), finish_reason="stop")], usage=None)
                 client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
                 params = generation.LLMGenParams(literal_source_preserving=True, pass1_format="compact", segmentation="llm")
-                with patch.object(three_pass, "segment_chunk_adaptively", return_value=[{"type": "NARRATOR", "text": text}]) as ordinary, \
+                with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=[{"type": "NARRATOR", "text": text}]) as ordinary, \
                         contextlib.redirect_stdout(io.StringIO()):
                     output = three_pass.run_three_pass(client, "fixture", text, params, 1000)
                 self.assertEqual(1 if fallback else 0, ordinary.call_count)
@@ -319,7 +321,7 @@ class LiteralPipelinePolicyTests(unittest.TestCase):
         params = generation.LLMGenParams(literal_source_preserving=True, pass1_format="compact", segmentation="llm", segment_user_prompt_template="{chunk}")
         with tempfile.TemporaryDirectory() as td:
             output = str(Path(td) / "script.json")
-            with patch.object(three_pass, "split_failed_chunk", side_effect=lambda chunk: [left, right] if chunk == text else []), \
+            with patch_family(THREE_PASS_FAMILY, "split_failed_chunk", side_effect=lambda chunk: [left, right] if chunk == text else []), \
                     contextlib.redirect_stdout(io.StringIO()), \
                     self.assertRaisesRegex(RuntimeError, "pass 1 .* failed"):
                 three_pass.run_three_pass(client, "fixture", text, params, len(text) + 100, output_path=output)

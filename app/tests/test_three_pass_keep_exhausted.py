@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 import three_pass_generate as tp
 from generate_script import LLMGenParams
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 DURGAN_LINE = "if he chooses to show enself at\nfairs he’d make his fortune in no time,"
 # Long enough for the attestation gate to apply (MIN_SOURCE_FOR_ATTESTATION),
@@ -304,7 +306,7 @@ class BatchKeepScopeTests(unittest.TestCase):
             seen.update(kwargs)
             raise RuntimeError('fingerprint reached')
 
-        with patch.object(tp, 'three_pass_fingerprint', side_effect=stop):
+        with patch_family(THREE_PASS_FAMILY, 'three_pass_fingerprint', side_effect=stop):
             with self.assertRaisesRegex(RuntimeError, 'fingerprint reached'):
                 tp.run_three_pass(None, "m", "Some source text.", _params(),
                                   chunk_size=6000, keep_scope="batch")
