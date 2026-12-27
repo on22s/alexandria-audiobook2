@@ -4,7 +4,7 @@ Lowest layer of the core.py split (#4261); imports no sibling core modules.
 """
 import re
 import time
-from typing import List, Optional
+from typing import Optional
 
 __all__ = [
     "ETA_TASKS",

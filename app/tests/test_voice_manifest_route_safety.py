@@ -14,6 +14,7 @@ from fastapi import FastAPI, UploadFile
 from fastapi.testclient import TestClient
 
 import core
+import perugius_manifest
 from routers import voice_design as vd
 from tests import test_voice_reference_import as fixtures
 from tests.test_support import can_symlink
@@ -689,7 +690,7 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
             with self.assertRaises(core.ManifestStorageError):
                 core._load_manifest(str(self.designs_manifest), for_update=True)
             self.assertEqual([], core._get_listable_voice_rows(str(self.designs_manifest)))
-        with patch.object(core, "is_link_or_junction", return_value=True):
+        with patch.object(perugius_manifest, "is_link_or_junction", return_value=True):
             with self.assertRaises(core.ManifestStorageError):
                 core._load_manifest(str(self.designs_manifest), for_update=True)
             self.assertEqual([], core._get_listable_voice_rows(str(self.designs_manifest)))
