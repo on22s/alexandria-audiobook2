@@ -119,7 +119,7 @@ def _is_reference_joiner(text, index):
         return True
     if index == 0:
         return False
-    if char in ",，٫٬":
+    if char in ",，٫٬\u00a0\u2007\u2009\u202f":
         return text[index - 1].isdecimal() and text[index + 1].isdecimal()
     return ((char in _TOKEN_POINTS or char in "'’ʼ＇-‐‑－_") and _is_reference_token_char(text[index - 1])
             and _is_reference_token_char(text[index + 1]))
@@ -166,7 +166,8 @@ def _get_reference_word_cut(text, limit):
             while start and _is_number_prefix(text[start - 1]):
                 start -= 1
             joined = True
-    if joined:
+    # A grouping space between words is an ordinary word break.
+    if joined or (start and text[start - 1].isspace()):
         return prefix[:start].rstrip()
     return prefix.rsplit(" ", 1)[0].rstrip()
 
@@ -184,25 +185,33 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     window = text[:max_chars + _REFERENCE_LOOKAHEAD]
     sentence_ends = None
     boundary = None
+    continuing_ellipsis = None
     for match in _REFERENCE_END.finditer(prefix):
         end = match.end()
         if match["stop"]:
+            if match["stop"].endswith(("..", "…")):
+                following = _NEXT_NONSPACE.search(text, end)
+                if following and following[0].islower():
+                    continuing_ellipsis = (match.start("stop"), end)
+                    continue
             if not text[end].isspace():
                 continue
             if sentence_ends is None:
                 sentence_ends = {stop for _, stop in split_sentences(window)}
             if end not in sentence_ends:
                 continue
-            if match["stop"].endswith(("..", "…")):
-                following = _NEXT_NONSPACE.search(text, end)
-                if following and following[0].islower():
-                    continue
         boundary = end
         if not latest_boundary:
             break
     if boundary is not None:
         return prefix[:boundary]
-    return _get_reference_word_cut(text, max_chars)
+    sample = _get_reference_word_cut(text, max_chars)
+    if continuing_ellipsis is not None:
+        start, end = continuing_ellipsis
+        # At the mark itself a space-based cut can also lose the word before it.
+        if len(sample) <= end:
+            return prefix[:start].rstrip()
+    return sample
 
 
 DESIGN_TEXT_MIN_CHARS = 12

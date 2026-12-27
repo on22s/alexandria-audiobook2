@@ -598,6 +598,19 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                         self.assertEqual(expected, validation.get_bounded_sample(
                             prefix + gap + following, len(prefix), latest_boundary=True))
 
+    def test_grouping_spaces_only_join_decimal_digits(self):
+        for space in ("\u00a0", "\u2007", "\u2009", "\u202f"):
+            with self.subTest(space=repr(space)):
+                for left, right in (("Take", "care"), ("Take", "234"), ("123", "more")):
+                    self.assertEqual(left, validation.get_bounded_sample(
+                        left + space + right, len(left) + 2))
+                self.assertEqual("Take good", validation.get_bounded_sample(
+                    "Take good" + space + "care", len("Take good") + 1))
+                amount = "€1" + space + "234,56"
+                self.assertEqual(amount, validation.get_bounded_sample(
+                    amount + " more", len(amount) + 2))
+        self.assertEqual("123", validation.get_bounded_sample("123 456", 5))
+
     def test_punctuation_joins_only_matching_neighbors(self):
         for prefix, token in (("Wait,", "Dr.O’Neil"), ("灯，", "１２．５９"),
                               ("灯'", "well-known"), ("灯-", "Mr.Smith"), ("灯+", "Dr.Smith")):
@@ -610,6 +623,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                     self.assertEqual(token, validation.get_bounded_sample(token + mark + " ", len(token)))
 
     def test_cut_next_to_an_ellipsis_keeps_all_or_none_of_the_dots(self):
+        self.assertEqual("I think", validation.get_bounded_sample("I think...we should leave.", len("I think...w")))
         for prefix in ("灯" * 7, "Wait"):
             for offset in range(5):
                 with self.subTest(prefix=prefix, offset=offset):
@@ -620,7 +634,8 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
     def test_numbered_preview_and_saved_reference_stop_before_the_dotted_token(self):
         prefix = "灯" * 124
         for token in ("12.59", "１２.５９", "１２．５９", "-12.59", "+12.59", "1,234.56",
-                      "Dr.O’Neil", "$12.59", "€1,234.56", "well-known"):
+                      "Dr.O’Neil", "$12.59", "€1,234.56", "well-known",
+                      "€1\u00a0234.56", "€1\u2009234,56", "€1\u202f234,56"):
             with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
                 book = Path(tmp, "annotated_script.json")
                 line = prefix + token + "到了。" + "x" * 300
@@ -885,10 +900,27 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.sampled_from(("...", "…", '...")', "…”")),
+           st.text(alphabet=" \t\n\u00a0\u2009\u202f", min_size=1, max_size=20))
+    @example("...", " " * 300)
+    @example("…", " " * 300)
+    @example(" ...", " ")
+    def test_word_fallback_does_not_restore_a_continuing_ellipsis(self, ending, gap):
+        partial = "I think" + ending
+        line = partial + gap + "we should leave."
+        for limit in (len(partial), len(partial) + 2, len(partial + gap) + 1):
+            self.assertEqual(["I think"], validation.get_design_text_candidates([line], 1, limit))
+            self.assertEqual([partial], validation.get_design_text_candidates(
+                [partial + gap + "Then she left."], 1, limit))
+        # Once the next word fits, keep the ellipsis inside the passage.
+        self.assertEqual(partial + gap + "we", validation.get_bounded_sample(
+            line, len(partial + gap + "we s"), latest_boundary=True))
+
     @given(st.one_of(
         st.lists(st.text(alphabet="aBéñ0123456789", min_size=1, max_size=10),
                  min_size=2, max_size=4).map(".".join),
-        st.from_regex(r"[-+−＋－]?[$€£¥]?[0-9０-９]{1,3}([,，][0-9０-９]{3}){0,2}[.．][0-9０-９]{2}",
+        st.from_regex(r"[-+−＋－]?[$€£¥]?[0-9０-９]{1,3}"
+                      r"([,，\u00a0\u2007\u2009\u202f][0-9０-９]{3}){0,2}[.．][0-9０-９]{2}",
                       fullmatch=True)))
     @example("12.59")
     @example("Mr.Smith")
@@ -911,6 +943,11 @@ class PersonaRefCandidateRules(unittest.TestCase):
     @example("٢٬٥٣٠٫٩٩")
     @example("$12.59")
     @example("€1,234.56")
+    @example("€1\u202f234,56")
+    @example("€1\u00a0234.56")
+    @example("€1\u2009234,56")
+    @example("1\u2007234")
+    @example("1'234.56")
     @example("-£12.59")
     @example("¥−１２．５９")
     @example("$1")
