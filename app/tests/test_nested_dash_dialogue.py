@@ -2855,6 +2855,50 @@ class ContextualDashResumeTests(unittest.TestCase):
                                 quote_resolutions=tp.get_step1_quote_resolutions([source], params), resolutions=["clean"],
                                 segment_chunk_counts=[len(rows)]))
 
+    def test_words_behind_the_tag_of_a_later_quotation_stay_narrated(self):
+        for first, tag, quote, clause, rest in (
+                ("“Go!”", "said Jo.", "“Who is that man?”", "said he,", "looking sternly at Pierre."),
+                ("“Thank you,”", "answered the porter.", "“It’s late,”", "she said,", "when she had gone through the doorway."),
+                ("« Partez ! »", "dit Paul.", "« Restez ! »", "dit-il,", "en regardant la porte."),
+                ("«Иди!»", "сказал Пётр.", "«Стой!»", "крикнул он,", "глядя на дверь."),
+                ("«¡Vete!»", "dijo Juan.", "«¡Nunca!»", "gritó la madre,", "que estaba con la boca abierta.")):
+            source = f"— {first} {tag} {quote} {clause} {rest}"
+            truth = _rows(("S", first), ("N", tag), ("S", quote), ("N", f"{clause} {rest}"))
+            wrong = _rows(("S", first), ("N", tag), ("S", quote), ("N", clause), ("S", rest))
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    params = _auto_params() if mode == "auto" else _llm_params()
+                    params.segmentation = mode
+                    if mode != "llm":
+                        self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], params))
+                        self.assertEqual(truth, tp.segment_chunk_adaptively(_stub_client([wrong]), "stub", source, params))
+                    self.check_worker_and_resume(mode, source, truth, wrong)
+
+    def test_words_outside_a_quoted_speech_are_left_to_the_reply_when_unsettled(self):
+        for source, truth in (
+                # A later dash can go on with the narration or with the speech.
+                ("— “Go!” said Jo. “Now!” — he shouted — and the door closed.",
+                 _rows(("S", "“Go!”"), ("N", "said Jo."), ("S", "“Now!”"), ("N", "he shouted — and the door closed."))),
+                ("—«¡Ahora, ahora!»—gritó Mesía—; y volvió atrás furioso.",
+                 _rows(("S", "«¡Ahora, ahora!»"), ("N", "gritó Mesía—; y volvió atrás furioso."))),
+                ("—«Cosas de ese»—respondía—aludiendo a su marido.",
+                 _rows(("S", "«Cosas de ese»"), ("N", "respondía—aludiendo a su marido."))),
+                # The tag reports the later quotation alone.
+                ("— “I know—” She paused in the doorway. “Let us go down!” she murmured.",
+                 _rows(("S", "“I know—”"), ("N", "She paused in the doorway."), ("S", "“Let us go down!”"), ("N", "she murmured."))),
+                ("— «Adoraban la cebolla». «¡Risum teneatis!» repetía encarándose con el perro, que estaba en el altar.",
+                 _rows(("S", "«Adoraban la cebolla»."), ("S", "«¡Risum teneatis!»"),
+                       ("N", "repetía encarándose con el perro, que estaba en el altar.")))):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    params = _auto_params() if mode == "auto" else _llm_params()
+                    params.segmentation = mode
+                    analysis = tp.get_segment_analysis(source, params)
+                    self.assertIsNone(tp.quote_regions_decision(mode, source, analysis)[0])
+                    kept = tp.segment_chunk_adaptively(_stub_client([truth]), "stub", source, params)
+                    self.assertTrue(kept)
+                    self.assertEqual([row["type"] for row in truth], [row["type"] for row in kept])
+
     def test_a_french_plural_nominal_title_defers_while_plural_speakers_certify(self):
         for source in (
                 "— « Les Échos ! » ont murmuré les noms des témoins.",

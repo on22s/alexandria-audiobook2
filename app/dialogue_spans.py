@@ -4397,7 +4397,11 @@ def _get_quote_first_reading(masked, close, stopped, parts, *, later_quotes=()):
     tagged = len(parts) > 1
     if (tagged and parts[0][2] > gap.end(1)
             and (not gap.group(2) or masked[gap.end(1):parts[0][2]].strip(HORIZONTAL_SPACE + "—–"))):
-        return None if stopped else parts
+        # A clause right behind a later quotation reports that one alone (`“I know—” She paused. “Go!” she
+        # said.`), so the words between them can be narration.
+        last = max((end for _, end in later_quotes if end <= parts[0][2]), default=None)
+        own_tag = last is not None and _QUOTE_TURN_GAP.fullmatch(masked, last, parts[1][1])
+        return None if stopped or own_tag and not own_tag.group(2) else parts
     if not tagged:
         return None
     if gap.group(2):
@@ -4575,6 +4579,13 @@ def get_dash_line_reading(text, start, end):
                         and is_quote_reporting_tag(
                             line[tag:limit], quote_stopped=is_stopped_reporting_quote(line, a, b))):
                     settled = [("SPOKEN", a, gap.end(1)), ("NARRATOR", tag, limit)]
+            elif (settled and len(settled) > 2 and settled[0][2] <= gap.end()
+                    and (dash := _DASH_MARK_RE.search(line, settled[1][1]))):
+                # Behind a quoted speech, a second dash can go on with the narration
+                # (`—«¡Ahora!»—gritó Mesía—; y volvió atrás.`) or with the speech, so the reply decides.
+                settled = [settled[0], ("NARRATOR", settled[1][1], len(line.rstrip(HORIZONTAL_SPACE + "\r")))]
+                ambiguous, tails = True, [(dash.start(), settled[1][2])]
+                first = settled[0][1:]
         elif (settled is None and parts[0][0] == "SPOKEN"
                 and not _QUOTE_TURN_GAP.match(masked, b).group(2)):
             # A period-stopped reporting tag before a second quotation
@@ -4686,6 +4697,16 @@ def get_dash_line_reading(text, start, end):
                             split_parts.append(("NARRATOR", tag_end - len(rest), tag_end))
                             split_ok = True
                     elif not line[qb:sub_parts[0][2]].strip(",;:.!?…"):
+                        if span_idx == len(spans) and len(sub_parts) > 2:
+                            # No quotation follows, so the words behind the tag stay with it
+                            # (`“Now!” said he, looking at Jo.`). Only a later dash can resume the speech.
+                            tag = sub_parts[1][1]
+                            sub_parts = [sub_parts[0], ("NARRATOR", tag, tag_end)]
+                            if dash := _DASH_MARK_RE.search(line, tag, tag_end):
+                                parts = [*split_parts, *sub_parts]
+                                first = parts[0][1:]
+                                ambiguous, tails = True, [(dash.start(), tag_end)]
+                                break
                         split_parts.extend(sub_parts)
                         if span_idx == len(spans):
                             split_ok = not sub_ambiguous

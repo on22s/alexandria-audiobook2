@@ -15975,6 +15975,8 @@
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_spaced_single_dash_french_guillemets_keep_auto_certification"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_speech_resumes_behind_a_clause_that_holds_a_title"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_the_clause_behind_a_quotation_that_opens_the_turn_is_never_speech"
+    , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_words_behind_the_tag_of_a_later_quotation_stay_narrated"
+    , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_words_outside_a_quoted_speech_are_left_to_the_reply_when_unsettled"
     , "tests.test_nested_dash_dialogue.DashTurnEvidenceTests.test_a_clause_outside_the_quotation_still_proves_dash_dialogue"
     , "tests.test_nested_dash_dialogue.DashTurnEvidenceTests.test_a_credit_beside_a_real_dash_turn_is_not_certified_as_speech"
     , "tests.test_nested_dash_dialogue.DashTurnEvidenceTests.test_a_credit_or_list_with_a_title_and_no_other_marks_stays_narration"
