@@ -807,6 +807,108 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             self._assert_auto_variants("ru", passage)
 
+    def test_bulgarian_hard_sign_and_particles_outweigh_shared_words(self):
+        for text in (
+            "Вчера тя съобщи на брат си, че около дома е тихо и никой не играе на карти.",
+            "Вчера вечер тихо си стояхме в стаята. Около печката беше топло, а ние тримата "
+            "пихме чай и говорихме за лятото. Всички почти веднага заспахме.",
+            "Вчера вечер тя съобщи новината на всички, после тихо се прибра дома.",
+            "Тя разказа как вчера вечер валя до полунощ.",
+            "Как звучат думите в книгата?",
+            "Как много хора бяха дошли вчера?",
+            "Как звучала песента вчера?",
+            "Как там произнасят «договор»?",
+            "Вчера вечер около дома мина стар съученик на брат ми.",
+            "Вчера вечер около дома раздаваха вестника на местния съюз.",
+            "Вчера вечер около дома водачите получиха съответно три и пет точки.",
+            "Вчера вечер радиото съобщи новината тихо около полунощ.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Он объявил, что подъезд закрыт, а подъём на объект запрещён.")
+
+    def test_one_ambiguous_bulgarian_word_can_also_be_russian(self):
+        for text in (
+            "Она после урока у Се отдыхала и не скучала.",
+            "Она поёт высокую ноту си.",
+            "Как там солнце било прямо в глаза!",
+            "Она после концерта ждала Е. Иванова.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Вчера около дома си той каза, че е тихо.")
+
+    def test_bulgarian_signs_need_enough_independent_russian_context(self):
+        ticket = "Велико Търново. Два билета по три лева."
+        self._assert_auto_variants("off", ticket + " Он сказал, что пора.")
+        self._assert_auto_variants("ru", ticket + " Он сказал, что уже пора.")
+        self._assert_auto_variants("off", ticket + " Съюз на артистите. Он сказал, что уже пора.")
+
+    def test_russian_questions_use_two_distinct_words_without_a_topic_list(self):
+        for text in (
+            "Как там громко звучала песня?",
+            "Как там болото замерзло?",
+            "Как там золото заблестело?",
+            "Как там варят суп повара?",
+            "Как там произносят «договор»?",
+            "Как там говорят договор?",
+            "Как там звучит песня края?",
+            "Как там твоя младшая сестра?",
+            "Как там поживает твой брат?",
+            "Как там рабочие строят дом?",
+        ):
+            self._assert_auto_variants("ru", text)
+
+    def test_short_russian_narration_can_quote_a_bulgarian_question(self):
+        for text in (
+            "Он сказал: «Как се пише договор?» и улыбнулся.",
+            "Как там звучит «Как се пише договор?» по-русски?",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Тя попита: «Как там твоя младшая сестра?»")
+        self._assert_auto_variants("off", "Там написано: «Ти си тук\nсега».")
+
+    def test_two_distinct_marked_words_can_support_short_russian_prose(self):
+        for text in (
+            "Серые тучи закрыли солнце.",
+            "Белая берёза укрылась снегом.",
+            "Сёстры мыли окна, брат вытирал пыль.",
+            "Крылья бабочки ярко блестели, стёкла звенели.",
+            "Брат мыл крыльцо, а сестра вытерла стол.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Серые, серые, серые, серые.")
+        self._assert_auto_variants("off", "Ээж эмээ хоёр эм дэлгүүрт явсан.")
+        self._assert_auto_variants("off", "Аав маань гэртээ ирээд, ээжтэйгээ хамт хоол идэв.")
+
+    def test_mongolian_long_vowels_and_dates_disambiguate_multiple_marked_words(self):
+        for ending in (
+            "зам хаагдав.", "гэрээ барив.", "цас орлоо.", "шувууд ирэв.",
+            "цэргийн анги ирэв.", "бид очив.",
+        ):
+            self._assert_auto_variants("off", f"Халхын голын эрэгт {ending}")
+        self._assert_auto_variants("off", "1939 он. Халхын голын эрэгт их цас оров.")
+
+    def test_short_bulgarian_insertions_keep_russian_prompts_for_the_book(self):
+        scene = (
+            "Она долго стояла у окна. Потом зажгла лампу и посмотрела, что лежало на столе. "
+            "Он уже снял пальто, но всё ещё прислушивался к шуму на лестнице. "
+        )
+        for insertion in (
+            "На обложке было написано: «Това е написано за децата». ",
+            "На станции она посмотрела на табличку: «Велико Търново». ",
+            "Поезд остановился в Велико Търново. ",
+            "На вывеске стояло: Това е написано за децата. ",
+        ):
+            with self.subTest(insertion=insertion):
+                book = scene * 55 + insertion + scene * 55
+                self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", book))
+
+    def test_bulgarian_spellings_still_reject_bulgarian_books(self):
+        scene = (
+            "Тя беше там, но братът каза, че това е написано от друг човек. "
+            "Навън валеше дъжд, а той стоеше до прозореца и чакаше да се върне сестра му. "
+        )
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", scene * 150))
+
     def test_bare_parentheses_and_wrapped_closers_in_surnames(self):
         for code, passage in (
             ("es", "El padre de {amb} vive en el valle. El abuelo de {els} vuelve en el tren."),
@@ -1584,6 +1686,25 @@ class AutoPlanningTests(unittest.TestCase):
 
 
 class LanguagePackPropertyTests(unittest.TestCase):
+    @given(st.integers(min_value=1900, max_value=2099), st.sampled_from((" ", "\n", "\n\n")), st.booleans(),
+           st.sampled_from(("Хотод их цас орж зам хаагдав.", "Халхын голд их тулалдаан болов.")))
+    @hyp_example(1939, " ", False, "Хотод их цас орж зам хаагдав.")
+    @hyp_example(1939, " ", False, "Халхын голд их тулалдаан болов.")
+    def test_mongolian_year_and_intensifier_do_not_activate_russian(self, year, gap, upper, sentence):
+        text = f"{year} он.{gap}{sentence}"
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
+    @given(st.sampled_from(("Това е написано за децата", "Това е казано преди години", "Велико Търново")),
+           st.sampled_from(("«»", "„“", '""')), st.integers(min_value=1, max_value=110), st.booleans())
+    @hyp_example("Това е написано за децата", "«»", 55, False)
+    @hyp_example("Велико Търново", "«»", 55, False)
+    @hyp_example("Това е казано преди години", "«»", 1, False)
+    def test_one_bulgarian_cue_does_not_erase_strong_russian_evidence(self, quote, marks, copies, upper):
+        before = "Она долго стояла у окна. Потом зажгла лампу и посмотрела, что лежало на столе. "
+        after = "Он уже снял пальто, но всё ещё прислушивался к шуму на лестнице. "
+        text = f"{before * copies}На стене висела табличка: {marks[0]}{quote}{marks[1]}. {after * copies}"
+        self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
     @given(st.sampled_from(("спросила", "прошептала", "воскликнула", "проговорила")),
            st.sampled_from(("«»", "„“", '""')), st.sampled_from((" ", "\n", "\n\n")), st.booleans())
     @hyp_example("спросила", "«»", "\n\n", False)

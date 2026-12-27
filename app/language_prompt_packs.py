@@ -17,6 +17,7 @@ verbatim and quoted-thought/mimicry contracts.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 import hashlib
@@ -56,7 +57,7 @@ _RUSSIAN_LETTERS = frozenset("абвгдеёжзийклмнопрстуфхцч
 _RU_STOPWORDS = frozenset(
     "что это его было был была были уже если сказал сказала подумал подумала ответил ответила "
     "только чтобы потом здесь очень пока сейчас себя меня тебя нее неё них этого этом тоже надо "
-    "нет даже когда через можно нужно сказать я мы вы ты оно их ее всё все мне ему ей этот эта эти "
+    "нет даже когда через можно нужно сказать я мы вы ты оно ее всё все мне ему ей этот эта эти "
     "тот ну вот тогда ведь где кто никто сам еще ещё вместе дома домой сюда тихо сегодня вчера "
     "утром теперь совсем опять тут будет есть ни же бы уж давай раз вдруг всегда потому который "
     "которой кого нам вас вокруг мой три два шёл шла шло шли прошла говорит пишет сидит живёт "
@@ -71,6 +72,7 @@ _RU_STOPWORDS = frozenset(
     "видит бежит идёт гремит стучит чинит заказал купил ушёл пришёл роятся воробей "
     "видел эту написано написала зачем крикнула ребята пишут хочет хочешь каждый почти какой какие".split()
 )
+# Mongolian uses он (year) and их (much). Leave их out of the Russian evidence.
 _RU_SHARED = frozenset("как там она они он после перед между".split())
 _RU_PARTICLES = frozenset(
     "не а и с из к у на в за по во о от до под над об со но без для при или него да так того".split()
@@ -82,6 +84,8 @@ _OTHER_CYRILLIC_WORDS = frozenset(
     "съм работеше дойде беше трябва това като през към преди каза отговори попита тя със ако още "
     "тук всички няма може ще докато защото когато нейната неговата който която което които днес "
     "сутрин пише руски вечерта какво както защо този тези тази вече работят знам казаха всеки "
+    "че е се си ние никой нямало било бяха думата думите песента адвокатите хората децата "
+    "живеят казват четат пишат знаят наричат произнасят "
     # Serbian and Macedonian
     "није који која које зашто већ још смо сте данас нешто писмо уопште апарат одлази отишли "
     "сви брзо полако врло седи спава деца дуго седели свирала веома соби поново након таа тоа "
@@ -90,8 +94,10 @@ _OTHER_CYRILLIC_WORDS = frozenset(
     "вона вони було була але працювала прийде каже щоб гэта яны ужо каля котка сасна чалавек "
     "кожны таксама пасля вельмі сястра працуе працавала сядзела "
     # Mongolian also uses ы and э.
-    "тэр энэ дээр байна гэж байлаа байсан болон нэг түүний юм биш тэгээд хэмээн".split()
+    "тэр энэ дээр байна гэж байлаа байсан болон нэг түүний юм биш тэгээд хэмээн "
+    "маань минь намайг бид байв".split()
 )
+_SHORT_QUOTE_RE = re.compile(r'«[^«»]{1,160}»|„[^„“]{1,160}“|“[^“”]{1,160}”|"[^"]{1,160}"')
 # Project Gutenberg wraps every book, whatever its language, in English notices.
 _BOILERPLATE_START_RE = re.compile(r"\*\*\* ?START OF[^\n]*\n")
 _BOILERPLATE_END_RE = re.compile(r"\*\*\* ?END OF")
@@ -1020,25 +1026,39 @@ def _sanitize_detection_sample(sample: str) -> str:
     return cleaned
 
 
-def _has_russian_evidence(sample: str) -> bool:
-    words = set(_WORD_RE.findall(sample))
+def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
+    tokens = _WORD_RE.findall(sample)
+    words = set(tokens)
+    if including_quotes:
+        # A slice can clip a quotation. When judging the narration, ignore
+        # words that occur mostly inside complete quotations.
+        total = Counter(_WORD_RE.findall(including_quotes))
+        words = {w for w, n in Counter(tokens).items() if 2 * n >= total[w]}
+        # Both languages use написано to introduce quoted text.
+        words.discard("написано")
     stops = words & _RU_STOPWORDS
     shared = words & _RU_SHARED
     rivals = words & _OTHER_CYRILLIC_WORDS
-    # One clear rival can settle a short excerpt. In a book, weigh it
-    # against the surrounding Russian to allow for foreign quotations.
-    if rivals and (len(stops) < 3 or len(stops | shared) <= 2 * len(rivals)):
-        return False
-    if re.search(r"\bе\s+(?:написано|казано)\b", sample):
-        return False
-    # Bulgarian uses ъ as a vowel. Russian also has ъ in words like подъезд.
-    if re.search(r"ъ[бвгджзклмнпрстфхцчшщ]", sample):
+    bulgarian_forms = set(re.findall(r"\bе\s+(написано|казано)\b", sample))
+    # In modern Russian ъ separates a consonant from е, ё, ю or я.
+    # Bulgarian uses it as a vowel, including in съюз (Russian союз).
+    bulgarian_forms.update(w for w in words if "ъ" in w and re.search(r"ъ(?![еёюя])|^съюз", w))
+    if bulgarian_forms:
+        stops -= {"вчера", "вечер", "около", "дома", "тихо", "почти"}
+    elif len(rivals) == 1:
+        # Russian also has the note си, the verb било, initials and names.
+        # Count these ambiguous words only alongside another Bulgarian cue.
+        rivals -= {"е", "се", "си", "че", "било"}
+    # Bulgarian spellings carry more weight than shared vocabulary. Require
+    # extra Russian vocabulary as well, so a short mixed clause stays off.
+    rival_hits = len(rivals) + 2 * len(bulgarian_forms)
+    min_stops = 5 if bulgarian_forms else 3
+    if rival_hits and (len(stops) < min_stops or len(stops | shared) <= 2 * rival_hits):
         return False
     particles = words & _RU_PARTICLES
     if stops and len(stops | shared | particles) >= 2:
         return True
-    # Both Russian and Bulgarian questions often start with как там.
-    if len(shared) >= 2 and (shared != {"как", "там"} or particles):
+    if len(shared) >= 2:
         return True
     # Serbian shares pronouns but uses different prepositions.
     if shared and particles & {"в", "из", "от"}:
@@ -1048,9 +1068,14 @@ def _has_russian_evidence(sample: str) -> bool:
     # Require a word containing a consonant and independent lexical support.
     # Belarusian shares ы and ё but writes і instead of и.
     marked = {w for w in words if re.search("[ыэё]", w) and re.search("[бвгджзклмнпрстфхцчшщ]", w)}
-    if stops or shared:
+    if stops or shared - {"он"}:
         return bool(marked - stops)
-    return bool(marked and particles and "и" in sample)
+    if marked and particles and "и" in sample:
+        return True
+    # No rival could pass the gate above without Russian stopwords. In
+    # their absence, require two distinct words and avoid Mongolian long
+    # vowels and dates. A repeated letter or word cannot qualify.
+    return len(marked) >= 2 and not re.search(r"аа|ээ|оо|уу|ий|\b\d+\s+он\b", sample)
 
 
 def _has_latin_competitor(sample: str, words: list[str], winner: str, score: float) -> bool:
@@ -1169,7 +1194,13 @@ def detect_book_language(text: str | None) -> str:
     if counts["cyrillic"] >= MIN_SCRIPT_LETTERS and counts["cyrillic"] / total >= 0.60:
         if non_russian_cyrillic / counts["cyrillic"] > 0.005:
             return ""
-        return "ru" if _has_russian_evidence(sample.lower()) else ""
+        lowered = sample.lower()
+        if _has_russian_evidence(lowered):
+            return "ru"
+        # A short foreign quotation may outweigh its Russian introduction.
+        # The surrounding prose must qualify independently.
+        narration = _SHORT_QUOTE_RE.sub(" ", lowered)
+        return "ru" if narration != lowered and _has_russian_evidence(narration, including_quotes=lowered) else ""
 
     if counts["latin"] / total < 0.75:
         return ""
