@@ -18,6 +18,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import routers.voices as voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from routers.voices import (
     _direct_source_asset, build_single_voice_proposal, get_voice_rows,
     _apply_voice_save,
@@ -85,8 +87,8 @@ console.log(serialized);
             path.write_text(json.dumps({n: {'type': 'custom', 'voice': 'Ryan'} for n in names}))
             source.write_text(json.dumps(_script(*names)))
             app = FastAPI(); app.include_router(voices.router)
-            with patch.object(voices, 'VOICE_CONFIG_PATH', str(path)), \
-                 patch.object(voices, 'SCRIPT_PATH', str(source)), \
+            with patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(source)), \
                  TestClient(app) as client:
                 snap = client.get('/api/voice_config/snapshot')
                 self.assertEqual(200, snap.status_code, snap.text)
@@ -324,8 +326,8 @@ console.log(JSON.stringify(collected));
             script_path.write_text(json.dumps(_script('ALICE')))
             (root / 'state.json').write_text('{"active_book_id":"book","book_generation":"one"}')
             app = FastAPI(); app.include_router(voices.router)
-            with patch.object(voices, 'VOICE_CONFIG_PATH', str(path)), \
-                 patch.object(voices, 'SCRIPT_PATH', str(script_path)), \
+            with patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script_path)), \
                  TestClient(app) as client:
                 snap = client.get('/api/voice_config/snapshot').json()
                 resp = client.post('/api/voice_config/save', json={
@@ -366,8 +368,10 @@ console.log(JSON.stringify(collected));
             before = {path: path.read_bytes() for path in (script, config, chunks, state)}
             app = FastAPI()
             app.include_router(voices.router)
-            with patch.multiple(voices, SCRIPT_PATH=str(script), VOICE_CONFIG_PATH=str(config),
-                                CHUNKS_PATH=str(chunks)), TestClient(app, raise_server_exceptions=False) as client:
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                    patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                    patch_family(VOICE_ROUTE_MODULES, 'CHUNKS_PATH', str(chunks)), \
+                    TestClient(app, raise_server_exceptions=False) as client:
                 response = client.get('/api/voice_config/snapshot')
             self.assertEqual(400, response.status_code, response.text)
             self.assertIn('finite JSON values', response.json()['detail'])

@@ -100,6 +100,8 @@ class VoiceDraftTests(unittest.TestCase):
         from fastapi import FastAPI
         import uvicorn
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         first=r'''
 (async()=>{const storage=storageFor(process.argv[2]);const a=client(storage,null,{ALICE:{type:'design',description:'large draft '+ 'x'.repeat(70000),seed:'0'}});await a.context.refreshVoiceMetadata();a.context.saveVoicesDebounced();assert.strictEqual(storage.length,1);finished=true;})().catch(error=>{console.error(error);process.exitCode=1;});
 '''
@@ -110,7 +112,7 @@ class VoiceDraftTests(unittest.TestCase):
             root=Path(tmp);script=root/'annotated_script.json';script.write_text('[{"speaker":"ALICE","text":"Source."}]')
             path=root/'voice_config.json';path.write_text('{"ALICE":{"type":"design","description":"initial","persona_voice_audit":{"notes":"keep"}}}')
             (root/'state.json').write_text('{"active_book_id":"novel","book_generation":"one"}')
-            stack.enter_context(patch.object(voices,'SCRIPT_PATH',str(script)));stack.enter_context(patch.object(voices,'VOICE_CONFIG_PATH',str(path)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'SCRIPT_PATH',str(script)));stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'VOICE_CONFIG_PATH',str(path)))
             app=FastAPI();app.include_router(voices.router);sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
             server=create_test_api_server(app)
             thread=threading.Thread(target=lambda:server.run(sockets=[sock]),daemon=True);thread.start()

@@ -9,6 +9,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
 SETUP = r'''
@@ -80,7 +82,7 @@ ctx.API.post=async(url,payload)=>{if(url==='/api/suggest_voices'){return {sugges
             script = Path(root, 'annotated_script.json')
             script.write_text(json.dumps([{'speaker': 'Speaker ' + str(i), 'text': 'line'} for i in range(6)]))
             path.write_text('{}')
-            with patch.object(voices, 'VOICE_CONFIG_PATH', str(path)), patch.object(voices, 'SCRIPT_PATH', str(script)), TestClient(app) as client:
+            with patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)), patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), TestClient(app) as client:
                 def save(row):
                     response = client.post(row['url'], json=row['payload'])
                     self.assertEqual(200, response.status_code, response.text)

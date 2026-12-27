@@ -18,6 +18,8 @@ import core
 import generate_personas as personas
 from persona_validation import DESIGN_COUNT_MAX
 from routers import script, voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 # The module, not its TestCase classes: importing those by name makes discovery run them twice.
 from tests import test_voice_design_text_range as design_tests
 from tests.test_voice_design_text_range import FakeEngine, run_main
@@ -107,7 +109,7 @@ class DesignCountRouteTests(unittest.TestCase):
             before = pending.read_bytes()
             def observe(*_args):
                 observed.append(asyncio.run(script.get_status("persona")))
-            with stack, patch.object(voices, "project_manager", SimpleNamespace(engine=None)), \
+            with stack, patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)), \
                  patch.object(voices, "process_state", states), patch.object(script, "process_state", states), \
                  patch.object(script, "DATA_DIR", tmp), patch.object(core, "DATA_DIR", tmp), \
                  patch.object(script, "is_manual_request_owner_alive", return_value=True), \
@@ -138,7 +140,7 @@ class DesignCountRouteTests(unittest.TestCase):
                 states = {"persona": {"running": False, "cancel": False, "logs": [],
                                       "accepts_manual_requests": capability}}
                 stack, _client = design_tests.DesignLineRouteTests().client(tmp, {"ALICE": {"description": "Bright."}})
-                with stack, patch.object(voices, "project_manager", SimpleNamespace(engine=None)), \
+                with stack, patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)), \
                      patch.object(voices, "process_state", states), patch.object(voices, "check_global_gpu_lock"), \
                      patch.object(voices, "schedule_claimed_background_task", side_effect=RuntimeError("registration failed")):
                     with self.assertRaisesRegex(RuntimeError, "registration failed"):
@@ -150,7 +152,7 @@ class DesignCountRouteTests(unittest.TestCase):
         state = {"persona": {"running": False, "cancel": True, "logs": []}}
         with tempfile.TemporaryDirectory() as tmp:
             stack, client = design_tests.DesignLineRouteTests().client(tmp, {"ALICE": {"description": "Bright."}})
-            with stack, patch.object(voices, "project_manager", SimpleNamespace(engine=None)), \
+            with stack, patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)), \
                  patch.object(voices, "process_state", state), \
                  patch.object(voices, "check_global_gpu_lock"), \
                  patch.object(core, "process_state", state), \

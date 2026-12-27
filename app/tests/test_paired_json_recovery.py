@@ -79,6 +79,8 @@ class PairedJsonRecoveryTests(unittest.TestCase):
         import sys
         import threading
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as tmp:
             first,second=Path(tmp,'config.json'),Path(tmp,'library.json')
             first.write_text('{}');second.write_text('{"casts":{"series":{"members":{}}},"shared":{},"favorites":[]}')
@@ -102,13 +104,13 @@ class PairedJsonRecoveryTests(unittest.TestCase):
             thread=threading.Thread(target=apply)
             try:
                 self.assertEqual('READY',child.stdout.readline().strip())
-                with patch.object(voices,'VOICE_CONFIG_PATH',str(first)), \
-                     patch.object(voices,'VOICE_LIBRARY_PATH',str(second)), \
+                with patch_family(VOICE_ROUTE_MODULES,'VOICE_CONFIG_PATH',str(first)), \
+                     patch_family(VOICE_ROUTE_MODULES,'VOICE_LIBRARY_PATH',str(second)), \
                      patch.object(utils,'file_lock',lock), \
-                     patch.object(voices,'_load_voice_library',side_effect=lambda *,for_update:json.loads(second.read_text())), \
-                     patch.object(voices,'_build_lora_candidates',return_value=[]), \
-                     patch.object(voices,'_script_line_counts',return_value={}), \
-                     patch.object(voices,'get_active_book_id',return_value='fixture'):
+                     patch_family(VOICE_ROUTE_MODULES,'_load_voice_library',side_effect=lambda *,for_update:json.loads(second.read_text())), \
+                     patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',return_value=[]), \
+                     patch_family(VOICE_ROUTE_MODULES,'_script_line_counts',return_value={}), \
+                     patch_family(VOICE_ROUTE_MODULES,'get_active_book_id',return_value='fixture'):
                     thread.start();self.assertTrue(entered.wait(5));self.assertTrue(thread.is_alive())
                     self.assertEqual(before,(first.read_bytes(),second.read_bytes()))
                     child.communicate('release\n',timeout=5);self.assertEqual(0,child.returncode)

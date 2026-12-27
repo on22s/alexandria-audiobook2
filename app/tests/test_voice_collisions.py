@@ -30,6 +30,8 @@ from delivery_clips import get_delivery_clip_problems, get_delivery_clip_views
 import generate_personas as personas
 from project import ProjectManager
 from routers import editor, pronunciation_panel, scripts_library, voice_library, voices as voice_routes
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests.test_batch_style_timeline import get_engine, get_torch
 from tests.test_delivery_clips import NEUTRAL, SHOUT, WHISPER, alice, bind_clips, line
@@ -424,10 +426,13 @@ class RouteCase(unittest.TestCase):
                      acquire_gpu_lock=lambda *_args, **_kwargs: None, llm_is_on_this_gpu=lambda *_args: True)
         for module in (core, editor, pronunciation_panel, voice_routes):
             self.replace(module, process_state=self.states)
-        for module in (editor, pronunciation_panel, voice_library, voice_routes):
+        for module in (editor, pronunciation_panel, voice_library):
             self.replace(module, SCRIPT_PATH=str(self.script))
-        for module in (voice_library, voice_routes):
-            self.replace(module, VOICE_CONFIG_PATH=str(self.config))
+        self.replace(voice_library, VOICE_CONFIG_PATH=str(self.config))
+        for name, value in (("SCRIPT_PATH", str(self.script)), ("VOICE_CONFIG_PATH", str(self.config))):
+            context = patch_family(VOICE_ROUTE_MODULES, name, value)
+            context.__enter__()
+            self.addCleanup(context.__exit__, None, None, None)
         self.addCleanup(self.release_claims)
 
     def replace(self, owner, **values):
@@ -618,7 +623,7 @@ class PersonaRouteTests(RouteCase):
                     self.script.write_text(script, encoding="utf-8")
                 self.assert_started(self.post(body))
         self.write_book(PAIR, ["Jose", "JOSE"])
-        with patch.object(voice_routes, "ensure_book_state", side_effect=TimeoutError("busy")):
+        with patch_family(VOICE_ROUTE_MODULES, "ensure_book_state", side_effect=TimeoutError("busy")):
             self.assert_started(self.post({}))
 
     def test_the_route_asks_about_the_speakers_the_run_covers(self):
@@ -637,7 +642,7 @@ class PersonaRouteTests(RouteCase):
                 (base, {"speaker": "BOB"}, ["BOB"]), (base, {"speaker": "BOB", "new_only": True}, [])):
             with self.subTest(body=body, ages=len(voices["ARTHUR"].get("versions", ()))):
                 self.write_book(voices, script)
-                with patch.object(voice_routes, "require_one_voice_per_person", create=True) as early:
+                with patch_family(VOICE_ROUTE_MODULES, "require_one_voice_per_person", create=True) as early:
                     self.assert_started(self.post(body))
                 with patch.object(personas, "require_one_voice_per_person", create=True) as late:
                     PersonaScriptTests().run_script(voices, script, *self.commands[0][1:])

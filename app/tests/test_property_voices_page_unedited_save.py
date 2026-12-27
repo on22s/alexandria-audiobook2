@@ -18,6 +18,8 @@ from hypothesis import example, given, strategies as st
 
 from project import ProjectManager
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import hypothesis_profile
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -164,9 +166,9 @@ class UneditedVoicesSavePropertyTests(unittest.TestCase):
 
             app = FastAPI()
             app.include_router(voices.router)
-            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(config_path)), \
-                 patch.object(voices, "project_manager", ProjectManager(td)), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config_path)), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", ProjectManager(td)), \
                  TestClient(app) as client:
                 snapshot = client.get("/api/voice_config/snapshot")
                 self.assertEqual(200, snapshot.status_code, snapshot.text)
@@ -203,9 +205,9 @@ class UneditedVoicesSavePropertyTests(unittest.TestCase):
             config_path.write_text(json.dumps({"ANNA": card, "BOB": card}))
             app = FastAPI()
             app.include_router(voices.router)
-            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(config_path)), \
-                 patch.object(voices, "project_manager", ProjectManager(td)), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config_path)), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", ProjectManager(td)), \
                  TestClient(app) as client:
                 snap = client.get("/api/voice_config/snapshot").json()
                 page = subprocess.run(

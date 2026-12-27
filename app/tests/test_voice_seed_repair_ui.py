@@ -8,6 +8,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from repair_voice_config import apply_unseeded_voice_seeds
 from utils import character_voice_seed
 
@@ -43,8 +45,8 @@ class VoiceSeedRepairTests(unittest.TestCase):
         script = root / 'annotated_script.json'
         script.write_text(json.dumps([{'speaker': name, 'text': name} for name in raw]))
         (root / 'state.json').write_text('{"active_book_id":"book","book_generation":"one"}')
-        stack.enter_context(patch.object(voices, 'VOICE_CONFIG_PATH', str(path)))
-        stack.enter_context(patch.object(voices, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
         app = FastAPI(); app.include_router(voices.router)
         return stack.enter_context(TestClient(app)), path, raw
 
@@ -194,8 +196,8 @@ class VoiceSeedValidationAndUseNormalizationTests(unittest.TestCase):
                           encoding="utf-8")
         (root / "state.json").write_text('{"active_book_id":"book","book_generation":"one"}',
                                          encoding="utf-8")
-        stack.enter_context(patch.object(voices, "VOICE_CONFIG_PATH", str(path)))
-        stack.enter_context(patch.object(voices, "SCRIPT_PATH", str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(path)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)))
         app = FastAPI()
         app.include_router(voices.router)
         return stack.enter_context(TestClient(app)), path

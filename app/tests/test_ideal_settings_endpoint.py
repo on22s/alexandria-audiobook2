@@ -132,7 +132,7 @@ class ProfileBackedPreflightWiringTests(unittest.TestCase):
                               ("core", "llm_cfg"),
                               ("review_script", "llm_config"),
                               ("llm_bench", "credentials"),
-                              ("routers.voices", "llm_cfg"),
+                              ("rudeus_voice_suggest", "llm_cfg"),
                               ("routers.system", "cfg")):
             with self.subTest(module=name):
                 module = __import__(name, fromlist=["*"])

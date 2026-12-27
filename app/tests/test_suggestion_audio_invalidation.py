@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import test_cast_audio_invalidation as cast_fixtures
 
 
@@ -19,10 +21,10 @@ class SuggestionAudioInvalidationTests(unittest.TestCase):
                                ('VOICE_CONFIG_PATH', root / 'voices.json'),
                                ('VOICE_LIBRARY_PATH', root / 'library.json'),
                                ('CHUNKS_PATH', root / 'chunks.json')):
-                patches.enter_context(patch.object(voices, key, str(value)))
-            patches.enter_context(patch.object(voices, 'project_manager', manager))
-            patches.enter_context(patch.object(voices, '_script_line_counts', return_value={'Hero': 1}))
-            patches.enter_context(patch.object(voices, '_build_lora_candidates', return_value=[
+                patches.enter_context(patch_family(VOICE_ROUTE_MODULES, key, str(value)))
+            patches.enter_context(patch_family(VOICE_ROUTE_MODULES, 'project_manager', manager))
+            patches.enter_context(patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'Hero': 1}))
+            patches.enter_context(patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[
                 {'adapter_id': 'new', 'type': 'lora'}]))
             client.app.include_router(voices.router)
             yield root, client, manager
@@ -162,7 +164,7 @@ class SuggestionAudioInvalidationTests(unittest.TestCase):
         with self.fixture() as (root, client, _manager):
             paths = [root / 'voices.json', root / 'library.json', root / 'chunks.json']
             before = {path: path.read_bytes() for path in paths}
-            with patch.object(voices, '_script_line_counts', return_value={'Hero': 1, 'Other': 1}):
+            with patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'Hero': 1, 'Other': 1}):
                 response = client.post('/api/suggest_voices/apply_bulk', json={'cast': 'series',
                     'suggestions': {'Hero': {'adapter_id': 'new', 'book_id': 'active-book'},
                                     'Other': {'adapter_id': 'missing', 'book_id': 'active-book'}}})

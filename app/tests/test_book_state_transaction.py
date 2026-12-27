@@ -2275,8 +2275,12 @@ class BookReaderAdmissionTests(unittest.TestCase):
             import core
             with ExitStack() as stack:
                 stack.enter_context(patch.object(core,'DATA_DIR',tmp))
-                for module,values in ((lib,{'SCRIPT_PATH':str(active),'VOICE_CONFIG_PATH':str(voice),'DATA_DIR':tmp,'SCRIPTS_DIR':str(saved),'CHUNKS_PATH':str(root/'chunks.json'),'AUDIOBOOK_PATH':str(root/'audiobook.mp3'),'M4B_PATH':str(root/'audiobook.m4b'),'process_state':{}}),(voices,{'SCRIPT_PATH':str(active),'VOICE_CONFIG_PATH':str(voice)})):
-                    for name,value in values.items():stack.enter_context(patch.object(module,name,value))
+                from tests.refactor_patch_helpers import patch_family
+                from tests.voice_route_family import VOICE_ROUTE_MODULES
+                for name,value in {'SCRIPT_PATH':str(active),'VOICE_CONFIG_PATH':str(voice),'DATA_DIR':tmp,'SCRIPTS_DIR':str(saved),'CHUNKS_PATH':str(root/'chunks.json'),'AUDIOBOOK_PATH':str(root/'audiobook.mp3'),'M4B_PATH':str(root/'audiobook.m4b'),'process_state':{}}.items():
+                    stack.enter_context(patch.object(lib,name,value))
+                for name,value in {'SCRIPT_PATH':str(active),'VOICE_CONFIG_PATH':str(voice)}.items():
+                    stack.enter_context(patch_family(VOICE_ROUTE_MODULES,name,value))
                 stack.enter_context(patch.object(lib,'_get_saved_book_id',return_value='new'))
                 stack.enter_context(intercept_book_publications(books, after=pause_mid_switch))
                 stack.enter_context(patch.object(voices,'_ensure_voice_listing',side_effect=guarded_read))

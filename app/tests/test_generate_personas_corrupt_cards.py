@@ -261,6 +261,8 @@ class DamagedVoiceCardNewOnlyTests(unittest.TestCase):
     def test_refuse_split_persona_run_does_not_swallow_damaged_card_attribute_error(self):
         from core import AppError
         import routers.voices as voices_router
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -280,7 +282,7 @@ class DamagedVoiceCardNewOnlyTests(unittest.TestCase):
                 encoding="utf-8",
             )
             request = SimpleNamespace(new_only=True, advanced=False, state_version="", speaker="", speakers="")
-            with patch.object(voices_router, "SCRIPT_PATH", str(root / "annotated_script.json")):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")):
                 with self.assertRaises(AppError) as caught:
                     voices_router._refuse_split_persona_run(request)
             self.assertEqual(409, caught.exception.status_code)

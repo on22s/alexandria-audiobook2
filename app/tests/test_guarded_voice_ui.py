@@ -63,6 +63,8 @@ holdRead={};const before=context.window._voicesByName.ALICE.config.description;c
         from fastapi import FastAPI
         import uvicorn
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         code=r'''const assert=require('assert'),fs=require('fs'),vm=require('vm');const source=fs.readFileSync(process.argv[1],'utf8'),base=process.argv[2],artifact=process.argv[3];
 const helper=source.slice(source.indexOf('function createSerializedSaveQueue('),source.indexOf('// --- API Helpers ---'));
 const api=source.slice(source.indexOf('const API = {'),source.indexOf('// --- Setup Tab ---'));
@@ -80,7 +82,7 @@ const before=fs.readFileSync(artifact);value={ALICE:{type:'design',description:'
 '''
         with tempfile.TemporaryDirectory() as tmp,ExitStack() as stack:
             root=Path(tmp);script=root/'annotated_script.json';script.write_text('[{"speaker":"ALICE","text":"Original source."}]');path=root/'voice_config.json';path.write_text('{"ALICE":{"type":"design","description":"initial","persona_voice_audit":{"notes":"preserve"}}}');(root/'state.json').write_text('{"active_book_id":"book","book_generation":"one"}')
-            stack.enter_context(patch.object(voices,'SCRIPT_PATH',str(script)));stack.enter_context(patch.object(voices,'VOICE_CONFIG_PATH',str(path)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'SCRIPT_PATH',str(script)));stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'VOICE_CONFIG_PATH',str(path)))
             app=FastAPI();app.include_router(voices.router)
             sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
             server=create_test_api_server(app)

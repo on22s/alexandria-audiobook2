@@ -16,6 +16,8 @@ from hypothesis import example, given, strategies as st
 from book_state_transaction import ensure_book_state
 from project import ProjectManager
 from routers import voices as voices_module
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 import take_retention
 from take_retention import KEY, POLICY, make_retained_take, preserve_retained_takes
 from tests import hypothesis_profile  # noqa: F401 - installs shared profile
@@ -86,8 +88,8 @@ class PreserveRetainedTakesMissingAudioTests(unittest.TestCase):
         manager.save_chunks(rows)
         api = FastAPI()
         api.include_router(voices_module.router)
-        stack.enter_context(patch.object(voices_module, 'SCRIPT_PATH', str(script)))
-        stack.enter_context(patch.object(voices_module, 'VOICE_CONFIG_PATH', str(config)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)))
         client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
         return client, manager, config
 

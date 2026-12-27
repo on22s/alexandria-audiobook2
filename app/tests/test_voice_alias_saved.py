@@ -16,13 +16,15 @@ from unittest.mock import patch
 import generate_personas
 from project import ProjectManager
 from routers import voices as voices_module
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tts import (get_chunk_render_voice_selection, get_chunk_voice_inputs,
                  get_resolved_speaker, resolve_flat_ensemble_members, VoiceAliasResolutionError)
 
 
 def save(voice_path, payload):
     items = {name: voices_module.VoiceConfigItem(**entry) for name, entry in payload.items()}
-    with patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+    with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
         snapshot = voices_module._ensure_voice_snapshot()
         asyncio.run(voices_module.save_voice_config(items, snapshot['revision'], snapshot['book_token']))
     with open(voice_path, encoding="utf-8") as fh:

@@ -10,6 +10,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 import httpx
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from utils import file_lock
 
 
@@ -69,9 +71,9 @@ class VoiceMutationEventLoopTests(unittest.IsolatedAsyncioTestCase):
                 task = None
                 try:
                     self.assertTrue(await asyncio.to_thread(held.wait, 3))
-                    with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                         patch.object(voices, 'VOICE_CONFIG_PATH', str(config)), \
-                         patch.object(voices, 'file_lock', blocked_lock):
+                    with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                         patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                         patch_family(VOICE_ROUTE_MODULES, 'file_lock', blocked_lock):
                         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                                      base_url='http://fixture') as client:
                             task = asyncio.create_task(client.request(method, endpoint, json=payload))
@@ -115,9 +117,9 @@ class VoiceMutationEventLoopTests(unittest.IsolatedAsyncioTestCase):
             guard = threading.Thread(target=watchdog); guard.start()
             task = None
             try:
-                with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                     patch.object(voices, 'VOICE_CONFIG_PATH', str(config)), \
-                     patch.object(voices, '_require_script_speaker', side_effect=read):
+                with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                     patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                     patch_family(VOICE_ROUTE_MODULES, '_require_script_speaker', side_effect=read):
                     task = asyncio.create_task(voices.set_voice_approval(
                         'Hero', voices.VoiceApprovalRequest(persona_status='reviewed')))
                     self.assertTrue(await asyncio.to_thread(attempted.wait, 3))
@@ -145,8 +147,8 @@ class VoiceMutationEventLoopTests(unittest.IsolatedAsyncioTestCase):
                      ('POST', '/api/voices/Hero/approval', {}, 422),
                      ('POST', '/api/voices/Hero/versions', {'version_id': 'bad', 'config': {'type': 'invalid'}}, 422),
                      ('POST', '/api/voices/Hero/persona-voice-audit', {}, 422)]
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                              base_url='http://fixture') as client:
                     for method, endpoint, payload, status in cases:

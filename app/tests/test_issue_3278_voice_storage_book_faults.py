@@ -29,7 +29,11 @@ class VoiceStorageBookFaultTests(unittest.TestCase):
             api = FastAPI()
             api.include_router(voices.router)
             api.add_exception_handler(core.AppError, core.handle_app_error)
-            with patch.multiple(voices, SCRIPT_PATH=str(active), VOICE_CONFIG_PATH=str(config)), TestClient(api) as client:
+            from tests.refactor_patch_helpers import patch_family
+            from tests.voice_route_family import VOICE_ROUTE_MODULES
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(active)), \
+                    patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                    TestClient(api) as client:
                 snapshot = client.get('/api/voice_config/snapshot')
                 self.assertEqual(200, snapshot.status_code, snapshot.text)
                 params = {key: snapshot.json()[key] for key in ('revision', 'book_token')}

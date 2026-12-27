@@ -9,6 +9,8 @@ import core
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
 from core import AppError, get_trait_assignment_metadata
 from routers import voices as voice_routes
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests import test_voice_collisions as collisions
 from tests.test_cast_apply_keeps_voices import BASS, ERIC, TENOR, saved
@@ -40,10 +42,10 @@ class VoiceCase(collisions.CastCase):
     def suggest(self, adapter="new", name="ANNA", notes=None, **extra):
         catalog = [{"adapter_id": item, "type": "lora", "name": item} for item in ("new", "tenor")]
         suggestion = {"adapter_id": adapter, "book_id": "open", "character_style": "calm", "reason": "It fits.", **(notes or {})}
-        with patch.object(voice_routes, "_build_lora_candidates", return_value=catalog), \
-                patch.object(voice_routes, "get_active_book_id", return_value="open"), \
-                patch.object(voice_routes, "VOICE_LIBRARY_PATH", str(self.library)), \
-                patch.object(voice_routes, "_script_line_counts", return_value={"ANNA": 3, "NARRATOR": 3}):
+        with patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=catalog), \
+                patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="open"), \
+                patch_family(VOICE_ROUTE_MODULES, "VOICE_LIBRARY_PATH", str(self.library)), \
+                patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", return_value={"ANNA": 3, "NARRATOR": 3}):
             if isinstance(name, list):
                 return self.send("/api/suggest_voices/apply_bulk", suggestions=dict.fromkeys(name, suggestion), **extra)
             return self.send("/api/suggest_voices/apply", character=name, suggestion=suggestion, **extra)
@@ -198,8 +200,8 @@ class SuggestionTests(VoiceCase):
         before = self.config.read_bytes(), self.library.read_bytes()
         self.assert_refused(self.suggest(cast="series"), "error.voice.cast_settings_damaged", cast="series")
         self.assertEqual(before, (self.config.read_bytes(), self.library.read_bytes()))
-        with patch.object(voice_routes, "VOICE_LIBRARY_PATH", str(self.library)), self.assertRaises(AppError) as refused, \
-                patch.object(voice_routes, "_build_lora_candidates", return_value=[{"adapter_id": "new", "type": "lora", "name": "new"}]):
+        with patch_family(VOICE_ROUTE_MODULES, "VOICE_LIBRARY_PATH", str(self.library)), self.assertRaises(AppError) as refused, \
+                patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[{"adapter_id": "new", "type": "lora", "name": "new"}]):
             voice_routes._suggest_voices_impl(voice_routes.SuggestVoicesRequest(cast="series"))
         self.assertEqual("error.voice.cast_settings_damaged", refused.exception.message_key)
 

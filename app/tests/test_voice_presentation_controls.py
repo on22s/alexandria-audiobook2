@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import test_voice_followups_733 as audio_fixtures
 from tests import test_state_voices_js as ui_fixtures
 
@@ -61,9 +63,9 @@ class VoicePresentationControlTests(unittest.TestCase):
             for name,value in [('SCRIPT_PATH',str(source)),('VOICE_CONFIG_PATH',str(cfg)),
                 ('_build_lora_candidates',lambda **kwargs:[{'adapter_id':'v','name':'Voice','gender':'female','age_group':'adult','description':'low resonant','type':'lora'}]),
                 ('_make_llm_client',lambda **kwargs:(client,'fixture')),('get_current_status',lambda *a,**k:{'context_length':8192})]:
-                stack.enter_context(patch.object(voices,name,value))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES,name,value))
             original=voices._infer_character_traits
-            with patch.object(voices,'_infer_character_traits',wraps=original) as infer:
+            with patch_family(VOICE_ROUTE_MODULES,'_infer_character_traits',wraps=original) as infer:
                 voices._suggest_voices_impl(voices.SuggestVoicesRequest())
             self.assertNotIn('masculine',infer.call_args.args[1])
             self.assertIn('User-confirmed voice presentation: low, masculine resonance',captured['prompt'])

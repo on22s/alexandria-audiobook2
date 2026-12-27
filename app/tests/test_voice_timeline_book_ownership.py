@@ -7,6 +7,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 import httpx
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class VoiceTimelineBookOwnershipTests(unittest.IsolatedAsyncioTestCase):
@@ -16,7 +18,7 @@ class VoiceTimelineBookOwnershipTests(unittest.IsolatedAsyncioTestCase):
             script.write_text('[{"speaker":"Alice","text":"Book A"}]')
             config.write_text(json.dumps({'Alice': {'versions': {'adult': {'type': 'custom', 'voice': 'Ryan'}}, 'version_timeline': [{'from_index': 2, 'version_id': 'adult'}]}}))
             app = FastAPI(); app.include_router(voices.router)
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), patch.object(voices, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 token = voices._ensure_voice_snapshot()['book_token']
                 old_state = await voices.get_voice_state_timeline('Alice')
                 script.write_text('[{"speaker":"Alice","text":"Book B"}]')

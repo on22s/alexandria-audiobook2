@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 def pick(name, ranking=None):
@@ -38,17 +40,17 @@ class VoiceSuggestionProvenanceTests(unittest.TestCase):
             before = (script.read_bytes(), config.read_bytes())
             candidates = [{'adapter_id': 'voice', 'name': 'Voice', 'type': 'lora',
                            'gender': 'unknown', 'age_group': 'unknown', 'description': ''}]
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices, 'VOICE_CONFIG_PATH', str(config)), \
-                 patch.object(voices, '_build_lora_candidates', side_effect=lambda: copy.deepcopy(candidates)), \
-                 patch.object(voices, '_load_voice_library', return_value={'casts': {}, 'shared': {}, 'favorites': []}), \
-                 patch.object(voices, 'get_active_book_id', return_value='book'), \
-                 patch.object(voices, '_script_line_counts', return_value={name: 1 for name in names}), \
-                 patch.object(voices, '_make_llm_client', return_value=(SimpleNamespace(
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                 patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', side_effect=lambda: copy.deepcopy(candidates)), \
+                 patch_family(VOICE_ROUTE_MODULES, '_load_voice_library', return_value={'casts': {}, 'shared': {}, 'favorites': []}), \
+                 patch_family(VOICE_ROUTE_MODULES, 'get_active_book_id', return_value='book'), \
+                 patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={name: 1 for name in names}), \
+                 patch_family(VOICE_ROUTE_MODULES, '_make_llm_client', return_value=(SimpleNamespace(
                      chat=SimpleNamespace(completions=SimpleNamespace(create=create))), 'model')), \
-                 patch.object(voices, 'load_app_config', return_value={}), \
-                 patch.object(voices, 'get_active_llm_config', return_value={}), \
-                 patch.object(voices, 'get_current_status', return_value={}):
+                 patch_family(VOICE_ROUTE_MODULES, 'load_app_config', return_value={}), \
+                 patch_family(VOICE_ROUTE_MODULES, 'get_active_llm_config', return_value={}), \
+                 patch_family(VOICE_ROUTE_MODULES, 'get_current_status', return_value={}):
                 result = voices._suggest_voices_impl(voices.SuggestVoicesRequest())
             self.assertEqual(before, (script.read_bytes(), config.read_bytes()))
         return result, requests

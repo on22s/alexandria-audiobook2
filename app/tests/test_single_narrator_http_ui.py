@@ -187,6 +187,8 @@ class SingleNarratorHttpUiTests(unittest.TestCase):
     def _run_scenario(self, scenario_js, voice_config, *, lose_reply=False):
         from fastapi import FastAPI
         from routers import voices as voices_router_module
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
 
         core_path, voice_path = str(CORE), str(VOICE)
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -199,10 +201,8 @@ class SingleNarratorHttpUiTests(unittest.TestCase):
             config_path.write_text(json.dumps(voice_config))
             (root / 'state.json').write_text(json.dumps(
                 {'active_book_id': 'book', 'book_generation': 'one'}))
-            stack.enter_context(patch.object(
-                voices_router_module, 'SCRIPT_PATH', str(script)))
-            stack.enter_context(patch.object(
-                voices_router_module, 'VOICE_CONFIG_PATH', str(config_path)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config_path)))
 
             app = FastAPI()
 
@@ -485,8 +485,9 @@ assert.strictEqual(saved.BOB.adapter_generation_sha256,'a'.repeat(64),'pin must 
         _stack = _Stack()
         self.addCleanup(_stack.close)
         from routers import voices as _voices_module
-        _stack.enter_context(patch.object(
-            _voices_module, 'LORA_MODELS_DIR', str(_root / 'lora_models')))
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
+        _stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'LORA_MODELS_DIR', str(_root / 'lora_models')))
         scenario = r'''
 context.getSavedAdapterOption=(id)=>id?'<option value="'+id+'" selected>Saved adapter</option>':'';
 context.window._loraModelsCache=[{id:'voice2',adapter_path:'lora_models/voice2'}];

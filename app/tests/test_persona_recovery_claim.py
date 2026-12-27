@@ -12,6 +12,8 @@ import book_state_transaction as books
 import core
 import voice_config_store as voice_store
 from routers import script, voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class PersonaRecoveryClaimTests(unittest.TestCase):
@@ -29,11 +31,13 @@ class PersonaRecoveryClaimTests(unittest.TestCase):
         for owner, name, value in [(core, 'process_state', self.state),
                                    (voices, 'process_state', self.state),
                                    (core, '_task_claims', {}), (core, '_gpu_leases', {}),
-                                   (core, 'DATA_DIR', str(self.root)),
-                                   (voices, 'SCRIPT_PATH', str(self.script)),
-                                   (voices, 'VOICE_CONFIG_PATH', str(self.config))]:
+                                   (core, 'DATA_DIR', str(self.root))]:
             context = patch.object(owner, name, value)
             context.start(); self.addCleanup(context.stop)
+        for name, value in (('SCRIPT_PATH', str(self.script)),
+                            ('VOICE_CONFIG_PATH', str(self.config))):
+            context = patch_family(VOICE_ROUTE_MODULES, name, value)
+            context.__enter__(); self.addCleanup(context.__exit__, None, None, None)
         for context in (patch.object(core, 'acquire_gpu_lock', return_value=None),
                         patch.object(core, 'llm_is_on_this_gpu', return_value=True)):
             context.start(); self.addCleanup(context.stop)

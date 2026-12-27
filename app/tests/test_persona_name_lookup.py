@@ -19,6 +19,8 @@ import generate_personas as gp
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_name, get_voice_card_entry, get_voices_with_kept_names, is_same_person_card
 from routers import voice_library as vl, voices as rv
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.test_voice_candidate_page_save import LINES
 from tests.test_voice_design_text_range import FakeEngine, run_main
 from tests.test_voice_page_unedited_save import FinishedBookCase
@@ -149,9 +151,9 @@ class PersonaRecoverySpellingTests(unittest.TestCase):
             (root / "annotated_script.json").write_text(json.dumps(script), encoding="utf-8")
             (root / "voice_config.json").write_text(json.dumps(voice_config), encoding="utf-8")
             pm = ProjectManager(td)
-            with patch.object(rv, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(rv, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(rv, "project_manager", pm):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", pm):
                 tok = bst.get_book_snapshot_token(
                     bst.get_book_snapshot(td, allow_missing_script=True, include_voices=False)
                 )
@@ -360,11 +362,11 @@ class PersonKeyCollisionAndBatchGroupingTests(unittest.TestCase):
             (root / "voice_library.json").write_text(
                 json.dumps({"favorites": [], "casts": {}, "shared": {}}), encoding="utf-8"
             )
-            with patch.object(rv, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(rv, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(rv, "VOICE_LIBRARY_PATH", str(root / "voice_library.json")), \
-                 patch.object(rv, "_build_lora_candidates", return_value=catalog), \
-                 patch.object(rv, "_make_llm_client", side_effect=RuntimeError("offline")):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_LIBRARY_PATH", str(root / "voice_library.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=catalog), \
+                 patch_family(VOICE_ROUTE_MODULES, "_make_llm_client", side_effect=RuntimeError("offline")):
                 res = rv._suggest_voices_impl(rv.SuggestVoicesRequest())
                 suggestions = res["suggestions"]
                 self.assertEqual(suggestions["Maria"]["adapter_id"], suggestions["MARIA"]["adapter_id"])
@@ -435,9 +437,9 @@ class HeldOutSpellingAndAliasTests(unittest.TestCase):
             (root / "annotated_script.json").write_text(json.dumps(script), encoding="utf-8")
             (root / "voice_config.json").write_text(json.dumps({"JOSÉ": LORA_OAK}), encoding="utf-8")
             pm = ProjectManager(td)
-            with patch.object(rv, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(rv, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(rv, "project_manager", pm):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", pm):
                 tok = bst.get_book_snapshot_token(
                     bst.get_book_snapshot(td, allow_missing_script=True, include_voices=False)
                 )
@@ -594,7 +596,7 @@ class AlternateSpellingPageFlowTests(FinishedBookCase):
     def test_a_suggestion_keeps_the_details_of_the_other_spelling(self):
         self.open_with("Jose", "JOSÉ", {**LORA_OAK, "description": "Warm voice.", "voice_presentation": "male"})
         adapter = {**LORA_ELM, "name": "Dark alto"}
-        with patch.object(rv, "_build_lora_candidates", return_value=[adapter]), patch.object(rv, "_script_line_counts", lambda: {"JOSÉ": len(LINES)}):
+        with patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[adapter]), patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", lambda: {"JOSÉ": len(LINES)}):
             response = self.client.post("/api/suggest_voices/apply", json={"character": "JOSÉ", "suggestion": {"adapter_id": "dark_alto"}})
         self.assertEqual((200, ["JOSÉ"]), (response.status_code, response.json().get("applied")), response.text)
         card = self.read_voices()["JOSÉ"]

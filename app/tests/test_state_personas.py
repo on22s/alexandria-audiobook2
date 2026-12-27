@@ -95,6 +95,8 @@ class StateVoiceApiTests(unittest.TestCase):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         root = Path(directory)
         script = state_script()
         targets = get_persona_state_targets(script)['ARTHUR']
@@ -110,7 +112,7 @@ class StateVoiceApiTests(unittest.TestCase):
         (root / 'state.json').write_text('{"active_book_id":"book","book_generation":"one"}')
         for name, value in [('SCRIPT_PATH', str(root / 'annotated_script.json')),
                             ('VOICE_CONFIG_PATH', str(path)), ('CHUNKS_PATH', str(root / 'chunks.json'))]:
-            stack.enter_context(patch.object(voices, name, value))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
         app = FastAPI(); app.include_router(voices.router)
         client = stack.enter_context(TestClient(app))
         return client, path, targets
@@ -434,11 +436,13 @@ class StateGenerationAdmissionTests(unittest.TestCase):
     def test_targeted_generation_command_and_stale_admission(self):
         from contextlib import ExitStack
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             client, path, targets = self.fixture(directory, stack)
             token = client.get('/api/voice_config/snapshot').json()['book_token']
             stack.enter_context(patch.object(voices, 'check_global_gpu_lock'))
-            stack.enter_context(patch.object(voices, 'project_manager'))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'project_manager'))
             schedule = stack.enter_context(patch.object(voices, 'schedule_claimed_background_task'))
             payload = {'speaker': 'ARTHUR', 'state_version': targets[1]['version_id'], 'book_token': token}
             result = client.post('/api/generate_personas', json=payload)
@@ -477,18 +481,20 @@ class StateGenerationAdmissionTests(unittest.TestCase):
     def test_state_voice_suggestions_use_only_that_states_dialogue_and_persona(self):
         from contextlib import ExitStack
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             client, path, targets = self.fixture(directory, stack)
             token = client.get('/api/voice_config/snapshot').json()['book_token']
             before = path.read_bytes()
             catalog = [{'adapter_id': 'adult_voice', 'name': 'Adult', 'type': 'lora',
                         'gender': 'male', 'age_group': 'adult', 'description': 'Adult natural voice'}]
-            stack.enter_context(patch.object(voices, '_build_lora_candidates', return_value=catalog))
-            stack.enter_context(patch.object(voices, '_make_llm_client', side_effect=RuntimeError('offline fixture')))
-            stack.enter_context(patch.object(voices, '_load_voice_library', return_value={'casts': {}, 'favorites': []}))
-            stack.enter_context(patch.object(voices, '_script_line_counts', return_value={'ARTHUR': 40}))
-            stack.enter_context(patch.object(voices, 'get_active_book_id', return_value='book'))
-            infer = stack.enter_context(patch.object(voices, '_infer_character_traits', wraps=voices._infer_character_traits))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=catalog))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_make_llm_client', side_effect=RuntimeError('offline fixture')))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_load_voice_library', return_value={'casts': {}, 'favorites': []}))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'ARTHUR': 40}))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'get_active_book_id', return_value='book'))
+            infer = stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_infer_character_traits', wraps=voices._infer_character_traits))
             result = voices._suggest_voices_impl(voices.SuggestVoicesRequest(characters=['ARTHUR'],
                         state_version=targets[1]['version_id'], book_token=token))
             self.assertEqual(list(result['suggestions']), ['ARTHUR'])

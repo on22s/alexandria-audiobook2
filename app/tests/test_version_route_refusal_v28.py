@@ -12,6 +12,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from routers import voices as v
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class VersionRouteRefusalTests(unittest.TestCase):
@@ -21,8 +23,8 @@ class VersionRouteRefusalTests(unittest.TestCase):
         state = root / 'state.json'
         script.write_text(json.dumps([{'speaker': 'Hero', 'text': 'Synthetic test.'}]))
         state.write_text(json.dumps({'active_book_id': 'book', 'book_generation': 'one'}))
-        stack.enter_context(patch.object(v, 'SCRIPT_PATH', str(script)))
-        stack.enter_context(patch.object(v, 'VOICE_CONFIG_PATH', str(config)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)))
         app = FastAPI()
         app.include_router(v.router)
         return stack.enter_context(TestClient(app, raise_server_exceptions=False)), script, config, state

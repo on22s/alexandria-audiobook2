@@ -129,6 +129,8 @@ class VoiceNavigationTests(unittest.TestCase):
     def _run(self, scenario, voice_config):
         from fastapi import FastAPI
         from routers import voices as voices_router_module
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
 
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
@@ -140,10 +142,8 @@ class VoiceNavigationTests(unittest.TestCase):
             config_path.write_text(json.dumps(voice_config))
             (root / 'state.json').write_text(json.dumps(
                 {'active_book_id': 'book', 'book_generation': 'one'}))
-            stack.enter_context(patch.object(
-                voices_router_module, 'SCRIPT_PATH', str(script)))
-            stack.enter_context(patch.object(
-                voices_router_module, 'VOICE_CONFIG_PATH', str(config_path)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config_path)))
             app = FastAPI()
 
             @app.get('/api/voice_design/list')

@@ -19,6 +19,8 @@ from config_settings import TTSConfig
 from persona_validation import (get_bounded_sample, get_design_text_candidates,
                                 get_design_text_range, get_selectable_design_texts)
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 LONG_LINE = " ".join(f"Sentence number {index} keeps the lantern lit." for index in range(40))
 
@@ -258,7 +260,7 @@ class DesignLineRouteTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         for name, value in (("SCRIPT_PATH", "script.json"), ("VOICE_CONFIG_PATH", "voice_config.json"),
                             ("CONFIG_PATH", "config.json")):
-            stack.enter_context(patch.object(voices, name, str(Path(tmp, value))))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, str(Path(tmp, value))))
         return stack, TestClient(app)
 
     def test_lists_only_the_speakers_lines_in_range_first(self):
@@ -292,7 +294,7 @@ class DesignLineRouteTests(unittest.TestCase):
         state = {"persona": {"running": False, "cancel": True, "logs": []}}
         with tempfile.TemporaryDirectory() as tmp:
             stack, client = self.client(tmp, {"ALICE": {"description": "Bright."}})
-            with stack, patch.object(voices, "project_manager", SimpleNamespace(engine=None)), \
+            with stack, patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)), \
                  patch.object(voices, "process_state", state), \
                  patch.object(voices, "check_global_gpu_lock") as check, \
                  patch.object(core, "process_state", state), \
@@ -373,14 +375,14 @@ class StateCardDesignTests(unittest.TestCase):
             adult = targets[1]["version_id"]
             for name, value in (("SCRIPT_PATH", "annotated_script.json"), ("VOICE_CONFIG_PATH", "voice_config.json"),
                                 ("CHUNKS_PATH", "chunks.json"), ("CONFIG_PATH", "config.json")):
-                stack.enter_context(patch.object(voices, name, str(Path(tmp, value))))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, str(Path(tmp, value))))
             app = FastAPI(); app.include_router(voices.router)
             client = stack.enter_context(TestClient(app))
             token = client.get("/api/voice_config/snapshot").json()["book_token"]
             listed = client.get("/api/voices/ARTHUR/design_lines", params={"version_id": adult, "book_token": token}).json()
             stale = client.get("/api/voices/ARTHUR/design_lines", params={"version_id": adult, "book_token": "old"})
             scope = {"speaker": "ARTHUR", "state_version": adult, "book_token": token}
-            stack.enter_context(patch.object(voices, "project_manager", SimpleNamespace(engine=None)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)))
             stack.enter_context(patch.object(voices, "process_state", state))
             stack.enter_context(patch.object(core, "process_state", state))
             stack.enter_context(patch.object(core, "_task_claims", {}))

@@ -54,6 +54,8 @@ import generate_personas as gp
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_card, get_speaking_name
 from routers import voice_library as vl, voices as rv
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_identity import get_main_speaker_identity_key, get_speaker_identity_key
 from speaker_traits import get_persona_state_targets
 from tests import hypothesis_profile
@@ -233,10 +235,12 @@ class Book:
     def patched(self):
         paths = {"SCRIPT_PATH": "annotated_script", "VOICE_CONFIG_PATH": "voice_config", "VOICE_LIBRARY_PATH": "voice_library"}
         with contextlib.ExitStack() as stack:
-            for module, names in ((rv, paths), (vl, paths), (core, ["VOICE_LIBRARY_PATH"])):
+            for module, names in ((vl, paths), (core, ["VOICE_LIBRARY_PATH"])):
                 for name in names:
                     stack.enter_context(patch.object(module, name, str(self.root / f"{paths[name]}.json")))
-            stack.enter_context(patch.object(rv, "project_manager", ProjectManager(str(self.root))))
+            for name in paths:
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, str(self.root / f"{paths[name]}.json")))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "project_manager", ProjectManager(str(self.root))))
             stack.enter_context(self.client)
             yield self
 

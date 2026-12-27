@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
 
 
@@ -29,7 +31,7 @@ c._voicesByName.Alice.config.versions={...original,...Object.fromEntries(writes.
             script = Path(tmp, 'annotated_script.json'); config = Path(tmp, 'voice_config.json')
             script.write_text('[{"speaker":"Alice","text":"Synthetic"}]')
             config.write_text(json.dumps({'Alice': {'versions': data['original']}}))
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), patch.object(voices, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 for packet in data['writes']:
                     asyncio.run(voices.save_voice_version('Alice', voices.VoiceVersionRequest(**packet['body'])))
                 asyncio.run(voices.save_version_timeline('Alice', voices.VersionTimelineRequest(points=data['points'])))

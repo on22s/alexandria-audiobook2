@@ -158,9 +158,11 @@ class RouteGuards(unittest.TestCase):
 
     def test_a_speaker_absent_from_the_active_script_is_a_404_and_no_script_a_422(self):
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "annotated_script.json")
-            with mock.patch.object(voices, "SCRIPT_PATH", path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", path):
                 with self.assertRaises(HTTPException) as ctx:
                     voices._require_script_speaker("MARA")
                 self.assertEqual(422, ctx.exception.status_code)

@@ -769,6 +769,8 @@ class BuiltinAdapterCollectionTests(unittest.TestCase):
         import tempfile
         from fastapi import FastAPI
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         script = r"""
 const assert = require('assert');
 const fs = require('fs');
@@ -816,7 +818,7 @@ console.log(JSON.stringify(results));
             path = Path(tmp, "voice_config.json")
             untouched = {"type": "custom", "voice": "Ryan"}
             path.write_text(json.dumps({"OTHER": untouched}))
-            with patch.object(voices, "VOICE_CONFIG_PATH", str(path)), TestClient(app) as client:
+            with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(path)), TestClient(app) as client:
                 for config in configs:
                     snapshot = client.get('/api/voice_config/snapshot').json()
                     response = client.post("/api/save_voice_config", json=config, params={k: snapshot[k] for k in ('revision', 'book_token')})

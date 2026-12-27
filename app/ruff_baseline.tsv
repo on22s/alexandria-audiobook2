@@ -510,10 +510,13 @@ app/routers/voicelab.py	BLE001	f2f6f0a315930ca4	_run - Boundary reports failure 
 app/routers/voicelab.py	BLE001	518118b293c03a97	_safe_config_summary - Boundary reports failure or records an unavailable result.
 app/routers/voicelab.py	BLE001	5bfab2a81ea2a37c	voicelab_get_config - Boundary reports failure or records an unavailable result.
 app/routers/voices.py	B008	09892cae154daddf 9445415e647f2f54 adf3ba6e6960f0cb 42ecf56d770d0f92	Preserve definition-time initialization.
-app/routers/voices.py	B904	48df764f5376bdb1 787eb6ba30a763c6	Preserve exception chains and existing error reporting.
-app/routers/voices.py	B905	701ced25509c75e0 5de46770540a48a8 684ac796f06e5b1f 64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
-app/routers/voices.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
-app/routers/voices.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
+app/routers/voices.py	B905	5de46770540a48a8 684ac796f06e5b1f	Preserve zip truncation until input lengths are checked.
+app/rudeus_voice_delivery.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
+app/rudeus_voice_mutations.py	B905	701ced25509c75e0	Preserve zip truncation until input lengths are checked.
+app/rudeus_voice_save_preview.py	B904	48df764f5376bdb1	Preserve exception chains and existing error reporting.
+app/rudeus_voice_suggest.py	B904	787eb6ba30a763c6	Preserve exception chains and existing error reporting.
+app/rudeus_voice_suggest.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
+app/rudeus_voice_timeline.py	B905	64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
 app/run_spec_receipt.py	B904	8b1d8e498fdbd9fe	Preserve exception chains and existing error reporting.
 app/script_preflight.py	B905	e966e719d593015d 29fb45d15fab067c 28006962eb8442ed	Preserve zip truncation until input lengths are checked.
 app/sentence_gap_report.py	B023	f385f49588721e93 1d7741af69336e6c	Keep loop closure binding pending a lifetime review.

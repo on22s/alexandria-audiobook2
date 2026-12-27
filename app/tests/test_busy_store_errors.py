@@ -18,6 +18,8 @@ import utils
 import voice_storage
 from routers import editor, scripts_library, speaker_review
 from routers import lora, pronunciation_panel as panel, script, voice_design, voice_library, voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import test_voice_library_transactions as transactions
 from tests.test_delivery_clip_design import DESCRIPTION, SAMPLE, design_book
 from utils import file_lock
@@ -317,7 +319,7 @@ class BusyStoreTests(unittest.TestCase):
                         self.assertEqual([kind], [record.exc_info[0] for record in logs.records])
                 for stage in ('check', 'save'):
                     admissions = [fault()] if stage == 'check' else [books.ensure_book_state(book.root), fault()]
-                    with self.subTest(kind=kind, stage=stage), patch.object(voices, 'ensure_book_state', side_effect=admissions):
+                    with self.subTest(kind=kind, stage=stage), patch_family(VOICE_ROUTE_MODULES, 'ensure_book_state', side_effect=admissions):
                         with self.assertLogs(voice_storage.logger, 'WARNING') as logs:
                             response = book.client.post('/api/persona/recover', json=persona)
                             self.assert_book_fault(response, 409, detail)
@@ -372,7 +374,7 @@ class BusyStoreTests(unittest.TestCase):
 
                 if stage == 'check':
                     journal.write_text('{broken')
-                with patch.object(voices, 'ensure_book_state', admit), self.assertLogs(voice_storage.logger, 'WARNING') as logs:
+                with patch_family(VOICE_ROUTE_MODULES, 'ensure_book_state', admit), self.assertLogs(voice_storage.logger, 'WARNING') as logs:
                     response = book.client.post('/api/persona/recover', json=body)
                 self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
                 self.assertEqual([books.BookTransactionError], [record.exc_info[0] for record in logs.records])
@@ -500,11 +502,13 @@ class BusyStoreTests(unittest.TestCase):
                 library, config = root / 'library.json', root / 'voices.json'
                 before = library.read_bytes(), config.read_bytes()
                 url = '/api/suggest_voices/' + action
-                with patch.multiple(voices, VOICE_LIBRARY_PATH=str(library), VOICE_CONFIG_PATH=str(config),
-                                    SCRIPT_PATH=core.SCRIPT_PATH, file_lock=short_lock), \
-                        patch.object(voices, '_script_line_counts', return_value={'Hero': 1}), \
-                        patch.object(voices, '_build_lora_candidates', return_value=[candidate]), \
-                        patch.object(voices, 'get_active_book_id', return_value='active-book'):
+                with patch_family(VOICE_ROUTE_MODULES, 'VOICE_LIBRARY_PATH', str(library)), \
+                        patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                        patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', core.SCRIPT_PATH), \
+                        patch_family(VOICE_ROUTE_MODULES, 'file_lock', short_lock), \
+                        patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'Hero': 1}), \
+                        patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[candidate]), \
+                        patch_family(VOICE_ROUTE_MODULES, 'get_active_book_id', return_value='active-book'):
                     for target, expected in [(root / books.JOURNAL, BOOK_BUSY), (library, LIBRARY_BUSY)]:
                         with self.subTest(target=target.name), file_lock(target):
                             response = client.post(url, json={**body, 'cast': 'series'})
@@ -669,7 +673,10 @@ class BusyStoreTests(unittest.TestCase):
                                   ('get_book_snapshot', OSError(errno.EACCES, 'private', str(book.root / 'secret.json'))),
                                   ('get_book_snapshot', json.JSONDecodeError('private', '', 0)),
                                   ('get_book_snapshot', ValueError('private'))]:
-                with self.subTest(target=target, error=type(error)), patch.object(voices, target, side_effect=error, create=True):
+                import rudeus_voice_common
+                patcher = (patch.object(rudeus_voice_common, target, side_effect=error, create=True) if target == 'open'
+                           else patch_family(VOICE_ROUTE_MODULES, target, side_effect=error))
+                with self.subTest(target=target, error=type(error)), patcher:
                     with self.assertLogs(voices.logger, 'ERROR') as logs:
                         response = book.client.post(url, json=body)
                         self.assertEqual(503, response.status_code, response.text)
