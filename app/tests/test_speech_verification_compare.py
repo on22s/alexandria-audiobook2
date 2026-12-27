@@ -985,7 +985,7 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             result = get_speech_comparison(a, b, reading_break_positions=[pos])
             self.assertEqual(split, bool(get_corroborated_regions(result, result)), (a,b,pos))
 
-    def test_currency_initials_are_contiguous_and_match_the_dollar_code(self):
+    def test_currency_initials_match_the_dollar_code(self):
         from speech_numbers import _SPOKEN_CURRENCIES
         for code, name in _SPOKEN_CURRENCIES.items():
             dotted = ''.join(letter + '.' for letter in code)
@@ -997,12 +997,13 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         for symbol, unit in (('U.S.$5', '5 US dollars'), ('U.S. $5', '5 U.S. dollars'),
                              ('US$5', '5 [pause] U.S. dollars'), ('H.K.$5', '5 Hong Kong dollars'),
                              ('US$5', '5 (U.S. dollars)'), ('US$five', 'five [United States dollars]'),
+                             ('US$5', '5 U. S. dollars'), ('U.S. $5', '5 U. S. dollars'),
                              ('H.K.$5', '5 [Hong Kong dollars]'),
                              ('US$5 million', '5 million United States dollars')):
             self._assert_currency_reading(symbol, unit, split=False)
-        for symbol, unit in (('US$5', '5. U.S. dollars'), ('US$5', '5 U. S. dollars'),
+        for symbol, unit in (('US$5', '5. U.S. dollars'), ('US$5', '5. U. S. dollars'),
                              ('US$5', '5 U.S.. dollars'), ('US$5', '5 U.K. dollars'),
-                             ('U.S.$5', '5. U.S. dollars'), ('U.S. $5', '5 U. S. dollars'),
+                             ('U.S.$5', '5. U.S. dollars'), ('CAD$5', '5 U. S. dollars'),
                              ('U.S.$5', '5 Canadian dollars'), ('U.S. $5', '5. US dollars'),
                              ('CAD$5', '5 U.S. dollars'), ('£5', '5 U.S. dollars'),
                              ('£5', '5 US dollars'), ('£5', '5 Hong Kong dollars'),
@@ -1010,6 +1011,9 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                              ('US$5', '5 C.A.D. dollars'), ('H.K.$5', '5 N.Z. dollars'),
                              ('U. S.$5', '5 U.S. dollars'), ('CAD$5', '5 United States dollars')):
             self._assert_currency_reading(symbol, unit, split=True)
+
+    def test_dotted_unlisted_currency_stays_at_review(self):
+        self._assert_currency_agreement('J$5', '5 J.M.D. dollars', '5 J.M.D. dollars', 0)
 
     def _assert_spoken_insertion(self, first, second, extra):
         regions = get_corroborated_regions(first, second)
@@ -1277,6 +1281,22 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         # The first swap is independent of the code on the second amount.
         self._assert_currency_agreement('£5', '$5–$6 CAD', '$5–$6 AUD', 1)
         self._assert_currency_agreement('£5–£6', '£5–$6 CAD', '£5–$6 AUD', 0)
+
+    def test_grouped_amount_keeps_its_written_dollar_code_for_spoken_units(self):
+        for amount in ("5'000", '5’000', '5\u202f000', '5\u00a0000', '5 000'):
+            with self.subTest(amount=amount):
+                same = f'{amount} New Taiwan dollars'
+                different = f'{amount} Canadian dollars'
+                self._assert_currency_agreement(f'NT${amount}', same, same, 0)
+                self._assert_currency_agreement(f'NT${amount}', different, different, 1)
+
+    def test_hyphenated_minor_amount_keeps_explicit_denomination(self):
+        spelled = '€5 and twenty-five cents'
+        for digits in ('€5 and 25 pence', '€5 and 25 penny'):
+            self._assert_currency_agreement('£5', spelled, digits, 0)
+            self._assert_currency_agreement('£5', digits, spelled, 0)
+        self._assert_currency_agreement('£5', spelled, '€5 and 25 cents', 1)
+        self._assert_currency_agreement('£5', '€5. Twenty-five cents', '€5. 25 pence', 1)
 
     def test_symbol_swaps_keep_recognizers_minor_unit_evidence(self):
         self._assert_currency_agreement('£5 and 25 pence',

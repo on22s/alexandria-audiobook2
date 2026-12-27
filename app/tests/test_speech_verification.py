@@ -91,7 +91,7 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                 (amount.format('£5 million'), amount.format('5 million U.S. dollars'), mismatch),
                 (amount.format('5 million U.S. dollars'), amount.format('CAD$5 million'), mismatch),
                 (amount.format('US$5 million'), amount.format('5 million. U.S. dollars'), mismatch),
-                (amount.format('US$5 million'), amount.format('5 million U. S. dollars'), mismatch),
+                (amount.format('US$5 million'), amount.format('5 million U. S. dollars'), 'review'),
                 (amount.format('5 million, British pounds'), amount.format('£5 million'), 'review'),
                 (amount.format('£5 million'), amount.format('5 million, British pounds'), 'review'),
                 (comma, stopped, mismatch), (stopped, comma, mismatch),

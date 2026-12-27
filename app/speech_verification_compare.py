@@ -64,6 +64,8 @@ _CURRENCY_SIGNS = ('$', '£', '€')
 _NEGATIVE_AMOUNT_SIGNS = '-−－﹣'
 _AMOUNT_SIGNS = _NEGATIVE_AMOUNT_SIGNS + '+＋﹢'
 _INEXACT_AMOUNT_SIGNS = '±∓~≈≃≅≤≥<>'
+_DOTTED_DOLLAR_CODE = rf'(?:[a-zA-Z]\.{_AMOUNT_SPACE}*){{1,2}}[a-zA-Z]\.?'
+_DOTTED_DOLLAR_QUALIFIER = re.compile(_DOTTED_DOLLAR_CODE)
 # Keep even a long run of attached initials together. Across spaces, only
 # scan the two or three initials that can spell a known currency code.
 _DOLLAR_PREFIX = re.compile(rf'(?<![\w.])((?:(?:[^\W_]\.)+|(?:[^\W_]\.{_AMOUNT_SPACE}*){{1,2}})'
@@ -75,7 +77,7 @@ _DOLLAR_CODE_SUFFIX = re.compile(
     rf'(?:[{_AMOUNT_SEPARATORS}]\d+|{_AMOUNT_SPACE}+\d{{2,3}}(?!\d))*'
     rf'[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?'
     rf'(?:{_AMOUNT_SPACE}+(?ai:{"|".join(sorted(_AMOUNT_SCALES))}))?{_AMOUNT_SPACE}+'
-    rf'([a-zA-Z]{{2,3}}|(?:[a-zA-Z]\.{_AMOUNT_SPACE}*){{1,2}}[a-zA-Z]\.?)(?!\w)')
+    rf'([a-zA-Z]{{2,3}}|{_DOTTED_DOLLAR_CODE})(?!\w)')
 # A doubled dash can be a clause break. Only excuse it in a unit reading
 # if the corresponding digits carry the same endpoint sign on both sides.
 _SIGNED_RANGE = re.compile(
@@ -312,10 +314,7 @@ def _has_reading_break(text, start, stop, *, skip_sound_notes=False, currency_un
 
 def _get_currency_amount_start(side, index, break_positions):
     """Locate the amount before deciding whether a dash breaks the reading."""
-    if not index:
-        return None
-    last = side.rows[index - 1][0]
-    if not (last.isnumeric() or last in _AMOUNT_WORDS):
+    if not index or not _is_amount_start(side.rows, index - 1):
         return None
     text = side.text
     positions = [i for i in range(index) if not side.notes[i]]
@@ -326,7 +325,8 @@ def _get_currency_amount_start(side, index, break_positions):
         prior, _, end = rows[amount - 1]
         gap = text[end:start]
         # Digit groups and decimal points belong to one number.
-        if gap in ('.', ',') and word.isdigit() and prior.isdigit():
+        space_group = len(gap) == 1 and unicodedata.category(gap) == 'Zs' and len(word) == 3
+        if (gap in ('.', ',') or space_group) and word.isdigit() and prior.isdigit():
             amount -= 1
             continue
         dash = gap.strip()
@@ -413,6 +413,8 @@ def _is_amount_start(rows, index):
 def _get_spaced_dollar_code(code):
     # Recognize three-letter codes even when ASR loses the capitals. Keep
     # two-letter words like "us" and unrelated capitals like "NET" as prose.
+    if '.' in code:
+        code = ''.join(code.replace('.', '').split()).upper()
     if len(code) == 3 and code.isascii():
         code = code.upper()
     if code in _DOLLAR_PREFIX_NAMES or code in _OTHER_DOLLAR_SIGN_CODES:
@@ -432,8 +434,7 @@ def _get_dollar_suffixes(text, rows):
             continue
         spelling = match[2]
         dotted = '.' in spelling
-        code = ''.join(spelling.replace('.', '').split()).upper() if dotted else spelling
-        code = _get_spaced_dollar_code(code)
+        code = _get_spaced_dollar_code(spelling)
         if code:
             name = _DOLLAR_PREFIX_NAMES.get(code)
             end = first + (len(code) if dotted else 1)
@@ -556,16 +557,21 @@ def _get_observed_minor_unit(side, index):
     end = side.rows[after - 1][2]
     if after - first > 1 and side.text.startswith('.', end):
         end += 1  # Final period of a dotted code such as C.A.D.
+    previous_word = side.rows[index][0]
     for pos in range(after, len(side.rows)):
         if side.notes[pos]:
             continue
         word, start, stop = side.rows[pos]
         gap = side.text[end:start]
-        if gap.strip(_AMOUNT_SPACES) and not (len(gap) == 1 and gap in _AMOUNT_SEPARATORS):
+        # A hyphen within a spelled amount is not a clause break.
+        hyphenated = (len(gap) == 1 and gap in '-‐‑'
+                      and previous_word in _AMOUNT_WORDS and word in _AMOUNT_WORDS)
+        if (gap.strip(_AMOUNT_SPACES) and not hyphenated
+                and not (len(gap) == 1 and gap in _AMOUNT_SEPARATORS)):
             break
         if word not in ('and', 'plus') and not _is_amount_start(side.rows, pos):
             return _MINOR_CURRENCY_UNITS.get(word)
-        end = stop
+        end, previous_word = stop, word
     return None
 
 
@@ -675,6 +681,10 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
         if not qualifier.isascii() and qualifier.casefold() in _DOLLAR_QUALIFIERS:
             return 'unverified_dollar_qualifier', None
         canonical = _DOLLAR_QUALIFIERS.get(qualifier.casefold())
+        if not canonical and qualifier.endswith('.') and _DOTTED_DOLLAR_QUALIFIER.fullmatch(qualifier):
+            code = _get_spaced_dollar_code(qualifier)
+            if code:
+                canonical = _DOLLAR_PREFIX_NAMES.get(code, code).casefold()
         if canonical:
             # Mask just the abbreviation periods. Keep both surrounding gaps.
             unit_reading = (unit_reading[:unit_at] + qualifier.replace('.', ' ')
