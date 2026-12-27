@@ -141,10 +141,12 @@ spec = importlib.util.spec_from_file_location('isolated_preparer_copy', root / '
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 assert 'isolated_preparer_copy' not in sys.modules
+import zanoba_preparer_runtime as rt
+import zanoba_preparer_transcription as tr
 
-mod.TRANSFORMERS_WHISPER_AVAILABLE = False
-mod.WHISPER_CPP_AVAILABLE = False
-mod.WHISPERX_AVAILABLE = False
+rt.TRANSFORMERS_WHISPER_AVAILABLE = False
+rt.WHISPER_CPP_AVAILABLE = False
+rt.WHISPERX_AVAILABLE = False
 message = mod.get_missing_speech_model_message('en')
 assert message and 'No speech model is installed' in message
 assert '_preparer_transformers_probe' not in sys.modules
@@ -160,10 +162,10 @@ def fake_whisper_cpp(*args, **kwargs):
     return ([{'word': 'ok', 'start': 0.0, 'end': 0.5}], 'en')
 
 import numpy as np
-mod.TRANSFORMERS_WHISPER_AVAILABLE = True
-with patch.object(mod, 'get_whisper_cpp_model', return_value='/tmp/model.bin'), \\
-     patch.object(mod, 'transcribe_with_wav2vec2', side_effect=fake_wav2vec2), \\
-     patch.object(mod, 'transcribe_with_whisper_cpp', side_effect=fake_whisper_cpp):
+rt.TRANSFORMERS_WHISPER_AVAILABLE = True
+with patch.object(tr, 'get_whisper_cpp_model', return_value='/tmp/model.bin'), \\
+     patch.object(tr, 'transcribe_with_wav2vec2', side_effect=fake_wav2vec2), \\
+     patch.object(tr, 'transcribe_with_whisper_cpp', side_effect=fake_whisper_cpp):
     words, lang = mod.choose_and_transcribe(np.zeros(16000, np.float32), 'cpu', 'en')
 assert called == ['wav2vec2', 'whisper_cpp'], called
 assert lang == 'en' and words[0]['word'] == 'ok'

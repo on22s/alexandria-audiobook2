@@ -9,6 +9,9 @@ import numpy as np
 import soundfile as sf
 import mutagen.wave
 from tests import test_preparer_run_state as support
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
 
 p = support.preparer
 
@@ -32,7 +35,7 @@ class PreparerCompletedResumeTests(unittest.TestCase):
                        'speaker': 'ONLY', 'confidence': 1}]
 
     def annotate(self, words, **kwargs):
-        with patch.object(p, 'ensure_run_manifest'), patch.object(p, 'log_gpu_stats'), patch.object(p, 'clear_vram') as cleanup, patch.object(p, '_calculate_chunk_snr', return_value=80):
+        with patch_family((zanoba_preparer_annotation, p), 'ensure_run_manifest'), patch.object(zanoba_preparer_runtime, 'log_gpu_stats'), patch.object(zanoba_preparer_runtime, 'clear_vram') as cleanup, patch.object(zanoba_preparer_annotation, '_calculate_chunk_snr', return_value=80):
             rows = p.annotate_chunks(words, 'unused.gguf', 1, self.samples,
                 resume=True, min_chunk_duration=1, run_identity={'test': 'resume'}, **kwargs)
         cleanup.assert_called_once()
@@ -41,7 +44,7 @@ class PreparerCompletedResumeTests(unittest.TestCase):
     def test_completed_checkpoint_skips_model_but_tags_and_exports_native_audio(self):
         original_checkpoint = (self.work / 'metadata.jsonl').read_bytes()
         sf.write(self.work / 'sample_0001.wav', self.samples[:28800], 24000)
-        with patch.object(p, '_load_llm', side_effect=AssertionError('unused model must not load')) as model:
+        with patch.object(zanoba_preparer_annotation, '_load_llm', side_effect=AssertionError('unused model must not load')) as model:
             rows = self.annotate(self.words)
         model.assert_not_called()
         self.assertEqual(['Done.'], [row['text'] for row in rows])
@@ -58,7 +61,7 @@ class PreparerCompletedResumeTests(unittest.TestCase):
 
     def test_blank_incomplete_and_pre_resume_words_do_not_load_model(self):
         words = [*self.words, {'word': ' ', 'start': 2, 'end': 3}, {'word': 'missing time'}]
-        with patch.object(p, '_load_llm') as model:
+        with patch.object(zanoba_preparer_annotation, '_load_llm') as model:
             self.assertEqual(1, len(self.annotate(words)))
         model.assert_not_called()
 
@@ -67,7 +70,7 @@ class PreparerCompletedResumeTests(unittest.TestCase):
             'choices': [{'message': {'content': 'Remaining.'}}]})
         words = [*self.words, {'word': 'Remaining.', 'start': 1.2, 'end': 2.4,
                               'speaker': 'ONLY', 'confidence': 1}]
-        with patch.object(p, '_load_llm', return_value=llm) as model:
+        with patch.object(zanoba_preparer_annotation, '_load_llm', return_value=llm) as model:
             rows = self.annotate(words)
         model.assert_called_once_with('unused.gguf')
         self.assertEqual(['Done.', 'Remaining.'], [row['text'] for row in rows])
@@ -77,7 +80,7 @@ class PreparerCompletedResumeTests(unittest.TestCase):
 
     def test_invalid_completed_checkpoint_still_fails_before_loading_model(self):
         (self.work / 'sample_0000.wav').unlink()
-        with patch.object(p, '_load_llm') as model:
+        with patch.object(zanoba_preparer_annotation, '_load_llm') as model:
             with self.assertRaises(p.RunStateError):
                 self.annotate(self.words)
         model.assert_not_called()
@@ -88,7 +91,7 @@ class PreparerCompletedResumeTests(unittest.TestCase):
             'choices': [{'message': {'content': 'Remaining.'}}]})
         words = [*self.words, {'word': 'Remaining.', 'start': 1.2, 'end': 2.4,
                               'speaker': 'ONLY', 'confidence': 1}]
-        with patch.object(p, '_load_llm', side_effect=[RuntimeError('primary unavailable'), llm]) as model:
+        with patch.object(zanoba_preparer_annotation, '_load_llm', side_effect=[RuntimeError('primary unavailable'), llm]) as model:
             rows = self.annotate(words, fallback_model_path='fallback.gguf')
         self.assertEqual(['unused.gguf', 'fallback.gguf'], [call.args[0] for call in model.call_args_list])
         self.assertEqual(['Done.', 'Remaining.'], [row['text'] for row in rows])

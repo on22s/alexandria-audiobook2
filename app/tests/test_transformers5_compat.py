@@ -189,7 +189,8 @@ class ModelRevisionsTests(unittest.TestCase):
 
     def test_speaker_models_load_a_fixed_revision(self):
         found = 0
-        for path in (ROOT / "alexandria_preparer_rocm_compatible.py", *app_python_files(ROOT / "tools"),
+        for path in (ROOT / "alexandria_preparer_rocm_compatible.py", *sorted(ROOT.glob("zanoba_preparer_*.py")),
+                     *app_python_files(ROOT / "tools"),
                      *sorted((APP / "experiments").glob("*.py"))):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 wanted = {"Pipeline.from_pretrained": "revision", "EncoderClassifier.from_hparams": "fetch_config"}.get(

@@ -11,6 +11,10 @@ from unittest.mock import Mock, patch
 
 from tests.test_preparer_run_state import preparer
 from alexandria_run_manifest import get_run_identity, RunStateError
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_dataset
+import zanoba_preparer_runtime
 
 
 class AnnotationSummaryTests(unittest.TestCase):
@@ -58,7 +62,7 @@ class AnnotationSummaryTests(unittest.TestCase):
             self.save()
         self.assertEqual(before, self.output.read_bytes())
         self.identity = get_run_identity(self.args)
-        with patch.object(preparer, 'write_json_atomic', side_effect=OSError('publication failed')):
+        with patch_family((zanoba_preparer_annotation, zanoba_preparer_dataset, preparer), 'write_json_atomic', side_effect=OSError('publication failed')):
             with self.assertRaisesRegex(OSError, 'publication failed'):
                 self.save()
         self.assertEqual(before, self.output.read_bytes())
@@ -89,8 +93,8 @@ class AnnotationSummaryTests(unittest.TestCase):
         previous = Path.cwd()
         os.chdir(self.root)
         try:
-            with patch.object(preparer, 'ensure_run_manifest'), patch.object(preparer, '_load_llm', return_value=llm), \
-                 patch.object(preparer, 'log_gpu_stats'), patch.object(preparer, '_calculate_chunk_snr', return_value=80):
+            with patch_family((zanoba_preparer_annotation, preparer), 'ensure_run_manifest'), patch.object(zanoba_preparer_annotation, '_load_llm', return_value=llm), \
+                 patch.object(zanoba_preparer_runtime, 'log_gpu_stats'), patch.object(zanoba_preparer_annotation, '_calculate_chunk_snr', return_value=80):
                 metadata = preparer.annotate_chunks(words, 'mock.gguf', 1, samples,
                     min_chunk_duration=1, batch_size=1, run_identity=self.identity, summary_output=str(self.output))
             report = json.loads(self.output.read_text())

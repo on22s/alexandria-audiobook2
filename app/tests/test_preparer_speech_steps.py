@@ -19,6 +19,8 @@ import numpy as np
 import alexandria_preparer_rocm_compatible as preparer
 import preparer_speaker_packages
 import whisper_cpp_runtime
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 from routers import preparer as routes
 from tests.test_preparer_batch_settings import RouteCase
 from tests.frontend_source import build_frontend_js_dir
@@ -54,7 +56,7 @@ class SpeechCase(unittest.TestCase):
                             ("TRANSFORMERS_WHISPER_AVAILABLE", True), ("WHISPER_CPP_AVAILABLE", True),
                             ("WHISPER_CPP_MODEL", self.english), ("WHISPER_CPP_BIN", str(self.program)),
                             ("LLAMA_CPP_AVAILABLE", True)):
-            self.stack.enter_context(patch.object(preparer, name, value))
+            self.stack.enter_context(patch.object(zanoba_preparer_runtime, name, value))
 
 
 class InstalledModelTests(SpeechCase):
@@ -109,7 +111,7 @@ class InstalledModelTests(SpeechCase):
                                    poll=lambda: 0, wait=lambda timeout=None: 0)
 
         for language in ("ja", "ja-JP", "JA"):
-            with self.subTest(language=language), patch.object(preparer, "start_owned_subprocess", start), \
+            with self.subTest(language=language), patch.object(zanoba_preparer_transcription, "start_owned_subprocess", start), \
                     self.assertLogs(preparer.logger, "INFO") as logs:
                 words, detected = preparer.choose_and_transcribe(np.zeros(16000, np.float32), "cpu", language)
             self.assertEqual(([{"word": "あ", "start": 0.1, "end": 0.9}], "ja"), (words, detected))
@@ -185,11 +187,11 @@ class MissingModelMessageTests(SpeechCase):
 
     def test_an_installation_that_can_do_the_language_gets_no_message(self):
         self.assertIsNone(preparer.get_missing_speech_model_message("en-GB"))
-        with patch.object(preparer, "WHISPERX_AVAILABLE", True):
+        with patch.object(zanoba_preparer_runtime, "WHISPERX_AVAILABLE", True):
             self.assertIsNone(preparer.get_missing_speech_model_message("ja"))
-        with patch.object(preparer, "TRANSFORMERS_WHISPER_AVAILABLE", False):
+        with patch.object(zanoba_preparer_runtime, "TRANSFORMERS_WHISPER_AVAILABLE", False):
             self.assertIsNone(preparer.get_missing_speech_model_message("en"))
-            with patch.object(preparer, "WHISPER_CPP_AVAILABLE", False):
+            with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", False):
                 self.assertIn("No speech model is installed", preparer.get_missing_speech_model_message("en"))
 
     def test_the_guide_has_the_section_that_the_message_names(self):
@@ -197,8 +199,8 @@ class MissingModelMessageTests(SpeechCase):
         self.assertIn("\n### Other languages\n", guide)
 
     def test_a_model_that_failed_is_not_called_missing(self):
-        with patch.object(preparer, "transcribe_with_wav2vec2", side_effect=RuntimeError("broken")), \
-                patch.object(preparer, "transcribe_with_whisper_cpp", side_effect=RuntimeError("broken")), \
+        with patch.object(zanoba_preparer_transcription, "transcribe_with_wav2vec2", side_effect=RuntimeError("broken")), \
+                patch.object(zanoba_preparer_transcription, "transcribe_with_whisper_cpp", side_effect=RuntimeError("broken")), \
                 self.assertLogs(preparer.logger, "WARNING") as logs, self.assertRaises(SystemExit) as stopped:
             preparer.choose_and_transcribe(np.zeros(16000, np.float32), "cpu", "en")
         self.assertEqual(1, stopped.exception.code)
@@ -211,14 +213,14 @@ class MainCase(SpeechCase):
 
     def setUp(self):
         super().setUp()
-        self.stack.enter_context(patch.object(preparer, "ensure_preparer_logging", return_value="the log file"))
+        self.stack.enter_context(patch.object(zanoba_preparer_runtime, "ensure_preparer_logging", return_value="the log file"))
         self.stack.callback(os.chdir, os.getcwd())
         os.chdir(self.root)
         self.audio = self.root / "book.wav"
         self.audio.write_bytes(b"never decoded")
         (self.root / "model.gguf").write_bytes(b"never loaded")
         self.missing = []
-        self.stack.enter_context(patch.object(preparer, "get_missing_speaker_packages", lambda: self.missing))
+        self.stack.enter_context(patch.object(zanoba_preparer_transcription, "get_missing_speaker_packages", lambda: self.missing))
 
     def run_main(self, *options, token="token"):
         phases, locks, acquire = [], [], preparer.acquire_run_lock

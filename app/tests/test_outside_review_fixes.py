@@ -213,7 +213,7 @@ class PreparerAlignmentTests(unittest.TestCase):
         self.assertIn('*Trull Sengar*', merged.replace('* *', ' '))
 
     def test_buffered_batches_track_the_speaker_and_fresh_runs_clear_old_rejects(self):
-        source = (ROOT / 'alexandria_preparer_rocm_compatible.py').read_text(encoding='utf-8')
+        source = (ROOT / 'zanoba_preparer_annotation.py').read_text(encoding='utf-8')
         buffered = source[source.index('# Batch not full yet'):]
         buffered = buffered[:buffered.index('continue  # Skip the per-chunk code below')]
         self.assertIn('prev_raw_speaker = chunk_word_data[0].get("speaker", "UNKNOWN")', buffered)

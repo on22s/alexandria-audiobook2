@@ -48,6 +48,10 @@ from tests.test_voicelab_pipeline_scripts import batch_train, load_script
 from tests.test_windows_subprocess_job import JobApiFixture
 import voice_dataset_merge
 import windows_subprocess_job as jobs
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
@@ -501,12 +505,12 @@ class PreparerTests(TextFolderCase):
         self.assertIn(b'duration 12.5', child.stdout)
 
     def test_a_whisper_failure_gives_the_reason_of_whisper(self):
-        self.patch(preparer, 'WHISPER_CPP_AVAILABLE', True)
+        self.patch(zanoba_preparer_runtime, 'WHISPER_CPP_AVAILABLE', True)
         reason = 'cannot open ' + SENTENCE
         raw_err = reason.encode('utf-8') + UNREADABLE
         source = f'import sys; sys.stderr.buffer.write({raw_err!r}); sys.exit(2)'
         real_start = preparer.start_owned_subprocess
-        with patch.object(preparer, 'start_owned_subprocess',
+        with patch.object(zanoba_preparer_transcription, 'start_owned_subprocess',
                           side_effect=lambda _cmd, **opts: real_start(
                               [sys.executable, '-I', '-S', '-c', source], **opts)):
             with self.assertRaises((RuntimeError, UnicodeDecodeError)) as raised:
@@ -532,15 +536,15 @@ class PreparerTests(TextFolderCase):
             raise ReadEnough
         argv = ['preparer', '--audio', 'book.wav', '--model', 'model.gguf', '--phase', 'annotate',
                 '--diarize', '--hf-token', 'none', '--book-title', 'Book']
-        with patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True), \
-                patch.object(preparer, 'INTERVALTREE_AVAILABLE', True), \
+        with patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True), \
+                patch.object(zanoba_preparer_runtime, 'INTERVALTREE_AVAILABLE', True), \
                 patch.object(preparer, 'acquire_run_lock', return_value=1), \
                 patch.object(preparer, 'get_run_identity', return_value={}), \
-                patch.object(preparer, 'ensure_run_manifest'), \
+                patch_family((zanoba_preparer_annotation, preparer), 'ensure_run_manifest'), \
                 patch.object(preparer, 'validate_scratch_path'), \
                 patch.object(preparer, 'is_verified_artifact', return_value=True), \
-                patch.object(preparer, '_load_llm'), \
-                patch.object(preparer, 'log_gpu_stats'), \
+                patch.object(zanoba_preparer_annotation, '_load_llm'), \
+                patch.object(zanoba_preparer_runtime, 'log_gpu_stats'), \
                 patch.object(preparer, '_assign_speakers_to_words', side_effect=assign), \
                 patch.object(sys, 'argv', argv), contextlib.redirect_stderr(io.StringIO()):
             with contextlib.suppress(ReadEnough, UnicodeDecodeError, SystemExit):

@@ -8,6 +8,9 @@ from unittest.mock import patch
 import numpy as np
 import soundfile as sf
 from tests import test_preparer_run_state as support
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
 
 preparer = support.preparer
 
@@ -36,7 +39,7 @@ class PreparerBatchOutcomeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
             try:
-                with patch.object(preparer, 'ensure_run_manifest'), patch.object(preparer, '_load_llm', return_value=llm), patch.object(preparer, 'log_gpu_stats'), patch.object(preparer, '_calculate_chunk_snr', return_value=80), self.assertLogs('alexandria', 'DEBUG') as logs:
+                with patch_family((zanoba_preparer_annotation, preparer), 'ensure_run_manifest'), patch.object(zanoba_preparer_annotation, '_load_llm', return_value=llm), patch.object(zanoba_preparer_runtime, 'log_gpu_stats'), patch.object(zanoba_preparer_annotation, '_calculate_chunk_snr', return_value=80), self.assertLogs('alexandria', 'DEBUG') as logs:
                     rows = preparer.annotate_chunks(words, 'mock.gguf', 1, samples,
                         min_chunk_duration=1, batch_size=batch_size, run_identity={'test': 'fixture'}, language=language)
                 persisted = [json.loads(line) for line in Path('dataset_temp/metadata.jsonl').read_text().splitlines()]

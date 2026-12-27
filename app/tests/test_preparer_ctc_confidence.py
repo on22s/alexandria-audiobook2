@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 import torch
 from tests import test_preparer_run_state as support
+import zanoba_preparer_runtime
 
 p = support.preparer
 
@@ -73,7 +74,7 @@ class PreparerCtcConfidenceTests(unittest.TestCase):
             value = softmax(block, **kwargs)
             shapes.append({'frames': block.shape[1], 'probability_bytes': value.numel() * value.element_size()})
             return value
-        with patch.dict(sys.modules, {'transformers': SimpleNamespace(Wav2Vec2Processor=processors, Wav2Vec2ForCTC=models)}), patch.object(p, 'TRANSFORMERS_WHISPER_AVAILABLE', True), patch.object(p, 'resolve_cuda_device', return_value='cpu'), patch.object(p, 'log_gpu_stats'), patch.object(p, 'clear_vram'), patch.object(torch.nn.functional, 'softmax', side_effect=observe):
+        with patch.dict(sys.modules, {'transformers': SimpleNamespace(Wav2Vec2Processor=processors, Wav2Vec2ForCTC=models)}), patch.object(zanoba_preparer_runtime, 'TRANSFORMERS_WHISPER_AVAILABLE', True), patch.object(zanoba_preparer_runtime, 'resolve_cuda_device', return_value='cpu'), patch.object(zanoba_preparer_runtime, 'log_gpu_stats'), patch.object(zanoba_preparer_runtime, 'clear_vram'), patch.object(torch.nn.functional, 'softmax', side_effect=observe):
             rows, language = p.transcribe_with_wav2vec2(np.zeros(30 * 16000, dtype='float32'))
         expected = torch.max(softmax(logits, dim=-1), dim=-1).values[0].numpy()
         self.assertEqual('en', language)

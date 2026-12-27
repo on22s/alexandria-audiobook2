@@ -11,6 +11,7 @@ from fastapi import BackgroundTasks, HTTPException
 import preparer_enrichment_settings as enrichment
 import routers.preparer as preparer_router
 from tests import test_preparer_run_state as support
+import zanoba_preparer_runtime
 
 preparer = support.preparer
 CATEGORIES = ('enrich_speaker_attribution', 'enrich_narration_style', 'enrich_emotional_tone')
@@ -63,7 +64,7 @@ class PreparerEnrichmentSettingsTests(unittest.TestCase):
     def test_cli_refuses_before_any_work_and_names_the_flags(self):
         argv = ['preparer', '--audio', 'book.wav', '--model', 'model.gguf',
                 '--enrich-with-llm', '--llm-model-path', 'llm.gguf']
-        with patch.object(sys, 'argv', argv), patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True), \
+        with patch.object(sys, 'argv', argv), patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True), \
              patch.object(sys, 'stderr', io.StringIO()) as error:
             with self.assertRaises(SystemExit) as caught:
                 preparer.main()

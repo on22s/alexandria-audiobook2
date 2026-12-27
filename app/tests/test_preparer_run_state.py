@@ -12,10 +12,16 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 from tests.test_support import can_symlink
+from tests.refactor_patch_helpers import patch_family
 
 ROOT = Path(__file__).resolve().parents[2]
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 sys.path.insert(0, str(ROOT))
+import zanoba_preparer_annotation
+import zanoba_preparer_audio
+import zanoba_preparer_dataset
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 spec = importlib.util.spec_from_file_location(
     'test_alexandria_preparer_run_state',
     ROOT / 'alexandria_preparer_rocm_compatible.py')
@@ -121,7 +127,7 @@ class PreparerRunStateTests(unittest.TestCase):
                 from contextlib import ExitStack
                 with ExitStack() as contexts:
                     if failure=='write':
-                        contexts.enter_context(patch.object(preparer,'open',side_effect=broken_open,create=True))
+                        contexts.enter_context(patch.object(zanoba_preparer_annotation,'open',side_effect=broken_open,create=True))
                         contexts.enter_context(patch.object(preparer.tempfile,'NamedTemporaryFile',side_effect=broken_stage))
                     else:contexts.enter_context(patch.object(preparer.os,'replace',side_effect=OSError('publication refused')))
                     with self.assertRaises(preparer.RunStateError):preparer._load_existing_checkpoint(str(self.work))
@@ -273,9 +279,9 @@ finally:
         with patch.object(sys, 'argv', ['preparer', '--audio', 'book.wav',
                                         '--model', 'model.gguf', '--phase', 'enrich',
                                         '--chunk-size', '2', '--llm-model-path', 'llm.gguf']), \
-             patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True), \
+             patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True), \
              patch.object(preparer, 'get_run_identity', return_value={}), \
-             patch.object(preparer, 'ensure_run_manifest'), \
+             patch_family((zanoba_preparer_annotation, preparer), 'ensure_run_manifest'), \
              patch.object(preparer, 'is_verified_artifact', return_value=True), \
              patch.object(preparer, 'mark_artifact_complete'), \
              patch.object(preparer, 'run_phase_with_lock', side_effect=run_enricher), \
@@ -296,15 +302,15 @@ finally:
                         'anchor_entry_idx': 0, 'proper_nouns': set()}
         common = ['preparer', '--audio', 'book.wav', '--model', 'model.gguf',
                   '--phase', 'annotate', '--source', 'book.txt']
-        with patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True), \
+        with patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True), \
              patch.object(preparer, 'acquire_run_lock', return_value=1), \
              patch.object(preparer, 'get_run_identity', return_value={}), \
-             patch.object(preparer, 'ensure_run_manifest'), \
+             patch_family((zanoba_preparer_annotation, preparer), 'ensure_run_manifest'), \
              patch.object(preparer, 'is_verified_artifact', return_value=True), \
              patch.object(preparer, 'validate_scratch_path'), \
              patch.object(preparer, 'extract_metadata_for_naming', return_value=(None, None)), \
-             patch.object(preparer, '_build_provisional_entries_for_anchor', return_value=[{}] * 10), \
-             patch.object(preparer, '_build_source_state', return_value=source_state), \
+             patch_family((zanoba_preparer_annotation, zanoba_preparer_dataset, preparer), '_build_provisional_entries_for_anchor', return_value=[{}] * 10), \
+             patch_family((zanoba_preparer_annotation, zanoba_preparer_dataset, preparer), '_build_source_state', return_value=source_state), \
              patch.object(preparer.alignment, 'estimate_alignment_quality',
                           return_value=(0.2, 10, 8, None)), \
              patch.object(preparer, 'annotate_chunks', return_value=[{'duration': 1}]) as annotate, \
@@ -346,15 +352,15 @@ finally:
                                         '--phase', 'asr']), \
              patch.object(preparer, 'acquire_run_lock', return_value=1), \
              patch.object(preparer, 'get_run_identity', return_value={}), \
-             patch.object(preparer, 'ensure_run_manifest'), \
+             patch_family((zanoba_preparer_annotation, preparer), 'ensure_run_manifest'), \
              patch.object(preparer, 'validate_scratch_path'), \
-             patch.object(preparer, '_wav_overflow_info', return_value=(False, 601, 601)), \
-             patch.object(preparer, '_lazy_import_torch'), \
-             patch.object(preparer, 'resolve_cuda_device', return_value='cpu'), \
-             patch.object(preparer, 'log_torch_info'), \
+             patch_family((zanoba_preparer_audio, preparer), '_wav_overflow_info', return_value=(False, 601, 601)), \
+             patch.object(zanoba_preparer_runtime, '_lazy_import_torch'), \
+             patch.object(zanoba_preparer_runtime, 'resolve_cuda_device', return_value='cpu'), \
+             patch.object(zanoba_preparer_runtime, 'log_torch_info'), \
              patch.object(preparer, 'mark_artifact_complete'), \
-             patch.object(preparer, 'clear_vram'), \
-             patch.object(preparer, 'get_missing_speech_model_message', return_value=None), \
+             patch.object(zanoba_preparer_runtime, 'clear_vram'), \
+             patch_family((zanoba_preparer_transcription, preparer), 'get_missing_speech_model_message', return_value=None), \
              patch.object(preparer, 'choose_and_transcribe', side_effect=transcribe):
             self.assertEqual(0, preparer.main())
         self.assertEqual(1, len(mapped_paths))
@@ -455,7 +461,7 @@ finally:
             hf_token=None, chunk_size=10))
         ensure_run_manifest(self.work, identity, fresh=True)
         sentinel = RuntimeError('model reached')
-        with patch.object(preparer, '_load_llm', side_effect=sentinel):
+        with patch.object(zanoba_preparer_annotation, '_load_llm', side_effect=sentinel):
             with self.assertRaisesRegex(RuntimeError, 'model reached'):
                 preparer.annotate_chunks([{'word': 'pending', 'start': 0, 'end': 1}],
                                          'model.gguf', 10, 'scratch.wav',
@@ -518,8 +524,8 @@ finally:os.close(fd)
 
         with patch.object(sys, 'argv', ['preparer', '--audio', str(audio),
                                         '--model', 'model.gguf']), \
-             patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True), \
-             patch.object(preparer, 'get_missing_speech_model_message', return_value=None), \
+             patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True), \
+             patch_family((zanoba_preparer_transcription, preparer), 'get_missing_speech_model_message', return_value=None), \
              patch.object(preparer.subprocess, 'run', side_effect=phase_child), \
              patch.object(preparer, 'run_phase_with_lock', side_effect=transport):
             with self.assertRaises(SystemExit) as result:
@@ -551,14 +557,14 @@ finally:os.close(fd)
         run.assert_not_called()
 
     def test_requested_diarization_failure_is_not_empty_success(self):
-        with patch.object(preparer, '_load_diarization_pipeline', return_value=None):
+        with patch.object(zanoba_preparer_transcription, '_load_diarization_pipeline', return_value=None):
             with self.assertRaisesRegex(RuntimeError, 'unavailable'):
                 preparer.diarize_audio('book.wav')
 
         def failing_pipeline(_audio):
             raise RuntimeError('decode failed')
 
-        with patch.object(preparer, 'get_diarization_audio_input', return_value={}):
+        with patch.object(zanoba_preparer_transcription, 'get_diarization_audio_input', return_value={}):
             with self.assertRaisesRegex(RuntimeError, 'decode failed'):
                 preparer.diarize_audio('book.wav', pipeline=failing_pipeline)
 
@@ -576,7 +582,7 @@ class PreparerBatchAnnotationContractTests(unittest.TestCase):
         timing = {"llm_infer": 0, "sanitize": 0}
         stats = {"llm_success": 0, "llm_fail": 0, "sanitize_changed": 0}
         alignment = SimpleNamespace(merge_annotations_with_source=merge)
-        with patch.object(preparer, "_check_llm_fail_rate"):
+        with patch.object(zanoba_preparer_annotation, "_check_llm_fail_rate"):
             result = preparer._annotate_batch(llm, batch, alignment, 2, timing, stats)
         self.assertEqual("First original.", batch[0]["text"])
         self.assertEqual("Second original.", batch[1]["text"])
@@ -663,7 +669,7 @@ class PreparerFallbackContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
             try:
-                with patch.object(preparer, "ensure_run_manifest"),                      patch.object(preparer, "_load_llm", return_value=llm),                      patch.object(preparer, "log_gpu_stats"),                      patch.object(preparer, "_calculate_chunk_snr", return_value=80):
+                with patch_family((zanoba_preparer_annotation, preparer), "ensure_run_manifest"),                      patch.object(zanoba_preparer_annotation, "_load_llm", return_value=llm),                      patch.object(zanoba_preparer_runtime, "log_gpu_stats"),                      patch.object(zanoba_preparer_annotation, "_calculate_chunk_snr", return_value=80):
                     metadata = preparer.annotate_chunks(words, "mock.gguf", 1, samples,
                         min_chunk_duration=1, batch_size=2, run_identity={"test": "fixture"})
                 self.assertEqual(4, len(seen))

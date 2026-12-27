@@ -80,6 +80,9 @@ class EnricherCpuAdmissionTests(unittest.TestCase):
         import os
         from types import SimpleNamespace
         from tests.test_preparer_run_state import preparer, PreparerRunStateTests
+        from tests.refactor_patch_helpers import patch_family
+        import zanoba_preparer_annotation
+        import zanoba_preparer_runtime
         fixture = PreparerRunStateTests(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
         previous = Path.cwd(); os.chdir(fixture.root); self.addCleanup(os.chdir, previous)
         (fixture.root/'book.wav').write_bytes(b'audio')
@@ -95,10 +98,10 @@ class EnricherCpuAdmissionTests(unittest.TestCase):
             if allowed: argv.append('--allow-cpu-fallback')
             with (self.subTest(allowed=allowed),
                   patch.object(sys, 'argv', argv),
-                  patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True),
+                  patch.object(zanoba_preparer_runtime, 'LLAMA_CPP_AVAILABLE', True),
                   patch.object(preparer, 'acquire_run_lock', return_value=1),
                   patch.object(preparer, 'get_run_identity', return_value={}),
-                  patch.object(preparer, 'ensure_run_manifest'),
+                  patch_family((zanoba_preparer_annotation, preparer), 'ensure_run_manifest'),
                   patch.object(preparer, 'is_verified_artifact', return_value=True),
                   patch.object(preparer, 'mark_artifact_complete'),
                   patch.object(preparer, 'run_phase_with_lock', side_effect=run) as dispatch):

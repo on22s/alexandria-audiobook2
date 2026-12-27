@@ -32,6 +32,8 @@ from tests.test_preparer_asr_limits import (
     _SimulatedClock,
 )
 from tests.test_preparer_manifest_zip_safety import _write_dataset_zip
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 
 _SAFE_NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-é語"
@@ -187,14 +189,14 @@ class B17PropertyTests(unittest.TestCase):
             return proc
 
         timed_out = False
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
                 patch.object(preparer.sf, "write"), \
-                patch.object(preparer, "threading", clock.threading), \
-                patch.object(preparer, "time", clock.time), \
-                patch.object(preparer, "start_owned_subprocess", side_effect=fake_start), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
+                patch.object(zanoba_preparer_transcription, "threading", clock.threading), \
+                patch.object(zanoba_preparer_transcription, "time", clock.time), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=fake_start), \
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
             try:
                 words, lang = preparer.transcribe_with_whisper_cpp(_DurationOnlyAudio(2 * 3600), "en")
                 self.assertEqual("en", lang)

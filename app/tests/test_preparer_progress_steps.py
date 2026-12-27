@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 class PreparerProgressStepTests(unittest.TestCase):
     def get_tracker(self):
-        path = Path(__file__).resolve().parents[2] / 'alexandria_preparer_rocm_compatible.py'
+        path = Path(__file__).resolve().parents[2] / 'zanoba_preparer_runtime.py'
         node = next(node for node in ast.parse(path.read_text()).body
                     if isinstance(node, ast.ClassDef) and node.name == 'ProgressTracker')
         logger = Mock()

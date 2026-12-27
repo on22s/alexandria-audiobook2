@@ -298,17 +298,27 @@ class LongBookPhaseTests(unittest.TestCase):
             return []
 
         words = [{"word": "はい", "start": 0.0, "end": 0.5, "confidence": 1.0}]
+        import zanoba_preparer_audio
+        import zanoba_preparer_runtime
+        from tests.refactor_patch_helpers import patch_family
         with contextlib.ExitStack() as patches:
             for name, value in {
-                "LLAMA_CPP_AVAILABLE": True, "acquire_run_lock": lambda *_a, **_k: 1,
+                "LLAMA_CPP_AVAILABLE": True,
                 "ensure_preparer_logging": lambda *_a, **_k: "fixture.log", "clear_vram": lambda *_a, **_k: None,
                 "_lazy_import_torch": lambda: None, "log_torch_info": lambda *_a: None,
-                "resolve_cuda_device": lambda *_a, **_k: "cpu", "annotate_chunks": annotate,
+                "resolve_cuda_device": lambda *_a, **_k: "cpu",
+            }.items():
+                patches.enter_context(patch.object(zanoba_preparer_runtime, name, value))
+            for name, value in {
+                "acquire_run_lock": lambda *_a, **_k: 1, "annotate_chunks": annotate,
                 "choose_and_transcribe": lambda *_a, **_k: (words, language), "get_missing_speech_model_message": lambda _l: None,
                 "_create_zip_dataset": lambda *_a, **settings: seen.append(settings["language"]),
-                "_scratch_wav_needs_rf64": lambda *a, **k: needs_rf64(*a, **{**k, "max_bytes": long_after * 48000}),
             }.items():
                 patches.enter_context(patch.object(p, name, value))
+            patches.enter_context(patch_family(
+                (zanoba_preparer_audio, p), "_scratch_wav_needs_rf64",
+                lambda *a, **k: needs_rf64(*a, **{**k, "max_bytes": long_after * 48000}),
+            ))
             Path("model.gguf").write_bytes(b"fixture")
             patches.enter_context(patch.object(sys, "argv", [
                 "preparer", "--audio", str(audio), "--model", "model.gguf", "--output", "out.zip", "--phase", phase, *options]))
