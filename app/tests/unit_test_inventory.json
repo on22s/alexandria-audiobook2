@@ -17270,6 +17270,7 @@
     , "tests.test_pixel_art.PixelPreferenceTests.test_only_explicit_off_values_hide_art_before_the_body"
     , "tests.test_pixel_art.PixelPreferenceTests.test_switch_and_finder_use_the_original_local_control"
     , "tests.test_pixel_art.PixelPreferenceTests.test_switch_hides_and_restores_pictures_without_affecting_progress"
+    , "tests.test_pixel_art.PixelPreferenceTests.test_switch_preserves_layout_in_setup_training_and_result"
     , "tests.test_pixel_art.RenderedPictureTests.test_a_picture_shows_one_sharp_frame_and_pushes_nothing_aside"
     , "tests.test_pixel_art.RenderedPictureTests.test_all_eight_themes_show_their_mascot_and_long_job_scene"
     , "tests.test_pixel_art.RenderedPictureTests.test_at_most_one_tab_picture_and_at_most_one_mover_at_a_time"

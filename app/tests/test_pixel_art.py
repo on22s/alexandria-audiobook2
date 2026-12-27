@@ -519,7 +519,7 @@ Object.defineProperty(window, 'localStorage', {get() {
 '''
 
 PREFERENCE_CHECKS = r'''
-const result = {mode, beforeBody, errors, writes};
+const result = {mode, width: innerWidth, beforeBody, errors, writes, views: {}};
 try {
     const $ = selector => document.querySelector(selector);
     const tools = $('#setup-phone-tools'), toggle = $('#setup-pixel-toggle');
@@ -540,35 +540,49 @@ try {
         result.status = $('#setup-settings-search-status').textContent;
         applyUiLocale('en');
 
-        $('#setup-tab').style.display = 'none';
-        $('#training-tab').style.display = '';
-        $('#lora-progress-section').style.display = 'block';
-        $('#btn-lora-cancel').style.display = '';
-        $('#lora-progress-bar').classList.add('tp-indeterminate');
         $('#script-ingest-feedback').dataset.state = 'accepted';
         const slots = [...document.querySelectorAll('.pixel-art')];
-        const snapshot = () => ({
+        const snapshot = (tab, cancel) => ({
             checked: toggle.checked, off: document.documentElement.classList.contains('pa-off'),
             visible: slots.filter(e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible')
                           .map(e => e.dataset.pixelArt).sort(),
-            stopped: slots.every(e => getComputedStyle(e).display === 'none'
-                    && getComputedStyle(e, '::before').animationName === 'none' && !e.getAnimations({subtree: true}).length),
+            stopped: slots.every(e => {
+                const slot = getComputedStyle(e), strip = getComputedStyle(e, '::before');
+                return slot.visibility === 'hidden' && slot.pointerEvents === 'none' && strip.visibility === 'hidden'
+                    && strip.backgroundImage === 'none' && strip.animationName === 'none' && !e.getAnimations({subtree: true}).length;
+            }),
+            layout: [$('#app-main'), tab, ...tab.querySelectorAll('*:not(.pixel-art)')].map(e => {
+                const r = e.getBoundingClientRect();
+                return [r.x, r.y, r.width, r.height];
+            }),
+            cancel: cancel && cancel.getClientRects().length && getComputedStyle(cancel).visibility === 'visible',
+            picture: getComputedStyle($('[data-pixel-art="result"]'), '::before').backgroundImage,
             bar: getComputedStyle($('#lora-progress-bar .tp-fill')).animationName,
             state: $('#script-ingest-feedback').dataset.state,
         });
-        result.start = snapshot();
-        label.click();
-        result.changed = snapshot();
-        toggle.click();
-        result.restored = snapshot();
-        if (toggle.checked) { toggle.click(); }
-        const layout = () => [...$('#training-tab').querySelectorAll('*:not(.pixel-art)')].map(e => {
-            const r = e.getBoundingClientRect();
-            return [r.x, r.y, r.width, r.height].join();
-        });
-        const before = layout();
-        for (const slot of slots) { slot.remove(); }
-        result.moved = layout().filter((box, i) => box !== before[i]).length;
+        const exercise = (name, tab, cancel = null) => {
+            tab.style.display = '';
+            if (cancel) { cancel.style.display = ''; }
+            const start = snapshot(tab, cancel);
+            label.click();
+            const changed = snapshot(tab, cancel);
+            toggle.click();
+            result.views[name] = {start, changed, restored: snapshot(tab, cancel)};
+            if (cancel) { cancel.style.display = 'none'; }
+            tab.style.display = 'none';
+        };
+        exercise('setup', $('#setup-tab'));
+        $('#lora-progress-section').style.display = 'block';
+        $('#lora-progress-bar').classList.add('tp-indeterminate');
+        exercise('training', $('#training-tab'), $('#btn-lora-cancel'));
+        exercise('result', $('#audio-tab'));
+        exercise('merge', $('#audio-tab'), $('#btn-cancel-merge'));
+        $('#audio-empty-state').hidden = true;
+        $('#audio-player-container').style.display = 'block';
+        $('#m4b-options').classList.add('show');
+        exercise('export', $('#audio-tab'), $('#m4b-cancel-btn'));
+        $('#readalong-options').open = true;
+        exercise('readalong', $('#audio-tab'), $('#readalong-cancel-btn'));
     }
 } catch (error) { result.error = String(error.stack || error); }
 parent.postMessage(result, '*');
@@ -616,20 +630,39 @@ class PixelPreferenceTests(unittest.TestCase):
                 self.assertEqual('', page['status'])
 
     def test_switch_hides_and_restores_pictures_without_affecting_progress(self):
+        pictures = {'result': 'headphones', 'merge': 'soundconsole', 'export': 'audiocassette', 'readalong': 'subtitles'}
         for mode, page in self.pages.items():
+            off = mode in ('reload', 'full')
             with self.subTest(mode=mode):
                 self.assertEqual([], page['errors'])
-                self.assertIn('start', page)
-                off = mode in ('reload', 'full')
                 self.assertEqual(off, page['beforeBody'])
-                self.assertEqual(page['start'], page['restored'])
-                for state, hidden in [(page['start'], off), (page['changed'], not off)]:
-                    self.assertEqual((not hidden, hidden, hidden), (state['checked'], state['off'], state['stopped']))
-                    self.assertEqual([] if hidden else ['mascot', 'training'], state['visible'])
-                    self.assertEqual(('tp-craft-shuttle', 'accepted'), (state['bar'], state['state']))
-                self.assertEqual(0, page['moved'])
-                expected = {'default': ['false', 'true', 'false'], 'reload': ['true', 'false']}
-                self.assertEqual([['alex-pixel-art', value] for value in expected.get(mode, [])], page['writes'])
+                expected = {'default': ['false', 'true'], 'reload': ['true', 'false']}
+                self.assertEqual([['alex-pixel-art', value] for value in expected.get(mode, [])] * len(page['views']), page['writes'])
+            for name, view in page['views'].items():
+                with self.subTest(mode=mode, view=name):
+                    self.assertEqual(view['start'], view['restored'])
+                    for state, hidden in [(view['start'], off), (view['changed'], not off)]:
+                        self.assertEqual((not hidden, hidden, hidden), (state['checked'], state['off'], state['stopped']))
+                        self.assertEqual('accepted', state['state'])
+                        if name in ('training', 'merge', 'export', 'readalong'):
+                            self.assertTrue(state['cancel'])
+                        if name == 'training':
+                            self.assertEqual('tp-craft-shuttle', state['bar'])
+                        if hidden:
+                            self.assertEqual([], state['visible'])
+                        elif name in pictures:
+                            self.assertIn('result', state['visible'])
+                            self.assertIn('/' + pictures[name] + '.png', state['picture'])
+                        else:
+                            self.assertEqual(['mascot', 'training'] if name == 'training' else ['mascot'], state['visible'])
+
+    def test_switch_preserves_layout_in_setup_training_and_result(self):
+        self.assertEqual({390, 1280}, {page['width'] for page in self.pages.values()})
+        for mode, page in self.pages.items():
+            self.assertEqual({'setup', 'training', 'result', 'merge', 'export', 'readalong'}, set(page['views']))
+            for name, view in page['views'].items():
+                with self.subTest(mode=mode, width=page['width'], view=name):
+                    self.assertEqual(view['start']['layout'], view['changed']['layout'])
 
     @given(st.one_of(st.none(), st.text()))
     @example('0')
