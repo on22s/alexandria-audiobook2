@@ -12770,6 +12770,7 @@
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_line_break_reads_like_a_space"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_medium_that_holds_or_carries_the_words_keeps_them_written"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_participle_beside_a_text_belongs_to_the_text"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_person_beside_or_behind_a_text_does_not_give_its_words"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_person_pictured_in_a_text_does_not_speak"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_reading_adjunct_keeps_the_reading_object"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_relative_pronoun_points_to_the_sign_and_not_to_the_person"

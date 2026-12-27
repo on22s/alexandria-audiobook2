@@ -13013,24 +13013,28 @@ _AUTO_READ_SUBJECT = (
 _AUTO_QUOTE_READABILITY = re.compile(
     rf"\s+(?:(?:which|that)\s+)?(?:"
     rf"(?:(?:is|was|were|are)\s+)?(?:(?:{_AUTO_WRITTEN_ADVERB}|almost)\s+)?too\s+"
-    rf"(?:{_AUTO_WRITTEN_ADVERB}\s+){{0,2}}{_AUTO_NP_WORD}\s+"
+    rf"(?:{_AUTO_WRITTEN_ADVERB}\s+){{0,2}}{_AUTO_NP_WORD}\s+(?:(?:away|down|off|up)\s+)?"
     rf"(?:for\s+(?:{_AUTO_READ_SUBJECT}|me|him|her|us|them)\s+)?to|"
-    rf"(?P<degree>(?:is|was|were|are)\s+so\s+{_AUTO_NP_WORD}\s+(?:that\s+)?)?"
+    rf"(?:(?:is|was|were|are)\s+so\s+{_AUTO_NP_WORD}\s+(?:that\s+)?)?"
     rf"{_AUTO_READ_SUBJECT}\s+(?:(?:had|have|has)\s+)?"
     rf"(?:could(?:\s+(?:no\s+longer|{_AUTO_WRITTEN_ADVERB}))?|"
     rf"(?:(?:been|{_AUTO_WRITTEN_ADVERB})\s+){{0,3}}(?:able|failed|had|managed|struggled|tried)\s+to))"
     r"\s+read\b", re.I)
-_AUTO_READ_REFERENT = re.compile(r"\s+it\b", re.I)
+# Whatever follows "read" leaves the words on the page, unless it says that somebody voices them.
 _AUTO_SPOKEN_READ_MOD = re.compile(
-    r"\b(?:aloud|audibly|intercom|lips?|loudly|loudspeaker|megaphone|microphone|out(?:\s+loud)?|pa|"
-    r"phone|radio|scream|shout|speaker|telephone|voice|whisper|yell)\b|"
-    r"\b(?:to|for)\s+(?:me|you|him|her|us|them|the\s+(?:crowd|class|room|hall|group)|(?-i:[A-Z])[\w’'-]*)\b",
+    r"\b(?:aloud|audibly|loudly)\b|^\s+out(?!\s+of\b)\b|"
+    r"\b(?:over|on|into|through|via)\s+(?:(?:an?|the|his|her|their)\s+)?"
+    r"(?:intercom|loudspeaker|megaphone|mic|microphone|pa|phone|radio|speaker|telephone)\b"
+    r"(?!\s+(?:booth|office|room|station|studio)\b)|"
+    r"\bfrom\s+(?:his|her|their|your|the)\s+lips?\b|"
+    r"\bin\s+(?:an?|the|his|her|their)\s+(?:[\w’'-]+\s+){0,2}(?:voice|whisper|shout|scream|yell)\b",
     re.I,
 )
-_AUTO_READ_NON_SPOKEN_PREP = frozenset(
-    "at by from in inside into near on onto past through under with without".split())
-_AUTO_READ_NON_SPOKEN_ADV = frozenset(
-    "again already anymore before fast here later now once only still there today tonight twice well yesterday".split())
+_AUTO_SPOKEN_READ_RECIPIENT = re.compile(
+    rf"\b(?:to|for)\s+(?P<recipient>{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT}|"
+    rf"(?:{_AUTO_DISPLAY_DETERMINER}\s+){_AUTO_NOMINAL})\b",
+    re.I,
+)
 # Visibility and damage can describe the text directly or through its lines.
 _AUTO_VISIBLE_TEXT = r"(?:(?:il)?legible|(?:un)?readable|(?:in)?visible)"
 _AUTO_TEXT_LINES = rf"(?:{_AUTO_LETTERING}|(?:{_AUTO_NP_WORD}\s+){{0,2}}?lines?)"
@@ -13172,21 +13176,24 @@ _AUTO_PHONE_AUDIBLE_VERB = (
     r"speaks?|speaking|sings?|singing|utters?|uttering|whispers?|whispering|yells?|yelling)"
 )
 _AUTO_AUDIBLE_VERB = re.compile(rf"\b(?:{_AUTO_AUDIBLE_VERB_CORE})\b", re.I)
-# After "he read the letter", written words can ring in his ears or shout from the page.
-# Only a sound in the open, or a passive such as "was shouted", needs a voice there. It ends the
-# clause or names a place or a person, so "rang out in his dreams" and "was shouted in red ink" stay written.
+_AUTO_VOICE_PASSIVE = r"(?:was|were)\s+(?:barked|bellowed|called\s+out|cried|roared|screamed|shouted|yelled)"
+# After "he read the letter", an audible predicate can still describe the text.
 _AUTO_VOICE_INTERRUPTS = re.compile(
-    r"\s+(?:(?:(?:rang|ring)\s+out|(?:was|were)\s+(?:barked|bellowed|called\s+out|cried|roared|screamed|shouted|yelled))"
-    r"(?:\s+(?:again|behind|below|nearby|outside|overhead|suddenly|twice)(?:\s+(?:me|you|him|her|us|them))?)?(?=\s*$)|"
-    r"(?:(?:rang|ring)\s+out|echoed|rang|resounded|reverberated|"
-    r"(?:was|were)\s+(?:barked|bellowed|called\s+out|cried|roared|screamed|shouted|yelled))\s+"
-    r"(?:across|along|around|behind|by|down|from|over|round|through|up)\s+(?:(?:the|an?|his|her|their)\s+)?(?:[\w’'-]+\s+){0,2}?"
-    r"(?P<source>[\w’'-]+)(?=\s*$))", re.I)
+    rf"\s+(?:(?P<direct>(?:rang|ring)\s+out|{_AUTO_VOICE_PASSIVE})|echoed|rang|resounded|reverberated)\b"
+    rf"(?:\s+(?:{_AUTO_MODIFIER}|twice)){{0,2}}"
+    r"(?:\s+(?P<place>behind|below|nearby|outside|overhead)(?=\s*$)|"
+    r"\s+(?P<prep>above|across|along|around|at|behind|by|down|from|in|over|round|through|up)"
+    r"\s+(?P<source>\S(?:.*\S)?))?\s*$", re.I)
 _AUTO_OPEN_PLACES = frozenset(
-    "airwaves barracks bridge building camp canyon church corridor courtyard deck door doorway field fog forest garden gate "
+    "airwaves attic barn barracks bridge building camp canyon church corridor courtyard deck door doorway field fog forest garden gate "
     "ground hall hallway harbour harbor hill hillside house intercom kitchen landing loudspeaker market parapet "
     "platform playground porch quay radio ridge river roof room ship shore square staircase stairs stairway stairwell station "
     "street theatre tower trees tunnel upstairs valley village water wood woods yard".split())
+_AUTO_FIGURATIVE_SOUND = re.compile(
+    r"\b(?:ages|brain|centuries|dreams?|ears?|generations?|headlines?|heads?|hearts?|hoardings?|imaginations?|"
+    r"memor(?:y|ies)|minds?|nightmares?|skulls?|souls?|thoughts?|words?|years)\b"
+    r"|\bthe\s+rest\s+of\b", re.I)
+_AUTO_VOICE_AGENT_END = re.compile(r"\s+(?:with|who|wearing)\b", re.I)
 # "The sign gave the order", "On the banner, the cry was red": the clause that
 # holds the quote names its medium before the article. A phone can relay speech
 # with an audible verb, while a headline only metaphorically "screams".
@@ -13309,13 +13316,18 @@ _AUTO_OBJECT_VERB_END = re.compile(
 # A lowercase word, a number, a dash, or a dot goes on with the sentence, and only a blank line ends a paragraph.
 _AUTO_LEAD_SENTENCE = re.compile(r"(?:[!?]|(?<![.\s])\.)[\"”’')\]]*\s+(?![\s\da-z.)\]—–-])|\n[^\S\n]*\n")
 # The search for the giver of the words stops at the doubtful stop too, so "He waited... The rules gave" has no speaker.
-_AUTO_DOUBTFUL_END = re.compile(r"[.!?…][\"”’')\]]*\s+(?=\W*[^\Wa-z\d_])|\n(?=\W*[^\Wa-z\d_])")
-# A short word with a capital may be any title, month, or firm: "Insp. Vane", "Sept. Fourth", "Vane Ltd. Nora's".
+# Three dots need no space or capital after them: "He waited…the rules".
+_AUTO_DOUBTFUL_END = re.compile(
+    r"…[\"”’')\]]*\s*(?=\w)|[.!?…][\"”’')\]]*\s+(?=\W*[^\Wa-z\d_])|\n(?=\W*[^\Wa-z\d_])")
+_AUTO_THREE_DOTS = re.compile(r"\.(?:[^\S\n]?\.){2,}")
+# A short word with a capital may be any title, month, or firm.
 _AUTO_TITLE_DOT = re.compile(
-    rf"(?<![\w’'-])((?i:{'|'.join(sorted(_TAG_ABBREVIATIONS | {'sra'}))})|[A-Z][a-z]{{0,4}})\.(?=\s+[A-Z])")
+    r"(?<![\w’'-])(?P<word>[^\W\d_]{1,6})\.(?=\s+(?P<next>[^\W\d_]+))")
+_AUTO_TITLE_SENTENCE_OPENERS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | {"he", "i", "she", "they", "we", "you"}
 _AUTO_ASIDE_BRACKET = re.compile(r"[()\[\]]")
+_AUTO_CAPITAL_AFTER_ASIDE = re.compile(r"\s+\W*[^\Wa-z\d_]")
 _AUTO_LEAD_BREAK = re.compile(
-    r"\s*[,;:—–]\s*|\s+-\s+|\b(?:after|although|and|as|because|before|but|how|if|or|so|then|though|until|when|where|while|why)\b",
+    r"\s*(?:[,;:—–]|--+)\s*|\s+-\s+|\b(?:after|although|and|as|because|before|but|how|if|or|so|then|though|until|when|where|while|why)\b",
     re.I)
 _AUTO_LEAD_AUXILIARY = re.compile(
     rf"(?:(?<![\w’'-])(?:{_AUTO_AUX_TOKEN}|{_AUTO_LEAD_ADV}|began|kept|seemed|to)(?:\s+|$))+$", re.I)
@@ -13368,22 +13380,33 @@ _AUTO_ADJACENT_MEDIUM = re.compile(
     rf"(?P<before>.*?)(?P<np>(?<![\w’'-])(?:(?!phones?\b){_AUTO_WRITTEN_MEDIUM}|{_AUTO_PHYSICAL_SURFACE}){_AUTO_MEDIUM_COMPOUND})"
     rf"(?:\s+(?:{_AUTO_LOCATION_PREP}|of)\s+(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD})?"
     r"(?P<relative>\s+(?:that|which))?\s*$", re.I | re.S)
-_AUTO_LOCATION_PHRASE = (
-    rf"\s+(?:{_AUTO_LOCATION_PREP}|against|below|beneath|beyond|next\s+to)\s+"
-    rf"(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD}")
-# "The man on the poster at the gate" and "the soldier on the poster outside" remain part of the poster.
+_AUTO_PICTURE = (
+    r"(?:carvings?|(?:book\s+)?covers?|drawings?|engravings?|frescoe?s?|illustrations?|mosaics?|murals?|paintings?|portraits?|"
+    r"sketch(?:es)?|stamps?|statues?|tapestr(?:y|ies))")
+# "The man on the poster" is part of the poster, whatever he does there. A noun after the text names another
+# thing: "the man in the paper hat".
 _AUTO_PICTURED_SPEAKER = re.compile(
     rf"\s*(?P<observer>(?-i:{_REPORTING_SUBJECT})\s+(?:noticed|saw|spotted)\s+)?(?:\w+ly\s+)?"
-    rf"(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD}\s+"
-    rf"(?:(?:drawn|painted|pictured)\s+)?(?:in|on)\s+"
-    rf"{_AUTO_MEDIUM_DETERMINER}(?:{_AUTO_SILENT_MEDIUM}|drawings?|engravings?|murals?|paintings?|portraits?|stamps?)"
-    rf"(?:{_AUTO_LOCATION_PHRASE}|\s+(?:opposite|outside|overhead|upstairs)){{0,2}}"
-    rf"(?:\s+(?:kneeling|leaning|sitting|standing)(?:\s+(?:away|back|forward))?{_AUTO_LOCATION_PHRASE})?\s*", re.I)
+    rf"(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?P<head>{_AUTO_NP_WORD})\s+"
+    rf"(?:(?P<shown>depicted|drawn|painted|pictured|printed|shown)\s+(?:above|at|behind|below|beside|by|in|on|over|under)\s+|"
+    rf"(?:from|in|on)\s+{_AUTO_MEDIUM_DETERMINER}(?:{_AUTO_SILENT_MEDIUM}|{_AUTO_PICTURE})(?=\s*$|\s+(?:"
+    rf"{_AUTO_LOCATION_PREP}|against|below|beneath|beyond|downstairs|here|nearby|next|of|opposite|overhead|still|there|to|"
+    rf"upstairs|who|with|{_AUTO_MODIFIER}|{_HISTORY_PAST_VERB}|[a-z]+ing)\b))", re.I)
+# "In the letter the captain gave the order": the letter reports it.
+_AUTO_FRONTED_TEXT = re.compile(
+    rf"\s*(?:from|in|on)\s+{_AUTO_MEDIUM_DETERMINER}(?:{_AUTO_SILENT_MEDIUM}|{_AUTO_PICTURE})"
+    rf"(?=\s*$|\s+(?:{_AUTO_DISPLAY_DETERMINER}|he|she|they|we|i|you|(?-i:[A-Z])[\w’'-]*)\s)", re.I)
+# "The rules Captain Vane wrote gave the order": the clause that ends in a verb describes the rules.
+_AUTO_OWNED_TEXT = re.compile(
+    rf"\s*(?:{_AUTO_DISPLAY_DETERMINER}|these|those)\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}?"
+    rf"(?P<head>(?!(?:that|which|whom?)\b){_AUTO_NP_WORD})\s+(?:(?:that|which|whom)\s+)?(?-i:{_REPORTING_SUBJECT})\s+(?:{_AUTO_AUX_TOKEN}\s+)?(?:{_AUTO_LEAD_ADV}\s+)?"
+    rf"(?:{_HISTORY_PAST_VERB}|drawn|drew|written)(?:\s+(?:down|out|up))?\s*$", re.I)
 _AUTO_TEXT_PARTS = frozenset(
-    "act appendix article canto clause exhibit figure item lesson level line paragraph part phase regulation rule scene section "
-    "stage step verse".split())
+    "act appendix article canto clause exercise exhibit figure item lesson level line paragraph part phase psalm question "
+    "regulation rule scene schedule section slide stage step verse".split())
 _AUTO_PART_NUMBER = re.compile(
-    r"\s+(?:[A-Z]|[IVXLC]+|(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|number|no))\b")
+    r"\s+(?:[A-Z]\d*|[IVXLC]+|(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|number|no))\b")
 _AUTO_PARTITIVE_END = re.compile(
     r"\b(?:all|any|both|each|first|half|last|many|most|none|one|rest|several|some|three|two|"
     r"back|bottom|corner|cover|end|front|inside|side|top)\s+of$", re.I)
@@ -13578,7 +13601,7 @@ def _is_auto_proper_name_token(words, i, *, opens_sentence, in_det_np=False):
     prev_cf = words[i - 1][0].casefold() if i > 0 else ""
     # "Step 3", "Line 6", and "Part Two" name a part of a text.
     rest = words[i].string[words[i].end():]
-    if (re.match(r"\s+\(?\d", rest) or word_cf in _AUTO_TEXT_PARTS and _AUTO_PART_NUMBER.match(rest)
+    if (re.match(r"\s+[(\[#]*\d", rest) or word_cf in _AUTO_TEXT_PARTS and _AUTO_PART_NUMBER.match(rest)
             or prev_cf in _AUTO_TEXT_PARTS and _AUTO_PART_NUMBER.match(" " + word)):
         return False
     if (in_det_np or word_cf in _NON_SUBJECT_TAG_WORDS or not _is_valid_proper_name_words([word])
@@ -13647,6 +13670,8 @@ def _get_first_auto_subject(clause, *, opens_sentence):
                 return None if unlisted else "medium"
             governed = pp_det = False
             continue
+        if word[0].isupper() and re.match(r"(?:\s+[A-Z][\w’'-]*)*?\s+[A-Z][\w’'-]*[’']s\b", clause[match.end():]):
+            continue  # "Captain Vane's rules" are the rules, not the captain.
         is_speaker = _is_auto_speaker_word(word)
         is_name = _is_auto_proper_name_token(words, i, opens_sentence=opens_sentence, in_det_np=named)
         if is_speaker or is_name:
@@ -13687,12 +13712,19 @@ _AUTO_PROGRESSIVE_WORD = re.compile(r"am|are|be|been|is|was|were|[a-z]+ing", re.
 _AUTO_HUMAN_ING_AFTER_MEDIUM = re.compile(
     r"\s+[a-z]+ing(?:\s*$|\s+(?:his|her|my|our|their|your)\b)", re.I)
 
-# The first participle describes the medium even when it gives a person's
-# location. Keep a bare location phrase open to either attachment.
-_AUTO_TEXT_LOCATION_END = re.compile(
-    rf"\s+(?:{_AUTO_MODIFIER}\s+)?(?:bolted|chained|dangling|fixed|hanging|leaning|mounted|"
-    rf"nailed(?:\s+up)?|pinned|propped(?:\s+up)?|resting|standing|suspended|swaying|swinging|tacked)"
-    rf"(?:\s+(?:directly|just))?(?:{_AUTO_LOCATION_PHRASE}){{1,2}}\s*$", re.I)
+# In "a sign wedged beside the guard and giving", the first participle describes the sign, so the second does too.
+# Only a voice there belongs to a person: "he passed the sign shouting at the guard and giving".
+_AUTO_TEXT_PARTICIPLE_START = re.compile(
+    rf"\s+(?:{_AUTO_MODIFIER}\s+)?(?!{_AUTO_PHONE_AUDIBLE_VERB}\b)(?:[a-z]+(?:ed|ing)|bound|built|cut|half|high|hung|laid|left|low|put|set|slung|strung|stuck|sunk|wound)\b", re.I)
+
+
+def _get_auto_depiction(clause):
+    """-> the match for a person shown in a text ("the man on the poster"), but not for "he leaned on the poster"."""
+    match = _AUTO_PICTURED_SPEAKER.match(clause)
+    if not match or match["shown"] or _is_auto_speaker_word(match["head"]):
+        return match
+    words = clause[match.end("observer") if match["observer"] else 0:match.end("head")].split()
+    return None if any(map(_AUTO_AFTER_NAME.fullmatch, words)) else match
 
 
 def _is_auto_text_joined_to_participle(sentence):
@@ -13700,15 +13732,24 @@ def _is_auto_text_joined_to_participle(sentence):
     joined = re.search(r"\s+and\s*$", sentence, re.I)
     if not joined:
         return False
-    clause = _AUTO_LEAD_BREAK.split(sentence[:joined.start()])[-1]
-    if (depiction := _AUTO_PICTURED_SPEAKER.fullmatch(clause)) and depiction["observer"]:
+    before_join = sentence[:joined.start()]
+    breaks = list(_AUTO_LEAD_BREAK.finditer(before_join))
+    clause = before_join[breaks[-1].end():] if breaks else before_join
+    if breaks and breaks[-1][0].casefold() == "and":
+        # In "mounted between the guard and the clerk", the first "and" stays inside the location.
+        location_clause = before_join[breaks[-2].end():] if len(breaks) > 1 else before_join
+        location_text = _AUTO_SILENT_LEAD.search(location_clause)
+        if (location_text and _AUTO_TEXT_PARTICIPLE_START.match(location_clause, location_text.end())
+                and re.search(r"\bbetween\b", location_clause[location_text.end():breaks[-1].start()], re.I)):
+            clause = location_clause
+    if (depiction := _get_auto_depiction(clause)) and depiction["observer"]:
         return True
     text = _AUTO_SILENT_LEAD.search(clause)
     device = _AUTO_DISPLAY_DEVICE_PARTICIPLE.search(clause)
     if device and (not text or device.start() < text.start()):
         text = device
     elif not text or not (_is_auto_text_described(clause)
-                          or _AUTO_TEXT_LOCATION_END.fullmatch(clause, text.end())):
+                          or _AUTO_TEXT_PARTICIPLE_START.match(clause, text.end())):
         return False
     lead = _AUTO_LOOK_INFINITIVE.sub("", _AUTO_ABILITY_TO.sub("", clause[:text.start()]))
     before = re.findall(r"[^\W\d_][\w’'-]*", lead)
@@ -13744,19 +13785,20 @@ def _replace_auto_balanced_asides(text, repl):
             if not expected_closers:
                 pieces.append(text[end:start])
                 end = token.end()
-                pieces.append(repl(text[start:end], text[end:]))
+                pieces.append(repl(text, start, end))
         else:
             expected_closers.clear()
     pieces.append(text[end:])
     return "".join(pieces)
 
 
-def _get_auto_aside_mark(aside, after):
+def _get_auto_aside_mark(text, start, end):
     """-> what replaces a bracketed aside. In "the rules (Nora wrote them) gave", Nora does not give the words."""
+    aside = text[start:end]
     if not re.search(r"[^\W\d_]", aside):
         return aside  # "Step (3)"
     # Before a capital, the aside may end the sentence.
-    return "." if re.match(r"\s+\W*[^\Wa-z\d_]", after) else " "
+    return "." if _AUTO_CAPITAL_AFTER_ASIDE.match(text, end) else " "
 
 
 def _get_auto_verb_subject(before_verb, *, participle=False):
@@ -13789,7 +13831,7 @@ def _get_auto_sentence_subject(sentence, *, participle):
             return "medium"
     if participle and clause == clauses[-1].rstrip() and _is_auto_text_described(clause):
         return "medium"
-    if _AUTO_PICTURED_SPEAKER.fullmatch(clause):
+    if _get_auto_depiction(clause) or any(map(_AUTO_FRONTED_TEXT.match, [clause, *clauses[-2:-1]])):
         return "medium"
     relative = clause.strip().casefold()
     if relative == "who":
@@ -13813,12 +13855,19 @@ def _get_auto_sentence_subject(sentence, *, participle):
                     prep and not _AUTO_PARTITIVE_END.search(before)
                                         or words and words[-1].casefold().endswith("ing")):
                 return "medium"
+        owned = _AUTO_OWNED_TEXT.match(clause)
+        if owned and not _is_auto_speaker_word(owned["head"]):
+            return None
         return _get_first_auto_subject(clause, opens_sentence=len(clauses) == 1)
     if participle and len(clauses) > 1:
         aside = len(clauses) > 2 and _AUTO_PARTICIPLE_ASIDE.fullmatch(clauses[-2])
         if _AUTO_TEXT_END.search(clauses[-3]) if aside else _AUTO_TEXT_PARTICIPLE.search(clauses[-2]):
             return "medium"
-    for i in range(len(clauses) - 2, -1, -1):
+    # In "the rules, Vane wrote them, gave", the subject stands before the aside that ends at the verb.
+    closed = not participle and len(clauses) > 2 and re.search(r"(?:[,—–]|--)\s*$", sentence)
+    for i in range(len(clauses) - (3 if closed else 2), -1, -1):
+        if (depiction := _get_auto_depiction(clauses[i])) and not depiction["observer"]:
+            return "medium"
         # A relative or participle aside describes the subject and does not replace it.
         if not re.match(r"\s*(?:which|that|who|whom|whose|[a-z]+(?:ing|ed))\b", clauses[i], re.I):
             if subject := _get_first_auto_subject(clauses[i], opens_sentence=i == 0):
@@ -13839,22 +13888,55 @@ def _get_auto_lead_sentence(lead, *, stops_early=False):
     With `stops_early`, it starts after the last stop that may end a sentence ("He waited... The rules").
     """
     if stops_early:
+        lead = _AUTO_THREE_DOTS.sub("…", lead)
         return _AUTO_DOUBTFUL_END.split(_mask_auto_abbreviation_dots(lead.replace("_", "")).replace("\x00", ""))[-1]
     return _AUTO_LEAD_SENTENCE.split(_get_auto_plain_text(lead))[-1]
 
 
+def _get_auto_title_dot(match):
+    word = match["word"]
+    following = match["next"]
+    if not following[0].isupper():
+        return match[0]
+    if word.casefold() in _TAG_ABBREVIATIONS or word.casefold() == "sra":
+        return word
+    if len(word) <= 5 and word.istitle() and following.casefold() not in _AUTO_TITLE_SENTENCE_OPENERS:
+        return word
+    return match[0]
+
+
 def _get_auto_plain_text(text):
     """-> `text` without `_italic_` marks and without the stops that end no sentence ("Rev. Vane", "(He left. I stayed.)")."""
-    text = _replace_auto_balanced_asides(text.replace("_", ""), lambda aside, _after: re.sub(r"[.!?]", "", aside))
-    text = _AUTO_TITLE_DOT.sub(r"\1", text)
+    text = _replace_auto_balanced_asides(
+        text.replace("_", ""), lambda source, start, end: re.sub(r"[.!?]", "", source[start:end]))
+    text = _AUTO_TITLE_DOT.sub(_get_auto_title_dot, text)
     return _mask_auto_abbreviation_dots(text, spans=True).replace("\x00", "")
 
 
 def _has_auto_open_voice(clause):
     """Does the predicate of the order put a voice near the reader ("rang out", "was shouted from the yard")?"""
     match = _AUTO_VOICE_INTERRUPTS.match(clause)
-    source = match and match["source"]
-    return bool(match) and (not source or source.casefold() in _AUTO_OPEN_PLACES or _is_auto_speaker_word(source))
+    if not match:
+        return False
+    source = match["source"]
+    if not source:
+        return bool(match["direct"] or match["place"])
+    prep = match["prep"].casefold()
+    if prep in {"at", "by"}:
+        source = _AUTO_VOICE_AGENT_END.split(source, maxsplit=1)[0]
+    if _AUTO_FIGURATIVE_SOUND.search(source) or _AUTO_SILENT_LEAD.search(source):
+        return False
+    head = source.split()[-1]
+    if prep in {"at", "by"}:
+        return bool(re.fullmatch(_AUTO_RECIPIENT_PRONOUN, head, re.I) or _is_auto_speaker_word(head)
+                    or head[0].isupper() and _is_valid_proper_name_words([head]))
+    if prep in {"down", "in", "over", "through"}:
+        return head.casefold() in _AUTO_OPEN_PLACES or prep == "in" and head.casefold() == "voice"
+    # A direction from a real source can name any room, building, or person.
+    # A possessive without a place noun does not locate a source in the open.
+    if re.fullmatch(_AUTO_RECIPIENT_PRONOUN, head, re.I):
+        return prep == "behind"
+    return True
 
 
 def _is_auto_text_named(lead):
@@ -13867,36 +13949,24 @@ def _is_auto_text_named(lead):
     return bool(_AUTO_SILENT_LEAD.search(sentence) or _AUTO_READING_VERB.search(sentence))
 
 
-def _is_auto_non_spoken_read_mod(text):
-    """Does `text` start a non-spoken reading modifier ("in the fog", "clearly", "from the porch")?"""
-    tokens = text.split()
-    idx = 1 if len(tokens) > 1 and tokens[0].casefold() == "only" else 0
-    if idx >= len(tokens):
-        return False
-    first = tokens[idx].casefold().rstrip(",;:")
-    return (first in _AUTO_READ_NON_SPOKEN_PREP or first in _AUTO_READ_NON_SPOKEN_ADV
-            or bool(re.fullmatch(r"[a-z]+ly", first)))
-
-
-def _has_auto_readability_clause(clause, *, subject_position):
+def _has_auto_readability_clause(clause):
     match = _AUTO_QUOTE_READABILITY.match(clause)
     if not match:
         return False
     end = _AUTO_CLAUSE_END.search(clause, match.end())
     rest = clause[match.end():end.start() if end else len(clause)]
-    if match["degree"] and (referent := _AUTO_READ_REFERENT.match(rest)):
-        rest = rest[referent.end():]
-    if not rest.strip():
-        return True
-    if _AUTO_SPOKEN_READ_MOD.search(rest):
-        return False
-    if subject_position and (pred := _AUTO_FINITE_PREDICATE.search(rest)):
-        before_pred = rest[:pred.start()]
-        return not before_pred.strip() or _is_auto_non_spoken_read_mod(before_pred)
-    return _is_auto_non_spoken_read_mod(rest)
+    return not (
+        _AUTO_SPOKEN_READ_MOD.search(rest) or any(
+            _is_auto_speaker_word((words := recipient["recipient"].split())[-1])
+            or re.fullmatch(_AUTO_RECIPIENT_PRONOUN, words[-1], re.I)
+            or words[0][0].isupper() and _is_valid_proper_name_words(words)
+            or words[-1].casefold() in {"class", "group", "hall", "room", "tourist", "tourists"}
+            for recipient in _AUTO_SPOKEN_READ_RECIPIENT.finditer(rest)
+        )
+    )
 
 
-def _is_auto_written_context(prefix, tail, *, subject_position):
+def _is_auto_written_context(prefix, tail):
     """Does the clause around the quote put the words on a page, a screen, or a sign?"""
     lead, tail = _get_auto_plain_text(prefix[-_AUTO_LEAD_WINDOW:]), _get_auto_plain_text(tail)
     sent_prefix = _AUTO_SENT_CLAUSE_BREAK.split(tail, maxsplit=1)[0]
@@ -13913,7 +13983,7 @@ def _is_auto_written_context(prefix, tail, *, subject_position):
                 scans.append(" " + after_comma[1:].lstrip())
     else:
         scans.append(tail)
-    if any(_has_auto_readability_clause(scan, subject_position=subject_position) for scan in scans):
+    if any(_has_auto_readability_clause(scan) for scan in scans):
         return True
     clauses = []
     for scan in scans:
@@ -13983,7 +14053,7 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
         return False
     subject_position = _is_auto_utterance_subject_position(prefix, article_start)
     heard = bool(_AUTO_HEARD_QUOTE.search(prefix))
-    if not heard and _is_auto_written_context(prefix, tail, subject_position=subject_position):
+    if not heard and _is_auto_written_context(prefix, tail):
         return False
     lead = prefix[:article_start][-_AUTO_LEAD_WINDOW:]
     named_lead = lead if quoted_lead is None else quoted_lead

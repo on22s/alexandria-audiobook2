@@ -819,6 +819,7 @@ class QuotedExclamationTests(unittest.TestCase):
             ("As he read the note, the", "order echoed across the yard.", None),
             ("As he read the note, the", "order rang out.", None),
             ("As he read the note, the", "order was barked behind him.", None),
+            ("He read the notice, and the", "order echoed through the barn.", None),
             ("He opened the gate, and the", "order rang in his ears.", None),
         ):
             with self.subTest(lead=lead, tail=tail):
@@ -836,6 +837,40 @@ class QuotedExclamationTests(unittest.TestCase):
         ):
             with self.subTest(lead=lead):
                 self.assert_reading(lead, "Join up!", "order.", MARKS[0], role)
+
+    def test_a_person_beside_or_behind_a_text_does_not_give_its_words(self):
+        # An unlisted verb, place, or aside must not hand the words of a text to a person whom the sentence also names.
+        for lead, role in (
+            ("Captain Vane's last letter to his wife gave the", "NARRATOR"), ("Captain Vane's rules gave the", "NARRATOR"),
+            ("The rules Captain Vane wrote gave the", "NARRATOR"), ("The rules that the captain drew up gave the", "NARRATOR"),
+            ("The rules, Captain Vane wrote them, gave the", "NARRATOR"), ("The rules--Vane wrote them--gave the", "NARRATOR"),
+            ("Captain Vane's sergeant gave the", None), ("The captain that Tom admired gave the", None),
+            ("Captain Vane, still wet, gave the", None), ("Captain Vane -- tired now -- gave the", None),
+            ("The guard waited…the rules gave the", "NARRATOR"), ("The guard waited...The rules gave the", "NARRATOR"),
+            ("The guard waited--the rules gave the", "NARRATOR"), ("The guard waited…then he gave the", None),
+            ("The king on the poster saluted and gave the", "NARRATOR"), ("The man on the poster, smiling, gave the", "NARRATOR"),
+            ("The soldier on the poster downstairs gave the", "NARRATOR"), ("The saint in the fresco gave the", "NARRATOR"),
+            ("The soldier painted on the wall gave the", "NARRATOR"), ("In the letter the captain gave the", "NARRATOR"),
+            ("On the poster, Captain Vane gave the", "NARRATOR"), ("The soldier who was painted on the poster gave the", "NARRATOR"),
+            ("The bell rang, the captain nodded and gave the", None),
+            ("The guard in the paper hat gave the", None), ("The guard leaned on the sign by the gate and gave the", None),
+            ("The guard looked up from the letter and gave the", None), ("He saw the guard on the poster and gave the", None),
+            ("From the bridge the captain gave the", None),
+            ("He passed a sign wedged beside the guard and giving the", "NARRATOR"),
+            ("He passed a sign looming over the guard and giving the", "NARRATOR"),
+            ("He passed a sign slung round the guard and giving the", "NARRATOR"),
+            ("He passed a sign hanging on the wall and the guard standing and giving the", None),
+            ("He walked past the sign shouting at the guard and giving the", None),
+            ("Step Nineteen gave the", "NARRATOR"), ("Step #3 gave the", "NARRATOR"), ("Psalm Four gave the", "NARRATOR"),
+        ):
+            with self.subTest(lead=lead):
+                self.assert_reading(lead, "Halt!", "order.", MARKS[0], role)
+        for tail, role in (
+            ("cry was too faint to read behind the ivy.", "NARRATOR"), ("cry was too faint to read from the road out there.", "NARRATOR"),
+            ("cry was too far off to read.", "NARRATOR"), ("cry was too faint to hear behind the ivy.", None),
+        ):
+            with self.subTest(tail=tail):
+                self.assert_reading("The", "Help!", tail, MARKS[0], role)
 
     def test_a_text_still_names_the_words_after_the_reader_moves_or_closes_it(self):
         # "He folded the note and obeyed the order": the order can be the one in the note.
@@ -1996,6 +2031,11 @@ class QuotedExclamationTests(unittest.TestCase):
             ("She ignored the", "Keep back!", "cry that she struggled to read easily.", False),
             ("She ignored the", "Keep back!", "cry that she had barely been able to read aloud at all.", True),
             ("She ignored the", "Keep back!", "cry that she struggled to read out loud.", True),
+            ("The", "Help!", "cry was too faint to read across the street.", False),
+            ("Captain Vane's last letter to his wife gave the", "Come home!", "order.", False),
+            ("The soldier on the poster saluted and gave the", "Join up!", "order.", False),
+            ("He passed a sign looming over the guard and giving the", "Keep out!", "order.", False),
+            ("The guard waited…the rules gave the", "Halt!", "order.", False),
             ("She ignored the", "Keep back!", "cry that she struggled to read to him.", True),
             ("She ignored the", "Keep back!", "cry that she could barely read over the radio.", False),
             ("The", "Keep back!", "cry that she tried to read under the lamp made her stop.", False),
@@ -2013,6 +2053,30 @@ class QuotedExclamationTests(unittest.TestCase):
              "Keep back!", "order.", False),
             ("She read the note signed by Sra. Reyes and ignored the", "Keep back!", "order.", False),
             ("She read the note. Then she ignored the", "Keep back!", "order.", True),
+            ("She read the note signed by Insp. Éloi and ignored the", "Stay clear!", "order.", False),
+            ("She read the note from Rose. She ignored the", "Stay clear!", "order from the guard.", True),
+            ("She read the note from Ruth. Then she ignored the", "Stay clear!", "order from the guard.", True),
+            ("The", "Stay clear!", "cry was too faint to read in the radio room.", False),
+            ("She remembered the", "Stay clear!", "cry that someone had to read quietly to the children.", True),
+            ("She remembered the", "Stay clear!", "cry that someone tried to read into the mic.", True),
+            ("The guard drawn on the mural just outside the railway station gave the", "Stay clear!", "order.", False),
+            ("The guard painted on the inn sign swinging outside gave the", "Stay clear!", "order.", False),
+            ("The guard standing on the wall outside gave the", "Stay clear!", "order.", True),
+            ("She saw the sign affixed above the guard and giving the", "Stay clear!", "order.", False),
+            ("She saw the sign mounted between the guard and the clerk and giving the", "Stay clear!", "order.", False),
+            ("She saw the guard leaning against the sign and giving the", "Stay clear!", "order.", True),
+            ("She read the notice, and the", "Stay clear!", "order rang out from the foreman's tent.", True),
+            ("She read the notice, and the", "Stay clear!", "order echoed across the factory.", True),
+            ("She read the notice, and the", "Stay clear!", "order rang out in the courtyard.", True),
+            ("She read the notice, and the", "Stay clear!", "order was shouted by Ruth.", True),
+            ("She read the note when the", "Stay clear!", "order was shouted by the guard with his face red.", True),
+            ("She read the note when the", "Stay clear!", "order rang from the fire escape.", True),
+            ("She read the notice, and the", "Stay clear!", "order was shouted in a loud voice.", True),
+            ("She read the notice, and the", "Stay clear!", "order rang out above the noise of the engines.", True),
+            ("She read the notice, and the", "Stay clear!", "order rang out in her nightmares.", False),
+            ("She read the notice, and the", "Stay clear!", "order echoed through the rest of her morning.", False),
+            ("She read the verse, and the", "Stay clear!", "order echoed through her childhood.", False),
+            ("He read the poster, and the", "Stay clear!", "order was shouted from every hoarding.", False),
         ):
             for opener, closer in MARKS:
                 text = f"{lead} {opener}{body}{closer} {tail}"
@@ -2108,8 +2172,12 @@ class QuotedExclamationTests(unittest.TestCase):
         self.assert_reading("She heard the", body, head + tail, marks, None)
 
     @given(marks=st.sampled_from(MARKS), lead=st.sampled_from(("She ignored the", "She remembered the")),
-           place=st.sampled_from(("at a distance", "in the dark", "under the lamp")))
+           place=st.sampled_from(("at a distance", "in the dark", "under the lamp", "behind the ivy",
+                                  "across the street", "even up close", "in the radio room",
+                                  "through the telephone booth window")))
     @example(marks='""', lead="She ignored the", place="in the dark")
+    @example(marks='""', lead="She ignored the", place="in the radio room")
+    @example(marks='""', lead="She ignored the", place="out of focus")
     def test_a_reading_adjunct_keeps_the_reading_object(self, marks, lead, place):
         for verb, role in (("read", "NARRATOR"), ("hear", None)):
             self.assert_reading(lead, "Keep back!", f"cry that was too faint to {verb} {place}.", marks, role)
@@ -2123,5 +2191,9 @@ class QuotedExclamationTests(unittest.TestCase):
             " that she could barely read over the intercom.",
             " that she could barely read over the speaker.",
             " that she struggled to read in a whisper.",
+            " that she struggled to read slowly aloud.",
+            " that someone had to read quietly to the children.",
+            " that someone had to read slowly to the tourists.",
+            " that someone tried to read into the mic.",
         ):
-            self.assertFalse(pq._has_auto_readability_clause(spoken_tail, subject_position=False), spoken_tail)
+            self.assertFalse(pq._has_auto_readability_clause(spoken_tail), spoken_tail)
