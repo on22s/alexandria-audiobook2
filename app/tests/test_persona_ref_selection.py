@@ -589,6 +589,26 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
             {"sample_lines": [line]}, len(prefix)))
         self.assertEqual([prefix], validation.get_design_text_candidates([line], 1, len(prefix)))
 
+    def test_ellipsis_checks_the_next_word_across_the_whole_gap(self):
+        for ending in ("...", "…", '...")', "…”"):
+            prefix = "Wait. I think" + ending
+            for gap in (" ", " " * 300, "\t\n\u2003" * 200):
+                for following, expected in (("we should leave.", "Wait."), ("Then she left.", prefix)):
+                    with self.subTest(ending=ending, gap=len(gap), following=following):
+                        self.assertEqual(expected, validation.get_bounded_sample(
+                            prefix + gap + following, len(prefix), latest_boundary=True))
+
+    def test_punctuation_joins_only_matching_neighbors(self):
+        for prefix, token in (("Wait,", "Dr.O’Neil"), ("灯，", "１２．５９"),
+                              ("灯'", "well-known"), ("灯-", "Mr.Smith"), ("灯+", "Dr.Smith")):
+            with self.subTest(prefix=prefix, token=token):
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + token, len(prefix) + 2))
+        for token in ("well-known", "1,234", "Dr.O’Neil"):
+            for mark in ("’", ",", "-", "!"):
+                with self.subTest(token=token, mark=mark):
+                    self.assertEqual(token, validation.get_bounded_sample(token + mark + " ", len(token)))
+
     def test_cut_next_to_an_ellipsis_keeps_all_or_none_of_the_dots(self):
         for prefix in ("灯" * 7, "Wait"):
             for offset in range(5):
@@ -599,16 +619,18 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_numbered_preview_and_saved_reference_stop_before_the_dotted_token(self):
         prefix = "灯" * 124
-        line = prefix + "12.59公里。" + "x" * 300
-        with tempfile.TemporaryDirectory() as tmp:
-            book = Path(tmp, "annotated_script.json")
-            book.write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
-            Path(tmp, "voice_config.json").write_text("{}")
-            engine = FakeEngine(tmp)
-            run_main(tmp, ["--speaker", "ALICE"], engine=engine,
-                     reply=lambda *args, **kwargs: {"description": "Calm voice.", "ref_choice": 1})
-            saved = json.loads(Path(tmp, "voice_config.json").read_text())["ALICE"]
-            self.assertEqual(([prefix], prefix), (engine.texts, saved["ref_text"]))
+        for token in ("12.59", "１２.５９", "１２．５９", "-12.59", "+12.59", "1,234.56",
+                      "Dr.O’Neil", "$12.59", "€1,234.56", "well-known"):
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
+                book = Path(tmp, "annotated_script.json")
+                line = prefix + token + "到了。" + "x" * 300
+                book.write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
+                Path(tmp, "voice_config.json").write_text("{}")
+                engine = FakeEngine(tmp)
+                run_main(tmp, ["--speaker", "ALICE"], engine=engine,
+                         reply=lambda *args, **kwargs: {"description": "Calm voice.", "ref_choice": 1})
+                saved = json.loads(Path(tmp, "voice_config.json").read_text())["ALICE"]
+                self.assertEqual(([prefix], prefix), (engine.texts, saved["ref_text"]))
 
     def test_sentence_closer_must_fit_and_be_followed_by_whitespace(self):
         for ending in ('."', "?”", "!)", ".]", '.")', ".”)"):
@@ -863,13 +885,41 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
-    @given(st.lists(st.text(alphabet="aBéñ0123456789", min_size=1, max_size=10),
-                    min_size=2, max_size=4).map(".".join))
+    @given(st.one_of(
+        st.lists(st.text(alphabet="aBéñ0123456789", min_size=1, max_size=10),
+                 min_size=2, max_size=4).map(".".join),
+        st.from_regex(r"[-+−＋－]?[$€£¥]?[0-9０-９]{1,3}([,，][0-9０-９]{3}){0,2}[.．][0-9０-９]{2}",
+                      fullmatch=True)))
     @example("12.59")
     @example("Mr.Smith")
     @example(".59")
     @example("U.S.A.")
     @example("Dr.Garci\u0301a")
+    @example("Dr.O’Neil")
+    @example("Dr.O'Neil")
+    @example("Dr.Smith-Jones")
+    @example("v1.2.3-beta")
+    @example("v_1.2.3")
+    @example("１２.５９")
+    @example("１２．５９")
+    @example("－１２，３４５．６７")
+    @example("-12.59")
+    @example("+12.59")
+    @example("−.59")
+    @example("1,234.56")
+    @example("1,234")
+    @example("٢٬٥٣٠٫٩٩")
+    @example("$12.59")
+    @example("€1,234.56")
+    @example("-£12.59")
+    @example("¥−１２．５９")
+    @example("$1")
+    @example("$123")
+    @example("well-known")
+    @example("O’Neil")
+    @example("OʼBrien")
+    @example("non‑breaking")
+    @example("Ｄｒ．Ｏ＇Ｎｅｉｌ")
     @example("x" * 300 + ".net")
     def test_fallback_avoids_every_internal_cut_in_a_dotted_token(self, token):
         for prefix in ("", "灯" * 5, "Wait\t"):

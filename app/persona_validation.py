@@ -96,38 +96,78 @@ def get_reference_samples(character_ref, max_chars=2000):
     return samples
 
 
-_REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<ascii>[.!?]+))[{re.escape(CLOSERS)}]*")
+_REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<stop>[.!?…]+))[{re.escape(CLOSERS)}]*")
+_NEXT_NONSPACE = re.compile(r"\S")
+_TOKEN_POINTS = ".．"
 # Give the sentence splitter context beyond the cut without parsing a whole book.
 _REFERENCE_LOOKAHEAD = 256
 
 
-def _is_dotted_token_char(char):
-    return not is_unspaced_char(char) and (
-        char.isalnum() or unicodedata.category(char).startswith("M"))
+def _is_reference_token_char(char):
+    # Fullwidth letters and digits can belong to a word beside unspaced Han text.
+    # The modifier letter apostrophe (U+02BC) acts as a joiner here.
+    return (char != "ʼ" and (char.isalnum() or unicodedata.category(char).startswith("M"))
+            and (not is_unspaced_char(char) or unicodedata.east_asian_width(char) == "F"))
+
+
+def _is_reference_joiner(text, index):
+    """Recognize internal punctuation and the point in a leading decimal like .59."""
+    if index + 1 >= len(text):
+        return False
+    char = text[index]
+    if char in _TOKEN_POINTS and text[index + 1].isdecimal():
+        return True
+    if index == 0:
+        return False
+    if char in ",，٫٬":
+        return text[index - 1].isdecimal() and text[index + 1].isdecimal()
+    return ((char in _TOKEN_POINTS or char in "'’ʼ＇-‐‑－_") and _is_reference_token_char(text[index - 1])
+            and _is_reference_token_char(text[index + 1]))
+
+
+def _is_number_prefix(char):
+    return char in "+-−＋－" or unicodedata.category(char) == "Sc"
 
 
 def _get_reference_word_cut(text, limit):
-    """Back up before a dotted token even if the cut falls between two letters or digits."""
+    """Keep a compound word or a formatted number whole at any internal cut."""
     prefix = text[:limit]
     if prefix.endswith(".") and text[limit] == ".":
         return prefix.rstrip(".").rstrip()
 
-    if _is_dotted_token_char(text[limit]) or text[limit] == ".":
-        start = limit
-        while start and (prefix[start - 1] == "." or _is_dotted_token_char(prefix[start - 1])):
-            if prefix.endswith("..", 0, start):  # An ellipsis separates tokens.
+    start = limit
+    joined = False
+    if (_is_reference_token_char(text[limit]) or text[limit] in _TOKEN_POINTS
+            or _is_reference_joiner(text, limit)):
+        while start:
+            if prefix.endswith("..", 0, start):
                 return prefix[:start]
+            if _is_reference_joiner(text, start - 1):
+                joined = True
+            elif not _is_reference_token_char(text[start - 1]):
+                break
             start -= 1
-        if "." in prefix[start:]:
-            return prefix[:start].rstrip()
 
-        # The first dot may still be ahead. Check the rest of this segment
-        # and distinguish an internal dot from a sentence's final period.
-        right = limit
-        while right < len(text) and _is_dotted_token_char(text[right]):
-            right += 1
-        if right + 1 < len(text) and text[right] == "." and _is_dotted_token_char(text[right + 1]):
-            return prefix[:start].rstrip()
+        # A cut in the first segment can precede the first joiner.
+        if not joined:
+            right = limit
+            while right < len(text) and _is_reference_token_char(text[right]):
+                right += 1
+            joined = _is_reference_joiner(text, right)
+
+    # A cut can also separate the sign from the currency symbol or first digit.
+    if start and _is_number_prefix(text[start - 1]):
+        number = start
+        while number < len(text) and _is_number_prefix(text[number]):
+            number += 1
+        if number < len(text) and text[number] in _TOKEN_POINTS:
+            number += 1
+        if number < len(text) and text[number].isdecimal():
+            while start and _is_number_prefix(text[start - 1]):
+                start -= 1
+            joined = True
+    if joined:
+        return prefix[:start].rstrip()
     return prefix.rsplit(" ", 1)[0].rstrip()
 
 
@@ -136,25 +176,27 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
 
     The first sentence end is used unless ``latest_boundary`` asks for the last
     one that fits, which keeps as much of a long line as the limit allows.
-    Return an empty string if avoiding a partial dotted token leaves no text.
+    Return an empty string if avoiding a partial token leaves no text.
     """
     if len(text) <= max_chars:
         return text
     prefix = text[:max_chars]
     window = text[:max_chars + _REFERENCE_LOOKAHEAD]
-    ascii_ends = None
+    sentence_ends = None
     boundary = None
     for match in _REFERENCE_END.finditer(prefix):
         end = match.end()
-        if match["ascii"]:
+        if match["stop"]:
             if not text[end].isspace():
                 continue
-            if ascii_ends is None:
-                ascii_ends = {stop for _, stop in split_sentences(window)}
-            if end not in ascii_ends:
+            if sentence_ends is None:
+                sentence_ends = {stop for _, stop in split_sentences(window)}
+            if end not in sentence_ends:
                 continue
-            if match["ascii"].endswith("..") and window[end:].lstrip()[:1].islower():
-                continue
+            if match["stop"].endswith(("..", "…")):
+                following = _NEXT_NONSPACE.search(text, end)
+                if following and following[0].islower():
+                    continue
         boundary = end
         if not latest_boundary:
             break
