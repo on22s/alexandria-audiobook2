@@ -1500,6 +1500,9 @@
             const KEYS = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
             let t = null;
             try { t = localStorage.getItem('alex-theme'); } catch (e) { /* storage blocked (private mode, policy) */ }
+            let art = null;
+            try { art = localStorage.getItem('alex-pixel-art'); } catch (e) { /* Show the artwork when storage is blocked. */ }
+            if (art === 'false' || art === '0') { document.documentElement.classList.add('pa-off'); }
             if (KEYS.indexOf(t) < 0) {
                 let dark = false;
                 try { dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) {}
@@ -1718,6 +1721,11 @@
                             <span data-i18n="setup.expert.label" class="form-check-label small">Expert settings</span>
                         </label>
                         <div data-i18n="setup.expert.hint" class="form-text mt-0 mb-3">Turn on to show limits, timing, generation, strategy and prompt controls.</div>
+                        <label class="form-check form-switch mb-1" for="setup-pixel-toggle">
+                            <input class="form-check-input" type="checkbox" role="switch" id="setup-pixel-toggle" checked aria-describedby="setup-pixel-hint" onchange="setPixelArtVisibility(this.checked)">
+                            <span data-i18n="setup.pixel_art.label" class="form-check-label small">Show pixel art and theme mascots</span>
+                        </label>
+                        <div data-i18n="setup.pixel_art.hint" id="setup-pixel-hint" class="form-text mt-0 mb-3">Each theme adds a small pixel mascot and tab scenes for decoration. Turn this off to hide them in this browser. Jobs and saved books stay the same.</div>
                         <div class="settings-finder">                        <label class="form-label" for="setup-settings-search" data-i18n="setup.finder.label">Find a setting</label>
                         <div class="d-flex align-items-center gap-2">
                             <input type="search" class="form-control" id="setup-settings-search" data-i18n-attr="placeholder:setup.finder.placeholder" maxlength="120" placeholder="Try context, memory, language or retries" aria-describedby="setup-settings-search-hint" aria-controls="setup-settings-results" oninput="renderSetupSettingsSearch()" onkeydown="onSetupSettingsSearchKeydown(event)">

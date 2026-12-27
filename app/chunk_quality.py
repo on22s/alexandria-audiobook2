@@ -6,7 +6,6 @@ from collections import Counter
 from difflib import SequenceMatcher
 from heapq import nsmallest
 from itertools import accumulate, takewhile
-from os.path import commonprefix
 
 from rapidfuzz.distance import Levenshtein
 
@@ -369,7 +368,12 @@ def _get_token_edits(source_tokens, output_tokens):
 
 def _get_shared_token_prefix(source, output):
     """Count the shared prefix ending at a token boundary on both sides."""
-    shared = len(commonprefix(("".join(source), "".join(output))))
+    shared = 0
+    for left, right in zip("".join(source), "".join(output), strict=False):
+        if left != right:
+            break
+        shared += 1
+
     source_ends = takewhile(lambda end: end <= shared, accumulate(map(len, source)))
     output_ends = takewhile(lambda end: end <= shared, accumulate(map(len, output)))
     source_counts = {end: count for count, end in enumerate(source_ends, 1)}

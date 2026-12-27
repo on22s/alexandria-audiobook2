@@ -33,6 +33,8 @@ SETUP_KEYS = (
     'setup.overview.advanced',
     'setup.expert.label',
     'setup.expert.hint',
+    'setup.pixel_art.label',
+    'setup.pixel_art.hint',
     'setup.header.title',
     'setup.llm.llm-mode.label',
     'setup.llm.llm-mode.option.local',

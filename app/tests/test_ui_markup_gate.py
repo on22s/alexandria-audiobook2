@@ -98,6 +98,8 @@ KEEP_ENGLISH = frozenset({
     # its advanced panels and a browser-local storage key, none of them copy.
     'setup-expert-toggle', 'settings-llm', 'data-setup-advanced-section',
     'alexandria.setupExpert',
+    # The pixel art switch and disclosure ids, CSS class and browser storage key.
+    'setup-pixel-toggle', 'setup-phone-tools', 'pa-off', 'alex-pixel-art',
     # Editor tool drawer: three element ids, two ARIA attribute names and the key
     # that closes it, all wiring rather than text.
     'editor-tool-drawer', 'editor-tools-toggle', 'editor-drawer-scrim',
