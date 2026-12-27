@@ -1,5 +1,6 @@
         // --- Voices Tab ---
         const AVAILABLE_VOICES = ["Aiden", "Dylan", "Eric", "Ono_anna", "Ryan", "Serena", "Sohee", "Uncle_fu", "Vivian"];
+        let _voiceSaveSnapshot = null;
 
         function getVoiceCandidateMarkup(candidates, activeCandidate) {
             if (candidates && !Array.isArray(candidates) && (typeof candidates !== 'object' || Object.keys(candidates).length > 0)) {

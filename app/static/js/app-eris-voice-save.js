@@ -344,7 +344,6 @@
         }
 
         let _voiceStatusClearTimer = null;
-        let _voiceSaveSnapshot = null;
         const voiceDraftPrefix = 'alexandria.voice-draft.v1.';
         let _voiceDraftRecord = null;
         let _voiceDraftStorageError = null;

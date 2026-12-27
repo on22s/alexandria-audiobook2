@@ -50,31 +50,6 @@
         }
         window.renderEpubExtractionReport = renderEpubExtractionReport;
 
-        let existingUploadsLoadRequest = 0;
-
-        async function loadExistingScriptUploads() {
-            const request = ++existingUploadsLoadRequest;
-            const status = document.getElementById('existing-uploads-status');
-            try {
-                const uploads = await API.get('/api/uploads');
-                if (request !== existingUploadsLoadRequest) { return; }
-                const options = uploads.map(item =>
-                    `<option value="${escapeHtml(item.filename)}">${escapeHtml(item.filename)} (${Math.ceil(item.size / 1024)} KB)</option>`
-                ).join('');
-                document.getElementById('existing-upload-select').innerHTML =
-                    `<option value="" data-i18n="script.existing-upload.empty" data-i18n-source="Choose an existing TXT/MD file…">${escapeHtml(t('script.existing-upload.empty', 'Choose an existing TXT/MD file…'))}</option>` + options;
-                scriptBatchUploads = uploads;
-                renderScriptBatchUploads();
-                if (status) { status.innerHTML = ''; }
-            } catch (e) {
-                if (request !== existingUploadsLoadRequest) { return; }
-                console.debug('Existing upload list unavailable', e);
-                if (status) {
-                    status.innerHTML = `<span class="text-warning">${escapeHtml(t('script.existing-upload.refresh-failed', 'Could not refresh existing uploads. The displayed list may be out of date. Check that Alexandria is running, then retry.'))}</span> <button type="button" class="btn btn-sm btn-outline-secondary" onclick="loadExistingScriptUploads()">${escapeHtml(t('script.existing-upload.retry', 'Retry uploads'))}</button>`;
-                }
-            }
-        }
-
         window.selectExistingScriptUpload = async () => {
             const select = document.getElementById('existing-upload-select');
             if (!select.value) { return; }
