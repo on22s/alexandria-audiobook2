@@ -150,8 +150,12 @@ class DashTurnEvidenceTests(unittest.TestCase):
         for line, lead, quote, tail in (
                 ("——de Gaulle说“走吧。”", "——de Gaulle说", "走吧。", ""),
                 ("——de Gaulle 说“走吧。”", "——de Gaulle 说", "走吧。", ""),
+                ("——de Gaulle 说， “走吧。”", "——de Gaulle 说，", "走吧。", ""),
+                ("——de Gaulle 说，\u202f“走吧。”", "——de Gaulle 说，", "走吧。", ""),
+                ("——de Gaulle 说：\u3000“走吧。”", "——de Gaulle 说：", "走吧。", ""),
                 ("——tom说:“走吧。”", "——tom说:", "走吧。", ""),
                 ("—tom：“走吧。”", "—tom：", "走吧。", ""),
+                ("—tom： “走吧。”", "—tom：", "走吧。", ""),
                 ("——iPhone说“走吧。”", "——iPhone说", "走吧。", ""),
                 ("——eBay说“走吧。”", "——eBay说", "走吧。", ""),
                 ("——alice说“走吧。”", "——alice说", "走吧。", ""),
@@ -183,6 +187,52 @@ class DashTurnEvidenceTests(unittest.TestCase):
                 self.assertTrue(_passes_step_one(source, truth))
         self.assertFalse(pq._has_lower_case_word("iPhone说"))
         self.assertTrue(pq._has_lower_case_word("iPhone says"))
+        # A dash line without its own single marks stays a pause beside a line that has them.
+        for source, truth in (
+                ("天黑了。\n——风很大。\n‘走吧。’他说。", _rows(("N", "天黑了。\n——风很大。"), ("S", "走吧。"), ("N", "他说。"))),
+                ("夜が来た。\n—彼はTom’sへ行った。\n—‘行こう。’と彼は言った。",
+                 _rows(("N", "夜が来た。\n—彼はTom’sへ行った。\n—"), ("S", "行こう。"), ("N", "と彼は言った。"))),
+                ("밤이 왔다.\n— 바람이 불었다.\n— 그는 ‘Hello world’라고 말했다.\n아무도 없었다.",
+                 _rows(("N", "밤이 왔다.\n— 바람이 불었다.\n— 그는"), ("S", "Hello world"), ("N", "라고 말했다.\n아무도 없었다.")))):
+            with self.subTest(source=source):
+                self.assertTrue(_passes_step_one(source, truth))
+                self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+
+    def test_the_words_beside_the_quotation_show_a_spaced_cjk_pause_dash(self):
+        for lead, quote, tail in (
+                ("— e-mail 제목은", "안녕.", ""),
+                ("— wi-fi 이름은", "우리집.", ""),
+                ("— app store 리뷰는", "최고.", ""),
+                ("— de Gaulle 장군이", "가자.", ""),
+                ("— van Gogh 편지에는", "사랑하는 테오에게.", ""),
+                ("— Vincent van Gogh 씨는 다시", "가자.", ""),
+                ("— van Gogh 씨는", "가자.", ""),
+                ("— de Gaulle 장군:", "가자.", ""),
+                ("— e-mail 제목은", "Hello.", ""),
+                ("——de Gaulle 说", "走吧。", ""),
+                ("——", "走吧。", "van Gogh 说。")):
+            line = f"{lead} “{quote}” {tail}".strip()
+            for before, after in (("밤이 왔다. 바람이 불었다.", "아무도 대답하지 않았다."), ("밤이 왔다. 바람이 불었다.", "")):
+                source = f"{before}\n{line}" + (f"\n{after}" if after else "")
+                rest = "\n".join(filter(None, (tail, after)))
+                truth = _rows(("N", f"{before}\n{lead}"), ("S", quote), *([("N", rest)] if rest else []))
+                wrong = _rows(("N", before), ("S", line.lstrip("— ")), *([("N", after)] if after else []))
+                self.check(source, truth, wrong, modes=("llm",))
+                self.check(source, truth, wrong, modes=("lexical",))
+                with self.subTest(source=source):
+                    self.assertTrue(_resumes(source, truth, _auto_params(), "quote_presegmented"))
+                    self.assertFalse(_resumes(source, wrong, _auto_params(), "clean"))
+        # With no other line, the script inside the marks is the sign.
+        alone = "— e-mail 제목은 “안녕.”"
+        self.check(alone, _rows(("N", "— e-mail 제목은"), ("S", "안녕.")), _rows(("S", alone[2:])), modes=("lexical",))
+        # The clause between two quotations on one line decides too (kills the between-quotes mutant).
+        self.assertTrue(pq._is_quotation_framed_by_cjk("e-mail 제목은 “안녕” 그리고 “가자.”", False))
+        self.assertFalse(pq._is_quotation_framed_by_cjk("e-mail 제목은 “안녕” 그리고 and “가자.”", False))
+        # A Western word on either side, or no other sign of the script, keeps the dash turn.
+        for speech in ("She wrote 北京 “Peking” on the map.", "She wrote 北京 “首都” on the map.",
+                       "I love 서울 “a lot.”", "The word 서울 means “수도” here."):
+            with self.subTest(speech=speech):
+                self.assertEqual(_rows(("S", speech)), pq.analyze_outer_quote_regions(f"— {speech}")["regions"])
 
     def test_a_foreign_word_of_any_length_keeps_a_western_dash_turn(self):
         for speech in ("The sign 東京都庁舎前駅 means “metro”", "Yesterday I read 「東京」 in 渋谷",
@@ -202,6 +252,9 @@ class DashTurnEvidenceTests(unittest.TestCase):
         tagged_colon = "— The sign 東京都庁舎前駅：「metro」 — said Ann."
         self.assertEqual(_turn("The sign 東京都庁舎前駅：「metro」", "said Ann."),
                          pq.analyze_outer_quote_regions(tagged_colon, auto_quote_roles=True)["regions"])
+        padded_colon = "— The sign 東京都庁舎前駅： 「metro」 — said Ann."
+        self.assertEqual(_turn("The sign 東京都庁舎前駅： 「metro」", "said Ann."),
+                         pq.analyze_outer_quote_regions(padded_colon, auto_quote_roles=True)["regions"])
 
     def test_a_stop_inside_the_closing_mark_ends_the_speech_before_its_tag(self):
         for quote, tag in (("«\xa0Va\u202f!\xa0»", "dit Paul."), ("«¡Corre!»", "dijo Ana."),
@@ -1302,7 +1355,18 @@ class InterruptedGuillemetTests(unittest.TestCase):
                        "— Aus „Faust“ von Johann Wolfgang von Goethe.",
                        "— Fragment „Lalki” Bolesława Prusa.",
                        "— The opening of “War and Peace” by Leo Tolstoy.",
-                       "— Tolstoy’s “War and Peace.”"):
+                       "— Tolstoy’s “War and Peace.”",
+                       "— Tolstoy’s “War and Peace” (1869).",
+                       "— Quoted in “The Times,” 1905.",
+                       "— From “Genesis,” 1:3.",
+                       "— From “Beowulf” (anonymous).",
+                       "— Leo Tolstoy, in “War and Peace.”",
+                       "— Taken from “War and Peace.”",
+                       "— Orwell’s “1984.”",
+                       "— Émile Zola, dans «Germinal».",
+                       "— Adapted from “The Gate” by Tolstoy.",
+                       "— Цитата из «Войны и мира» Толстого.",
+                       "— Cytat z „Lalki” Prusa."):
             for before, after in (("", ""), ("Ann closed the book.\n", ""), ("Ann closed the book.\n", "\nThe wind blew.")):
                 source = before + credit + after
                 with self.subTest(source=source):
@@ -1316,7 +1380,20 @@ class InterruptedGuillemetTests(unittest.TestCase):
         self.assertTrue(_passes_step_one(ru_beside, ru_truth))
         for speech in ("— I read “The Gate,” Paul.", "— I read “The Gate,” and Leo Tolstoy.",
                        "— It is from “The Gate”.", "— I bought “The Gate” in New York.",
-                       "— It’s “Tuesday.”", "— John’s “late.”",
+                       "— It’s “Tuesday.”", "— John’s “late.”", "— From “The Times”?",
+                       "— From “Start” to “Finish!”", "— Read “The Gate” Aunt May.",
+                       "— I read “War and Peace” by Leo Tolstoy.",
+                       "— J’ai lu « Germinal » d’Émile Zola.",
+                       "— Ich las „Faust“ von Johann Wolfgang von Goethe.",
+                       "— Leí «Cien años de soledad» de Gabriel García Márquez.",
+                       "— Eu li “Dom Casmurro” de Machado de Assis.",
+                       "— Ho letto “I promessi sposi” di Alessandro Manzoni.",
+                       "— Я прочитал «Войну и мир» Льва Толстого.",
+                       "— Czytałem „Lalkę” Bolesława Prusa.",
+                       "— From “The Gate” by Leo Tolstoy?",
+                       "— From “The Gate” (Leo Tolstoy)?",
+                       "— The opening of “The Gate” Aunt May.",
+                       "— Tolstoy’s “War” and “Peace.”",
                        "— J’ai lu «Germinal», Paul."):
             self.assertEqual(_rows(("S", speech[2:])), pq.analyze_outer_quote_regions(speech)["regions"])
             self.assertFalse(_passes_step_one(speech, _rows(("N", speech))))

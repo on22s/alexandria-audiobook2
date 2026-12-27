@@ -15956,6 +15956,7 @@
     , "tests.test_nested_dash_dialogue.DashTurnEvidenceTests.test_llm_resume_rechecks_an_inversion_with_retained_dash_marks"
     , "tests.test_nested_dash_dialogue.DashTurnEvidenceTests.test_speech_with_a_title_is_not_a_credit"
     , "tests.test_nested_dash_dialogue.DashTurnEvidenceTests.test_the_tag_of_a_quotation_does_not_turn_a_wrapped_narration_line_into_speech"
+    , "tests.test_nested_dash_dialogue.DashTurnEvidenceTests.test_the_words_beside_the_quotation_show_a_spaced_cjk_pause_dash"
     , "tests.test_nested_dash_dialogue.DashTurnGrowthTests.test_a_quotation_that_closes_in_a_later_dash_turn_is_walked_once"
     , "tests.test_nested_dash_dialogue.EarlierProgressTests.test_a_certified_split_resumes_when_the_reply_now_decides_the_dash_turns"
     , "tests.test_nested_dash_dialogue.EarlierProgressTests.test_rows_certified_before_the_reading_was_deferred_resume"

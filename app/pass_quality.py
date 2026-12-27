@@ -2280,9 +2280,14 @@ def _get_wrapped_line_start(text, at):
 
 # The words before a title that name it as a source (`— Excerpt from “War and Peace.”`), and before its author.
 _CREDIT_LEAD = re.compile(
-    r"(?:(?:excerpt |extract |passage )?from|(?:отрывок |фрагмент )?из|(?:auszug |zitat )?aus|"
-    r"(?:extrait |fragmento |extracto |trecho )?de|(?:brano |tratto )?da|(?:fragment )?z|fragment)", re.I)
+    r"(?:(?:excerpt |extract |passage |taken |adapted |quoted |abridged )?from|quoted in|"
+    r"(?:отрывок |фрагмент |цитата |выдержка )?из|(?:auszug |zitat )?aus|"
+    r"(?:extrait |fragmento |extracto |trecho )?de|(?:brano |tratto )?da|(?:fragment |cytat |wyjątek )?z|fragment)",
+    re.I)
 _CREDIT_AUTHOR_LEAD = re.compile(r"^(?:(?:by|von|par|por|di|de) |d’)", re.I)
+_CREDIT_TITLE_LEAD = re.compile(r"(?<=\w), (?:in|from|dans|en|aus|из|в)$", re.I)  # `— Leo Tolstoy, in “War and Peace.”`
+_CREDIT_PREP_LEAD = re.compile(r"\b(?:of|from|in|de|da|von|aus|par|pour|z|из|в|dans)$", re.I)
+_CREDIT_ANON_WORDS = frozenset(("anonymous", "anon", "anon.", "unknown"))
 _POSSESSIVE_CONTRACTION_STEMS = frozenset((
     "he", "she", "it", "that", "what", "who", "there", "here", "let",
     "where", "when", "how", "why", "everyone", "someone", "nobody",
@@ -2300,24 +2305,36 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
         return False  # More than one sentence.
     if not re.search(r"\w", text[close:end]) and text[start:last].rstrip(_HORIZONTAL_SPACE).endswith(","):
         return True
-    name = text[start:first].strip(_HORIZONTAL_SPACE + ",:(")
+    name = _CREDIT_TITLE_LEAD.sub("", text[start:first].strip(_HORIZONTAL_SPACE + ",:("))
     if " " in name and _is_dash_attribution(name):
         return True  # `— Leo Tolstoy, “Anna Karenina,” Part One.`
     # `— Excerpt from “War and Peace,” Leo Tolstoy.`, `— Из «Войны и мира» Льва Толстого.`
-    # Without the opening words, a single name can be the person spoken to.
-    after = _CREDIT_AUTHOR_LEAD.sub("", text[close:end].strip(_HORIZONTAL_SPACE + "\r—–.,()"))
+    # Require a single top-level quote for title-first and possessive forms so
+    # ranges (`— From “Start” to “Finish!”`) stay speech, and require explicit
+    # delimiters or author markers so undelimited vocatives and spoken clauses
+    # (`— Read “The Gate” Aunt May.`, `— I read “War and Peace” by Leo Tolstoy.`) stay speech.
+    tail = text[close:end].lstrip(_HORIZONTAL_SPACE + "\r—–.")
+    ends_as_question_or_call = tail.rstrip(_HORIZONTAL_SPACE + "\r—–").endswith(("?", "!"))
+    after, author_lead = _CREDIT_AUTHOR_LEAD.subn("", tail.strip(_HORIZONTAL_SPACE + "\r—–.,()"))
     author, *rest = map(str.strip, re.split("[,()]+", after))
-    if _CREDIT_LEAD.fullmatch(name):
-        if not author or author.isdigit() or _is_dash_attribution(author):
+    if first == last and not ends_as_question_or_call and _CREDIT_LEAD.fullmatch(name):
+        if (re.fullmatch(r"[\d:.–-]*", author)
+                or author.lower() in _CREDIT_ANON_WORDS
+                or _is_dash_attribution(author)):
             return True
-    elif " " in author and all(not part or part.isdigit() or _is_dash_attribution(part) for part in (author, *rest)):
+    elif (first == last and not ends_as_question_or_call and " " in author
+          and (not name or _CREDIT_PREP_LEAD.search(name))
+          and (author_lead or tail.startswith((",", "(")) or _get_inner_stop(text, last, close) == ",")
+          and all(not part or part.isdigit() or _is_dash_attribution(part) for part in (author, *rest))):
         return True
-    # `— Tolstoy’s “War and Peace.”`: possessive author name and a capitalized title, with no trailing clause.
+    # `— Tolstoy’s “War and Peace.”`: possessive author name and a title, with no trailing clause.
     possessive = re.fullmatch(r"(.+?)(?:[’']s|[’'])", name)
-    if (possessive and not author and not rest
+    if (first == last and not ends_as_question_or_call and possessive
+            and re.fullmatch(r"[\d:.–-]*", author) and not rest
             and possessive.group(1).lower() not in _POSSESSIVE_CONTRACTION_STEMS
             and _is_dash_attribution(possessive.group(1))
-            and text[first + 1:close].lstrip(_HORIZONTAL_SPACE)[:1].isupper()):
+            and re.match(r"[^\W_]", title := text[first + 1:close].lstrip(_HORIZONTAL_SPACE))
+            and not title[0].islower()):
         return True
     stop = text.find("\n", end + 1)
     below = text[end + 1:stop if stop >= 0 else len(text)].strip(_HORIZONTAL_SPACE + "\r")
@@ -2592,15 +2609,16 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                         chunk_is_cjk = (_is_mostly_cjk_letters(_text_outside_nested_quotes(text))
                                         or _is_mostly_cjk_letters(text))
                     if has_cjk_frame:
-                        is_cjk_line = _is_cjk_pause_dash_line(
-                            line_body, outside_line, chunk_is_cjk and is_name_only)
+                        is_cjk_line = (
+                            _is_cjk_pause_dash_line(line_body, outside_line, chunk_is_cjk and is_name_only)
+                            or _is_quotation_framed_by_cjk(line_body, chunk_is_cjk))
                     else:
                         is_cjk_line = chunk_is_cjk or (
                             not any(map(str.isalpha, outside_line))
                             and ("「" in line_body or "『" in line_body))
             if is_cjk_line and not is_name_only and _has_explicit_dash_tag(text, dash_at + 1, line.end()):
                 is_cjk_line = False
-            if is_cjk_line and not has_marks and has_single:
+            if is_cjk_line and not has_marks and _SINGLE_OPENER_ON_LINE.search(line_body):
                 # Do not hand a dash line to unadopted single marks closed before non-CJK text (`——‘走吧。’Tom说。`).
                 if cjk_single_spans is None:
                     cjk_single_spans = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
@@ -5011,8 +5029,14 @@ def _has_explicit_dash_tag(text, start, end):
         for (role, _, speech_end), (following, tag_start, _) in zip(parts, parts[1:], strict=False))
 
 
-# `—tom：“走吧。”`, `—kei「行こう」`: the marks show the script when no CJK letter is outside the quotation.
-_CJK_STOP_BESIDE_QUOTE = re.compile(r"[。！？：，][“‘「『]|[”’」』][。！？：，]|[^\W\d_][「『]")
+# A single mark that is no apostrophe inside or behind a word. `——风很大。` beside `‘走吧。’他说。` has none.
+_SINGLE_OPENER_ON_LINE = re.compile(r"‘|(?<![^\W_])'")
+# A stop or colon beside a quote shows the script even with typesetting space.
+# A corner bracket can also touch a name directly (`—kei「行こう」`).
+_CJK_STOP_BESIDE_QUOTE = re.compile(
+    rf"[。！？：，][{_HORIZONTAL_SPACE}\u3000]*[“‘「『]"
+    rf"|[”’」』][{_HORIZONTAL_SPACE}\u3000]*[。！？：，]"
+    rf"|[^\W\d_][「『]|{_CJK_LETTER.pattern}[。！？]\s*$")
 # `——de Gaulle说“走吧。”`: Chinese, Japanese and Korean set a foreign word or a quotation mark beside
 # their own letters. A Western sentence sets a foreign word off with spaces (`— The kanji 山 means “hill”`).
 _CJK_TOUCHES_WORD = re.compile(rf"{_CJK_LETTER.pattern}[A-Za-zÀ-ɏ]|[A-Za-zÀ-ɏ]{_CJK_LETTER.pattern}")
@@ -5028,6 +5052,26 @@ def _is_cjk_pause_dash_line(line_body, outside_line, chunk_is_cjk):
     return (chunk_is_cjk or cjk_runs >= other_words
             or _CJK_TOUCHES_WORD.search(outside_line) is not None
             or _CJK_TOUCHES_QUOTE.search(line_body) is not None)
+
+
+def _is_quotation_framed_by_cjk(line_body, chunk_is_cjk):
+    """Are the words on both sides of each quotation Chinese, Japanese or Korean (`— e-mail 제목은 “안녕.”`)?
+
+    Korean sets a space before a quotation, so touching letters alone do not show the script. A Western
+    sentence can also end a clause on a foreign word (`— I love 서울 “a lot.”`), so the quotation or the chunk must agree.
+    """
+    spans = _get_masked_inner_quotes(line_body)[1]
+    if not spans:
+        return False
+    framed = False
+    edges = [0, *(edge for span in spans for edge in span), len(line_body)]
+    for index in range(0, len(edges), 2):
+        words = re.findall(r"[^\W\d_]+", line_body[edges[index]:edges[index + 1]])
+        beside = ([words[0]] if words and index else []) + ([words[-1]] if words and index + 2 < len(edges) else [])
+        if not all(map(_CJK_LETTER.search, beside)):
+            return False
+        framed = framed or bool(beside)
+    return framed and (chunk_is_cjk or any(_CJK_LETTER.search(line_body[start:end]) for start, end in spans))
 
 
 def _text_outside_nested_quotes(text):
