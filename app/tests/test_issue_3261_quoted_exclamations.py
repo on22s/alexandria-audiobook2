@@ -573,6 +573,9 @@ class QuotedExclamationTests(unittest.TestCase):
                 start = time.perf_counter()
                 pq._is_auto_utterance_noun(lead, "Help!", " cry.", article_start=max(0, len(lead) - 4))
                 self.assertLess(time.perf_counter() - start, 0.25)
+        start = time.perf_counter()
+        pq._is_auto_utterance_noun("She heard the ", "Help!", " cry" + " " * 20000 + "x", article_start=10)
+        self.assertLess(time.perf_counter() - start, 0.25)
 
     def test_singular_noun_and_veto_edge_cases(self):
         self.assertEqual("cry", pq._singular_auto_noun("cries"))
@@ -606,3 +609,166 @@ class QuotedExclamationTests(unittest.TestCase):
     def test_plain_speakers_stay_open_unless_a_written_medium_is_named(self, marks, speaker, noun, medium):
         self.assert_reading(f"{speaker} gave the", "Stay clear!", f"{noun}.", marks, None)
         self.assert_reading(f"{speaker} read the {medium} and gave the", "Stay clear!", f"{noun}.", marks, "NARRATOR")
+
+    def test_a_clause_with_as_ends_the_delivery_phrase(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("The", "cry rang out as they reached the gate.", True),
+                ("The", "cry rang out just as they reached the gate.", True),
+                ("The captain gave the", "order as they came over the hill.", True),
+                ("She heard the", "cry from the alley as she passed.", True),
+                ("The", "cry came from the well as Nora turned.", True),
+                ("The", "order was shouted as the gate opened.", True),
+                ("She gave the", "order as three flashes of light.", False),
+                ("She gave the", "order as two raised fingers.", False),
+                ("She gave the", "order as he had typed it.", False),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Stay close!", tail, marks, spoken=spoken)
+
+    def test_an_aloud_reading_may_go_on_without_a_comma(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("order was read aloud and the men obeyed.", True),
+                ("order was read aloud when the king arrived.", True),
+                ("order was read aloud while they stood there.", True),
+                ("order was read aloud to the men and they obeyed.", True),
+                ("order was read aloud so no one could hear.", False),
+                ("order was read aloud, or so he claimed.", False),
+                ("order was read aloud, though only in his mind.", False),
+                ("order was read aloud only in his mind.", False),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("The", "Stay close!", tail, marks, spoken=spoken)
+
+    def test_aloud_reading_keeps_factual_manner_and_checks_uncertainty(self):
+        for marks in MARKS:
+            for ending, spoken in (
+                ("order was finally read aloud.", True),
+                ("order was read clearly aloud.", True),
+                ("order was read aloud only once.", True),
+                ("order was read aloud by the guard.", True),
+                ("order was easy to read aloud in principle.", False),
+                ("order was easy to read aloud hypothetically.", False),
+                ("order was read aloud by zero people.", False),
+                ("order was read aloud, supposedly.", False),
+                ("order was read aloud allegedly.", False),
+            ):
+                with self.subTest(marks=marks, ending=ending):
+                    self.assert_step1("The", "Get back!", ending, marks, spoken=spoken)
+
+    @given(
+        marks=st.sampled_from(MARKS),
+        command=st.sampled_from(("Get Back", "Wake Up", "Hold Your Fire", "Wait for Me")),
+        address_first=st.booleans(),
+    )
+    @example(marks='""', command="Get Back", address_first=False)
+    def test_plain_commands_can_address_a_person(self, marks, command, address_first):
+        body = f"Captain Vane, {command}!" if address_first else f"{command}, Captain Vane!"
+        self.assert_step1("Nora gave the", body, "order.", marks, spoken=True)
+
+    def test_ordinary_openings_and_questions_address_a_person(self):
+        for marks in MARKS:
+            for body, spoken in (
+                ("No, Captain Vane!", True), ("Please, Mr. Vane!", True), ("Hey, Nora Vale!", True),
+                ("Hurry, Captain Vane!", True), ("Goodbye, Miss Vale!", True), ("It's Captain Vane!", True),
+                ("Where's Captain Vane?", True), ("Wake Up, Nora!", True),
+                ("It's Always Sunny!", False), ("No, My Darling!", False),
+                ("It's Mr. Plan!", False),
+                ("Wait, My Darling!", False), ("A Walk in Winter!", False),
+            ):
+                with self.subTest(marks=marks, body=body):
+                    self.assert_step1("She heard the", body, "cry from the hall.", marks, spoken=spoken)
+            with self.subTest(marks=marks, question="Was That You, Nora?"):
+                self.assert_step1("The", "Was That You, Nora?", "thought crossed her mind.", marks, spoken=True)
+                self.assert_step1("She picked up the", "Wake Up, Nora!", "comic.", marks, spoken=False)
+
+    def test_the_previous_sentence_does_not_decide_the_quote(self):
+        for lead, role in (
+            ('In the hall Nora shouted "Wait!" The captain gave the', None),
+            ('On the stairs she whispered "Run." The captain gave the', None),
+            ('In the comic "Wham!" Nora gave the', "NARRATOR"),
+            ('On the painted sign "Stop!" Nora gave the', "NARRATOR"),
+            ('On the sign that said "Stop!" Nora gave the', "NARRATOR"),
+            ('On the sign which said "Stop!" Nora gave the', "NARRATOR"),
+        ):
+            with self.subTest(lead=lead):
+                analysis = next(pq.iter_chunk_quote_analyses([f'{lead} "Halt!" order.'],
+                                                             auto_quote_roles=self.params.auto_quote_roles))
+                self.assertEqual(role, analysis.get("auto_quote_spans")[-1][2])
+        for marks in MARKS:
+            for prior, body, tail in (
+                ("At once she shouted", "Run!", "order."),
+                ("In the hall she shouted", "Run!", "order."),
+                ("At dawn he yelled", "Run!", "thought crossed her mind."),
+            ):
+                between = "Nora gave the" if tail == "order." else "The"
+                previous_quote = f"{marks[0]}{body}{marks[1]}"
+                current_quote = f"{marks[0]}Halt!{marks[1]}"
+                text = f"{prior} {previous_quote} {between} {current_quote} {tail}"
+                speech = [{"type": "NARRATOR", "text": prior}, {"type": "SPOKEN", "text": body},
+                          {"type": "NARRATOR", "text": between}, {"type": "SPOKEN", "text": "Halt!"},
+                          {"type": "NARRATOR", "text": tail}]
+                retry = [*speech[:2], {"type": "NARRATOR", "text": f"{between} {current_quote} {tail}"}]
+                client = get_client(speech)
+                create = client.chat.completions.create
+                create.side_effect = [create.return_value, get_client(retry).chat.completions.create.return_value]
+                attempts = []
+                with self.subTest(text=text), contextlib.redirect_stdout(io.StringIO()):
+                    rows = tp.segment_chunk_adaptively(client, "stub", text, self.params, attempt_sink=attempts)
+                    self.assertEqual(["accepted"], [attempt["outcome"] for attempt in attempts])
+                    self.assertEqual(["Run!", "Halt!"], [row["text"] for row in rows if row["type"] == "SPOKEN"])
+
+    def test_a_word_of_doubt_is_no_first_name(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Perhaps Nora gave the", "order.", False),
+                ("Suppose Nora gave the", "order.", False),
+                ("Had Nora heard the", "order, she would have run.", False),
+                ("Would Nora hear the", "cry?", False),
+                ("Nora Vale gave the", "order.", True),
+                ("Finally Nora gave the", "order.", True),
+            ):
+                with self.subTest(marks=marks, lead=lead):
+                    self.assert_step1(lead, "Stay close!", tail, marks, spoken=spoken)
+
+    def test_explicit_silent_manner_overrides_the_issuing_verb(self):
+        for marks in MARKS:
+            for ending, spoken in (
+                ("order, without a word.", False),
+                ("order, without a sound.", False),
+                ("order, without saying anything.", False),
+                ("order, in silence.", False),
+                ("order, without saying a single word.", False),
+                ("order, wordlessly.", False),
+                ("order, mouthing the words.", False),
+                ("order, using gestures.", False),
+                ("order silently.", False),
+                ("order, silently.", False),
+                ("order again, wordlessly.", False),
+                ("order above the noise.", True),
+                ("order, then stepped back.", True),
+                ("order. Nora obeyed without a word.", True),
+            ):
+                with self.subTest(marks=marks, ending=ending):
+                    self.assert_step1("The captain gave the", "Get back!", ending, marks, spoken=spoken)
+            self.assert_step1("The", "Get back!", "thought crossed her mind in silence.", marks, spoken=True)
+            self.assert_step1("The", "Get back!", "cry rang out, wordlessly.", marks, spoken=False)
+            self.assert_step1("The", "Get back!", "cry rang out over the silence.", marks, spoken=True)
+            self.assert_step1("The captain gave the", "Get back!", "order in complete silence.", marks, spoken=True)
+
+    def test_shared_thoughts_and_repeated_orders_stay_open(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("The", "thought crossed their minds.", True),
+                ("The", "thought flashed through their minds.", True),
+                ("The", "thought ran through their heads.", True),
+                ("The", "thought entered her mind.", True),
+                ("The", "thought occurred to her.", True),
+                ("The", "thought entered her mind in the comic.", False),
+                ("The captain gave the", "order again.", True),
+                ("She heard the", "cry once more.", True),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Stay close!", tail, marks, spoken=spoken)
+            self.assert_step1("The", "Is That You, Nora?", "thought entered her mind.", marks, spoken=True)
