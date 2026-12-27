@@ -28,6 +28,7 @@ class PersonaBenchmarkIsolationTests(unittest.TestCase):
     def test_overlapping_real_compilations_preserve_shared_functions_and_independent_capture(self):
         original_sleep = time.sleep
         original_save = personas._save_generated_preview
+        original_advanced_save = elinalise_advanced_personas._save_generated_preview
         barrier = threading.Barrier(2)
         fixtures = [build_persona_generation_manifest([{'entries':[{'speaker':speaker,'text':text}]}])['fixtures'][0]
                     for speaker,text in [('ALICE','Hello Alice.'),('BOB','Hello Bob.')]]
@@ -40,6 +41,7 @@ class PersonaBenchmarkIsolationTests(unittest.TestCase):
             def create(**kwargs):
                 self.assertIs(original_sleep,time.sleep)
                 self.assertIs(original_save,personas._save_generated_preview)
+                self.assertIs(original_advanced_save,elinalise_advanced_personas._save_generated_preview)
                 barrier.wait(timeout=5)
                 payload = {'description':speaker+' calm voice.', 'ref_text':text}
                 return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)),finish_reason='stop')],usage=None)
@@ -61,17 +63,21 @@ class PersonaBenchmarkIsolationTests(unittest.TestCase):
             self.assertEqual(before,fixtures)
             self.assertIs(original_sleep,time.sleep)
             self.assertIs(original_save,personas._save_generated_preview)
+            self.assertIs(original_advanced_save,elinalise_advanced_personas._save_generated_preview)
         finally:
             # Restore the saved baseline's global corruption after negative verification.
             time.sleep = original_sleep
             personas._save_generated_preview = original_save
+            elinalise_advanced_personas._save_generated_preview = original_advanced_save
 
     def test_case_exception_cannot_leave_global_preview_or_sleep_overridden(self):
         fixture = build_persona_generation_manifest([{'entries':[{'speaker':'ALICE','text':'Hello there.'}]}])['fixtures'][0]
         original_sleep,original_save = time.sleep,personas._save_generated_preview
+        original_advanced_save = elinalise_advanced_personas._save_generated_preview
         def fail(*args,**kwargs):
             self.assertIs(original_sleep,time.sleep)
             self.assertIs(original_save,personas._save_generated_preview)
+            self.assertIs(original_advanced_save,elinalise_advanced_personas._save_generated_preview)
             raise RuntimeError('fixture compilation failed')
         with patch.object(elinalise_advanced_personas, '_discover_batch_characters',return_value=[{'name':'ALICE','features':['calm'],'sample_lines':['Hello there.']}]), \
              patch.object(elinalise_advanced_personas, '_compile_persona',side_effect=fail):
@@ -79,3 +85,4 @@ class PersonaBenchmarkIsolationTests(unittest.TestCase):
                 runner._run_persona_case(fixture,object(),'fixture',4096)
         self.assertIs(original_sleep,time.sleep)
         self.assertIs(original_save,personas._save_generated_preview)
+        self.assertIs(original_advanced_save,elinalise_advanced_personas._save_generated_preview)
