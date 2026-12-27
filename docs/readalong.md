@@ -434,10 +434,11 @@ semantic sentence.
   from the donor's LIS fast path, and the parent diagnostics that
   used the donor's exact function are not proof of this code.
 - **Provider-code identity.** The provider digest also hashes the
-  actual bytes of `qwen_align_worker.py`, `qwen_score_decoder.py` and
-  `qwen_align.py`, so changing the encoder adapter, decoder or shared
-  alignment logic changes identity and a
-  stale artifact cannot download as fresh.
+  actual bytes of `qwen_align_worker.py`, `qwen_score_decoder.py`,
+  `qwen_align.py`, `linia_align_core.py`,
+  `linia_sentence_boundaries.py`, and `linia_token_windows.py`, so
+  changing the encoder adapter, decoder, or shared alignment logic
+  changes identity and a stale artifact cannot download as fresh.
 - **Staging PCM formats.** Row staging supports the core PCM contract
   widths 1/2/4 (see `get_pcm_source_shape`); the official Qwen decode
   path (soundfile/librosa into mono float32) has no 16-bit

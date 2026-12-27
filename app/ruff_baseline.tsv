@@ -380,6 +380,7 @@ app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary r
 app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
 app/gpu_progress.py	B905	3b02f4405de37831 5abf886d653afbd6	Preserve zip truncation until input lengths are checked.
 app/integration_corpus.py	BLE001	6a0eb31289f1282d	build_manifest - Boundary reports failure or records an unavailable result.
+app/linia_token_windows.py	B905	a648a9ba0578462f 8f253d190870602f	Preserve zip truncation until input lengths are checked.
 app/llm_bench.py	BLE001	bb85a7ea273a6f65	measure_throughput - Boundary reports failure or records an unavailable result.
 app/llm_provider.py	BLE001	18f0df707e15df91	close - Boundary reports failure or records an unavailable result.
 app/llm_provider.py	BLE001	bcf2e4dffbb85b9e	ensure_active_runtime_profile - Profile status includes the runtime error.
@@ -431,7 +432,6 @@ app/pronunciation.py	BLE001	4b18f5adaadc2206	ensure_pronunciation_snapshot - Bou
 app/quote_role_parser.py	BLE001	ac0aeaa69ba9ed02	_ensure_parser - Boundary reports failure or records an unavailable result.
 app/quote_role_parser.py	BLE001	0c6c9c6dd91beaa5	_get_lexicon - Missing parser evidence blocks the positive classification.
 app/quote_role_parser.py	BLE001	1df520c48ecb9842	is_quoted_noun_modifier - Missing parser evidence blocks the positive classification.
-app/qwen_align.py	B905	a648a9ba0578462f 8f253d190870602f	Preserve zip truncation until input lengths are checked.
 app/qwen_align_worker.py	B023	77b82eebd9e67dd4	Keep loop closure binding pending a lifetime review.
 app/qwen_align_worker.py	BLE001	6f973070bd4e2a06 d176283c3a0b78bb f401a27fee605c09	main - Boundary reports failure or records an unavailable result.
 app/qwen_align_worker.py	BLE001	6fdf71537e0c0dbd	main - Version metadata is optional.

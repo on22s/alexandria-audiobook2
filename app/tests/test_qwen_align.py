@@ -8,6 +8,7 @@ import re
 import time
 import unittest
 
+import linia_sentence_boundaries as lsb
 import qwen_align as qa
 
 
@@ -398,8 +399,8 @@ class SentenceSplitTests(unittest.TestCase):
     def test_rank_finite_past_and_company_clause_linear_on_long_nonmatch(self):
         # Regression for #4165: overlapping [a-z]* quantifiers in
         # _RANK_FINITE_PAST backtracked quadratically on long non-matching words.
-        rx = re.compile(qa._RANK_FINITE_PAST)
-        rx_i = re.compile(qa._RANK_FINITE_PAST, re.I)
+        rx = re.compile(lsb._RANK_FINITE_PAST)
+        rx_i = re.compile(lsb._RANK_FINITE_PAST, re.I)
 
         for label, fn in (
                 ("rfp_match_a_10k", lambda: rx.match("a" * 10000 + "!")),
@@ -410,9 +411,9 @@ class SentenceSplitTests(unittest.TestCase):
                 ("rfp_search_b_30k", lambda: rx.search("b" * 30000 + "!")),
                 ("rfp_match_mixed_30k", lambda: rx.match("b" * 15000 + "a" + "b" * 15000 + "!")),
                 ("rfp_ci_match_A_30k", lambda: rx_i.match("A" * 30000 + "!")),
-                ("company_clause_a_10k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 10000 + "!")),
-                ("company_clause_a_30k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 30000 + "!")),
-                ("company_clause_b_30k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "b" * 30000 + "!")),
+                ("company_clause_a_10k", lambda: lsb._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 10000 + "!")),
+                ("company_clause_a_30k", lambda: lsb._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 30000 + "!")),
+                ("company_clause_b_30k", lambda: lsb._COMPANY_COMMON_CLAUSE.match(" a " + "b" * 30000 + "!")),
         ):
             with self.subTest(label=label):
                 t0 = time.perf_counter()
@@ -474,7 +475,7 @@ class SentenceSplitTests(unittest.TestCase):
                 (" labels red.", False),
         ):
             with self.subTest(clause=phrase[:32]):
-                self.assertEqual(expected, qa._COMPANY_COMMON_CLAUSE.match(phrase) is not None)
+                self.assertEqual(expected, lsb._COMPANY_COMMON_CLAUSE.match(phrase) is not None)
 
     def test_split_sentences_broad_parity_across_abbreviations_acronyms_and_dialogue(self):
         cases = (
@@ -614,15 +615,15 @@ class SentenceSplitTests(unittest.TestCase):
                 )
 
         # Direct helper calls without dot_prefix preserve exact parity with split_sentences.
-        self.assertTrue(qa._is_abbreviation("Dr. Smith.", 2, (), None))
-        self.assertTrue(qa._is_abbreviation("J. Smith.", 1, (), None))
-        self.assertTrue(qa._is_abbreviation("U.S.A.", 5, (), None))
-        self.assertFalse(qa._is_abbreviation("...", 2, (), None))
-        self.assertTrue(qa._is_terminal_acronym("U.S. He left.", 3, 4))
-        self.assertFalse(qa._is_terminal_acronym(".U.S. He left.", 4, 5))
-        self.assertTrue(qa._is_confident_tts_sentence_start("5 p.m. He left.", 5, 6, True, False))
-        self.assertTrue(qa._is_confident_tts_sentence_start("..etc. He left.", 5, 6, True, False))
-        self.assertFalse(qa._is_confident_tts_sentence_start("Dr. He left.", 2, 3, True, False))
+        self.assertTrue(lsb._is_abbreviation("Dr. Smith.", 2, (), None))
+        self.assertTrue(lsb._is_abbreviation("J. Smith.", 1, (), None))
+        self.assertTrue(lsb._is_abbreviation("U.S.A.", 5, (), None))
+        self.assertFalse(lsb._is_abbreviation("...", 2, (), None))
+        self.assertTrue(lsb._is_terminal_acronym("U.S. He left.", 3, 4))
+        self.assertFalse(lsb._is_terminal_acronym(".U.S. He left.", 4, 5))
+        self.assertTrue(lsb._is_confident_tts_sentence_start("5 p.m. He left.", 5, 6, True, False))
+        self.assertTrue(lsb._is_confident_tts_sentence_start("..etc. He left.", 5, 6, True, False))
+        self.assertFalse(lsb._is_confident_tts_sentence_start("Dr. He left.", 2, 3, True, False))
 
 
 class AlignerLanguageTests(unittest.TestCase):

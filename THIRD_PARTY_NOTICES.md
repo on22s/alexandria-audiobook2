@@ -506,7 +506,9 @@ by the scripts named, none is redistributed.
 
 Adapted substantial code (the sentence boundary algorithm, sentence-span
 redistribution, punctuation-free token mapping and alignment-window
-scheduling re-derived in `app/qwen_align.py` and `app/norn_readaloud_markup.py`)
+scheduling re-derived in `app/qwen_align.py`, `app/linia_align_core.py`,
+`app/linia_sentence_boundaries.py`, `app/linia_token_windows.py`, and
+`app/norn_readaloud_markup.py`)
 obeys the donor's license, reproduced verbatim below per its own
 conditions:
 

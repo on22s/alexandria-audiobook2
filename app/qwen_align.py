@@ -45,13 +45,6 @@ from linia_align_core import (
 )
 from linia_sentence_boundaries import (
     RANK_NAME_POLICIES,
-    _COMPANY_COMMON_CLAUSE as _COMPANY_COMMON_CLAUSE,
-    _RANK_FINITE_PAST as _RANK_FINITE_PAST,
-    _RANK_IRREGULAR_PAST as _RANK_IRREGULAR_PAST,
-    _SENTENCE_STARTERS as _SENTENCE_STARTERS,
-    _is_abbreviation as _is_abbreviation,
-    _is_confident_tts_sentence_start as _is_confident_tts_sentence_start,
-    _is_terminal_acronym as _is_terminal_acronym,
     cover_ranges,
     is_rank_name_join,
     is_scene_quote_policy,
