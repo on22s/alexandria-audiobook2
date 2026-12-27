@@ -7938,6 +7938,7 @@
     "tests.test_editor_review_js.EditorReviewJsTests.test_all_lines_view_exposes_unrendered_and_no_candidate_without_fabricated_findings"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_generation_polls_refresh_the_inspector_on_completion"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_status_failure_invalidates_only_the_active_render"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_cancel_before_admission_keeps_following_the_batch_that_starts"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_cancel_keeps_following_a_batch_that_is_still_running"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_clone_note_follows_selected_row_and_confirmed_speaker_without_replacing_delivery"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_damaged_pronunciation_report_with_revision_can_be_dismissed_and_refuses_stale"

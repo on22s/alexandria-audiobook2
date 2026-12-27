@@ -12232,6 +12232,11 @@
                 });
                 dispatched = true;
                 console.log(`${label} started: ${describeStart(response)}`);
+                // Cancel can arrive before the server admits the batch.
+                if (!isRenderingAll) {
+                    scheduleGenerationChunkPoll(batchBook, window._bookSelectionEpoch);
+                    return dispatched;
+                }
 
                 // Poll for completion via the shared engine - gets the
                 // staleness guard and bounded-retry-then-toast behavior every

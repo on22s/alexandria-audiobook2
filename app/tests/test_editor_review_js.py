@@ -452,6 +452,46 @@ assert.equal(context.cachedChunks[0].status, 'done');
 assert(![...timers.values()].includes(2000), 'a finished batch must not poll again');
 ''')
 
+    def test_cancel_before_admission_keeps_following_the_batch_that_starts(self):
+        self.run_js(TIMED_POLL_SETUP + r'''
+run(core.slice(core.indexOf('const _pollGen ='), core.indexOf('const PAUSE_BUTTON_FOR_TASK =')));
+run(core.slice(core.indexOf('async function cancelTask('), core.indexOf('const scriptCancellationRequests')));
+run(core.slice(core.indexOf('window.cancelRender ='), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context.getActionErrorMessage = (...args) => args.join(' ');
+line.status = 'pending';
+let admit;
+context.fetch = async url => {
+    if (url === '/api/generate_batch_fast') { return new Promise(resolve => { admit = resolve; }); }
+    if (url === '/api/cancel_audio') { return reply({status:'not_running', reset_chunks:0}); }
+    if (url === '/api/status/audio') { return reply({running:true}); }
+    return reply(await context.API.get(url));
+};
+await context.loadChunks();
+await tick();
+const render = context.renderBatchFast();
+await tick();
+assert(admit, 'the batch request must be waiting for its answer');
+await context.cancelRender();
+await tick();
+assert(![...timers.values()].includes(2000), 'no line renders yet');
+admit(reply({total_chunks:1}));
+assert(await render);
+await tick();
+const next = () => [...timers].find(([, delay]) => delay === 2000);
+for (const [status, revision] of [['generating', 'd'], ['done', 'e']]) {
+    const poll = next();
+    assert(poll, 'the batch started after Cancel, so the Editor must read its rows');
+    delta = {revision:revision.repeat(64), changed_ids:[0], chunks:[{...line, status}]};
+    timers.delete(poll[0]);
+    await poll[0]();
+    await tick();
+    assert.equal(context.cachedChunks[0].status, status);
+}
+assert(!next(), 'a finished batch must not poll again');
+''')
+
     def test_batch_generation_polls_refresh_the_inspector_on_completion(self):
         self.run_js(POLL_SETUP + r'''
 run(core.slice(core.indexOf('async function _runBatchRender('), core.indexOf("document.getElementById('btn-merge').addEventListener")));
