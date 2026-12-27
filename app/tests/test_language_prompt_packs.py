@@ -429,6 +429,41 @@ class AutoDetectorTests(unittest.TestCase):
         catalan = "El pare va arribar del mercat i va deixar la fruita sobre la taula."
         self.assertEqual("", lpp.detect_book_language(catalan))
 
+    def test_shared_nouns_and_capitalized_names_are_not_function_words(self):
+        for code, text in (
+            ("pt", "Os animais das moitas do polo norte corriam na borda da mata ao lado do campo."),
+            ("pt", "Na sala da casa do guia, os nomes Iraq e Qatar brilhavam na margem do mapa."),
+            ("fr", "Les clefs que les sœurs Amb et Els cherchent sont les clefs que les voisins ont cachées."),
+            ("fr", "La clé est à côté de la porte que les enfants ont fermée après le dîner."),
+            ("it", "Il caffè è pronto, ma il tè non è ancora sul tavolo della cucina."),
+            ("es", "El tren va por el valle y los niños van en el vagón del medio."),
+            ("pt", "O ás da equipa e o ás do clube viram a filha do capitão sair do campo."),
+            ("pt", "Na praça da vila, o menino sai do show da escola com a irmã e o pai."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(code, lpp.resolve_book_prompt_language("auto", text))
+
+    def test_grammar_distinguishes_passages_with_shared_articles(self):
+        for text in (
+            "Na beira do mar, as luces da vila reflectían nas ondas e os barcos do porto voltaban no luscofusco.",
+            "Os homes saíron cedo cara ao mercado. O pan vendíase rápido e as nais regresaban contentas "
+            "ao fogar. Na praza os cativos corrían ata que escurecía.",
+            "Les cases del poble són les cases que les dones deien que estaven tancades des de febrer.",
+            "El text de la publicació parla de la llibertat en el món actual.",
+            "Da safe na je da Audu na sayi shinkafa da wake a kasuwa.",
+            "Da qom na qalo da qalaxanaq na qota da laya na talec.",
+            "Da safe na zo da kaya da yawa na je gida da kowa.",
+            "As persoas da vila volven á casa dos amigos no centro da cidade.",
+            "Les portes del carrer són les portes que les dones volen que pintem ara.",
+            "Da safe na ɗauki ƙaramin kwando na tafi gona da Musa da Ali.",
+            "Da safe na tafi da wani mutum daga gidanmu na dawo da dare.",
+            "De man die het huis der buren zag, wist niet dat de hond die hij zocht bij ons zat.",
+            # Two Hausa words tie two unshared Portuguese words in this synthetic sequence.
+            "da na da na da na do dos da na mutum daga",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(lpp.resolve_active_language_pack("auto", source_text=text))
+
     def test_da_and_na_with_hausa_or_toba_particles_are_not_portuguese(self):
         # Synthetic word sequences, including the contractions that drive the false match.
         for text in (
@@ -484,6 +519,53 @@ class AutoDetectorTests(unittest.TestCase):
                 self.assertEqual("ru", lpp.detect_book_language(text))
         serbian = "Он и она су отишли после у град. "
         self.assertEqual("", lpp.detect_book_language(serbian * 6))
+
+    def test_russian_spelling_and_grammar_support_short_passages(self):
+        for text in (
+            "За крышей дым, под крышей мышь, а на пороге рыжий кот.",
+            "Вдали горы, высокие сосны и светлый дом.",
+            "Маша открыла окно и посмотрела на тихий сад.",
+            "Около дома были видны крыши сараев.",
+            "Дым вдали, серый кот, тёмный лес.",
+            "На небе звёзды, над домом дым.",
+            "Тихий вечер и светлая полоса за рекой.",
+            "В саду тишина, на крыльце дым и шум листвы.",
+            "Я хотел бы увидеть вершину до рассвета.",
+            "Кто хотел бы начать разговор первым?",
+            "Они увидели их у порога старого дома.",
+            "Кто написал письмо сестре вчера?",
+            "Помню, как в лодке сидела девочка.",
+            "Ты увидишь их на берегу у реки.",
+            "Кофе бы, пирог, конфеты, бананы.",
+            "Она уже дома, а брат в школе.",
+            "Мы ждали, а ты была далеко.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("ru", lpp.detect_book_language(text))
+
+    def test_shared_cyrillic_grammar_cannot_supply_russian_evidence(self):
+        for text in (
+            "Все не намирам никого у дома и не знам как да поискам помощ.",
+            "Все не знам как да намеря някого там, или да чакам до сутринта.",
+            "Все пак децата вече си легнали, но не спят.",
+            "Там сестра работеше, а брат не дойде.",
+            "Там сестра працювала, а брат не прийде.",
+            "Там сястра працавала, а брат не прыйдзе.",
+            "Там пад дахам стаяла хата, а за ёй раслі сосны.",
+            "Там была старая хата, а на ганку спала малая котка.",
+            "Там не работили, а седели и говорили.",
+            "Он и она радили, ходали и певали.",
+            "Уже давно не працювала, а вчора заговорила.",
+            "Там тихий хлопчик працював, а брат не прийде.",
+            "Там тихий хлопчик готувався, а сестра не працювала.",
+            "Там още не са дошли родителите.",
+            "На гору насувався тихий туман.",
+            "Там не чекали, а сидели и гледали.",
+            "В и на ыыыы эээээ ёёёё ыыыы эээээ.",
+            "На ыыб ыыб ыыб ыыб ыыб ыыб ыыб.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text))
 
     def test_bulgarian_and_ukrainian_shared_words_do_not_select_russian(self):
         for text in (
@@ -1024,6 +1106,15 @@ class LanguagePackPropertyTests(unittest.TestCase):
     @hyp_example("Э" * 20, "что ")
     def test_cyrillic_letter_counts_cannot_replace_russian_words(self, letters, prefix):
         self.assertEqual("", lpp.detect_book_language(prefix + letters))
+
+    @given(st.sampled_from(("Все пак децата вече си легнали, но не спят.",
+                            "Там сестра працювала, а брат не прийде.",
+                            "Там сястра працавала, а брат не прыйдзе.")),
+           st.integers(min_value=1, max_value=12), st.booleans())
+    @hyp_example("Там сестра працювала, а брат не прийде.", 4, True)
+    def test_repeating_shared_cyrillic_grammar_cannot_activate_a_pack(self, text, copies, upper):
+        sample = (text + " ") * copies
+        self.assertEqual("", lpp.detect_book_language(sample.upper() if upper else sample))
 
     @given(st.sampled_from(("Peña", "Muñoz", "Piñón", "Qom", "Qatar", "Qantas")),
            st.sampled_from(("Peña", "Muñoz", "Piñón", "Qom", "Qatar", "Qantas")), st.booleans())
