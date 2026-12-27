@@ -95,34 +95,6 @@ def get_reference_samples(character_ref, max_chars=2000):
     return samples
 
 
-_STRAIGHT_QUOTES = re.compile(r"""["'＂＇]""")
-
-
-def _is_unspaced_letter(char):
-    # Fullwidth Latin runs still use Latin word and sentence boundaries.
-    return char.isalpha() and is_unspaced_char(char) and "LATIN" not in unicodedata.name(char, "")
-
-
-def _get_straight_quote_openers(text, limit):
-    if not _STRAIGHT_QUOTES.search(text, 0, limit):
-        return set()
-    pending = {}
-    openers = set()
-    for match in _STRAIGHT_QUOTES.finditer(text):
-        index, mark = match.start(), match[0]
-        if index >= limit and not pending:
-            break
-        if mark in "'＇" and 0 < index < len(text) - 1:
-            left, right = text[index - 1], text[index + 1]
-            if left.isalnum() and right.isalnum() and not (_is_unspaced_letter(left) or _is_unspaced_letter(right)):
-                continue
-        if mark in pending:
-            openers.add(pending.pop(mark))
-        elif index < limit:
-            pending[mark] = index
-    return openers
-
-
 def get_bounded_sample(text, max_chars, latest_boundary=False):
     """Cut at the first sentence end, or the last one that fits when requested."""
     if len(text) <= max_chars:
@@ -133,47 +105,9 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if max_chars <= 0:
         return ""
     prefix = text[:max_chars]
-    cjk_marks = "。！？"
-    terminals = ".!?…" + cjk_marks
-    # UAX #29 Close outside Python 3.10's bracket and quote categories, plus
-    # fullwidth quotes, angle brackets, primes and the backtick.
-    closing = terminals + "\"'＂＇>﹥＞′″\x60❛❜❝❞❟❠🙶🙷🙸⸀⸁⸆⸇⸈⸋⹕⹖⹗⹘⹙⹚⹛⹜"
-    straight_openers = _get_straight_quote_openers(text, max_chars)
-    ends = []
-    scanned_through = 0
-    for start, mark in enumerate(prefix):
-        if start < scanned_through or mark not in terminals:
-            continue
-        end = start + 1
-        # Look through closing quotes for the script of the preceding word.
-        before = start - 1
-        while before >= 0 and (text[before] in closing or unicodedata.category(text[before]) in ("Pe", "Pf")):
-            before -= 1
-        follows_unspaced = before >= 0 and is_unspaced_char(text[before])
-        cjk = mark in cjk_marks or (mark == "…" and follows_unspaced)
-        while end < len(text) and (text[end] in closing or unicodedata.category(text[end]) in
-                                   (("Pe", "Pf") if cjk else ("Pe", "Pf", "Pi", "Ps"))):
-            cjk = cjk or text[end] in cjk_marks or (text[end] == "…" and follows_unspaced)
-            end += 1
-        scanned_through = end
-        unspaced_boundary = end < len(text) and _is_unspaced_letter(text[end])
-        # A bare period in a Latin token can join a title to a name, as in Mr.李.
-        if (unspaced_boundary and mark == "." and end == start + 1 and start > 0
-                and text[start - 1].isalnum() and not _is_unspaced_letter(text[start - 1])):
-            continue
-        if cjk or unspaced_boundary or end == len(text) or text[end].isspace():
-            while (end - 1 in straight_openers
-                   or unspaced_boundary and unicodedata.category(text[end - 1]) in ("Pi", "Ps")):
-                end -= 1
-            ends.append(min(end, max_chars))
+    ends = list(re.finditer(r"[.!?](?:[\"’”])?(?=\s|$)|[。！？](?:[」』”])?", prefix))
     if ends:
-        return prefix[:ends[-1] if latest_boundary else ends[0]]
-    if prefix.endswith(".") and text[max_chars].isalnum():
-        # Do not leave the first half of 3.14 or Mr.Smith at the fallback cut.
-        end = max_chars - 1
-        while end and not (prefix[end - 1].isspace() or is_unspaced_char(prefix[end - 1])):
-            end -= 1
-        return prefix[:end].rstrip()
+        return prefix[:(ends[-1] if latest_boundary else ends[0]).end()].rstrip()
     complete = prefix if prefix[-1].isspace() else prefix.rsplit(" ", 1)[0]
     return complete.rstrip()
 
@@ -310,7 +244,7 @@ def _is_over_target(text, min_chars, max_chars):
 
 def _get_bounded_passage(line, min_chars, max_chars):
     """Cut a line to the design range, and to the speech length that range allows a Latin line."""
-    # Choose one cut against the original line so both limits see the same next sentence.
+    # Apply both limits before choosing the last sentence end in the prefix.
     limit = min(len(line), max_chars)
     longest = max(max_chars, DESIGN_TEXT_MAX_CHARS)
     units = get_spoken_length(line[:limit])
