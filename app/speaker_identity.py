@@ -92,6 +92,7 @@ from difflib import SequenceMatcher
 from itertools import groupby
 
 from english_noun_heads import HUMAN_ROLE_NOUNS
+from lazy_regex import lazy_compile
 from silent_word_characters import remove_silent_word_characters
 from validation_reporting import get_log_safe_value
 
@@ -1006,7 +1007,7 @@ def _is_extended_person_name(first, second):
             and not any(word.isdigit() or word in relation_words for word in longer))
 
 
-_GROUP_KEYWORD_RE = re.compile(r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b")
+_GROUP_KEYWORD_RE = lazy_compile(r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b")
 
 # Singular person nouns that HUMAN_ROLE_NOUNS lacks. Saved chunk layouts depend on that set, so add new nouns here.
 # Leave out a noun that can also name a group, a plural or a count: VOICE, HEAD, HOST, YOUTH, CHIEF, COUNT, TENOR.
@@ -1041,7 +1042,7 @@ _LABEL_WORD_CLASSES = {
 # The head is a title and a name, or a person noun after at most a determiner, an owner and one describing word.
 # Only objects may follow: OF THE OLD KING, IN THE CHORUS, IN CROWD. "IN CHORUS" means people speak together. A word
 # right before the group word can be part of a group's name: THE MAN IN THE MOON GROUP.
-_ONE_PERSON_SHAPE_RE = re.compile(r"(?:T[NW]|D?(?:[NTW]?O)?W?N|DNN)(?:P(?:D[LNW]{1,2}|DC|D?K))*")
+_ONE_PERSON_SHAPE_RE = lazy_compile(r"(?:T[NW]|D?(?:[NTW]?O)?W?N|DNN)(?:P(?:D[LNW]{1,2}|DC|D?K))*")
 
 
 def _get_label_word_class(word):
@@ -1071,14 +1072,14 @@ def _is_one_person_label(label):
 _ASCII_GROUP_SEPARATORS = ("/", "&", "+")
 _GROUP_ALWAYS_SEPARATORS = _ASCII_GROUP_SEPARATORS + ("／", "＆", "＋")
 # A middle dot can join parts of one name. Treat katakana and initials as evidence for that reading.
-_MIDDLE_DOT_RE = re.compile("[\u30fb\uff65]")
-_FOREIGN_NAME_PART_RE = re.compile("[\u30a1-\u30fa\u30fc-\u30fe\uff66-\uff9f]|^.?$")
+_MIDDLE_DOT_RE = lazy_compile("[\u30fb\uff65]")
+_FOREIGN_NAME_PART_RE = lazy_compile("[\u30a1-\u30fa\u30fc-\u30fe\uff66-\uff9f]|^.?$")
 # A Chinese transliteration sometimes uses the Japanese dot instead of ·.
 # Look for two distinct transcription syllables in one part. 李华・张华 shares just 华. A recognized full name can contain two, as in 刘德华.
 _ZH_TRANSCRIPTION_SYLLABLES = frozenset(
     "阿埃艾爱愛奥奧安昂巴贝貝比宾賓波布查丹德迪顿頓多尔爾法菲夫弗福格哈赫华華吉杰傑卡凯凱科克肯拉莱萊兰蘭"
     "雷勒莉丽麗里利廉卢盧罗羅洛马馬玛瑪梅米姆娜尼诺諾帕佩普乔喬契萨薩莎史斯索塔特托瓦威维維沃希亚亞伊约約泽澤兹茲")
-_HAN_NAME_PART_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+_HAN_NAME_PART_RE = lazy_compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
 # Two familiar family names can form a pair. A family and a given name form one speaker.
 _JA_STANDALONE_SURNAMES = frozenset(
     ("佐藤 鈴木 高橋 田中 山本 山田 渡辺 伊藤 中村 加藤 清水 三浦 金子 久保 佐々木 吉田 斎藤 斉藤 池田 "
@@ -1091,12 +1092,12 @@ _JA_STANDALONE_SURNAMES = frozenset(
 )
 # A title can stand before the dot: 課長補佐・鈴木一郎, 大学教授・张爱玲. A long label is therefore no evidence of a name.
 # Ask for a known family name in front. 石川県知事 and 山口組長 are titles.
-_JA_FULL_NAME_RE = re.compile(
+_JA_FULL_NAME_RE = lazy_compile(
     f"(?!伊達[男女者])(?:{'|'.join(sorted(_JA_STANDALONE_SURNAMES))})(?![県市町村区城組家藩])[一-龯々ぁ-ん]{{1,3}}"
 )
 _ZH_COMPOUND_SURNAME = "欧阳|歐陽|司马|司馬|诸葛|諸葛|上官"
 # 程序员, 史学家 and 万事通 start with a rare family name too. So a full name must start with one of these.
-_ZH_FULL_NAME_RE = re.compile(
+_ZH_FULL_NAME_RE = lazy_compile(
     f"(?:(?:{_ZH_COMPOUND_SURNAME})[一-龯]{{1,2}}"
     "|[王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭何林罗羅郑鄭梁谢謝宋许許韩韓冯馮邓鄧程曹彭曾肖蕭萧袁潘蒋蔣蔡余杜叶葉苏蘇"
     "魏吕呂丁沈姚卢盧姜崔谭譚陆陸汪廖贾賈韦韋邹鄒孟秦邱尹薛贺賀顾顧龚龔邵钱錢关關][一-龯]{2})"
@@ -1110,7 +1111,7 @@ _JA_GIVEN_START = (
     "節謙高桂東礼寅琢彦彩夏福悦育諒志翔暢鶴佐耕晋得沙範素則永亀花涼廣数睦岩源徹儀麗加滋浅瑞薫平宣惠紘皓榮梨奈太澄衛弥"
     "昇亜延庄壽結梅総菜"
 )
-_JA_PERSON_NAME_RE = re.compile(
+_JA_PERSON_NAME_RE = lazy_compile(
     # These words from the lists are nouns too. The last line has このこ and むすこ written with 子.
     "(?!(?:丈夫|勇夫|太夫|太子|太太|英雄|花郎|義子|実子|孝子|季子|里子|三子|可愛子|三助|高一|与太郎?"
     "|[こあどそ]の子|(?:わが|よい|いい|むす|ふた|すて|まい)子)$)"
@@ -1119,19 +1120,19 @@ _JA_PERSON_NAME_RE = re.compile(
     f"|[{_JA_GIVEN_START}]之[介助]|大[介助輝樹]|[ぁ-ん]{{1,2}}子)"
 )
 _ZH_DOT_SURNAMES = frozenset("王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭郑鄭谢謝杜曹钱錢关關崔贺賀许許")
-_ZH_SHORT_NAME_RE = re.compile(f"[{''.join(sorted(_ZH_DOT_SURNAMES))}][一-龯]")
+_ZH_SHORT_NAME_RE = lazy_compile(f"[{''.join(sorted(_ZH_DOT_SURNAMES))}][一-龯]")
 # These nouns start with a family name. Keep names like 周树人, and titles after a name like 李夫人 and 王大人.
-_ZH_PERSON_NOUN_RE = re.compile(
+_ZH_PERSON_NOUN_RE = lazy_compile(
     "王[后妃爷爺子女族者母父兄弟上侯公将將国國储儲臣親孙孫姫姬]|[孙孫][子女儿兒娘媳婿婆]|[马馬][夫贼賊方丁主喰子倌匪帮幫贩販童仔弁番借]"
     "|[胡朱黄黃][人兵匪商僧女姬儿兒巾士童牛毛]|[谢謝贺賀]客|[赵趙郑鄭陈陳吴吳][人兵军軍]|[关關][兵吏员員]|曹[长長士司]|周公|徐娘"
     "|[一-龯]{2}[家者子员員匠兵贼賊]|[一-龯][^夫大树樹]人|[一-龯][^大]夫|[一-龯]帮主|曾祖[父母]|王太[后妃]|林务官|黄[花脸][女婆]"
 )
-_INDEXED_SPEAKER_RE = re.compile(r"[一-龯々]+(?:[A-Za-zＡ-Ｚａ-ｚ]|\d+)|[一-龯々]{2,}[甲乙丙丁]")      # Not 园丁 or 马丁.
+_INDEXED_SPEAKER_RE = lazy_compile(r"[一-龯々]+(?:[A-Za-zＡ-Ｚａ-ｚ]|\d+)|[一-龯々]{2,}[甲乙丙丁]")      # Not 园丁 or 马丁.
 _JA_HONORIFIC_ENDINGS = ("さん", "さま", "ちゃん", "くん", "様", "君", "氏")
-_JA_EXPLICIT_SINGLE_COUNT_RE = re.compile(r"(?<![0-9一二三四五六七八九十百千])(?:ひとり|[一1][人名])$")
-_HAS_CJK_OR_KANA_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
-_HAS_LATIN_OR_CYRILLIC_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
-_MULTILINGUAL_PAREN_TAG_RE = re.compile(
+_JA_EXPLICIT_SINGLE_COUNT_RE = lazy_compile(r"(?<![0-9一二三四五六七八九十百千])(?:ひとり|[一1][人名])$")
+_HAS_CJK_OR_KANA_RE = lazy_compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+_HAS_LATIN_OR_CYRILLIC_RE = lazy_compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
+_MULTILINGUAL_PAREN_TAG_RE = lazy_compile(
     r"(?:\(\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
     r"双人|雙人|多人|複数|群衆|群众|CHŒUR|CHOEUR|CHOR|CORO|ХОР|ХОРОМ|TOUS|TOUTES|ENSEMBLE|UNISSON|"
     r"ALLE|ZUSAMMEN|GEMEINSAM|EINSTIMMIG|TODOS|TODAS|JUNTOS|JUNTAS|UNÍSONO|UNISONO|ВСЕ|ВМЕСТЕ|"
@@ -1141,17 +1142,17 @@ _MULTILINGUAL_PAREN_TAG_RE = re.compile(
     r"ALLE|ZUSAMMEN|GEMEINSAM|EINSTIMMIG|TODOS|TODAS|JUNTOS|JUNTAS|UNÍSONO|UNISONO|ВСЕ|ВМЕСТЕ|"
     r"УНИСОН|TUTTI|TUTTE|INSIEME)\s*\uff09)"
 )
-_CJK_CONJUNCTION_RE = re.compile(r"以及|および|及び|ならびに|並びに|[和与與及跟と]")
+_CJK_CONJUNCTION_RE = lazy_compile(r"以及|および|及び|ならびに|並びに|[和与與及跟と]")
 # 和 and 与 are also part of names and words: 佐々木与次郎, 佐藤和佳奈, 古埃及女王. So a person must follow: a frequent
 # family name, 老王 or 小李, or (not after 及) a noun for a person.
-_ZH_PERSON_START_RE = re.compile(
+_ZH_PERSON_START_RE = lazy_compile(
     "[王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭何高林罗羅郑鄭梁谢謝宋唐许許韩韓冯馮邓鄧曹彭曾肖蕭萧田董袁潘于蒋蔣蔡余杜"
     "叶葉程苏蘇魏吕呂丁任沈姚卢盧姜崔钟鐘谭譚陆陸汪范金石廖贾賈韦韋付方白邹鄒孟熊秦邱江尹薛闫閻段雷侯龙龍史陶黎贺賀顾顧毛郝龚龔"
     f"邵万萬钱錢严嚴覃武戴莫孔向汤湯关關鲁魯施洪倪老小阿他她我你]|{_ZH_COMPOUND_SURNAME}"
     "|[一两兩二三四五六七八九十几幾1-9][个個名位]")
-_ZH_PERSON_END_RE = re.compile("(?:[兵士人尚王后母父亲親长長师師爷爺]|公主|女儿|女兒|儿子|兒子|孩子|[男女][子孩])$")
+_ZH_PERSON_END_RE = lazy_compile("(?:[兵士人尚王后母父亲親长長师師爷爺]|公主|女儿|女兒|儿子|兒子|孩子|[男女][子孩])$")
 # Require a person, not just an ending shared with adjectives like 迷人 and 修长.
-_ZH_LISTED_PERSON_RE = re.compile(
+_ZH_LISTED_PERSON_RE = lazy_compile(
     "(?:[兵士王后母父师師爷爺员員者民们們男女军軍官客匠徒仆僕僧]|[猎獵老商妇婦夫主仆僕军軍客]人|[船班校队隊村组組][长長]"
     "|和尚|[父母][亲親]|公主|[女儿兒孩][儿兒子]|孩|[学學医醫先]生|小姐|太太)$"
     f"|^[老小阿][{''.join(sorted(_ZH_DOT_SURNAMES))}]$|^[一两兩二三四五六七八九十几幾1-9][个個名位]"
@@ -1165,11 +1166,11 @@ _JA_NA_ADJECTIVES = frozenset((
     "大柄 小柄 細身 長身 色白 色黒 病弱 屈強 寡黙 聡明 優雅 上品 下品 親切 正直 純粋 乱暴 残忍 冷淡 気弱 勝気 能天気"
 ).split())
 # 若い and 静かで describe. あおい and まい can be names, so a short modifier needs a kanji.
-_JA_LISTED_MODIFIER_RE = re.compile(
+_JA_LISTED_MODIFIER_RE = lazy_compile(
     "(?=.*[一-龯]|.{4})[一-龯々ぁ-んァ-ヺー]+(?:[いくてでのなうぐすつぬふぶむる]|くも)|[ぁ-ん]*[一-龯々][一-龯々ぁ-ん]*た"
 )
-_JA_REPEATED_MODIFIER_RE = re.compile(r"([ぁ-んァ-ヺー]{2})\1")
-_ZH_WORD_WITH_CONJUNCTION_RE = re.compile(
+_JA_REPEATED_MODIFIER_RE = lazy_compile(r"([ぁ-んァ-ヺー]{2})\1")
+_ZH_WORD_WITH_CONJUNCTION_RE = lazy_compile(
     "(?<=[温溫柔缓緩祥随隨谐諧共饱飽总總调調])和|和[尚善蔼藹睦气氣国國平服事]|(?<=高)跟鞋|"
     "(?<=[埃普])及|及[时時格]|(?<=[参參])[与與]|[与與][謝谢]野")
 _CJK_PAIR_ATOMS = frozenset("他她我你男女父母兄弟姐妹")
@@ -1186,7 +1187,7 @@ _CJK_DOT_JOBS = frozenset("部長 課長 社長 医者 看護師 店長 课长 �
 _JA_SPOKEN_ROLES = _CJK_DOT_ROLES | _CJK_DOT_JOBS | frozenset("嬢 奥 神 客 旦那 運転手 隊長 校長 船長 刑事 巡査".split())
 # と also ties a clause to one noun: 花子と話していた男, 原田と呼ばれた男. A verb stands right before the last noun then.
 # 美つ子 is a name.
-_JA_CLAUSE_NOUN_RE = re.compile(
+_JA_CLAUSE_NOUN_RE = lazy_compile(
     "(?![一-龯々][ぁ-ん][子枝江美代]$)[一-龯々][ぁ-ん]*[うくぐすつぬふぶむるただ][一-龯々ァ-ヺー]+$")
 _JA_HIRAGANA_NAMES = frozenset("さくら ひなた たろう はなこ じろう みさき あかり あおい ゆき はるか まこと 赤ずきん".split())
 _JA_MAX_HIRAGANA_NAME = max(map(len, _JA_HIRAGANA_NAMES))
@@ -1201,9 +1202,9 @@ _JA_PLURAL_STEMS = tuple(
 _CJK_EXACT_GROUP_WORDS = frozenset((
     "皆 众 衆 親子 子達 两个 兩個 甲乙 丙丁 军民 軍民 僧俗 一男一女 父母 爸爸妈妈 爸爸媽媽 师兄弟 師兄弟 双胞胎姐妹 雙胞胎姐妹"
 ).split())
-_ZH_HOUSEHOLD_RE = re.compile(r"一家(?:[两兩二三四五六七八九十几幾2-9]|[1-9]\d+)口人?")
+_ZH_HOUSEHOLD_RE = lazy_compile(r"一家(?:[两兩二三四五六七八九十几幾2-9]|[1-9]\d+)口人?")
 _JA_TACHI_WORDS = frozenset({"いたち", "かまいたち", "おいたち", "ついたち"})
-_JA_ONE_RELATIVE_RE = re.compile(
+_JA_ONE_RELATIVE_RE = lazy_compile(
     "お?(?:[母父](?:親|さん|上)?|親|祖[母父]|乳母|妻|夫|師匠?|主人|隊長)"
 )
 # A count can govern an adjective and its noun across 的: 两个年轻的士兵.
@@ -1216,13 +1217,13 @@ _ZH_COUNTED_ADJECTIVES = frozenset((
     "白发 白髮 长须 長鬚 胖胖的 和气 和氣 贪婪 貪婪 狡猾"
 ).split())
 # These nouns name a crowd, but 一名观众 and 女观众 are one person.
-_ZH_SINGLE_COUNT_RE = re.compile("[一1][个個名位]")
-_ZH_CROWD_NOUN_RE = re.compile("(?:老百姓|官兵|[群民听聽观觀会會教帮幫][众眾])$")
-_ZH_ADJECTIVE_PREFIX_RE = re.compile("^(?:很|非常|十分|最|更|比较|比較|特别|特別|刚刚|剛剛)")
-_ZH_COLORED_FEATURE_RE = re.compile("(?:长着|長著)?[红紅棕褐黄黃黑白蓝藍绿綠灰](?:色)?(?:眼睛|头发|頭髮)")
-_ZH_DURATIVE_MODIFIER_RE = re.compile(r"[一-龯][着著][一-龯]+")
-_ZH_COORDINATED_MODIFIER_RE = re.compile(r"(?![一二两兩三四五六七八九十百千几幾][个個名位群队隊班])[一-龯]+")
-_ZH_CLOTHING_RE = re.compile(r"(?:穿|戴)[一-龯]{0,4}(?:裙|衣|服|帽子|眼镜|眼鏡)")
+_ZH_SINGLE_COUNT_RE = lazy_compile("[一1][个個名位]")
+_ZH_CROWD_NOUN_RE = lazy_compile("(?:老百姓|官兵|[群民听聽观觀会會教帮幫][众眾])$")
+_ZH_ADJECTIVE_PREFIX_RE = lazy_compile("^(?:很|非常|十分|最|更|比较|比較|特别|特別|刚刚|剛剛)")
+_ZH_COLORED_FEATURE_RE = lazy_compile("(?:长着|長著)?[红紅棕褐黄黃黑白蓝藍绿綠灰](?:色)?(?:眼睛|头发|頭髮)")
+_ZH_DURATIVE_MODIFIER_RE = lazy_compile(r"[一-龯][着著][一-龯]+")
+_ZH_COORDINATED_MODIFIER_RE = lazy_compile(r"(?![一二两兩三四五六七八九十百千几幾][个個名位群队隊班])[一-龯]+")
+_ZH_CLOTHING_RE = lazy_compile(r"(?:穿|戴)[一-龯]{0,4}(?:裙|衣|服|帽子|眼镜|眼鏡)")
 _CJK_GROUP_SUFFIX_WORDS = tuple((
     "众人 眾人 人群 群众 群眾 大家 大伙儿 大伙 大夥兒 大夥 所有人 全部人 全员 全員 全体 全體 "
     "一家人 全家人 全家 一家子 一家老小 双胞胎 雙胞胎 孪生兄弟 孿生兄弟 孪生姐妹 孿生姐妹 双生子 雙生子 "
@@ -1236,26 +1237,26 @@ _CJK_GROUP_SUFFIX_WORDS = tuple((
     "カップル ペア 双子 ふたご 三つ子 四つ子 斉唱 異口同音 両方 両者 双方 両名 諸君 方々 かたがた "
     "数名 複数人 複数名 複数 大勢 老若男女 男女 ふたり さんにん よにん 二名 三名 四名 五名 二人組 三人組 四人組"
 ).split())
-_CJK_COUNT_CLASSIFIER_PREFIX_RE = re.compile(
+_CJK_COUNT_CLASSIFIER_PREFIX_RE = lazy_compile(
     r"^(?:(?:两|兩|二|三|四|五|六|七|八|九|十|百|千|万|萬|几|幾|数|數|多|[2-9]|[1-9]\d+)(?:个|個|名|位(?!尼|中将|少将|局|殿|入道))"
     r"|(?:一群|一伙|一夥|一帮|一幫|一[队隊班](?!副?[队隊班]?(?:[长長]|主任)|老[师師]$|[队隊][员員]$)"
     r"|一众|一眾|[一这這那][对對](?!一|[门門])|全体|全體|所有(?!者)|全部|各位|诸位|諸位|複数|大勢|多数))"
     r"(?=[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff])"
 )
-_CJK_DIGIT_OR_PAIR_PREFIX_RE = re.compile(
+_CJK_DIGIT_OR_PAIR_PREFIX_RE = lazy_compile(
     r"^(?:(?:[2-9]|[1-9]\d+)(?:[人名](?!目|[队隊][长長])|人組|兄弟|姐妹|姊妹|姉妹)"
     r"|(?:两|兩|二|三|四|五|六|七|八|九|十|几|幾|数|數|多)(?:兄弟|姐妹|姊妹|姉妹|兄妹|姐弟|父子|母女|母子|父女|夫妻|夫妇|夫婦|双胞胎|雙胞胎))"
 )
-_CJK_LIANG_PREFIX_RE = re.compile("^[两兩][人男女老少村民士兵侍卫衛护護强強盗盜贼賊孩丫和道仆僕商官将將僧姐妹兄弟]")   # Not 两广总督.
-_CJK_ZHONG_PREFIX_RE = re.compile(
+_CJK_LIANG_PREFIX_RE = lazy_compile("^[两兩][人男女老少村民士兵侍卫衛护護强強盗盜贼賊孩丫和道仆僕商官将將僧姐妹兄弟]")   # Not 两广总督.
+_CJK_ZHONG_PREFIX_RE = lazy_compile(
     r"^[众眾诸諸](?:人|将|將|兵|僧|官|大?臣|贼|賊|匪|徒|弟子|村民|宾客|賓客|护卫|護衛|侍卫|侍衛|卫兵|衛兵|士兵|丫鬟|位|兄弟|姐妹|长老|長老|百姓|乡亲|鄉親)"
 )
 _JA_PLURAL_NO_PREFIXES = frozenset(
     "二人 三人 四人 五人 六人 七人 八人 九人 十人 数人 何人 ふたり さんにん よにん 二名 三名 四名 五名 数名 複数 大勢 多く すべて 全て 多数".split()
 )
-_JA_DIGIT_NO_PREFIX_RE = re.compile(r"^(?:[2-9]|[1-9]\d+)[人名]$")
+_JA_DIGIT_NO_PREFIX_RE = lazy_compile(r"^(?:[2-9]|[1-9]\d+)[人名]$")
 
-_EU_WORD_RE = re.compile(r"[^\W\d_]+|\d+")
+_EU_WORD_RE = lazy_compile(r"[^\W\d_]+|\d+")
 _COORDINATION_DEGREE_WORDS = {
     "et": frozenset("tres assez plus moins fort".split()),
     "und": frozenset("etwas leicht sehr besonders ziemlich".split()),
@@ -1303,7 +1304,7 @@ _DE_FAMILY_NAMES = frozenset("muller meyer meier schmidt schmitt schneider schul
 _DE_PERSON_NAMES = _DE_FAMILY_NAMES | frozenset("hans grete peter karl klaus otto max anna fritz heinz werner helga".split())
 _DE_ORDINAL_STEMS = ("erst", "zweit", "dritt", "viert", "funft", "sechst", "siebt", "acht", "neunt", "zehnt")
 _RU_ADJECTIVE_ENDINGS = (("ый", "ий", "ой"), ("ая", "яя"), ("ое", "ее"))
-_RU_ORDINAL_RE = re.compile("(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят)(?:ый|ой|ий|ая|яя|ое|ее)")
+_RU_ORDINAL_RE = lazy_compile("(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят)(?:ый|ой|ий|ая|яя|ое|ее)")
 # These pairs describe two people: СТАРШИЙ И МЛАДШИЙ БРАТ, DIE KLEINE UND GROSSE SCHWESTER.
 _EU_CONTRASTING_STEMS = (("старш", "младш"), ("стар", "молод"), ("лев", "прав"), ("высок", "низк"), ("толст", "тонк"), ("умн", "глуп"),
                          ("klein", "gro"), ("alt", "jung"), ("petit", "grand"), ("vieux", "jeune"), ("vieille", "jeune"),

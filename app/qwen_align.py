@@ -34,6 +34,7 @@ from fractions import Fraction
 from functools import partial
 
 from english_noun_heads import DEPICTION_OBJECT_NOUNS, HUMAN_ROLE_NOUNS, get_canonical_noun_head
+from lazy_regex import lazy_compile
 from silent_word_characters import remove_silent_word_characters
 
 MAX_ALIGN_SECONDS = 180.0
@@ -371,9 +372,9 @@ _SENTENCE_STARTERS = frozenset((
     "No", "Yes", "Not"))
 
 
-_NEXT_WORD = re.compile(r"\s+([A-Za-z]+)\b")
+_NEXT_WORD = lazy_compile(r"\s+([A-Za-z]+)\b")
 # Replay the rank rule used by the first terminal-rank receipts.
-_LEGACY_RANK_COMPLEMENT = re.compile(
+_LEGACY_RANK_COMPLEMENT = lazy_compile(
     r"\b(?:(?i:rank\s+(?:of|was|is)|as\s+a)|"
     r"(?i:promoted)(?:\s+(?:[A-Z][^\W\d_]*|him|her|them|me|us)){0,3}\s+to)\s+\Z")
 # "Identified herself as a Cmdr. He" can name an officer. The current
@@ -386,22 +387,22 @@ _RANK_COMPLEMENT_PREFIX = (
     rf"(?i:promoted){_RANK_APPOINTEE}\s+(?i:to)")
 _RANK_COMPLEMENTS = {
     "legacy": _LEGACY_RANK_COMPLEMENT,
-    "contextual": re.compile(_RANK_COMPLEMENT_PREFIX + r")\s+\Z"),
-    "appointment": re.compile(
+    "contextual": lazy_compile(_RANK_COMPLEMENT_PREFIX + r")\s+\Z"),
+    "appointment": lazy_compile(
         _RANK_COMPLEMENT_PREFIX
         + rf"|(?i:commissioned|appointed){_RANK_APPOINTEE}\s+(?i:as\s+a))\s+\Z"),
 }
 # An appointment can also name a bare plural group ("appointed reserve
 # officers as a Cmdr."). Retain the narrower complement for sealed plans.
-_PLURAL_RANK_APPOINTMENT = re.compile(
+_PLURAL_RANK_APPOINTMENT = lazy_compile(
     r"\b(?i:appointed|commissioned)\s+(?:[a-z]+\s+){0,2}[a-z]+s\s+(?i:as\s+a)\s+\Z")
 _RANK_PRONOUNS = frozenset(("I", "He", "She", "It", "We", "They", "You"))
-_RANK_PRONOUN_CONTRACTION = re.compile(r"['’](?:d|ll|m|re|ve)(?=\s)", re.IGNORECASE)
+_RANK_PRONOUN_CONTRACTION = lazy_compile(r"['’](?:d|ll|m|re|ve)(?=\s)", re.IGNORECASE)
 
 # A personal pronoun can also be the officer's surname. Require a predicate
 # after it, looking past a comma-delimited aside but never across a sentence.
 # Replays the first clause-rank receipts (clause_rank_bounded_splits).
-_RANK_PREDICATE_V1 = re.compile(
+_RANK_PREDICATE_V1 = lazy_compile(
     r"(?:,[^,;.!?\n]+,)?\s+(?:[a-z]+ly\s+)?"
     r"(?:[a-z]+ed|(?!(?:across|towards|besides|versus)\b)[a-z]+s|"
     r"am|are|was|were|have|had|do|did|will|would|can|could|shall|should|may|might|must|"
@@ -422,49 +423,49 @@ _RANK_IRREGULAR_PAST = (
     "swept|swam|swung|taught|tore|told|thought|threw|understood|woke|wore|wept|won|wound")
 _RANK_NON_VERB_S = (r"(?:across|towards|besides|versus|afterwards|upwards|downwards|backwards|"
                     r"forwards|onwards|sideways|always|perhaps|whereas|unless|alongside|regardless)\b")
-_RANK_PREDICATE = re.compile(
+_RANK_PREDICATE = lazy_compile(
     rf"(?:,[^,;.!?\n]+,)?\s+(?:{_RANK_ADVERB}\s+)?"
     rf"(?:[a-z]+ed|(?!thanks\s+to\b|{_RANK_NON_VERB_S})[a-z]+s|"
     r"am|are|was|were|have|had|do|did|will|would|can|could|shall|should|may|might|must|"
     rf"{_RANK_IRREGULAR_PAST})\b")
-_RANK_IS_CONTRACTION = re.compile(
+_RANK_IS_CONTRACTION = lazy_compile(
     rf"['’]s\s+(?:{_RANK_ADVERB}\s+)?(?:[a-z]+ing|been|got|gone|a|an|the|not|never)\b")
 
 
 # A participle can modify a possessed noun ("He’s missing adjutant").
 # A determiner introducing its object, an oblique complement, or the end of
 # the clause supports a progressive reading without guessing from -ing alone.
-_RANK_PROGRESSIVE_COMPLEMENT = re.compile(
+_RANK_PROGRESSIVE_COMPLEMENT = lazy_compile(
     r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:a|an|the|my|your|his|her|its|our|their|this|that|"
     r"these|those|me|him|us|them|at|in|on|by|to|for|from|with|through|over|under|before|after)\b)")
 # rank_name_bounded_splits recognized any s-final word immediately before a stop.
-_RANK_PLURAL_OBJECT_V1 = re.compile(r"\s+[a-z]+s(?=\s*(?:[.!?)]|$))")
+_RANK_PLURAL_OBJECT_V1 = lazy_compile(r"\s+[a-z]+s(?=\s*(?:[.!?)]|$))")
 
 
 # In "She's briefing delegates at the gate", a bare plural takes the object
 # position. In "He’s visiting relatives at the gate arrived", the verb after
 # the adjunct belongs to the relatives. Keep the possessive reading available.
 _RANK_PLURAL_HEAD = r"(?:[a-z]+(?<!s)s|children|people|men|women|feet|teeth|mice|geese|oxen)\b"
-_RANK_PLURAL_OBJECT = re.compile(rf"\s+{_RANK_PLURAL_HEAD}")
-_RANK_ADJUNCT = re.compile(
+_RANK_PLURAL_OBJECT = lazy_compile(rf"\s+{_RANK_PLURAL_HEAD}")
+_RANK_ADJUNCT = lazy_compile(
     rf"\s+(?:{_RANK_ADVERB}|(?:before|after|at|by|during|for|from|in|inside|near|on|outside|"
     r"over|past|through|under|until|with|without)\s+(?:(?:a|an|the|his|her|their)\s+)?"
     r"(?:(?:first|last|next)\s+)?[a-z]+|(?:each|every|this|last|next)\s+[a-z]+)\b")
-_RANK_OBJECT_END = re.compile(
+_RANK_OBJECT_END = lazy_compile(
     rf"\s*(?:[.!?)]|$)|\s+and\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
 
 
 # A statement verifying a rank can use "the rank of" to introduce its value.
 # Otherwise "rank of" also takes an officer's name or a possessed noun phrase.
-_RANK_OF = re.compile(r"\brank\s+of\s+\Z", re.I)
-_VERIFIED_RANK_OF = re.compile(
+_RANK_OF = lazy_compile(r"\brank\s+of\s+\Z", re.I)
+_VERIFIED_RANK_OF = lazy_compile(
     r"\b(?:confirmed|verified|established)\s+(?:the|his|her|their)\s+rank\s+of\s+\Z", re.I)
 _RANK_DETERMINER = r"(?:a|an|the|my|your|his|her|its|our|their|this|that|these|those)"
 _RANK_MODIFIER = (r"(?:[a-z]+(?:ed|en|ing|ern|ous|ful|less|ical)|torn|worn|old|new|young|"
                   r"small|large|empty|first|last|next|north|south|east|west)")
 _RANK_PREPOSITION = (r"(?:at|by|on|in|to|near|beside|beyond|across|along|during|for|from|inside|outside|over|past|"
                      r"through|under|until|with|without|before|after)")
-_RANK_MODIFIED_PLURAL = re.compile(
+_RANK_MODIFIED_PLURAL = lazy_compile(
     rf"(?:\s+{_RANK_MODIFIER}){{0,2}}" + _RANK_PLURAL_OBJECT.pattern)
 # A modifier can itself be the head ("the shed"). A coordinator,
 # preposition or auxiliary after it starts a new constituent.
@@ -472,15 +473,15 @@ _RANK_NOUN_HEAD = (rf"(?!(?:and|or|{_RANK_PREPOSITION}|{_RANK_DETERMINER}|"
                    r"had|have|has|was|were|is|are|did|will|would|can|could)\b)[a-z]+\b")
 _RANK_NOUN = rf"(?:{_RANK_MODIFIER}\s+){{0,2}}{_RANK_NOUN_HEAD}"
 _RANK_TIME_SPECIFIER = r"(?:each|every|this|last|next)"
-_RANK_CLAUSE_ADJUNCT = re.compile(
+_RANK_CLAUSE_ADJUNCT = lazy_compile(
     rf"\s+(?:{_RANK_ADVERB}|{_RANK_PREPOSITION}\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_NOUN}"
     rf"|{_RANK_TIME_SPECIFIER}\s+{_RANK_NOUN})\b")
-_RANK_COORDINATOR = re.compile(r",?\s+(?:and|or)\b")
-_RANK_COORDINATE_VERB = re.compile(rf"\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
-_RANK_COORDINATE_OBJECT = re.compile(
+_RANK_COORDINATOR = lazy_compile(r",?\s+(?:and|or)\b")
+_RANK_COORDINATE_VERB = lazy_compile(rf"\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
+_RANK_COORDINATE_OBJECT = lazy_compile(
     rf"\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_NOUN}(?:\s+\d+\b)?")
-_RANK_CLAUSE_STOP = re.compile(r"\s*(?:[.!?;:)]|$)")
-_RANK_FINAL_SUBCLAUSE = re.compile(r",\s*(?:when|while|because|although)\s+[^,;:.!?\n]+(?=[.!?)]|$)")
+_RANK_CLAUSE_STOP = lazy_compile(r"\s*(?:[.!?;:)]|$)")
+_RANK_FINAL_SUBCLAUSE = lazy_compile(r",\s*(?:when|while|because|although)\s+[^,;:.!?\n]+(?=[.!?)]|$)")
 
 
 _RANK_QUANTIFIED_PRONOUN = r"(?:all|both|each|either|neither|some|any|many|(?:a\s+)?(?:few|little)|several|most|two|three)"
@@ -502,7 +503,7 @@ _RANK_FINITE_PAST = rf"\b(?:[b-df-hj-np-tv-xz]*[aeiouy][a-z]*ed|{_RANK_IRREGULAR
 _RANK_NOMINAL = rf"(?:{_RANK_ATTRIBUTE}\s+(?!{_RANK_FINITE_PAST})){{0,2}}{_RANK_HEAD}"
 _RANK_SPECIFIED_NOUN = rf"{_RANK_SPECIFIER}\s+{_RANK_NOMINAL}"
 _RANK_PLURAL_NOUN = rf"(?={_RANK_HEAD}){_RANK_PLURAL_HEAD}"
-_RANK_MEMBER = re.compile(
+_RANK_MEMBER = lazy_compile(
     rf"\s+(?:{_RANK_SPECIFIED_NOUN}|(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PLURAL_NOUN})")
 # An overt determiner after a coordinated verb licenses an unmarked modifier
 # ("reviewing the blue chart"). Without that verb, an extra word can instead
@@ -512,14 +513,14 @@ _RANK_OBJECT_MODIFIER = (rf"(?:(?:[a-z]+ly\s+)?{_RANK_ATTRIBUTE}\s+|(?!{_RANK_PL
 # A plural or a derived noun also supplies head evidence for an unmarked
 # compound object ("railway equipment") after a coordinated verb.
 _RANK_DERIVED_HEAD = rf"(?:{_RANK_PLURAL_NOUN}|[a-z]+(?:ment|ness|tion|ship|ity)\b)"
-_RANK_VERB_OBJECT = re.compile(
+_RANK_VERB_OBJECT = lazy_compile(
     rf"\s+(?:{_RANK_SPECIFIER}\s+{_RANK_OBJECT_MODIFIER}{{0,2}}{_RANK_HEAD}"
     rf"|{_RANK_HEAD}\s+{_RANK_DERIVED_HEAD}|{_RANK_NOMINAL}|{_RANK_QUANTIFIED_PRONOUN}\b)(?:\s+\d+\b)?")
 # A suffix alone also matches primary verbs. In subject position these can
 # supply the finite predicate ("the crews rely on ...").
 _RANK_CLAUSE_ADVERB = (rf"(?!(?:[a-z]ly|rely|apply|comply|imply|multiply|reply|supply|"
                        rf"bully|dally|rally|tally)\b){_RANK_ADVERB}")
-_RANK_PHRASE_ADJUNCT = re.compile(
+_RANK_PHRASE_ADJUNCT = lazy_compile(
     rf"\s+(?:{_RANK_CLAUSE_ADVERB}|{_RANK_PREPOSITION}\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
     rf"|{_RANK_TIME_SPECIFIER}\s+{_RANK_NOMINAL})\b")
 
@@ -529,7 +530,7 @@ _RANK_PHRASE_ADJUNCT = re.compile(
 _RANK_PERSONAL_OBJECT = r"(?:him|her|them|me|us|you)"
 _RANK_PERSON_NAME = r"[A-Z][^\W\d_]*(?:\s+[A-Z][^\W\d_]*){0,2}"
 _RANK_RECIPIENT = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_SPECIFIED_NOUN})"
-_CONFERRED_RANK_OF = re.compile(
+_CONFERRED_RANK_OF = lazy_compile(
     r"\b(?:(?i:rose|risen|advanced)\s+to"
     rf"|(?i:promoted|elevated|raised)(?:\s+{_RANK_RECIPIENT})?\s+to"
     rf"|(?P<transfer>(?i:gave|given|granted|awarded|assigned))(?:\s+(?P<recipient>{_RANK_RECIPIENT}))?"
@@ -539,15 +540,15 @@ _CONFERRED_RANK_OF = re.compile(
 
 # The subject of a passive award already receives the rank. A fronted
 # recipient can also precede the subject of an active transfer.
-_RANK_PASSIVE = re.compile(
+_RANK_PASSIVE = lazy_compile(
     rf"\b(?:am|is|are|was|were|be|been|being)(?:\s+{_RANK_ADVERB}){{0,2}}\s+\Z", re.I)
-_RANK_FRONTED_RECIPIENT = re.compile(
+_RANK_FRONTED_RECIPIENT = lazy_compile(
     rf"\s*(?i:to)\s+{_RANK_RECIPIENT},?\s+(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|"
     rf"{_RANK_RECIPIENT})(?:\s+(?:had|have|has))?\s+\Z")
 # A bare "to" can introduce an infinitive ("to prepare") or a destination
 # ("to sea"). Require a nominal complement before attaching it to the award.
-_RANK_TO_RECIPIENT = re.compile(rf"\s+to(?:{_RANK_MEMBER.pattern}|\s+{_RANK_PERSONAL_OBJECT}\b)")
-_RANK_SPECIFIED_OBJECT = re.compile(rf"\s+{_RANK_SPECIFIER}\b")
+_RANK_TO_RECIPIENT = lazy_compile(rf"\s+to(?:{_RANK_MEMBER.pattern}|\s+{_RANK_PERSONAL_OBJECT}\b)")
+_RANK_SPECIFIED_OBJECT = lazy_compile(rf"\s+{_RANK_SPECIFIER}\b")
 # goal_rank_bounded_splits: a fronted recipient can follow an introductory
 # adjunct ("At dawn, to the cadet, they ..."), and adverbs can precede the
 # verb ("the board unanimously awarded"). A "to" inside another phrase
@@ -555,14 +556,14 @@ _RANK_SPECIFIED_OBJECT = re.compile(rf"\s+{_RANK_SPECIFIER}\b")
 _RANK_AWARD_SUBJECT = (
     rf"(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|{_RANK_RECIPIENT})(?:\s+(?:had|have|has))?")
 _RANK_FRONTED_TO_SUBJECT = rf"(?:^|,)\s*(?i:to)\s+(?P<recipient>{_RANK_RECIPIENT}),?\s+{_RANK_AWARD_SUBJECT}"
-_RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT = re.compile(
+_RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT = lazy_compile(
     _RANK_FRONTED_TO_SUBJECT + rf"(?:\s+{_RANK_ADVERB}){{0,2}}\s+\Z")
 # Most verbs that take an object and a "to" phrase use it as a destination
 # or a recipient of their own ("steering barges to the harbor", "returning
 # aides to them"). A "to" phrase fills the award's recipient only after a
 # role participle that takes no such phrase: in "He’s visiting officers to a
 # new hire", "visiting officers" can only be the possessed role.
-_RANK_ROLE_PARTICIPLE = re.compile(
+_RANK_ROLE_PARTICIPLE = lazy_compile(
     r"(?:visiting|acting|presiding|attending|consulting|supervising|examining|investigating|"
     r"arresting|ranking|reigning|ruling|sitting|officiating|governing|outgoing|incoming|"
     r"remaining|surviving)")
@@ -572,9 +573,9 @@ _RANK_ROLE_PARTICIPLE = re.compile(
 # "Surviving" can ("surviving rivals"), but that reading licenses no recipient.
 _RANK_OBLIQUE_ROLE = frozenset(("acting", "incoming", "officiating", "outgoing", "presiding",
                                 "reigning", "remaining", "sitting"))
-_RANK_AS_ROLE = re.compile(rf"\s+as{_RANK_VERB_OBJECT.pattern}")
-_RANK_PREDICATIVE_STATE = re.compile(r"\s+(?:alert|asleep|awake|calm|faithful|loyal|quiet|ready|silent|still|true)\b")
-_RANK_MANNER = re.compile(rf"\s+{_RANK_CLAUSE_ADVERB}\b")
+_RANK_AS_ROLE = lazy_compile(rf"\s+as{_RANK_VERB_OBJECT.pattern}")
+_RANK_PREDICATIVE_STATE = lazy_compile(r"\s+(?:alert|asleep|awake|calm|faithful|loyal|quiet|ready|silent|still|true)\b")
+_RANK_MANNER = lazy_compile(rf"\s+{_RANK_CLAUSE_ADVERB}\b")
 
 
 # An instructional predicate selects an action after its object ("coaching
@@ -589,10 +590,10 @@ _RANK_OFFICE = (
 _RANK_PERSON_HEAD = rf"(?:{_RANK_OFFICE}|[a-z]+(?:ee|eer|ist|ician)s?)"
 _RANK_PERSON = (rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|(?:{_RANK_SPECIFIER}\s+)?"
                 rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PERSON_HEAD})")
-_RANK_TO_PERSON = re.compile(rf"\s+to\s+{_RANK_PERSON}")
+_RANK_TO_PERSON = lazy_compile(rf"\s+to\s+{_RANK_PERSON}")
 # Causative "sit" can specify a position, arrangement or companion. With
 # at/in/on, the head distinguishes a placement from a time or purpose adjunct.
-_RANK_TIME_START = re.compile(rf"(?<!\s)\s+{_RANK_TIME_SPECIFIER}\b")
+_RANK_TIME_START = lazy_compile(rf"(?<!\s)\s+{_RANK_TIME_SPECIFIER}\b")
 # In "last disrupted traffic", the adverb leaves a finite predicate. Require
 # an event or time unit after bounded modifiers; a past form alone supplies
 # no adjective evidence. Scheduled/planned events also have nominal readings.
@@ -611,7 +612,7 @@ _RANK_TIME_HEAD = (
 # ("next scheduled briefing"). A demonstrative can introduce a participial
 # modifier ("this postponed rehearsal"); "last" could instead modify a verb.
 def _compile_rank_seating_cue(modifier, head, scheduled_head):
-    return re.compile(
+    return lazy_compile(
         rf"\s+(?:next\s+door|this\s+way|last\s+(?:used|reserved|intended|designated)(?=\s+for\b)"
         rf"|{_RANK_TIME_SPECIFIER}\s+(?:{modifier}\s+){{0,2}}{head}"
         rf"|{_RANK_TIME_SPECIFIER}\s+(?:scheduled|planned)\s+{scheduled_head}"
@@ -631,8 +632,8 @@ _RANK_EVENT_HEAD = (
 _RANK_EVENT_CUE_ADJUNCT = _compile_rank_seating_cue(
     rf"(?:{_RANK_TIME_MODIFIER}|autumn|daily|fall|quarterly|spring|summer|winter|yearly)", _RANK_EVENT_HEAD,
     r"(?!(?:any|every|no|some)thing\b)[a-z]+(?:tion|sion|ment|ing)")
-_RANK_SEATING_PARTICLE = re.compile(r"\s+down\b")
-_RANK_SEATING_PLACEMENT = re.compile(
+_RANK_SEATING_PARTICLE = lazy_compile(r"\s+down\b")
+_RANK_SEATING_PLACEMENT = lazy_compile(
     rf"\s+(?:(?:alongside|beside|opposite|next to|across from|in front of)\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
     rf"|with\s+(?:{_RANK_PERSON}\b|{_RANK_SPECIFIER}\s+(?:families|family|parents?))"
     r"|in (?:alphabetical|descending|ascending|numerical|reverse) order"
@@ -644,18 +645,18 @@ _RANK_SEATING_PLACEMENT = re.compile(
 # After "and", a transfer verb with bare goods also fits the plural noun
 # grammar. Require evidence for its object before preferring the verb;
 # "collecting societies" and "issuing authorities" can be coordinated subjects.
-_RANK_TRANSFER_OF_GOODS = re.compile(
+_RANK_TRANSFER_OF_GOODS = lazy_compile(
     rf"\s+(?:collecting|delivering|dispensing|distributing|handing|issuing|mailing|selling|serving)\s+"
     rf"(?:{_RANK_ATTRIBUTE}\s+)?(?:badges|ballots|books|cards|certificates|documents|drinks|forms|"
     r"leaflets|letters|meals|medals|parcels|passes|programs|programmes|rations|supplies|tickets|tokens)")
 _RANK_AWARD_ADVERBS = rf"(?:\s+(?:almost|quite|very|{_RANK_ADVERB})){{0,4}}\s+\Z"
-_RANK_FRONTED_TO = re.compile(_RANK_FRONTED_TO_SUBJECT + _RANK_AWARD_ADVERBS)
+_RANK_FRONTED_TO = lazy_compile(_RANK_FRONTED_TO_SUBJECT + _RANK_AWARD_ADVERBS)
 # A fronted dative must name someone who can receive the rank. A possessive
 # determiner alone ("to their credit") supplies no evidence for that role.
 _RANK_FRONTED_HOLDER = (
     rf"(?:{_RANK_OFFICE}|(?:superintendent|supervisor|candidate|trainee|trustee|appointee|"
     r"nominee|employee|nephew|niece|sibling|[a-z]+(?:eer|ician))s?)")
-_RANK_FRONTED_PERSON = re.compile(
+_RANK_FRONTED_PERSON = lazy_compile(
     rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_SPECIFIER}\s+"
     rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_FRONTED_HOLDER})")
 # In a fronted dative, modifiers belong to the head before its first
@@ -672,7 +673,7 @@ _RANK_DATIVE_NOUN = (
     rf"(?:{_RANK_DATIVE_HEAD}(?:\s+{_RANK_AFFILIATION}\s+{_RANK_SPECIFIED_NOUN})?"
     rf"|{_RANK_DATIVE_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
 _RANK_DATIVE = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_DATIVE_NOUN})"
-_RANK_FRONTED_DATIVE = re.compile(
+_RANK_FRONTED_DATIVE = lazy_compile(
     rf"(?:^|,)\s*(?i:to)\s+{_RANK_DATIVE}(?:\s+and\s+{_RANK_DATIVE})?,?\s+"
     + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
 # headed_dative_rank_bounded_splits: find the head before reading any
@@ -704,7 +705,7 @@ def _compile_headed_dative(qualifier, *, capture_recipients=False):
         coordinator = f"({coordinator})"
     relative = rf"{modifiers}{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+"
     headed = rf"(?:{head}({qualifier})?|{relative})"
-    return re.compile(
+    return lazy_compile(
         rf"(?:^|,)\s*(?i:to)\s+{headed}(?:{coordinator}{headed})?,?\s+"
         + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
 
@@ -713,16 +714,16 @@ _RANK_HEADED_DATIVE = _compile_headed_dative(_get_rank_qualifier_pattern(r"[\w�
 _RANK_COMPOUND_DATIVE = _compile_headed_dative(_get_rank_qualifier_pattern(r"[\w’'‐‑-]+"))
 _RANK_RELIEF_PHRASE = (
     rf"\s+(?:in|of)\s+(?:{_RANK_DETERMINER}\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}{_RANK_HEADED_WORD}")
-_RANK_DIRECT_RELIEF_OBJECT = re.compile(
+_RANK_DIRECT_RELIEF_OBJECT = lazy_compile(
     _RANK_RELIEF_PHRASE + rf"(?=\Z|\s+(?:and|{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
-_RANK_RELIEF_QUALIFIER = re.compile(_get_rank_qualifier_pattern(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE))
+_RANK_RELIEF_QUALIFIER = lazy_compile(_get_rank_qualifier_pattern(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE))
 _RANK_RELIEF_DATIVE = _compile_headed_dative(_RANK_RELIEF_QUALIFIER.pattern)
 # Keep the attachment plan's original reaction heads for saved receipts.
 _RANK_REACTION_HEAD = (
     r"relief|joy|delight|surprise|dismay|horror|sorrow|regret|chagrin|disbelief|"
     r"disgust|distress|amazement|astonishment|bewilderment|embarrassment|consternation|"
     r"disappointment|satisfaction|amusement")
-_RANK_REACTION = re.compile(
+_RANK_REACTION = lazy_compile(
     rf"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){{0,2}}(?:{_RANK_REACTION_HEAD})")
 # In "the captain of the unit’s dismay", the whole qualified person can own
 # the reaction. In "the pilot from the unit’s relief station", the possessed
@@ -738,13 +739,13 @@ _RANK_OWNED_MODIFIERS = (
     rf"(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})")
 _RANK_OWNED_REACTION_HEAD = rf"(?:{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
 _RANK_ARTWORK_REACTIONS = frozenset(("pride", "excitement", "enthusiasm", "unease", "interest"))
-_RANK_POSSESSED_REACTION = re.compile(
+_RANK_POSSESSED_REACTION = lazy_compile(
     rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+{_RANK_OWNER_TERM}){{0,4}}{_RANK_OWNED_MODIFIERS}"
     rf"(?P<head>{_RANK_OWNED_REACTION_HEAD})"
     rf"(?=\Z|\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
 # Read the first possessed head with a complement. In "the archive’s pride
 # at Delft’s relief", the later possessor belongs to the object of "at".
-_RANK_POSSESSED_COMPLEMENT = re.compile(
+_RANK_POSSESSED_COMPLEMENT = lazy_compile(
     rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+{_RANK_OWNER_TERM}){{0,4}}?{_RANK_OWNED_MODIFIERS}"
     rf"(?P<head>{_RANK_HEADED_WORD})"
     rf"(?:\s+(?P<link>{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b|\Z)")
@@ -763,17 +764,17 @@ def _get_located_artwork_pattern(landmark_head):
             rf"(?:(?:{_RANK_DETERMINER}|{_RANK_OWNER})\s+)?relief{_RANK_RELIEF_PHRASE}")
 
 
-_RANK_LOCATED_ARTWORK = re.compile(_get_located_artwork_pattern(rf"(?P<landmark>{_RANK_HEADED_WORD})"))
+_RANK_LOCATED_ARTWORK = lazy_compile(_get_located_artwork_pattern(rf"(?P<landmark>{_RANK_HEADED_WORD})"))
 _RANK_LANDMARK_HEADS = frozenset(
     "aisle arch archway balustrade barrier bridge corridor doorway enclosure entrance fence footbridge gallery gate "
     "gateway hall hallway ladder landing lane parapet passage passageway path pathway platform ramp rail railing road "
     "stair staircase stairway step terrace trail tunnel vestibule walkway wall".split())
 _RANK_SOLE_RECIPIENT = r"the (?:sole|only) (?:award recipient|recipient of the award)"
 _RANK_DECLARED_PERSON = r"[\w’'‐‑-]+(?:[ \t]+[\w’'‐‑-]+){0,4}"
-_RANK_RECIPIENT_DECLARATION = re.compile(
+_RANK_RECIPIENT_DECLARATION = lazy_compile(
     rf"(?:\A|(?<=[.!?]))[ \t]*(?:{_RANK_SOLE_RECIPIENT} was (?P<value>{_RANK_DECLARED_PERSON})|"
     rf"(?P<subject>{_RANK_DECLARED_PERSON}) was {_RANK_SOLE_RECIPIENT})\.\Z", re.I)
-_RANK_SEPARATE_DUTY = re.compile(
+_RANK_SEPARATE_DUTY = lazy_compile(
     rf"(?<=\.)[ \t]+(?P<action>[a-zA-Z]+ing)\s+(?:the\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
     rf"(?P<object>{_RANK_HEADED_WORD})(?P<destination>\s+to\s+{_RANK_PERSON_NAME}) was a separate duty"
     rf"(?: assigned to {_RANK_DECLARED_PERSON})?\.\Z")
@@ -799,29 +800,29 @@ _RANK_DATIVE_BY_POLICY = {
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
     "porcelain sandstone slate silver stone terracotta terra-cotta wax wood wooden".split())
-_RANK_RELIEF_TECHNIQUE = re.compile(
+_RANK_RELIEF_TECHNIQUE = lazy_compile(
     r"(?:[a-z]+[-‐‑])?(?:carved|cast|chiseled|chiselled|embossed|engraved|etched|gilded|molded|moulded|sculpted|sculptured)|bas")
 # A collection can own a depiction of an animal. A shelter can instead
 # provide relief to one. Require both the collection and the pictured subject.
 _RANK_COLLECTION = frozenset("archive collection gallery museum studio".split())
 _RANK_PICTURED_FIGURE = frozenset("bird dove dragon eagle falcon griffin hawk horse lion stag".split())
-_RANK_TO_EXTENT = re.compile(r"\s+to the (?:north|south|east|west|end)\b")
+_RANK_TO_EXTENT = lazy_compile(r"\s+to the (?:north|south|east|west|end)\b")
 # Compass points compose ("southwest", "north-northeast"). A bearing
 # may have a reference point ("to her left", "to the west of the clinic").
 _RANK_COMPASS = r"(?:(?:north|south)(?:[-‐‑ ]?(?:east|west))?|east|west)"
 _RANK_BEARING = rf"(?:{_RANK_COMPASS}(?:[-‐‑](?:north|south)(?:east|west))?|left|right)"
 _RANK_BEARING_MODIFIER = (rf"(?!(?:{_RANK_DATIVE_HEAD})\b)(?:{_RANK_ATTRIBUTE}|[a-z]+(?:er|est)"
                           r"|far|immediate|extreme|due)")
-_RANK_DIRECTION = re.compile(
+_RANK_DIRECTION = lazy_compile(
     rf"\s+to\s+(?:the|my|your|his|her|its|our|their)\s+"
     rf"(?:(?:very|quite|more|most|{_RANK_CLAUSE_ADVERB})\s+)?(?:{_RANK_BEARING_MODIFIER}\s+)?"
     rf"(?:{_RANK_BEARING}(?:\s+and\s+(?:the\s+)?{_RANK_BEARING})?|end)\b"
     rf"(?:\s+of\s+(?:{_RANK_SPECIFIED_NOUN}|{_RANK_PERSON_NAME}|{_RANK_PERSONAL_OBJECT}\b|{_RANK_NOMINAL}))?")
-_RANK_TO_NAME = re.compile(rf"\s+to\s+{_RANK_PERSON_NAME}")
-_RANK_TO_NOMINAL = re.compile(rf"{_RANK_TO_RECIPIENT.pattern}|{_RANK_TO_NAME.pattern}")
+_RANK_TO_NAME = lazy_compile(rf"\s+to\s+{_RANK_PERSON_NAME}")
+_RANK_TO_NOMINAL = lazy_compile(rf"{_RANK_TO_RECIPIENT.pattern}|{_RANK_TO_NAME.pattern}")
 # Consume a purpose or directive as a unit ("to brief the recruits"). The
 # noun after the infinitive belongs to the action, not to the left award.
-_RANK_ATTACHED_ADJUNCT = re.compile(
+_RANK_ATTACHED_ADJUNCT = lazy_compile(
     rf"\s+to\s+{_RANK_HEAD}\s+{_RANK_SPECIFIED_NOUN}|{_RANK_TO_NOMINAL.pattern}|{_RANK_PHRASE_ADJUNCT.pattern}")
 
 
@@ -997,17 +998,17 @@ def _get_rank_phrase_before_time(text, phrase, match_adjunct):
 
 # These participles can describe a location. A by-phrase naming a person
 # distinguishes "last inspected by the caretaker" from "last inspected the hall".
-_RANK_PLACE_PREPOSITION = re.compile(rf"\s+(?:{_RANK_LOCATION}|in|on|next to)\b")
-_RANK_PLACE_PASSIVE = re.compile(
+_RANK_PLACE_PREPOSITION = lazy_compile(rf"\s+(?:{_RANK_LOCATION}|in|on|next to)\b")
+_RANK_PLACE_PASSIVE = lazy_compile(
     r"\s+(?:last|next)\s+(?:booked|cleaned|closed|constructed|decorated|inspected|locked|maintained|"
     r"occupied|(?:re)?(?:built|designed|opened|painted|sealed)|renovated|repaired|reserved|restored|"
     r"swept|unlocked|used)\s+by\b")
-_RANK_BY_PRONOUN = re.compile(rf"\s+{_RANK_PERSONAL_OBJECT}\b")
-_RANK_AGENT_NAME = re.compile(rf"\s+{_RANK_PERSON_NAME}\b")
+_RANK_BY_PRONOUN = lazy_compile(rf"\s+{_RANK_PERSONAL_OBJECT}\b")
+_RANK_AGENT_NAME = lazy_compile(rf"\s+{_RANK_PERSON_NAME}\b")
 _RANK_ROLE_ATTRIBUTE = (
     rf"(?:(?!{_RANK_TIME_SPECIFIER}\b|{_RANK_FINITE_PAST}){_RANK_ATTRIBUTE}|chief|day|experienced|"
     r"head|junior|night|retired|senior)")
-_RANK_BY_ROLE = re.compile(
+_RANK_BY_ROLE = lazy_compile(
     rf"\s+(?:{_RANK_SPECIFIER}\s+)?(?:{_RANK_OWNER}\s+)?(?:{_RANK_ROLE_ATTRIBUTE}\s+){{0,2}}"
     rf"(?P<head>{_RANK_HEADED_WORD})", re.I)
 
@@ -1244,16 +1245,16 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
 # (#2546). Whether the words after it start a new clause or finish the name
 # ("Vale Co. And Partners") is not decided: the cut moves to an earlier
 # sentence end, or to the bounded word cut when the window has none.
-_COMPANY_AND_JUNCTION = re.compile(r"\s+(?:and\b|&)", re.I)
+_COMPANY_AND_JUNCTION = lazy_compile(r"\s+(?:and\b|&)", re.I)
 _COMPANY_FINITE = (rf"(?:{_RANK_FINITE_PAST}|(?:out|over|under|with)(?:{_RANK_IRREGULAR_PAST})\b"
                    r"|(?:is|are|was|were)\b)")
 _COMPANY_NAME_WORD = r"[A-Z][^\W_]*(?:[-’'][^\W_]+)*"
-_COMPANY_LABEL_OPEN = re.compile(rf"([^\w\s])\s*(?:{_COMPANY_NAME_WORD}\s+){{0,4}}\Z")
-_COMPANY_LABEL_DETERMINER = re.compile(rf"\b{_RANK_DETERMINER}\s+\Z", re.I)
+_COMPANY_LABEL_OPEN = lazy_compile(rf"([^\w\s])\s*(?:{_COMPANY_NAME_WORD}\s+){{0,4}}\Z")
+_COMPANY_LABEL_DETERMINER = lazy_compile(rf"\b{_RANK_DETERMINER}\s+\Z", re.I)
 _COMPANY_AUX_STEM = (r"(?:has|have|had|am|is|are|was|were|do|does|did|will|would|can|could|"
                      r"shall|should|may|might|must)")
 _COMPANY_COMMON_SUBJECT = rf"(?:{_RANK_SPECIFIED_NOUN}|[a-z]+|I)"
-_COMPANY_COMMON_CLAUSE = re.compile(
+_COMPANY_COMMON_CLAUSE = lazy_compile(
     rf"\s+{_COMPANY_COMMON_SUBJECT}\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_FINITE}|{_COMPANY_AUX_STEM}\b)")
 
 
@@ -1404,7 +1405,7 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_po
 # The underscore is a word character to the regex but not a letter or
 # number to the aligner ("Dark_Knight" reaches us as "DarkKnight"), so it
 # is left out the same way.
-_AA2_WORDS_RE = re.compile(r"\w+(?:['’]\w+)*", re.UNICODE)
+_AA2_WORDS_RE = lazy_compile(r"\w+(?:['’]\w+)*", re.UNICODE)
 _STREAM_DROPPED = str.maketrans("", "", "'_")
 
 
