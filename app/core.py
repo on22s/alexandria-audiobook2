@@ -1,12 +1,8 @@
-from json_depth import (CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH,
-                        JSONDepthError, check_json_depth, load_bounded, loads_bounded)
+from json_depth import CONFIG_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import json
 import asyncio
-from collections.abc import Mapping
 import contextvars
 from contextlib import contextmanager, ExitStack, nullcontext
-import copy
-import errno
 import functools
 import logging
 import math
@@ -16,7 +12,6 @@ import queue
 import re
 import signal
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -34,25 +29,15 @@ from typing import List, Optional, Tuple
 
 import aiofiles
 from fastapi import HTTPException, UploadFile
-from fastapi.exceptions import RequestValidationError
-from fastapi.params import Form
-from fastapi.routing import APIRoute
-from fastapi.responses import JSONResponse
-from starlette.requests import ClientDisconnect
 
-from character_evidence import aliases_for
-from speaker_identity import (get_case_folded, get_look_alike_key, get_normalized_speaker_label,
-                              is_speaker_merge_allowed)
+from speaker_identity import get_normalized_speaker_label
 from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled, AudioGenerationOwner,
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
 from config_settings import load_app_config
 from diagnostics import redact_text
-from link_check import is_link_or_junction
 from json_metadata import safe_load_json
-from utils import (atomic_json_write, get_app_config_path, get_app_storage_path, get_runtime_data_dir,
-                   is_generic_speaker, is_path_inside,
-                   secure_filename)
+from utils import get_app_config_path, get_app_storage_path, get_runtime_data_dir, is_path_inside, secure_filename
 from lmstudio_settings import (get_active_llm_config, get_current_status, get_effective_max_tokens,
                                is_local_llm_endpoint)
 from hf_utils import fetch_builtin_manifest, get_local_builtin_manifest, is_adapter_downloaded
@@ -67,92 +52,130 @@ from review_startup import (get_exception_evidence, get_safe_command_line, get_s
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
 
+from perugius_http_errors import (
+    AppError,
+    BoundedJSONRoute,
+    ScriptJSONRoute,
+    get_app_error_with_status,
+    handle_app_error,
+    mark_expected_probe_response,
+)
+from perugius_manifest import (
+    ManifestStorageError,
+    _has_invalid_manifest_json,
+    _open_regular_manifest_bytes,
+    _reject_json_constant,
+    _require_safe_filename,
+    _safe_subpath,
+    _save_manifest,
+)
+from perugius_cast_library import (
+    CAST_MAJOR_LINE_THRESHOLD,
+    SHARED_DEFAULT_NAMES,
+    _get_first_difference,
+    _make_library_entry,
+    _norm_name,
+    add_known_label,
+    get_cast_importance_order,
+    get_cast_member_identity,
+    get_cast_member_key,
+    get_cast_storage_pool,
+    get_library_member_name,
+    get_library_pool,
+    get_member_labels,
+    get_member_spelling_list,
+    get_portable_voice_config,
+    get_stored_member_key,
+    get_trait_assignment_metadata,
+    is_damaged_cast,
+    require_readable_cast,
+)
+from perugius_review_parsing import (
+    ETA_TASKS,
+    NICKNAME_EVIDENCE_MARKER,
+    SPEAKER_MERGE_MARKER,
+    _ALIAS_HEADER_RE,
+    _ALIAS_LINE_RE,
+    _DIFF_PREVIEW_RE,
+    _ETA_LINE_RE,
+    _FAILED_SECTIONS_RE,
+    _MAX_REVIEW_FAILURE_MESSAGE_CHARS,
+    _NICKNAME_EVIDENCE_RE,
+    _REVIEW_DISPOSITION_RE,
+    _REVIEW_ENTRIES_RE,
+    _REVIEW_FAILURE_RE,
+    _REVIEW_SUMMARY_PATTERNS,
+    _RUN_ONLY_MARKERS,
+    _combine_pass_stats,
+    _combine_pass_totals,
+    _compute_eta,
+    _has_partial_review_labels,
+    _new_review_totals,
+    _review_is_incomplete,
+    get_review_accounting_warning,
+)
+from perugius_review_formatting import (
+    _REPORT_SUMMARY_SYSTEM_PROMPT,
+    _format_book_summary,
+    _format_pass_summary,
+    _get_deterministic_review_summary,
+    _is_evidence_bound_summary,
+    _markdown_aliases_lines,
+    _markdown_book_pass_lines,
+    _markdown_change_density_lines,
+    _markdown_diff_highlights_lines,
+    _markdown_failed_sections_lines,
+    _markdown_heads_up_lines,
+    _markdown_stats_table,
+)
+
+__all__ = (
+    "AppError",
+    "BoundedJSONRoute",
+    "CAST_MAJOR_LINE_THRESHOLD",
+    "ETA_TASKS",
+    "ManifestStorageError",
+    "NICKNAME_EVIDENCE_MARKER",
+    "SHARED_DEFAULT_NAMES",
+    "SPEAKER_MERGE_MARKER",
+    "ScriptJSONRoute",
+    "_ETA_LINE_RE",
+    "_combine_pass_stats",
+    "_combine_pass_totals",
+    "_compute_eta",
+    "_format_book_summary",
+    "_format_pass_summary",
+    "_get_first_difference",
+    "_make_library_entry",
+    "_markdown_aliases_lines",
+    "_markdown_book_pass_lines",
+    "_new_review_totals",
+    "_norm_name",
+    "_require_safe_filename",
+    "_safe_subpath",
+    "_save_manifest",
+    "add_known_label",
+    "get_app_error_with_status",
+    "get_cast_importance_order",
+    "get_cast_member_identity",
+    "get_cast_member_key",
+    "get_cast_storage_pool",
+    "get_library_member_name",
+    "get_library_pool",
+    "get_member_labels",
+    "get_member_spelling_list",
+    "get_portable_voice_config",
+    "get_review_accounting_warning",
+    "get_stored_member_key",
+    "get_trait_assignment_metadata",
+    "handle_app_error",
+    "is_damaged_cast",
+    "mark_expected_probe_response",
+    "require_readable_cast",
+)
+
+
 logger = logging.getLogger("AlexandriaUI")
-
-
-class BoundedJSONRoute(APIRoute):
-    """Check the cached request bytes before FastAPI decodes a JSON body.
-
-    Streaming handlers and multipart forms own their reads and size limits.
-    Dependencies run after FastAPI has already decoded the request.
-    """
-    max_depth = STATE_MAX_JSON_DEPTH
-
-    def get_route_handler(self):
-        handle = super().get_route_handler()
-        if self.body_field is None or isinstance(self.body_field.field_info, Form):
-            return handle
-
-        async def handle_json(request):
-            try:
-                check_json_depth(await request.body(), self.max_depth)
-            except JSONDepthError as error:
-                self.refuse_deep_body(error)
-            except (UnicodeError, ClientDisconnect):
-                pass  # Preserve FastAPI's response for invalid byte encodings and a client that left.
-            return await handle(request)
-
-        return handle_json
-
-    def refuse_deep_body(self, error):
-        raise RequestValidationError([{
-            "type": "json_invalid", "loc": ("body",), "msg": str(error), "input": None,
-        }]) from error
-
-
-class ScriptJSONRoute(BoundedJSONRoute):
-    max_depth = SCRIPT_MAX_JSON_DEPTH
-
-
-class AppError(HTTPException):
-    """A refusal whose English ``detail`` is byte-identical to the legacy text.
-
-    ``message_key`` (and optional ``message_values``) travel beside ``detail`` so
-    the browser can translate the sentence without changing what tests, logs and
-    non-browser clients still read. ``data`` carries structured facts the
-    browser formats itself, such as the changed Setup settings (#2798); it is
-    not a placeholder set. Plain ``HTTPException`` keeps FastAPI's default
-    handler, so unconverted raise sites behave exactly as before.
-    """
-
-    def __init__(self, status_code, message, *, key, values=None, headers=None, data=None):
-        super().__init__(status_code=status_code, detail=message, headers=headers)
-        self.message_key = key
-        self.message_values = values or {}
-        self.data = data or {}
-
-
-async def handle_app_error(_request, exc: AppError):
-    body = {"detail": exc.detail, "message_key": exc.message_key}
-    if exc.message_values:
-        body["message_values"] = exc.message_values
-    if exc.data:
-        body["data"] = exc.data
-    return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
-
-
-def get_app_error_with_status(exc: AppError, status_code: int) -> AppError:
-    """Return a copy of an AppError with a new HTTP status code and all metadata intact."""
-    headers = dict(exc.headers) if isinstance(exc.headers, Mapping) and exc.headers else None
-    return AppError(
-        status_code,
-        copy.deepcopy(exc.detail),
-        key=exc.message_key,
-        values=copy.deepcopy(exc.message_values) if exc.message_values else None,
-        headers=headers,
-        data=copy.deepcopy(exc.data) if exc.data else None,
-    )
-
-
-@contextmanager
-def mark_expected_probe_response(*, expected: bool = True):
-    """Keep an empty probe's HTTP response without treating it as a diagnostic failure."""
-    try:
-        yield
-    except HTTPException as error:
-        if expected:
-            error.expected_probe_response = True
-        raise
 
 
 def _warn_corrupted_json(kind: str, path: str, action: str, e: Exception) -> None:
@@ -162,79 +185,6 @@ def _warn_corrupted_json(kind: str, path: str, action: str, e: Exception) -> Non
     in one place instead of over a dozen independently-written copies."""
     reason = get_safe_error(e) if isinstance(e, (OSError, json.JSONDecodeError)) else type(e).__name__
     logger.warning(f"Corrupted {kind} at {get_safe_file_name(path)}, {action}: {reason}")
-
-
-class ManifestStorageError(ValueError):
-    """Raised when a voice manifest cannot be read or validated for an update."""
-
-
-def _reject_json_constant(token: str):
-    raise ValueError(f"Invalid JSON constant: {token}")
-
-
-def _open_regular_manifest_bytes(path) -> bytes:
-    """Read a regular non-link manifest file without blocking on FIFOs."""
-    if is_link_or_junction(path):
-        raise OSError(errno.ELOOP, "Manifest must not be a symlink or junction", path)
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-    )
-    fd = os.open(path, flags)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "Manifest must be a regular file", path)
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1
-            return handle.read()
-    finally:
-        if fd >= 0:
-            os.close(fd)
-
-
-def _is_invalid_manifest_string(text: str) -> bool:
-    if text.isascii():
-        return False
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return True
-    return False
-
-
-def _has_invalid_manifest_json(value, max_depth: int = STATE_MAX_JSON_DEPTH) -> bool:
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            if depth >= max_depth:
-                return True
-            for key, child in current.items():
-                if isinstance(key, str) and _is_invalid_manifest_string(key):
-                    return True
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
-                elif isinstance(child, float) and not math.isfinite(child):
-                    return True
-                elif isinstance(child, str) and _is_invalid_manifest_string(child):
-                    return True
-        elif isinstance(current, list):
-            if depth >= max_depth:
-                return True
-            for child in current:
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
-                elif isinstance(child, float) and not math.isfinite(child):
-                    return True
-                elif isinstance(child, str) and _is_invalid_manifest_string(child):
-                    return True
-        elif isinstance(current, float) and not math.isfinite(current):
-            return True
-        elif isinstance(current, str) and _is_invalid_manifest_string(current):
-            return True
-    return False
 
 
 def _load_manifest(path, *, for_update=False, record_diagnostics=True):
@@ -303,38 +253,6 @@ def _load_builtin_lora_manifest(*, refresh=True):
         entry["adapter_path"] = f"builtin_lora/{local_id}" if downloaded else None
         result.append(entry)
     return result
-
-
-def _save_manifest(path, manifest):
-    """Write a JSON manifest file."""
-    atomic_json_write(manifest, path, allow_nonatomic_fallback=False)
-
-
-def _safe_subpath(base_dir: str, name: str) -> str:
-    """Resolve `name` under `base_dir`, rejecting path traversal (e.g. '..' or
-    absolute paths). Returns the realpath; raises HTTP 400 if it escapes.
-
-    Guards endpoints that build a filesystem path from a user-supplied name and
-    then delete/extract it, so a value like '..' can't reach outside base_dir.
-    """
-    target = os.path.realpath(os.path.join(base_dir, name))
-    if target == os.path.realpath(base_dir) or not is_path_inside(target, base_dir):
-        raise HTTPException(status_code=400, detail="Invalid name.")
-    return target
-
-
-def _require_safe_filename(raw_name: str, detail: str) -> str:
-    """secure_filename(raw_name), raising HTTPException 400 with `detail` if
-    it sanitizes to empty. Factors out the same 2-line sanitize-or-reject
-    pattern repeated across the many endpoints below that take a
-    user-supplied name/filename and reject the request outright if it's
-    invalid (loops that skip/log a single bad item instead of rejecting the
-    whole request build the same check inline, since their failure handling
-    differs per call site)."""
-    safe = secure_filename(raw_name)
-    if not safe:
-        raise HTTPException(status_code=400, detail=detail)
-    return safe
 
 
 def check_disk_space(path, required_gb):
@@ -424,203 +342,6 @@ def _get_saved_book_id(name: str) -> str:
     return secure_filename(meta.get("book_id") or name)
 
 
-SHARED_DEFAULT_NAMES = {"narrator"}
-CAST_MAJOR_LINE_THRESHOLD = 25
-
-
-def _norm_name(name: str) -> str:
-    """Normalize a character name for matching: case-folded, trimmed, collapsed spaces."""
-    return re.sub(r"\s+", " ", get_case_folded((name or "").strip()))
-
-
-def get_cast_member_identity(key: str) -> str:
-    """Return the speaker a stored member key names: its name part folded as
-    `_norm_name` folds, a generic key's book scope kept exact (#2665)."""
-    name, scope, book = key.partition("::")
-    return get_case_folded(name) + scope + book
-
-
-_MAX_SHOWN_MEMBER_CHARS = 80
-_MAX_SHOWN_CODE_POINTS = 32
-_MAX_LISTED_MEMBERS = 8
-
-
-def _get_code_point_text(name: str, first_difference: int) -> str:
-    """At most `_MAX_SHOWN_CODE_POINTS` code points of `name`. A longer name
-    starts at `first_difference`, so the window holds the code point that sets
-    it apart from its look-alike. `…` marks the code points left out."""
-    start = 0
-    if len(name) > _MAX_SHOWN_CODE_POINTS:
-        start = min(first_difference, len(name) - _MAX_SHOWN_CODE_POINTS)
-    end = start + _MAX_SHOWN_CODE_POINTS
-    points = [f"U+{ord(char):04X}" for char in name[start:end]]
-    return " ".join((["…"] if start else []) + points + (["…"] if end < len(name) else []))
-
-
-def _get_first_difference(names) -> int:
-    """The position where these names first differ, or the length of the shortest one."""
-    first, last = min(names), max(names)
-    for position, char in enumerate(first):
-        if char != last[position]:
-            return position
-    return len(first)
-
-
-def get_member_spelling_list(names: list) -> str:
-    """The `{members}` value of the doubled-member 409 (#2717).
-
-    Each name is in double quotes, so a name that holds `, ` stays one name in
-    the joined list. A name over `_MAX_SHOWN_MEMBER_CHARS` is cut, and `…`
-    after the closing quote marks the cut. Code points are added only to names
-    that would otherwise look like another listed name (`get_look_alike_key`),
-    such as the two Malayalam chillu encodings. Names past
-    `_MAX_LISTED_MEMBERS` are counted as `… +N`. Every part is a symbol or a
-    name, so the value reads the same in each catalog language."""
-    shown = [name[:_MAX_SHOWN_MEMBER_CHARS] for name in names]
-    alike = {}
-    for name, text in zip(names, shown):
-        alike.setdefault(get_look_alike_key(text), set()).add(name)
-    labels = []
-    for name, text in zip(names[:_MAX_LISTED_MEMBERS], shown):
-        label = json.dumps(text, ensure_ascii=False) + ("…" if text != name else "")
-        group = alike[get_look_alike_key(text)]
-        if len(group) > 1:
-            first_difference = _get_first_difference(group)
-            points = _get_code_point_text(name, first_difference)
-            peers = [peer for peer in names[:_MAX_LISTED_MEMBERS]
-                     if peer != name and peer in group]
-            if any(points == _get_code_point_text(peer, first_difference) for peer in peers):
-                # Equal windows can hide a later difference or a repeated
-                # suffix. Show each first mismatch, numbered from 1. An
-                # empty set marks a name that ends before that position.
-                offsets = sorted({_get_first_difference([name, peer]) for peer in peers})
-                points = " ".join(f"{i + 1}=U+{ord(name[i]):04X}" if i < len(name)
-                                  else f"{i + 1}=∅" for i in offsets)
-            label += " (" + points + ")"
-        labels.append(label)
-    if len(names) > _MAX_LISTED_MEMBERS:
-        labels.append(f"… +{len(names) - _MAX_LISTED_MEMBERS}")
-    return ", ".join(labels)
-
-
-def _has_readable_history(member) -> bool:
-    """Whether the known labels and the books of a saved library member can be read."""
-    return (isinstance(member, dict) and isinstance(member.get("known_as") or [], (list, str, dict))
-            and isinstance(member.get("assignments") or {}, dict))
-
-
-def _is_readable_member(member) -> bool:
-    """Whether the lists and the matching can read a saved library member."""
-    if not (_has_readable_history(member) and isinstance(member.get("name") or "", str)):
-        return False
-    config = member.get("config") or {}
-    if not isinstance(config, dict):
-        return False
-    from voice_config_store import ensure_voice_config_storable
-    from voice_manifest import validate_adapter_name
-    try:
-        ensure_voice_config_storable(member)  # an answer cannot carry what a file cannot
-        if config.get("adapter_id") not in (None, ""):
-            validate_adapter_name(config["adapter_id"])
-    except ValueError:
-        return False
-    return True
-
-
-def get_library_member_name(key: str, member) -> str:
-    """The name that the user sees for a library member, also for a damaged one."""
-    name = member.get("name") if isinstance(member, dict) else None
-    return (name if name and isinstance(name, str) else key).encode("utf-8", "replace").decode("utf-8")
-
-
-def is_damaged_cast(cast) -> bool:
-    """Whether a saved cast has no readable set of members."""
-    return not (isinstance(cast, dict) and isinstance(cast.get("members", {}), dict))
-
-
-def require_readable_cast(lib: dict, cast_name: str) -> None:
-    """Refuse to use or change a cast without a readable set of members, and name it (#3743)."""
-    if is_damaged_cast(lib["casts"][cast_name]):
-        raise AppError(409, f'The saved cast "{cast_name}" is damaged. Delete it on the Voices tab, then create it again.',
-                       key="error.voice.cast_settings_damaged", values={"cast": cast_name})
-
-
-def get_library_pool(lib: dict, cast_name: Optional[str] = None) -> Tuple[dict, dict]:
-    """-> (the members that can be read, {key: name} of the damaged ones) of a cast, or of the shared pool.
-
-    Every list and every matching reads the library through this, so that one
-    damaged member never hides the others (#3743)."""
-    cast = {"members": lib.get("shared", {})} if cast_name is None else lib["casts"][cast_name]
-    pool = {} if is_damaged_cast(cast) else cast.get("members", {})
-    readable = {key: member for key, member in pool.items() if _is_readable_member(member)}
-    return readable, {key: get_library_member_name(key, member) for key, member in pool.items() if key not in readable}
-
-
-def get_stored_member_key(pool: dict, key: str) -> str:
-    """Return the key of the one member of `pool` that is the same speaker as
-    `key`, or `key` itself when there is none. Several such members (saved
-    apart before #2665 merged their spellings) are refused with a 409 that
-    names them, because choosing one would silently drop the other's voice."""
-    identity = get_cast_member_identity(key)
-    found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
-    if len(found) > 1:
-        members = get_member_spelling_list([get_library_member_name(k, pool[k]) for k in found])
-        raise AppError(409, f"These cast members are now one speaker: {members}. "
-                            "Remove the ones you do not want from the cast, then try again.",
-                       key="error.voice.cast_members_one_speaker", values={"members": members})
-    return found[0] if found else key
-
-
-def add_known_label(known_as, name: str) -> list:
-    """Return `known_as` with `name` appended unless an equivalent spelling is
-    already there (compared with _norm_name). Generic labels ("Man 1") are not
-    identities and are never remembered."""
-    labels = [str(x) for x in (known_as or []) if get_normalized_speaker_label(x)]
-    if not name or not get_normalized_speaker_label(name) or is_generic_speaker(name):
-        return labels
-    if _norm_name(name) in {_norm_name(x) for x in labels}:
-        return labels
-    return labels + [name.strip()]
-
-
-def get_member_labels(entry: dict, aliases: Optional[dict] = None) -> list:
-    """Every speaker label a library member answers to: its display name, the
-    labels it was saved from or applied to (`known_as`), and any registered
-    alias of those. The one place that decides what a member is "known as".
-    A registered alias that is a protected narrator/group merge is never a
-    label (#1801), so it can never become an exact library match."""
-    labels = add_known_label(entry.get("known_as"), entry.get("name", ""))
-    out = list(labels)
-    if aliases:
-        for label in labels:
-            for alias in sorted(aliases_for(label, aliases)):
-                if is_speaker_merge_allowed(alias, label):
-                    out = add_known_label(out, alias)
-    return out
-
-
-def get_cast_member_key(name: str, book_id: Optional[str]) -> str:
-    """Return a cross-book key, scoping generic labels to one book.
-
-    The key is stored in voice_library.json, so it keeps main's `lower()`
-    bytes: a library saved before #2665 keeps every key. Find an existing
-    member with `get_stored_member_key`, which compares the shared fold."""
-    key = re.sub(r"\s+", " ", (name or "").strip().lower())
-    if is_generic_speaker(name):
-        if not book_id:
-            raise ValueError(f"Book identity is required for generic character '{name}'.")
-        return f"{key}::{secure_filename(book_id)}"
-    return key
-
-
-def get_cast_storage_pool(lib: dict, cast_name: str, name: str,
-                          cast_specific: bool = False) -> dict:
-    """Return the single authoritative storage pool for a cast member."""
-    if _norm_name(name) in SHARED_DEFAULT_NAMES and not cast_specific:
-        return lib["shared"]
-    return lib["casts"][cast_name].setdefault("members", {})
-
-
 def get_cast_adapter_usage(lib: dict, cast_name: Optional[str], adapter_id_map=None, pools=None) -> dict:
     """Derive LoRA usage from distinct stored cast-member identities.
 
@@ -700,14 +421,6 @@ def _script_line_counts(path: str = SCRIPT_PATH) -> dict:
     return get_script_line_counts(safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, raise_on_recursion=True))
 
 
-def get_cast_importance_order(names, line_counts):
-    """-> names in importance order: the narrator, then most lines, then name.
-    The one order for the Voices list and for voice casting, where earlier
-    characters get first pick of unused library voices (Rule 15)."""
-    return sorted(names, key=lambda name: (0 if _norm_name(name) == "narrator" else 1,
-                                           -int(line_counts.get(name, 0) or 0), _norm_name(name), name))
-
-
 def get_script_line_counts(script):
     """Count spoken rows consistently for whole books and scoped evidence."""
     counts = {}
@@ -722,77 +435,6 @@ def get_script_line_counts(script):
             if get_normalized_speaker_label(speaker) and (entry.get("text") or "").strip():
                 counts[speaker] = counts.get(speaker, 0) + 1
     return counts
-
-
-def get_trait_assignment_metadata(source):
-    """Normalize the single persisted shape for casting trait decisions."""
-    return {
-        "character_gender": source.get("character_gender", "unknown"),
-        "character_age_group": source.get("character_age_group", "unknown"),
-        "voice_gender": source.get("voice_gender", "unknown"),
-        "voice_age_group": source.get("voice_age_group", "unknown"),
-        "trait_evidence": (source.get("trait_evidence") or "")[:300],
-        "local_trait_evidence": (source.get("local_trait_evidence") or "")[:300],
-        "llm_trait_evidence": (source.get("llm_trait_evidence") or "")[:300],
-        "gender_confidence": source.get("gender_confidence", "unknown"),
-        "age_confidence": source.get("age_confidence", "unknown"),
-        "gender_fallback": bool(source.get("gender_fallback")),
-        "existing_trait_mismatch": bool(source.get("existing_trait_mismatch")),
-    }
-
-
-def get_portable_voice_config(config):
-    """-> a copy of a character's voice config without what belongs to one
-    book: its alias, its voice/style timelines and delivery-clip lines (chunk
-    indices), and character-state versions (bound to that book's script).
-    Manual versions travel with the cast. The one definition for saving and applying casts (#1040 review C9)."""
-    cfg = dict(config or {})
-    cfg.pop("alias_of", None)
-    cfg.pop("version_timeline", None)
-    cfg.pop("style_timeline", None)
-    cfg.pop("delivery_lines", None)
-    versions = {key: value for key, value in (cfg.get("versions") or {}).items()
-                if not (isinstance(value, dict) and "persona_state" in value)}
-    if "versions" in cfg:
-        cfg["versions"] = versions
-    if cfg.get("active_version") and cfg["active_version"] not in versions:
-        cfg.pop("active_version", None)
-    return cfg
-
-
-def _make_library_entry(display_name: str, config: dict, line_count: int,
-                        book_id: Optional[str] = None, casting: Optional[dict] = None,
-                        existing: Optional[dict] = None) -> dict:
-    cfg = get_portable_voice_config(config)  # book-specific parts never enter the library
-    if existing and not _has_readable_history(existing):
-        # A save keeps both, and nobody asked to remove this member (#3743).
-        raise AppError(409, f'The saved voice "{display_name}" is damaged, so nothing was saved. Remove it from the '
-                            "cast on the Voices tab, then save it again.",
-                       key="error.voice.cast_save_damaged", values={"character": display_name})
-    entry = dict(existing or {})
-    assignments = dict(entry.get("assignments") or {})
-    if book_id:
-        assignments[book_id] = {
-            "line_count": line_count,
-            "character_style": cfg.get("character_style", ""),
-            "suggestion_reason": (casting or {}).get("suggestion_reason", ""),
-            "priority": (casting or {}).get("priority", "major" if line_count >= CAST_MAJOR_LINE_THRESHOLD else "minor"),
-            "reuse_count_when_assigned": (casting or {}).get("reuse_count_when_assigned", 0),
-            "assigned_at": time.time(),
-            **get_trait_assignment_metadata(casting or {}),
-        }
-    entry.update({
-        "name": display_name,
-        "known_as": add_known_label(entry.get("known_as"), display_name),
-        "config": cfg,
-        "line_count": line_count,
-        "generic": is_generic_speaker(display_name),
-        "book_id": book_id if is_generic_speaker(display_name) else None,
-        "assignments": assignments,
-        "saved_at": time.time(),
-    })
-    return entry
-
 
 
 def _task_log_path(task_name: str) -> str:
@@ -1758,149 +1400,6 @@ def _init_batch_state(state: dict, logs: list, tasks: list) -> None:
 
 
 # The speaker alias-merge stage ("Merge duplicate character names", #2037).
-# review_script.dedupe_speakers prints one line per model call prefixed with
-# this marker, after the review's own last "Reviewing batch N/N" line - the
-# finished batch count that otherwise stays the newest progress marker for
-# the whole, potentially long, merge call. One definition, used by the
-# producers (review_script.py) and every reader (_compute_eta here,
-# routers/script.py's stage hint, static/js/app-eris-task-polling.js's ACTIVITY_MARKER).
-SPEAKER_MERGE_MARKER = "Merging duplicate names:"
-# find_nicknames.py prints each alias's evidence on one line with this marker.
-# The evidence often quotes the book, so the line stays out of the task log
-# and goes to the alias editor or batch review report (#2868, #2897).
-NICKNAME_EVIDENCE_MARKER = "NICKNAME_EVIDENCE_JSON"
-
-_PROGRESS_RE = re.compile(r'(\d+)\s*/\s*(\d+)')
-# The three-pass pipeline prints its own estimate after every finished unit
-# (three_pass_generate.RunProgress.eta_line): it knows the plan, the actual
-# counts and the call rate, which this tail scan cannot. Its fixed tail is
-# what is read; the text before it is shown as the progress string.
-_ETA_LINE_RE = re.compile(r'^ETA: (.*?) \[eta_seconds=(\d+) fraction=([0-9.]+)\]\s*$')
-
-# Tasks worth surfacing a progress/ETA estimate for, most-relevant first.
-ETA_TASKS = [
-    ("batch_review", "Batch review"),
-    ("batch_script", "Batch script generation"),
-    ("voicelab", "Voice Lab"),
-    ("script", "Script generation"),
-    ("review", "Script review"),
-    ("nicknames", "Nickname discovery"),
-    ("audio", "Audio generation"),
-]
-
-
-def _compute_eta(state: dict) -> dict:
-    """Best-effort progress fraction + ETA for a running task.
-
-    Combines wall-clock elapsed time since the task started with the most
-    recent "current/total" marker found in its logs (e.g. "Reviewing batch
-    71/104", "Progress: 12/40"). For batch tasks (tasks + current_task_idx),
-    the per-item log progress is folded in as a fraction of the current item,
-    so a 58-book batch reports overall progress rather than just the current
-    book's.
-    """
-    start = state.get("start_time")
-    if not start:
-        return {"elapsed_seconds": None, "eta_seconds": None, "progress": None, "fraction": None}
-    elapsed = time.time() - start
-
-    sub_fraction = 0.0
-    sub_progress = None
-    pipeline_eta = None
-    merge_stage = False
-    tail = state.get("logs", [])[-30:]
-    # The pipeline's own line wins over any N/M marker after it ("chunk 5/5
-    # done" would otherwise read as 100% between two ETA lines).
-    for line in reversed(tail):
-        m = _ETA_LINE_RE.match(line.strip())
-        if m:
-            sub_progress = m.group(1)
-            sub_fraction = min(1.0, max(0.0, float(m.group(3))))
-            pipeline_eta = float(m.group(2))
-            break
-    for line in reversed(tail if pipeline_eta is None else []):
-        if "VRAM" in line:
-            # The VRAM watchdog prints lines like "(10.5/12.0 GB)" which can
-            # otherwise be mistaken for a "current/total" progress marker.
-            continue
-        stripped = line.strip()
-        if stripped.startswith("---") or stripped.startswith(">>>") or stripped.startswith("==="):
-            # Per-book banner/summary lines (e.g. "--- [4/10] Reviewing
-            # '...' ---" or ">>> [4/10] '...' done: ... <<<") also match
-            # N/M but describe book-level progress, not the current item's
-            # sub-batch progress.
-            continue
-        if SPEAKER_MERGE_MARKER in stripped:
-            # The alias-merge stage runs after the last review batch, so its
-            # own marker is what the run is doing now - not the frozen
-            # "Reviewing batch 5/5" behind it (#2037). It is one long model
-            # call whose own count is the stage's unit, so the whole line is
-            # the progress text and the review fraction stays complete.
-            # Batch review prefixes each book's lines ("[2] ..."), hence `in`
-            # rather than a prefix test.
-            merge_stage = True
-            sub_fraction = 1.0
-            sub_progress = stripped
-            break
-        m = _PROGRESS_RE.search(line)
-        if m:
-            cur, tot = int(m.group(1)), int(m.group(2))
-            if 0 < cur <= tot:
-                sub_fraction = cur / tot
-                sub_progress = f"{cur}/{tot}"
-                break
-            # Not a valid "current/total" marker (e.g. cur == 0 or cur > tot) -
-            # keep scanning earlier lines for one that is.
-
-    tasks = state.get("tasks")
-    idx = state.get("current_task_idx")
-    if tasks and idx is not None and idx >= 0:
-        num_items = len(tasks)
-        if state.get("bidirectional"):
-            # A bidirectional batch processes every book twice (forward, then
-            # backward). current_task_idx counts down during the backward
-            # pass, so map it onto the second half of the overall range to
-            # keep progress/ETA monotonically increasing.
-            total_items = num_items * 2
-            if state.get("current_pass") == "bwd":
-                position = total_items - 1 - idx
-                # Book number matches the per-book log lines elsewhere
-                # (e.g. "--- [{i+1}/{total}] Reviewing ... ---"), which use
-                # idx + 1 in both passes - not a reversed countdown.
-                progress = f"item {idx + 1}/{num_items} (pass 2/2)"
-            else:
-                position = idx
-                progress = f"item {idx + 1}/{num_items} (pass 1/2)"
-        else:
-            total_items = num_items
-            position = idx
-            progress = f"item {idx + 1}/{total_items}"
-        fraction = (position + sub_fraction) / total_items
-        fraction = min(1.0, max(0.0, fraction))
-        # Ensure fraction never decreases (protects against unexpected idx behavior)
-        last_fraction = state.get("_last_eta_fraction", 0.0)
-        if fraction < last_fraction:
-            # If fraction went backwards, clamp it to the last known value
-            fraction = last_fraction
-        state["_last_eta_fraction"] = fraction
-        if sub_progress:
-            progress += f" ({sub_progress})"
-    else:
-        fraction = sub_fraction or None
-        progress = sub_progress
-
-    eta_seconds = None
-    single_item = not (tasks and idx is not None and idx >= 0)
-    if pipeline_eta is not None and single_item:
-        eta_seconds = pipeline_eta
-    elif merge_stage and single_item:
-        # One model call of unknown length: a fraction of 1.0 would report
-        # "about 0s left" while it is still running, so report no estimate
-        # and let the activity row say it is waiting on the model.
-        eta_seconds = None
-    elif fraction and fraction > 0.001:  # Avoid enormous ETAs at start
-        eta_seconds = elapsed * (1 - fraction) / fraction
-    return {"elapsed_seconds": elapsed, "eta_seconds": eta_seconds, "progress": progress, "fraction": fraction}
 
 def run_process(command: List[str], task_name: str, cwd: str = None):
     """Run a subprocess and stream its output into process_state logs."""
@@ -2062,11 +1561,6 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
         state["running"] = False
         if "return_code" in state: state["return_code"] = return_code
     return return_code
-
-
-
-
-
 
 
 def _resume_if_paused(state: dict, proc):
@@ -2256,7 +1750,6 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
                 logger.error("Could not finish run history record %s: %s", run_id, get_exception_evidence(exc))
         if direct_claim is not None:
             release_gpu_task_claim(task_name, direct_claim)
-
 
 
 def _run_history_final_status(state, task_name, error):
@@ -2631,66 +2124,6 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
             cancel_directory.cleanup()
 
 
-_REVIEW_ENTRIES_RE = re.compile(r'Review (complete|incomplete):\s*(\d+)\s*->\s*(\d+)\s*entries')
-_REVIEW_SUMMARY_PATTERNS = {
-    "text_changed": re.compile(r'Text changed:\s*(\d+)'),
-    "speaker_changed": re.compile(r'Speaker changed:\s*(\d+)'),
-    "instruct_changed": re.compile(r'Instruct changed:\s*(\d+)'),
-    "annotations_changed": re.compile(r'Annotations changed:\s*(\d+)'),
-    "entries_changed": re.compile(r'Entries changed:\s*(\d+)'),
-    "entries_added": re.compile(r'Entries added:\s*(\d+)'),
-    "entries_removed": re.compile(r'Entries removed:\s*(\d+)'),
-    "narrators_merged": re.compile(r'Narrators merged:\s*(\d+)'),
-    "speakers_merged": re.compile(r'Speakers merged:\s*(\d+)'),
-    "batches_failed": re.compile(r'Batches failed:\s*(\d+)'),
-    "batches_skipped_vram": re.compile(r'Batches skipped \(low GPU VRAM\):\s*(\d+)'),
-    "total_changes": re.compile(r'Total changes:\s*(\d+)'),
-}
-_ALIAS_HEADER_RE = re.compile(r'Found \d+ nickname/alias mapping')
-_ALIAS_LINE_RE = re.compile(r"'(.+?)'\s*->\s*'(.+?)'\s*$")
-_NICKNAME_EVIDENCE_RE = re.compile(NICKNAME_EVIDENCE_MARKER + r':\s*(\{.*\})\s*$')
-_DIFF_PREVIEW_RE = re.compile(r'DIFF_PREVIEW_JSON:\s*(\{.*\})\s*$')
-# Worker lines the parent reads from a run's returned lines only. The review
-# diff preview and the nickname evidence carry book text, and users post task
-# logs.
-_RUN_ONLY_MARKERS = ('DIFF_PREVIEW_JSON:', NICKNAME_EVIDENCE_MARKER + ':')
-_FAILED_SECTIONS_RE = re.compile(r'FAILED_SECTIONS_JSON:\s*(\{.*\})\s*$')
-_REVIEW_FAILURE_RE = re.compile(r'REVIEW_FAILURE_JSON:\s*(\{.*\})\s*$')
-_REVIEW_DISPOSITION_RE = re.compile(r'REVIEW_DISPOSITION_JSON:\s*(\{.*\})\s*$')
-_MAX_REVIEW_FAILURE_MESSAGE_CHARS = 500
-
-
-def _new_review_totals() -> dict:
-    """Zeroed accumulator matching the keys _extract_review_stats() may set."""
-    totals = {key: 0 for key in _REVIEW_SUMMARY_PATTERNS}
-    totals["books_done"] = 0
-    totals['accounting_unverified'] = False
-    totals["review_incomplete"] = False
-    totals["review_complete"] = False
-    totals["unreviewed_entries"] = 0
-    totals["post_processing_abort"] = False
-    totals["final_check_aborted"] = 0
-    totals["publication_withheld"] = False
-    totals["resumable_checkpoint"] = False
-    return totals
-
-
-def _review_is_incomplete(stats: Optional[dict]) -> bool:
-    """Read the producer's completion marker, falling back to old counter-only output.
-
-    A VRAM abort after the batches (e.g. while deduplicating) leaves both
-    counters at zero, so the marker is authoritative when present. Older stats
-    and persisted batch state may lack it and still rely on the counters.
-    """
-    if not stats:
-        return True
-    if stats.get("review_complete") and not stats.get("review_incomplete"):
-        return False
-    if stats.get("review_incomplete"):
-        return True
-    return bool(stats.get("batches_failed") or stats.get("batches_skipped_vram"))
-
-
 def _extract_review_stats(lines: List[str]) -> Optional[dict]:
     """Parse the complete/incomplete 'Review ...: X -> Y entries' summary that
     review_script.py prints at the end of each book's review. Returns None if the
@@ -2745,59 +2178,6 @@ def _extract_review_stats(lines: List[str]) -> Optional[dict]:
     if stats.get('accounting_unverified'):
         stats['accounting_warning'] = get_review_accounting_warning(stats)
     return stats
-
-
-def _combine_pass_stats(*stat_dicts: Optional[dict]) -> dict:
-    """Sum per-pass review stats (e.g. forward + backward) into one dict, for
-    displays — like a per-book badge tooltip — that should reflect a book's
-    combined totals rather than only whichever pass ran last.
-
-    Sets combined["partial"] = True if any of the given stat_dicts is None/
-    falsy (a pass that crashed or hasn't run yet), so a consumer can tell
-    "both passes ran and together found little" apart from "only one pass
-    actually contributed to this total"."""
-    combined = {key: 0 for key in _REVIEW_SUMMARY_PATTERNS}
-    combined["partial"] = False
-    combined['accounting_unverified'] = False
-    combined["review_incomplete"] = False
-    combined["review_complete"] = False
-    combined["unreviewed_entries"] = 0
-    combined["post_processing_abort"] = False
-    combined["final_check_aborted"] = 0
-    combined["abort_stage"] = ""
-    combined["retry_offset"] = None
-    combined["publication_withheld"] = False
-    combined["resumable_checkpoint"] = False
-    for stats in stat_dicts:
-        if not stats:
-            combined["partial"] = True
-            continue
-        for key in _REVIEW_SUMMARY_PATTERNS:
-            combined[key] += stats.get(key, 0)
-        combined['partial'] = combined['partial'] or bool(stats.get('partial'))
-        combined['accounting_unverified'] = (combined['accounting_unverified']
-                                            or bool(stats.get('accounting_unverified')))
-        combined["review_incomplete"] = (combined["review_incomplete"]
-                                          or _review_is_incomplete(stats))
-        combined["review_complete"] = combined["review_complete"] or bool(stats.get("review_complete"))
-        combined["unreviewed_entries"] += stats.get("unreviewed_entries") or 0
-        for key in ("post_processing_abort", "publication_withheld", "resumable_checkpoint"):
-            combined[key] = combined[key] or bool(stats.get(key))
-        combined["final_check_aborted"] += int(stats.get("final_check_aborted") or 0)
-    combined['accounting_warning'] = get_review_accounting_warning(combined)
-    return combined
-
-
-def _combine_pass_totals(state: dict) -> dict:
-    """Sum the forward and backward run-wide totals into one "Overall" dict, for
-    the combined summary of a bidirectional batch review's two passes.
-
-    books_done is special-cased: both passes process the same set of books, so
-    summing would double-count; take the max so "Overall" reports how many
-    distinct books completed at least one pass."""
-    combined = _combine_pass_stats(state["totals_fwd"], state["totals_bwd"])
-    combined["books_done"] = max(state["totals_fwd"]["books_done"], state["totals_bwd"]["books_done"])
-    return combined
 
 
 def _extract_new_aliases(lines: List[str]) -> List[dict]:
@@ -2899,265 +2279,6 @@ def _extract_review_failure(lines: List[str]) -> Optional[dict]:
                 logger.warning(f"Malformed REVIEW_FAILURE_JSON line: {e}")
                 break
     return None
-
-
-def _has_partial_review_labels(failures: Optional[dict]) -> bool:
-    return bool(failures and any(isinstance(section, dict)
-        and section.get("category") == "review_partial_label_retention"
-        for section in failures.get("sections", [])))
-
-
-def _markdown_failed_sections_lines(failures: Optional[dict]) -> List[str]:
-    """Format failed review ranges and their safe retry disposition."""
-    if not failures or not failures.get("sections"):
-        return []
-    labels = {
-        "review_failed": "the review request or response failed",
-        "text_length_mismatch": "text-loss protection rejected the response",
-        "review_partial_label_retention": "only source-bound label edits were retained; complete review remains pending",
-    }
-    lines = []
-    for section in failures["sections"]:
-        reason = labels.get(section.get("category"), "the section could not be reviewed")
-        if section.get("category") == "text_length_mismatch" and section.get("word_ratio") is not None:
-            reason += f" (word-count ratio {section['word_ratio']:.2f})"
-        lines.append(
-            f"- Batch {section.get('batch', '?')}, entries "
-            f"{section.get('entry_start', '?')}–{section.get('entry_end', '?')}: {reason}."
-        )
-    if failures.get("original_entries_preserved"):
-        lines.append("- The original entries for these sections were preserved unchanged.")
-    if failures.get("checkpoint_retained") and failures.get("retry_from_batch") is not None:
-        lines.append(
-            f"- A checkpoint was retained at batch {failures['retry_from_batch']}. "
-            "Running the single-book review again with the same settings will retry from there."
-        )
-    return lines
-
-
-def _format_book_summary(i: int, total: int, tag: str, name: str, stats: dict) -> str:
-    """One-line, easy-to-spot summary of a single book's review changes for the live log."""
-    bits = [f"{stats['total_changes']} changes",
-            f"{stats['text_changed']} text", f"{stats['speaker_changed']} speaker",
-            f"{stats['instruct_changed']} instruct",
-            f"+{stats['entries_added']}/-{stats['entries_removed']} entries"]
-    if stats.get("annotations_changed"):
-        bits.append(f"{stats['annotations_changed']} annotation correction(s)")
-    if stats["narrators_merged"]:
-        bits.append(f"{stats['narrators_merged']} narrators merged")
-    if stats["speakers_merged"]:
-        bits.append(f"{stats['speakers_merged']} speakers merged")
-    if stats["batches_failed"]:
-        bits.append(f"{stats['batches_failed']} batch(es) failed")
-    if stats["batches_skipped_vram"]:
-        bits.append(f"{stats['batches_skipped_vram']} batch(es) skipped (VRAM)")
-    if stats.get("review_incomplete"):
-        bits.append("review incomplete")
-        if stats.get("post_processing_abort"):
-            bits.append("all rows reviewed; final checks stopped")
-        elif stats.get("unreviewed_entries"):
-            bits.append(f"{stats['unreviewed_entries']} unreviewed entries")
-    if get_review_accounting_warning(stats):
-        bits.append(get_review_accounting_warning(stats))
-    return f">>> [{i+1}/{total}]{tag} '{name}' done: {', '.join(bits)} <<<"
-
-
-def _format_pass_summary(label: str, totals: dict, aliases: List[dict], show_aliases: bool) -> str:
-    """Roll-up summary line(s) for a finished pass (or the whole run) over the live log."""
-    lines = [f"=== {label}: {totals['books_done']} book(s), {totals['total_changes']} total change(s) ===",
-             f"  Text: {totals['text_changed']}, Speaker: {totals['speaker_changed']}, "
-             f"Instruct: {totals['instruct_changed']}, Entries: +{totals['entries_added']}/-{totals['entries_removed']}"]
-    if totals.get("annotations_changed"):
-        lines.append(f"  Annotations: {totals['annotations_changed']}")
-    if totals["narrators_merged"] or totals["speakers_merged"]:
-        lines.append(f"  Narrators merged: {totals['narrators_merged']}, Speakers merged: {totals['speakers_merged']}")
-    if totals["batches_failed"] or totals["batches_skipped_vram"]:
-        lines.append(f"  Batches failed: {totals['batches_failed']}, skipped (VRAM): {totals['batches_skipped_vram']}")
-    if totals.get("review_incomplete"):
-        if totals.get("unreviewed_entries"):
-            stopped = "; final checks stopped" if totals.get("post_processing_abort") else ""
-            lines.append(f"  Review incomplete: {totals['unreviewed_entries']} unreviewed entries{stopped}")
-        elif totals.get("post_processing_abort") and not totals.get("batches_failed"):
-            lines.append("  Review incomplete: all rows reviewed; final checks stopped")
-        elif totals.get("batches_failed"):
-            lines.append(f"  Review incomplete: {totals['batches_failed']} section(s) failed; "
-                         "rows remain unresolved")
-        else:
-            lines.append("  Review incomplete: unresolved rows remain")
-    if totals.get("final_check_aborted"):
-        lines.append(f"  Final checks stopped for {totals['final_check_aborted']} book(s); unreviewed rows: {totals.get('unreviewed_entries', 0)}")
-    if get_review_accounting_warning(totals):
-        lines.append('  ' + get_review_accounting_warning(totals))
-    if show_aliases:
-        if aliases:
-            lines.append(f"  New alias(es) found ({len(aliases)}):")
-            # No evidence here: it quotes the book, and this goes to the task log (#2868).
-            for a in aliases:
-                lines.append(f"    '{a['variant']}' -> '{a['canonical']}'  [{a['book']}]")
-        else:
-            lines.append("  New aliases found: none")
-    return "\n".join(lines)
-
-
-_STAT_LABELS = [
-    ("entries_changed", "Existing lines with one or more edits"),
-    ("text_changed", "Lines with reworded text"),
-    ("speaker_changed", "Lines with a changed speaker"),
-    ("instruct_changed", "Lines with updated voice direction"),
-    ("annotations_changed", "Lines with corrected annotations"),
-    ("entries_added", "New lines added"),
-    ("entries_removed", "Lines removed"),
-    ("narrators_merged", "Narration lines merged together for smoother flow"),
-    ("speakers_merged", "Lines updated for renamed/merged characters"),
-]
-
-
-def _markdown_stats_table(stats: dict) -> List[str]:
-    """Plain-language bullet list of what changed, skipping anything that was zero."""
-    lines = [f"- **Total changes:** {stats['total_changes']}"]
-    for key, label in _STAT_LABELS:
-        if stats.get(key):
-            lines.append(f"- **{label}:** {stats[key]}")
-    return lines
-
-
-def get_review_accounting_warning(stats: dict) -> str:
-    """Keep uncertainty visible without changing completed-content status."""
-    if stats.get('accounting_unverified'):
-        return ('Historical review change counts are unverified: saved batch ownership '
-                'could not be reconstructed. Saved corrections were preserved.')
-    return ''
-
-
-def _markdown_heads_up_lines(stats: dict) -> List[str]:
-    """Plain-language notes about anything the reviewer couldn't finish."""
-    lines = []
-    historical_only = stats.get('review_complete') and not stats.get('review_incomplete')
-    if get_review_accounting_warning(stats):
-        lines.append('- ' + get_review_accounting_warning(stats))
-    if stats.get("batches_failed") and not historical_only:
-        lines.append(f"- {stats['batches_failed']} section(s) ran into an error and were left "
-                      f"unchanged. Running the review again may fix these.")
-    if stats.get("batches_skipped_vram") and not historical_only:
-        lines.append(f"- {stats['batches_skipped_vram']} section(s) were skipped because the "
-                      f"graphics card was running low on memory. Running the review again may "
-                      f"catch these.")
-    if stats.get("post_processing_abort") and stats.get("unreviewed_entries"):
-        lines.append(f"- Final checks stopped on some book(s), and {stats['unreviewed_entries']} "
-                     "entries were left unreviewed. Re-run to finish them when a verified "
-                     "checkpoint is available.")
-    elif stats.get("post_processing_abort") and not stats.get("batches_failed"):
-        lines.append("- All entries were reviewed, but the review stopped during final checks. "
-                     "Re-run to finish those checks when a verified checkpoint is available.")
-    elif stats.get("post_processing_abort") or stats.get("final_check_aborted"):
-        lines.append("- Final checks also stopped on some book(s) while other sections failed. "
-                     "Re-run to finish those checks when a verified checkpoint is available.")
-    elif stats.get("review_incomplete") and stats.get("unreviewed_entries"):
-        lines.append(f"- {stats['unreviewed_entries']} entries were left unreviewed. "
-                     "Re-run to finish them when a verified checkpoint is available.")
-    return lines
-
-
-_HIGH_CHANGE_DENSITY_MIN_ENTRIES = 100
-_HIGH_CHANGE_DENSITY_THRESHOLD = 0.20
-
-
-def _markdown_change_density_lines(stats: dict) -> List[str]:
-    """Warn about broad review passes without treating change volume as failure."""
-    if stats.get('accounting_unverified'):
-        return []
-    entries_before = stats.get("entries_before", 0)
-    entries_changed = stats.get("entries_changed", 0)
-    if entries_before < _HIGH_CHANGE_DENSITY_MIN_ENTRIES:
-        return []
-    density = entries_changed / entries_before
-    if density < _HIGH_CHANGE_DENSITY_THRESHOLD:
-        return []
-    return [
-        f"- **High-change review:** {entries_changed} of {entries_before} existing lines "
-        f"({density:.1%}) had text, speaker, or direction edits. Structural changes were "
-        f"+{stats.get('entries_added', 0)}/-{stats.get('entries_removed', 0)} lines. "
-        "Inspect the detailed counts and highlights before generating audio."
-    ]
-
-
-def _markdown_aliases_lines(aliases: List[dict], pass_label: str = "") -> List[str]:
-    """Plain-language bullet list of newly-discovered character name variants."""
-    lines = []
-    for a in aliases:
-        evidence = f" — {a['evidence']}" if a.get("evidence") else ""
-        book = f" (in *{a['book']}*)" if a.get("book") else ""
-        lines.append(f"- **{a['variant']}** is also known as **{a['canonical']}**{book}{pass_label}{evidence}")
-    return lines
-
-
-def _markdown_diff_highlights_lines(highlights: dict, max_each: int = 3, heading: str = "###") -> List[str]:
-    """Plain-language 'before vs after' examples for the most notable changes."""
-    def _clean(s: str) -> str:
-        return " ".join(s.split())
-
-    lines = []
-    rewrites = highlights.get("text_rewrites", [])[:max_each]
-    if rewrites:
-        lines += [f"{heading} Biggest rewrites", ""]
-        for r in rewrites:
-            book = f" (in *{r['book']}*)" if r.get("book") else ""
-            lines.append(f"- **{r.get('speaker') or 'Narrator'}**{book}")
-            lines.append(f"  - Before: “{_clean(r.get('before', ''))}”")
-            lines.append(f"  - After: “{_clean(r.get('after', ''))}”")
-
-    changes = highlights.get("speaker_changes", [])[:max_each]
-    if changes:
-        if rewrites:
-            lines.append("")
-        lines += [f"{heading} Speaker changes to verify", ""]
-        for c in changes:
-            book = f" (in *{c['book']}*)" if c.get("book") else ""
-            entry = f"Entry {c['entry_number']}: " if c.get("entry_number") is not None else ""
-            lines.append(f"- {entry}“{_clean(c.get('text', ''))}” — changed from "
-                          f"**{c.get('before') or '?'}** to **{c.get('after') or '?'}**{book}")
-            if c.get("context_before"):
-                lines.append(f"  - Previous: “{_clean(c['context_before'])}”")
-            if c.get("context_after"):
-                lines.append(f"  - Next: “{_clean(c['context_after'])}”")
-            if c.get("manual_review_reason"):
-                lines.append(f"  - **Manual check recommended:** {c['manual_review_reason']}")
-    return lines
-
-
-def _markdown_book_pass_lines(stats: dict, diffs: Optional[dict], failures: Optional[dict] = None,
-                              heading: str = "####") -> List[str]:
-    """Stats table + heads-up notes + top diff highlights for one book (or one
-    pass of a book, in a bidirectional run)."""
-    lines = _markdown_stats_table(stats)
-    hu = _markdown_heads_up_lines(stats)
-    if hu:
-        lines += [""] + hu
-    density_lines = _markdown_change_density_lines(stats)
-    if density_lines:
-        lines += [""] + density_lines
-    failure_lines = _markdown_failed_sections_lines(failures)
-    if failure_lines:
-        lines += [""] + failure_lines
-    if diffs:
-        hl = _markdown_diff_highlights_lines(diffs, max_each=2, heading=heading)
-        if hl:
-            lines += [""] + hl
-    return lines
-
-
-_REPORT_SUMMARY_SYSTEM_PROMPT = (
-    "You explain audiobook script-review results to someone with no technical or "
-    "programming background. You will be given a Markdown report full of statistics "
-    "about an automated review pass over a book script. Write a short summary "
-    "(3-6 sentences, plain prose, no headings, no markdown formatting, no field names "
-    "verbatim) that a non-technical person could read to understand what happened, "
-    "what kinds of changes were reported, and whether anything needs their attention. "
-    "Use only facts explicitly present in the report. Describe edits as reported changes, "
-    "not proven fixes or improvements. Never judge the script's quality, praise the reviewer, "
-    "or claim that every issue was found. Mention any new character names that were discovered, "
-    "if listed. Respond with the summary text only."
-)
 
 
 def _load_llm_config() -> dict:
@@ -3352,56 +2473,6 @@ def _llm_summarize_report(markdown_body: str) -> Optional[str]:
     except Exception as e:
         logger.warning(f"LLM report summary failed, continuing without it: {type(e).__name__}")
         return None
-
-
-_UNSUPPORTED_SUMMARY_CLAIMS = (
-    "everything looks great", "fantastic job", "perfect", "flawless",
-    "all issues", "all mistakes", "successfully fixed", "fully polished",
-)
-
-
-def _get_deterministic_review_summary(stats: dict, incomplete: bool) -> str:
-    """Describe verified review status without making a quality judgment."""
-    total_changes = stats.get("total_changes", 0)
-    accounting_warning = get_review_accounting_warning(stats)
-    if accounting_warning:
-        accounting_warning = ' ' + accounting_warning
-    if incomplete:
-        failed = stats.get("batches_failed", 0)
-        skipped = stats.get("batches_skipped_vram", 0)
-        details = []
-        if failed:
-            details.append(f"{failed} section(s) failed")
-        if skipped:
-            details.append(f"{skipped} section(s) were skipped for VRAM safety")
-        if (stats.get('final_check_aborted', 0) or stats.get('post_processing_abort')) and stats.get('unreviewed_entries', 0):
-            books = stats.get('final_check_aborted', 0) or 1
-            reason = (f"{books} book(s) stopped in final checks and "
-                      f"{stats['unreviewed_entries']} entries were left unreviewed")
-        else:
-            if stats.get('final_check_aborted', 0) or stats.get('post_processing_abort'):
-                books = stats.get('final_check_aborted', 0) or 1
-                details.append(f"{books} book(s) stopped in final checks")
-            reason = ("; ".join(details) or
-                      ("all entries were reviewed but final checks did not finish"
-                       if stats.get("post_processing_abort") else
-                       "the review stopped before all entries were reviewed"))
-        return (
-            f"This review was incomplete: {reason}. Completed sections reported "
-            f"{total_changes} change(s). Check the warnings below before generating audio."
-            + accounting_warning
-        )
-    return (
-        "The automated review completed without recorded failed or skipped sections. "
-        f"It reported {total_changes} change(s); the detailed counts and examples below "
-        "show what changed." + accounting_warning
-    )
-
-
-def _is_evidence_bound_summary(summary: str) -> bool:
-    """Reject common unsupported quality and completeness claims."""
-    lowered = summary.casefold()
-    return not any(claim in lowered for claim in _UNSUPPORTED_SUMMARY_CLAIMS)
 
 
 def _insert_llm_summary(lines: List[str], intro_len: int, stats: Optional[dict] = None,

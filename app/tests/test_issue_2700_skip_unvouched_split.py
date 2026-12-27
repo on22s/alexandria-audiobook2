@@ -23,6 +23,8 @@ from three_pass_generate import (is_marks_split_unvouched, is_single_quote_split
                                  quote_regions_decision, three_pass_checkpoint_path)
 from tests import test_recovery_validation_matrix as matrix
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 HEAD = "‘Yes’ she said, holding up 'Exhibit «Q»' to the jurors’ faces."
 ISSUE_SOURCE = HEAD + " Mara yelled ‘Run!’ and left."
@@ -430,7 +432,7 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                             [("NARRATOR", "she said. ‘He heard"), ("SPOKEN", "Go home,"), ("NARRATOR", "she said.")]),
                            ("‘Twas late. “Go home,” he said.", [
                                ("NARRATOR", "she said. ‘Twas late."), ("SPOKEN", "Go home,"), ("NARRATOR", "he said.")])):
-            with self.subTest(tail=tail), patch("three_pass_generate._get_marks_split", return_value=[]):
+            with self.subTest(tail=tail), patch_family(THREE_PASS_FAMILY, "_get_marks_split", return_value=[]):
                 harness, path, checkpoint = self._failed_segment(start + tail, chunk_size=620, fail_unless="gulls", is_auto=True)
                 self.assertTrue(checkpoint["failed"]["source"].endswith(tail))
                 self.assertEqual(200, self._skip(harness, checkpoint).status_code)

@@ -33,8 +33,8 @@ class BookPreflightOwnershipTests(unittest.TestCase):
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if module is script else patch.object(module, name, value))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
             stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=True))
-            stack.enter_context(patch.object(script, 'get_active_book_id', return_value='book'))
-            stack.enter_context(patch.object(script, 'build_generate_script_command', return_value=[
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_book_id', return_value='book'))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command', return_value=[
                 sys.executable, '-u', '-c', 'import os,time;print("ready",flush=True);time.sleep(30)']))
             entered = threading.Event(); release = threading.Event(); seen = {}; errors = []
             native_cancel = core.apply_cancel_escalation
@@ -102,8 +102,8 @@ class BookPreflightOwnershipTests(unittest.TestCase):
                     stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if module is script else patch.object(module, name, value))
                 stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
                 stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=True))
-                stack.enter_context(patch.object(script, 'get_active_book_id', return_value='book'))
-                stream = stack.enter_context(patch.object(script, '_stream_subprocess_to_logs'))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_book_id', return_value='book'))
+                stream = stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs'))
                 tasks = RejectTasks() if mode == 'registration' else BackgroundTasks()
                 native_write = script.atomic_json_write
                 def write(value, path, *args, **kwargs):

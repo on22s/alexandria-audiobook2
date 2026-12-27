@@ -9,11 +9,14 @@ import unittest
 from unittest.mock import patch
 
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 if os.environ.get('THREE_PASS_PROFILE_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_profile_saved', os.environ['THREE_PASS_PROFILE_SOURCE'])
     tp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tp)
+_TP_FAMILY = (tp,) if os.environ.get('THREE_PASS_PROFILE_SOURCE') else THREE_PASS_FAMILY
 
 
 class ThreePassProfileAssetTests(unittest.TestCase):
@@ -36,7 +39,7 @@ class ThreePassProfileAssetTests(unittest.TestCase):
             asset = Path(tmp) / 'missing.json'
             with patch.object(tp.sys, 'argv', ['three_pass_generate', str(source)]), \
                  patch.object(tp, 'load_app_config', return_value={'llm_local':{'model_name':'fixture'}}), \
-                 patch.object(tp, 'DEFAULT_MODEL_PROFILES_PATH', str(asset)), \
+                 patch_family(_TP_FAMILY, 'DEFAULT_MODEL_PROFILES_PATH', str(asset)), \
                  patch.object(tp, 'ensure_ideal_settings') as heal, \
                  patch.object(tp, 'make_run_client') as client:
                 with self.assertRaises(SystemExit) as exited:

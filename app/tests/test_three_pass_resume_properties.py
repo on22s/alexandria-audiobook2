@@ -19,6 +19,8 @@ from generate_script import LLMGenParams
 import three_pass_generate as tp
 from tests import hypothesis_profile
 from tests.test_three_pass_checkpoint_recovery import delivery_client
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def _diagnostic_case_strategy():
@@ -214,7 +216,7 @@ class ThreePassResumePropertyTests(unittest.TestCase):
             diag_out = str(Path(tmp) / 'diag.json')
 
             with contextlib.redirect_stdout(io.StringIO()), \
-                 patch.object(tp, 'segment_chunk_adaptively',
+                 patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively',
                               side_effect=lambda c, m, ch, p, **kw: make_rows(ch)):
                 clean_result = tp.run_three_pass(
                     delivery_client(), 'fixture', source, params, chunk_size,
@@ -228,7 +230,7 @@ class ThreePassResumePropertyTests(unittest.TestCase):
                 return make_rows(chunk)
 
             with contextlib.redirect_stdout(io.StringIO()), \
-                 patch.object(tp, 'segment_chunk_adaptively', side_effect=failing_first_run):
+                 patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively', side_effect=failing_first_run):
                 tp.run_three_pass(
                     delivery_client(), 'fixture', source, params, chunk_size,
                     output_path=diag_out, collect_all_failures=True)
@@ -247,7 +249,7 @@ class ThreePassResumePropertyTests(unittest.TestCase):
             tampered['diagnostic_segment_resume']['segmented_entries'] = bad_entries
             tampered_raw = json.dumps(tampered)
             cp_path.write_text(tampered_raw, encoding='utf-8')
-            with patch.object(tp, 'segment_chunk_adaptively') as segment:
+            with patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively') as segment:
                 with self.assertRaisesRegex(RuntimeError, 'Invalid three-pass checkpoint'):
                     tp.run_three_pass(
                         delivery_client(), 'fixture', source, params, chunk_size,
@@ -257,7 +259,7 @@ class ThreePassResumePropertyTests(unittest.TestCase):
 
             cp_path.write_text(saved_raw, encoding='utf-8')
             with contextlib.redirect_stdout(io.StringIO()), \
-                 patch.object(tp, 'segment_chunk_adaptively',
+                 patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively',
                               side_effect=lambda c, m, ch, p, **kw: make_rows(ch)):
                 resumed_result = tp.run_three_pass(
                     delivery_client(), 'fixture', source, params, chunk_size,

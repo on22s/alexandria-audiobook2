@@ -32,6 +32,7 @@ from review_startup import get_path_free_traceback, get_safe_error, get_safe_fil
 from validation_reporting import format_validation_findings, get_text_fingerprint
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 DIR_MARK = 'PrivDirMarkerQ7'
 SENTENCE = 'Zephyrine marmalade drifted over the cobalt harbour'
@@ -499,7 +500,7 @@ class NicknameLineTests(unittest.TestCase):
             self.assertNotIn('discovered_aliases', asyncio.run(script.get_status('nicknames')))
             state.update(running=False, discovered_aliases=old)
             refusal = script.HTTPException(status_code=409, detail='No published script')
-            with patch.object(script, '_require_published_script', side_effect=refusal):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script', side_effect=refusal):
                 self.assertEqual(1, script._run_published_script_process(['find_nicknames.py'], 'nicknames'))
             status = asyncio.run(script.get_status('nicknames'))
             self.assertEqual('failed', status['status'])
@@ -537,7 +538,7 @@ class NicknameLineTests(unittest.TestCase):
                 stack.enter_context(patch.object(scripts_library, name, str(root / Path(getattr(scripts_library, name)).name)))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(book)))
-            stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(aliases)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(aliases)))
             api.include_router(script.router)
             client = stack.enter_context(TestClient(api))
             editor = '/api/character_aliases?include_reasons=true'
@@ -697,9 +698,9 @@ class FatalErrorTests(unittest.TestCase):
             tp.load_default_model_profiles(name)
         self.assertEqual('Invalid three-pass model profiles in book.json: expected model-to-profile objects',
                          str(caught.exception))
-        with patch('os.path.exists', return_value=True), patch.object(tp, 'file_lock'), \
-                patch.object(tp, '_refuse_fenced_active_checkpoint'), \
-                patch.object(tp, 'load_generation_delta_checkpoint', side_effect=ValueError('bad data')), \
+        with patch('os.path.exists', return_value=True), patch_family(THREE_PASS_FAMILY, 'file_lock'), \
+                patch_family(THREE_PASS_FAMILY, '_refuse_fenced_active_checkpoint'), \
+                patch_family(THREE_PASS_FAMILY, 'load_generation_delta_checkpoint', side_effect=ValueError('bad data')), \
                 self.assertRaises(RuntimeError) as caught:
             tp._load_three_pass_checkpoint(name, {})
         self.assertEqual(f'Invalid three-pass checkpoint {Path(tp.three_pass_checkpoint_path(name)).name}: bad data',
@@ -921,10 +922,10 @@ runpy.run_path('train_lora.py', run_name='__main__')
                 layout = run_three_pass(root)
             with patch.object(tp, 'get_output_source_cut_plan',
                               side_effect=lambda _path, _book, plan: (plan, None, None)), \
-                    patch.object(tp, 'load_generation_delta_checkpoint', side_effect=denied):
+                    patch_family(THREE_PASS_FAMILY, 'load_generation_delta_checkpoint', side_effect=denied):
                 unreadable = run_three_pass(root)
             os.remove(checkpoint)
-            with patch.object(tp, 'DEFAULT_MODEL_PROFILES_PATH', str(folder / 'profiles.json')):
+            with patch_family(THREE_PASS_FAMILY, 'DEFAULT_MODEL_PROFILES_PATH', str(folder / 'profiles.json')):
                 profiles = run_three_pass(root)
             changed = ValueError(f'Source {folder / "book.txt"} changed while it was read')
             with patch.object(tp, 'get_prepared_source_with_preprocessing', side_effect=changed):

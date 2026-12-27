@@ -14,21 +14,21 @@ REVIEWED_READERS = {
         elinalise_voice_config.py:save_generated_voice_config
         routers/editor.py:_ensure_editor_integrity_locked routers/editor.py:_require_readaloud_timing_current
         routers/editor.py:_get_current_readalong_identity routers/editor.py:_validated_epub_bytes*2
-        routers/script.py:_snapshot_script_sync
-        routers/script.py:_is_completed_other_selection_checkpoint routers/script.py:start_script_generation*3
-        routers/script.py:generate_script ruijerd_script_recovery_admission.py:ensure_script_recovery_response
-        ruijerd_script_recovery_admission.py:_read_failure_admission routers/script.py:_read_script_retry_state
-        routers/script.py:_cancel_admitted_script routers/script.py:get_current_cast_list_target
-        routers/script.py:start_book_preflight routers/voices.py:get_validated_voice_changes
+        routers/ruijerd_script_generation.py:_snapshot_script_sync
+        routers/ruijerd_script_generation.py:_is_completed_other_selection_checkpoint routers/ruijerd_script_generation.py:start_script_generation*3
+        routers/ruijerd_script_generation.py:generate_script ruijerd_script_recovery_admission.py:ensure_script_recovery_response
+        ruijerd_script_recovery_admission.py:_read_failure_admission routers/ruijerd_script_generation.py:_read_script_retry_state
+        routers/ruijerd_script_generation.py:_cancel_admitted_script routers/ruijerd_script_review.py:get_current_cast_list_target
+        routers/ruijerd_script_generation.py:start_book_preflight routers/voices.py:get_validated_voice_changes
         script_recovery_facts.py:is_checkpoint_from_different_source
         script_recovery_facts.py:has_selected_source_checkpoint script_recovery_guard.py:_get_prepared_text_sha256
-        sound_design_delivery.py:ensure_sound_delivery_stage three_pass_generate.py:_load_three_pass_checkpoint
+        sound_design_delivery.py:ensure_sound_delivery_stage sylphiette_three_pass_checkpoint.py:_load_three_pass_checkpoint
         """,
     "only the display uses the default, and saving reasons explicitly requires a readable file": """
         alias_registry_apply.py:get_alias_reasons
         """,
     "the caller handled RecursionError with the same answer before": """
-        cliff_speaker_dedupe.py:_remap_voice_config routers/script.py:_read_annotated_script_comparison
+        cliff_speaker_dedupe.py:_remap_voice_config ruijerd_script_requests.py:_read_annotated_script_comparison
         routers/voice_library.py:_read_saved_book_voices routers/voice_library.py:_get_saved_script_counts
         script_recovery_facts.py:get_saved_script_recovery_manifest
         """,
@@ -38,9 +38,9 @@ REVIEWED_READERS = {
         generate_personas.py:get_reported_failures hf_utils.py:get_local_builtin_manifest
         hf_utils.py:is_adapter_downloaded project.py:preview_chapter_filenames
         routers/editor.py:_get_chapter_export_listing_locked routers/editor.py:_get_listed_chapter_path
-        routers/editor.py:_build_chapter_zip_response routers/script.py:get_book_preflight_result*2
-        routers/script.py:get_completed_book_preflight_summary*2 routers/script.py:_get_alias_editor
-        routers/voicelab.py:voicelab_inspect three_pass_generate.py:get_preflight_sample_info
+        routers/editor.py:_build_chapter_zip_response routers/ruijerd_script_generation.py:get_book_preflight_result*2
+        routers/ruijerd_script_generation.py:get_completed_book_preflight_summary*2 routers/ruijerd_script_review.py:_get_alias_editor
+        routers/voicelab.py:voicelab_inspect sylphiette_three_pass_preflight.py:get_preflight_sample_info
         """,
 }
 

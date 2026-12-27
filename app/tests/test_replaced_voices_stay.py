@@ -6,6 +6,7 @@ import json
 from unittest.mock import patch
 
 import core
+import perugius_cast_library
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
 from core import AppError, get_trait_assignment_metadata
 from routers import voices as voice_routes
@@ -116,7 +117,7 @@ class SuggestionTests(VoiceCase):
                 self.open_book({name: BASS for name in names}, names)
                 self.library.write_text(json.dumps({"shared": {"narrator": {"name": "NARRATOR", "config": lora("new")}}, "casts": {
                     "series": {"members": {"ben": {"name": "Ben", "config": TENOR}}}}}), encoding="utf-8")
-                with patch.object(core, "_is_readable_member", wraps=core._is_readable_member) as check:
+                with patch.object(perugius_cast_library, "_is_readable_member", wraps=perugius_cast_library._is_readable_member) as check:
                     self.assertEqual(200, self.suggest(name=names, cast="series").status_code)
                 checks[tuple(names)] = sum(call.args[0]["name"] == "Ben" for call in check.call_args_list)
                 library = json.loads(self.library.read_text(encoding="utf-8"))

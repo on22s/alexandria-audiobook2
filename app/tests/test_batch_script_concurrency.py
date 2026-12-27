@@ -77,9 +77,9 @@ class BatchScriptConcurrencyTests(OwnedScriptTestCase):
                 background = BackgroundTasks()
                 with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                      patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(Path(tmp, "annotated_script.json"))), \
-                     patch.object(script, "check_global_gpu_lock"), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                      patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}), \
-                     patch.object(script, "build_generate_script_command", return_value=["fake command"]), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "build_generate_script_command", return_value=["fake command"]), \
                      patch_family(SCRIPT_ROUTER_FAMILY, "apply_book_state_locked", wraps=script.apply_book_state_locked) as publish, \
                      patch.object(core, "claim_gpu_task", wraps=core.claim_gpu_task) as claim:
                     if valid:
@@ -386,10 +386,10 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
                 with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                      patch.object(core, '_task_claims', {'script': {'phase': 'started', 'id': run_id}}), \
                      patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
-                     patch.object(script, "VOICE_CONFIG_PATH", os.path.join(tmp, "voice_config.json")), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "VOICE_CONFIG_PATH", os.path.join(tmp, "voice_config.json")), \
                      patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", scripts_dir), \
-                     patch.object(script, "get_active_book_id", return_value="book"), \
-                     patch.object(script, "_saved_book_meta_path", lambda name: os.path.join(scripts_dir, f"{name}.meta.json")):
+                     patch_family(SCRIPT_ROUTER_FAMILY, "get_active_book_id", return_value="book"), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "_saved_book_meta_path", lambda name: os.path.join(scripts_dir, f"{name}.meta.json")):
                     res = asyncio.run(script.snapshot_script(script.SnapshotRequest(name="first forty")))
                     self.assertEqual((3, 5, 2), (res["entries"], res["segmented"], res["chunks_done"]))
                     saved = json.loads(Path(scripts_dir, "first forty.json").read_text(encoding="utf-8"))
@@ -441,8 +441,8 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
                      'llm': {'model_name': 'model'},
                      'generation': {'three_pass_chunk_size': 3000, 'max_tokens': 4096},
                      'prompts': {}}), \
-                 patch.object(script, 'check_global_gpu_lock'), \
-                 patch.object(script, 'build_generate_script_command', return_value=['x']):
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock'), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command', return_value=['x']):
                 tasks = script.BackgroundTasks()
                 with self.assertRaises(script.HTTPException) as refused:
                     script.start_script_generation(tasks, str(source), script.GenerateScriptRequest())
@@ -477,8 +477,8 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
                      'llm': {'model_name': 'model'},
                      'generation': {'three_pass_chunk_size': 3000, 'max_tokens': 4096},
                      'prompts': {}}), \
-                 patch.object(script, 'check_global_gpu_lock'), \
-                 patch.object(script, 'build_generate_script_command', return_value=['x']), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock'), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command', return_value=['x']), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'get_script_recovery_manifest', return_value={'status': 'failed'}):
                 for require_recovery in (False, True):
                     with self.subTest(require_recovery=require_recovery):
@@ -513,9 +513,9 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
                          "llm": {"model_name": "model"},
                          "generation": {"three_pass_chunk_size": 3000, "max_tokens": 4096},
                          "prompts": {}}), \
-                     patch.object(script, "check_global_gpu_lock"), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                      patch.object(core, "claim_gpu_task", wraps=core.claim_gpu_task), \
-                     patch.object(script, "build_generate_script_command", return_value=["x"]), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "build_generate_script_command", return_value=["x"]), \
                      capture_script_worker_starts():
                     tasks = script.BackgroundTasks()
                     script.start_script_generation(
@@ -539,9 +539,9 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             ckpt.write_text("checkpoint")
             manifest.write_text("manifest")
             with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
-                 patch.object(script, "check_global_gpu_lock"), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                  patch.object(core, "claim_gpu_task", wraps=core.claim_gpu_task) as claim, \
-                 patch.object(script, "build_generate_script_command",
+                 patch_family(SCRIPT_ROUTER_FAMILY, "build_generate_script_command",
                               side_effect=ValueError("invalid narrator")):
                 with self.assertRaisesRegex(script.HTTPException, "invalid narrator"):
                     script.start_script_generation(
@@ -559,7 +559,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
                     "llm": {"model_name": "model"},
                     "generation": {"three_pass_chunk_size": 30000, "max_tokens": 4096},
                     "prompts": {}}), \
-                 patch.object(script, "check_global_gpu_lock"), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                  patch.object(core, "claim_gpu_task", wraps=core.claim_gpu_task) as claim:
                 with self.assertRaises(script.HTTPException) as ctx:
                     script.start_script_generation(None, str(path), None)

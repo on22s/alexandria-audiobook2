@@ -282,8 +282,8 @@ class PromptBraceValidationTests(unittest.TestCase):
                      patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(cfg_path)), \
                      patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(root / "script.json")), \
                      patch_family(SCRIPT_ROUTER_FAMILY, "get_three_pass_admission_context", admission_stub), \
-                     patch.object(script_router, "check_global_gpu_lock"), \
-                     patch.object(script_router, "build_generate_script_command", side_effect=HTTPException(299, "reached")):
+                     patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "build_generate_script_command", side_effect=HTTPException(299, "reached")):
                     try:
                         script_router.start_script_generation(BackgroundTasks(), str(source_file), None)
                     except (AppError, HTTPException) as exc:

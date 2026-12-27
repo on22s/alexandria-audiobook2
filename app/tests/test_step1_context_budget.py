@@ -26,6 +26,10 @@ from tests.test_step1_plan_and_reasoning import _synthetic_cjk_book, _synthetic_
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_cut_plan
+import sylphiette_segment_step
+import sylphiette_three_pass_preflight
 
 
 class BatchConfigTests(unittest.TestCase):
@@ -148,7 +152,7 @@ class Step1ContextTests(unittest.TestCase):
 class RescueBudgetTests(unittest.TestCase):
     def test_preflight_and_worker_agree_at_exact_context_and_input_limits(self):
         chunk = _synthetic_english_book(19)
-        user = tp._CONTEXT_SEGMENT_USER.format(
+        user = sylphiette_segment_step._CONTEXT_SEGMENT_USER.format(
             before="(start of book)", after="(end of book)", chunk=chunk)
         for effort, learned, expected in ((None, 0, 0), ("high", 0, 1024), ("high", 1577, 1577)):
             params = LLMGenParams(max_tokens=4096, reasoning_allowance=learned, reasoning_effort=effort)
@@ -166,9 +170,9 @@ class RescueBudgetTests(unittest.TestCase):
                     self.assertEqual([dict(stage="segment_context_rescue", prompt_tokens=prompt,
                                            predicted_completion_tokens=completion, predicted_total_tokens=total)]
                                      if fits else [], rows)
-                    self.assertEqual(rows, list(tp._iter_planned_rescue_requests(
+                    self.assertEqual(rows, list(sylphiette_segment_step._iter_planned_rescue_requests(
                         [chunk], 0, system, p, [500])))
-                    with patch.object(tp, "_call_segment", return_value=[]) as send, \
+                    with patch_family(THREE_PASS_FAMILY, "_call_segment", return_value=[]) as send, \
                             contextlib.redirect_stdout(io.StringIO()):
                         tp.rescue_chunk_with_context(None, "fixture", [chunk], 0, p, windows=[500])
                     self.assertEqual(int(fits), send.call_count)
@@ -191,12 +195,12 @@ class RescueBudgetTests(unittest.TestCase):
         chunk = "言葉" * 800
         params = LLMGenParams(max_tokens=700, reasoning_allowance=300)
         before, after = "B" * 80, "A" * 51
-        user = tp._CONTEXT_SEGMENT_USER.format(before=before, after=after, chunk=chunk)
+        user = sylphiette_segment_step._CONTEXT_SEGMENT_USER.format(before=before, after=after, chunk=chunk)
         prompt = (len("Segment.") + len(user) + 2) // 3
-        overhead = len("Segment.") + len(tp._CONTEXT_SEGMENT_USER)
+        overhead = len("Segment.") + len(sylphiette_segment_step._CONTEXT_SEGMENT_USER)
         for delta in (-1, 0):
             p = replace(params, context_length=prompt + 1000 + 512 + delta)
-            self.assertEqual(delta == 0, tp._rescue_prompt_fits(chunk, before, after, overhead, p))
+            self.assertEqual(delta == 0, sylphiette_segment_step._rescue_prompt_fits(chunk, before, after, overhead, p))
 
 
 class PlannerBoundaryTests(unittest.TestCase):
@@ -229,7 +233,7 @@ class PlannerBoundaryTests(unittest.TestCase):
                 + "Mira saw the dog sleeping by the old gate in the dark " * 23
                 + "again. Mira ran past the Rev.")
         source = left + " Alder. “Stop!” she cried."
-        with patch.object(tp, "iter_chunk_quote_analyses", wraps=tp.iter_chunk_quote_analyses) as tails:
+        with patch_family(THREE_PASS_FAMILY, "iter_chunk_quote_analyses", wraps=tp.iter_chunk_quote_analyses) as tails:
             records = tp.get_segment_chunk_records(source, len(left), LLMGenParams(context_length=8192),
                                                    relocate_source_cuts=tp.EVENT_PHRASE_RANK_CUT_PLAN)
         self.assertIn("Rev. Alder.", records[1]["text"])
@@ -239,7 +243,7 @@ class PlannerBoundaryTests(unittest.TestCase):
         source = "Mira turned. “Go home. " + " ".join(
             f"Walk past gate {i} and count the stones." for i in range(60)) + "”"
         for plan in (tp.NATIVE_CONTEXT_CUT_PLAN, True):
-            with patch.object(tp, "does_request_fit_context", wraps=tp.does_request_fit_context) as fit:
+            with patch_family(THREE_PASS_FAMILY, "does_request_fit_context", wraps=tp.does_request_fit_context) as fit:
                 tp.get_segment_chunk_records(source, 600, LLMGenParams(context_length=8192),
                                              relocate_source_cuts=plan)
             self.assertTrue(any("The previous passage ended inside a quotation." in call.args[1]
@@ -251,21 +255,21 @@ class PlannerBoundaryTests(unittest.TestCase):
         expected_visible = tp.resolve_completion_ceiling(1, params, source_text=source)
         for plan, expected_extra in ((tp.BINARY_TAIL_RANK_CUT_PLAN, 0), (True, 1024)):
             with self.subTest(plan=plan):
-                with patch.object(tp, "_get_rescue_request_budget", wraps=tp._get_rescue_request_budget) as budget:
+                with patch_family(THREE_PASS_FAMILY, "_get_rescue_request_budget", wraps=sylphiette_segment_step._get_rescue_request_budget) as budget:
                     tp.get_segment_chunk_records(
                         source, 40000 if plan != True else 12000, params,
                         relocate_source_cuts=plan, context_windows=[17, 31])
                 self.assertEqual(2, budget.call_count)
                 for call in budget.call_args_list:
-                    row = tp._get_rescue_request_budget(*call.args, **call.kwargs)
+                    row = sylphiette_segment_step._get_rescue_request_budget(*call.args, **call.kwargs)
                     self.assertEqual(expected_visible + expected_extra, row["predicted_completion_tokens"])
 
     def test_rescue_rejection_stops_scoring_and_large_target_searches_alternatives(self):
         source = _synthetic_english_book(12)
         params = LLMGenParams(context_length=32768)
         for size in (30000, 30001):
-            with patch.object(tp, "_get_rescue_request_budget", return_value=None) as budget, \
-                    patch.object(tp, "split_into_chunk_records", wraps=tp.split_into_chunk_records) as split:
+            with patch_family(THREE_PASS_FAMILY, "_get_rescue_request_budget", return_value=None) as budget, \
+                    patch_family(THREE_PASS_FAMILY, "split_into_chunk_records", wraps=tp.split_into_chunk_records) as split:
                 tp.get_segment_chunk_records(source, size, params, relocate_source_cuts=True, context_windows=[10, 20])
             self.assertEqual(size > 30000, split.call_count > 1)
             self.assertEqual(split.call_count, budget.call_count)
@@ -273,7 +277,7 @@ class PlannerBoundaryTests(unittest.TestCase):
     def test_large_target_checks_attribution_before_accepting_top_layout(self):
         source = _synthetic_english_book(12)
         params = LLMGenParams(context_length=32768)
-        with patch.object(tp, "does_attribute_layout_fit", side_effect=lambda text, entries, p: len(entries) > 1):
+        with patch_family(THREE_PASS_FAMILY, "does_attribute_layout_fit", side_effect=lambda text, entries, p: len(entries) > 1):
             small = tp.get_segment_chunk_records(source, 30000, params, relocate_source_cuts=True)
             large = tp.get_segment_chunk_records(source, 30001, params, relocate_source_cuts=True)
         self.assertEqual(1, len(small))
@@ -282,7 +286,7 @@ class PlannerBoundaryTests(unittest.TestCase):
     def test_preflight_carries_bracket_roles_without_a_learned_allowance(self):
         settings = dict(chunk_size=12000, segmentation="llm", segment_output_ratio=3.0, max_tokens=4096,
                         bracket_roles={"square": "speech"})
-        with patch.object(tp, "_get_three_pass_quote_plan", wraps=tp._get_three_pass_quote_plan) as plan:
+        with patch_family(THREE_PASS_FAMILY, "_get_three_pass_quote_plan", wraps=sylphiette_three_pass_preflight._get_three_pass_quote_plan) as plan:
             tp.build_three_pass_request_preflight("[Wait here.]", settings, 8192, 1)
         params = plan.call_args.args[2]
         self.assertEqual(settings["bracket_roles"], params.bracket_roles)
@@ -296,8 +300,8 @@ class RescueWindowTests(unittest.TestCase):
         for size in (1001, 1003):
             chunk = "x" * size
             chunks = ["B" * 121, chunk, "A" * 86]
-            expected = tp._CONTEXT_SEGMENT_USER.format(before="B" * 63, after="A" * 63, chunk=chunk)
-            prompt = (len(system) + len(tp._CONTEXT_SEGMENT_USER) + size + 126 + 2) // 3
+            expected = sylphiette_segment_step._CONTEXT_SEGMENT_USER.format(before="B" * 63, after="A" * 63, chunk=chunk)
+            prompt = (len(system) + len(sylphiette_segment_step._CONTEXT_SEGMENT_USER) + size + 126 + 2) // 3
             total = prompt + (size + 1) // 2 + 64
             for context, limit, fits in ((total - 1, None, False), (total, None, True),
                                          (32768, prompt - 1, False), (32768, prompt, True),
@@ -305,13 +309,13 @@ class RescueWindowTests(unittest.TestCase):
                 with self.subTest(size=size, context=context, limit=limit):
                     params = LLMGenParams(context_length=context, max_input_tokens=limit)
                     self.assertEqual([expected] if fits else [], list(
-                        tp._iter_layout_rescue_windows(chunks, 1, system, params, [63])))
+                        sylphiette_segment_step._iter_layout_rescue_windows(chunks, 1, system, params, [63])))
 
     def test_saved_allowance_is_clamped_and_prompt_rounds_up(self):
         for learned in (-1, 0, 1577):
             params = LLMGenParams(max_input_tokens=9999, reasoning_effort="high", reasoning_allowance=learned)
             for length in range(6, 12):
-                row = tp._get_rescue_request_budget(chunk="Hello.", system_chars=3, user_prompt="U" * length,
+                row = sylphiette_segment_step._get_rescue_request_budget(chunk="Hello.", system_chars=3, user_prompt="U" * length,
                                                     params=params, saved_estimate=True)
                 self.assertEqual(1 + (length + 2) // 3, row["prompt_tokens"])
                 self.assertEqual(512 + max(0, learned), row["predicted_completion_tokens"])
@@ -319,8 +323,8 @@ class RescueWindowTests(unittest.TestCase):
     def test_default_windows_are_used_for_ranking_and_requests(self):
         params = LLMGenParams(context_length=32768)
         chunks = ["A lamp stood on the table."]
-        self.assertEqual(3, len(list(tp._iter_layout_rescue_windows(chunks, 0, "Segment.", params))))
-        self.assertEqual(3, len(list(tp._iter_planned_rescue_requests(
+        self.assertEqual(3, len(list(sylphiette_segment_step._iter_layout_rescue_windows(chunks, 0, "Segment.", params))))
+        self.assertEqual(3, len(list(sylphiette_segment_step._iter_planned_rescue_requests(
             chunks=chunks, index=0, segment_system="Segment.", params=params))))
 
     def test_worker_sends_exact_neighbors_and_budgets_carried_quote_policy(self):
@@ -329,19 +333,19 @@ class RescueWindowTests(unittest.TestCase):
         params = LLMGenParams(segmentation="auto", auto_quote_roles=True, segment_system_prompt="Segment.")
         system = tp.get_auto_segment_prompt("Segment.")
         windows = [47, 63]
-        users = [tp._CONTEXT_SEGMENT_USER.format(before=chunks[0][-width:], after=chunks[2][:width],
+        users = [sylphiette_segment_step._CONTEXT_SEGMENT_USER.format(before=chunks[0][-width:], after=chunks[2][:width],
                                                 chunk=chunks[1]) for width in windows]
         totals = [(len(system) + len(user) + 2) // 3 + 512 + 512 for user in users]
         for limit, count in ((totals[0] - 1, 0), (totals[0], 1), (totals[1], 2)):
             p = replace(params, context_length=limit)
-            rows = list(tp._iter_planned_rescue_requests(chunks, 1, system, p, windows))
+            rows = list(sylphiette_segment_step._iter_planned_rescue_requests(chunks, 1, system, p, windows))
             self.assertEqual(totals[:count], [row["predicted_total_tokens"] for row in rows])
-            with patch.object(tp, "_call_segment", return_value=[]) as send, contextlib.redirect_stdout(io.StringIO()):
+            with patch_family(THREE_PASS_FAMILY, "_call_segment", return_value=[]) as send, contextlib.redirect_stdout(io.StringIO()):
                 tp.rescue_chunk_with_context(None, "fixture", chunks, 1, p, windows=windows, quote_analysis=analysis)
             self.assertEqual([(system, user) for user in users[:count]], [c.args[3:5] for c in send.call_args_list])
 
     def test_mismatched_window_and_context_counts_fail_loudly(self):
-        with patch.object(tp, "_iter_rescue_contexts", return_value=iter(())), self.assertRaises(ValueError):
+        with patch_family(THREE_PASS_FAMILY, "_iter_rescue_contexts", return_value=iter(())), self.assertRaises(ValueError):
             tp.rescue_chunk_with_context(None, "fixture", ["Wait."], 0, LLMGenParams(), windows=[47])
 
 
@@ -379,8 +383,8 @@ class NativeResumeParityTests(unittest.TestCase):
                 patch.object(sys, "argv", args), \
                 patch.object(tp, "ensure_ideal_settings",
                              return_value=(False, {"context_length": 8192, "parallel": 1}, "fixture")), \
-                patch.object(tp, "segment_chunk", side_effect=reply or part_reply), \
-                patch.object(tp, "segment_chunk_adaptively", side_effect=segment), \
+                patch_family(THREE_PASS_FAMILY, "segment_chunk", side_effect=reply or part_reply), \
+                patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=segment), \
                 contextlib.redirect_stdout(stdout):
             try:
                 tp.main(client_factory=lambda *_: client)
@@ -405,7 +409,7 @@ class NativeResumeParityTests(unittest.TestCase):
                 }
                 (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
                 # Interrupt while creating a pre-#3480 native checkpoint (1 of 3 chunks accepted).
-                with patch.object(tp, "get_fresh_native_cut_plan", return_value=legacy_plan):
+                with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=legacy_plan):
                     self._run_cli(root, source, output, mode, interrupt_at_chunk=2)
                 cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(str(output)))
                 self.assertEqual(1, cp["chunks_done"])
@@ -507,7 +511,7 @@ class NativeResumeParityTests(unittest.TestCase):
                 "generation": {"max_tokens": 8192},
             }
             (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-            with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+            with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=False):
                 self._run_cli(root, source, output, "llm", interrupt_at_chunk=2, omit_output=True)
             log = self._run_cli(root, source, output, "llm", omit_output=True)
             self.assertIn("1/3 chunks already split", log)
@@ -639,10 +643,10 @@ class NativeResumeParityTests(unittest.TestCase):
         def stub_seg(_c, _m, chunk, _p, **_kw):
             seen_chunks.append(chunk)
             return [{"type": "NARRATOR", "text": chunk}]
-        with patch.object(tp, "segment_chunk_adaptively", side_effect=stub_seg), \
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=stub_seg), \
                 patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
                     [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
-                patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
                     [{**row, "instruct": "Calm."} for row in b])), \
                 contextlib.redirect_stdout(io.StringIO()):
             tp.run_three_pass(None, "fixture", book, params, 12000)
@@ -662,10 +666,10 @@ class NativeResumeParityTests(unittest.TestCase):
             def stub_resume(_c, _m, chunk, _p, **_kw):
                 resumed_seen.append(chunk)
                 return [{"type": "NARRATOR", "text": chunk}]
-            with patch.object(tp, "segment_chunk_adaptively", side_effect=stub_resume), \
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=stub_resume), \
                     patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
-                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "instruct": "Calm."} for row in b])), \
                     contextlib.redirect_stdout(io.StringIO()):
                 out_rows = tp.run_three_pass(None, "fixture", book, params, 12000, output_path=out)
@@ -678,10 +682,10 @@ class NativeResumeParityTests(unittest.TestCase):
             def stub_fresh(_c, _m, chunk, _p, **_kw):
                 fresh_seen.append(chunk)
                 return [{"type": "NARRATOR", "text": chunk}]
-            with patch.object(tp, "segment_chunk_adaptively", side_effect=stub_fresh), \
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=stub_fresh), \
                     patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
-                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "instruct": "Calm."} for row in b])), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(None, "fixture", book, params, 12000, output_path=out)
@@ -693,10 +697,10 @@ class NativeResumeParityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = str(Path(tmp) / "large.json")
             with patch.object(tp, "get_output_source_cut_plan") as lookup, \
-                    patch.object(tp, "segment_chunk_adaptively", side_effect=stub_seg), \
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=stub_seg), \
                     patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
-                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "instruct": "Calm."} for row in b])), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(None, "fixture", book, params, 40000, output_path=out)
@@ -719,10 +723,10 @@ class NativeResumeParityTests(unittest.TestCase):
         self.assertNotEqual(len(old_cjk), len(fresh_cjk))
         with tempfile.TemporaryDirectory() as tmp:
             out_fresh = str(Path(tmp) / "auto_fresh.json")
-            with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: [{"type": "NARRATOR", "text": ch}]), \
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: [{"type": "NARRATOR", "text": ch}]), \
                     patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
-                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "instruct": "Calm."} for row in b])), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(None, "fixture", cjk_book, auto_params, 40000, output_path=out_fresh)
@@ -741,10 +745,10 @@ class NativeResumeParityTests(unittest.TestCase):
                 1, [], [], ["clean"],
             )
             replayed_cjk = []
-            with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: (replayed_cjk.append(ch), [{"type": "NARRATOR", "text": ch}])[1]), \
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: (replayed_cjk.append(ch), [{"type": "NARRATOR", "text": ch}])[1]), \
                     patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
-                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "instruct": "Calm."} for row in b])), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(None, "fixture", cjk_book, auto_params, 40000, output_path=out_old)
@@ -757,10 +761,10 @@ class NativeResumeParityTests(unittest.TestCase):
                 1, [], [], ["clean"],
             )
             replayed_new = []
-            with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: (replayed_new.append(ch), [{"type": "NARRATOR", "text": ch}])[1]), \
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: (replayed_new.append(ch), [{"type": "NARRATOR", "text": ch}])[1]), \
                     patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
-                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
                         [{**row, "instruct": "Calm."} for row in b])), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(None, "fixture", cjk_book, auto_params, 40000, output_path=out_new)
@@ -896,7 +900,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 self.assertNotEqual(identity({field: value}, 0), identity({field: value}, 4096))
 
     def test_sizing_uses_one_profile_snapshot_for_settings_and_worker_prompts(self):
-        with patch.object(tp, "load_default_model_profiles", wraps=tp.load_default_model_profiles) as load:
+        with patch_family(THREE_PASS_FAMILY, "load_default_model_profiles", wraps=tp.load_default_model_profiles) as load:
             settings = script.get_script_sizing_settings(self._config(reasoning_effort="high"))
         self.assertEqual("high", settings["reasoning_effort"])
         load.assert_called_once_with()
@@ -990,7 +994,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         settings = script.get_script_sizing_settings(cfg)
         worker = tp.get_three_pass_run_params(cfg, {"context_length": 8192}, "high")
         system, _ = tp.get_segment_request_prompts(worker, chunk=target)
-        rescue_user = tp._CONTEXT_SEGMENT_USER.format(
+        rescue_user = sylphiette_segment_step._CONTEXT_SEGMENT_USER.format(
             before="(start of book)", after="(end of book)", chunk=target)
         plain_total = (len(system) + len(rescue_user) + 2) // 3 + 512 + 512
         tight_context = plain_total + 200  # 2129
@@ -1013,7 +1017,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                     patch.object(sys, "argv", argv), \
                     patch.object(tp, "ensure_ideal_settings",
                                  return_value=(False, {"context_length": tight_context, "parallel": 1}, "fixture")), \
-                    patch.object(tp, "segment_chunk_with_context") as rescue_call, \
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_with_context") as rescue_call, \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(TokenBudgetError):
                     tp.main(client_factory=lambda *_: client)
@@ -1039,7 +1043,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         self.assertEqual(target, mid)
         worker_multi = tp.get_three_pass_run_params(cfg_multi, {"context_length": 8192}, "high")
         sys_mid, _ = tp.get_segment_request_prompts(worker_multi, chunk=mid)
-        mid_rescue_user = tp._CONTEXT_SEGMENT_USER.format(
+        mid_rescue_user = sylphiette_segment_step._CONTEXT_SEGMENT_USER.format(
             before=chunks[0][-500:], after=chunks[2][:500], chunk=mid)
         exact_mid_rescue = (
             (len(sys_mid) + len(mid_rescue_user) + 2) // 3
@@ -1056,7 +1060,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 ]
                 self.assertEqual(expect_mid_rescue, len(mid_rows))
                 w = replace(worker_multi, context_length=ctx, reasoning_allowance=1024)
-                with patch.object(tp, "call_llm_for_entries", return_value=[]) as send, \
+                with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries", return_value=[]) as send, \
                         contextlib.redirect_stdout(io.StringIO()):
                     tp.rescue_chunk_with_context(None, "fixture", chunks, 1, w, windows=[500], max_retries=0)
                 self.assertEqual(expect_mid_rescue, send.call_count)
@@ -1083,8 +1087,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                             patch.object(sys, "argv", argv), \
                             patch.object(tp, "ensure_ideal_settings",
                                          return_value=(False, {"context_length": ctx, "parallel": 1}, "fixture")), \
-                            patch.object(tp, "segment_chunk_adaptively", side_effect=segment_reply), \
-                            patch.object(tp, "segment_chunk_with_context", return_value=[]) as cli_rescue, \
+                            patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=segment_reply), \
+                            patch_family(THREE_PASS_FAMILY, "segment_chunk_with_context", return_value=[]) as cli_rescue, \
                             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                         with self.assertRaises(SystemExit) as caught:
                             tp.main(client_factory=lambda *_, c=client: c)
@@ -1213,8 +1217,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                                      return_value={"context": planned_context, "known": True, "parallel": 1}):
                     preview = asyncio.run(script.generate_script_batch_preflight(request))
                     bg = script.BackgroundTasks()
-                    with patch.object(script, "check_global_gpu_lock"), \
-                            patch.object(script, "schedule_claimed_background_task") as scheduled:
+                    with patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
+                            patch_family(SCRIPT_ROUTER_FAMILY, "schedule_claimed_background_task") as scheduled:
                         started = asyncio.run(script.generate_script_batch_start(request, bg))
                     return preview, started, scheduled.call_count
 
@@ -1251,8 +1255,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                         patch.object(sys, "argv", command), \
                         patch.object(tp, "ensure_ideal_settings",
                                      return_value=(False, {"context_length": context, "parallel": 1}, "stub")), \
-                        patch.object(tp, "segment_chunk_adaptively", side_effect=adaptive), \
-                        patch.object(tp, "segment_chunk", side_effect=answer), \
+                        patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=adaptive), \
+                        patch_family(THREE_PASS_FAMILY, "segment_chunk", side_effect=answer), \
                         contextlib.redirect_stdout(io.StringIO()):
                     if interrupt:
                         with self.assertRaises(KeyboardInterrupt):
@@ -1353,8 +1357,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
             def instruct(_client, _model, batch, *_args, **_kw):
                 return [{**entry, "instruct": "Clear and direct."} for entry in batch]
 
-            with patch.object(tp, "segment_chunk_adaptively", side_effect=adaptive), \
-                    patch.object(tp, "instruct_batch", side_effect=instruct), \
+            with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=adaptive), \
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=instruct), \
                     contextlib.redirect_stdout(io.StringIO()):
                 rows = tp.run_three_pass(
                     _answering_client(), "fixture", text, params, 12000,
@@ -1392,7 +1396,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 digest_before = get_generation_checkpoint_snapshot(stripped_cp)[1]
                 dispatched_calls = []
                 statuses = []
-                with patch.object(tp, "segment_chunk_adaptively",
+                with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively",
                                   side_effect=lambda *_a, calls=dispatched_calls, **_k: calls.append(1)), \
                         contextlib.redirect_stdout(io.StringIO()):
                     with self.assertRaisesRegex(RuntimeError, "does not match this cut plan"):
@@ -1446,8 +1450,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                     patch.object(sys, "argv", cli_args), \
                     patch.object(tp, "ensure_ideal_settings",
                                  return_value=(False, {"context_length": 8192, "parallel": 1}, "stub")), \
-                    patch.object(tp, "segment_chunk", side_effect=seed_answer), \
-                    patch.object(tp, "segment_chunk_adaptively", side_effect=seed_adaptive), \
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk", side_effect=seed_answer), \
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=seed_adaptive), \
                     contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(KeyboardInterrupt):
                     tp.main(client_factory=lambda *_: _answering_client())
@@ -1460,7 +1464,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                     patch.object(sys, "argv", cli_args), \
                     patch.object(tp, "ensure_ideal_settings",
                                  return_value=(False, {"context_length": 8192, "parallel": 1}, "stub")), \
-                    patch.object(tp, "segment_chunk_adaptively", side_effect=lambda *_a, **_k: cli_seen.append(1)), \
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=lambda *_a, **_k: cli_seen.append(1)), \
                     contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(SystemExit) as exited:
                     tp.main(client_factory=lambda *_: _answering_client())
@@ -1572,7 +1576,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         assert_accepts(
             text, 12000, quotes_params, legacy_records,
             {"stage": "segment", "chunks_done": 1, "segmented": context_seg0, "resolutions": ["clean"]})
-        with patch.object(tp, "_get_segment_chunk_plan",
+        with patch_family(THREE_PASS_FAMILY, "_get_segment_chunk_plan",
                           side_effect=AssertionError("zero-progress unmarked checkpoint should not replan")):
             assert_accepts(
                 text, 12000, params, legacy_records,
@@ -1797,7 +1801,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         # 3. NATIVE_AUTO_QUOTE_PLAN branch when chunk_size > 30000 and reasoning_effort is unset.
         auto_large = LLMGenParams(context_length=8192, max_tokens=8192, segmentation="auto", auto_quote_roles=False)
         auto_large_legacy = tp.get_segment_chunk_records(text, 35000, auto_large, relocate_source_cuts=False)
-        with patch.object(tp, "_get_segment_chunk_plan", wraps=tp._get_segment_chunk_plan) as plan_spy:
+        with patch_family(THREE_PASS_FAMILY, "_get_segment_chunk_plan", wraps=sylphiette_segment_cut_plan._get_segment_chunk_plan) as plan_spy:
             assert_refuses_exact(
                 text, 35000, auto_large, [{"text": "short prefix"}],
                 {"stage": "segment", "chunks_done": 1, "segmented": [{"type": "NARRATOR", "text": "wrong"}],
@@ -1805,7 +1809,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 msg_seg)
             self.assertEqual(tp.NATIVE_AUTO_QUOTE_PLAN, plan_spy.call_args.kwargs["relocate_source_cuts"])
         llm_large = LLMGenParams(context_length=8192, max_tokens=8192, segmentation="llm")
-        with patch.object(tp, "_get_segment_chunk_plan",
+        with patch_family(THREE_PASS_FAMILY, "_get_segment_chunk_plan",
                           side_effect=AssertionError("llm >30k without reasoning has no fresh native plan")):
             assert_accepts(
                 text, 35000, llm_large, auto_large_legacy,
@@ -1815,7 +1819,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         ctrl_params = LLMGenParams(
             context_length=8192, max_tokens=8192, segmentation="auto", reasoning_effort="high",
             auto_quote_roles=True, bracket_roles={"square": "narrator"}, model_system=True)
-        with patch.object(tp, "is_completed_prefix_matching", wraps=tp.is_completed_prefix_matching) as match_spy:
+        with patch_family(THREE_PASS_FAMILY, "is_completed_prefix_matching", wraps=tp.is_completed_prefix_matching) as match_spy:
             assert_accepts(
                 text, 12000, ctrl_params, legacy_records,
                 {"stage": "segment", "chunks_done": 1, "segmented": legacy_seg0,
@@ -1867,9 +1871,9 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 fp.update(tp.get_output_estimate_fields(count_flag, cjk))
                 Path(tp.three_pass_checkpoint_path(str(out))).write_text(
                     json.dumps({**bad_cjk_cp, "fingerprint": fp, "named": [], "annotated": []}), encoding="utf-8")
-                with patch.object(tp, "segment_chunk_adaptively",
+                with patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively",
                                   side_effect=lambda _c, _m, chunk, _p, **_k: [{"type": "NARRATOR", "text": chunk}]), \
-                        patch.object(tp, "instruct_batch",
+                        patch_family(THREE_PASS_FAMILY, "instruct_batch",
                                      side_effect=lambda _c, _m, batch, *_a, **_k: [{**e, "instruct": "Ok."} for e in batch]), \
                         contextlib.redirect_stdout(io.StringIO()):
                     if expect_refusal:
@@ -1898,11 +1902,11 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 json.dumps({"fingerprint": marked_fp, "stage": "segment", "chunks_done": 1,
                             "segmented": context_seg0, "named": [], "annotated": [], "resolutions": ["clean"]}),
                 encoding="utf-8")
-            with patch.object(tp, "_verify_unmarked_checkpoint_layout",
+            with patch_family(THREE_PASS_FAMILY, "_verify_unmarked_checkpoint_layout",
                               side_effect=AssertionError("must not run on marked plan")), \
-                    patch.object(tp, "segment_chunk_adaptively",
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively",
                                  side_effect=lambda _c, _m, chunk, _p, **_k: [{"type": "NARRATOR", "text": chunk}]), \
-                    patch.object(tp, "instruct_batch",
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch",
                                  side_effect=lambda _c, _m, batch, *_a, **_k: [{**e, "instruct": "Ok."} for e in batch]), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(_answering_client(), "fixture", text, params, 12000,
@@ -1927,11 +1931,11 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                             "stage": "segment", "chunks_done": 1, "segmented": legacy_seg0,
                             "named": [], "annotated": [], "resolutions": ["clean"]}),
                 encoding="utf-8")
-            with patch.object(tp, "_verify_unmarked_checkpoint_layout",
+            with patch_family(THREE_PASS_FAMILY, "_verify_unmarked_checkpoint_layout",
                               side_effect=AssertionError("must not run on receipt-bound plan")), \
-                    patch.object(tp, "segment_chunk_adaptively",
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively",
                                  side_effect=lambda _c, _m, chunk, _p, **_k: [{"type": "NARRATOR", "text": chunk}]), \
-                    patch.object(tp, "instruct_batch",
+                    patch_family(THREE_PASS_FAMILY, "instruct_batch",
                                  side_effect=lambda _c, _m, batch, *_a, **_k: [{**e, "instruct": "Ok."} for e in batch]), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(_answering_client(), "fixture", text, params, 12000,

@@ -305,7 +305,7 @@ class Review6Regressions(unittest.TestCase):
         def racing(*args, **kwargs):
             h.source.write_text('Different after admission.')
             return original(*args, **kwargs)
-        with patch.object(script, 'apply_book_state_locked', side_effect=racing):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=racing):
             _route(h, 'post', '', {}, status=409)
         self.assertIsNone(_digest(script.run_spec_receipt.receipt_path(str(h.root))))
 

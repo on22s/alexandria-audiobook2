@@ -12,6 +12,7 @@ from tests.test_three_pass_generate import _client_returning
 from tests.test_support import intercept_book_publications
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class DeliveryFallbackTests(unittest.TestCase):
@@ -46,7 +47,7 @@ class DeliveryFallbackTests(unittest.TestCase):
         good = [{"n": 0, "head": self.rows[0]["text"], "instruct": "Quiet, measured."}]
         # Only force the native runtime split decision; calls, validation and
         # leaf fallback remain real. Outer failure followed by one good leaf.
-        with patch.object(tp, "get_exhausted_runtime_batch_ranges",
+        with patch_family(THREE_PASS_FAMILY, "get_exhausted_runtime_batch_ranges",
                           side_effect=[[(0, 1), (1, 2)], None]):
             out = tp.instruct_batch(_client_returning([self.bad, good, self.bad]),
                                     "m", self.rows, self.params, max_retries=0)
@@ -59,8 +60,8 @@ class DeliveryFallbackTests(unittest.TestCase):
         source = "The room was cold. The lamps flickered. ..."
         segmented = [{"type": "NARRATOR", "text": row["text"]} for row in self.rows]
         segmented.append({"type": "NARRATOR", "text": "..."})
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-                tp, "segment_chunk_adaptively", return_value=segmented):
+        with tempfile.TemporaryDirectory() as tmp, patch_family(
+                THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=segmented):
             output = str(Path(tmp) / "book.json")
             out = tp.run_three_pass(_client_returning([self.bad] * 20), "m", source,
                                     self.params, chunk_size=6000, output_path=output)
@@ -82,9 +83,9 @@ class DeliveryFallbackTests(unittest.TestCase):
         original = copy.deepcopy(rows)
         client = _client_returning([[
             {"n": 0, "head": rows[1]["text"], "instruct": "Soft, hesitant."}]])
-        with patch.object(tp, "instruct_batch", wraps=tp.instruct_batch) as instruct, \
-                patch.object(tp, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
-                patch.object(tp, "attribute_batch", side_effect=AssertionError("pass2 called")):
+        with patch_family(THREE_PASS_FAMILY, "instruct_batch", wraps=tp.instruct_batch) as instruct, \
+                patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
+                patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=AssertionError("pass2 called")):
             out = tp.retry_delivery_instructions(client, "m", rows, self.params)
         self.assertEqual(original, rows)
         self.assertEqual(original[0], out[0])
@@ -102,7 +103,7 @@ class DeliveryFallbackTests(unittest.TestCase):
         out = tp.retry_delivery_instructions(_client_returning([self.bad] * 10),
                                              "m", rows, self.params)
         self.assertEqual(original, out)
-        with patch.object(tp, "instruct_batch", side_effect=AssertionError("called after cancellation")):
+        with patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=AssertionError("called after cancellation")):
             with self.assertRaisesRegex(RuntimeError, "cancelled"):
                 tp.retry_delivery_instructions(None, "m", rows, self.params,
                     cancel_check=lambda: (_ for _ in ()).throw(RuntimeError("cancelled")))
@@ -374,7 +375,7 @@ class DeliveryFallbackTests(unittest.TestCase):
                   "generation": {"max_tokens": 24000, "temperature": 0.4,
                                  "three_pass_instruct_temperature": 0.12}}
         original = copy.deepcopy(config)
-        with patch.object(tp, "resolve_three_pass_prompt", side_effect=[("split", "source"),
+        with patch_family(THREE_PASS_FAMILY, "resolve_three_pass_prompt", side_effect=[("split", "source"),
                                                                         ("delivery", "rows")]):
             params = tp.get_three_pass_run_params(config, {"context_length": 32768}, "high")
         self.assertEqual(original, config)
@@ -395,8 +396,8 @@ class DeliveryFallbackTests(unittest.TestCase):
         from generation_checkpoint_deltas import load_generation_delta_checkpoint
         from project import ProjectManager, group_into_chunks
         segmented = [{"type": "NARRATOR", "text": row["text"]} for row in self.rows]
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-                tp, "segment_chunk_adaptively", return_value=segmented):
+        with tempfile.TemporaryDirectory() as tmp, patch_family(
+                THREE_PASS_FAMILY, "segment_chunk_adaptively", return_value=segmented):
             root = Path(tmp)
             output = str(root / "annotated_script.json")
             rows = tp.run_three_pass(_client_returning([self.bad] * 20), "m",
@@ -758,10 +759,10 @@ class DeliveryReviewApiTests(unittest.TestCase):
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
                     patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=client), \
-                    patch.object(tp, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
-                    patch.object(tp, "attribute_batch", side_effect=AssertionError("pass2 called")):
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
+                    patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=AssertionError("pass2 called")):
                 app = FastAPI()
                 app.add_middleware(core.TaskClaimMiddleware)
                 app.include_router(script.router)
@@ -827,10 +828,10 @@ class DeliveryReviewApiTests(unittest.TestCase):
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
                     patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=client), \
-                    patch.object(tp, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
-                    patch.object(tp, "attribute_batch", side_effect=AssertionError("pass2 called")):
+                    patch_family(THREE_PASS_FAMILY, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
+                    patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=AssertionError("pass2 called")):
                 app = FastAPI()
                 app.add_middleware(core.TaskClaimMiddleware)
                 app.include_router(script.router)
@@ -899,7 +900,7 @@ class DeliveryReviewApiTests(unittest.TestCase):
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
                     patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=native_client):
                 review = script.ensure_delivery_review_response()
                 tasks = BackgroundTasks()

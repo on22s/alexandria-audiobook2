@@ -23,7 +23,8 @@ OWNERS = {
     'core.py': {'_gpu_lock', '_gpu_leases', '_task_claims', '_saved_book_publications',
                 '_request_task_claims', '_script_launch_guard', '_llm_client_cache'},
     'ruijerd_upload_store.py': {'_upload_hash_cache', '_upload_hash_lock', '_upload_dedupe_lock'},
-    'routers/script.py': {'_calibre_services', '_calibre_services_lock', '_batch_destination_lock'},
+    'routers/ruijerd_script_calibre.py': {'_calibre_services', '_calibre_services_lock'},
+    'routers/ruijerd_script_batch.py': {'_batch_destination_lock'},
     'routers/editor.py': {'_deleted_chunk_receipts', '_deleted_chunk_receipts_lock'},
     'project.py': {'_chunks_lock', '_config_lock', '_engine_lock', '_literal_policy_lock'},
 }
@@ -35,16 +36,29 @@ SWITCH = 'ensure_book_switch_allowed'
 # These scripts already define exceptions and constant tables. Reject new
 # shared data, including writes to those tables after initialization.
 EXCEPTIONS = {
-    'three_pass_generate.py': {'PassExhausted', 'UnreadableCutPlanError', 'SourceCutError'},
+    'three_pass_generate.py': set(),
+    'sylphiette_three_pass_settings.py': set(),
+    'sylphiette_segment_step.py': set(),
+    'sylphiette_annotate_steps.py': {'PassExhausted'},
+    'sylphiette_segment_cut_plan.py': {'UnreadableCutPlanError', 'SourceCutError'},
     'review_script.py': set(),
     'cliff_review_source_order.py': {'ReviewSourceContradiction'},
 }
 TABLES = {
     'three_pass_generate.py': {'GENERATION_SETUP_FIELDS', 'MODEL_PROFILE_SETTINGS', 'GAP_PAUSE_MS',
                                'ATTRIBUTION_RESPONSE_SCHEMA', 'STEP_NAMES', '_RANK_BOUNDARY_POLICIES'},
+    'sylphiette_three_pass_settings.py': {'GENERATION_SETUP_FIELDS', 'MODEL_PROFILE_SETTINGS'},
+    'sylphiette_segment_step.py': {'STEP_NAMES'},
+    'sylphiette_annotate_steps.py': {'GAP_PAUSE_MS', 'ATTRIBUTION_RESPONSE_SCHEMA'},
+    'sylphiette_segment_cut_plan.py': {'_RANK_BOUNDARY_POLICIES'},
     'review_script.py': {'REVIEW_ANNOTATION_SCHEMA', 'REVIEW_LABEL_SCHEMA'},
     'cliff_review_source_order.py': {'REVIEW_ANNOTATION_SCHEMA'},
 }
+EXTRA_ENTRY_SCRIPTS = (
+    'sylphiette_cast_context.py',
+    'sylphiette_three_pass_checkpoint.py',
+    'sylphiette_three_pass_preflight.py',
+)
 
 
 def get_production_trees():
@@ -148,7 +162,7 @@ class TableWrites(WriteVisitor):
     shallow_sources = {'<table>', '<table>.copy()'}
 
     def __init__(self, path, module_assignments):
-        super().__init__({name: '<table>' for name in TABLES[path]})
+        super().__init__({name: '<table>' for name in TABLES.get(path, ())})
         self.path = path
         self.module_assignments = module_assignments
         self.popped = {}
@@ -165,7 +179,7 @@ class TableWrites(WriteVisitor):
         # A split can move a table to another module and import it back.
         super().visit_ImportFrom(node)
         self.aliases.update({item.asname or item.name: '<table>' for item in node.names
-                             if item.name in TABLES[self.path]})
+                             if item.name in TABLES.get(self.path, ())})
 
     def visit_Module(self, node):
         # Track each literal slot that this script can read separately, even
@@ -524,7 +538,7 @@ class TableWrites(WriteVisitor):
     def get_dotted(self, node):
         local = f'<local mapping>{id(node)}'
         if isinstance(node, ast.Attribute):
-            if node.attr == 'UNITS' or node.attr in TABLES[self.path]:
+            if node.attr == 'UNITS' or node.attr in TABLES.get(self.path, ()):
                 return '<table>'
             return self._get_choice({f'{owner}.{node.attr}'
                                      for owner in self._get_sources(self.get_dotted(node.value))})
@@ -702,7 +716,7 @@ class TableWrites(WriteVisitor):
         # that calls from a later function still point at the original table.
         for name in self.module_assignments.get(node, ()):
             if not self._get_sources(self.aliases.get(name, '')) & self.bound_mutators:
-                self.aliases[name] = '<table>' if name in TABLES[self.path] else '<global>'
+                self.aliases[name] = '<table>' if name in TABLES.get(self.path, ()) else '<global>'
 
     visit_AnnAssign = visit_NamedExpr = visit_Assign
 
@@ -878,12 +892,12 @@ def check_entry_script(path, tree):
     def is_exception(base, imported):
         name = resolve(base, imported)
         value = getattr(builtins, name, None)
-        return (name.endswith(('Error', 'Exception')) or name in EXCEPTIONS[path]
+        return (name.endswith(('Error', 'Exception')) or name in EXCEPTIONS.get(path, ())
                 or isinstance(value, type) and issubclass(value, BaseException))
 
     def makes_container(value, imported):
         if isinstance(value, ast.Name):
-            return value.id in TABLES[path]
+            return value.id in TABLES.get(path, ())
         if isinstance(value, ast.Attribute):
             return value.attr == 'UNITS'
         if isinstance(value, ast.Subscript):
@@ -922,7 +936,7 @@ def check_entry_script(path, tree):
                     root = item.name.partition('.')[0]
                     imported[item.asname or root] = item.name if item.asname else root
             if isinstance(node, ast.ClassDef):
-                if node.name not in EXCEPTIONS[path] and any(is_exception(base, imported) for base in node.bases):
+                if node.name not in EXCEPTIONS.get(path, ()) and any(is_exception(base, imported) for base in node.bases):
                     raise AssertionError(f'{path}:{node.lineno} exception {node.name}')
                 check_scope(node.body, module_imports.copy())
             if isinstance(node, ast.Call) and resolve(node.func, imported) in {
@@ -942,7 +956,7 @@ def check_entry_script(path, tree):
                      if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)}
             if imported is module_imports:
                 module_assignments[node] = names
-            allowed = TABLES[path] if node in tree.body else {'UNITS'} if node in units else set()
+            allowed = TABLES.get(path, set()) if node in tree.body else {'UNITS'} if node in units else set()
             if makes_container(node.value, imported) and (not names or names - allowed):
                 raise AssertionError(f'{path}:{node.lineno} shared container {names}')
             bindings = {name: qualified(value, imported) for target in targets
@@ -1137,6 +1151,8 @@ class RefactorConcurrencyTests(unittest.TestCase):
         check_owners([(path, positional if path == 'project.py' else tree) for path, tree in trees])
 
     def test_entry_scripts_keep_only_constant_tables_and_known_exceptions(self):
+        for path in EXTRA_ENTRY_SCRIPTS:
+            check_entry_script(path, ast.parse((APP / path).read_bytes()))
         for path in EXCEPTIONS:
             check_entry_script(path, ast.parse((APP / path).read_bytes()))
             for source in ('lock = threading.Lock()', 'from contextvars import ContextVar as V\nctx = V("x")',

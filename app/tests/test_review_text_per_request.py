@@ -24,6 +24,7 @@ from routers import script
 import three_pass_generate
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def _entry(index, text_length):
@@ -77,7 +78,7 @@ class ReviewPackingTests(unittest.TestCase):
     def test_reuses_step2_windowing(self):
         entries = [_entry(i, 7) for i in range(8)]
         original = three_pass_generate.iter_entry_windows
-        with patch.object(three_pass_generate, "iter_entry_windows", wraps=original) as spy:
+        with patch_family(THREE_PASS_FAMILY, "iter_entry_windows", wraps=original) as spy:
             windows = review_script.get_review_entry_windows(
                 entries, {"review_batch_size": 25, "review_target_chars": 30})
             spy.assert_called_once_with(entries, 25, 30)
@@ -226,7 +227,7 @@ class ReviewEstimateParityTests(unittest.TestCase):
                 stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(source)))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(config_path)))
-                stack.enter_context(patch.object(script, "run_process", side_effect=dispatch))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "run_process", side_effect=dispatch))
                 stack.enter_context(patch.object(review_script, "get_runtime_data_dir", return_value=tmp))
                 stack.enter_context(patch.object(review_script, "get_app_config_path", return_value=str(config_path)))
                 stack.enter_context(patch.object(review_script, "ensure_ideal_settings",

@@ -205,12 +205,12 @@ class ContextRouteTests(unittest.TestCase):
                 stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts_dir)))
-                stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))
-                stack.enter_context(patch.object(script, '_init_task_log', return_value=None))
-                stack.enter_context(patch.object(script, '_write_batch_review_report', return_value=None))
-                stack.enter_context(patch.object(script, 'run_process',
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log', return_value=None))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_write_batch_review_report', return_value=None))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'run_process',
                     side_effect=lambda cmd, name: (commands.append(cmd), (0, []))[1]))
-                stack.enter_context(patch.object(script, '_stream_subprocess_to_logs',
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs',
                     side_effect=lambda cmd, cwd, state, **kw: (commands.append(cmd), (0, []))[1]))
                 client = stack.enter_context(TestClient(api))
                 response = client.post('/api/review_script/batch/start' if batch

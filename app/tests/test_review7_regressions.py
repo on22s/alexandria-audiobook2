@@ -23,6 +23,8 @@ from utils import atomic_json_write
 import tests.test_recovery_validation_matrix as matrix
 from tests.test_recovery_validation_matrix import (
     SOURCE, _Harness, _config, _digest, _factory, _payloads, script, core)
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 MULTI_SOURCE = '\n\n'.join(
     ' '.join([line] * 5) for line in (
@@ -216,7 +218,7 @@ class Review7Regressions(unittest.TestCase):
             if 'state.json' in args[1]:
                 h.source.write_text('Source changed at admission.')
             return original(*args, **kwargs)
-        with patch.object(script, 'apply_book_state_locked', side_effect=race):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=race):
             response = _post(h, '', {'start_over': True})
         self.assertEqual(409, response.status_code, response.text)
         self.assertEqual(before, self._protected(h))
@@ -235,10 +237,10 @@ class Review7Regressions(unittest.TestCase):
         def lose(*args, **kwargs):
             core.release_gpu_task_claim('script', claim['id'], pending_only=True)
             return original_publish(*args, **kwargs)
-        with patch.object(script, 'reserve_background_task', side_effect=reserve), \
-                patch.object(script, 'register_claimed_background_task',
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=reserve), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task',
                              side_effect=lambda *a, **kw: None), \
-                patch.object(script, 'apply_book_state_locked', side_effect=lose):
+                patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=lose):
             with _routes(h) as client:
                 response = client.post('/api/generate_script', json={})
         self.assertEqual(409, response.status_code, response.text)

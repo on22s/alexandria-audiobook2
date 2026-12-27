@@ -648,7 +648,7 @@ def harvest_server(path, messages):
         if (isinstance(node, ast.Assign)
                 and any(isinstance(target, ast.Name) and (name, target.id) in {
                     ("file_access.py", "FILE_MESSAGES"),
-                    ("review_startup.py", "_SETUP_SHORT_LABELS"),
+                    ("atofe_run_info.py", "_SETUP_SHORT_LABELS"),
                     ("llm_provider.py", "_REASONING_EFFORT_MESSAGES")}
                         for target in node.targets)):
             for key, english in ast.literal_eval(node.value).items():

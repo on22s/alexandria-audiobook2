@@ -14,6 +14,9 @@ from generate_script import LLMGenParams
 from routers import script
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads, _prompt_batch
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 MODIFIER = 'The “weatherproof” crate leaked from every seam.'
 FIRST = '“Keep the spare dry,” Tavi said.'
@@ -68,7 +71,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
         self.assertIs(True, worker.get_segment_auto_quote_policy(params))
         self.assertEqual(["quote_region_misclassified"], [f["code"] for f in pq.validate_segment_quality(
             SOURCE, wrong, analysis, auto_quote_roles=True)["findings"]])
-        with patch.object(worker, "get_auto_quote_gate_policy", return_value=False), \
+        with patch_family(THREE_PASS_FAMILY, "get_auto_quote_gate_policy", return_value=False), \
                 patch.object(pq, "get_auto_quote_gate_policy", return_value=False):
             self.assertEqual("segment_gate_passed", worker.quote_regions_decision(
                 "auto", SOURCE, analysis, auto_quote_roles=True, with_reason=True)[2])
@@ -894,8 +897,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
             threads.append(thread)
             return thread
 
-        with patch.object(core, "start_claimed_task_thread", side_effect=start_thread), patch.object(
-                script, "run_process", side_effect=lambda cmd, task: harness.worker(cmd, factory)):
+        with patch.object(core, "start_claimed_task_thread", side_effect=start_thread), patch_family(
+                SCRIPT_ROUTER_FAMILY, "run_process", side_effect=lambda cmd, task: harness.worker(cmd, factory)):
             self.assertEqual(200, harness.api("post", api, {"start_over": True}).status_code)
             self.assertEqual(1, len(threads))
             threads[0].join(HANG_SECONDS)
@@ -977,7 +980,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
             def capture_repair(*_args, transform_entries, **_kwargs):
                 return transform_entries([narrator(source_text)])["entries"]
 
-            with patch.object(worker, "call_llm_for_entries", side_effect=capture_repair):
+            with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries", side_effect=capture_repair):
                 return worker.segment_chunk(None, "stub", source_text, LLMGenParams(segmentation="auto"))
 
         for text, expected in (

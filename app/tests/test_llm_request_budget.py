@@ -149,7 +149,7 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
         config={'llm':{'model_name':'fixture','base_url':'http://unknown.invalid'},
                 'generation':{'three_pass_chunk_size':50000,'three_pass_segmentation':'quotes'}}
         request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='sample.txt')])
-        with patch.object(script,'check_global_gpu_lock'), patch_family(SCRIPT_ROUTER_FAMILY,'_resolve_batch_script_input',return_value='/tmp/sample.txt'), \
+        with patch_family(SCRIPT_ROUTER_FAMILY,'check_global_gpu_lock'), patch_family(SCRIPT_ROUTER_FAMILY,'_resolve_batch_script_input',return_value='/tmp/sample.txt'), \
              patch_family(SCRIPT_ROUTER_FAMILY,'get_batch_script_source_identity',return_value=(1,)), \
              patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',return_value=('Narration. "Hello."',0,(1,))), \
              patch_family(SCRIPT_ROUTER_FAMILY,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \

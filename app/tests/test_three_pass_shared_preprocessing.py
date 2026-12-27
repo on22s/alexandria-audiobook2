@@ -14,11 +14,14 @@ from unittest.mock import patch
 import generate_script as gs
 import three_pass_generate as tp
 from tests.test_support import write_three_pass_completion_manifest
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 if os.environ.get('THREE_PASS_PREPROCESS_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_preprocess_saved', os.environ['THREE_PASS_PREPROCESS_SOURCE'])
     tp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tp)
+_TP_FAMILY = (tp,) if os.environ.get('THREE_PASS_PREPROCESS_SOURCE') else THREE_PASS_FAMILY
 
 
 if os.environ.get('SCRIPT_REPAIR_SOURCE'):
@@ -27,6 +30,9 @@ if os.environ.get('SCRIPT_REPAIR_SOURCE'):
     spec.loader.exec_module(repair_saved)
     gs.build_deterministic_repair = repair_saved.build_deterministic_repair
     tp.build_deterministic_repair = repair_saved.build_deterministic_repair
+    if not os.environ.get('THREE_PASS_PREPROCESS_SOURCE'):
+        import sylphiette_segment_step
+        sylphiette_segment_step.build_deterministic_repair = repair_saved.build_deterministic_repair
 
 
 class SharedPreprocessingCliTests(unittest.TestCase):
@@ -56,7 +62,7 @@ class SharedPreprocessingCliTests(unittest.TestCase):
                  patch.object(module,'load_app_config',return_value=config), \
                  patch.object(module,'ensure_ideal_settings',return_value=(False, {'context_length':32768}, 'fixture')), \
                  patch.object(module,'make_run_client',return_value=client), \
-                 patch.object(tp,'DEFAULT_MODEL_PROFILES_PATH',str(Path(__file__).parent.parent / 'three_pass_model_profiles.json')):
+                 patch_family(_TP_FAMILY,'DEFAULT_MODEL_PROFILES_PATH',str(Path(__file__).parent.parent / 'three_pass_model_profiles.json')):
                 try:
                     module.main()
                 except SystemExit as exc:
@@ -99,7 +105,7 @@ class SharedPreprocessingCliTests(unittest.TestCase):
                  patch.object(tp, 'ensure_ideal_settings', return_value=(False, {'context_length': 32768}, 'fixture')), \
                  patch.object(tp, 'make_run_client', return_value=object()), \
                  patch.object(tp, 'run_three_pass', side_effect=fake_run), \
-                 patch.object(tp, 'DEFAULT_MODEL_PROFILES_PATH',
+                 patch_family(_TP_FAMILY, 'DEFAULT_MODEL_PROFILES_PATH',
                               str(Path(__file__).parent.parent / 'three_pass_model_profiles.json')):
                 with self.assertRaisesRegex(ValueError, 'changed during generation'):
                     tp.main()

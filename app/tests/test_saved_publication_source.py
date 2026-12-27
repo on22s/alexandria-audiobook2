@@ -21,6 +21,8 @@ from tests.test_m4b_cover_admission import image_bytes
 from tests.test_support import HANG_SECONDS, intercept_book_publications
 from book_state_transaction import apply_book_input_selection, get_book_operation_token
 from script_selection_binding import BINDING_NAME, capture_generation_selection, publish_generated_script
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class SavedPublicationSourceTests(unittest.TestCase):
@@ -783,7 +785,7 @@ with intercept_book_publications(books,after=die):
                 'segmented':segmented, 'named':named, 'annotated':annotated,
                 'resolutions':['clean'], 'elapsed_s':{'segment':1.5}, 'diagnostic_failures':[]}
             Path(tp.three_pass_checkpoint_path(output)).write_text(json.dumps(checkpoint))
-            with patch.object(tp, 'segment_chunk') as segment, patch.object(tp, 'instruct_batch') as instruct:
+            with patch_family(THREE_PASS_FAMILY, 'segment_chunk') as segment, patch_family(THREE_PASS_FAMILY, 'instruct_batch') as instruct:
                 result = tp.run_three_pass(delivery_client(), 'fixture', text, params, 3000,
                     output_path=output, require_matching_checkpoint=True,
                     defer_final_publication=True, run_id='f' * 32)
@@ -807,7 +809,7 @@ with intercept_book_publications(books,after=die):
                 publish_controlled_script_edit(str(root), original, edited)
             checkpoint_bytes = Path(tp.three_pass_checkpoint_path(output)).read_bytes()
             manifest_bytes = Path(tp.three_pass_manifest_path(output)).read_bytes()
-            with patch.object(tp, 'segment_chunk') as segment, patch.object(tp, 'instruct_batch') as instruct:
+            with patch_family(THREE_PASS_FAMILY, 'segment_chunk') as segment, patch_family(THREE_PASS_FAMILY, 'instruct_batch') as instruct:
                 with self.assertRaisesRegex(RuntimeError, 'changed after this checkpoint'):
                     tp.run_three_pass(delivery_client(), 'fixture', text, params, 3000,
                         output_path=output, require_matching_checkpoint=True, defer_final_publication=True)

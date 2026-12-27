@@ -16,6 +16,8 @@ from utils import atomic_json_write
 from tests.test_review7_regressions import MULTI_SOURCE
 from tests.test_recovery_validation_matrix import (
     _Harness, _config, _digest, _factory, _payloads, core, script)
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _routes(h):
@@ -116,8 +118,8 @@ class Review8Regressions(unittest.TestCase):
             core.release_gpu_task_claim('script', claim['id'])
             return original_publish(*args, **kwargs)
 
-        with patch.object(script, 'reserve_background_task', side_effect=reserve), \
-                patch.object(script, 'apply_book_state_locked', side_effect=lose_before_publish), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=reserve), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=lose_before_publish), \
                 patch.object(core, 'reserve_background_task', side_effect=reserve), \
                 patch.object(core, 'register_claimed_background_task', side_effect=original_register):
             response = _post(h, '', {'start_over': True})

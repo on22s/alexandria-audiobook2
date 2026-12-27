@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 import book_state_transaction as books
 import core
 from routers import project_scope, script, scripts_library, voices
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from voice_storage import translate_book_storage_errors, translate_voice_storage_errors
 
 
@@ -57,8 +59,10 @@ class VoiceStorageBookFaultTests(unittest.TestCase):
                     (scripts_library, '_save_script_sync', '/api/scripts/save', {'name': 'sample'}),
                     (script, '_snapshot_script_sync', '/api/generate_script/snapshot', {'name': 'sample'}),
                     (project_scope, 'ensure_scope_admission', '/api/project/scope/preview', {'start_entry': 1})):
-                with self.subTest(url=url), patch.object(
-                        module, target, side_effect=books.BookJournalMigrationRequired('private')):
+                fault = books.BookJournalMigrationRequired('private')
+                patcher = (patch_family(SCRIPT_ROUTER_FAMILY, target, side_effect=fault)
+                           if module is script else patch.object(module, target, side_effect=fault))
+                with self.subTest(url=url), patcher:
                     response = client.post(url, json=body)
                     self.assertEqual(409, response.status_code, response.text)
                     detail = books.BOOK_JOURNAL_MIGRATION_DETAIL

@@ -52,9 +52,9 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'ensure_book_state',side_effect=lambda *args:nullcontext()))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}))
             stack.enter_context(patch('lmstudio_settings.get_planned_ideal_settings', return_value={'parallel':2,'context_length':32768}))
-            stack.enter_context(patch.object(script,'ensure_ideal_settings',return_value=(True,{},'fixture')))
-            stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))
-            worker = stack.enter_context(patch.object(script,'_run_batch_script_job'))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'ensure_ideal_settings',return_value=(True,{},'fixture')))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_init_task_log',return_value=str(root/'task.log')))
+            worker = stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_run_batch_script_job'))
             stack.enter_context(patch.object(script_selection_binding,'_capture_raw_source',side_effect=observed_capture))
             async def run():
                 background = BackgroundTasks()
@@ -76,7 +76,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
         request = script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
         background = BackgroundTasks()
         core.process_state['batch_script']['running'] = True
-        with patch.object(script, 'get_prepared_batch_script_jobs') as prepare:
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_prepared_batch_script_jobs') as prepare:
             with self.assertRaises(HTTPException) as error:
                 asyncio.run(script.generate_script_batch_start(request, background))
         self.assertEqual(400, error.exception.status_code)
@@ -91,7 +91,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
         def became_busy(request):
             core.process_state['batch_script']['running'] = True
             return []
-        with patch.object(script, 'get_prepared_batch_script_jobs', side_effect=became_busy):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_prepared_batch_script_jobs', side_effect=became_busy):
             with self.assertRaises(HTTPException) as error:
                 asyncio.run(script.generate_script_batch_start(request, background))
         self.assertEqual(400, error.exception.status_code)

@@ -22,6 +22,9 @@ from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
 from tests import test_generation_model_binding as binding
 from tests import test_issue_3250_3098_step1_recovery as recovery
 from tests.test_two_step import _ScriptedClient
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
 
 
 WORDS = [f"w{i}" for i in range(100)]
@@ -318,7 +321,7 @@ class ExtraOutputWorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             path = str(Path(folder) / "book.json")
             client = _ScriptedClient(*[json.dumps(_segments(extra))] * 8)
-            with patch.object(worker, "instruct_batch", side_effect=AssertionError("reached Pass 3")), \
+            with patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=AssertionError("reached Pass 3")), \
                     self.assertRaisesRegex(RuntimeError, "pass 1 .*extra_output_run"):
                 worker.run_three_pass(client, "m", SOURCE, self.params, chunk_size=3000, output_path=path)
             self.assertGreater(len(client.seen), 1)
@@ -347,7 +350,7 @@ class ExtraOutputWorkerTests(unittest.TestCase):
         self.assertEqual([], single._accept_near_miss(candidate, 1, 1))
         report["findings"].append({"code": "missing_source_run"})
         self.assertFalse(cq.is_segment_near_miss(report))
-        self.assertEqual([], worker._accept_segment_near_miss([(_segments(EXTRA), report)]))
+        self.assertEqual([], sylphiette_segment_step._accept_segment_near_miss([(_segments(EXTRA), report)]))
 
     def test_context_rescue_cannot_restore_a_rejected_candidate(self):
         def rejected(*args, near_miss_sink, **kwargs):
@@ -356,7 +359,7 @@ class ExtraOutputWorkerTests(unittest.TestCase):
                 "findings": [{"code": "extra_output_run"}]}))
             return []
 
-        with patch.object(worker, "segment_chunk_with_context", side_effect=rejected) as attempt, \
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk_with_context", side_effect=rejected) as attempt, \
                 contextlib.redirect_stdout(io.StringIO()):
             result = worker.rescue_chunk_with_context(
                 None, "m", ["Before.", SOURCE], 1, self.params, windows=[30])

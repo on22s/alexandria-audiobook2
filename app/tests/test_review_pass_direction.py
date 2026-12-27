@@ -112,22 +112,22 @@ class BidirectionalCheckpointTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(script.router)
             with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
-                 patch.object(script, 'CHARACTER_ALIASES_PATH', str(root / 'aliases.json')), \
-                 patch.object(script, 'REPORTS_DIR', str(reports)), \
-                 patch.object(script, 'ROOT_DIR', str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(root / 'aliases.json')), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'REPORTS_DIR', str(reports)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'ROOT_DIR', str(root)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
-                 patch.object(script, 'check_global_gpu_lock'), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock'), \
                  patch.object(core, 'claim_gpu_task', wraps=core.claim_gpu_task), \
                  patch.object(core, 'process_state', state), \
                  patch.object(core, '_task_claims', {}), \
                  patch.object(core, '_gpu_leases', {}), \
                  patch.object(core, 'acquire_gpu_lock', return_value=None), \
                  patch.object(core, 'llm_is_on_this_gpu', return_value=True), \
-                 patch.object(script, '_init_task_log', return_value=str(root / 'task.log')), \
-                 patch.object(script, 'discard_review_progress', side_effect=record_discard), \
-                 patch.object(script, '_stream_subprocess_to_logs', side_effect=stream), \
-                 patch.object(script, '_insert_llm_summary', side_effect=lambda lines, *a, **k: lines), \
-                 patch.object(script, '_run_claimed_background_task', side_effect=lambda name, work: work()), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log', return_value=str(root / 'task.log')), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'discard_review_progress', side_effect=record_discard), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_insert_llm_summary', side_effect=lambda lines, *a, **k: lines), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_run_claimed_background_task', side_effect=lambda name, work: work()), \
                  TestClient(app) as client:
                 response = client.post('/api/review_script/batch/start', json={
                     'script_names': ['book'], 'dedupe_speakers': True,

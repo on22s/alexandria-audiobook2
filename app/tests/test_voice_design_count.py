@@ -113,7 +113,7 @@ class DesignCountRouteTests(unittest.TestCase):
             with stack, patch.object(voices, "project_manager", SimpleNamespace(engine=None)), \
                  patch.object(voices, "process_state", states), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), patch.object(core, "DATA_DIR", tmp), \
-                 patch.object(script, "is_manual_request_owner_alive", return_value=True), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "is_manual_request_owner_alive", return_value=True), \
                  patch.object(voices, "check_global_gpu_lock"), patch.object(core, "process_state", states), \
                  patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
                  patch.object(core, "acquire_gpu_lock", return_value=None), \

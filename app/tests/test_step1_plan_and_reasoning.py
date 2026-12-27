@@ -20,6 +20,10 @@ import three_pass_run_spec as run_spec
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_cut_plan
+import sylphiette_segment_step
+import sylphiette_three_pass_preflight
 
 
 def _synthetic_mixed_dialogue_book(speakers, unquoted_run, rounds):
@@ -272,7 +276,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             "relocate_source_cuts": True,
             "count_unspaced_scripts": True,
         }
-        sizing_chunks, _, _, _ = tp._get_three_pass_quote_plan(book, settings, params)
+        sizing_chunks, _, _, _ = sylphiette_three_pass_preflight._get_three_pass_quote_plan(book, settings, params)
         worker_records = tp.get_segment_chunk_records(
             book, 100000, params, relocate_source_cuts=True
         )
@@ -618,7 +622,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             seen_windows.append(w)
             return orig_get_windows(w)
 
-        with patch.object(tp, "get_context_rescue_windows", side_effect=spy_windows):
+        with patch_family(THREE_PASS_FAMILY, "get_context_rescue_windows", side_effect=spy_windows):
             tp.get_segment_chunk_records(
                 book, 40000, params, relocate_source_cuts=True, context_windows=[8000]
             )
@@ -740,7 +744,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                 ]
             return recs
 
-        with patch.object(tp, "split_into_chunk_records", side_effect=inflated_mid_split):
+        with patch_family(THREE_PASS_FAMILY, "split_into_chunk_records", side_effect=inflated_mid_split):
             chosen = tp.get_segment_chunk_records(
                 book, 60000, params, relocate_source_cuts=True
             )
@@ -900,7 +904,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             seen_targets.append(max_size)
             return orig_split(text, *args, max_size=max_size, **kwargs)
 
-        with patch.object(tp, "split_into_chunk_records", side_effect=record_split):
+        with patch_family(THREE_PASS_FAMILY, "split_into_chunk_records", side_effect=record_split):
             r250 = tp.get_segment_chunk_records(
                 book, 250000, params, relocate_source_cuts=True
             )
@@ -999,7 +1003,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                 _sink.append(chunk)
                 raise RuntimeError("stop-after-first-chunk")
 
-            with patch.object(tp, "_call_segment", side_effect=fake_call), \
+            with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=fake_call), \
                  contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaisesRegex(RuntimeError, "stop-after-first-chunk"):
                     tp.run_three_pass(
@@ -1013,13 +1017,13 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             # get_accepted_chunk_size must forward explicit context_windows even when
             # settings omits context_windows (kills G7).
             seen_windows = []
-            orig_quote_plan = tp._get_three_pass_quote_plan
+            orig_quote_plan = sylphiette_three_pass_preflight._get_three_pass_quote_plan
 
             def spy_quote_plan(src, cfg, p, _sink=seen_windows, _orig=orig_quote_plan, **kw):
                 _sink.append(kw.get("context_windows") if kw.get("context_windows") is not None else cfg.get("context_windows"))
                 return _orig(src, cfg, p, **kw)
 
-            with patch.object(tp, "_get_three_pass_quote_plan", side_effect=spy_quote_plan):
+            with patch_family(THREE_PASS_FAMILY, "_get_three_pass_quote_plan", side_effect=spy_quote_plan):
                 tp.get_accepted_chunk_size(
                     book, settings_no_win, params, output_ceiling=128,
                     open_chunks=[admitted[0]["text"]], context_windows=win,
@@ -1069,7 +1073,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                         "relocate_source_cuts": plan,
                         "count_unspaced_scripts": True,
                     }
-                    chunks, _, unresolved, _ = tp._get_three_pass_quote_plan(
+                    chunks, _, unresolved, _ = sylphiette_three_pass_preflight._get_three_pass_quote_plan(
                         en_quoted, settings, params
                     )
                     p = replace(params, auto_quote_roles=tp.get_auto_quote_policy(True))
@@ -1078,7 +1082,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                         chunk = chunks[i]
                         sys_p, _ = tp.get_segment_request_prompts(p, chunk=chunk, quote_analysis=analysis)
                         has_rescue = any(
-                            True for _ in tp._iter_layout_rescue_windows(chunks, i, sys_p, p)
+                            True for _ in sylphiette_segment_step._iter_layout_rescue_windows(chunks, i, sys_p, p)
                         )
                         tot += len(chunk)
                         if has_rescue:
@@ -1162,7 +1166,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             # but allow slightly smaller or different layouts.
             return len(entries) > len(main_recs) * 4
 
-        with patch.object(tp, "does_attribute_layout_fit", side_effect=fail_only_main_size):
+        with patch_family(THREE_PASS_FAMILY, "does_attribute_layout_fit", side_effect=fail_only_main_size):
             recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
         self.assertGreater(len(recs), 0)
         self.assertLessEqual(max(len(r["text"]) for r in recs), main_max_chunk * 2)
@@ -1194,12 +1198,12 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         main_recs = tp.get_segment_chunk_records(
             book, 40000, params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
         )
-        with patch.object(tp, "does_attribute_layout_fit", return_value=False) as mock_fit:
+        with patch_family(THREE_PASS_FAMILY, "does_attribute_layout_fit", return_value=False) as mock_fit:
             recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
             self.assertEqual(recs, main_recs)
             mock_fit.assert_called()
-            with patch.object(
-                tp, "iter_planned_attribute_requests",
+            with patch_family(
+                THREE_PASS_FAMILY, "iter_planned_attribute_requests",
                 side_effect=TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint."),
             ):
                 with self.assertRaisesRegex(TokenBudgetError, "One attribute entry"):
@@ -1397,7 +1401,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             "relocate_source_cuts": True,
             "count_unspaced_scripts": True,
         }
-        entries, unresolved, _ = tp._forecast_quote_plan_entries([text], params)
+        entries, unresolved, _ = sylphiette_segment_cut_plan._forecast_quote_plan_entries([text], params)
         self.assertEqual({}, unresolved)
         self.assertTrue(all(e["type"] == "NARRATOR" for e in entries))
         calls = tp.get_three_pass_planned_calls(text, settings, params)
@@ -1428,7 +1432,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             "relocate_source_cuts": True,
             "count_unspaced_scripts": True,
         }
-        _, plan_meta = tp._get_segment_chunk_plan(
+        _, plan_meta = sylphiette_segment_cut_plan._get_segment_chunk_plan(
             book, 40000, params, relocate_source_cuts=True
         )
         self.assertIsNotNone(plan_meta)
@@ -1436,10 +1440,10 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         self.assertTrue(plan_meta.get("auto_quote_roles"))
 
         # Spy on _forecast_quote_plan_entries after _get_segment_chunk_plan returns.
-        orig_plan = tp._get_segment_chunk_plan
+        orig_plan = sylphiette_segment_cut_plan._get_segment_chunk_plan
         after_plan_calls = []
         in_plan = [False]
-        orig_forecast = tp._forecast_quote_plan_entries
+        orig_forecast = sylphiette_segment_cut_plan._forecast_quote_plan_entries
 
         def wrapped_plan(*args, **kwargs):
             in_plan[0] = True
@@ -1453,9 +1457,9 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                 after_plan_calls.append(True)
             return orig_forecast(*args, **kwargs)
 
-        with patch.object(tp, "_get_segment_chunk_plan", side_effect=wrapped_plan), \
-             patch.object(tp, "_forecast_quote_plan_entries", side_effect=wrapped_forecast):
-            tp._get_three_pass_quote_plan(book, settings, params)
+        with patch_family(THREE_PASS_FAMILY, "_get_segment_chunk_plan", side_effect=wrapped_plan), \
+             patch_family(THREE_PASS_FAMILY, "_forecast_quote_plan_entries", side_effect=wrapped_forecast):
+            sylphiette_three_pass_preflight._get_three_pass_quote_plan(book, settings, params)
         self.assertEqual([], after_plan_calls)
 
     def test_zh_dense_quote_high_context_monotonic_75k_to_200k(self):
@@ -1486,8 +1490,8 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
     def test_planning_context_windows_uses_context_rescue_windows_fallback(self):
         # L-4 (kills M05): _get_planning_context_windows falls back to
         # settings["context_rescue_windows"] when "context_windows" is absent.
-        self.assertEqual([500], tp._get_planning_context_windows({"context_rescue_windows": [500]}))
-        self.assertEqual([700], tp._get_planning_context_windows({"context_windows": [700], "context_rescue_windows": [500]}))
+        self.assertEqual([500], sylphiette_three_pass_preflight._get_planning_context_windows({"context_rescue_windows": [500]}))
+        self.assertEqual([700], sylphiette_three_pass_preflight._get_planning_context_windows({"context_windows": [700], "context_rescue_windows": [500]}))
         book = _synthetic_mixed_dialogue_book(20, 15, 15)
         params = LLMGenParams(
             max_tokens=3072,
@@ -1541,7 +1545,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             "relocate_source_cuts": True,
             "count_unspaced_scripts": True,
         }
-        with patch.object(tp, "get_three_pass_planning_entries", wraps=tp.get_three_pass_planning_entries) as spy:
+        with patch_family(THREE_PASS_FAMILY, "get_three_pass_planning_entries", wraps=tp.get_three_pass_planning_entries) as spy:
             tp.get_three_pass_planned_calls(book, settings, params, context_windows=[500])
         self.assertEqual([500], spy.call_args.kwargs.get("context_windows"))
 
@@ -1566,7 +1570,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         # Fail Pass 2 for any layout with <= len(main_recs) chunks, and make
         # rescue requests only fit on chunks larger than 1,500 chars so smaller
         # layouts have 0 rescue_cov while main_recs has positive rescue_cov.
-        orig_rescue = tp._iter_layout_rescue_windows
+        orig_rescue = sylphiette_segment_step._iter_layout_rescue_windows
 
         def large_chunk_only_rescue(chunks, index, segment_system, p, cw):
             if len(chunks[index]) <= 1500:
@@ -1576,8 +1580,8 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         def small_layout_only_pass2(src, entries, p, **kw):
             return len(entries) > len(main_recs) and max(len(e["text"]) for e in entries) <= 1500
 
-        with patch.object(tp, "_iter_layout_rescue_windows", side_effect=large_chunk_only_rescue), \
-             patch.object(tp, "does_attribute_layout_fit", side_effect=small_layout_only_pass2):
+        with patch_family(THREE_PASS_FAMILY, "_iter_layout_rescue_windows", side_effect=large_chunk_only_rescue), \
+             patch_family(THREE_PASS_FAMILY, "does_attribute_layout_fit", side_effect=small_layout_only_pass2):
             recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
         self.assertGreater(len(recs), len(main_recs))
 
@@ -1593,7 +1597,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             segmentation="llm",
         )
         sys_prompt = "Segment."
-        reqs = list(tp._iter_planned_rescue_requests(chunks, 1, sys_prompt, params, [6000, 500]))
+        reqs = list(sylphiette_segment_step._iter_planned_rescue_requests(chunks, 1, sys_prompt, params, [6000, 500]))
         self.assertEqual(1, len(reqs))
 
     def test_pass2_planner_calls_exact_does_attribute_layout_fit_directly(self):
@@ -1613,7 +1617,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                     unquoted_must_be_narrator=True,
                     bracket_roles=bracket_roles,
                 )
-                with patch.object(tp, "iter_planned_attribute_requests", wraps=tp.iter_planned_attribute_requests) as spy:
+                with patch_family(THREE_PASS_FAMILY, "iter_planned_attribute_requests", wraps=tp.iter_planned_attribute_requests) as spy:
                     tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
                 self.assertTrue(any(call.kwargs.get("check_only") is True for call in spy.call_args_list))
 
@@ -1880,7 +1884,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                 return iter(["x" * 1000])
             return iter(["x" * (p.max_input_tokens * 3 + 600)])
 
-        with patch.object(tp, "_iter_layout_rescue_windows", side_effect=fake_rescue):
+        with patch_family(THREE_PASS_FAMILY, "_iter_layout_rescue_windows", side_effect=fake_rescue):
             recs = tp.get_segment_chunk_records(
                 book, 40000, tight_params, relocate_source_cuts=True, context_windows=[500]
             )
@@ -1903,9 +1907,9 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
                 attempt_observer({"finish_reason": "stop", "reasoning_tokens": None, "failure_codes": []})
             return [{"type": "NARRATOR", "text": chunk}]
 
-        with patch.object(tp, "_call_segment", side_effect=fake_call), \
-             patch.object(tp, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
-             patch.object(tp, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
+        with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=fake_call), \
+             patch_family(THREE_PASS_FAMILY, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
+             patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
              contextlib.redirect_stdout(io.StringIO()):
             tp.run_three_pass(None, "fixture-model", self.CHUNK, params, chunk_size=6000)
         return seen
@@ -1967,9 +1971,9 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
                         attempt_observer({"finish_reason": "stop", "reasoning_tokens": 0, "failure_codes": []})
                     return [{"type": "NARRATOR", "text": chunk}]
 
-                with patch.object(tp, "_call_segment", side_effect=fake_call), \
-                     patch.object(tp, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
-                     patch.object(tp, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
+                with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=fake_call), \
+                     patch_family(THREE_PASS_FAMILY, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
+                     patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
                      contextlib.redirect_stdout(io.StringIO()):
                     tp.run_three_pass(
                         None, "fixture-model", self.CHUNK, params,
@@ -2006,7 +2010,7 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
                     return [{"type": "NARRATOR", "text": chunk}]
                 raise RuntimeError("stop after chunk 1")
 
-            with patch.object(tp, "_call_segment", side_effect=run1_call), \
+            with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=run1_call), \
                  contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(RuntimeError):
                     tp.run_three_pass(
@@ -2030,10 +2034,10 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
                     attempt_observer({"finish_reason": "stop", "reasoning_tokens": 900, "failure_codes": []})
                 return [{"type": "NARRATOR", "text": chunk}]
 
-            with patch.object(tp, "_call_segment", side_effect=run2_call), \
-                 patch.object(tp, "attribute_batch", side_effect=lambda c, m, b, *a, **kw: [
+            with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=run2_call), \
+                 patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=lambda c, m, b, *a, **kw: [
                      {"speaker": "NARRATOR", "text": e["text"]} for e in b]), \
-                 patch.object(tp, "instruct_batch", side_effect=lambda c, m, b, *a, **kw: [
+                 patch_family(THREE_PASS_FAMILY, "instruct_batch", side_effect=lambda c, m, b, *a, **kw: [
                      {"speaker": e["speaker"], "text": e["text"], "instruct": "Calm."} for e in b]), \
                  contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(
@@ -2065,8 +2069,8 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(gs, "get_response_log_path", side_effect=lambda name: str(Path(tmp) / name)), \
-             patch.object(tp, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
-             patch.object(tp, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
+             patch_family(THREE_PASS_FAMILY, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
+             patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
              contextlib.redirect_stdout(io.StringIO()):
             tp.run_three_pass(client, "fixture-model", self.CHUNK, capped, chunk_size=6000)
         self.assertEqual(1, len(calls))
@@ -2114,7 +2118,7 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
                     return [{"type": "NARRATOR", "text": chunk}]
                 raise RuntimeError("stop after chunk 1")
 
-            with patch.object(tp, "_call_segment", side_effect=run1_call), \
+            with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=run1_call), \
                  contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(RuntimeError):
                     tp.run_three_pass(
@@ -2133,7 +2137,7 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
                     return [{"type": "NARRATOR", "text": chunk}]
                 raise RuntimeError("stop after chunk 2")
 
-            with patch.object(tp, "_call_segment", side_effect=run2_call), \
+            with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=run2_call), \
                  contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(RuntimeError):
                     tp.run_three_pass(
@@ -2166,9 +2170,9 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
                     attempt_observer({"finish_reason": "stop", "reasoning_tokens": None, "failure_codes": []})
                 return [{"type": "NARRATOR", "text": chunk}]
 
-            with patch.object(tp, "_call_segment", side_effect=fake_call), \
-                 patch.object(tp, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
-                 patch.object(tp, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
+            with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=fake_call), \
+                 patch_family(THREE_PASS_FAMILY, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
+                 patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
                  contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(
                     None, "fixture-model", self.CHUNK, params,

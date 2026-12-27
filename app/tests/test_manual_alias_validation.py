@@ -35,7 +35,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             path = Path(tmp) / 'aliases.json'
             path.write_bytes(b'{"existing":"ROOT"}\n')
             before = path.read_bytes()
-            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(path)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
@@ -58,7 +58,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             path = Path(tmp) / 'aliases.json'
             path.write_bytes(b'{"existing":"ROOT"}\n')
             before = path.read_bytes()
-            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(path)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
@@ -80,7 +80,7 @@ class ManualAliasValidationTests(unittest.TestCase):
         payload = {' A ': ' B ', 'B': 'ROOT', 'bob': 'BOB', 'IDENTITY': 'IDENTITY', ' ': 'discard'}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'aliases.json'
-            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(path)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
@@ -102,7 +102,7 @@ class ManualAliasValidationTests(unittest.TestCase):
                    "\u200c": "\u200b", "CAROL": "DAVE"}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'aliases.json'
-            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(path)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
@@ -120,7 +120,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             path = Path(tmp) / 'aliases.json'
             path.write_text(json.dumps(legacy), encoding='utf-8')
             before = path.read_bytes()
-            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(path)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
@@ -147,7 +147,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             # Older registry reads trim saved labels before resolving them.
             stored = {" 众人 ": " 老张 ", "老张": "张三", "胡安": "村民们"}
             path.write_text(json.dumps(stored), encoding='utf-8')
-            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(path)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
@@ -169,7 +169,7 @@ class ManualAliasValidationTests(unittest.TestCase):
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual(edited, client.get('/api/character_aliases').json())
 
-                with patch.object(script, '_get_visible_aliases', side_effect=RecursionError):
+                with patch_family(SCRIPT_ROUTER_FAMILY, '_get_visible_aliases', side_effect=RecursionError):
                     response = client.post('/api/character_aliases', json={"BOB": "ROBERT"})
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual({"BOB": "ROBERT"}, client.get('/api/character_aliases').json())
@@ -181,7 +181,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             path = Path(tmp) / 'aliases.json'
             path.write_text('{"EXISTING": "ROOT"}', encoding='utf-8')
             before = path.read_bytes()
-            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(path)), \
                  patch.object(core, 'DATA_DIR', tmp), \
                  patch.object(core, 'process_state', {'script': {'running': True}}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \

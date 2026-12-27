@@ -43,6 +43,7 @@ import ruijerd_script_recovery_admission
 import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 # Read through the modules so each test fails on its own where they are absent.
 SPAN_CHARS = 80
@@ -702,7 +703,7 @@ class AdmissionRefusalTests(TableRefusalCase):
             self.assert_named(lambda: script._load_recovery_receipt(state), "receipt.read")
         with patch_family(SCRIPT_ROUTER_FAMILY, "capture_generation_selection", side_effect=OSError), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_recovery_state", return_value=state), \
-                patch.object(script, "get_recovery_admission",
+                patch_family(SCRIPT_ROUTER_FAMILY, "get_recovery_admission",
                              return_value=(None, {"failed": {"pass": "attribute"}})):
             for call in (lambda: ruijerd_script_recovery_admission._ensure_current_recovery_selection(state),
                          ruijerd_script_recovery_admission.ensure_recovery_selection_unchanged,
@@ -775,7 +776,7 @@ class Pass2RefusalTests(TableRefusalCase):
                                   ("attribute", {"n": True, "speaker": "MARA"}, "entries.pass2")):
             request = script.InjectSegmentationRequest(entries=[row])
             admission = ({"failed": {"pass": stage}}, None, {})
-            with self.subTest(stage=stage), patch.object(script, "_require_failed_unit",
+            with self.subTest(stage=stage), patch_family(SCRIPT_ROUTER_FAMILY, "_require_failed_unit",
                                                         return_value=admission):
                 self.assert_named(partial(asyncio.run, script.generate_script_inject(request)),
                                   field, refusal="evidence")
@@ -1154,7 +1155,7 @@ class StartRouteRefusalTests(TableRefusalCase):
         stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None))
         self.scheduled = []
-        stack.enter_context(patch.object(script, "register_claimed_background_task",
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task",
                                          side_effect=lambda *args, **kwargs: self.scheduled.append(args)))
 
     def retry(self, *patches):
@@ -1506,7 +1507,7 @@ class ContextBleedTests(unittest.TestCase):
         def call_segment(*args, validate=None, **kwargs):
             reports.append(validate(rows))
             return []
-        with patch.object(tp, "_call_segment", side_effect=call_segment):
+        with patch_family(THREE_PASS_FAMILY, "_call_segment", side_effect=call_segment):
             tp.segment_chunk_with_context(None, "model", self.CHUNK, self.BEFORE, "", LLMGenParams())
         return reports[0]
 
@@ -1597,8 +1598,8 @@ class FieldNameTests(TableRefusalCase):
                     yield child
                 yield from get_local_calls(child)
 
-        trees = [ast.parse(Path(path).read_text(encoding="utf-8"))
-                 for path in (script.__file__, ruijerd_skip_source_check.__file__, ruijerd_script_recovery_admission.__file__)]
+        trees = [ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+                 for module in SCRIPT_ROUTER_FAMILY]
         for function in (node for tree in trees for node in ast.walk(tree)):
             if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue

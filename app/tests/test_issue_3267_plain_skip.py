@@ -23,6 +23,7 @@ from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_
 import ruijerd_script_recovery_admission
 import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
+from tests.review_startup_family import REVIEW_STARTUP_FAMILY
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
@@ -38,7 +39,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         cls._class_stack = contextlib.ExitStack()
         app_version = review_startup.get_app_version()
         cls._class_stack.enter_context(
-            patch.object(review_startup, "get_app_version", return_value=app_version)
+            patch_family(REVIEW_STARTUP_FAMILY, "get_app_version", return_value=app_version)
         )
         # Validate open fds without btrfs disk-flush stalls; Skip tests check
         # text/quote/script validation and HTTP transitions, not disk flush durability.
@@ -136,7 +137,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 SCRIPT_ROUTER_FAMILY, "ensure_book_state", partial(books.ensure_book_state, timeout=0.1)):
             for stage in ("read", "recovery"):
                 # For the second lock, capture a successful admission before inducing the fault.
-                admission = (patch.object(script, "_require_failed_unit", return_value=script._require_failed_unit(chunk))
+                admission = (patch_family(SCRIPT_ROUTER_FAMILY, "_require_failed_unit", return_value=script._require_failed_unit(chunk))
                              if stage == "recovery" else contextlib.nullcontext())
                 with admission:
                     with self.subTest(stage=stage, fault="busy"), books.book_operator_locked(harness.root):

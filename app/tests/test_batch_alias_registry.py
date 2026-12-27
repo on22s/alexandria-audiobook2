@@ -44,9 +44,9 @@ class BatchAliasRegistryTests(unittest.TestCase):
                         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
                     stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
                     stack.enter_context(patch.object(core,'llm_is_on_this_gpu',return_value=True))
-                    stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))
-                    stack.enter_context(patch.object(script,'_stream_subprocess_to_logs',side_effect=worker))
-                    stack.enter_context(patch.object(script,'_insert_llm_summary',side_effect=lambda lines,*a,**k:lines))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_init_task_log',return_value=str(root/'task.log')))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=worker))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_insert_llm_summary',side_effect=lambda lines,*a,**k:lines))
                     stack.enter_context(patch.object(cliff_speaker_dedupe,'call_llm_for_object',return_value={}))
                     app=FastAPI();app.add_middleware(core.TaskClaimMiddleware);app.include_router(script.router)
                     with TestClient(app) as client:

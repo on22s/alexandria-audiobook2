@@ -3,6 +3,8 @@ import unittest
 from unittest.mock import patch
 
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class ClassificationTemperatureTest(unittest.TestCase):
@@ -21,7 +23,7 @@ class ClassificationTemperatureTest(unittest.TestCase):
                 config = {"llm": {"model_name": "unit-temperature-profile"},
                           "generation": {**generation, "three_pass_model_profiles": {
                               "unit-temperature-profile": profile}}}
-                with patch.object(tp, "load_default_model_profiles", return_value={}):
+                with patch_family(THREE_PASS_FAMILY, "load_default_model_profiles", return_value={}):
                     params = tp.get_three_pass_run_params(config, {})
                 self.assertEqual(expected, tuple(getattr(params, k) for k in keys))
 

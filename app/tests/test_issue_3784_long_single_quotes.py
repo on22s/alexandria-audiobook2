@@ -11,6 +11,8 @@ from generate_script import LLMGenParams
 from tests.test_issue_2928_comma_quotes import get_client, get_part_client
 from tests.test_quote_role_parse_gate import CARD, HEARD, UNPARSED
 from tests.test_text_check_growth import count_calls
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 LIMIT = pq._SINGLE_QUOTE_MAX_SPAN
 WALK = "I walked down to the harbour and counted the boats, and then I walked back again. "
@@ -284,14 +286,14 @@ class SavedCutsTests(unittest.TestCase):
         start = f"Her badge read Rev. Alder. {self.CALL} {self.LINE}{walk * 60}again. Mira ran past the Rev."
         book = f"‘The boys’ boat came in. {walk * 50}again.\n\n{start} Alder. {self.LINE}{self.CALL}"
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.TAIL_AUTO_CUT_PLAN, worker.BINARY_TAIL_AUTO_CUT_PLAN, True):
-            with self.subTest(plan=plan), mock.patch.object(
-                    worker, "analyze_outer_quote_regions", wraps=worker.analyze_outer_quote_regions) as read:
+            with self.subTest(plan=plan), patch_family(
+                    THREE_PASS_FAMILY, "analyze_outer_quote_regions", wraps=worker.analyze_outer_quote_regions) as read:
                 chunks = self.get_chunks(book, len(start), plan)
                 self.assertEqual((3, "Mira ran past the Rev. Alder."), (len(chunks), chunks[-1][:29]))
                 self.assertEqual({True}, {call.kwargs.get("earlier_reading", True) for call in read.call_args_list} or {True})
         book = "\n\n".join([self.LINE + (WALK * 6).strip(), self.CALL] * 40)
         # The binary plans judge each size with the earlier reading. Only the last call reads the finished plan for the run.
-        with mock.patch.object(worker, "iter_chunk_quote_analyses", wraps=worker.iter_chunk_quote_analyses) as read:
+        with patch_family(THREE_PASS_FAMILY, "iter_chunk_quote_analyses", wraps=worker.iter_chunk_quote_analyses) as read:
             self.assertEqual([len(book)], list(map(len, self.get_chunks(book, 60000, worker.BINARY_TAIL_AUTO_CUT_PLAN))))
         self.assertEqual([True, False], [call.kwargs.get("earlier_reading", False) for call in read.call_args_list])
         for plan, size in ((worker.AUTO_QUOTE_CUT_PLAN, 40000), (worker.NATIVE_AUTO_QUOTE_PLAN, 24000)):
@@ -330,7 +332,7 @@ class SavedCutsTests(unittest.TestCase):
                     quote_resolutions=worker.get_step1_quote_resolutions([chunk], params, 1)))
         # A reply that is almost right is better evidence than the marks.
         close = read_rows("+I was goin’ home,", "-Mara said.")
-        with mock.patch.object(worker, "segment_chunk", side_effect=lambda *args, near_miss_sink, **options:
+        with patch_family(THREE_PASS_FAMILY, "segment_chunk", side_effect=lambda *args, near_miss_sink, **options:
                                near_miss_sink.append((close, {
                                    "findings": [{"code": "low_ordered_trigram_recall"}],
                                    "metrics": {"ordered_trigram_recall": 0.89}})) or []):
@@ -342,8 +344,8 @@ class SavedCutsTests(unittest.TestCase):
         chunk = "The word “stop” was red. " + WALK * 200
         for change in (dict(), dict(segmentation="llm"), dict(auto_quote_roles=pq.EVENT_AUTO_QUOTE_ROLES)):
             params, labels = replace(self.get_params(1024, 4096), **change), []
-            with self.subTest(change=change), mock.patch.object(
-                    worker, "get_earlier_quote_analysis", wraps=pq.get_earlier_quote_analysis) as read:
+            with self.subTest(change=change), patch_family(
+                    THREE_PASS_FAMILY, "get_earlier_quote_analysis", wraps=pq.get_earlier_quote_analysis) as read:
                 self.assertEqual([], worker.segment_chunk_adaptively(
                     get_client("no answer"), "stub", chunk, params, resolution_sink=labels))
                 self.assertEqual((["fail"], not change), (labels, read.called))

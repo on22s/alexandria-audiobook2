@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 import three_pass_generate as tp
 from experiments import quote_fallthrough, three_pass_chunk_probe
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 APP = Path(__file__).resolve().parent.parent
 
@@ -125,7 +127,7 @@ class DiagnosticConstructorTests(unittest.TestCase):
              patch("generation_checkpoint_deltas.load_generation_delta_checkpoint", return_value={
                  "segmented": [{"type": "SPOKEN", "text": text}],
                  "named": [{"speaker": "ALICE", "text": text}]}), \
-             patch.object(tp, "attribute_batch", side_effect=attribute), \
+             patch_family(THREE_PASS_FAMILY, "attribute_batch", side_effect=attribute), \
              patch("experiments.manifest.ExperimentRecord", FixtureRecord), \
              patch.dict("os.environ", {"EXPERIMENT_BOOK": "seriesa16",
                                         "EXPERIMENT_GOLD": "fixtures/attribution_gold_random.json"}), \

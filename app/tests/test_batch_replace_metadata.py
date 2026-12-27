@@ -97,9 +97,9 @@ class BatchReplacementTests(unittest.TestCase):
                 self.worker_log = run_worker(self.root, command, NEW)
             return exit_code, []
 
-        with patch.object(script, "_stream_subprocess_to_logs", side_effect=stream), \
-                patch.object(script, "_saved_book_meta_path", return_value=str(self.meta)), \
-                patch.object(script, "save_batch_bracket_choice", wraps=script.save_batch_bracket_choice) as late:
+        with patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "_saved_book_meta_path", return_value=str(self.meta)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "save_batch_bracket_choice", wraps=script.save_batch_bracket_choice) as late:
             script._run_batch_script_from_snapshot(
                 job, state, None, {}, str(self.source), hashlib.sha256(self.source.read_bytes()).hexdigest(),
                 None, worker.get_batch_config_digest(config()))
@@ -123,7 +123,7 @@ class BatchReplacementTests(unittest.TestCase):
 
         output = str(self.output)
         job = dict(output_path=output, input_path=str(self.source))
-        with patch.object(script, "ensure_saved_book_destination_available", reserve), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "ensure_saved_book_destination_available", reserve), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", lock):
             for policy in json.loads('["replace", "version", "cancel"]'):
                 events.clear()
@@ -428,8 +428,8 @@ class BatchReplacementTests(unittest.TestCase):
         output = str(self.output)
         job = dict(output_path=output, input_path=str(self.source))
         with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)), \
-                patch.object(script, "ensure_saved_book_destination_available", reserve), \
-                patch.object(script, "ensure_saved_book_state", recover), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "ensure_saved_book_destination_available", reserve), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "ensure_saved_book_state", recover), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", lock), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "_resolve_batch_output_path", side_effect=resolve):
             for policy in ("replace", "version", "cancel"):
@@ -543,6 +543,7 @@ class BatchReplacementTests(unittest.TestCase):
             "import source_upload_publication\n"
             "import three_pass_generate as worker\n"
             "from tests.refactor_patch_helpers import patch_family\n"
+            "from tests.three_pass_family import THREE_PASS_FAMILY\n"
             "from tests.test_recovery_validation_matrix import _factory, _payloads\n"
             "from tests.test_support import intercept_book_publications\n"
             "root = Path(root_str)\n"
@@ -571,7 +572,7 @@ class BatchReplacementTests(unittest.TestCase):
             "with contextlib.ExitStack() as st:\n"
             "    st.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))\n"
             "    st.enter_context(patch.object(sys, 'argv', [cmd[0]] + cmd[3:]))\n"
-            "    st.enter_context(patch.object(worker, 'get_runtime_data_dir', return_value=str(root)))\n"
+            "    st.enter_context(patch_family(THREE_PASS_FAMILY, 'get_runtime_data_dir', return_value=str(root)))\n"
             "    st.enter_context(patch.object(worker, 'ensure_ideal_settings', return_value=(False, {'context_length': 32768}, 'test')))\n"
             "    st.enter_context(patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=stop_journal))\n"
             "    st.enter_context(intercept_book_publications(books, after=stop_row))\n"
@@ -676,7 +677,7 @@ class BatchReplacementTests(unittest.TestCase):
                 return harness.worker(command, _factory(_payloads(), calls=retry_calls)), None
 
             with contextlib.ExitStack() as patches:
-                for mod in (core, script, scripts_library):
+                for mod in (core, *SCRIPT_ROUTER_FAMILY, scripts_library):
                     for attr, val in {
                         "DATA_DIR": root, "SCRIPTS_DIR": lib, "SCRIPT_PATH": harness.script_path,
                         "VOICE_CONFIG_PATH": root / "voice_config.json",
@@ -689,7 +690,7 @@ class BatchReplacementTests(unittest.TestCase):
                 patches.enter_context(patch.object(scripts_library, "process_state", harness.states))
 
                 state1 = {"logs": [], "tasks": [{}], "workers": 1}
-                with patch.object(script, "_stream_subprocess_to_logs", side_effect=launch_crash):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=launch_crash):
                     script._run_batch_script_job(job, state1, None, 1)
                 self.assertEqual("failed", state1["tasks"][0]["status"], state1["logs"])
                 self.assertTrue(any("exit 37" in line for line in state1["logs"]), state1["logs"])
@@ -702,7 +703,7 @@ class BatchReplacementTests(unittest.TestCase):
 
                 # Retry directly BEFORE any library load or list call.
                 state2 = {"logs": [], "tasks": [{}], "workers": 1}
-                with patch.object(script, "_stream_subprocess_to_logs", side_effect=launch_retry):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=launch_retry):
                     script._run_batch_script_job(job, state2, None, 1)
                 self.assertEqual("done", state2["tasks"][0]["status"], state2["logs"])
                 self.assertEqual([], retry_calls)

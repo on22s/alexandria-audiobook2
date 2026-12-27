@@ -14,6 +14,8 @@ import attribution_prompt_variants as apv
 import generate_script as gs
 import pass_quality as pq
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 FROZEN = [{'type': 'SPOKEN', 'text': 'Hello,', 'uid': 'quote', 'custom': {'keep': [1]}},
           {'type': 'NARRATOR', 'text': 'said the lad.', 'uid': 'tag'}]
@@ -173,7 +175,7 @@ class FeedbackNativeTests(unittest.TestCase):
                     self.assertIn(HINT, on[1][1]['messages'][-1]['content'])
 
     def test_sparse_named_narration_refuses_before_enrichment(self):
-        with patch.object(tp, 'get_attribution_shift_feedback_report', wraps=pq.get_attribution_shift_feedback_report) as helper:
+        with patch_family(THREE_PASS_FAMILY, 'get_attribution_shift_feedback_report', wraps=pq.get_attribution_shift_feedback_report) as helper:
             with self.assertRaises(tp.PassExhausted) as raised:
                 self.run_batch(True, 'michel2_spoken', [SHIFTED], max_retries=0)
         helper.assert_not_called()
@@ -238,8 +240,8 @@ class FeedbackNativeTests(unittest.TestCase):
     def test_runtime_subdivision_forwards_only_native_keyword(self):
         replies = [SHIFTED[:1], [{'n': 0, 'speaker': 'TOM'}], [{'n': 0, 'speaker': 'NARRATOR'}]]
         native = tp.attribute_batch
-        with patch.object(tp, 'get_exhausted_runtime_batch_ranges', return_value=[(0, 1), (1, 2)]), \
-                patch.object(tp, 'attribute_batch', wraps=native) as calls:
+        with patch_family(THREE_PASS_FAMILY, 'get_exhausted_runtime_batch_ranges', return_value=[(0, 1), (1, 2)]), \
+                patch_family(THREE_PASS_FAMILY, 'attribute_batch', wraps=native) as calls:
             result, _, _ = self.run_batch(True, answers=replies, max_retries=0)
         self.assertEqual(['TOM', 'NARRATOR'], [r['speaker'] for r in result])
         self.assertEqual(3, calls.call_count)
@@ -248,7 +250,7 @@ class FeedbackNativeTests(unittest.TestCase):
     def test_voting_forwards_opt_in_to_each_sample(self):
         client = Client([SHIFTED, GOOD] * 3)
         native = tp.attribute_batch
-        with patch.object(tp, 'attribute_batch', wraps=native) as calls:
+        with patch_family(THREE_PASS_FAMILY, 'attribute_batch', wraps=native) as calls:
             result, confidence = tp.attribute_batch_voted(client, 'synthetic', copy.deepcopy(FROZEN),
                 gs.LLMGenParams(max_tokens=500, temperature=.2), ['TOM'], votes=3,
                 max_retries=1, targeted_shift_feedback=True)

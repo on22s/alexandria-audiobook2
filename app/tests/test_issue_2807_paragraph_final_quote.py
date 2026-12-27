@@ -16,6 +16,7 @@ from dialogue_spans import dash_line_unverified_ranges
 from generate_script import LLMGenParams
 from script_preflight import find_seam_duplicate_narration
 from validation_reporting import get_text_fingerprint
+import sylphiette_segment_step
 
 
 PLAN = "parse_agreement_quote_roles_bounded_splits"
@@ -169,13 +170,13 @@ class ParagraphFinalCloserTests(unittest.TestCase):
         row = "She called “Encore.“"
         mark = row.rindex("“")
         chunk = f"{row} The lights went down.\n\n{row}\n\nLater."
-        self.assertFalse(tp._is_row_mark_paragraph_final_closer(chunk, row, mark))
+        self.assertFalse(sylphiette_segment_step._is_row_mark_paragraph_final_closer(chunk, row, mark))
         # The same copies in the other order: the later copy is checked too.
         chunk = f"{row}\n\nThe lights went down.\n\n{row} The usher left.\n\nLater."
-        self.assertFalse(tp._is_row_mark_paragraph_final_closer(chunk, row, mark))
-        self.assertTrue(tp._is_row_mark_paragraph_final_closer(f"{row}\n\nLater.\n\n{row}\n\nEnd.", row, mark))
+        self.assertFalse(sylphiette_segment_step._is_row_mark_paragraph_final_closer(chunk, row, mark))
+        self.assertTrue(sylphiette_segment_step._is_row_mark_paragraph_final_closer(f"{row}\n\nLater.\n\n{row}\n\nEnd.", row, mark))
         # A reworded row absent from the chunk is never treated as a closer (R2).
-        self.assertFalse(tp._is_row_mark_paragraph_final_closer(TYPO, "She called “Brava.“", mark))
+        self.assertFalse(sylphiette_segment_step._is_row_mark_paragraph_final_closer(TYPO, "She called “Brava.“", mark))
         # A `“` inside a row opened by straight `"` must not close the `"` speech (R3).
         straight_chunk = 'He read "Encore.“\n\nLater." aloud.'
         answer = json.dumps([narrator(straight_chunk)], ensure_ascii=False)
@@ -183,7 +184,7 @@ class ParagraphFinalCloserTests(unittest.TestCase):
             create=lambda **_: SimpleNamespace(choices=[SimpleNamespace(
                 message=SimpleNamespace(content=answer), finish_reason="stop")], usage=None))))
         with contextlib.redirect_stdout(io.StringIO()):
-            rows = tp._call_segment(
+            rows = sylphiette_segment_step._call_segment(
                 client, "stub", straight_chunk, "sys", straight_chunk, auto_params(),
                 "test", 0, None, validate=lambda entries: {"passed": True, "findings": []})
         self.assertEqual([narrator("He read"), spoken("Encore.“\n\nLater."), narrator("aloud.")],

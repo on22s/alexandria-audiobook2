@@ -196,7 +196,7 @@ class JournalErrorMappingTests(unittest.TestCase):
                 (BookTransactionError('Invalid active-book transaction'),
                  500, BookTransactionError.DETAIL)):
             with self.subTest(failure=type(failure).__name__), \
-                    patch.object(script, 'start_script_generation', side_effect=failure):
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'start_script_generation', side_effect=failure):
                 with self.assertRaises(HTTPException) as raised:
                     asyncio.run(script._start_script_generation_for_route(object(), 'source.json', None))
             self.assertEqual(status, raised.exception.status_code)
@@ -485,8 +485,8 @@ class RecoveryClassRouteTests(unittest.TestCase):
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'three_pass_refusal', return_value=None))
-            stack.enter_context(patch.object(script, 'get_existing_cast_list', return_value=None))
-            stack.enter_context(patch.object(script, 'build_generate_script_command', return_value=[]))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'get_existing_cast_list', return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command', return_value=[]))
             yield root, source, state
 
     def _route_refusals(self, root, source):

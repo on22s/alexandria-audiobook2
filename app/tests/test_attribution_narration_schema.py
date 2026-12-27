@@ -7,6 +7,8 @@ import attribution_prompt_variants as prompts
 from generate_script import LLMGenParams
 import three_pass_generate as tp
 from tests.test_pass_boundary_retry_regressions import client_for
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 class NarrationSchemaTests(unittest.TestCase):
@@ -116,7 +118,7 @@ class NarrationSchemaTests(unittest.TestCase):
         for mode in ('auto', 'off'):
             params = LLMGenParams(structured_output=mode)
             first = tp.three_pass_fingerprint('source', 'model', 3000, params)
-            with patch.object(tp, 'ATTRIBUTION_SCHEMA_POLICY', 'previous_policy'):
+            with patch_family(THREE_PASS_FAMILY, 'ATTRIBUTION_SCHEMA_POLICY', 'previous_policy'):
                 second = tp.three_pass_fingerprint('source', 'model', 3000, params)
             with self.subTest(mode=mode):
                 self.assertNotEqual(first, second)

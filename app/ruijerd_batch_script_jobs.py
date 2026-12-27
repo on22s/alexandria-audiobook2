@@ -311,7 +311,8 @@ def get_batch_script_sizing_identity(text, settings, context_windows, context_le
 
 def get_script_sizing_settings(config):
     """Size every pass with the prompts and reasoning profile the worker selects."""
-    from three_pass_generate import _get_effective_reasoning_effort, resolve_attribute_prompt
+    from sylphiette_three_pass_settings import _get_effective_reasoning_effort
+    from three_pass_generate import resolve_attribute_prompt
     settings = resolve_three_pass_generation_settings(config)
     llm = get_active_llm_config(config)
     # The worker's own resolver picks Pass 1 and Pass 3 (preset or delivery prompt).

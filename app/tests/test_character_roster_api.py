@@ -16,6 +16,7 @@ from tests import test_character_roster_apply as apply_fixtures
 from tests.test_character_roster import SOURCE1, SOURCE2, A, B, C, D, entry, decision, proposal
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 BASE = '/api/character_roster'
 
@@ -100,7 +101,7 @@ class CharacterRosterApiTests(unittest.IsolatedAsyncioTestCase):
         def legacy_rule(alias, canonical, **kwargs):
             return is_cast_alias_allowed(alias, canonical, saved=True)
 
-        with patch('three_pass_generate.is_cast_alias_allowed', side_effect=legacy_rule):
+        with patch_family(THREE_PASS_FAMILY, 'is_cast_alias_allowed', side_effect=legacy_rule):
             await self.approve(self.request(await self.metadata(), initial))
         await self.discard()
         metadata = await self.metadata()

@@ -11,6 +11,8 @@ import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from tests.test_issue_2928_comma_quotes import get_client
+from tests.refactor_patch_helpers import patch_family
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def _rows(*pairs):
@@ -622,7 +624,7 @@ class DividerRestoreTests(unittest.TestCase):
         source = "Rain fell.\n\n***\n\nThe bells rang.\n\n◆\n\nThe gates opened."
         rows = _rows(("NARRATOR", "Rain fell."), ("NARRATOR", "The bells rang."),
                      ("NARRATOR", "**_"), ("NARRATOR", "The gates opened."))
-        with patch.object(worker, "call_llm_for_entries") as call:
+        with patch_family(THREE_PASS_FAMILY, "call_llm_for_entries") as call:
             self.run_step1(source, rows, LLMGenParams(segmentation="llm"))
         repaired = call.call_args.kwargs["transform_entries"](rows)
         self.assertEqual(source.split("\n\n"), [row["text"] for row in repaired["entries"]])

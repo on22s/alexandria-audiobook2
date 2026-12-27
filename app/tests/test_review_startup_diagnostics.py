@@ -17,7 +17,7 @@ class ReviewStartupDiagnosticsTests(unittest.TestCase):
                 previous = Path(tmp, 'review-latest.log')
                 previous.write_text('existing owned run\n', encoding='utf-8')
                 app = FastAPI(); app.include_router(script.router)
-                with patch.object(core, 'DATA_DIR', tmp), patch.object(core, 'API_LOG_DIR', tmp), patch.object(script, '_require_published_script', side_effect=HTTPException(409, 'private source path and credentials')), patch.object(script, '_init_task_log') as truncate, TestClient(app) as client:
+                with patch.object(core, 'DATA_DIR', tmp), patch.object(core, 'API_LOG_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script', side_effect=HTTPException(409, 'private source path and credentials')), patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log') as truncate, TestClient(app) as client:
                     response = client.post(endpoint, json=payload)
                     self.assertEqual(409, response.status_code)
                     log = client.get('/api/logs/review?download=true')
@@ -32,7 +32,7 @@ class ReviewStartupDiagnosticsTests(unittest.TestCase):
     def test_rejected_first_attempt_is_downloadable_before_worker_log_exists(self):
         with tempfile.TemporaryDirectory() as tmp:
             app=FastAPI(); app.include_router(script.router)
-            with patch.object(core, 'DATA_DIR', tmp), patch.object(core, 'API_LOG_DIR', tmp), patch.object(script, '_require_published_script', side_effect=HTTPException(400, 'no source')), TestClient(app) as client:
+            with patch.object(core, 'DATA_DIR', tmp), patch.object(core, 'API_LOG_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script', side_effect=HTTPException(400, 'no source')), TestClient(app) as client:
                 self.assertEqual(400, client.post('/api/review_script').status_code)
                 log=client.get('/api/logs/review?download=true')
             self.assertEqual(200, log.status_code)
@@ -45,7 +45,7 @@ class ReviewStartupLifecycleTests(unittest.TestCase):
         from review_startup import ReviewStartupTrace
         with tempfile.TemporaryDirectory() as tmp:
             trace=ReviewStartupTrace(Path(tmp,'review-startup.log'))
-            with patch.object(script,'_require_published_script', side_effect=HTTPException(409,'secret')), patch_family(SCRIPT_ROUTER_FAMILY,'process_state',{'review':{}}), patch.object(script,'run_process') as dispatch:
+            with patch_family(SCRIPT_ROUTER_FAMILY,'_require_published_script', side_effect=HTTPException(409,'secret')), patch_family(SCRIPT_ROUTER_FAMILY,'process_state',{'review':{}}), patch_family(SCRIPT_ROUTER_FAMILY,'run_process') as dispatch:
                 self.assertEqual(1,script._run_review_worker(['private-command'],'review',trace))
             records=[json.loads(line) for line in trace.path.read_text().splitlines()]
             self.assertEqual({trace.correlation},{row['id'] for row in records})
@@ -56,7 +56,7 @@ class ReviewStartupLifecycleTests(unittest.TestCase):
     def test_batch_admission_failure_is_also_downloadable(self):
         with tempfile.TemporaryDirectory() as tmp:
             app=FastAPI();app.include_router(script.router)
-            with patch.object(core,'DATA_DIR',tmp),patch.object(core,'API_LOG_DIR',tmp),patch.object(script,'check_global_gpu_lock'),TestClient(app) as client:
+            with patch.object(core,'DATA_DIR',tmp),patch.object(core,'API_LOG_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'check_global_gpu_lock'),TestClient(app) as client:
                 self.assertEqual(400,client.post('/api/review_script/batch/start',json={'script_names':[]}).status_code)
                 log=client.get('/api/logs/batch_review?download=true')
             self.assertEqual(200,log.status_code)

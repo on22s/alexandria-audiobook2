@@ -35,6 +35,7 @@ from utils import atomic_json_write
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 SOURCE = '"Where is he?" said Holmes. "Gone," said Watson. Then the door closed.'
 CHANGED_SOURCE = '"Where is he?" said Holmes. "Left," said Watson. Then the door closed.'
@@ -116,9 +117,9 @@ class RecoveryCase(unittest.TestCase):
                 (script, 'reserve_background_task', {'side_effect': reserve}),
                 (script, 'register_claimed_background_task',
                  {'side_effect': lambda *args, **kwargs: self.scheduled.append(args)}),
-                (core, 'acquire_gpu_lock', {'return_value': None}),
-                (worker, 'get_runtime_data_dir', {'return_value': str(self.root)})):
+                (core, 'acquire_gpu_lock', {'return_value': None})):
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, **options) if target is script else patch.object(target, name, **options))
+        stack.enter_context(patch_family(THREE_PASS_FAMILY, 'get_runtime_data_dir', return_value=str(self.root)))
         stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(self.root)}))
         app = FastAPI()
         app.add_exception_handler(core.AppError, core.handle_app_error)
@@ -148,7 +149,7 @@ class RecoveryCase(unittest.TestCase):
         """The real cancel route, with the already-stopped worker standing in for the process."""
         self.states['script']['running'] = True
         core._task_claims['script'] = {'id': CLAIM, 'phase': 'started'}
-        with patch.object(script, '_cancel_task', return_value={'status': 'cancelled'}):
+        with patch_family(SCRIPT_ROUTER_FAMILY, '_cancel_task', return_value={'status': 'cancelled'}):
             response = self.client.post('/api/generate_script/cancel', json={})
         self.assertEqual(200, response.status_code, response.text)
         self.states['script']['running'] = False

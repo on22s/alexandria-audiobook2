@@ -91,7 +91,6 @@ app/cliff_review_source_order.py	B905	6d47bb4acd2c6efb aecbd52a175ea6b8 49846f0c
 app/cliff_speaker_dedupe.py	BLE001	5deb36f131f68789	dedupe_speakers - Boundary reports failure or records an unavailable result.
 app/config_change_preview.py	B905	2ece130242bb43b3	Preserve zip truncation until input lengths are checked.
 app/core.py	B904	06dbbdae6973abfd 06dbbdae6973abfd de08308de32af417 ec65ac8f330da2c5	Preserve exception chains and existing error reporting.
-app/core.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
 app/core.py	BLE001	02acae45566c3c67	_llm_summarize_report - Boundary reports failure or records an unavailable result.
 app/core.py	BLE001	41a3f12137bfca6a	_reader - Best-effort stream termination notification.
 app/core.py	BLE001	3bd0410fdec6b235	_reader - Boundary reports failure or records an unavailable result.
@@ -409,6 +408,7 @@ app/pass_quality.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary re
 app/pcm_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
 app/pcm_mux_worker.py	BLE001	187d48be8e377559	drain - Boundary reports failure or records an unavailable result.
 app/pcm_mux_worker.py	BLE001	4adf4d12c4045377	module - Boundary reports failure or records an unavailable result.
+app/perugius_cast_library.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
 app/project.py	B904	ecc4f923a1d6c0b7 f9aa2ac281cb34b7	Preserve exception chains and existing error reporting.
 app/project.py	B905	a2834dd858f91a93 e62e5e21a0fa163b 7d35973db6ece20c	Preserve zip truncation until input lengths are checked.
 app/project.py	BLE001	c22772a344ba041c	_finalize_completed_chunk - Boundary reports failure or records an unavailable result.
@@ -466,14 +466,15 @@ app/routers/lora.py	B008	318bad1856e97728	Preserve definition-time initializatio
 app/routers/lora.py	BLE001	f827a6526d6ec2bf	on_training_complete - Boundary reports failure or records an unavailable result.
 app/routers/preparer.py	B008	0b6cf3e2ffa9758b ca21fe10151829bd 1689d3f742f49de5	Preserve definition-time initialization.
 app/routers/pronunciation_panel.py	B904	9ade6848eccf99d8	Preserve exception chains and existing error reporting.
-app/routers/script.py	B008	50a04a020b3da538	Preserve definition-time initialization.
-app/routers/script.py	B904	4f12727656a3683b 4f12727656a3683b 6340f2d3470cbb38 4f12727656a3683b 4f12727656a3683b 413b801839b1a1a9 f5c21f334e1f11e0 413b801839b1a1a9 8a60151f25bc1128 09062e1e56e6f259	Preserve exception chains and existing error reporting.
-app/routers/script.py	BLE001	c926af48e052764d	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	BLE001	6453617ae0fe48b6	run - Boundary reports failure or records an unavailable result.
-app/routers/script.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
-app/routers/script.py	S110	3ddc2915fd210c09	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	S110	f43f41e116da20c3	upload_file - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_calibre.py	BLE001	c926af48e052764d	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_calibre.py	S110	3ddc2915fd210c09	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_generation.py	B904	8a60151f25bc1128 09062e1e56e6f259	Preserve exception chains and existing error reporting.
+app/routers/ruijerd_script_generation.py	BLE001	6453617ae0fe48b6	run - Boundary reports failure or records an unavailable result.
+app/routers/ruijerd_script_uploads.py	B008	50a04a020b3da538	Preserve definition-time initialization.
+app/routers/ruijerd_script_uploads.py	B904	4f12727656a3683b 4f12727656a3683b 6340f2d3470cbb38 4f12727656a3683b 4f12727656a3683b 413b801839b1a1a9 f5c21f334e1f11e0 413b801839b1a1a9	Preserve exception chains and existing error reporting.
+app/routers/ruijerd_script_uploads.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_uploads.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
+app/routers/ruijerd_script_uploads.py	S110	f43f41e116da20c3	upload_file - Best-effort cleanup preserves the primary outcome.
 app/routers/sound_design.py	B008	74e45a17890707b2	Preserve definition-time initialization.
 app/routers/speaker_review.py	BLE001	7befa14203c31386 475301b8f83dd222	_run_review - Boundary reports failure or records an unavailable result.
 app/routers/system.py	B008	8fff378c48c48ab4	Preserve definition-time initialization.
@@ -526,6 +527,9 @@ app/speech_text.py	BLE001	073de2a49cbf62b1	get_speech_normalization - Boundary r
 app/speech_verification_receipt.py	B904	c0620db78ea9fd76	Preserve exception chains and existing error reporting.
 app/subprocess_ownership.py	BLE001	39073be5a8bd526a	start_owned_subprocess - Best-effort cleanup preserves the primary outcome.
 app/subprocess_ownership.py	S110	ebb4a5ceebb7356e	start_owned_subprocess - Best-effort cleanup preserves the primary outcome.
+app/sylphiette_annotate_steps.py	B905	6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be	Preserve zip truncation until input lengths are checked.
+app/sylphiette_segment_step.py	B905	7659de90ff59ecc1	Preserve zip truncation until input lengths are checked.
+app/sylphiette_three_pass_checkpoint.py	B009	8f8a2cd55e5383e7	Preserve dynamic attribute access.
 app/synthesis_audio.py	B007	4cd3b370ac75709c ccf0db14b06576ae	Retain the existing loop unpacking.
 app/synthesis_audio.py	B905	a37df19dbb748ebc	Preserve zip truncation until input lengths are checked.
 app/synthesis_recovery.py	BLE001	0989f1cc1be6b89d	retire_committed_synthesis_recovery - Boundary reports failure or records an unavailable result.
@@ -1143,9 +1147,8 @@ app/tests/test_windows_owner_close_deadline.py	B023	a08e307a6558eb43 c3ac5aa93be
 app/tests/test_windows_owner_lifecycle.py	BLE001	62ba3a2c50d25178	run - Fixture captures exceptions for observation or cleanup.
 app/tests/test_word_timing.py	B023	db64a948e883d19f 6836f57133bf8dda	Keep loop closure binding pending a lifetime review.
 app/tests/test_workspace_guidance.py	B905	274fa8daf8ca31fc	Preserve zip truncation until input lengths are checked.
-app/three_pass_generate.py	B009	8f8a2cd55e5383e7	Preserve dynamic attribute access.
 app/three_pass_generate.py	B023	66707b4e804936f3 5fa9d48d7d208a98	Size singleton requests with the roster rebuilt after each accepted subdivision.
-app/three_pass_generate.py	B905	6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be 717f318353c4786c 7659de90ff59ecc1	Preserve zip truncation until input lengths are checked.
+app/three_pass_generate.py	B905	717f318353c4786c	Preserve zip truncation until input lengths are checked.
 app/three_pass_generate.py	BLE001	cf65096692473d7e	run_three_pass - Boundary reports failure or records an unavailable result.
 app/train_lora.py	B905	0e1343bba620d7d2 897e1b796f704414 0e1343bba620d7d2	Preserve zip truncation until input lengths are checked.
 app/train_lora.py	BLE001	09ae0066155b8133	module - Boundary reports failure or records an unavailable result.

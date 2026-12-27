@@ -31,6 +31,8 @@ from tests import test_script_recovery as recovery
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
+import sylphiette_segment_step
 
 DEPTH_KEY = "safety.generation.recovery_quote_depth_unknown"
 DEPTH_MESSAGE = ("This older checkpoint does not record whether this chunk starts inside a quotation, "
@@ -409,7 +411,7 @@ class DisplayedObjectRepairTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as logs, \
                 patch("generate_script.get_response_log_path", return_value=os.path.join(logs, "responses.log")), \
                 contextlib.redirect_stdout(io.StringIO()):
-            return tp._call_segment(client, "fixture", self.SOURCE, "Segment.", self.SOURCE, params,
+            return sylphiette_segment_step._call_segment(client, "fixture", self.SOURCE, "Segment.", self.SOURCE, params,
                                     "SEGMENT", 0, None, quote_analysis=analyze_outer_quote_regions(self.SOURCE))
 
     def test_the_exhibit_label_stays_in_the_narrator_row(self):
@@ -418,7 +420,7 @@ class DisplayedObjectRepairTests(unittest.TestCase):
     def test_without_the_guard_the_repair_splits_the_label(self):
         # The test above fails without `is_displayed_object_narrator_row`:
         # the repair splits `A` out as speech and the gate refuses the rows.
-        with patch.object(tp, "is_displayed_object_narrator_row", return_value=False):
+        with patch_family(THREE_PASS_FAMILY, "is_displayed_object_narrator_row", return_value=False):
             self.assertNotEqual(self.ROWS, self._segment())
 
 

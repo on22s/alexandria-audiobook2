@@ -25,6 +25,7 @@ from generate_script import LLMGenParams
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 APP = Path(__file__).resolve().parent.parent
 CLAUSES = json.loads((APP / "tests" / "fixtures" / "quote_role_gate_clauses.json").read_text(encoding="utf-8"))["clauses"]
@@ -1320,7 +1321,7 @@ class ParseGatePolicyTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             output = os.path.join(tmp, "annotated_script.json")
-            with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+            with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                     contextlib.redirect_stdout(io.StringIO()):
                 worker.run_three_pass(make_client(), "m", source, params, 6000, output_path=output)
             ckpt = json.loads(Path(worker.three_pass_checkpoint_path(output)).read_text(encoding="utf-8"))
@@ -1385,17 +1386,17 @@ class ParseGatePolicyTests(unittest.TestCase):
             patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)),
             patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(root / "annotated_script.json")),
             patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")),
-            patch.object(script, "check_global_gpu_lock"),
+            patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"),
             patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None),
-            patch.object(script, "reserve_background_task", side_effect=reserve),
-            patch.object(script, "register_claimed_background_task",
+            patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve),
+            patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task",
                          side_effect=lambda *a, **kw: scheduled.append(a)),
             patch.object(core, "process_state", states),
             patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states),
             patch.object(core, "_task_claims", {}),
             patch.object(core, "_gpu_leases", {}),
             patch.object(core, "acquire_gpu_lock", return_value=None),
-            patch.object(worker, "get_runtime_data_dir", return_value=str(root)),
+            patch_family(THREE_PASS_FAMILY, "get_runtime_data_dir", return_value=str(root)),
         ]
         for item in patches:
             item.__enter__()
@@ -1480,7 +1481,7 @@ class ParseGatePolicyTests(unittest.TestCase):
         new_parser = "spacy==3.9.0;en_core_web_sm==3.9.0"
         root, source, scheduled, claims = self._route_fixture(
             self._quotes_two_chunk_source(), segmentation="quotes", chunk_size=500)
-        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
             script.start_script_generation(script.BackgroundTasks(), str(source), None)
         cmd1 = scheduled[-1][4]
@@ -1490,7 +1491,7 @@ class ParseGatePolicyTests(unittest.TestCase):
         self.assertGreater(receipt1["chunk_count"], 1)
 
         calls = []
-        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_report_verb_disagreement",
                              side_effect=AssertionError("Quotes mode must not call parser")):
@@ -1502,7 +1503,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             worker.three_pass_checkpoint_path(str(root / "annotated_script.json")))
         self.assertEqual(("segment", 1), (ckpt["stage"], ckpt["chunks_done"]))
 
-        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=new_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser), \
                 patch.object(quote_role_parser, "get_report_verb_disagreement",
                              side_effect=AssertionError("Quotes mode must not call parser")):
@@ -1531,7 +1532,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             source_text, segmentation="quotes", chunk_size=500)
 
         # Simulate a pre-#2733 receipt that already recorded AUTO_QUOTE_CUT_PLAN and auto_quote_parser.
-        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
             script.start_script_generation(script.BackgroundTasks(), str(source), None)
         cmd1 = scheduled[-1][4]
@@ -1552,7 +1553,7 @@ class ParseGatePolicyTests(unittest.TestCase):
         cmd1[cmd1.index("--run-spec-digest") + 1] = signed_legacy["sha256"]
 
         calls = []
-        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_report_verb_disagreement",
                              side_effect=AssertionError("Quotes mode must not call parser")):
@@ -1562,7 +1563,7 @@ class ParseGatePolicyTests(unittest.TestCase):
         self.assertEqual([], calls)
 
         # Resume after spaCy upgrade through the real route and fail in Pass 2 to check recovery GET + retry too.
-        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=new_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser), \
                 patch.object(quote_role_parser, "get_report_verb_disagreement",
                              side_effect=AssertionError("Quotes mode must not call parser")):
@@ -1595,7 +1596,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             with self.subTest(bad_plan=bad_plan, bad_parser=bad_parser):
                 tampered_root, tampered_source, tampered_sched, tampered_claims = self._route_fixture(
                     self._quotes_two_chunk_source(), segmentation="quotes", chunk_size=500)
-                with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                         patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
                     script.start_script_generation(script.BackgroundTasks(), str(tampered_source), None)
                     tcmd = list(tampered_sched[-1][4])
@@ -1613,12 +1614,12 @@ class ParseGatePolicyTests(unittest.TestCase):
                 tstate[run_spec_receipt.STATE_DIGEST] = tsigned["sha256"]
                 atomic_json_write(tstate, tampered_root / "state.json")
                 tcmd[tcmd.index("--run-spec-digest") + 1] = tsigned["sha256"]
-                with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                         patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
                     tcode, _ = self._run_admitted_worker(tcmd, tampered_claims, self._stub_attribution_client([]),
                                                          stop_after_chunk=1)
                 self.assertEqual("stopped", tcode)
-                with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+                with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=new_parser), \
                         patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser), \
                         self.assertRaises(HTTPException) as exc:
                     script.start_script_generation(script.BackgroundTasks(), str(tampered_source), None)
@@ -1658,7 +1659,7 @@ class ParseGatePolicyTests(unittest.TestCase):
                 )
             return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
 
-        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser), \
                 patch.object(quote_role_parser, "get_report_verb_disagreement", side_effect=spy_disagreement):
             script.start_script_generation(script.BackgroundTasks(), str(source), None)
@@ -1672,7 +1673,7 @@ class ParseGatePolicyTests(unittest.TestCase):
         self.assertGreater(len(parser_calls), 0, "Auto job must actually consult the parser on chunk 1")
 
         # After a parser upgrade, resuming through the real route and directly via the worker must refuse.
-        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=new_parser), \
                 patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser):
             with self.assertRaises(HTTPException) as exc:
                 script.start_script_generation(script.BackgroundTasks(), str(source), None)
@@ -1747,7 +1748,7 @@ class ParseGatePolicyTests(unittest.TestCase):
 
         prepared = source.read_text(encoding="utf-8")
         captured = {"book_token": receipt["book_token"], "source_sha256": receipt["source_sha256"]}
-        with patch.object(worker, "get_parser_identity", return_value=parser):
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=parser):
             legacy = script.resolve_authoritative_run_spec(
                 prepared, str(source), receipt["options"], captured, receipt["run_id"],
                 legacy_runtime=True, native_plan=worker.AUTO_QUOTE_CUT_PLAN)
@@ -1773,7 +1774,7 @@ class ParseGatePolicyTests(unittest.TestCase):
 
         prepared = source.read_text(encoding="utf-8")
         captured = {"book_token": receipt["book_token"], "source_sha256": receipt["source_sha256"]}
-        with patch.object(worker, "get_parser_identity", return_value=parser):
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=parser):
             recomputed = script.resolve_authoritative_run_spec(
                 prepared, str(source), receipt["options"], captured, receipt["run_id"],
                 legacy_runtime=True, saved_receipt=receipt)
@@ -1796,7 +1797,7 @@ class ParseGatePolicyTests(unittest.TestCase):
         new_parser = "spacy==3.9.0;en_core_web_sm==3.9.0"
         root, source, scheduled, claims = self._route_fixture(
             self._quotes_two_chunk_source(), segmentation="quotes", chunk_size=500)
-        with patch.object(worker, "get_parser_identity", return_value=old_parser):
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser):
             script.start_script_generation(script.BackgroundTasks(), str(source), None)
         cmd1 = list(scheduled[-1][4])
         receipt_path = Path(cmd1[cmd1.index("--run-spec-receipt") + 1])
@@ -1821,12 +1822,12 @@ class ParseGatePolicyTests(unittest.TestCase):
         atomic_json_write(state, root / "state.json")
         cmd1[cmd1.index("--run-spec-digest") + 1] = legacy["sha256"]
         calls = []
-        with patch.object(worker, "get_parser_identity", return_value=old_parser):
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser):
             code, out = self._run_admitted_worker(cmd1, claims, self._stub_attribution_client(calls),
                                                   stop_after_chunk=1)
         self.assertEqual("stopped", code, out)
 
-        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=new_parser), \
                 patch.object(quote_role_parser, "get_report_verb_disagreement",
                              side_effect=AssertionError("Quotes mode must not call parser")):
             script.start_script_generation(script.BackgroundTasks(), str(source), None)
@@ -1844,7 +1845,7 @@ class ParseGatePolicyTests(unittest.TestCase):
         old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
         _, source, scheduled, _ = self._route_fixture(
             self._quotes_two_chunk_source(), segmentation="auto", chunk_size=500)
-        with patch.object(worker, "get_parser_identity", return_value=old_parser):
+        with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=old_parser):
             script.start_script_generation(script.BackgroundTasks(), str(source), None)
         cmd = scheduled[-1][4]
         receipt = json.loads(Path(cmd[cmd.index("--run-spec-receipt") + 1]).read_text(encoding="utf-8"))
@@ -1905,8 +1906,8 @@ class ParseGatePolicyTests(unittest.TestCase):
                 ("auto_quoted_off", dict(on, quoted_must_be_spoken=False, auto_quote_roles=True)),
                 ("auto_unquoted_off", dict(on, unquoted_must_be_narrator=False, auto_quote_roles=True))):
             with self.subTest(label=label), \
-                    patch.object(worker, "get_checkpoint_segment_cut", return_value={"message": "cut"}), \
-                    patch.object(worker, "is_completed_prefix_matching", return_value=True) as matching:
+                    patch_family(THREE_PASS_FAMILY, "get_checkpoint_segment_cut", return_value={"message": "cut"}), \
+                    patch_family(THREE_PASS_FAMILY, "is_completed_prefix_matching", return_value=True) as matching:
                 checkpoint = {"chunks_done": 1, "segmented": [], "stage": "segment"}
                 worker.get_interrupted_checkpoint_cut([{"text": "One."}], checkpoint, controls)
                 self.assertIs(label == "auto", matching.call_args.kwargs["auto_quote_roles"])
@@ -2024,7 +2025,7 @@ class ParseGatePolicyTests(unittest.TestCase):
                 captured = {"book_token": "fixture-book", "source_sha256": "0" * 64}
 
                 def upgrade(parser, identity=None):
-                    with patch.object(worker, "get_parser_identity", return_value=parser):
+                    with patch_family(THREE_PASS_FAMILY, "get_parser_identity", return_value=parser):
                         return script.resolve_authoritative_run_spec(
                             prepared, str(source), {}, captured, "1" * 32, legacy_runtime=True,
                             native_plan=worker.AUTO_QUOTE_CUT_PLAN, native_identity=identity)["fingerprint"]

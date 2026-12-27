@@ -29,6 +29,8 @@ from pathlib import Path
 from unittest.mock import patch
 import core
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 root = Path(os.environ['ALEXANDRIA_DATA_DIR'])
 apply = script.apply_book_state_locked
@@ -41,9 +43,9 @@ def mark_dispatch(*args):
     (root / 'unexpected-dispatch').touch()
 
 with patch.object(core, 'acquire_gpu_lock', return_value=None), \\
-        patch.object(script, 'get_active_reasoning_effort', return_value=None), \\
-        patch.object(script, 'apply_book_state_locked', side_effect=die_after_commit), \\
-        patch.object(script, 'run_process', side_effect=mark_dispatch):
+        patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None), \\
+        patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=die_after_commit), \\
+        patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=mark_dispatch):
     script.start_script_generation(script.BackgroundTasks(), str(root / 'book.txt'),
                                    script.GenerateScriptRequest(start_over=True))
 """

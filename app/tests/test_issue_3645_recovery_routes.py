@@ -21,6 +21,9 @@ from routers import script
 from tests.test_issue_3645_3646_checkpoint_markers import (HARBOR, _drop_word, _get_model, _get_without,
                                                            _replace_first, _split, _Stop)
 from tests.test_recovery_validation_matrix import _config, _factory, _Harness, _payloads
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 ROUTES = "/api/generate_script"
 # HARBOR's three chunks at half the length. A build of today cuts this book at the same places, but not HARBOR,
@@ -56,7 +59,7 @@ class FailedRunTestCase(unittest.TestCase):
     def open_failed_run(self, edit=None, source=SHORT):
         """A run the app admitted before receipts. The marks settle chunk 1 and the model fails on chunk 3."""
         self.open_run(source)
-        with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+        with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=False):
             self.run_worker(self.harness.admit_legacy(), _get_failing_reply("Morning", edit))
         saved = self.keep()
         self.assertEqual(("segment_failed", 2, [SETTLED, ASKED, "fail"]),
@@ -221,7 +224,7 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
                         core._task_claims["script"] = {"id": claim_id, "phase": "pending"}
                         return claim_id
 
-                    with patch.object(script, "reserve_background_task", side_effect=reserve):
+                    with patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve):
                         status, answer = self.call(second, {})
                     self.assertEqual(200, status, answer)
                     self.assertEqual([SETTLED, "resumed", ASKED],
@@ -322,7 +325,7 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
     def test_a_failure_on_the_first_chunk_recovers_too(self):
         # Nothing is finished, so the failure is the only thing the run could label.
         self.open_run("\n\n".join(SHORT.split("\n\n")[40:]))
-        with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+        with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=False):
             self.run_worker(self.harness.admit_legacy(), _get_failing_reply("The cold sea breeze", None))
         saved = self.keep()
         self.assertEqual(("segment_failed", 0, ["fail"]), (saved["stage"], saved["chunks_done"], saved["resolutions"]))
@@ -342,7 +345,7 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
         replies = dict(_payloads(), segment_by_source={chunk: _drop_word(_split(chunk))})
         for step in ("attribute", "instruct"):
             self.open_run()
-            with patch.object(tp, "get_fresh_native_cut_plan", return_value=False), \
+            with patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=False), \
                     patch("tests.test_recovery_validation_matrix._speaker_for",
                           lambda row: "NARRATOR" if row["type"] == "NARRATOR" else "THOMAS"), \
                     contextlib.redirect_stdout(io.StringIO()):
@@ -389,8 +392,8 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
             rows = _split(chunk)
             replies = dict(_payloads(), segment_by_source={chunk: edit(rows) if edit else rows})
             self.open_run(source=source, config=_config(custom_chunk=len(left), force_segment_llm=True))
-            with patch.object(tp, "get_admitted_segment_cut", return_value=None), \
-                    patch.object(tp, "get_fresh_native_cut_plan", return_value=False), \
+            with patch_family(THREE_PASS_FAMILY, "get_admitted_segment_cut", return_value=None), \
+                    patch_family(THREE_PASS_FAMILY, "get_fresh_native_cut_plan", return_value=False), \
                     patch.object(tp, "_save_three_pass_checkpoint", stop_after_the_first_chunk), \
                     contextlib.redirect_stdout(io.StringIO()), self.assertRaises(_Stop):
                 self.harness.worker(self.harness.admit_legacy(), _factory(replies))

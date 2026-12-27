@@ -146,6 +146,7 @@ def make_line_data_dir(source_dir, target_dir):
 
 def install_line_traits():
     """Keep the model's gender/age on each named entry (product keeps speaker only)."""
+    import sylphiette_annotate_steps
     import three_pass_generate as tp
     original = tp.get_named_from_answer
 
@@ -155,6 +156,7 @@ def install_line_traits():
                  "line_age_group": get_normalized(item.get("age_group"), AGE_GROUPS)}
                 for entry, item in zip(out, ordered)]
     tp.get_named_from_answer = with_traits
+    sylphiette_annotate_steps.get_named_from_answer = with_traits
 
 
 def load_pdnc_genders(pdnc_dir, book_folder):
