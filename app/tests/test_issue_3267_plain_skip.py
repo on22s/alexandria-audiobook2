@@ -23,6 +23,7 @@ from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_
 import ruijerd_script_recovery_admission
 import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
+from tests.review_startup_family import REVIEW_STARTUP_FAMILY
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
@@ -38,7 +39,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         cls._class_stack = contextlib.ExitStack()
         app_version = review_startup.get_app_version()
         cls._class_stack.enter_context(
-            patch.object(review_startup, "get_app_version", return_value=app_version)
+            patch_family(REVIEW_STARTUP_FAMILY, "get_app_version", return_value=app_version)
         )
         # Validate open fds without btrfs disk-flush stalls; Skip tests check
         # text/quote/script validation and HTTP transitions, not disk flush durability.

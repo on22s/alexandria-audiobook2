@@ -20,6 +20,10 @@ on:
       - app/windows_file_identity.py
       - app/take_code_identity.py
       - app/review_startup.py
+      - app/atofe_redaction_patterns.py
+      - app/atofe_run_info.py
+      - app/atofe_ssh_redaction.py
+      - app/atofe_token_folding.py
       - app/python_support.py
   push:
     branches: [main]

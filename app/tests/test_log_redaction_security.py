@@ -16,6 +16,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import atofe_redaction_patterns
+import atofe_ssh_redaction
+import atofe_token_folding
 import review_startup
 import utils
 from review_startup import (
@@ -24,6 +27,8 @@ from review_startup import (
     get_safe_error,
     redact_known_tokens,
 )
+from tests.refactor_patch_helpers import patch_family
+from tests.review_startup_family import REVIEW_STARTUP_FAMILY
 
 
 class LogRedactionSecurityTests(unittest.TestCase):
@@ -423,7 +428,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
     def test_3595_role_matcher_skips_unrelated_long_lines(self):
         # Count scans instead of relying on wall time under CI load.
         unrelated = 'Could not acquire file lock on ' * 1600
-        with mock.patch.object(review_startup, '_SSH_ROLE_HOST_RE', wraps=review_startup._SSH_ROLE_HOST_RE) as roles:
+        with patch_family(REVIEW_STARTUP_FAMILY, '_SSH_ROLE_HOST_RE', wraps=atofe_redaction_patterns._SSH_ROLE_HOST_RE) as roles:
             self.assertEqual(unrelated, get_path_free_text(unrelated))
             roles.finditer.assert_not_called()
             self.assertEqual('Connection closed by server <redacted>',
@@ -562,9 +567,9 @@ class LogRedactionSecurityTests(unittest.TestCase):
             get_path_free_text(chained),
         )
         # C1 guard: _is_ssh_host keeps allow_digit keyword-only so callers cannot pass it positionally.
-        host_match = review_startup._SSH_SINGLE_HOST_RE.match(' host.lan')
+        host_match = atofe_redaction_patterns._SSH_SINGLE_HOST_RE.match(' host.lan')
         with self.assertRaises(TypeError):
-            review_startup._is_ssh_host(' host.lan', host_match, False)
+            atofe_ssh_redaction._is_ssh_host(' host.lan', host_match, False)
 
     def test_3595_ssh_continuations_keep_diagnostics_and_redact_host_repeats(self):
         for start, expected in (
@@ -1252,7 +1257,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
         for char in ('.', ']'):
             large_suffix = char * 320_000
             started = time.process_time()
-            stripped = review_startup._strip_host_suffix('cache.example' + large_suffix)
+            stripped = atofe_ssh_redaction._strip_host_suffix('cache.example' + large_suffix)
             strip_elapsed = time.process_time() - started
 
             suffix = char * 40_000
@@ -1262,7 +1267,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
             with self.subTest(char=char):
                 self.assertEqual('cache.example', stripped)
                 self.assertLess(strip_elapsed, 0.25)
-                self.assertIsNotNone(review_startup._LOG_TOKEN.fullmatch(suffix))
+                self.assertIsNotNone(atofe_redaction_patterns._LOG_TOKEN.fullmatch(suffix))
                 self.assertEqual('Connection closed by peer <redacted>' + suffix, result)
                 self.assertLess(elapsed, 0.5)
         dot_suffix = '.' * 40_000
@@ -1517,18 +1522,18 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
     def test_3595_ssh_survivor_hardening_guards(self):
         # Compressed IPv6 ending with login prefix and trailing punctuation (end=11, bit 1 set).
-        self.assertEqual('ops@2001:db::', review_startup._strip_host_suffix('ops@2001:db::.'))
-        self.assertEqual('2001:db8::', review_startup._strip_host_suffix('2001:db8:::'))
-        self.assertEqual('[notahost', review_startup._strip_host_suffix('[notahost.'))
-        self.assertEqual('[2001:db8::1]', review_startup._strip_host_suffix('[2001:db8::1]]'))
-        self.assertEqual('[2001:db8::1]:22', review_startup._strip_host_suffix('[2001:db8::1]:22.'))
-        self.assertEqual('z8', review_startup._strip_host_suffix('z8]'))
+        self.assertEqual('ops@2001:db::', atofe_ssh_redaction._strip_host_suffix('ops@2001:db::.'))
+        self.assertEqual('2001:db8::', atofe_ssh_redaction._strip_host_suffix('2001:db8:::'))
+        self.assertEqual('[notahost', atofe_ssh_redaction._strip_host_suffix('[notahost.'))
+        self.assertEqual('[2001:db8::1]', atofe_ssh_redaction._strip_host_suffix('[2001:db8::1]]'))
+        self.assertEqual('[2001:db8::1]:22', atofe_ssh_redaction._strip_host_suffix('[2001:db8::1]:22.'))
+        self.assertEqual('z8', atofe_ssh_redaction._strip_host_suffix('z8]'))
         self.assertEqual(
             'Connection closed by user <redacted> <redacted>.; retry <redacted>',
             get_path_free_text('Connection closed by user qa-user @2001:db8:a::.; retry 2001:db8:a::'),
         )
         with self.assertRaises(TypeError):
-            review_startup._has_host_evidence('edge8', False)
+            atofe_ssh_redaction._has_host_evidence('edge8', False)
 
         # Separator, unclosed-paren, multi-role, diagnostic-start, and non-count guards.
         for message, expected in (
@@ -2080,7 +2085,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
         # Non-greedy match stops at the real frame header, not a fake `", line 99` in source.
         fake_chunk = '  File "/srv/Zq7Private\nDir/Zq7Real.py", line 1, in <module>\n    msg = ", line 99\n'
-        frame = review_startup._TRACEBACK_FILE.match(fake_chunk)
+        frame = atofe_redaction_patterns._TRACEBACK_FILE.match(fake_chunk)
         self.assertIsNotNone(frame)
         self.assertEqual('/srv/Zq7Private\nDir/Zq7Real.py', frame.group(2))
 
@@ -2222,22 +2227,22 @@ class LogRedactionSecurityTests(unittest.TestCase):
         self.assertEqual(' '.join(['<redacted>'] * 50) + ' x\u1fbe1 \u1fbe1extra keep_me', redacted)
 
         # The full scan (a Unicode version the table does not list) agrees exactly with the table.
-        fast_rules = review_startup._build_ignorecase_fold_rules()
+        fast_rules = atofe_token_folding._build_ignorecase_fold_rules()
         for unlisted_version in ('0.0.0', '99.0.0'):
-            with mock.patch.object(review_startup.unicodedata, 'unidata_version', unlisted_version):
-                with mock.patch.object(review_startup, '_CASED_RANGES', ()):
-                    fallback_rules = review_startup._build_ignorecase_fold_rules()
+            with mock.patch.object(atofe_token_folding.unicodedata, 'unidata_version', unlisted_version):
+                with mock.patch.object(atofe_token_folding, '_CASED_RANGES', ()):
+                    fallback_rules = atofe_token_folding._build_ignorecase_fold_rules()
             self.assertEqual(fast_rules, fallback_rules)
         # Python 3.10, 3.11, 3.12, 3.13 and 3.14.
         for listed_version in ('13.0.0', '14.0.0', '15.0.0', '15.1.0', '16.0.0'):
-            with mock.patch.object(review_startup.unicodedata, 'unidata_version', listed_version):
-                with mock.patch.object(review_startup, '_CASED_RANGES', ()):
-                    self.assertEqual(({}, {}, {}), review_startup._build_ignorecase_fold_rules())
+            with mock.patch.object(atofe_token_folding.unicodedata, 'unidata_version', listed_version):
+                with mock.patch.object(atofe_token_folding, '_CASED_RANGES', ()):
+                    self.assertEqual(({}, {}, {}), atofe_token_folding._build_ignorecase_fold_rules())
 
         # Cold-start fold table build in a fresh process is well under 100 ms.
         app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
         script = (
-            'import time, review_startup as rs\n'
+            'import time, atofe_token_folding as rs\n'
             't0 = time.perf_counter()\n'
             'rs._get_ignorecase_fold_rules()\n'
             'print(f"{time.perf_counter() - t0:.6f}")\n'
@@ -2368,7 +2373,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
     def test_round3_hf_mutation_survivor_guards(self):
         # L821: _find_token_spans returns [] (not None) when no token matches.
-        self.assertEqual([], review_startup._find_token_spans('abc', 'abc', ['zzz']))
+        self.assertEqual([], atofe_token_folding._find_token_spans('abc', 'abc', ['zzz']))
 
         # L869: unmatched shorter token in _effective_replacement must continue, not break.
         self.assertEqual(
@@ -2412,7 +2417,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
         # L1171: _is_count_slot keeps its keyword-only boolean/suffix parameters.
         with self.assertRaises(TypeError):
-            review_startup._is_count_slot('Connecting to ', '2', True, False, '')
+            atofe_ssh_redaction._is_count_slot('Connecting to ', '2', True, False, '')
 
         # L1178: non-count SSH prefix (`SSH to`) must not restore `2` or treat following IP as count-paren.
         self.assertEqual(

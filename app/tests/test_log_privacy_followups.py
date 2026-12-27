@@ -24,6 +24,9 @@ from urllib3.connection import HTTPConnection
 from urllib3.connectionpool import HTTPConnectionPool
 from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NameResolutionError, NewConnectionError
 
+import atofe_redaction_patterns
+import atofe_ssh_redaction
+import atofe_token_folding
 import core
 import lmstudio_settings as settings
 import readalong_export
@@ -31,8 +34,9 @@ import render_failure_reason
 import review_startup
 import speaker_identity
 import tts
+from atofe_redaction_patterns import _LOG_TOKEN
 from project import GENERATION_INPUTS_CHANGED
-from review_startup import _LOG_TOKEN, get_path_free_text, get_path_free_traceback, get_safe_error
+from review_startup import get_path_free_text, get_path_free_traceback, get_safe_error
 from routers import editor, preparer, system
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
@@ -937,8 +941,8 @@ class DiagnosticLogs(unittest.TestCase):
         # L1d: check the whole cased map, not a sample. Pattern-class
         # canonicalisation is the single-character re.I equivalence the token
         # pattern matches; the raw table keeps [\w-] edge membership instead.
-        table = review_startup._get_ignorecase_fold_table()
-        pattern_chars = review_startup._get_ignorecase_pattern_chars()
+        table = atofe_token_folding._get_ignorecase_fold_table()
+        pattern_chars = atofe_token_folding._get_ignorecase_pattern_chars()
 
         def fold(value):
             folded = value.translate(table)
@@ -973,7 +977,7 @@ class DiagnosticLogs(unittest.TestCase):
         # L2d/N3d: import does not build the table; an empty token list returns
         # before folding; the first real lookup builds the table once.
         script = (
-            'import review_startup as rs\n'
+            'import atofe_token_folding as rs\n'
             'print(rs._get_ignorecase_fold_rules.cache_info().currsize)\n'
             "print(rs.redact_known_tokens('alpha', []))\n"
             'print(rs._get_ignorecase_fold_rules.cache_info().currsize)\n'
@@ -990,7 +994,7 @@ class DiagnosticLogs(unittest.TestCase):
 
     def test_additive_redaction_returns_new_names_without_mutating_inputs(self):
         # L2 (Rule 17): the additive pass returns new hosts/restorable ids instead of mutating inputs.
-        cleaned, new_hosts, restorable_ids = review_startup._get_additive_ssh_and_port_redactions(
+        cleaned, new_hosts, restorable_ids = atofe_ssh_redaction._get_additive_ssh_and_port_redactions(
             '10.0.0.1 port 22', '\x00', '\x00\x03\x00', [], re.compile(r'x'),
         )
         self.assertEqual('\x00\x03\x00 port 22', cleaned)
@@ -998,7 +1002,7 @@ class DiagnosticLogs(unittest.TestCase):
         self.assertEqual(set(), restorable_ids)
         # N3: Shape A returns a restorable slot id without mutating the slots input.
         marker = '\x00'
-        slot_marker = review_startup._encode_slot_marker(marker, 0)
+        slot_marker = atofe_ssh_redaction._encode_slot_marker(marker, 0)
         plain_marker = marker + '\x03' + marker
         slots = [{
             'kind': 'ssh', 'is_bare': True, 'had_colon': False, 'suffix': '',
@@ -1008,7 +1012,7 @@ class DiagnosticLogs(unittest.TestCase):
         slot_re = re.compile(re.escape(marker) + r'([\x01\x02]+|\x03)' + re.escape(marker))
         line = 'Connection closed by ' + slot_marker + ' user ' + plain_marker
         before = [dict(slot) for slot in slots]
-        cleaned, new_hosts, restorable_ids = review_startup._get_additive_ssh_and_port_redactions(
+        cleaned, new_hosts, restorable_ids = atofe_ssh_redaction._get_additive_ssh_and_port_redactions(
             line, marker, plain_marker, slots, slot_re,
         )
         self.assertEqual(line, cleaned)
@@ -1393,7 +1397,7 @@ class DiagnosticLogs(unittest.TestCase):
         # L1: ssh_user_conn tail must stay linear on a 100 KB failing dotted word.
         dotted_tail = ' zq7 ' + 'a.' * 50000 + "'"
         started = time.perf_counter()
-        self.assertIsNone(review_startup._SSH_CONN_TAIL_RE.match(dotted_tail, 0))
+        self.assertIsNone(atofe_redaction_patterns._SSH_CONN_TAIL_RE.match(dotted_tail, 0))
         elapsed = time.perf_counter() - started
         self.assertLessEqual(
             elapsed, ref_time * 20,

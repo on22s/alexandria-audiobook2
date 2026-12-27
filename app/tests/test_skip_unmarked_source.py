@@ -22,6 +22,8 @@ from tests import test_issue_2713_recovery_quote_depth as depth
 from tests.test_recovery_validation_matrix import _factory
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
 import ruijerd_skip_source_check
+from tests.refactor_patch_helpers import patch_family
+from tests.review_startup_family import REVIEW_STARTUP_FAMILY
 
 
 def _validate_fsync_fd(fd):
@@ -35,7 +37,7 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
         cls._class_stack = contextlib.ExitStack()
         app_version = review_startup.get_app_version()
         cls._class_stack.enter_context(
-            patch.object(review_startup, "get_app_version", return_value=app_version)
+            patch_family(REVIEW_STARTUP_FAMILY, "get_app_version", return_value=app_version)
         )
         cls._class_stack.enter_context(patch.object(os, "fsync", _validate_fsync_fd))
         app = FastAPI()
