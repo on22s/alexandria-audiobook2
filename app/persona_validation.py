@@ -111,15 +111,26 @@ _IS_OR_HAS_STARTERS = {"He", "She", "It", "That", "There", "Here", "What", "Who"
 _IS_OR_HAS_CONTRACTION = re.compile(r"['’ʼ]s\b", re.IGNORECASE)
 _INVERTED_STOPS = "¿¡"
 _STRAIGHT_QUOTES = "\"'＂＇"
+_REFERENCE_PAIRS = {
+    "(": ")", "[": "]", "{": "}", "（": "）", "【": "】", "「": "」", "『": "』", "《": "》", "〈": "〉",
+    "«": "»", "‹": "›", "“": "”", "‘": "’", **{mark: mark for mark in _STRAIGHT_QUOTES},
+}
+_REFERENCE_ABBREVIATIONS = ("проф",)
 _TOKEN_POINTS = ".．․﹒"
 _URL_DELIMITERS = '，、。！？；：｡「」『』【】（）《》〈〉“”‘’«»<>)[]{}"＂＇'
 _URL_START = re.compile(r"(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)", re.IGNORECASE | re.ASCII)
 _URL_IP_LITERAL = re.compile(r"\[(?:[a-fA-F0-9:.]+|v[0-9a-fA-F]+\.[a-zA-Z0-9._~!$&'()*+,;=:-]+)\]")
 _URL_QUOTE_AHEAD = re.compile(r"[^'\s]*'")
-_URL_PART_END = _URL_DELIMITERS + "'/?!#"
+_URL_VALUE_END = _URL_DELIMITERS.replace(")", "")
+_URL_PART_END = _URL_VALUE_END + "/?!#"
 _URL_PART_CHAR = rf"[^\s{re.escape(_URL_PART_END)}]"
-# A slash in attached prose like A/B! does not establish a path continuation.
-_URL_COMPACT_PATH_TAIL = re.compile(rf"{_URL_PART_CHAR}+(?:/(?!{_URL_PART_CHAR}*!)|\?{_URL_PART_CHAR}+?=)")
+_URL_QUERY_START = rf"(?:[^\W\d_]|%[0-9a-fA-F]{{2}}|\d{_URL_PART_CHAR}*?=)"
+# A simple value can run to the end of the URL. At a slash, query or
+# fragment, check that what follows continues the URL. A/B! can be prose.
+_URL_COMPACT_TAIL = re.compile(
+    rf"{_URL_PART_CHAR}+(?:/(?!{_URL_PART_CHAR}*(?:!|\?(?!{_URL_QUERY_START})))"
+    rf"|[?#](?={_URL_QUERY_START}))"
+    rf"|[\w'()&=%-]+(?=$|[\s{re.escape(_URL_VALUE_END)}])")
 _KEYCAP_EMOJI = re.compile(r"[0-9#*]\ufe0f?\u20e3")
 _QUESTION_CONTEXT_WORD = re.compile(r"[^\W_]+")
 # Unicode 17 SentenceBreakProperty.txt, STerm except ! ? 。 ！ ？ (handled
@@ -440,6 +451,8 @@ def _get_reference_url_spans(text, window_end):
             if host:
                 end = host.end()
         single_quoted = match.start() > 0 and text[match.start() - 1] == "'"
+        in_resource = False
+        compact_end = end
         parentheses = 0
         opener = end
         # Only an open parenthesis needs a decision beyond the sentence window.
@@ -453,15 +466,20 @@ def _get_reference_url_spans(text, window_end):
                 parentheses -= 1
             elif char.isspace() or char in _URL_DELIMITERS:
                 break
+            elif char in "/?#":
+                in_resource = True
             elif char == "'":
-                # A path can continue through balanced parentheses, a slash
-                # or an assigned query. A slash past a prose stop is too late.
-                if _is_compact_reference_char(text[end + 1:end + 2]) and (
-                        text.find("/", start, end) == -1
-                        or (not parentheses and not _URL_COMPACT_PATH_TAIL.match(text, end + 1))):
-                    break
                 if single_quoted and not _URL_QUOTE_AHEAD.match(text, end + 1):
                     break
+                if end >= compact_end and _is_compact_reference_char(text[end + 1:end + 2]):
+                    if not in_resource:
+                        break
+                    if not parentheses:
+                        # Reuse the same evidence for every apostrophe in this part.
+                        tail = _URL_COMPACT_TAIL.match(text, end + 1, window_end)
+                        if not tail:
+                            break
+                        compact_end = tail.end()
             end += 1
         if parentheses:
             end = opener
@@ -470,19 +488,40 @@ def _get_reference_url_spans(text, window_end):
 
 def _is_reference_greek_question(window, mapped_prefix):
     """Read the semicolon as a question mark in a Greek clause."""
-    # A question can end in a number or code. A Greek word inside a mostly
-    # Latin clause does not make its semicolon a question mark.
     index = len(mapped_prefix)
     start = max(0, index - _REFERENCE_LOOKAHEAD)
-    for pos in range(index - 1, start - 1, -1):
-        if mapped_prefix[pos] in _REFERENCE_STOPS + ";;" and not _is_reference_joiner(window, pos):
-            start = pos + 1
+    # Only a matched pair can hide words. A stray closer or possessive
+    # apostrophe must leave the earlier words in the clause.
+    openings = []
+    pairs = {}
+    for pos in range(start, index):
+        if mapped_prefix[pos] == "(" and window[pos] in _REFERENCE_PAIRS:
+            openings.append(pos)
+        elif (openings and window[pos] == _REFERENCE_PAIRS[window[openings[-1]]]
+              and not _is_reference_joiner(window, pos)):
+            pairs[pos] = openings.pop()
+
+    clause = []
+    pos = index
+    while pos > start:
+        pos -= 1
+        if pos in pairs:
+            pos = pairs[pos]
+            clause.append(" ")
+            continue
+        char = mapped_prefix[pos]
+        # A heading can meet its text at a colon without a space. Keep
+        # numeric separators such as the colon in a time inside the clause.
+        if char == "(" or (char in ":：" and window[pos + 1].isalpha()):
             break
+        if (char in _REFERENCE_STOPS + ";;:：" and not _is_reference_joiner(window, pos)
+                and (char != "." or not _is_abbreviation(window, pos, _REFERENCE_ABBREVIATIONS, None))):
+            break
+        clause.append(window[pos])
     # Count accented words once without changing the source offsets.
-    clause = unicodedata.normalize("NFC", window[start:index])
+    words = _QUESTION_CONTEXT_WORD.findall(unicodedata.normalize("NFC", "".join(reversed(clause))))
     scripts = [
-        unicodedata.name(word[0], "").startswith("GREEK ")
-        for word in _QUESTION_CONTEXT_WORD.findall(clause) if word.isalpha()
+        unicodedata.name(word[0], "").startswith("GREEK ") for word in words if word.isalpha()
     ]
     if not scripts:
         return False
@@ -611,7 +650,7 @@ def _is_terminal_reference_stop(text, match, window, stop):
         left = _get_reference_base_end(text, dot - 1)
         return (stop == "." and before.isascii() and before.isupper() and left > 0
                 and _is_compact_reference_char(text[left - 1]) and _is_compact_reference_char(after))
-    if stop != "." or not _is_abbreviation(text, dot, (), None):
+    if stop != "." or not _is_abbreviation(text, dot, _REFERENCE_ABBREVIATIONS, None):
         return True
     # A quoted starter can follow a long gap. Leave the abbreviation at its source offset.
     start, quoted = end, False

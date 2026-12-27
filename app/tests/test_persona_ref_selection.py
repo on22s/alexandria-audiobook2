@@ -311,6 +311,23 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             ("Περίμενε. Βάλε 1;", "2 σε κάθε σειρά.", "Περίμενε."),
             ("Wait. Read the word λόγος;", " then leave.", "Wait."),
             ("Wait. Keep the lamp lit;", " then leave.", "Wait."),
+            ("Wait. Play «πάμε τώρα αμέσως»;", " then leave.", "Wait."),
+            ("Wait. She said “έλα εδώ τώρα”;", " then we left.", "Wait."),
+            ("Wait. Call me (έλα εδώ τώρα);", " then leave.", "Wait."),
+            ("Περίμενε. Θέλεις «coffee with warm milk»;", " Πάμε τώρα.",
+             "Περίμενε. Θέλεις «coffee with warm milk»;"),
+            ("Wait. He asked («Θα έρθεις;»)", " Then the door opened.", "Wait. He asked («Θα έρθεις;»)"),
+            ("Wait. Πρωινή βάρδια: Bring snacks;", " we leave soon.", "Wait."),
+            ("Περίμενε. Είναι για την A. B. Smith;", " Πάμε τώρα.", "Περίμενε. Είναι για την A. B. Smith;"),
+            ("Стой. Подойди к проф.", " Иванову сегодня.", "Стой."),
+            ("灯亮了。看https://example.test/O'康纳'Data/read?", "语言=中文。", "灯亮了。"),
+            ("灯亮了。看https://example.test/O'康纳?", "中文。", "灯亮了。"),
+            ("灯亮了。看https://example.test/O'康纳(book)/read?", "语言=中文。", "灯亮了。"),
+            ("灯亮了。看https://example.test?q=O'康纳?", "language=ja。", "灯亮了。"),
+            ("灯亮了。看https://example.test/path'再选A/B?", " 3分钟后见。",
+             "灯亮了。看https://example.test/path'再选A/B?"),
+            ("灯亮了。看'https://example.test/path'再选A/B?", " 3分钟后见。",
+             "灯亮了。看'https://example.test/path'再选A/B?"),
             ("Wait. Press A.", " He's " + " " * 270 + "waiting for us.", "Wait. Press A."),
             ("Wait. I met Dr. A.", " He’s missing " + " " * 270 + "deputy.", "Wait."),
             ("灯亮了。先选A…", "3分钟后见。", "灯亮了。先选A…"),
@@ -1445,6 +1462,29 @@ class PersonaRefCandidateRules(unittest.TestCase):
                 self.assertEqual("灯亮了。", validation.get_bounded_sample(
                     prefix + tail, len(prefix), latest_boundary=True))
 
+    def test_compact_url_components_can_start_at_the_host_and_continue_past_apostrophes(self):
+        for host in ("https://example.test", "www.example.test"):
+            for resource in ("/O'康纳'Data/read", "?q=O'康纳", "#O'康纳", "/O'康纳#section",
+                             "?q=O'康纳(book)", "#O'康纳(v1)", "/O'康纳%20Li/read"):
+                prefix = "灯亮了。看" + host + resource + "?"
+                for query in ("中文", "lang=ja", "%20more", "3lang=ja"):
+                    self.assertEqual("灯亮了。", validation.get_bounded_sample(
+                        prefix + query + "。", len(prefix), latest_boundary=True), (prefix, query))
+            for resource in ("?q=O'康纳", "#O'康纳", "?q=O'康纳(v1)&lang=ja", "#O'康纳(book)&lang=ja",
+                             "/Book_(O'康纳!edition)", "/O'康纳?%20more", "/O'康纳#%20more", "?q=O'康纳(book)"):
+                url = host + resource
+                spans = validation._get_reference_url_spans(url + "。", len(url) + 1)
+                self.assertEqual([len(url)], [end for _, end in spans], url)
+            for quote in ("", "'"):
+                link = "灯亮了。看" + quote + host + "/path"
+                for prose in ("'再选A/B? 3分钟后见。", "'再选(A)? 3分钟后见。"):
+                    spans = validation._get_reference_url_spans(link + prose, len(link + prose))
+                    self.assertEqual([len(link)], [end for _, end in spans], prose)
+                prefix = link + "'再选A/B?"
+                for tail in (" 3分钟后见。", "3分钟后见。", "3/4到达。"):
+                    self.assertEqual(prefix, validation.get_bounded_sample(
+                        prefix + tail, len(prefix), latest_boundary=True))
+
     def test_marked_stops_keep_their_source_offsets_and_closers(self):
         first = "灯亮了。"
         for marks in ("⁉️", "‼️?", "?⁉️", "！\ufe0f?", "‼\u0301\ufe0f?️", "…\u034f⁉️", "?\ufe0f!\u0301"):
@@ -1516,6 +1556,39 @@ class PersonaRefCandidateRules(unittest.TestCase):
             prefix = "Πες μου πότε‼ Read λόγος" + mark
             self.assertEqual("Πες μου πότε‼", validation.get_bounded_sample(
                 prefix + " then leave.", len(prefix), latest_boundary=True))
+
+    def test_greek_questions_use_the_clause_outside_completed_quotes_and_asides(self):
+        for mark in ";;":
+            for clause in ("Look at the dogs' «πάμε τώρα αμέσως»", "Don't play «πάμε τώρα αμέσως»",
+                           "Read the dogs’ λόγος", "Read the dogs' λόγος", "Read the note] λόγος",
+                           "Read the note” λόγος", "Πρωινή βάρδια：Bring snacks", "Play 'έλα εδώ τώρα'",
+                           "Πρωινή βάρδια: Bring snacks", "Play «έλα] εδώ τώρα»"):
+                prefix = "Wait. " + clause + mark
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + " then leave.", len(prefix), latest_boundary=True), prefix)
+            for clause in ("Θέλεις (coffee with warm milk)", "Έρχεσαι]", "Έρχεσαι)",
+                           "Θέλεις 'coffee with warm milk'", "Είναι για την A. B. Smith",
+                           "Θέλεις «coffee (with milk)»", "Θέλεις «coffee with milk» τώρα", "Έρχεσαι στις 10:30",
+                           "Είναι για τον проф. Иванов", "Είναι«έτοιμη»η Mary Jones"):
+                prefix = "Περίμενε. " + clause + mark
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + " Πάμε τώρα.", len(prefix), latest_boundary=True), prefix)
+            for left, right in (("(", ")"), ("(«", "»)"), ("'", "'")):
+                prefix = "Wait. He asked " + left + "Θα έρθεις" + mark + right
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + " Then we left.", len(prefix), latest_boundary=True), prefix)
+
+    @given(st.sampled_from((("«", "»"), ("(", ")"), ("[", "]"), ("“", "”"), ('"', '"'), ("（", "）"), ("'", "'"))),
+           st.sampled_from(("πάμε τώρα αμέσως", "έλα γρήγορα εδώ", "πες μου πότε")), st.sampled_from(";;"))
+    @example(("«", "»"), "πάμε τώρα αμέσως", ";")
+    def test_a_closed_foreign_title_does_not_determine_semicolon_meaning(self, marks, title, stop):
+        opening, closing = marks
+        english = f"Wait. Play {opening}{title}{closing}{stop}"
+        greek = f"Περίμενε. Θέλεις {opening}coffee with warm milk{closing}{stop}"
+        self.assertEqual("Wait.", validation.get_bounded_sample(
+            english + " then leave.", len(english), latest_boundary=True))
+        self.assertEqual(greek, validation.get_bounded_sample(
+            greek + " Πάμε τώρα.", len(greek), latest_boundary=True))
 
     def test_attached_quote_can_close_beyond_sentence_lookahead(self):
         prefix = "Wait. Press A."
