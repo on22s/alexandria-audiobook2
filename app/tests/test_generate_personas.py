@@ -29,12 +29,13 @@ from unittest.mock import patch
 import tests.hypothesis_profile as hypothesis_profile  # noqa: F401
 from hypothesis import example, given
 from hypothesis import strategies as st
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import badigadi_artifacts
 import badigadi_llm
 import generate_script
 from tests.refactor_patch_helpers import patch_family
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from generate_personas import (_resolve_to_canonical, _token_jaccard,
                                get_exact_alias_match,

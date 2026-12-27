@@ -21,16 +21,16 @@ import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-import badigadi_artifacts
-import badigadi_llm
-import generate_script
-from tests.refactor_patch_helpers import patch_family
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 
 from experiments.distill_eval import merge_validation_into_diagnostics, _Response  # noqa: E402
+import badigadi_artifacts  # noqa: E402
+import badigadi_llm  # noqa: E402
+import generate_script  # noqa: E402
+from tests.refactor_patch_helpers import patch_family  # noqa: E402
 from generate_script import LLMGenParams, call_llm_for_entries  # noqa: E402
 
 

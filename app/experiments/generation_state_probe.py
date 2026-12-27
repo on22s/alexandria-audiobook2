@@ -5,7 +5,6 @@ import json
 import os
 import sys
 import time
-import badigadi_llm
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
@@ -21,6 +20,7 @@ def main():
     args = parser.parse_args()
 
     from openai import OpenAI
+    import badigadi_llm
     import generate_script
     from chunk_quality import validate_chunk_quality
     from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT

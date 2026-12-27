@@ -233,7 +233,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import tests  # so that a lock it gives up on fails this test
-import lmstudio_settings, llm_provider, attribution_adapter, generate_script
+import lmstudio_settings, llm_provider, attribution_adapter, badigadi_artifacts, badigadi_llm, generate_script
+from tests.refactor_patch_helpers import patch_family
 root=Path(os.environ['ALEXANDRIA_DATA_DIR'])
 text=(root/'book.txt').read_text()
 script=sys.argv[1]
@@ -248,7 +249,7 @@ sys.argv=sys.argv[1:]
 with patch.object(lmstudio_settings,'ensure_ideal_settings',return_value=(False,{'context_length':8192,'parallel':1},'CPU fixture')), \
      patch.object(llm_provider,'make_llm_client',side_effect=factory), \
      patch.object(attribution_adapter,'check_adapter',return_value=(True,'')), \
-     patch.object(generate_script,'get_response_log_path',side_effect=lambda name:str(root/name)):
+     patch_family((badigadi_artifacts, badigadi_llm, generate_script),'get_response_log_path',side_effect=lambda name:str(root/name)):
     runpy.run_path(script,run_name='__main__')
 """
         for name in ('generate_script.py','three_pass_generate.py'):
