@@ -10,6 +10,9 @@ import xml.etree.ElementTree as ET
 from hypothesis import example, given, strategies as st
 
 import alexandria_alignment as alignment
+import nanahoshi_epub_html_flow
+import nanahoshi_epub_markup_cleanup
+import nanahoshi_epub_navigation_text
 from tests import hypothesis_profile
 
 _REF_UNSPOKEN_RE = re.compile(
@@ -22,7 +25,7 @@ def _ref_strip_entity_unspoken(value):
 
 
 def _ref_iter_visible_nav(node):
-    if alignment._is_navigation_display_none(node):
+    if nanahoshi_epub_navigation_text._is_navigation_display_none(node):
         return
     yield node
     for child in node:
@@ -30,7 +33,7 @@ def _ref_iter_visible_nav(node):
 
 
 def _ref_visible_nav_text(node):
-    if alignment._is_navigation_display_none(node):
+    if nanahoshi_epub_navigation_text._is_navigation_display_none(node):
         return ''
     parts = [node.text or '']
     for child in node:
@@ -42,7 +45,7 @@ def _ref_visible_nav_text(node):
 
 _UNSPOKEN_TOKENS = st.sampled_from([
     '<![CDATA[', ']]>', '<!--', '-->', '<?', '?>', '<', '!', '-', '?',
-    'x', ' ', '\n', alignment._DECODE_DAMAGE_MARK,
+    'x', ' ', '\n', nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK,
 ])
 _UNSPOKEN_STRINGS = st.lists(_UNSPOKEN_TOKENS, max_size=24).map(''.join)
 
@@ -128,7 +131,7 @@ def _ref_count_damage(entities, key, seen=()):
     if value is None or key in seen:
         return 0
     value = _ref_strip_entity_unspoken(value)
-    return alignment._count_decode_marks(value) + sum(
+    return nanahoshi_epub_html_flow._count_decode_marks(value) + sum(
         _ref_count_damage(entities, '&' + name, (*seen, key))
         for name in re.findall(r'&([^\s&#;]+);', value))
 
@@ -137,8 +140,8 @@ def _ref_count_damage(entities, key, seen=()):
 def _entity_graph(draw):
     names = ['e0', 'e1', 'e2', 'e3']
     entities = {}
-    mark = alignment._DECODE_DAMAGE_MARK
-    inv = alignment._INVALID_UTF8_BYTE_MARK
+    mark = nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK
+    inv = nanahoshi_epub_html_flow._INVALID_UTF8_BYTE_MARK
     atoms = ['x', mark, inv]
     for name in names:
         refs = [f'&{other};' for other in names if draw(st.booleans())]
@@ -156,13 +159,13 @@ class AlignmentDosPropertyTests(unittest.TestCase):
 
     @given(value=_UNSPOKEN_STRINGS)
     @example(value='<!-- ' * 50)
-    @example(value='<!-- open <?pi ' + alignment._DECODE_DAMAGE_MARK + '?>')
-    @example(value='<![CDATA[<!-- ' + alignment._DECODE_DAMAGE_MARK + ' -->]]>')
+    @example(value='<!-- open <?pi ' + nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK + '?>')
+    @example(value='<![CDATA[<!-- ' + nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK + ' -->]]>')
     @example(value='<!----> <!---> <??> <?> <![CDATA[]]>')
     def test_linear_unspoken_scanner_matches_reference_regex(self, value):
         self.assertEqual(
             _ref_strip_entity_unspoken(value),
-            alignment._strip_entity_unspoken(value))
+            nanahoshi_epub_html_flow._strip_entity_unspoken(value))
 
     @given(tree=_NAV_TREES)
     @example(tree=('h1', '', 'A', 'OUT', [
@@ -174,10 +177,10 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         root = _build_et(tree)
         self.assertEqual(
             list(_ref_iter_visible_nav(root)),
-            list(alignment._iter_visible_navigation_elements(root)))
+            list(nanahoshi_epub_navigation_text._iter_visible_navigation_elements(root)))
         self.assertEqual(
             _ref_visible_nav_text(root),
-            alignment._get_visible_navigation_text(root))
+            nanahoshi_epub_navigation_text._get_visible_navigation_text(root))
 
     @given(tags=st.lists(st.sampled_from(['div', 'span', 'h1', 'h6', 'a']), max_size=24))
     @example(tags=['h1'] * 9)
@@ -191,9 +194,9 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         nav = f'<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">{inner}{inner}</nav>'
         if sum(tag in ('a', 'h1', 'h6') for tag in tags) > 8:
             with self.assertRaisesRegex(ValueError, 'too deeply'):
-                alignment._get_navigation_headings_and_labels(nav)
+                nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(nav)
         else:
-            headings, labels = alignment._get_navigation_headings_and_labels(nav)
+            headings, labels = nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(nav)
             self.assertEqual(['chapter'] * (2 * (tags.count('h1') + tags.count('h6'))), headings)
             self.assertEqual([('chapter', 'one.xhtml', True)] * (2 * tags.count('a')), labels)
 
@@ -211,8 +214,8 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         self.assertEqual(expected, alignment.cut_xml_subtrees(doc).visible)
 
     @given(graph=_entity_graph())
-    @example(graph=({'&e0': alignment._DECODE_DAMAGE_MARK, '&e1': '&e0;&e0;', '&e2': '&e1;&e1;', '&e3': '&e2;&e2;'}, 'e3', 8))
-    @example(graph=({'&e0': alignment._DECODE_DAMAGE_MARK + '&e1;', '&e1': '&e0;'}, 'e0', 1))
+    @example(graph=({'&e0': nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK, '&e1': '&e0;&e0;', '&e2': '&e1;&e1;', '&e3': '&e2;&e2;'}, 'e3', 8))
+    @example(graph=({'&e0': nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK + '&e1;', '&e1': '&e0;'}, 'e0', 1))
     def test_bounded_entity_damage_matches_recursive_reference(self, graph):
         entities, root, at_least = graph
         decls = ''.join(f'<!ENTITY {k[1:]} "{v}">' for k, v in sorted(entities.items()))
@@ -222,7 +225,7 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         expected = _ref_count_damage(entities, '&' + root) >= at_least
         self.assertEqual(
             expected,
-            alignment._is_marked_damage_narrated(doc, at_least=at_least))
+            nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc, at_least=at_least))
 
 
 if __name__ == '__main__':

@@ -310,9 +310,11 @@ class EpubStructureTests(unittest.TestCase):
 
     def test_script_copy_recovers_from_package_navigation_refusal(self):
         # CI can import the package before the CLI tests load their own copy.
+        # After splitting out nanahoshi_epub_text_decode, a script load of
+        # alexandria_alignment reuses the single EpubMarkupRefusal class.
         from tests.test_alignment_regressions import load_script
         script = load_script('alexandria_alignment')
-        self.assertIsNot(script.EpubMarkupRefusal, alignment.EpubMarkupRefusal)
+        self.assertIs(script.EpubMarkupRefusal, alignment.EpubMarkupRefusal)
         raw = navigation_epub(nav_body='<html/>'.encode('utf-32'))
         book = script.read_epub_book(io.BytesIO(raw))
         self.assertFalse(book.toc)

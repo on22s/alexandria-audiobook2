@@ -35,6 +35,7 @@ RUN pip install --no-cache-dir -r app/requirements.txt && \
 COPY app/ /alexandria/app/
 COPY default_prompts.txt review_prompts.txt persona_prompts.txt /alexandria/
 COPY alexandria_alignment.py alexandria_file_lock.py alexandria_preparer_rocm_compatible.py \
+     nanahoshi_alignment_text_match.py nanahoshi_epub_html_flow.py nanahoshi_epub_text_decode.py nanahoshi_epub_markup_cleanup.py nanahoshi_epub_navigation_text.py \
      alexandria_run_manifest.py alexandria_zip_publication.py app_venv.py epub_html5.py epub_html5_helper.py gpu_stats.py llm_enricher.py \
      _preparer_transformers_probe.py \
      /alexandria/

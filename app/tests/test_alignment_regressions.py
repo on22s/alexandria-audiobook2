@@ -23,6 +23,9 @@ def load_script(name):
 
 alignment = load_script("alexandria_alignment")
 sys.modules.setdefault("alexandria_alignment", alignment)
+import nanahoshi_alignment_text_match
+import nanahoshi_epub_markup_cleanup
+from tests.refactor_patch_helpers import patch_family
 compare = load_script("alexandria_compare")
 
 
@@ -102,7 +105,7 @@ class AlignmentCliRegressionTests(unittest.TestCase):
             alignment.validate_epub_archive("book.epub", archive_bytes=raw.getvalue())
 
     def test_epub_loader_rejects_archive_before_ebooklib_reads_it(self):
-        with patch.object(alignment, "EPUB_AVAILABLE", True), \
+        with patch_family((nanahoshi_alignment_text_match, nanahoshi_epub_markup_cleanup, alignment), "EPUB_AVAILABLE", True), \
              patch.object(alignment, "validate_epub_archive",
                           side_effect=ValueError("unsafe EPUB")):
             with self.assertRaisesRegex(ValueError, "unsafe EPUB"):
@@ -673,13 +676,13 @@ class AlignmentCliRegressionTests(unittest.TestCase):
 
     def test_auto_anchor_prefers_strong_prose_over_weak_intro_match(self):
         entries = [{"text": "intro " * 10}, {"text": "chapter " * 10}]
-        with patch.object(alignment, "find_anchor_position",
+        with patch.object(nanahoshi_alignment_text_match, "find_anchor_position",
                           side_effect=[(500, 510, 0.41), (10, 20, 0.95)]):
             self.assertEqual((1, 10, 0.95), alignment.auto_anchor(entries, ["source"] * 600))
 
     def test_auto_anchor_keeps_earliest_high_confidence_prose(self):
         entries = [{"text": "first " * 10}, {"text": "later " * 10}]
-        with patch.object(alignment, "find_anchor_position",
+        with patch.object(nanahoshi_alignment_text_match, "find_anchor_position",
                           side_effect=[(10, 20, 0.92), (100, 110, 1.0)]) as find:
             self.assertEqual((0, 10, 0.92), alignment.auto_anchor(entries, ["source"] * 120))
         self.assertEqual(1, find.call_count)
@@ -687,7 +690,7 @@ class AlignmentCliRegressionTests(unittest.TestCase):
     def test_quality_estimate_advances_at_the_callers_threshold(self):
         entries = [{"text": "one two three four five"},
                    {"text": "six seven eight nine ten"}]
-        with patch.object(alignment, "find_best_match",
+        with patch.object(nanahoshi_alignment_text_match, "find_best_match",
                           side_effect=[(2, 7, 0.40), (7, 12, 0.80)]) as find:
             alignment.estimate_alignment_quality(
                 entries, ["source"] * 20, initial_cursor=0, threshold=0.35)
@@ -695,7 +698,7 @@ class AlignmentCliRegressionTests(unittest.TestCase):
         self.assertEqual(7, find.call_args_list[1].args[2])
 
     def test_missing_epub_dependency_exits_with_install_instructions(self):
-        with patch.object(alignment, "EPUB_AVAILABLE", False):
+        with patch_family((nanahoshi_alignment_text_match, nanahoshi_epub_markup_cleanup, alignment), "EPUB_AVAILABLE", False):
             with self.assertRaisesRegex(SystemExit, "EPUB support requires"):
                 alignment.load_epub("book.epub")
 
@@ -900,10 +903,10 @@ class SpokenYearAlignmentTests(unittest.TestCase):
                            (['twenty','twenty','four'],2024),(['eighteen','sixty','five'],1865),
                            (['ten','sixty-six'],1066)):
             with self.subTest(words=words):
-                self.assertEqual(year,alignment._parse_number(words))
-                self.assertTrue(alignment._num_eq(words,[str(year)]))
-                self.assertFalse(alignment._num_eq(words,[str(sum(
-                    alignment._parse_number([word]) for word in words))]))
+                self.assertEqual(year,nanahoshi_alignment_text_match._parse_number(words))
+                self.assertTrue(nanahoshi_alignment_text_match._num_eq(words,[str(year)]))
+                self.assertFalse(nanahoshi_alignment_text_match._num_eq(words,[str(sum(
+                    nanahoshi_alignment_text_match._parse_number([word]) for word in words))]))
                 self.assertEqual((0,2),alignment.trim_span_to_alignment(['in',*words],['in',str(year)],0,2))
                 self.assertEqual((0,2),alignment.trim_span_to_alignment([*words,'began'],[str(year),'began'],0,2))
 
@@ -912,14 +915,14 @@ class SpokenYearAlignmentTests(unittest.TestCase):
                             (['two','thousand','and','eight'],2008),
                             (['sixteen','hundred','eleven'],1611),(['forty-seven'],47)):
             with self.subTest(words=words):
-                self.assertEqual(value,alignment._parse_number(words))
-        self.assertIsNone(alignment._parse_number(['nineteen','bananas']))
-        self.assertFalse(alignment._num_eq(['twenty','five'],['2005']))
+                self.assertEqual(value,nanahoshi_alignment_text_match._parse_number(words))
+        self.assertIsNone(nanahoshi_alignment_text_match._parse_number(['nineteen','bananas']))
+        self.assertFalse(nanahoshi_alignment_text_match._num_eq(['twenty','five'],['2005']))
 
     def test_public_is_same_number_names_the_predicate(self):
         # script_preflight uses the public alias; test it directly so it cannot
         # drift away from _num_eq (review 17, N3).
-        self.assertIs(alignment.is_same_number, alignment._num_eq)
+        self.assertIs(alignment.is_same_number, nanahoshi_alignment_text_match._num_eq)
         self.assertTrue(alignment.is_same_number(['twenty'], ['20']))
         self.assertTrue(alignment.is_same_number(['twenty', 'five'], ['25']))
         self.assertFalse(alignment.is_same_number(['twenty'], ['21']))

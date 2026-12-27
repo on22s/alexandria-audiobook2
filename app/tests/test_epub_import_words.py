@@ -10,7 +10,9 @@ import epub_readaloud as reader
 import literal_fidelity
 import script_preflight
 from hypothesis import example, given, settings, strategies as st
-from alexandria_alignment import HtmlFlowParser, _extract_bs4_visible_text, _parse_html_soup, load_epub
+from alexandria_alignment import HtmlFlowParser, load_epub
+from nanahoshi_epub_html_flow import _parse_html_soup
+from nanahoshi_epub_text_decode import _extract_bs4_visible_text
 from routers import script
 from routers.script import extract_epub_text
 import tests.hypothesis_profile  # noqa: F401
