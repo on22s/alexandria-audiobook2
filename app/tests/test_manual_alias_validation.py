@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import core
 import luke_alias_graph
+import luke_group_labels
 import luke_identity_keys
 from routers import script
 import speaker_identity
@@ -199,7 +200,8 @@ class ManualAliasValidationTests(unittest.TestCase):
         count = 1000
         mapping = {f'K{i}': f'K{i + 1}' for i in range(count)}
         identity_key = luke_identity_keys._identity_key
-        with patch_family([luke_alias_graph, luke_identity_keys], '_identity_key', wraps=identity_key) as normalize:
+        with patch_family([luke_alias_graph, luke_group_labels, luke_identity_keys], '_identity_key',
+                          wraps=identity_key) as normalize:
             roots, cyclic = luke_alias_graph._get_alias_roots(mapping)
         self.assertFalse(cyclic)
         self.assertEqual({key: f'K{count}' for key in mapping}, roots)
