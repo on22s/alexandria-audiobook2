@@ -5542,6 +5542,25 @@
             refreshReviewRestart();
         };
 
+        {
+            const key = 'alexandria.review-checkboxes';
+            const boxes = Array.from(document.querySelectorAll('[data-review-option]'));
+            let saved;
+            try { saved = JSON.parse(getLocalStorageValue(key)); } catch (error) { /* corrupt preference */ }
+
+            // Inline change handlers settle the batch dependencies before this listener runs.
+            const save = () => {
+                const values = Object.fromEntries(boxes.map(box => [box.id, box.checked]));
+                setLocalStorageValue(key, JSON.stringify(values));
+            };
+            for (const box of boxes) {
+                const checked = saved?.[box.id];
+                box.checked = typeof checked === 'boolean' ? checked : box.defaultChecked;
+                box.addEventListener('change', save);
+            }
+            if (document.getElementById('review-batch-mode').checked) { toggleReviewBatchMode(); }
+        }
+
         // --- Shared helpers for saved-script checkbox pickers (Batch Review,
         // Cast bulk-apply) so the fetch/render/sort logic isn't duplicated. ---
 

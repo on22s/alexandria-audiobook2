@@ -21590,6 +21590,12 @@
     , "tests.test_review_change_accounting.ReviewAccountingTests.test_unknown_multi_batch_delta_is_not_split_into_invented_rows_or_mutated"
     , "tests.test_review_change_accounting.ReviewAccountingTests.test_unreadable_accepted_counts_stop_before_benchmark_and_preserve_all_artifacts"
   ]
+  , "test_review_checkbox_persistence_js": [
+    "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_batch_dependencies_picker_and_restart_buttons"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_defaults_storage_failures_and_partial_preferences"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_every_change_survives_reload"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_restored_review_and_generation_requests"
+  ]
   , "test_review_checkpoint_deltas": [
     "tests.test_review_checkpoint_deltas.ReviewCheckpointDeltaTests.test_actual_full_review_cli_uses_one_delta_writer_and_retires_its_scope"
     , "tests.test_review_checkpoint_deltas.ReviewCheckpointDeltaTests.test_atomic_failure_keeps_previous_or_published_batch_and_next_save_recovers"
