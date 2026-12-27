@@ -7,7 +7,7 @@ Finrandojin).
 
 import re
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from functools import lru_cache
 
 from audio_validation import _count_speech_units
@@ -123,12 +123,21 @@ _REFERENCE_QUOTE_CLOSERS = frozenset("".join(_REFERENCE_QUOTES.values()))
 _REFERENCE_CLOSERS = _REFERENCE_QUOTE_CLOSERS.union(_REFERENCE_BRACKETS.values())
 _REFERENCE_RUSSIAN_TITLES = ("проф", "доц", "акад")
 _REFERENCE_ABBREVIATIONS = (*_REFERENCE_RUSSIAN_TITLES, "κ", "κα")
+_RUSSIAN_PRONOUN = r"(?:он[аи]?|я|ты|мы|вы)"
+_RUSSIAN_PREDICATE_LINK = r"(?:стал[аи]?|был[аи]?|—)"
 _REFERENCE_RUSSIAN_PREDICATE = re.compile(
-    rf"(?:\b(?:уже|теперь|он[аи]?|стал[аи]?|был[аи]?)\s+|—\s*)(?:{'|'.join(_REFERENCE_RUSSIAN_TITLES)})\Z",
-    re.IGNORECASE)
+    # A bare verb or dash can introduce a person: "На встрече был проф. Там".
+    rf"(?:\b(?i:{_RUSSIAN_PRONOUN})\s+(?:(?i:давно|уже|теперь|ещ[её])\s+)*"
+    rf"(?:(?i:{_RUSSIAN_PREDICATE_LINK})\s+)?"
+    rf"|(?:\A|[.!?]\s+)(?!(?i:{_RUSSIAN_PRONOUN})\b)(?P<possible_name>[А-ЯЁ][а-яё]+)"
+    rf"\s+(?i:{_RUSSIAN_PREDICATE_LINK})\s+)"
+    rf"(?i:{'|'.join(_REFERENCE_RUSSIAN_TITLES)})\Z")
 _REFERENCE_RUSSIAN_START = re.compile(
-    r"(?:Потом|Затем|После|Теперь|Сейчас|Сегодня|Тогда|Однако|Он|Она|Они|Мы|Вы|Это|Там|Здесь|Скоро|Почему)"
-    r"(?=[\s,!?])|[А-ЯЁ][а-яё]+\s+тоже\s+[а-яё]")
+    # A short impersonal clause like "Там тихо." can stand alone without a pronoun.
+    rf"(?P<clause>[А-ЯЁ][а-яё]+\s+(?:тоже|{_RUSSIAN_PRONOUN})\s+[а-яё]"
+    r"|(?:Там|Здесь)\s+[а-яё]+о(?=[.!?]))"
+    r"|(?:Потом|Затем|После|Теперь|Сейчас|Сегодня|Завтра|Вчера|Тогда|Однако|Он|Она|Они|Я|Ты|Мы|Вы|Это|Там|Здесь|Скоро"
+    r"|Почему|Зачем|Кто|Что|Где|Когда|Как|Куда|Откуда)(?=[\s,!?])")
 _TOKEN_POINTS = ".．․﹒"
 _URL_DELIMITERS = '，、。！？；：｡「」『』【】（）《》〈〉“”‘’«»<>)[]{}"＂＇'
 _URL_START = re.compile(r"(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)", re.IGNORECASE | re.ASCII)
@@ -137,9 +146,11 @@ _URL_QUOTE_AHEAD = re.compile(r"[^'\s]*'")
 _URL_VALUE_END = _URL_DELIMITERS.replace(")", "")
 _URL_PART_END = _URL_VALUE_END + "/?!#"
 _URL_PART_CHAR = rf"[^\s{re.escape(_URL_PART_END)}]"
+# Keep the key disjoint from both the preceding question marks and the assignment.
+_URL_QUERY_KEY_CHAR = rf"[^=\s{re.escape(_URL_PART_END)}]"
 _URL_QUERY_START = (
-    rf"(?:[^\W\d]|~|%[0-9a-fA-F]{{2}}|\d{_URL_PART_CHAR}*?="
-    rf"|\d+(?:[./-]\d+)*(?=$|[#&')\s{re.escape(_URL_VALUE_END)}]|\?(?=[^\W\d][\w-]*=)))")
+    rf"(?:[^\W\d]|~|%[0-9a-fA-F]{{2}}|\d{_URL_QUERY_KEY_CHAR}*="
+    rf"|\d+(?:[./:-]\d+)*(?=$|[#&')\s{re.escape(_URL_VALUE_END)}]|\?+{_URL_QUERY_KEY_CHAR}+=))")
 # A simple value can run to the end of the URL. At a slash, query or
 # fragment, check that what follows continues the URL. A/B! can be prose.
 _URL_COMPACT_TAIL = re.compile(
@@ -518,12 +529,12 @@ def _is_reference_possessive(window, opener, pos, end):
     return False
 
 
-def _get_closed_reference_pairs(window, mapped_prefix, start):
+def _get_closed_reference_pairs(window, mapped_prefix, start, marks):
     """Find closed quotes and asides in the bounded clause context."""
     openings = []
     quotes = []
     pairs = {}
-    for pos in range(start, len(mapped_prefix)):
+    for pos in marks[bisect_left(marks, start):]:
         char = window[pos]
         if char in _REFERENCE_CLOSERS and openings:
             # A closing quote can enclose an unmatched literal bracket.
@@ -531,12 +542,18 @@ def _get_closed_reference_pairs(window, mapped_prefix, start):
             index = quotes[-1] if quote and quotes else len(openings) - 1
             opening = openings[index]
             opener = window[opening]
-            # A high mark after a gap or opener can start a nested quotation.
-            # A matching right quote in this clause also allows padding inside.
-            opens_quote = (opener in "„‚" and char in "“‘"
-                           and (window[pos - 1].isspace() or mapped_prefix[pos - 1] == "(")
-                           and (window[pos + 1:pos + 2].isalnum()
-                                or window.find(_REFERENCE_QUOTES[char], pos + 2, len(mapped_prefix)) >= 0))
+            opens_quote = False
+            if (opener in "„‚" and char in "“‘"
+                    and (window[pos - 1].isspace() or mapped_prefix[pos - 1] == "(")):
+                gap = pos
+                while gap > opening + 1 and mapped_prefix[gap - 1].isspace():
+                    gap -= 1
+                following = window[pos + 1:pos + 2]
+                # Compact narration can attach directly to a spaced closer.
+                closes_stop = (mapped_prefix[gap - 1] in CLOSERS + _REFERENCE_STOPS + _STOP_EXTEND
+                               and _is_compact_reference_char(following))
+                opens_quote = ((following.isalnum() and not closes_stop)
+                               or window.find(_REFERENCE_QUOTES[char], pos + 2, len(mapped_prefix)) >= 0)
             if char in _REFERENCE_PAIRS[opener] and not opens_quote and not _is_reference_joiner(window, pos):
                 if _is_reference_possessive(window, opener, pos, len(mapped_prefix)):
                     continue
@@ -552,7 +569,7 @@ def _get_closed_reference_pairs(window, mapped_prefix, start):
     return pairs
 
 
-def _is_reference_greek_question(window, mapped_prefix):
+def _is_reference_greek_question(window, mapped_prefix, marks):
     """Read the semicolon as a question mark in a Greek clause."""
     index = len(mapped_prefix)
     start = max(0, index - _REFERENCE_LOOKAHEAD)
@@ -564,7 +581,7 @@ def _is_reference_greek_question(window, mapped_prefix):
         # Most clauses end before we reach a closing mark.
         if window[pos] in _REFERENCE_CLOSERS:
             if pairs is None:
-                pairs = _get_closed_reference_pairs(window, mapped_prefix, start)
+                pairs = _get_closed_reference_pairs(window, mapped_prefix, start, marks)
             if pos in pairs:
                 pos = pairs[pos]
                 clause.append(" ")
@@ -589,13 +606,17 @@ def _is_reference_greek_question(window, mapped_prefix):
     return greek * 2 > len(scripts) or (greek * 2 == len(scripts) and scripts[0])
 
 
-def _get_reference_sentence_window(text, window_end):
+def _get_reference_sentence_window(text, window_end, limit):
     """Map punctuation to its role without moving source offsets."""
     window = text[:window_end]
     chars = []
+    marks = []
     quoted = set()
     for i, char in enumerate(window):
         previous = chars[-1] if chars else " "
+        # Recheck only delimiters when a later mark resolves a nested quote.
+        if char in _REFERENCE_PAIRS or char in _REFERENCE_CLOSERS:
+            marks.append(i)
         if char in _STRAIGHT_QUOTES and not _is_reference_joiner(window, i):
             # Close an existing quotation first. Otherwise a bare mark before a
             # word opens it. After a stop a later matching mark can distinguish
@@ -615,7 +636,7 @@ def _get_reference_sentence_window(text, window_end):
             char = "("
         elif previous in _REFERENCE_STOPS + _STOP_EXTEND and _is_reference_extend(char):
             char = _STOP_EXTEND
-        elif (char in _OTHER_SENTENCE_STOPS or (char in ";;" and _is_reference_greek_question(window, chars))) and (
+        elif (char in _OTHER_SENTENCE_STOPS or (char in ";;" and _is_reference_greek_question(window, chars, marks))) and (
                 not _is_reference_joiner(window, i)):
             char = "。"
         elif char in _TOKEN_POINTS:
@@ -626,13 +647,17 @@ def _get_reference_sentence_window(text, window_end):
               (unicodedata.category(char) in {"Pe", "Pf"} or char in "＂＇" or _is_reference_extend(char))):
             char = ")"
         chars.append(char)
+        # A word past the cut ends any stop run and its trailing closers.
+        # Keep the full source window for deciding the roles of earlier marks.
+        if i >= limit and char.isalnum():
+            break
         # Keep a paired closer and any space before it with the stop.
         if window[i] in _REFERENCE_CLOSERS and (char == "(" or previous.isspace()):
             gap = i
             while gap and chars[gap - 1].isspace():
                 gap -= 1
             if (gap and chars[gap - 1] in CLOSERS + _REFERENCE_STOPS + _STOP_EXTEND
-                    and i in _get_closed_reference_pairs(window, chars, max(0, i - _REFERENCE_LOOKAHEAD))):
+                    and i in _get_closed_reference_pairs(window, chars, max(0, i - _REFERENCE_LOOKAHEAD), marks)):
                 chars[gap:] = ")" * (i - gap + 1)
     return "".join(chars)
 
@@ -696,6 +721,21 @@ def _get_reference_starter_context(text, start):
     return "".join(chunks)
 
 
+def _get_reference_option_anchor(text, left):
+    """Look through padding and paired empty brackets before a compact stop."""
+    closers = []
+    while left >= 0:
+        char = text[left]
+        if closers and closers[-1] in _REFERENCE_PAIRS.get(char, ""):
+            closers.pop()
+        elif char in _REFERENCE_CLOSERS:
+            closers.append(char)
+        elif not char.isspace() and not (closers and _is_reference_extend(char)):
+            break
+        left -= 1
+    return left
+
+
 def _is_terminal_reference_stop(text, match, window, stop):
     """Check the source on both sides of a possible sentence end."""
     dot, end = _get_reference_base_end(text, match.start("stop")), match.end()
@@ -711,12 +751,7 @@ def _is_terminal_reference_stop(text, match, window, stop):
         # A fullwidth point can join a dotted code or introduce a fraction like ．５９.
         if stop.endswith(("!", "?", "…", "..")) or (
                 text[match.start()] == "．" and not _is_reference_joiner(text, match.start())):
-            left = dot - 1
-            if stop.endswith(("!", "?")):
-                while left >= 0 and text[left] in _REFERENCE_CLOSERS:
-                    while left and text[left - 1].isspace():
-                        left -= 1
-                    left = _get_reference_base_end(text, left) - 1
+            left = _get_reference_option_anchor(text, dot - 1) if stop.endswith(("!", "?")) else dot - 1
             return left >= 0 and text[left].isalnum() and (
                 _has_compact_reference_neighbor(text, left, -1)
                 or _has_compact_reference_neighbor(text, end, 1))
@@ -737,9 +772,12 @@ def _is_terminal_reference_stop(text, match, window, stop):
             break
         start += 1
     terminal_suffix = _REFERENCE_SUFFIX.search(text, max(0, dot - 3), dot) is not None
-    if (_REFERENCE_RUSSIAN_START.match(text, start, start + _REFERENCE_LOOKAHEAD)
-            and _REFERENCE_RUSSIAN_PREDICATE.search(text, max(0, dot - _REFERENCE_LOOKAHEAD), dot)):
-        return True
+    russian_start = _REFERENCE_RUSSIAN_START.match(text, start, start + _REFERENCE_LOOKAHEAD)
+    if russian_start:
+        predicate = _REFERENCE_RUSSIAN_PREDICATE.search(text, max(0, dot - _REFERENCE_LOOKAHEAD), dot)
+        # A capitalized word at the start of a clause can be a name or an introductory word.
+        if predicate and (not predicate["possible_name"] or russian_start["clause"]):
+            return True
     if terminal_suffix and start < len(text) and (
             text[start] in _INVERTED_STOPS or (text[end].isspace() and text[start].isdecimal())):
         return True
@@ -777,7 +815,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     prefix = text[:max_chars]
     boundary = None
     rejected_ending = None
-    sentence_window = _get_reference_sentence_window(text, len(window))
+    sentence_window = _get_reference_sentence_window(text, len(window), max_chars)
     url_spans = tuple(_get_reference_url_spans(text, len(window)))
     for match in _REFERENCE_END.finditer(sentence_window):
         start, end = match.span()

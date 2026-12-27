@@ -365,6 +365,18 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             ("灯亮了。看'https://example.test/read'再选（ A ）!", "3/4到达。",
              "灯亮了。看'https://example.test/read'再选（ A ）!"),
             ("Wait. Choose ( A )!", "3/4 complete.", "Wait."),
+            ("等等。她问 „ Θέλεις καφέ; “", "然后走吧。", "等等。她问 „ Θέλεις καφέ; “"),
+            ("Стой. Он уже доц.", " Завтра он выступает.", "Стой. Он уже доц."),
+            ("Стой. Павел стал проф.", " Завтра он выступает.", "Стой. Павел стал проф."),
+            ("Стой. Ольга — доц.", " Мария тоже преподаёт.", "Стой. Ольга — доц."),
+            ("Стой. На встрече был проф.", " Там из Москвы.", "Стой."),
+            ("Стой. Следующий — доц.", " Там из Казани.", "Стой."),
+            ("灯亮了。打开https://example.test/D'東京?", "2026-04?语言.代码=中文。", "灯亮了。"),
+            ("灯亮了。打开https://example.test/D'東京?", "2026?%E8%AF%AD=zh。", "灯亮了。"),
+            ("灯亮了。打开www.example.test?q=D'東京?", "18:20??cafe\u0301=oui。", "灯亮了。"),
+            ("灯亮了。再选（ A ） ?", "3/4到达。", "灯亮了。再选（ A ） ?"),
+            ("灯亮了。再选（ ）!", "3/4到达。", "灯亮了。再选（ ）!"),
+            ("灯亮了。再选［（ ）］!", "3/4到达。", "灯亮了。再选［（ ）］!"),
             ("Wait. Press A.", " He's " + " " * 270 + "waiting for us.", "Wait. Press A."),
             ("Wait. I met Dr. A.", " He’s missing " + " " * 270 + "deputy.", "Wait."),
             ("灯亮了。先选A…", "3分钟后见。", "灯亮了。先选A…"),
@@ -1657,17 +1669,31 @@ class PersonaRefCandidateRules(unittest.TestCase):
 
     def test_russian_titles_need_a_predicate_before_a_sentence_starter(self):
         for phrase in ("Он уже проф.", "Он давно уже доц.", "Она теперь акад.", "Он — проф.", "Она — доц.",
-                       "Он проф.", "Она доц.", "Они акад.", "Он стал проф.", "Она была доц.", "Они были проф."):
+                       "Он проф.", "Она доц.", "Они акад.", "Он стал проф.", "Она была доц.", "Они были проф.",
+                       "Я уже проф.", "Ты ещё доц.", "Мы были доц.", "Вы стали проф.", "Она давно уже была акад."):
             prefix = "Стой. " + phrase
-            for sentence in ("Сегодня он выступает.", "Почему он ушёл?", "Мария тоже преподаёт.", "Там тихо."):
+            for sentence in ("Сегодня он выступает.", "Почему он ушёл?", "Мария тоже преподаёт.", "Там тихо.",
+                             "Завтра начнём.", "Вчера приехали.", "Я знаю.", "Ты уверен?", "Зачем спешить?",
+                             "Кто пришёл?", "Что случилось?", "Где она?", "Когда начнём?", "Как дела?",
+                             "Куда идём?", "Откуда знаешь?"):
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + " " + sentence, len(prefix), latest_boundary=True), (prefix, sentence))
+        for phrase in ("Павел стал проф.", "Ольга — доц.", "Иван был акад."):
+            prefix = "Стой. " + phrase
+            for sentence in ("Завтра он выступает.", "Вчера мы узнали.", "Мария тоже преподаёт.",
+                             "Там тихо.", "Здесь светло!"):
                 self.assertEqual(prefix, validation.get_bounded_sample(
                     prefix + " " + sentence, len(prefix), latest_boundary=True), (prefix, sentence))
         for phrase in ("Он теперь проф.", "Он — доц.", "Он стал акад."):
             prefix = "Стой. " + phrase
-            self.assertEqual("Стой.", validation.get_bounded_sample(
-                prefix + " Иванов, мой коллега.", len(prefix), latest_boundary=True), prefix)
+            for name in ("Иванов", "Яшин", "Онегин", "Тамм"):
+                self.assertEqual("Стой.", validation.get_bounded_sample(
+                    prefix + " " + name + ", мой коллега.", len(prefix), latest_boundary=True), (prefix, name))
         for phrase, name in (("Спроси у проф.", "Там о проекте."), ("Отнеси доц.", "Тамму письмо."),
-                             ("Позвони акад.", "Там сегодня.")):
+                             ("Позвони акад.", "Там сегодня."), ("На встрече был проф.", "Там из Москвы."),
+                             ("Следующий — доц.", "Там из Казани."), ("Здесь был проф.", "Там из Омска."),
+                             ("Здесь и проф.", "Мария тоже ждёт."), ("Мы встретили проф.", "Там на вокзале."),
+                             ("После Марии был проф.", "Там тоже в очках.")):
             prefix = "Стой. " + phrase
             self.assertEqual("Стой.", validation.get_bounded_sample(
                 prefix + " " + name, len(prefix), latest_boundary=True), (prefix, name))
@@ -1718,20 +1744,23 @@ class PersonaRefCandidateRules(unittest.TestCase):
             for path in ("/D'東京?", "?q=D'東京?", "/D'東京(book)/read?"):
                 prefix = "灯亮了。打开" + host + path
                 for value in ("2026-04", "2026/04", "2026.04", "2026-04-03", "2026?lang=ja", "2026?语言=中文",
-                              "2026/04?γλώσσα=el", "2026.04?lang-code=ru", "2026?_lang=ja", "2026-04#view"):
+                              "2026/04?γλώσσα=el", "2026.04?lang-code=ru", "2026?_lang=ja", "2026-04#view",
+                              "2026/04?2name=ja", "2026-04?语言.代码=中文", "2026??语言=中文", "18:20", "18:20:05",
+                              "2026?%E8%AF%AD=zh", "2026/04?cafe\u0301=oui", "18:20??re\u0301gion=ca", "2name=ja"):
                     text = prefix + value + "。"
                     self.assertEqual("灯亮了。", validation.get_bounded_sample(
                         text, len(prefix), latest_boundary=True), text)
                     self.assertEqual([len(text) - 1], [end for _, end in validation._get_reference_url_spans(
                         text, len(text))], text)
             prefix = "灯亮了。看" + host + "/read'再选A?"
-            for prose in ("3/4到达。", "3.5分钟后见。", "3-4天后见。", "3?再选B。"):
+            for prose in ("3/4到达。", "3.5分钟后见。", "3-4天后见。", "3?再选B。", "18:20出发。", "3??再选B。"):
                 self.assertEqual(prefix, validation.get_bounded_sample(
                     prefix + prose, len(prefix), latest_boundary=True), prose)
 
     def test_compact_options_can_close_before_a_question_or_exclamation(self):
         for option in ("(A)", "「A」", "“A”", "（A）", "‘A’", "«A»", "「(A)」", "„A“", '"A"', "(A\u0301)",
-                       "（ A ）", "( A )", "「 A 」", "“ A ”", "「 ( A\u0301 ) 」", "( A\u00a0\u202f)"):
+                       "（ A ）", "( A )", "「 A 」", "“ A ”", "「 ( A\u0301 ) 」", "( A\u00a0\u202f)", "［（ ）］",
+                       "（ A ） ", " [ B ]\u202f", "（ ）", "［（ ）］  ", "「( A\u0301 )」\u00a0", "“ ” "):
             for stop in "?!":
                 prefix = "灯亮了。看'https://example.test/read'再选" + option + stop
                 self.assertEqual(prefix, validation.get_bounded_sample(
@@ -1758,6 +1787,28 @@ class PersonaRefCandidateRules(unittest.TestCase):
         question = f"Wait. She asked {opening}{gap}Θέλεις καφέ{stop}{gap}{closing}"
         self.assertEqual(question, validation.get_bounded_sample(
             question + " Then we left.", len(question), latest_boundary=True))
+
+    @given(st.sampled_from((("„", "“", "”"), ("‚", "‘", "’"))), st.sampled_from((" ", "  ", "\u00a0", "\u202f")),
+           st.sampled_from((";", ";")), st.sampled_from(("然后走吧。", "次に戻った。", "다음에 봐요.")))
+    @example(("„", "“", "”"), " ", ";", "然后走吧。")
+    def test_spaced_low_high_quotes_close_before_compact_narration(self, marks, gap, stop, continuation):
+        opening, closing, inner_closing = marks
+        for question in (f"Θέλεις καφέ{stop}", f"Θέλεις {closing}coffee{inner_closing}{stop}",
+                         f"Θέλεις {closing}牛奶{inner_closing}{stop}", f"Θέλεις ({closing} coffee {inner_closing}){stop}"):
+            through_stop = f"等等。她问 {opening}{gap}{question}"
+            prefix = through_stop + gap + closing
+            text = prefix + continuation
+            self.assertEqual(prefix, validation.get_bounded_sample(text, len(prefix), latest_boundary=True))
+            self.assertEqual("等等。", validation.get_bounded_sample(text, len(prefix) - 1, latest_boundary=True))
+            self.assertEqual("等等。", validation.get_bounded_sample(text, len(through_stop), latest_boundary=True))
+
+    def test_spaced_closer_keeps_the_opener_at_the_edge_of_the_window(self):
+        clause = "„ Θέλεις καφέ;"
+        prefix = "等等。她问 " + clause.ljust(validation._REFERENCE_LOOKAHEAD) + "“"
+        text = prefix + "然后走吧。"
+        self.assertEqual(prefix, validation.get_bounded_sample(text, len(prefix), latest_boundary=True))
+        self.assertEqual("等等。", validation.get_bounded_sample(
+            text, len(prefix) - 2, latest_boundary=True))
 
     def test_attached_quote_can_close_beyond_sentence_lookahead(self):
         prefix = "Wait. Press A."

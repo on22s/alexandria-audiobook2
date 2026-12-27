@@ -17155,6 +17155,8 @@
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_russian_titles_need_a_predicate_before_a_sentence_starter"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_sentence_can_end_with_an_initial_before_a_clear_starter"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_sentence_ends_wrap_initials_abbreviations_and_numbers"
+    , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_spaced_closer_keeps_the_opener_at_the_edge_of_the_window"
+    , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_spaced_low_high_quotes_close_before_compact_narration"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_spoken_budget_keeps_the_last_complete_token_before_punctuation"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_url_guard_ends_at_prose_delimiters_but_keeps_queries"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_url_punctuation_can_belong_to_the_path_or_to_the_surrounding_prose"
