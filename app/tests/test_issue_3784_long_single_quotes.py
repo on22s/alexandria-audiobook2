@@ -3,6 +3,8 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
+import aisha_dash_dialogue
+import aisha_quote_conventions
 import dialogue_spans
 import lazy_regex
 import pass_quality as pq
@@ -188,6 +190,8 @@ class LongSingleQuotesTests(Step1TestCase):
         # Counted, because a slow computer once failed the same test with a time limit.
         # Warm lazy regexes first so a cold compile never inflates the short count.
         lazy_regex.compile_all(pq)
+        lazy_regex.compile_all(aisha_quote_conventions)
+        lazy_regex.compile_all(aisha_dash_dialogue)
         lazy_regex.compile_all(dialogue_spans)
         for piece in ("‘ab ", "‘The boys’ boats\n\n", "‘" + WALK, "'tis ‘so ", "‘a “b” c\n\n", "‘a “…” b\n\n", "‘…’ ‘x ",
                       "‘heaps’ of ", "‘The boys’ boats, ‘so.’\n\n"):

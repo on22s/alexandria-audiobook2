@@ -7,6 +7,7 @@ from unittest import mock
 
 from hypothesis import example, given, strategies as st
 
+import aisha_dash_dialogue
 import dialogue_spans as ds
 import generate_script as gs
 import pass_quality as pq
@@ -2986,14 +2987,14 @@ class ContextualDashResumeTests(unittest.TestCase):
             self.assertEqual(["“Go!”", f"Tom said. {row * count}".strip(), "“Now!”"], [line[a:b] for _, a, b in parts])
 
         read = []
-        pattern = ds._DASH_WORK_TITLE_LEAD
+        pattern = aisha_dash_dialogue._DASH_WORK_TITLE_LEAD
 
         class Lead:
             def search(self, text, start=0, end=None):
                 read.append((len(text) if end is None else end) - start)
                 return pattern.search(text, start, len(text) if end is None else end)
 
-        with mock.patch.object(ds, "_DASH_WORK_TITLE_LEAD", Lead()):
+        with mock.patch.object(aisha_dash_dialogue, "_DASH_WORK_TITLE_LEAD", Lead()):
             pq._get_dash_line_reading(line, 0, len(line))
         self.assertLess(sum(read), 3 * len(line))
 

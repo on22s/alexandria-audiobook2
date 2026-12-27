@@ -17,6 +17,8 @@ from unittest.mock import patch
 
 from hypothesis import given, strategies as st
 
+import aisha_dash_dialogue
+import aisha_quote_conventions
 import dialogue_spans
 import lazy_regex
 import pass_quality
@@ -206,7 +208,9 @@ class LazyRegexTests(unittest.TestCase):
 
     def test_g1_compile_all_verifies_deferred_modules_and_metadata(self):
         for mod, expected_min in (
-            (dialogue_spans, 65),
+            (aisha_quote_conventions, 20),
+            (aisha_dash_dialogue, 35),
+            (dialogue_spans, 30),
             (pass_quality, 600),
             (qwen_align, 60),
             (speaker_identity, 35),
@@ -270,7 +274,7 @@ class LazyRegexTests(unittest.TestCase):
         env.pop("PYTHONOPTIMIZE", None)
         probe = """
 import json, types
-import app, dialogue_spans, lazy_regex, pass_quality, qwen_align, speaker_identity
+import app, aisha_dash_dialogue, aisha_quote_conventions, dialogue_spans, lazy_regex, pass_quality, qwen_align, speaker_identity
 
 def find_lazy(mod):
     found, seen, stack = [], set(), [mod]
@@ -296,7 +300,7 @@ def find_lazy(mod):
     return found
 
 stats = {}
-for mod in (dialogue_spans, pass_quality, qwen_align, speaker_identity):
+for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans, pass_quality, qwen_align, speaker_identity):
     pats = find_lazy(mod)
     stats[mod.__name__] = {
         'total': len(pats),
@@ -317,7 +321,9 @@ print(json.dumps(stats))
 
         stats = json.loads(done.stdout.strip().splitlines()[-1])
         for name, expected_min in (
-            ("dialogue_spans", 65),
+            ("aisha_quote_conventions", 20),
+            ("aisha_dash_dialogue", 35),
+            ("dialogue_spans", 30),
             ("pass_quality", 600),
             ("qwen_align", 60),
             ("speaker_identity", 35),
@@ -331,7 +337,7 @@ print(json.dumps(stats))
         env.pop("PYTHONPATH", None)
         env.pop("PYTHONOPTIMIZE", None)
         probe = """
-import dialogue_spans, importlib, json, types
+import aisha_dash_dialogue, aisha_quote_conventions, dialogue_spans, importlib, json, types
 import lazy_regex, qwen_align, speaker_identity
 
 def find_lazy(mod):
@@ -358,7 +364,7 @@ def find_lazy(mod):
     return found
 
 stats = {}
-for mod in (dialogue_spans, qwen_align, speaker_identity):
+for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans, qwen_align, speaker_identity):
     pats = find_lazy(mod)
     stats[mod.__name__] = {
         'total': len(pats),
@@ -367,6 +373,8 @@ for mod in (dialogue_spans, qwen_align, speaker_identity):
 
 reloaded = importlib.reload(lazy_regex)
 assert reloaded is lazy_regex
+assert importlib.reload(aisha_quote_conventions) is aisha_quote_conventions
+assert importlib.reload(aisha_dash_dialogue) is aisha_dash_dialogue
 assert importlib.reload(dialogue_spans) is dialogue_spans
 assert importlib.reload(qwen_align) is qwen_align
 assert importlib.reload(speaker_identity) is speaker_identity
@@ -384,7 +392,11 @@ print(json.dumps(stats))
         import json
 
         stats = json.loads(done.stdout.strip())
-        self.assertGreaterEqual(stats["dialogue_spans"]["total"], 65)
+        self.assertGreaterEqual(stats["aisha_quote_conventions"]["total"], 20)
+        self.assertEqual(0, stats["aisha_quote_conventions"]["compiled"])
+        self.assertGreaterEqual(stats["aisha_dash_dialogue"]["total"], 35)
+        self.assertEqual(0, stats["aisha_dash_dialogue"]["compiled"])
+        self.assertGreaterEqual(stats["dialogue_spans"]["total"], 30)
         self.assertEqual(0, stats["dialogue_spans"]["compiled"])
         self.assertGreaterEqual(stats["qwen_align"]["total"], 60)
         self.assertEqual(0, stats["qwen_align"]["compiled"])
