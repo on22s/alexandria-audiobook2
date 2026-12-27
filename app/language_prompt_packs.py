@@ -1114,10 +1114,11 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
         rivals -= {"е", "се", "си", "че", "било"} | _BG_SHARED
     # Bulgarian spellings carry more weight than shared vocabulary. Require
     # extra Russian vocabulary as well, so a short mixed clause stays off.
-    # Dialogue can contain a dialect word shared with another language.
-    # Discount one such word only with independent Russian evidence.
+    # A lone stopword can be shared too. Require more lexical evidence
+    # unless the rival is a shared form used in Russian dialogue.
     if (
         len(rivals) == 1 and stops and "и" in sample
+        and (len(stops) >= 2 or stops & marked or rivals <= {"што", "нешто"})
         and not _SHORT_QUOTE_RE.search(sample)
         and any(_RU_SPELLING_RE.search(w) for w in marked)
     ):
@@ -1180,8 +1181,12 @@ def _has_latin_competitor(sample: str, words: list[str], winner: str, score: flo
         palatals = {w for w in vocab if "ñ" in w or "ll" in w}
         rivals = (vocab & _GALICIAN) | inflected | {w for w in vocab if w.endswith("án")}
         # A surname ending in -án cannot corroborate another foreign name.
-        if inflected:
+        # The Galician article in é un can corroborate a palatal spelling.
+        article_with_copula = bool(palatals and re.search(r"\bé\s+un\b", prose))
+        if inflected or article_with_copula:
             rivals.update(palatals)
+        if article_with_copula:
+            rivals.add("un")
         if rivals:
             rivals.update(vocab & _GL_AMBIGUOUS)
         support.update(w for w in vocab - palatals if re.search(r"[ãõç]|lh|(?:[aei]ram|[ai]am)$", w))
@@ -1190,6 +1195,10 @@ def _has_latin_competitor(sample: str, words: list[str], winner: str, score: flo
         rivals = vocab & (_CATALAN - shared)
         if winner != "es":
             rivals.update(w for w in vocab if re.search(r"(?:ció|cions|eixen|íssim)$", w))
+        elif rivals:
+            # Corroborate Catalan vocabulary with spellings outside
+            # standard Spanish. A foreign name alone is insufficient.
+            rivals.update(w for w in vocab if re.search(r"[àèòç]|(?:ació|cions)$", w))
         support.update(vocab & (_LATIN_STOPWORDS[winner] - shared - rivals))
         if winner == "es":
             # Pare can be a Spanish verb. The noun with an article is
@@ -1284,7 +1293,18 @@ def detect_book_language(text: str | None) -> str:
         narration = _SHORT_QUOTE_RE.sub(" ", lowered)
         # An inscription after a colon need not have quotation marks.
         if narration == lowered:
-            narration = re.sub(r":[^:!?.]{1,160}(?=[!?.]|$)", " ", narration)
+            after_colon = r":[^:!?.]{1,160}(?=[!?.]|$)"
+            outside_colon = re.sub(after_colon, " ", lowered)
+            outside_words = set(_WORD_RE.findall(outside_colon))
+            # A colon can also introduce the narrator's explanation.
+            if len(outside_words & (_RU_STOPWORDS - _RU_BG_SHARED_STOPS)) >= 3:
+                narration = outside_colon
+            else:
+                narration = re.sub(
+                    r"(\bнаписано\b[^:!?.]{0,160})" + after_colon,
+                    r"\1 ",
+                    lowered,
+                )
         return "ru" if narration != lowered and _has_russian_evidence(narration, including_quotes=lowered) else ""
 
     if counts["latin"] / total < 0.75:

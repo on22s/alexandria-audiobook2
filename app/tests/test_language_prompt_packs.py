@@ -432,6 +432,23 @@ class AutoDetectorTests(unittest.TestCase):
             "A luz do sol batia na parede.",
         )
 
+    def test_galician_article_and_palatal_spelling_outweigh_shared_portuguese_words(self):
+        for text in (
+            "O castelo da vila é un símbolo da comarca. Os barcos do porto pasan ao lado das illas.",
+            "O mapa da vila é un recordo da viaxe. Os nomes dos camiños figuran no reverso do papel.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants(
+            "pt", "O autor da carta é um amigo de Peña. Os retratos de Miller ficam na sala da casa.",
+        )
+        self._assert_auto_variants("pt", "O filho de Miller é universitário. Os livros ficam na mesa da sala.")
+        self._assert_auto_variants(
+            "pt", "O filho de Miller e Bellini é universitário. Os livros ficam na sala da casa.",
+        )
+        self._assert_auto_variants(
+            "pt", "O título do livro é Un verán de sol. Os mapas da vila ficam na mesa da sala.",
+        )
+
     def test_portuguese_names_can_share_galician_spellings(self):
         for text in (
             "Na sala da casa dos avós, Iván Bellini deixou os sapatos ao lado da porta.",
@@ -743,6 +760,18 @@ class AutoDetectorTests(unittest.TestCase):
             "es", "Los caminos de Son Valls y Son Ferrer son muy largos. El primero pasa por el pueblo.",
         )
 
+    def test_catalan_spelling_needs_catalan_vocabulary_in_spanish_prose(self):
+        for purpose in (
+            "agafar el transatlàntic", "prendre un cafè", "visitar el port històric",
+            "travessar el braç de mar", "visitar la nova estació", "visitar les exposicions",
+        ):
+            self._assert_auto_variants(
+                "off", f"El tren del matí arriba al port. Els viatgers baixen del tren per {purpose}.",
+            )
+        self._assert_auto_variants(
+            "es", "El mapa de Lluçà ocupa el centro del mural. El de Vallès ocupa un lateral.",
+        )
+
     def test_portuguese_loans_and_hausa_names_need_context(self):
         for text in (
             "O sushi da cidade fica na mesa, mas o sashimi da casa sai quente.",
@@ -892,6 +921,17 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             self._assert_auto_variants("off", text)
 
+    def test_kyrgyz_postposition_with_one_shared_word_is_not_russian_dialogue(self):
+        self._assert_auto_variants("off", "Биз Асан менен базарга бардык. Жолдо алма же алмурут сатып алдык.")
+        self._assert_auto_variants("off", "Атам менен базарга бардым. Ал мага китеп же калем сатып берди.")
+        for text in (
+            "— Што за шум? — крикнул я из окна. Рыбак поднял голову.",
+            "— Нешто замёрз? — окликнул я рыбака. Старик кивнул.",
+            "— Знам я его повадки, — проворчал старый рыбак и отвернулся.",
+            "— Знам, ты забыл ключи, — усмехнулся старик.",
+        ):
+            self._assert_auto_variants("ru", text)
+
     def test_bulgarian_dialogue_can_use_two_shared_prepositions(self):
         self._assert_auto_variants(
             "off", "— От гарата ли идваш? — Не, от пазара. — Между двата моста ли мина? — Точно оттам.",
@@ -973,6 +1013,19 @@ class AutoDetectorTests(unittest.TestCase):
     def test_colon_does_not_hide_cyrillic_rival_from_ambiguous_narration(self):
         self._assert_auto_variants("off", "Вчера около дома беше тихо: това е обичайно за нашия квартал.")
         self._assert_auto_variants("ru", "Всё это было написано на вывеске: Това е написано за децата.")
+
+    def test_bulgarian_explanation_after_a_colon_is_not_an_inscription(self):
+        for text in (
+            "Вчера около дома цареше тишина: всички бяха заминали за града. Реката шумеше в далечината.",
+            "Вчера вечер около дома стана тихо: всички бяха заспали. Котката спеше до печката.",
+            "Вчера около дома стана тихо: всички бяха заспали. На вратата остана само едно име, написано с молив.",
+            "На брега останаха два коня и три лодки: всички бяха заминали за града.",
+            "Писмото написано. Вчера около дома: това е обичайно за града.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Он замер у двери. На доске написано мелом: Входът е от другата страна.")
+        self._assert_auto_variants("ru", "Написано было на двери: Входът е от другата страна.")
+        self._assert_auto_variants("ru", "Я уже знал его ответ: Тук няма място за всички. Старик вздохнул.")
 
     def test_russian_plural_predicates_support_short_statements(self):
         for text in (
