@@ -14,6 +14,7 @@ from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile
 import cast_list
+import paul_cast_parsing
 import speaker_identity
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "faker_names.json"
@@ -101,7 +102,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
             variant = "\u00ad" + variant + "\u2060"
         variant = f"{pad}{variant}{pad}"
         self.assertIs(True, speaker_identity.is_group_speaker_label(variant), variant)
-        self.assertIs(True, cast_list._is_cast_group_or_plural_label(variant), variant)
+        self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(variant), variant)
         self.assertIs(False, speaker_identity.is_speaker_merge_allowed(variant, pair[0]), (variant, pair[0]))
         self.assertIs(False, speaker_identity.is_speaker_merge_allowed(pair[0], variant), (pair[0], variant))
         merged, dropped, _ = cast_list.merge_cast_window([], [{"name": variant, "aliases": pair}])
@@ -134,7 +135,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
             variant = "\u00ad" + variant + "\u2060"
         variant = f"{pad}{variant}{pad}"
         self.assertIs(False, speaker_identity.is_group_speaker_label(variant), variant)
-        self.assertIs(False, cast_list._is_cast_group_or_plural_label(variant), variant)
+        self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(variant), variant)
         self.assertIs(True, speaker_identity.is_speaker_merge_allowed(variant, "ALIAS"), variant)
 
     @given(count=st.sampled_from(("两位", "兩位", "三名", "几个", "一群")),
@@ -145,7 +146,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     def test_mandarin_count_stops_at_a_possessor(self, count, adjective, owner, head):
         people = count + adjective + owner
         person = people + "的" + head
-        for guard in (speaker_identity.is_group_speaker_label, cast_list._is_cast_group_or_plural_label):
+        for guard in (speaker_identity.is_group_speaker_label, paul_cast_parsing._is_cast_group_or_plural_label):
             self.assertTrue(guard(people), people)
             self.assertFalse(guard(person), person)
             self.assertTrue(guard(person + "们"), person)
@@ -161,7 +162,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
             text = text.upper() if upper else text
             return unicodedata.normalize("NFD", text) if use_nfd else text
         one, both = get_label(f"{number}-й {noun}"), get_label(f"{number}-й {noun} и {number + 1}-й {noun}")
-        for guard in (speaker_identity.is_group_speaker_label, cast_list._is_cast_group_or_plural_label):
+        for guard in (speaker_identity.is_group_speaker_label, paul_cast_parsing._is_cast_group_or_plural_label):
             self.assertFalse(guard(one), one)
             self.assertTrue(guard(both), both)
 
@@ -171,7 +172,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     @example(noun="观众", one="一名", many="两名", adjective="")
     @example(noun="观众", one="一位", many="两位", adjective="又高又瘦的")
     def test_a_count_of_one_wins_over_a_crowd_noun(self, noun, one, many, adjective):
-        for guard in (speaker_identity.is_group_speaker_label, cast_list._is_cast_group_or_plural_label):
+        for guard in (speaker_identity.is_group_speaker_label, paul_cast_parsing._is_cast_group_or_plural_label):
             self.assertFalse(guard(one + adjective + noun), one + adjective + noun)
             self.assertTrue(guard(many + adjective + noun), many + adjective + noun)
             self.assertTrue(guard(noun), noun)
@@ -190,20 +191,20 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     def test_joined_cjk_names_always_blocked_in_both_helpers(self, left, right, sep):
         label = f"{left}{sep}{right}"
         self.assertIs(True, speaker_identity.is_group_speaker_label(label), label)
-        self.assertIs(True, cast_list._is_cast_group_or_plural_label(label), label)
+        self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(label), label)
 
     @given(left=CHINESE_NAMES_ST, right=CHINESE_NAMES_ST, sep=st.sampled_from("和与跟及"))
     @example(left="张三", right="李四", sep="和")
     @example(left="林平", right="李文", sep="和")
     def test_joined_chinese_names_always_blocked(self, left, right, sep):
         self.assertIs(True, speaker_identity.is_group_speaker_label(left + sep + right))
-        self.assertIs(True, cast_list._is_cast_group_or_plural_label(left + sep + right))
+        self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(left + sep + right))
 
     @given(family=JAPANESE_NAMES_ST, given_name=st.sampled_from(("和佳奈", "和歌子", "和一郎", "与次郎", "与三郎")))
     @example(family="佐々木", given_name="与次郎")
     def test_japanese_given_names_with_a_joining_character_stay_unblocked(self, family, given_name):
         self.assertIs(False, speaker_identity.is_group_speaker_label(family + given_name))
-        self.assertIs(False, cast_list._is_cast_group_or_plural_label(family + given_name))
+        self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(family + given_name))
 
     @given(parts=st.lists(KATAKANA_PART_ST, min_size=2, max_size=3), initial=st.sampled_from(("", "H・", "J・R・")),
            title=st.sampled_from(("", "氏", "さん", "教授", "伯爵", "嬢")))
@@ -213,7 +214,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     def test_katakana_foreign_names_with_middle_dot_stay_unblocked(self, parts, initial, title):
         label = parts[0] + "・" + initial + "・".join(parts[1:]) + title
         self.assertIs(False, speaker_identity.is_group_speaker_label(label), label)
-        self.assertIs(False, cast_list._is_cast_group_or_plural_label(label), label)
+        self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(label), label)
 
     @given(
         label=st.one_of(MULTILINGUAL_GROUPS_ST, SINGLE_NAMES_ST),
@@ -226,7 +227,7 @@ class MultilingualCastGroupPropertyTests(unittest.TestCase):
     def test_single_source_agreement_and_case_invariance(self, label, case_mode):
         transformed = label.lower() if case_mode == "lower" else label.upper() if case_mode == "upper" else label
         si_result = speaker_identity.is_group_speaker_label(transformed)
-        cl_result = cast_list._is_cast_group_or_plural_label(transformed)
+        cl_result = paul_cast_parsing._is_cast_group_or_plural_label(transformed)
         self.assertEqual(speaker_identity.is_group_speaker_label(label), si_result, transformed)
         if si_result:
             self.assertIs(True, cl_result, transformed)

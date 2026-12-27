@@ -10,8 +10,11 @@ from itertools import permutations, product
 from pathlib import Path
 from unittest.mock import patch
 
-from cast_list import (_ATTESTATION_TOKEN_CACHE, _get_attestation_tokens, get_cast_attested_in_source,
-                       get_cast_without_chance_joins)
+import paul_cast_identity
+import paul_cast_names
+from cast_list import get_cast_attested_in_source, get_cast_without_chance_joins
+from paul_cast_names import _ATTESTATION_TOKEN_CACHE, _get_attestation_tokens
+from tests.refactor_patch_helpers import patch_family
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
 
@@ -172,7 +175,7 @@ class ChanceJoinTests(unittest.TestCase):
             kept, dropped, refused = get_cast_attested_in_source(cast, part, **kwargs)
             return kept, dropped, refused + [("TOM", "not attested in source text")] * ("Window 0" in part)
 
-        with patch("cast_list.get_cast_attested_in_source", side_effect=refuse_tom_once):
+        with patch("paul_cast_parts.get_cast_attested_in_source", side_effect=refuse_tom_once):
             self.build([[("TOM", [YARD])], [(YARD, ["HARRY"])], []], text)
         self.assertEqual(moves, [line for line in self.log.getvalue().splitlines() if line.startswith("Moved")])
         self.assertNotIn("Dropped", self.log.getvalue())
@@ -371,7 +374,7 @@ class ChanceJoinTests(unittest.TestCase):
         before = json.dumps([cast, dropped, rows])
         got, report = get_cast_without_chance_joins(cast, dropped, [rows], text)
         self.assertEqual((3, 3, before), (len(got), len(report), json.dumps([cast, dropped, rows])))
-        with patch("cast_list._get_label_style") as style:
+        with patch_family((paul_cast_names, paul_cast_identity), "_get_label_style") as style:
             self.assertEqual((cast, dropped), get_cast_without_chance_joins(cast, dropped, [cast], text))
         style.assert_not_called()
 
