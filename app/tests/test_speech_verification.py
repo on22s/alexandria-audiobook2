@@ -1,5 +1,6 @@
 """Finished-byte binding, distinct confirmation and explicit unavailable/cancel paths."""
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -38,6 +39,300 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.transcribe.side_effect = [{'transcription': [{'text': value}]} for value in
                                        [primary, confirmation if confirmation is not None else primary]]
         return verify_finished_speech(self.audio, text, 'English', {}, {})
+
+    def _prepare_render_verification(self):
+        import hashlib
+        from project import ProjectManager
+        from tests.test_speech_verification_receipt import get_identity
+
+        def identity(runtime, role, cancel):
+            result = get_identity(role)
+            result['decoder']['resolved_path'] = shutil.which('ffmpeg')
+            return result
+        self.identity.side_effect = identity
+        self.manager = ProjectManager(self.root)
+        data = self.audio.read_bytes()
+        self.audio_identity = dict(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+
+    def _assert_render_verdict(self, source, preparation, transcript, status):
+        from speech_verification_receipt import SpeechContentMismatchError
+        text = preparation['text']
+        chunk = dict(uid='line', text=source, _speech_verification_admission=dict(policy={}, book_token='a'*64),
+            _speech_input=dict(version=1,text=text,language='English',provenance='fixture',audio=self.audio_identity))
+        self.transcribe.reset_mock()
+        self.transcribe.return_value = {'transcription': [{'text': transcript}]}
+        if status == 'corroborated_content_difference':
+            with self.assertRaises(SpeechContentMismatchError) as rejected:
+                self.manager._verify_generated_chunk_speech(chunk, self.audio, self.audio, preparation, 'take')
+            receipt = rejected.exception.receipt
+            self.assertEqual(1, receipt['corroborated_region_count'])
+            self.assertEqual(2, self.transcribe.call_count)
+        else:
+            receipt, _ = self.manager._verify_generated_chunk_speech(chunk, self.audio, self.audio, preparation, 'take')
+            self.assertEqual(1, self.transcribe.call_count)
+        self.assertEqual(status, receipt['status'])
+        self.assertEqual(text, receipt['expected_text'])
+        self.assertEqual(self.audio_identity, receipt['audio'])
+
+    def test_render_currency_qualifier_and_comma_readings(self):
+        if not is_close_owned_cpu_asr_supported(): return
+        from speech_text import get_speech_normalization
+
+        self._prepare_render_verification()
+        amount = 'The broker earned {} at the market that afternoon.'
+        comma = 'The auction ended at five, British pounds were all she carried home.'
+        stopped = 'The auction ended at £five. Were all she carried home.'
+        mismatch = 'corroborated_content_difference'
+        for source, heard, status in (
+                (amount.format('US$5 million'), amount.format('5 million U.S. dollars'), 'review'),
+                (amount.format('US$5 million'), amount.format('5 million u.s. dollars'), 'review'),
+                (amount.format('5 million U.S. dollars'), amount.format('US$5 million'), 'review'),
+                (amount.format('CAD$5 million'), amount.format('5 million U.S. dollars'), mismatch),
+                (amount.format('£5 million'), amount.format('5 million U.S. dollars'), mismatch),
+                (amount.format('5 million U.S. dollars'), amount.format('CAD$5 million'), mismatch),
+                (amount.format('US$5 million'), amount.format('5 million. U.S. dollars'), mismatch),
+                (amount.format('US$5 million'), amount.format('5 million U. S. dollars'), 'review'),
+                (amount.format('5 million, British pounds'), amount.format('£5 million'), 'review'),
+                (amount.format('£5 million'), amount.format('5 million, British pounds'), 'review'),
+                (comma, stopped, mismatch), (stopped, comma, mismatch),
+                (comma.replace(', British', ', [music.] British'), stopped, mismatch),
+                (stopped, comma.replace(', British', ', [music.] British'), mismatch)):
+            for prepared in (False, True):
+                with self.subTest(source=source, heard=heard, prepared=prepared):
+                    preparation = (get_speech_normalization(source) if prepared else
+                                   {'text': source, 'transformations': []})
+                    self._assert_render_verdict(source, preparation, heard, status)
+
+    def test_currency_confirmation_compares_spoken_words_across_sound_notes(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        from speech_text import get_speech_normalization
+
+        expected = 'The auction ended at £five. Were all she carried home.'
+        first = 'The auction ended at five, [music.] British pounds were all she carried home.'
+        second = 'The auction ended at five, British pounds [pause] were all she carried home.'
+        wrapped = 'The auction ended at five, (British pounds) were all she carried home.'
+        for source in (expected, expected.replace('five.', 'five·')):
+            preparation = get_speech_normalization(source)
+            for primary, confirmation in ((first, second), (wrapped, first)):
+                with self.subTest(source=source, primary=primary, confirmation=confirmation):
+                    self.transcribe.side_effect = [{'transcription': [{'text': line}]}
+                                                   for line in (primary, confirmation)]
+                    report = verify_finished_speech(self.audio, preparation['text'], 'English', {}, {},
+                        source_text=source, transformations=preparation['transformations'])
+                    self.assertEqual('corroborated_content_difference', report['status'])
+                    self.assertEqual(['british', 'pounds'], report['corroborated_regions'][0]['observed_tokens'])
+
+    def test_render_handles_partial_initialism_and_distinct_currency_symbols(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        self._prepare_render_verification()
+        line = 'The broker earned {} at the market that afternoon.'
+        for source, heard, status in (
+                ('US$5 million', '5 million U.S dollars', 'review'),
+                ('5 million U.S dollars', 'US$5 million', 'review'),
+                ('US$5 million', '5 million. U.S dollars', 'corroborated_content_difference'),
+                ('£5 million', '$5 million', 'corroborated_content_difference'),
+                ('€5 million', '£5 million', 'corroborated_content_difference'),
+                ('CAD$5', 'US$5', 'corroborated_content_difference'),
+                ('US$5', '£5', 'corroborated_content_difference'),
+                ('-$5', '-£5', 'corroborated_content_difference'),
+                ('£5 million', '£5 million', 'no_content_candidate')):
+            with self.subTest(source=source, heard=heard):
+                text = line.format(source)
+                self._assert_render_verdict(text, {'text': text, 'transformations': []}, line.format(heard), status)
+
+    def test_confirmation_must_agree_on_the_new_currency(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for first, second, agreed in (('$5', '€5', False), ('$5', '$5', True),
+                                      ('US$5', 'CAD$5', False), ('CAD$5', 'CA$5', True)):
+            with self.subTest(first=first, second=second):
+                self.transcribe.reset_mock()
+                self.transcribe.side_effect = [{'transcription': [{'text': line.format(value)}]}
+                                               for value in (first, second)]
+                report = verify_finished_speech(self.audio, line.format('£5'), 'English', {}, {})
+                self.assertEqual(2, self.transcribe.call_count)
+                self.assertEqual('corroborated_content_difference' if agreed else 'review', report['status'])
+                self.assertEqual(int(agreed), len(report['corroborated_regions']))
+
+    def test_sound_notes_are_diagnostic_only_when_judging_inserted_speech(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The auction ended after lunch {} and the guests left the hall.'
+        text = line.format('')
+        for first, second, note, calls, regions in (
+                ('[door creaks and soft footsteps echo]', '(door creaks and soft footsteps echo)', 'door', 1, 0),
+                ('[music. 5] broken window', 'broken window [pause. 7]', 'music', 2, 1),
+                ('[music. 5] broken window', 'shattered vase [pause. 7]', 'music', 2, 0)):
+            with self.subTest(first=first, second=second):
+                self.transcribe.reset_mock()
+                report = self.run_case(line.format(first), line.format(second), text=text)
+                self.assertEqual(calls, self.transcribe.call_count)
+                self.assertEqual(regions, len(report.get('corroborated_regions', [])))
+                self.assertEqual('corroborated_content_difference' if regions else 'review', report['status'])
+                self.assertIn(note,
+                              report['primary']['comparison']['differences'][0]['observed_tokens'])
+
+    def test_mixed_currency_formats_stay_at_review_in_both_orders(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for symbol, unit in (
+            ('€5', '5 euros'), ('€5', '5 (euros)'), ('CAD$5', '5 C.A dollars'), ('$5', '5 [dollars]'),
+            ('CLP $5', '5 dollars'), ('CAD +$5', '5 dollars'), ('€5 and 50 cents', '5 euros'),
+            ('€5·8', '5 euros'), ('approximately €5', '5 euros'), ('±€5', '5 euros'),
+            ('€5/8', '5 euros'), ('€5 [music] million', '5 euros'), ('€5 [music]/8', '5 euros'),
+            ('€5 ½', '5 euros'), ('€5٫8', '5 euros'), ('€5\u200800\u2008000', '5 euros'),
+            ('€5 through 6', '5 euros'), ('€5 to €6', '5 euros'), ('CÁD $5', '5 dollars'),
+        ):
+            for first, second in ((symbol, unit), (unit, symbol)):
+                with self.subTest(first=first, second=second):
+                    report = self.run_case(line.format(first), line.format(second), text=line.format('£5'))
+                    self.assertEqual('review', report['status'])
+                    self.assertFalse(report.get('corroborated_regions'))
+
+    def test_confirmation_uses_currency_and_position_independently_of_amount_bounds(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for amount, first, second, count in (
+            ('£5', 'CAD +$5', 'AUD +$5', 0),
+            ('£5', 'CLP $5', 'ARS $5', 0),
+            ('£5', '$5 CAD', '$5 USD', 0),
+            ('£5', '€5 and 25 cents', '€5 and 50 cents', 1),
+            ('£5', '±€5', '€5', 1),
+            ('£5', 'approximately €5', '€5', 1),
+            ('£5', 'not more than €5', 'more than €5', 1),
+            ('£5 to £6', '€5 to €-6', '€5 to €+6', 2),
+            ('£5 to £6', '€5 to CAD $6', '€5 to AUD $6', 1),
+        ):
+            for primary, confirmation in ((first, second), (second, first)):
+                with self.subTest(amount=amount, primary=primary, confirmation=confirmation):
+                    report = self.run_case(line.format(primary), line.format(confirmation), text=line.format(amount))
+                    self.assertEqual('corroborated_content_difference' if count else 'review', report['status'])
+                    self.assertEqual(count, len(report.get('corroborated_regions', ())))
+
+    def test_confirmation_checks_both_explicit_currency_range_endpoints(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for first, second, count in (('£5 to €6', '£5 to €6', 1), ('€5 to €6', '€5 to €6', 2),
+                                     ('£5 to €6', '£5 to $6', 0), ('£5 to €6', '£5 to 6 euros', 0)):
+            with self.subTest(first=first, second=second):
+                report = self.run_case(line.format(first), line.format(second), text=line.format('£5 to £6'))
+                self.assertEqual('corroborated_content_difference' if count else 'review', report['status'])
+                self.assertEqual(count, len(report.get('corroborated_regions', ())))
+
+    def test_symbol_swap_round_trips_through_report_and_receipt(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        from editor_poll_snapshot import get_snapshot_digest
+        from speech_verification_compare import get_corroborated_regions
+        from speech_verification_receipt import (get_current_speech_verification_receipt,
+                                                  get_speech_verification_receipt)
+
+        self._prepare_render_verification()
+        line = 'The broker earned {} at the market that afternoon.'
+        source = line.format('£5')
+        report = self.run_case(line.format('€5'), line.format('€5'), text=source)
+        self.assertEqual('corroborated_content_difference', report['status'])
+        replay = json.loads(json.dumps(report, allow_nan=False))
+        regions = get_corroborated_regions(replay['primary']['comparison'], replay['confirmation']['comparison'])
+        self.assertEqual([dict(kind='replace', expected_from=3, expected_to=4,
+                               expected_tokens=['£5'], observed_tokens=['€5'])], regions)
+        self.assertEqual(report['corroborated_regions'], regions)
+        chunk = dict(uid='line', text=source, audio_revision='take')
+        speech_input = dict(text=source, language='English', provenance='fixture')
+        receipt = get_speech_verification_receipt(report, chunk, 'a'*64, 'take', speech_input)
+        self.assertEqual(get_snapshot_digest(replay), receipt['report_sha256'])
+        self.assertEqual(1, receipt['corroborated_region_count'])
+        saved = json.dumps(receipt, allow_nan=False)
+        self.assertNotIn('currency_conflict', saved)
+        decoded = json.loads(saved)
+        self.assertEqual(decoded, get_current_speech_verification_receipt(dict(chunk, speech_verification=decoded)))
+
+    def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
+        if not is_close_owned_cpu_asr_supported(): return
+        from pronunciation import get_pronunciation_result
+        from speech_text import get_speech_normalization
+
+        self._prepare_render_verification()
+        transcript = 'The guide collected £five million. Filled the sack.'
+        plain = 'The guide collected five million British pounds filled the sack.'
+        for source, prepared, missing in (
+                (plain, True, False),
+                (plain.replace('guide collected','guide|collected'), True, False),
+                (plain.replace('guide collected','guide·collected'), True, False),
+                (plain.replace('million British','million | British'), False, True),
+                (plain.replace('million British','million|British'), False, True),
+                (plain.replace('million British','million | British'), True, True),
+                (plain.replace('million British','million|British'), True, True),
+                (plain.replace('British pounds','British|pounds'), True, True),
+                (plain.replace('million British','million·British'), True, True),
+                (plain.replace('million British','million•British'), True, True),
+                (plain.replace('British pounds','British‣pounds'), True, True),
+                (plain.replace('million British','million†British'), True, True),
+                (plain.replace('British pounds','British ‡ pounds'), True, True),
+                (plain.replace('million British','million⭐️⭐️British'), True, True),
+                (plain.replace('British pounds','British *** pounds'), True, True),
+                (plain.replace('British pounds','British ___ pounds'), True, True),
+                (plain.replace('million British','mil·British'), True, True),
+                (plain.replace('million British','mil|British'), True, True),
+                (plain.replace('million British','mil British'), True, False),
+                (plain.replace('million British','million† British'), True, False),
+                (plain.replace('million British','million‡ British'), False, False),
+                (plain.replace('five million British','fiveM·British'), True, True),
+                (plain.replace('guide collected','guide†collected'), True, False)):
+            with self.subTest(source=source, prepared=prepared):
+                with patch('pronunciation.apply_pronunciation',
+                           side_effect=lambda text: get_pronunciation_result(
+                               text, {'mil':'million','fiveM':'five million'})):
+                    preparation = get_speech_normalization(source) if prepared else {'text':source}
+                if prepared:
+                    self.assertEqual(plain, preparation['text'])
+                self._assert_render_verdict(source, preparation, transcript,
+                                            'corroborated_content_difference' if missing else 'review')
+
+    def test_render_projects_a_divider_next_to_a_respelled_marked_word(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        from pronunciation import get_pronunciation_result
+        from speech_text import get_speech_normalization
+
+        self._prepare_render_verification()
+        source = 'The guide collected five ми́л·British pounds filled the sack.'
+        exact = 'The guide collected five million British pounds filled the sack.'
+        missing = 'The guide collected £five million. Filled the sack.'
+        with patch('pronunciation.apply_pronunciation', side_effect=lambda text:
+                   get_pronunciation_result(text, {'ми́л': 'million'})):
+            prepared = get_speech_normalization(source)
+        self.assertEqual(exact, prepared['text'])
+        self._assert_render_verdict(source, prepared, exact, 'no_content_candidate')
+        self._assert_render_verdict(source, prepared, missing, 'corroborated_content_difference')
+
+    def test_unavailable_render_keeps_the_break_for_a_later_recheck(self):
+        from pronunciation import get_pronunciation_result
+        from speech_text import get_speech_normalization
+        from speech_verification_receipt import get_current_speech_verification_receipt
+
+        self._prepare_render_verification()
+        source = 'The guide collected five mil·British pounds filled the sack.'
+        with patch('pronunciation.apply_pronunciation', side_effect=lambda text:
+                   get_pronunciation_result(text, {'mil': 'million'})):
+            prepared = get_speech_normalization(source)
+        chunk = dict(uid='line', text=source, audio_revision='take',
+            _speech_verification_admission=dict(policy={}, book_token='a'*64, reason='Settings changed.'),
+            _speech_input=dict(version=1,text=prepared['text'],language='English',provenance='fixture',
+                               audio=self.audio_identity))
+        receipt, _ = self.manager._verify_generated_chunk_speech(chunk, self.audio, self.audio, prepared, 'take')
+        self.assertEqual('unavailable', receipt['status'])
+        self.assertEqual('Settings changed.', receipt['reason'])
+        self.assertNotIn('primary', receipt)
+        self.assertEqual([5], receipt.get('reading_break_positions'))
+        self.assertEqual(receipt, get_current_speech_verification_receipt(dict(chunk, speech_verification=receipt)))
+        self.transcribe.assert_not_called()
 
     def test_good_long_take_needs_no_confirmation_and_binds_finished_bytes(self):
         if not is_close_owned_cpu_asr_supported(): return
@@ -184,6 +479,21 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.assertIn('audio',result)
         import json
         self.assertLessEqual(len(json.dumps(result).encode('utf-8')),1024)
+
+    def test_replay_rejects_invalid_breaks_before_asr_and_keeps_them_on_diagnostic_overflow(self):
+        if not is_close_owned_cpu_asr_supported(): return
+        for positions in ([2, 1], [2, 2], [True], [0], [10]):
+            result = verify_finished_speech(self.audio, TEXT, 'en', {}, {}, reading_break_positions=positions)
+            self.assertEqual('expectation', result['stage'])
+            self.assertEqual('invalid_reading_break_positions', result['reason'])
+            self.assertNotIn('reading_break_positions', result)
+        self.transcribe.assert_not_called()
+        self.transcribe.return_value = {'transcription': [{'text': TEXT}]}
+        with patch('speech_verification.MAX_RESULT_BYTES', 1024):
+            result = verify_finished_speech(self.audio, TEXT, 'en', {}, {}, reading_break_positions=[2, 4])
+        self.assertEqual('evidence_limit', result['stage'])
+        self.assertEqual([2, 4], result['reading_break_positions'])
+        self.assertNotIn('primary', result)
 
 
 if __name__ == '__main__':

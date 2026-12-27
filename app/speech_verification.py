@@ -7,6 +7,7 @@ import time
 from cpu_asr_scratch import CPUASRScratch
 from speech_verification_acoustic import get_short_acoustic_evidence, MAX_SHORT_SECONDS
 from speech_verification_compare import (get_comparison_tokens, get_speech_comparison,
+    get_reading_break_positions, is_valid_reading_break_positions,
     get_material_regions, get_corroborated_regions)
 from speech_verification_runtime import (get_verifier_identity, get_verifier_file_identity,
     ensure_distinct_verifier_confirmation)
@@ -18,9 +19,22 @@ class SpeechVerificationCancelled(ValueError):
     """Cancellation remains cancellation, never optional verifier unavailability."""
 
 
+def get_speech_expectation(actual_text, source_text, transformations, reading_break_positions=None):
+    """Bind a fresh or saved projection to the exact synthesis tokens."""
+    tokens = get_comparison_tokens(actual_text)
+    if not tokens:
+        raise ValueError('Exact nonempty synthesis input is required.')
+    if reading_break_positions is None:
+        reading_break_positions = get_reading_break_positions(source_text, actual_text, transformations)
+    if not is_valid_reading_break_positions(reading_break_positions, len(tokens)):
+        raise ValueError('invalid_reading_break_positions')
+    return tokens, tuple(reading_break_positions)
+
+
 def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
                            confirmation_runtime, cancel_check=lambda: False,
-                           *, ambiguous_expected_tokens=(), ambiguous_expected_regions=()):
+                           *, ambiguous_expected_tokens=(), ambiguous_expected_regions=(),
+                           source_text='', transformations=(), reading_break_positions=None):
     """Check a finished artifact against the caller's proven exact API speech input.
 
     This does not reconstruct expectation from current author/pronunciation
@@ -39,12 +53,12 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
 
     try:
         cancelled()
-        tokens = get_comparison_tokens(actual_text)
-        if not tokens:
-            raise ValueError('Exact nonempty synthesis input is required.')
+        tokens, reading_break_positions = get_speech_expectation(
+            actual_text, source_text, transformations, reading_break_positions)
         if not isinstance(language, str) or language.casefold() not in ('en', 'english'):
             raise ValueError('Speech verification is currently qualified for English input only.')
         report['expected_text'] = actual_text
+        report['reading_break_positions'] = list(reading_break_positions)
         report['stage'] = 'provider_admission'
         with CPUASRScratch() as scratch:
             snapshot, audio = scratch.capture(audio_path, cancelled)
@@ -77,6 +91,7 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
                 raise ValueError('Primary verifier changed during execution.')
             comparison = get_speech_comparison(actual_text, transcript,
                 ambiguous_expected_tokens=ambiguous_expected_tokens,
+                reading_break_positions=reading_break_positions,
                 ambiguous_expected_regions=ambiguous_expected_regions)
             report['primary'] = dict(identity=primary, transcript=transcript,
                 comparison=comparison, seconds=time.monotonic() - pass_start)
@@ -97,6 +112,7 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
                     raise ValueError('Confirmation verifier changed during execution.')
                 comparison2 = get_speech_comparison(actual_text, transcript,
                     ambiguous_expected_tokens=ambiguous_expected_tokens,
+                    reading_break_positions=reading_break_positions,
                     ambiguous_expected_regions=ambiguous_expected_regions)
                 report['confirmation'] = dict(identity=confirmation, transcript=transcript,
                     comparison=comparison2, seconds=time.monotonic() - pass_start)
@@ -122,7 +138,7 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
         # Discard the oversized diagnostics, rather than returning the same
         # oversized report with an error label or a misleading partial verdict.
         report={key:report[key] for key in ('version','expected_text','audio','duration','seconds',
-            'ambiguous_expected_regions') if key in report}
+            'ambiguous_expected_regions','reading_break_positions') if key in report}
         report.update(status='unavailable',stage='evidence_limit',
                       reason='Speech verification evidence exceeds 1 MiB.')
     return report

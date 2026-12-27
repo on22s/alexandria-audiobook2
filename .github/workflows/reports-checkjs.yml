@@ -10,7 +10,7 @@ on:
       - 'app/routers/editor.py'
       - 'app/export_quality.py'
       - 'app/export_quality_session.py'
-      - 'app/static/js/app-core.js'
+      - 'app/static/js/app-*.js'
       - 'app/static/index.html'
       - 'app/tests/test_report_explanation_js.py'
       - 'app/tests/test_benchmark_ui_js.py'

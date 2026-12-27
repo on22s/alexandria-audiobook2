@@ -1077,19 +1077,23 @@
             const name = getUrlTabName() || 'setup';
             if (name !== currentTabName) { activateTab(name, false); }
         }
-        document.querySelectorAll('.nav-link').forEach(link => {
-            link.addEventListener('click', (e) => {
-                e.preventDefault();
-                // A nav-link without a data-tab belongs to something else — the
-                // Advanced dropdown toggle. getTabLink(undefined) would happily
-                // match it, so it must never reach the navigation logic.
-                const tab = e.currentTarget.dataset.tab;
-                if (!tab) { return; }
-                activateTab(tab);
+        function bindTabNavigationListeners(readyEvent) {
+            document.querySelectorAll('.nav-link').forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    // A nav-link without a data-tab belongs to something else — the
+                    // Advanced dropdown toggle. getTabLink(undefined) would happily
+                    // match it, so it must never reach the navigation logic.
+                    const tab = e.currentTarget.dataset.tab;
+                    if (!tab) { return; }
+                    activateTab(tab);
+                });
             });
-        });
-        window.addEventListener('popstate', onTabHistoryChange);
-        window.addEventListener('hashchange', onTabHistoryChange);
+            window.addEventListener('popstate', onTabHistoryChange);
+            window.addEventListener('hashchange', onTabHistoryChange);
+            // A link clicked after restoreTab() but before this ran only changed the URL.
+            if (readyEvent) { onTabHistoryChange(); }
+        }
         document.getElementById('skip-main-link')?.addEventListener('click', event => {
             const main = document.getElementById('app-main');
             if (!main) { return; }
@@ -1138,10 +1142,12 @@
                 if (isCurrent()) { hint.textContent = t('setup.llm.models.error', 'Could not list models: {error}', {error: e.message}); }
             }
         }
-        document.getElementById('llm-model-refresh').addEventListener('click', refreshLlmModels);
-        document.getElementById('llm-model').addEventListener('focus', () => {
-            if (!document.getElementById('llm-model-options').children.length) { refreshLlmModels(); }
-        });
+        function bindLlmModelPickerListeners() {
+            document.getElementById('llm-model-refresh').addEventListener('click', refreshLlmModels);
+            document.getElementById('llm-model').addEventListener('focus', () => {
+                if (!document.getElementById('llm-model-options').children.length) { refreshLlmModels(); }
+            });
+        }
         function toggleLlmKeyVisibility() {
             const input = document.getElementById('llm-key');
             const button = document.getElementById('llm-key-toggle');
@@ -1255,7 +1261,6 @@
                     });
                 }
             } catch (e) { /* matchMedia unsupported: the initial resolution still stands */ }
-            restoreVoiceReviewVisibility();
         }
         initTheme();
 
@@ -10068,6 +10073,22 @@
         document.getElementById('voices-list').addEventListener('input', () => {
             saveVoicesDebounced();
         });
+
+        restoreVoiceReviewVisibility();
+
+        // Defer early navigation and model-picker listeners until classic
+        // scripts finish loading so slow networks cannot trigger activateTab()
+        // or refreshLlmModels() before later core or sibling bindings exist.
+        function _runWhenScriptsReady(fn) {
+            if (typeof document !== 'undefined' && document.readyState === 'loading'
+                    && typeof document.addEventListener === 'function') {
+                document.addEventListener('DOMContentLoaded', fn, { once: true });
+                return;
+            }
+            fn();
+        }
+        _runWhenScriptsReady(bindTabNavigationListeners);
+        _runWhenScriptsReady(bindLlmModelPickerListeners);
 
         // --- Editor Tab: text integrity (issue #522 s7.4/7.5) ---
         let editorIntegrityView = 0;

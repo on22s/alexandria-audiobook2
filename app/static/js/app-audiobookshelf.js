@@ -31,8 +31,7 @@ function isAbsSameServerUrl(left, right) {
 }
 
 function getAbsBookToken() {
-    return (typeof chunkSnapshotBookToken !== 'undefined' && chunkSnapshotBookToken)
-        || (typeof currentBookToken !== 'undefined' && currentBookToken) || '';
+    return (typeof chunkSnapshotBookToken !== 'undefined' && chunkSnapshotBookToken) || '';
 }
 
 function absSetStatus(text) {

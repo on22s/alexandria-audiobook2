@@ -78,6 +78,99 @@ class FrontendSourceTests(unittest.TestCase):
             assert.equal(context.resolveThemeKey(null, true), 'night');
         """)
 
+    def test_init_theme_does_not_call_later_voice_review_visibility(self):
+        # Splitting app-core.js after initTheme() must never call
+        # restoreVoiceReviewVisibility() before its defining script executes.
+        self.run_node("""
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const core = fs.readFileSync(path.join(path.dirname(process.argv[1]), '../static/js/app-core.js'), 'utf8');
+            const splitAt = core.indexOf('        initTheme();') + '        initTheme();'.length;
+            assert(splitAt > '        initTheme();'.length);
+            const part1 = core.slice(0, splitAt);
+            const part2 = core.slice(splitAt);
+            const element = {
+                addEventListener() {}, getAttribute() { return null; }, setAttribute() {}, removeAttribute() {},
+                classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+                style: {}, dataset: {}, value: '', querySelectorAll() { return []; }
+            };
+            const toggle = {};
+            const context = vm.createContext({
+                document: {
+                    documentElement: element, body: element, addEventListener() {},
+                    querySelectorAll() { return []; }, querySelector() { return element; },
+                    getElementById(id) { return id === 'voices-show-reviews' ? toggle : element; }
+                },
+                addEventListener() {}, MutationObserver: class { observe() {} },
+                t: (key, fallback) => fallback,
+                localStorage: { getItem: key => key === 'alex-voice-reviews-shown' ? 'false' : null },
+                fetch: () => new Promise(() => {})
+            });
+            context.window = context;
+            new vm.Script(part1, { filename: 'app-core.js' }).runInContext(context);
+            assert.equal(toggle.checked, undefined);
+            assert.equal(context.resolveThemeKey(null, true), 'night');
+            new vm.Script(part2, { filename: 'app-after-theme.js' }).runInContext(context);
+            assert.equal(toggle.checked, false);
+        """)
+
+    def test_early_nav_and_model_picker_listeners_wait_for_dom_content_loaded(self):
+        self.run_node("""
+            const domListeners = [];
+            const navListeners = [];
+            const refreshListeners = [];
+            const modelListeners = [];
+            const windowListeners = {};
+            const makeEl = (listeners = []) => ({
+                addEventListener(type, fn, opts) { listeners.push({ type, fn, opts }); },
+                getAttribute() { return null; }, setAttribute() {}, removeAttribute() {},
+                classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+                style: {}, dataset: {}, value: '', children: [], querySelectorAll() { return []; }
+            });
+            const navLink = makeEl(navListeners);
+            navLink.dataset.tab = 'voices';
+            const refreshBtn = makeEl(refreshListeners);
+            const modelInput = makeEl(modelListeners);
+            const docElement = makeEl();
+            const context = runCoreScripts(undefined, {
+                document: {
+                    readyState: 'loading',
+                    documentElement: docElement, body: docElement,
+                    addEventListener(type, fn, opts) { domListeners.push({ type, fn, opts }); },
+                    querySelectorAll(sel) { return sel === '.nav-link' ? [navLink] : []; },
+                    querySelector() { return docElement; },
+                    getElementById(id) {
+                        if (id === 'llm-model-refresh') { return refreshBtn; }
+                        if (id === 'llm-model') { return modelInput; }
+                        return makeEl();
+                    }
+                },
+                addEventListener(type, fn) { windowListeners[type] = fn; },
+                MutationObserver: class { observe() {} },
+                t: (key, fallback) => fallback,
+                localStorage: { getItem: () => null },
+                fetch: () => new Promise(() => {})
+            });
+            assert.equal(navListeners.length, 0);
+            assert.equal(refreshListeners.length, 0);
+            assert.equal(modelListeners.length, 0);
+            assert.equal(windowListeners.popstate, undefined);
+            assert.equal(windowListeners.hashchange, undefined);
+            const ready = domListeners.filter(entry => entry.type === 'DOMContentLoaded');
+            assert.equal(ready.length, 2);
+            for (const entry of ready) {
+                assert.equal(entry.opts?.once, true);
+                entry.fn();
+            }
+            assert.equal(navListeners.length, 1);
+            assert.equal(refreshListeners.length, 1);
+            assert.equal(modelListeners.length, 1);
+            assert.equal(typeof windowListeners.popstate, 'function');
+            assert.equal(typeof windowListeners.hashchange, 'function');
+            assert.equal(typeof context.bindTabNavigationListeners, 'function');
+            assert.equal(typeof context.bindLlmModelPickerListeners, 'function');
+        """)
+
     def test_split_preserves_bytes_scope_and_order(self):
         self.write_page(tag('app-core'), tag('app-z'), tag('app-a'))
         first = 'let count = initial;\r\n'

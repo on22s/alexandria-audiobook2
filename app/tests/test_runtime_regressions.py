@@ -557,16 +557,65 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("'__APP_BUILD__'", body)
 
     def test_index_stamps_empty_build_when_revision_unavailable(self):
-        # An unknown revision must render an empty stamp (informational), not the
-        # literal placeholder in the meta tag, so the frontend never
-        # false-positives a mismatch.
+        # An unknown revision must render an empty meta stamp (informational),
+        # not the literal placeholder, so the frontend never false-positives a
+        # stale-tab warning. Script and CSS "?v=" queries still receive a
+        # deterministic content hash so browsers never mix stale cached scripts
+        # with split files (#4304).
         with patch.object(system_module, "get_runtime_info", return_value={}):
-            response = asyncio.run(system_module.read_index())
-        body = response.body.decode("utf-8")
-        self.assertIn('<meta name="app-build" content="">', body)
-        self.assertIn('src="/static/js/app-core.js?v="', body)
-        self.assertNotIn('content="__APP_BUILD__"', body)
-        self.assertNotIn("?v=__APP_BUILD__", body)
+            first = asyncio.run(system_module.read_index()).body.decode("utf-8")
+            second = asyncio.run(system_module.read_index()).body.decode("utf-8")
+        self.assertEqual(first, second)
+        self.assertIn('<meta name="app-build" content="">', first)
+        self.assertNotIn('content="__APP_BUILD__"', first)
+        self.assertNotIn("?v=__APP_BUILD__", first)
+        self.assertNotIn('src="/static/js/app-core.js?v="', first)
+        self.assertRegex(first, r'src="/static/js/app-core\.js\?v=[0-9a-f]{12}"')
+        self.assertRegex(first, r'src="/static/js/app-voicelab\.js\?v=[0-9a-f]{12}"')
+
+    def test_index_asset_hash_fallback_tracks_asset_edits_without_git(self):
+        import re as _re
+        with tempfile.TemporaryDirectory() as static_dir:
+            js_dir = Path(static_dir) / "js"
+            css_dir = Path(static_dir) / "css"
+            js_dir.mkdir()
+            css_dir.mkdir()
+            index_path = Path(static_dir) / "index.html"
+            core_path = js_dir / "app-core.js"
+            css_path = css_dir / "app.css"
+            index_path.write_text(
+                '<meta name="app-build" content="__APP_BUILD__">'
+                '<link rel="stylesheet" href="/static/css/app.css?v=__APP_BUILD__">'
+                '<script src="/static/js/app-core.js?v=__APP_BUILD__"></script>',
+                encoding="utf-8",
+            )
+            core_path.write_text("function a() { return 1; }\n", encoding="utf-8")
+            css_path.write_text("body { color: black; }\n", encoding="utf-8")
+            system_module._INDEX_HTML_CACHE.update(key=None, html=None)
+            system_module._ASSET_VERSION_CACHE.update(key=None, version=None)
+            try:
+                with patch.object(system_module, "STATIC_DIR", static_dir), \
+                     patch.object(system_module, "get_runtime_info", return_value={}):
+                    r1 = asyncio.run(system_module.read_index()).body.decode("utf-8")
+                    core_path.write_text("function a() { return 22; }\n", encoding="utf-8")
+                    r2 = asyncio.run(system_module.read_index()).body.decode("utf-8")
+                    # Same length, so only the time differs. Set it: a coarse file
+                    # clock can give both writes the same time.
+                    css_time = css_path.stat().st_mtime_ns + 1_000_000_000
+                    css_path.write_text("body { color: white; }\n", encoding="utf-8")
+                    os.utime(css_path, ns=(css_time, css_time))
+                    r3 = asyncio.run(system_module.read_index()).body.decode("utf-8")
+            finally:
+                system_module._INDEX_HTML_CACHE.update(key=None, html=None)
+                system_module._ASSET_VERSION_CACHE.update(key=None, version=None)
+            v1 = _re.findall(r"\?v=([0-9a-f]{12})", r1)
+            v2 = _re.findall(r"\?v=([0-9a-f]{12})", r2)
+            v3 = _re.findall(r"\?v=([0-9a-f]{12})", r3)
+            self.assertEqual(2, len(v1))
+            self.assertEqual(v1[0], v1[1])
+            self.assertNotEqual(v1[0], v2[0])
+            self.assertNotEqual(v2[0], v3[0])
+            self.assertIn('<meta name="app-build" content="">', r2)
 
     def test_index_html_is_cached_until_mtime_or_build_changes(self):
         from unittest.mock import mock_open

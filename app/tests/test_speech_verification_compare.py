@@ -1,10 +1,11 @@
 """Ordered transcript evidence retains source, ambiguity and authored repeats."""
+import json
 import sys
 import time
 import unittest
 from unittest.mock import patch
 
-from hypothesis import example, given, strategies as st
+from hypothesis import assume, example, given, strategies as st
 
 import speech_verification_compare as comparison_module
 from speech_verification_compare import (get_speech_comparison, get_material_regions,
@@ -136,6 +137,129 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 get_speech_comparison(source,heard)
         result=get_speech_comparison('a '*1023,'a '*1023)
         self.assertEqual('no_transcript_difference',result['status'])
+        self.assertEqual(MAX_TOKENS,get_speech_comparison('a '*MAX_TOKENS,'')['expected_words'])
+        for bad in ('่ไทย','क ्ष','َبيت','ש ׁ','1ִ','xि','กَ','ב่','دि','word\u0301','x\u20dd','\ufe0f',
+                    'ก่้','ก่่','กาิ','เกาุ','กีุ','กืุ','กัิ','काि','कि्','अि','अ्','आु','ॠा','ॲि',
+                    'قَُ','بَْ','אׁ','אׂ','שׁׂ','שׁׁ','בּֿ','בַַ',
+                    'ب\u0656','א\u0591','தமிழ்'):
+            for pair in ((bad,'word'),('word',bad)):
+                with self.subTest(pair=pair),self.assertRaisesRegex(
+                        SpeechComparisonUnavailable,'unsupported_combining_notation'):
+                    get_speech_comparison(*pair)
+
+    def test_reference_scoring_keeps_marked_words_and_allows_unpointed_transcripts(self):
+        from persona_ref_check import score_reference_transcript
+
+        for written, heard in [
+                ('วันนี้ ฟ้าใส','วันนี้ ฟ้าใส'), ('हिन्दी भाषा','हिन्दी भाषा'), ('अँ क्रांति','अँ क्रांति'),
+                ('अं आँ','अं आँ'), ('เก่งขึ้น กี้','เก่งขึ้น กี้'),
+                ('قِطٌّ صَغِيرٌ','قط صغير'), ('שָׁלוֹם עוֹלָם','שלום עולם'),
+                ('كَتَبَ يَوْمًا','كَتب يوْمًا'), ('שָׁלוֹם עוֹלָם','שׁלום עוֹלם'),
+                ('مُدَرِّس كِتَاب','مدرّس كتاب'), ('שָּׁם בַּיִת','שׁם בית'),
+                ('كَتَبَ كتب','كتب كَتَبَ'), ('שָׁם שם','שם שָׁם'),
+                ('לִַם שָׁם','לִם שׁם'), ('كَتب كتِب','كتُب كَتب')]:
+            for source, transcript in ((written,heard),(heard,written)):
+                with self.subTest(source=source,transcript=transcript):
+                    result=get_speech_comparison(source,transcript)
+                    self.assertEqual('no_transcript_difference',result['status'])
+                    self.assertEqual(2,result['matched_words'])
+                    self.assertEqual(1.0,score_reference_transcript(source,transcript)['score'])
+                    self.assertLess(score_reference_transcript(source,'other words')['score'],.8)
+                    if source!=transcript:
+                        self.assertNotEqual(result['expected_sha256'],result['transcript_sha256'])
+
+    def test_tone_and_vowel_changes_are_not_boundary_changes(self):
+        from persona_ref_check import score_reference_transcript
+
+        for source, heard in [('ป่า','ป้า'),('दिन','दीन'),('कल','काल'),('कला','क्ला'),
+                              ('كَتَبَ','كُتِبَ'),('שָׂם','שָׁם'),('שָׁם','שֵׁם'),
+                              ('בּ','בֿ'),('كُتب','كَتب'),('كتبَ','كتبُ')]:
+            with self.subTest(source=source):
+                block,=get_speech_comparison(source,heard)['differences']
+                self.assertEqual([source],block['expected_tokens'])
+                self.assertEqual([heard],block['observed_tokens'])
+                self.assertNotIn('word_boundary_normalization',block['ambiguity'])
+                self.assertNotIn('numeric_normalization',block['ambiguity'])
+                self.assertEqual(0.0,score_reference_transcript(source,transcript=heard)['score'])
+        self.assertEqual(1,score_reference_transcript('كَتَبَ كُتِبَ','كُتِبَ')['matched_words'])
+
+    def test_partial_points_preserve_the_positions_of_other_differences(self):
+        from persona_ref_check import score_reference_transcript
+
+        source='مَرْحَبًا كَتَبَ قَلَم שָׁלוֹם שָׂם'
+        heard='مرحبا كُتب قلم שׁלום שׁם'
+        for expected, transcript in ((source,heard),(heard,source)):
+            result=get_speech_comparison(expected,transcript)
+            self.assertEqual(3,result['matched_words'])
+            self.assertEqual([('replace',1,1),('replace',4,4)],[
+                (b['kind'],b['expected_from'],b['observed_from']) for b in result['differences']])
+            self.assertEqual(.6,score_reference_transcript(expected,transcript)['score'])
+        line='كَتَبَ قَلَم שָׁלוֹם'
+        for transcript,kind in [('كتب extra قلم שלום','insert'),('كتب שלום','delete'),
+                                ('كتب other שלום','replace')]:
+            block,=get_speech_comparison(line,transcript)['differences']
+            self.assertEqual((kind,1,1),(block['kind'],block['expected_from'],block['observed_from']))
+        self.assertEqual(1,score_reference_transcript('كَتَبَ كُتِبَ','كُتب')['matched_words'])
+        repeated=get_speech_comparison('كتب كَتب كتب كَتب كتب','كتب كُتب كتب كُتب كتب')
+        self.assertEqual(3,repeated['matched_words'])
+        self.assertEqual([(1,2,1,2),(3,4,3,4)],[
+            (b['expected_from'],b['expected_to'],b['observed_from'],b['observed_to'])
+            for b in repeated['differences']])
+
+    def test_marked_repeats_keep_the_best_compatible_occurrences(self):
+        from persona_ref_check import score_reference_transcript
+
+        for source, transcript, omitted in [
+                ('قبل كتب كَتَبَ كُتِبَ بعد','قبل كَتَبَ كُتِبَ بعد','كتب'),
+                ('לפני שם שָׁם שָׂם אחרי','לפני שָׁם שָׂם אחרי','שם'),
+                ('قبل كتب كَتَبَ كُتِبَ بعد','قبل كَتب كُتب بعد','كتب'),
+                ('לפני שם שָׁם שָׂם אחרי','לפני שׁם שׂם אחרי','שם'),
+                ('قبل كَتَبَ كتب كُتِبَ بعد','قبل كَتب كُتب بعد','كتب'),
+                ('قبل كَتَبَ كُتِبَ كتب بعد','قبل كَتب كُتب بعد','كتب')]:
+            for expected, heard, kind in ((source,transcript,'delete'),(transcript,source,'insert')):
+                with self.subTest(expected=expected,heard=heard):
+                    block,=get_speech_comparison(expected,heard)['differences']
+                    self.assertEqual(kind,block['kind'])
+                    self.assertEqual(omitted,block['expected'] or block['observed'])
+                    score=score_reference_transcript(expected,heard)
+                    self.assertEqual((.8889,4,1),(score['score'],score['matched_words'],score['differences']))
+        for source,transcript,omitted in [
+                ('كَتَبَ كَتب','كَتب','كَتَبَ'),('كَتب كَتَبَ','كَتب','كَتَبَ'),
+                ('كَتب كُتب','كُتِبَ','كَتب'),('كَتب كُتب','كَتَبَ','كُتب'),
+                ('كتَب كَتِب','كَتب','كتَب'),
+                ('كتب كَتب قلم','كَتب كتب','قلم')]:
+            block,=get_speech_comparison(source,transcript)['differences']
+            self.assertEqual(omitted,block['expected'])
+        repeated=['كَتب','كَتب','كَتب']
+        self.assertEqual([('equal',0,2,0,2),('delete',2,3,2,2)],
+                         list(comparison_module.get_speech_token_opcodes(repeated,repeated[:2])))
+
+    def test_marked_matches_keep_gaps_separate_from_other_changes(self):
+        source='extra قبل كتب كَتَبَ كُتِبَ بعد old end'
+        transcript='قبل كَتب كُتب بعد new end more'
+        expected=[('delete',0,1,0,0),('delete',2,3,1,1),('replace',6,7,4,5),('insert',8,8,6,7)]
+        for a,b,changes in [(source,transcript,expected),(transcript,source,[
+                ('insert',0,0,0,1),('insert',1,1,2,3),('replace',4,5,6,7),('delete',6,7,8,8)])]:
+            result=get_speech_comparison(a,b)
+            self.assertEqual(5,result['matched_words'])
+            self.assertEqual(changes,[
+                (d['kind'],d['expected_from'],d['expected_to'],d['observed_from'],d['observed_to'])
+                for d in result['differences']])
+
+    def test_reference_selection_prefers_omission_over_conflicting_vowels(self):
+        from pathlib import Path
+        import persona_ref_check as refs
+
+        omission,conflict=Path('omission.wav'),Path('conflict.wav')
+        clips={conflict:'قبل كتب كُتب كُتِبَ بعد',omission:'قبل كَتَبَ كُتِبَ بعد'}
+        with patch.object(refs,'get_reference_runtime',return_value=({'available':True},'ar')), \
+                patch.object(refs,'trim_reference_clip',return_value=False), \
+                patch.object(refs,'transcribe_reference_clip',side_effect=lambda path,*_: clips[path]):
+            winner,best,reports=refs.trim_and_select_best_reference_take(
+                clips,'قبل كتب كَتَبَ كُتِبَ بعد',Path('.'),language='ar')
+        self.assertEqual(omission,winner)
+        self.assertEqual('ok',best['status'])
+        self.assertEqual([.8,.8889],[r['score'] for r in reports])
 
     def test_too_many_difference_blocks_is_unavailable_not_partial_evidence(self):
         source=' '.join('anchor'+str(i)+' apple' for i in range(40))
@@ -370,6 +494,10 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             (mag_us,'They paid 5.50 million US dollars'+rest),
             (mag_pound,'They paid 20 thousand pounds'+rest),
             (mag_euro,'They paid 10 billion euros'+rest),
+            ('£5 million was enough'+rest,'5 million pounds was enough'+rest),
+            ('5 million was enough'+rest,'5 million pounds was enough'+rest),
+            ('He paid 500 British pounds'+rest,'He paid £500'+rest),
+            ('He paid 500 British pounds'+rest,'He paid 500'+rest),
             ('She paid £5 million'+rest,'She paid 5 million pounds'+rest),
             ('She paid £5 million'+rest,'She paid five million pounds'+rest),
             ('She paid £3 hundred thousand'+rest,'She paid 3 hundred thousand pounds'+rest),
@@ -397,6 +525,15 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                  'He had 2 cats behind the house today.'),
                 ('He had three brown dogs seven cats behind the house today.',
                  'He had three seven cats behind the house today.'),
+                ('He had one brown dog 7 cats behind the house today.',
+                 'He had one 7 cats behind the house today.'),
+                ('He had 1 brown dog seven cats behind the house today.',
+                 'He had 1 seven cats behind the house today.'),
+                ('He paid seven Canadian dollars'+rest,'He paid seven'+rest),
+                ('He paid 5 dollars yesterday'+rest,'He paid 5'+rest),
+                ('He paid 5 million dollars yesterday'+rest,'He paid $5 million'+rest),
+                ('Million birds passed over the roof of house 5.',
+                 'Million banana birds passed over the roof of house 5.'),
                 ('He had 5 brown dogs beside the gate 3 cats behind the old stone wall before leaving home today.',
                  'He had 5 3 cats behind the old stone wall before leaving home today.'),
                 ('He visited 5 Hong Kong temples beside the old stone wall before leaving today.',
@@ -418,6 +555,1169 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             with self.subTest(heard=heard):
                 self.assertEqual(1,len(get_material_regions(get_speech_comparison(expected,heard))))
 
+    def test_currency_readings_require_the_unit_and_leave_other_speech_visible(self):
+        for written, heard in [
+                ('£½ million','half a million pounds'),('£five million','five million pounds'),
+                ('£ five million','five million pounds'),
+                ('£half a million','half a million pounds'),
+                ('£a quarter million','a quarter million pounds'),
+                ('£a hundred and fifty','a hundred and fifty pounds'),
+                ('€one and a half million','one and a half million euros'),
+                ('€one-and-a-half million','one and a half million euros'),
+                ('£1,500 and a quarter million','1,500 and a quarter million pounds'),
+                ('£5 hundred and fifty','5 hundred and fifty British pounds'),
+                ('£twenty‑five million','twenty five million pounds'),
+                ('£twenty‐five million','twenty five million pounds'),
+                ('£five trillion','five trillion pounds'),
+                ('£5 hundred and fifty','5 hundred and fifty pounds'),
+                ('£1,500 thousand and fifty','1,500 thousand and fifty pounds'),
+                ('5 hundred and fifty British pounds','£5 hundred and fifty'),
+                ('HK$five million','five million dollars'),
+                ('HK$5\u00ad million','5 million Hong Kong dollars'),
+                ('HK$\u20605\u200bmillion','5 million Hong Kong dollars'),
+                ('£half\u00ad a million','half a million pounds'),
+                ('£twenty-five million','twenty five million pounds'),
+                ('£twenty-five million','twenty-five million British pounds'),
+                ('£five-million','five-million pounds'),
+                ('£20–30 million','20–30 million British pounds'),
+                ('£five million','five million [music – softly | pause] British pounds'),
+                ('£twenty five million','twenty five million pounds'),
+                ('£one hundred and twenty five million','one hundred and twenty five million pounds'),
+                ('HK$5 million','5 million [music] Hong Kong dollars'),
+                ('HK$ 5 million','5 million, [music.] Hong Kong dollars.'),
+                ('HK$\t1,500.25 million','1,500.25 million Hong (sighs!) Kong dollars'),
+                ('£5 million','5 [music.] million British pounds'),
+                ('ten. £5 million','ten. 5 million British pounds.'),
+                ('5 million, British pounds','£\u202f5 million'),
+                ('HK$5 million','5 million Hong Kong dollars [music]'),
+                ('HK$5 million','$5 million'),('$5 million','5 million dollars'),
+                ('£five million','5 million pounds'),('5 million US dollars','US$5 million'),
+                ('HK$1,500.25 million','1,500.25 million Hong Kong dollars'),
+                ('€five million','five million euros'),('$five million','five million dollars'),
+                ('5 Canadian dollars','$5'),('5 million US dollars','$5 million'),
+                ('5 million Canadian dollars','$5 million'),
+                ('5 million British pounds','£5 million'),('5 million Hong Kong dollars','HK$5 million'),
+                ('5 million New Zealand dollars','$5 million')]:
+            with self.subTest(written=written,heard=heard):
+                result=get_speech_comparison(f'She paid {written} for rent.',f'She paid {heard} for rent.')
+                self.assertEqual('review',result['status'])
+                self.assertFalse(any(b.get('internal_defect') for b in result['differences']))
+                if written.endswith((' dollars',' pounds')):
+                    block,=[b for b in result['differences'] if b['kind']=='delete']
+                    self.assertIn('numeric_normalization',block['ambiguity'])
+                self.assertEqual([],get_material_regions(result))
+                self.assertEqual([],get_corroborated_regions(result,result))
+        for written, heard in [
+                ('five million','five million pounds'),('£five million','five million parrots'),
+                ('£five million','five million pounds yesterday'),('£five million','five million dollars'),
+                ('HK$500','500 Hong Kong again'),('500','500 Hong Kong dollars'),
+                ('NZ$500','500 Hong Kong dollars'),('HK$500','500 Hong Kong dollars yesterday'),
+                ('$5 million','5 million Hong Kong dollars'),
+                ('$1,500.20','1,500.20 Hong Kong dollars'),
+                ('$5 million','5 million Canadian dollars'),('$5 million','5 million US dollars'),
+                ('R$five million','five million dollars'),('MX$five million','five million dollars'),
+                ('R$5 million','5 million dollars'),('MX$1,200','1,200 dollars'),
+                ('MX$\xa05 million','5 million dollars'),
+                ('MX$\u202f5 million','5 million [sound 1] dollars'),
+                ('R\u2060$five million','five million dollars'),
+                ('£half, a million','half a million pounds'),('£one and a new million','one and a new million pounds'),
+                ('£five and a thousand','five and a thousand pounds'),('£one and, a half','one and a half pounds'),
+                ('£one a million','one a million pounds'),('£one and a five','one and a five pounds'),
+                ('£million','million pounds'),('£and a half','and a half pounds'),
+                ('£coffee','coffee pounds'),('£5 five million','5 five million pounds'),
+                ('£a five million','a five million pounds'),
+                ('£5 hundred and fifty','5 hundred and fifty pounds yesterday'),
+                ('HK$500','500 [music] New Zealand dollars'),
+                ('£twenty, five million','twenty five million pounds'),
+                ('£twenty and five million','twenty and five million pounds'),
+                ('£one hundred, and five million','one hundred and five million pounds'),
+                ('£about five million','about five million pounds'),
+                ('£twenty five million','twenty five million pounds yesterday'),
+                ('HK$5 million','5 million Hong Kong dollars Hong Kong dollars'),
+                ('HK$5 million','5 million Hong Kong vanished')]:
+            with self.subTest(written=written,heard=heard):
+                line='In Hong Kong she paid {} for the lamp before leaving the shop that afternoon.'
+                result=get_speech_comparison(line.format(written),line.format(heard))
+                self.assertEqual(1,len(get_corroborated_regions(result,result)))
+        for line in ('She paid for the lamp with $5','$5 was enough for the lamp'):
+            first,=get_speech_comparison(line,'Dollars '+line)['differences']
+            self.assertNotIn('numeric_normalization',first['ambiguity'])
+        for written, heard, kind in [
+                ('She collected £five million. She filled the sack.',
+                 'She collected five million. [music] British pounds she filled the sack.', 'insert'),
+                ('She collected five million. British pounds filled the sack.',
+                 'She collected £five million. Filled the sack.', 'delete'),
+                ('She collected £five million. She filled the sack.',
+                 'She collected five million British. Pounds she filled the sack.', 'insert'),
+                ('She collected £5 million. She filled the sack.',
+                 'She collected 5. [music] million British pounds she filled the sack.', 'insert'),
+                ('She collected £5 million. She filled the sack.',
+                 'She collected 5 million. [sound 1] British pounds she filled the sack.', 'insert')]:
+            with self.subTest(written=written, heard=heard):
+                result=get_speech_comparison(written,heard)
+                regions=get_corroborated_regions(result,result)
+                self.assertEqual([kind],[region['kind'] for region in regions])
+
+    def test_currency_and_hashtag_readings_stay_in_one_clause(self):
+        line='The guide collected {} before leaving the shop later.'
+        for joined in ('twenty-five','five-million','hash-tag','20–30','20‒30','1.25'):
+            with self.subTest(joined=joined):
+                self.assertFalse(comparison_module._has_reading_break(joined,0,len(joined)))
+        for split in ('5--pounds','hashtag--7','5. Pounds','tag.7','20--30','20---30'):
+            with self.subTest(split=split):
+                self.assertTrue(comparison_module._has_reading_break(split,0,len(split)))
+        for mark in ('.','!','?',';',':','/','…','—','。','！','？','；','：',
+                     '\n','\r','\v','\f','\x1c','\x85','\u2028','\u2029'):
+            for written, heard, kind in [
+                    ('£5 million',f'5 million [music.]{mark} British pounds','insert'),
+                    ('£5 million',f'5 million British{mark} pounds','insert'),
+                    ('£five million',f'five{mark} million pounds','insert'),
+                    (f'5 British{mark} pounds','£5','delete'),
+                    (f'five{mark} million British pounds','£five million','delete'),
+                    ('5 #winning',f'5 hashtag{mark} Winning','insert'),
+                    ('#winning',f'hash{mark} tag winning','insert')]:
+                with self.subTest(written=written, heard=heard):
+                    result=get_speech_comparison(line.format(written),line.format(heard))
+                    block,=result['differences']
+                    self.assertNotIn('numeric_normalization',block['ambiguity'])
+                    self.assertEqual([kind],[r['kind'] for r in get_corroborated_regions(result,result)])
+            if mark.isspace():
+                for written in (f'£{mark}5 million',f'£5{mark}million'):
+                    with self.subTest(written=written):
+                        result=get_speech_comparison(line.format(written),line.format('5 million pounds'))
+                        self.assertEqual(1,len(get_corroborated_regions(result,result)))
+
+    def test_only_an_authored_hash_allows_the_spoken_hashtag(self):
+        line='She wrote {} on the bright blue sign.'
+        for written, heard, material in [
+                ('#winning','hashtag winning',False),('#winning','hash tag winning',False),
+                ('#winning','[music] hashtag winning',False),
+                ('. #winning','[music.] . hash (sighs!) tag winning',False),
+                ('#winning','hash winning',False),('winning','hash winning',True),
+                ('#winning','hash-tag winning',False),('#winning','Hashtag. Winning',True),
+                ('#winning','hash‐tag winning',False),('#winning','hash‑tag winning',False),
+                ('#winning','hashtag–winning',False),('#winning','hash [music -- softly] tag winning',False),
+                ('#winning','hash- tag winning',True),('#winning','hash -tag winning',True),
+                ('#7','hashtag--7',True),
+                ('winning','hashtag winning',True),('#winning','hashtag banana winning',True),
+                ('#winning today','winning hashtag today',True),('#winning','banana winning',True)]:
+            with self.subTest(written=written,heard=heard):
+                result=get_speech_comparison(line.format(written),line.format(heard))
+                self.assertEqual('review',result['status'])
+                if not material:
+                    block,=result['differences']
+                    self.assertNotIn('internal_defect',block)
+                    self.assertIn('word_boundary_normalization',block['ambiguity'])
+                self.assertEqual(material,bool(get_corroborated_regions(result,result)))
+
+    def test_reading_breaks_require_an_allowed_character_in_context(self):
+        for joined in ('#€£$','a\tb\u00a0c\u202fd\u200be','a,b，c،d、e',"a'b’cʼd",
+                       'éहिंदीกี่عَلَى','٥.٢','A‐B','1‑2','3‒4','x–y'):
+            with self.subTest(joined=joined):
+                self.assertFalse(comparison_module._has_reading_break(joined,0,len(joined)))
+        for split in ('-x','y-','x-,y','a,-b','a－b','a﹣b','a―b','a⸺b','a⸻b','a—b',
+                      'a\u200b–b','a–\u200bb','a.-b','a.1','1.a','².³','3/4','3\\4',
+                      'a·b','a•b','¡a','¿a','«b»','।','a+b','a^b','a☃b',
+                      'a\x00b','\u2066','\ue000','\u0378','_'):
+            with self.subTest(split=split):
+                self.assertTrue(comparison_module._has_reading_break(split,0,len(split)))
+        note='five [music | softly] million'
+        self.assertTrue(comparison_module._has_reading_break(note,0,len(note)))
+        self.assertFalse(comparison_module._has_reading_break(note,0,len(note),skip_sound_notes=True))
+        note='five [music] million-pounds'
+        self.assertTrue(comparison_module._has_reading_break(
+            note,0,len(note),skip_sound_notes=True,currency_unit_at=note.index('pounds')))
+
+    def test_dropped_separator_applies_only_inside_the_aligned_reading(self):
+        source='The guide collected five million British pounds before leaving the shop.'
+        heard='The guide collected £five million before leaving the shop.'
+        for position in (3,4,5,6,7):
+            with self.subTest(position=position):
+                result=get_speech_comparison(source,heard,reading_break_positions=(position,))
+                self.assertEqual(3<position<7,bool(get_corroborated_regions(result,result)))
+        for invalid in (None,1,[True],[0],[11],[-1],['5'],[5]*(MAX_TOKENS+1)):
+            with self.subTest(invalid=invalid),self.assertRaises(SpeechComparisonUnavailable):
+                get_speech_comparison(source,heard,reading_break_positions=invalid)
+        written='The guide collected £5 million before leaving the shop.'
+        for position in (3,4,5):
+            result=get_speech_comparison(written,'The guide collected 5 million pounds before leaving the shop.',
+                                         reading_break_positions=(position,))
+            self.assertEqual(position==4,bool(get_corroborated_regions(result,result)))
+
+    def test_dropped_separator_positions_follow_the_correct_prepared_occurrence(self):
+        locate=comparison_module.get_reading_break_positions
+        for source,positions in (
+                ('Five million British pounds, then five million|British pounds.',(7,)),
+                ('Five million|British pounds, then five million British pounds.',(2,)),
+                ('Five million | British pounds, then five million|British pounds.',(2,7)),
+                ('She collected $5.50 then five million|British pounds today.',(10,)),
+                ('Five million|British pounds, then she paid $5.50.',(2,)),
+                ('The guide ⚡️ collected five million|British pounds today.',(2,5)),
+                ('One ❤️two|three.',(3,)),
+                ('The guide collected £5|million before leaving the shop.',(4,))):
+            with self.subTest(source=source):
+                prepared=get_speech_normalization(source)
+                self.assertEqual(positions,locate(source,prepared['text'],prepared['transformations']))
+        dropped=[dict(type='dropped_unspeakable',symbols=['|'])]
+        self.assertEqual((),locate('a|b','a b',[]))
+        self.assertEqual((),locate('a|b','a new b',dropped))
+        self.assertEqual((),locate('a|b','a b',[dict(type='dropped_unspeakable',symbols=['+'])]))
+        self.assertEqual((),locate('a$b','a b',[dict(type='dropped_unspeakable',symbols=['$'])]))
+        self.assertEqual((),locate('a\u200bb','a b',[dict(type='dropped_unspeakable',symbols=['\u200b'])]))
+        with self.assertRaisesRegex(SpeechComparisonUnavailable,'comparison_limit'):
+            locate('a|b '+'c '*1024,'a b '+'d '*1024,dropped)
+
+    def test_separator_alignment_requires_a_recorded_adjacent_replacement(self):
+        locate = comparison_module.get_reading_break_positions
+        source = 'Five mil·British pounds, then five million British pounds.'
+        actual = 'Five million British pounds, then five million British pounds.'
+        trace = [dict(type='structural_break')]
+        self.assertEqual((), locate(source, actual, trace))
+        trace.append(dict(type='pronunciation_lexicon',
+                          substitutions=[dict(name='mil', spoken='million')]))
+        self.assertEqual((2,), locate(source, actual, trace))
+        self.assertEqual((), locate(source, actual.replace('million British', 'million and British', 1), trace))
+        trace[-1]['substitutions'] = [dict(name='mil British', spoken='million British')]
+        self.assertEqual((), locate(source, actual, trace))
+        for partial in (dict(spoken='million'),dict(name='mil'),dict(name='mil',spoken='...')):
+            with self.subTest(partial=partial):
+                trace[-1]['substitutions'] = [partial]
+                self.assertEqual((), locate(source, actual, trace))
+                self.assertEqual((2,), locate('A new·phrase mil', 'A new phrase million', trace))
+
+    def test_recorded_phrase_edges_survive_expansions_and_adjacent_changes(self):
+        from pronunciation import get_pronunciation_result
+        for text, entries, positions in (
+                ('A fiver·British pounds.', {'fiver':'five million'}, (3,)),
+                ('A five·British pounds.', {'five':'five million'}, (3,)),
+                ('A five mil·British pounds.', {'five mil':'five million'}, (3,)),
+                ('A five mil·British pounds.', {'five mil':'half a million'}, (4,)),
+                ('A five mil·Brit pounds.', {'mil':'million','Brit':'British'}, (3,)),
+                ('A five mil·Brit pounds.', {'mil Brit':'million British'}, ()),
+                ('A five mil·British pounds.', {'British':'British sterling'}, (3,)),
+                ('A five million·Brit pounds.', {'Brit pounds':'British pounds'}, (3,)),
+                ('A five mil·British pounds then five mil|British pounds.', {'mil':'million'}, (3,8)),
+                ('She paid $5.50 mil|Brit lbs today.', {'mil':'million','Brit':'British','lbs':'pounds'}, (8,)),
+                ('She paid $5.50 then five mil·British pounds.', {'mil':'million'}, (10,))):
+            with self.subTest(text=text, entries=entries):
+                with patch('pronunciation.apply_pronunciation',
+                           side_effect=lambda value, entries=entries: get_pronunciation_result(value,entries)):
+                    p=get_speech_normalization(text)
+                self.assertEqual(positions,comparison_module.get_reading_break_positions(
+                    text,p['text'],p['transformations']))
+        trace=[dict(type='structural_break'),dict(type='pronunciation_lexicon',
+               substitutions=[dict(name='mil',spoken='million',scope='occurrence')])]
+        locate=comparison_module.get_reading_break_positions
+        self.assertEqual((5,),locate('mil British then five mil·British pounds',
+                                     'mil British then five million British pounds',trace))
+        # One recorded change cannot certify a second identical replacement.
+        self.assertEqual((2,),locate('A mil·British then mil·British',
+                                     'A million British then million British',trace))
+        self.assertEqual((),locate('five mil·British pounds','five billion British pounds',trace))
+        self.assertEqual((),locate('five mil·British pounds','five million plus British pounds',trace))
+        self.assertEqual((),locate('five mil·British pounds','five British pounds million',trace))
+        self.assertEqual((1,),locate('mil·British','million British',trace))
+        self.assertEqual((1,),locate('five·mil','five million',trace))
+        self.assertEqual((),locate('five·mil','five million extra',[
+            dict(type='structural_break'),dict(type='pronunciation_lexicon',
+            substitutions=[dict(name='five mil',spoken='five million extra')])]))
+
+    def test_reading_formats_keep_words_whole_and_leave_real_breaks_visible(self):
+        for mark in ('\u061c','\u200e','\u200f','\u00ad','\u2060','\u200c','\u200d','\ufeff',
+                     '\u206a','\u206b','\u206c','\u206d','\u206e','\u206f',
+                     '\u202a\u202c','\u202b\u202c','\u202d\u202c','\u202e\u202c',
+                     '\u2066\u2069','\u2067\u2069','\u2068\u2069','\u2066\u202a\u202c\u2069'):
+            with self.subTest(mark=repr(mark)):
+                self.assertEqual(['british','500'],comparison_module.get_comparison_tokens(
+                    f'Brit{mark}ish 5{mark}00'))
+                for token in ('शाम','กี่','كَتَبَ','שׁוֹן'):
+                    self.assertEqual([token],comparison_module.get_comparison_tokens(token[0]+mark+token[1:]))
+                for written, heard in (
+                        (f'£{mark}five million',f'five mil{mark}lion British{mark} pounds'),
+                        (f'500{mark}†{mark} (British pounds{mark})','£500'),
+                        (f'#{mark}winning',f'hash{mark} tag winning')):
+                    for stop in ('','.'):
+                        a='The guide announced '+written+' before lunch today.'
+                        b='The guide announced '+heard+' before lunch today.'
+                        a=a.replace('500', '500'+stop)
+                        b=b.replace('British','British'+stop).replace('tag','tag'+stop)
+                        p=get_speech_normalization(a)
+                        positions=comparison_module.get_reading_break_positions(a,p['text'],p['transformations'])
+                        for result in (get_speech_comparison(a,b),
+                                       get_speech_comparison(p['text'],b,reading_break_positions=positions)):
+                            self.assertEqual(bool(stop),bool(get_corroborated_regions(result,result)),(a,b))
+        for chars in ('\u2066','\u202c','\u2066\u202c','\u202b\u2069','\u2063','\u200b–'):
+            source=f'The guide paid 500{chars} British pounds before lunch today.'
+            result=get_speech_comparison(source,'The guide paid £500 before lunch today.')
+            self.assertEqual(['delete'],[r['kind'] for r in get_corroborated_regions(result,result)])
+
+    def test_notes_and_unit_wrappers_do_not_erase_clause_punctuation(self):
+        line='The guide paid {} before leaving the shop today.'
+        for written,heard,material in (
+                ('500\u00a0（\u202fBritish pounds\u00a0）','£500',False),
+                ('500 ［British pounds］','£500',False),
+                ('500 [British pounds)','£500',True),
+                ('500 (British pounds. )','£500',True),
+                ('500 (\nBritish pounds)','£500',True),
+                ('500 (British pounds\n)','£500',True),
+                ('500†, British pounds','£500',False),
+                ('500 † British pounds','£500',True),
+                ('500†[British pounds]','£500',False),
+                ('500‡（British pounds）','£500',False),
+                ('500†‡ British pounds','£500',False),
+                ('five~ million British pounds','£five million',False),
+                ('five million† British pounds','£five million',False),
+                ('five million†British pounds','£five million',True),
+                ('500 (British† pounds)','£500',False),
+                ('500. [British pounds]','£500',True),
+                ('500† | British pounds','£500',True),
+                ('500 [music] British pounds','£500',False),
+                ('500 (sighs) British pounds','£500',False),
+                ('500 British *laughs* pounds','£500',False),
+                ('500 [pause] British pounds','£500',False),
+                ('500 [music] (British pounds)','£500',False),
+                ('500 (British pounds [pause])','£500',False),
+                ('500 ([applause] British pounds)','£500',False),
+                ('500 ([applause] British pounds at noon)','£500 at noon',True),
+                ('500 ［laughter］ (British pounds)','£500',False),
+                ('500\t[ PAUSE ] (\tBritish pounds\t)','£500',False),
+                ('500 [pause]. British pounds','£500',True),
+                ('500 [music] British. pounds','£500',True),
+                ('500 [secret phrase] British pounds','£500',True),
+                ('500 (pause at noon) British pounds','£500',True),
+                ('500 music British pounds','£500',True),
+                ('500 [music] Canadian dollars','£500',True),
+                ('£500','500 [music – softly.] British pounds',False),
+                ('£500','500 （sighs） British pounds',False),
+                ('£500','500 （stray extra words） British pounds',True),
+                ('£500','500 ［music］. British pounds',True),
+                ('£500','500 [music – softly.]. British pounds',True),
+                ('£500','500 *laughs!* British (pause) pounds',False),
+                ('£500','500 *laughs!* British. (pause) pounds',True),
+                ('£500','500 [music] stray British pounds',True)):
+            with self.subTest(written=written, heard=heard):
+                source=line.format(written)
+                p=get_speech_normalization(source)
+                positions=comparison_module.get_reading_break_positions(source,p['text'],p['transformations'])
+                for result in (get_speech_comparison(source,line.format(heard)),
+                               get_speech_comparison(p['text'],line.format(heard),reading_break_positions=positions)):
+                    self.assertEqual(material,bool(get_corroborated_regions(result,result)))
+        # The limit applies to the compared input. Preparation collapses the padding.
+        padded=line.format('500 ['+' '*80+'pause] British pounds')
+        for source,material in ((padded,True),(get_speech_normalization(padded)['text'],False)):
+            result=get_speech_comparison(source,line.format('£500'))
+            self.assertEqual(material,bool(get_corroborated_regions(result,result)))
+
+    def test_balanced_amount_unit_annotation_does_not_split_the_reading(self):
+        line = 'The guide paid {} before lunch.'
+        for written, heard, material in (
+                ('500 (British pounds)', '£500', False), ('500 [British pounds]', '£500', False),
+                ('500（ British pounds ）', '£500', False), ('500 (British pounds', '£500', True),
+                ('500 (British: pounds)', '£500', True), ('500. (British pounds)', '£500', True),
+                ('500 (British pounds at the shop)', '£500 at the shop', True)):
+            with self.subTest(written=written, heard=heard):
+                result = get_speech_comparison(line.format(written), line.format(heard))
+                self.assertEqual(material, bool(get_corroborated_regions(result, result)))
+
+    def test_direction_marks_are_transparent_inside_amount_and_tag_readings(self):
+        for source, heard in (
+                ('The guide paid £five\u200e million before lunch at the shop.',
+                 'The guide paid five million British pounds before lunch at the shop.'),
+                ('The guide posted #\u200fwinning before lunch at the shop.',
+                 'The guide posted hash\u061c tag winning before lunch at the shop.'),
+                ('The guide paid \u2066500\u2069 British pounds at the shop.',
+                 'The guide paid £500 at the shop.'),
+                ('The guide paid £500 at the shop.',
+                 'The guide paid \u2066\u202a500\u202c\u2069 British pounds at the shop.')):
+            with self.subTest(source=source):
+                result = get_speech_comparison(source, heard)
+                self.assertTrue(result['differences'])
+                self.assertEqual(['insert'] if '£' in source or '#' in source else ['delete'],
+                                 [row['kind'] for row in result['differences']])
+                self.assertEqual([], get_corroborated_regions(result, result))
+        for source in (
+                'The guide paid 500\u2069 British pounds at the shop.',
+                'The guide paid \u2066500\u2069. British pounds at the shop.'):
+            with self.subTest(source=source):
+                result = get_speech_comparison(source, 'The guide paid £500 at the shop.')
+                self.assertEqual(['delete'], [row['kind'] for row in get_corroborated_regions(result, result)])
+
+    def _assert_currency_reading(self, short, full, *, split):
+        line = 'The trader collected {} before leaving the hall.'
+        for a, b, kind in ((short, full, 'insert'), (full, short, 'delete')):
+            source, transcript = line.format(a), line.format(b)
+            with self.subTest(source=source, transcript=transcript):
+                p = get_speech_normalization(source)
+                positions = comparison_module.get_reading_break_positions(source, p['text'], p['transformations'])
+                for result in (get_speech_comparison(source, transcript),
+                               get_speech_comparison(p['text'], transcript, reading_break_positions=positions)):
+                    if not split:
+                        self.assertIn('numeric_normalization', result['differences'][-1]['ambiguity'])
+                    self.assertEqual([kind] if split else [], [r['kind'] for r in get_corroborated_regions(result,result)])
+
+    def test_currency_does_not_cross_a_dash_into_another_clause(self):
+        for dash in '-‐‑‒–—―−':
+            for amount in ('five million', '500'):
+                for unit in (f'{dash}British pounds', f' British{dash}pounds',
+                             f' {dash} British pounds', f' [applause] British{dash}pounds'):
+                    self._assert_currency_reading('£' + amount, amount + unit, split=True)
+
+    def test_a_comma_needs_a_break_on_the_other_side_of_the_aligned_amount(self):
+        for comma in ',，،、':
+            for note in ('', ' [music.]', ' [pause]'):
+                for gap in ('.', '·', '', ' [music.]', ' [pause].', '. [music.]', ' [music.] [pause]',
+                            ' [music.] [pause].'):
+                    full = f'The auction ended at five{comma}{note} British pounds were all she carried home.'
+                    symbol = f'The auction ended at £five{gap} Were all she carried home.'
+                    for a, b, kind in ((full, symbol, 'delete'), (symbol, full, 'insert')):
+                        with self.subTest(source=a, transcript=b):
+                            p = get_speech_normalization(a)
+                            positions = comparison_module.get_reading_break_positions(a, p['text'], p['transformations'])
+                            for result in (get_speech_comparison(a, b),
+                                           get_speech_comparison(p['text'], b, reading_break_positions=positions)):
+                                expected = [] if gap in ('', ' [music.]', ' [music.] [pause]') else [kind]
+                                self.assertEqual(expected, [r['kind'] for r in get_corroborated_regions(result, result)])
+        full = 'The auction ended at five, British pounds were all she carried home.'
+        short = 'The auction ended at £five were all she carried home.'
+        for a, b, pos, split in ((short, full, 5, True), (short, full, 4, False), (short, full, 6, False),
+                                 (full, short, 5, True), (full, short, 6, True), (full, short, 7, False),
+                                 (short, full.replace(',', ''), 5, False)):
+            result = get_speech_comparison(a, b, reading_break_positions=[pos])
+            self.assertEqual(split, bool(get_corroborated_regions(result, result)), (a,b,pos))
+
+    def test_currency_initials_match_the_dollar_code(self):
+        from speech_numbers import _SPOKEN_CURRENCIES
+        for code, name in _SPOKEN_CURRENCIES.items():
+            dotted = ''.join(letter + '.' for letter in code)
+            prefixes = [code] if len(code) == 1 else [code, dotted, dotted + ' ']
+            units = [name] if len(code) == 1 else [name, code, dotted, dotted.lower()]
+            for prefix in prefixes:
+                for unit in units:
+                    self._assert_currency_reading(prefix + '$5 million', '5 million ' + unit + ' dollars', split=False)
+        for symbol, unit in (('U.S.$5', '5 US dollars'), ('U.S. $5', '5 U.S. dollars'),
+                             ('US$5', '5 [pause] U.S. dollars'), ('H.K.$5', '5 Hong Kong dollars'),
+                             ('US$5', '5 (U.S. dollars)'), ('US$five', 'five [United States dollars]'),
+                             ('US$5', '5 U. S. dollars'), ('U.S. $5', '5 U. S. dollars'),
+                             ('H.K.$5', '5 [Hong Kong dollars]'),
+                             ('US$5 million', '5 million United States dollars')):
+            self._assert_currency_reading(symbol, unit, split=False)
+        for symbol, unit in (('US$5', '5. U.S. dollars'), ('US$5', '5. U. S. dollars'),
+                             ('US$5', '5 U.S.. dollars'), ('US$5', '5 U.K. dollars'),
+                             ('U.S.$5', '5. U.S. dollars'), ('CAD$5', '5 U. S. dollars'),
+                             ('U.S.$5', '5 Canadian dollars'), ('U.S. $5', '5. US dollars'),
+                             ('CAD$5', '5 U.S. dollars'), ('£5', '5 U.S. dollars'),
+                             ('£5', '5 US dollars'), ('£5', '5 Hong Kong dollars'),
+                             ('US$5', '5. (U.S. dollars)'), ('CAD$5', '5 [U.S. dollars]'),
+                             ('US$5', '5 C.A.D. dollars'), ('H.K.$5', '5 N.Z. dollars'),
+                             ('U. S.$5', '5 U.S. dollars'), ('CAD$5', '5 United States dollars')):
+            self._assert_currency_reading(symbol, unit, split=True)
+
+    def test_dotted_unlisted_currency_stays_at_review(self):
+        self._assert_currency_agreement('J$5', '5 J.M.D. dollars', '5 J.M.D. dollars', 0)
+
+    def _assert_spoken_insertion(self, first, second, extra):
+        regions = get_corroborated_regions(first, second)
+        self.assertEqual([('insert', extra.casefold().split())],
+                         [(r['kind'], r['observed_tokens']) for r in regions])
+        self.assertEqual(regions, get_corroborated_regions(second, first))
+        return regions[0]
+
+    def test_wrapped_units_are_spoken_even_when_the_sound_notes_differ(self):
+        line = 'The auction ended at {} were all she carried home.'
+        for symbol, units in (('$', ('dollar', 'dollars', 'cent', 'cents')),
+                              ('£', ('pence', 'pound', 'pounds', 'British pound', 'British pounds')),
+                              ('€', ('euro', 'euros'))):
+            for unit in units:
+                for left, right in ('()', '[]'):
+                    for stop in ('.', '·'):
+                        with self.subTest(unit=unit, wrapper=left, stop=stop):
+                            source = line.format(symbol + 'five' + stop)
+                            prepared = get_speech_normalization(source)
+                            positions = comparison_module.get_reading_break_positions(
+                                source, prepared['text'], prepared['transformations'])
+                            first, second = (get_speech_comparison(prepared['text'], line.format(reading),
+                                reading_break_positions=positions) for reading in (
+                                f'five, [music.] {left} {unit} {right}', f'five, {unit} [pause]'))
+                            self._assert_spoken_insertion(first, second, unit)
+                            self.assertIn('music', first['differences'][0]['observed_tokens'])
+        for symbol, unit in (('$', 'dollars'), ('£', 'British pounds'), ('€', 'euros')):
+            self._assert_currency_reading(symbol + '5', f'5 ({unit})', split=False)
+
+    def test_internal_insertions_corroborate_only_the_extra_spoken_words(self):
+        line = 'The calm guide quietly noticed the quiet garden gate before leaving today.'
+
+        def compare(insertion):
+            return get_speech_comparison(line, line.replace('before', insertion + ' before'))
+
+        for extra, defect in (('banana', 'junk_insertion'), ('US dollars', 'junk_insertion'),
+                              ('the quiet garden', 'repeated_phrase')):
+            with self.subTest(extra=extra):
+                first = compare('[music.] ' + extra)
+                second = compare(extra + ' [pause]')
+                self.assertEqual(defect, first['differences'][0]['internal_defect'])
+                self.assertEqual(['music'] + extra.lower().split(), first['differences'][0]['observed_tokens'])
+                self._assert_spoken_insertion(first, second, extra)
+                self.assertEqual([], get_corroborated_regions(first, compare('[music.] tulip')))
+                self.assertEqual([], get_corroborated_regions(first, compare('[pause]')))
+
+    def test_only_spoken_words_count_toward_the_extra_passage_threshold(self):
+        line = 'The calm guide closed the quiet garden gate before leaving'
+        for source, extra, material in ((line, '', False), (line, 'broken window', False),
+                                        (line, 'broken window outside', True),
+                                        (line + ' today', 'broken window outside', False)):
+            with self.subTest(source=source, extra=extra):
+                first = get_speech_comparison(source, f'{source} [door creaks and soft footsteps echo] {extra}')
+                second = get_speech_comparison(source, f'{source} {extra} (music. 7)')
+                self.assertIn('footsteps', first['differences'][0]['observed_tokens'])
+                for left, right in ((first, second), (second, first)):
+                    regions = get_material_regions(left)
+                    self.assertEqual([extra.split()] if material else [], [r['observed_tokens'] for r in regions])
+                    self.assertEqual(regions, get_corroborated_regions(left, right))
+
+    def test_a_number_in_a_sound_note_does_not_change_numeric_ambiguity(self):
+        line = 'The auction ended after lunch {} and the guests left the hall.'
+        for number in ('5', 'five'):
+            for extra, numeric in (('broken window', False), (f'broken {number} windows', True)):
+                with self.subTest(extra=extra, number=number):
+                    result = get_speech_comparison(line.format(''), line.format(f'[music. {number}] {extra}'))
+                    block, = result['differences']
+                    self.assertEqual(['music', number] + extra.split(), block['observed_tokens'])
+                    self.assertEqual(numeric, 'numeric_normalization' in block['ambiguity'])
+                    self.assertEqual(not numeric, bool(get_material_regions(result)))
+
+    def test_faithful_prepared_readings_with_notes_cues_and_dollar_names_do_not_refuse(self):
+        def check(source, transcript):
+            with self.subTest(source=source, transcript=transcript):
+                prepared = get_speech_normalization(source)
+                text = prepared['text']
+                breaks = comparison_module.get_reading_break_positions(source, text, prepared['transformations'])
+                result = get_speech_comparison(text, transcript, reading_break_positions=breaks)
+                self.assertEqual([], get_corroborated_regions(result, result))
+
+        for amount in ('$2.50', 'US$2.50', '$5.50 to $6.50', '$1,200.75'):
+            for tail in ('and the fee', 'and the village cheered loudly', 'for the lamp and walked home'):
+                source = f'The soldier paid {amount} {tail}.'
+                words = source.split()
+                for note in ('[Music]', '(sighs)', '*laughs*', '[BLANK_AUDIO]', '(upbeat music)'):
+                    for pos in range(3, len(words)):
+                        check(source, ' '.join(words[:pos] + [note] + words[pos:]))
+        for source, reading in (('(laughs)', 'haha'), ('*sighs*', 'size'), ('[pause]', 'paws'),
+                                ('US$500', '500 American dollars'), ('J$500', '500 Jamaican dollars'),
+                                ('J$500', 'J 500 dollars'), ('BZ$5 million', '5 million Belize dollars')):
+            line = 'The captain said {} and the crowd cheered loudly.'
+            check(line.format(source), line.format(reading))
+
+    def test_an_authored_cue_cannot_move_the_spoken_insertion_boundary(self):
+        line = 'The auction ended at {} before the meeting began.'
+
+        def compare(source, reading):
+            return get_speech_comparison(line.format(source), line.format(reading))
+
+        for source, prefix, extra in (('£five. [pause]', 'five,', 'British pounds'),
+                                      ('home [pause]', 'home', 'the auction ended')):
+            first = compare(source, f'{prefix} [music.] {extra}')
+            for reading in (f'{prefix} {extra} [pause]', f'{prefix} [pause] {extra}', f'{prefix} {extra}'):
+                with self.subTest(source=source, reading=reading):
+                    region = self._assert_spoken_insertion(first, compare(source, reading), extra)
+                    self.assertEqual((5, 5), (region['expected_from'], region['expected_to']))
+            self.assertEqual([], get_corroborated_regions(first, compare(source, f'{prefix} [music.]')))
+            past = get_speech_comparison(line.format(source), line.format(prefix).replace('the meeting', extra + ' the meeting'))
+            self.assertEqual([], get_corroborated_regions(first, past))
+
+    def test_a_performed_or_misheard_authored_cue_stays_at_review(self):
+        line = 'The captain closed the door {} and walked slowly home that evening.'
+        for cue, readings in (('laughs', ('haha', 'ha ha ha', 'laughter', 'heh heh')),
+                              ('sighs', ('sigh', 'size', 'ahh')), ('pause', ('paws', 'pores'))):
+            for left, right in ('()', '[]', '**'):
+                for reading in (cue, *readings):
+                    with self.subTest(cue=left + cue + right, reading=reading):
+                        result = get_speech_comparison(line.format(left + cue + right), line.format(reading))
+                        self.assertEqual([], get_corroborated_regions(result, result))
+        # A whole extra sentence opposite the cue is still extra speech.
+        result = get_speech_comparison(line.format('(sighs)'), line.format('the auction ended'))
+        self.assertEqual(1, len(get_corroborated_regions(result, result)))
+
+    def test_a_sound_note_beside_a_spelled_amount_is_not_a_dropped_phrase(self):
+        for note in ('[Music]', '(sighs)', '*laughs*'):
+            for written, heard in (('2 dollars and 50 cents', '$2.50'), ('2 US dollars and 50 cents', '$2.50'),
+                                   ('5 dollars and 50 cents to 6 dollars and 50 cents', '$5.50 to $6.50')):
+                with self.subTest(note=note, written=written):
+                    result = get_speech_comparison(
+                        f'The soldier paid {written} and the village cheered loudly.',
+                        f'The soldier paid {heard} and {note} the village cheered loudly.')
+                    self.assertEqual([], get_corroborated_regions(result, result))
+
+    def test_a_dollar_name_outside_the_table_cannot_confirm_a_changed_currency(self):
+        line = 'The broker paid {} at the market that afternoon.'
+        for written, heard, count in (
+                ('US$500', '500 American dollars', 0), ('US$5 million', '5 million American dollars', 0),
+                ('J$500', '500 Jamaican dollars', 0), ('J$500', 'J 500 dollars', 0),
+                ('BZ$500', '500 Belize dollars', 0), ('NT$500', '500 Taiwan dollars', 0),
+                ('S$500', '500 Singaporean dollars', 0), ('500 Jamaican dollars', 'J$500', 0),
+                ('500 American dollars', '$500', 0), ('500 American dollars', 'US$500', 0),
+                ('USD 500', '500 US dollars', 0), ('CAD 5 million', '5 million Canadian dollars', 0),
+                # Style guides also shorten the country name in front of the amount.
+                ('Can$500', '500 Canadian dollars', 0), ('Cdn. $500', '500 Canadian dollars', 0),
+                ('Aus$5 million', '5 million Australian dollars', 0), ('USD3,200', '3,200 US dollars', 0),
+                ('$A3,200', '3,200 Australian dollars', 0), ('USD4.75', '4.75 US dollars', 0),
+                ('$A3 million', '3 million Australian dollars', 0), ('USD3 million', '3 million US dollars', 0),
+                ('500 Canadian dollars', 'Can$500', 0), ('U.S. $500/week', '$500 U.S. a week', 0),
+                # A currency the table knows is evidence of a change, and so is a lost code.
+                ('US$500', '500 Canadian dollars', 1), ('J$500', '500 Canadian dollars', 1),
+                ('USD 500', '500 Canadian dollars', 1), ('usher 500', 'usher 500 US dollars', 1),
+                ('Can$500', '500 US dollars', 1), ('Aus$500', '500 Canadian dollars', 1),
+                ('USD3 million', '3 million Canadian dollars', 1), ('SRD 500', '500 Singapore dollars', 1),
+                ('a $500 note', 'a 500 Australian dollars note', 1), ('U. S. $500', '500 Singapore dollars', 1),
+                ('J$500', '500 dollars', 1), ('J$500', '500. Jamaican dollars', 1)):
+            with self.subTest(written=written, heard=heard):
+                result = get_speech_comparison(line.format(written), line.format(heard))
+                self.assertEqual(count, len(get_corroborated_regions(result, result)))
+
+    def test_only_the_last_period_in_a_currency_initialism_is_optional(self):
+        from speech_numbers import _SPOKEN_CURRENCIES
+        for code in _SPOKEN_CURRENCIES:
+            if len(code) == 1:
+                continue
+            dotted = '.'.join(code)
+            for prefix in (code, dotted, dotted + '. '):
+                self._assert_currency_reading(prefix + '$5 million', f'5 million {dotted} dollars', split=False)
+                self._assert_currency_reading(prefix + '$5 million', f'5 million. {dotted} dollars', split=True)
+            spaced = dotted.replace('.', '. ')
+            self._assert_currency_reading(code + '$5', f'5 {spaced} dollars', split=True)
+            self._assert_currency_reading('£5', f'5 {dotted} dollars', split=True)
+            wrong = 'CAD' if code == 'US' else 'US'
+            self._assert_currency_reading(wrong + '$5', f'5 {dotted} dollars', split=True)
+
+    def test_explicit_currency_conflicts_require_the_same_observed_denomination_and_position(self):
+        line = 'The broker earned {} at the market that afternoon.'
+
+        def compare(source, reading):
+            return get_speech_comparison(line.format(source), line.format(reading))
+
+        for source, heard, other in (('£5', '$5', '€5'), ('€5', '£5', '$5'),
+                                      ('US$5', '£5', '€5'), ('£5', 'US$5', 'CAD$5'),
+                                      ('CAD$5', 'US$5', 'AU$5'), ('U.S.$5', 'CA$5', 'SG$5'),
+                                      ('-$5', '-£5', '-€5'), ('$-5', '£-5', '€-5')):
+            with self.subTest(source=source, heard=heard):
+                result = compare(source, heard)
+                self.assertEqual(['replace'], [r['kind'] for r in get_corroborated_regions(result, result)])
+                self.assertEqual('currency_symbol_mismatch', result['differences'][-1]['internal_defect'])
+                self.assertEqual([], get_corroborated_regions(result, compare(source, other)))
+                self.assertEqual([], get_corroborated_regions(result, compare(source, source)))
+                self.assertEqual('no_transcript_difference', compare(source, source)['status'])
+        first = compare('£5 and £5', '$5 and £5')
+        second = compare('£5 and £5', '£5 and $5')
+        self.assertEqual([], get_corroborated_regions(first, second))
+        for a, b in (('CA$5','C$5'), ('A$5','AU$5'), ('SG$5','S$5'), ('CAD$5','$5'),
+                     ('£5','€6'), ('£5','5'), ('£5','£5 [music.]')):
+            self.assertEqual([], get_material_regions(compare(a, b)))
+        first = compare('£5', 'CAD$5')
+        second = compare('£5', 'C.A.$5')
+        self.assertEqual([['CAD$5']], [r['observed_tokens'] for r in get_corroborated_regions(first, second)])
+        for regions, material in (([(3, 4)], False), ([(2, 3)], True)):
+            result = get_speech_comparison(line.format('£5'), line.format('€5'), ambiguous_expected_regions=regions)
+            self.assertEqual(material, bool(get_material_regions(result)))
+
+    def test_a_currency_unit_cannot_confirm_a_separate_phrase_with_the_same_words(self):
+        line = 'I paid {} before the market closed.'
+
+        def compare(reading):
+            return get_speech_comparison(line.format('£5'), line.format(reading))
+
+        unit = compare('5 Hong Kong dollars')
+        self.assertEqual([], get_corroborated_regions(unit, compare('HK$5')))
+        self.assertEqual(1, len(get_material_regions(unit)))
+        for phrase in ('5. Hong Kong dollars', '5 bright Hong Kong dollars', 'Hong Kong dollars 5'):
+            other = compare(phrase)
+            self.assertEqual(1, len(get_corroborated_regions(other, other)))
+            self.assertEqual([], get_corroborated_regions(unit, other))
+            self.assertEqual([], get_corroborated_regions(other, unit))
+        self._assert_currency_agreement('£5', '5 United States dollars', '5 U.S dollars', 1)
+        self._assert_currency_agreement('£5', '5 Hong Kong dollars', '5 Canadian dollars', 0)
+        self._assert_currency_agreement('£5', '5 euros', '5. euros', 0)
+        self._assert_currency_agreement('£5', '5 euros', 'euros 5', 0)
+        self._assert_currency_agreement('5', 'US dollars 5', 'US dollars 5', 1)
+        first, = get_speech_comparison('£5', '[music] dollars 5')['differences']
+        self.assertEqual(['dollars'], first['material_observed_tokens'])
+        self.assertNotIn('numeric_normalization', first['ambiguity'])
+
+    def _assert_currency_agreement(self, source, first, second, count):
+        line = 'The broker earned {} at the market that afternoon.'
+        with self.subTest(source=source, first=first, second=second):
+            reports = [get_speech_comparison(line.format(source), line.format(reading))
+                       for reading in (first, second)]
+            for primary, confirmation in (reports, reports[::-1]):
+                self.assertEqual(count, len(get_corroborated_regions(primary, confirmation)))
+
+    def test_currency_agreement_does_not_depend_on_amount_bounds(self):
+        for first, second in (
+            ('more than €5', 'less than €5'),
+            ('not more than €5', 'more than €5'),
+            ('fewer than €5', 'above €5'),
+            ('€5 or more', '€5 or less'),
+            ('up to €5', '€5'),
+            ('no less than €5', '€5'),
+            ('more than minus €5', 'less than minus €5'),
+            ('€5+', '€5'),
+            ('€5+', '+€5'),
+            ('$5+ CAD', '$5 CAD'),
+        ):
+            self._assert_currency_agreement('£5', first, second, 1)
+        self._assert_currency_agreement('£5', 'more than CAD $5', 'less than $5 AUD', 0)
+        self._assert_currency_agreement('£5', 'at least €5', 'at least 5 euros', 0)
+        self._assert_currency_agreement('£5.25', '€5.25+', '€5.25', 1)
+        self._assert_currency_agreement('£5', '+€5', '€5', 1)
+        self._assert_currency_agreement('£5', 'at least CAD $5', 'at least CAD $5', 1)
+
+    def test_apostrophe_grouping_preserves_dollar_codes(self):
+        for digits in ("5'000", '5’000', '5’000.25'):
+            with self.subTest(digits=digits):
+                self._assert_currency_agreement(f'£{digits}', f'${digits} CAD', f'CAD ${digits}', 1)
+                self._assert_currency_agreement(f'£{digits}', f'${digits} CAD', f'${digits} AUD', 0)
+
+    def test_adjacent_currency_evidence_stops_at_a_clause_break(self):
+        self._assert_currency_agreement(
+            '£5; 25 tickets were sold', '€5; 25 tickets were sold', '€5; 35 tickets were sold', 1)
+        self._assert_currency_agreement(
+            '£5. 25 tickets were sold', '€5. 25 tickets were sold', '€5. 35 tickets were sold', 1)
+        self._assert_currency_agreement('£5.25', '€5.25', '€5.35', 1)
+
+    def test_trailing_dollar_code_keeps_complete_localized_amount(self):
+        for amount in ('5 000', '5\u202f000', '5٫25', '5٬000', '5/8', '5\u202f000٫25'):
+            source = '£' + amount
+            cad, aud = '$' + amount + ' CAD', '$' + amount + ' AUD'
+            self._assert_currency_agreement(source, cad, aud, 0)
+            self._assert_currency_agreement(source, cad, 'CAD $' + amount, 1)
+        self._assert_currency_agreement('£5', '$5+ CAD', '$5+ AUD', 0)
+        # The first swap is independent of the code on the second amount.
+        self._assert_currency_agreement('£5', '$5–$6 CAD', '$5–$6 AUD', 1)
+        self._assert_currency_agreement('£5–£6', '£5–$6 CAD', '£5–$6 AUD', 0)
+
+    def test_grouped_amount_keeps_its_written_dollar_code_for_spoken_units(self):
+        for amount in ("5'000", '5’000', '5\u202f000', '5\u00a0000', '5 000'):
+            with self.subTest(amount=amount):
+                same = f'{amount} New Taiwan dollars'
+                different = f'{amount} Canadian dollars'
+                self._assert_currency_agreement(f'NT${amount}', same, same, 0)
+                self._assert_currency_agreement(f'NT${amount}', different, different, 1)
+
+    def test_hyphenated_minor_amount_keeps_explicit_denomination(self):
+        spelled = '€5 and twenty-five cents'
+        for digits in ('€5 and 25 pence', '€5 and 25 penny'):
+            self._assert_currency_agreement('£5', spelled, digits, 0)
+            self._assert_currency_agreement('£5', digits, spelled, 0)
+        self._assert_currency_agreement('£5', spelled, '€5 and 25 cents', 1)
+        self._assert_currency_agreement('£5', '€5. Twenty-five cents', '€5. 25 pence', 1)
+
+    def test_symbol_swaps_keep_recognizers_minor_unit_evidence(self):
+        self._assert_currency_agreement('£5 and 25 pence',
+                                        '€5 and 25 cents', '€5 and 25 pence', 0)
+        self._assert_currency_agreement('£5', '€5 [music] and 25 cents', '€5 plus 30 pence', 0)
+        self._assert_currency_agreement('£5', '€5 and 25 cents', '€5', 1)
+        self._assert_currency_agreement('£5', '€5; 25 cents remained', '€5; 25 pence remained', 1)
+        for code in ('CAD', 'C.A.D.'):
+            self._assert_currency_agreement('£5', f'$5 {code} and 25 cents', 'CAD $5 and 25 pence', 0)
+            self._assert_currency_agreement('£5', f'$5 {code} and 25 cents', 'CAD $5 and 30 cents', 1)
+        self._assert_currency_agreement('£5 and 1 penny',
+                                        '€5 and 1 cent', '€5 and 1 cents', 1)
+        self._assert_currency_agreement('€5 and 1 cent',
+                                        '£5 and 1 penny', '£5 and 1 pence', 1)
+
+    def test_currency_swaps_require_the_same_code_but_allow_different_amounts(self):
+        for first, second in (
+            ('CAD +$5', 'AUD +$5'),
+            ('CLP $5', 'ARS $5'),
+            ('$5 CAD', '$5 USD'),
+        ):
+            self._assert_currency_agreement('£5', first, second, 0)
+        for first, second in (
+            ('€5 and 25 cents', '€5 and 50 cents'),
+            ('€5 plus a quarter', '€5 plus a half'),
+            ('±€5', '€5'),
+            ('approximately €5', '€5'),
+            ('CAD +$5', 'CA$5'),
+            ('CAD −$5', 'CAD$-5'),
+            ('$5 CAD', 'CAD$5'),
+        ):
+            self._assert_currency_agreement('£5', first, second, 1)
+        self._assert_currency_agreement('£5,000,125', '€5,000,115', '€5,000,120', 1)
+        self._assert_currency_agreement('£5,000,125', '€5,000,125', '€5,000,125', 1)
+        self._assert_currency_agreement('£5 to £6', '€5 to €-6', '€5 to €+6', 2)
+        self._assert_currency_agreement('£5 to £-6', '€5 to €-6', '€5 to €-6', 2)
+        self._assert_currency_agreement('£5 and the clerk smiled',
+                                        '€5 and the clerk smiled', '€5 and the clerk smiled', 1)
+
+    def test_dollar_codes_keep_their_country_on_either_side_of_the_amount(self):
+        for cad, usd in (('cad', 'usd'), ('CaD', 'UsD'), ('C.A.D.', 'U.S.D.'), ('c.a.d', 'u.s.d'),
+                         ('CA', 'US'), ('C. A. D.', 'U. S. D.')):
+            for gap in (' ', '\u202f', ' [music] '):
+                first, other = '$5' + gap + cad, '$5' + gap + usd
+                self._assert_currency_agreement('£5', first, other, 0)
+                self._assert_currency_agreement('£5', first, 'CA$5', 1)
+                self._assert_currency_agreement('£5', other, other, 1)
+                self._assert_currency_agreement('£5', other, '5 U.S. dollars', 0)
+            self._assert_currency_agreement('£5', cad + ' +$5', usd + ' +$5', 0)
+        for amount in ('5.25', '5,000.25', '5 million'):
+            self._assert_currency_agreement('£' + amount, '$' + amount + ' cad', '$' + amount + ' UsD', 0)
+            self._assert_currency_agreement('£' + amount, '$' + amount + ' cad', 'CA$' + amount, 1)
+        self._assert_currency_agreement('£5', '$5 clp', '$5 ars', 0)
+        self._assert_currency_agreement('£5', '$5 ARS', '$5 ARS', 0)
+        self._assert_currency_agreement('£5', '$5 C.L.P.', '$5 C.L.P.', 0)
+        self._assert_currency_agreement('£5', 'clp $5', 'ars $5', 0)
+        self._assert_currency_agreement('£5', 'CAD +$5 usd', 'CAD$5', 0)
+        self._assert_currency_agreement('£5', 'CAD +$5 usd', 'US$5', 0)
+        self._assert_currency_agreement('£5', 'CAD +$5 cad', 'CAD$5', 1)
+        self._assert_currency_agreement('£5', 'CLP $5 CAD', 'CAD$5', 0)
+        self._assert_currency_agreement('£5', 'at least CAD $-5', 'at least CAD $5', 1)
+        self._assert_currency_agreement('£5', '-AUD +$5', 'AUD +$5', 1)
+        self._assert_currency_agreement('£5', '-AUD +$5', 'AUD -$5', 1)
+        self._assert_currency_agreement('£5', 'minus AUD +$5', 'AUD +$5', 1)
+        self._assert_currency_agreement('£5 to £6', '$5 CAD to $6 CAD', 'CA$5 to CA$6', 2)
+        self._assert_currency_agreement('pay us £5', 'pay us $5', 'pay us $5', 1)
+        self._assert_currency_agreement('NET £5', 'NET $5', '$5', 1)
+        self._assert_currency_agreement('£5', '$5 today', '$5', 1)
+        source = '£5 was the amount on the bill.'
+        dotted = get_speech_comparison(source, '$5 U.S.D. was the amount on the bill.')
+        prefix = get_speech_comparison(source, 'US$5 was the amount on the bill.')
+        self.assertEqual(1, len(get_corroborated_regions(dotted, prefix)))
+        suffix = dotted['differences'][-1]
+        self.assertEqual(['u', 's', 'd'], suffix['observed_tokens'])
+        self.assertEqual([], suffix['material_observed_tokens'])
+        self.assertIn('numeric_normalization', suffix['ambiguity'])
+        prose = get_speech_comparison('She offered us £5 at the market.', 'She offered us $5 at the market.')
+        self.assertEqual([['$5']], [row['observed_tokens'] for row in get_material_regions(prose)])
+        extra = '$5 U.S.D. broken window outside'
+        self._assert_currency_agreement('£5', extra, extra, 2)
+
+    def test_confirmed_currency_swaps_are_independent_of_precision_and_signs(self):
+        for mark in ('~', '±', '∓', '≈', '≃', '≅', 'about ', 'roughly ', 'approx. ', 'at least ', 'over '):
+            self._assert_currency_agreement('£5', mark + '€5', '€5', 1)
+            self._assert_currency_agreement('£5 to £6', '€5 to ' + mark + '€6', '€5 to €6', 2)
+            self._assert_currency_agreement('£5 to £6', mark + '€5 to €6', '€5 to €6', 2)
+        for first, second in (('€5±', '€5'), ('€5-', '€5+'), ('about €-5', 'about €+5'),
+                              ('€5 and about 25 cents', '€5 and about 50 cents'),
+                              ('€5 and 50 cents', '€5'), ('€5 and fifty cents', '€5 and forty cents')):
+            self._assert_currency_agreement('£5', first, second, 1)
+        for mark in ('±', '~', '≈'):
+            self._assert_currency_agreement('£5 to 6', '€5 to ' + mark + '6', '€5 to 6', 1)
+        self._assert_currency_agreement('£5.25', '€5.25', '€5.50', 1)
+        self._assert_currency_agreement('£5.25', '€5.25', '€5.25', 1)
+        self._assert_currency_agreement('£5,000,125', '€5,000.125', '€5,000.125', 1)
+        self._assert_currency_agreement('£5-6', '€5-+6', '€5-+6', 1)
+        self._assert_currency_agreement('£5 to £6', '€5-€6', '€5 to €6', 2)
+        self._assert_currency_agreement('±£5', '€5', '€5', 1)
+        self._assert_currency_agreement('£5', '±€5', '±€5', 1)
+        self._assert_currency_agreement('£5', '€±5', '€5', 1)
+        self._assert_currency_agreement('£5 and 25 pence', '€5 and 25 cents', '€5 and 25 euros', 1)
+        self._assert_currency_agreement('£5 and 25 pence', '€5 and 25 cents', '€5 and 25 cents', 1)
+        self._assert_currency_agreement('£5 to £6', '€5 to CAD -$6', '€5 to CAD +$6', 2)
+        self._assert_currency_agreement('£5 to £6', '€5 to minus €6', '€5 to plus €6', 2)
+        self._assert_currency_agreement('£5 to £6', '€5 to minus €6', '€5 to negative €6', 2)
+        self._assert_currency_agreement('£5 to £6', '€5 to €+6', '€5 to €+6', 2)
+
+    def test_currency_swaps_use_the_explicit_symbol_at_each_aligned_endpoint(self):
+        for gap in (' to ', ' through ', '–', '-', ' — '):
+            source = '£5' + gap + '£6'
+            second = '£5' + gap + '€6'
+            both = '€5' + gap + '€6'
+            self._assert_currency_agreement(source, second, second, 1)
+            self._assert_currency_agreement(source, both, both, 2)
+            self._assert_currency_agreement(source, second, '£5' + gap + '$6', 0)
+            self._assert_currency_agreement(source, both, '€5' + gap + '$6', 1)
+            self._assert_currency_agreement(source, second, '£5' + gap + '6 euros', 0)
+            self._assert_currency_agreement(source, '£7' + gap + '€6', '£8' + gap + '€6', 1)
+            for code in ('US$', 'CAD $', 'U.S.$', 'USD $'):
+                right = '£5' + gap + code + '6'
+                both = code + '5' + gap + code + '6'
+                self._assert_currency_agreement(source, right, right, 1)
+                self._assert_currency_agreement(source, both, both, 2)
+        self._assert_currency_agreement('£5.50', '€5,50', '€5.50', 1)
+        self._assert_currency_agreement('£5', '€5', '€5. 6 joined', 1)
+        self._assert_currency_agreement('£5', '€5', '€5 [music. 5]', 1)
+        self._assert_currency_agreement('£five', '€five', '€five [music. five]', 1)
+        self._assert_currency_agreement('£5--6', '€5 - -6', '€5–−6', 1)
+        self._assert_currency_agreement('£5--6', '€5 - -6', '€5–+6', 1)
+        self._assert_currency_agreement('£5 to 6', '€5 to 6', '€5–−6', 1)
+        self._assert_currency_agreement('£5', '€5 [music] million', '€5 [pause] million', 1)
+        self._assert_currency_agreement('£5 million', '€5 [music] million', '€5 million', 1)
+        self._assert_currency_agreement('£5', '€-5', '€5', 1)
+        self._assert_currency_agreement('£5', '€−5', '€−5', 1)
+
+    def test_currency_symbols_and_spoken_units_never_corroborate_each_other(self):
+        for tail in (' through 6', ' to six', ' to €6', '—+6', ' to ±6', '–€6', ' to CAD $6',
+                     ' and 50 cents', ' and ½', ' & ½', '·8', '½', ' ½', ' 1/2', '/8', '⁄8', '∕8',
+                     ' [music]/8', '٫8', '٬000', ',00,000', ' 00 000', ' 00 00 000', ' 000½',
+                     '.5k', ' k', 'M', 'B', 'bn', '+', '＋', '﹢', '±', '-', '%', ' %', ':8', '∶8'):
+            self._assert_currency_agreement('£5', '€5' + tail, '5 euros', 0)
+        for mark in ('±', '∓', '~', '≈', 'approximately ', 'minus ', 'negative '):
+            self._assert_currency_agreement('£5', mark + '€5', '5 euros', 0)
+            self._assert_currency_agreement('£5', '€5', mark + '5 euros', 0)
+        for code in ('CLP', 'ARS', 'COP', 'MXN', 'CAD', 'CÁD', 'USD', 'NZD', 'HKD', 'SGD', 'U.S.'):
+            self._assert_currency_agreement('£5', code + ' $5', '5 dollars', 0)
+        for source, symbol, unit in (
+            ('£5', 'CAD +$5', '5 dollars'), ('£5', 'CAD ＄5', '5 Canadian dollars'),
+            ('£5', '＄5', '5 dollars'), ('£5', '﹩5', '5 dollars'), ('€5', '￡5', '5 pounds'),
+            ('£5', '€5', '6 euros'), ('£5', '€5', '5. Euros'), ('£5', '€5', '5 Canadian dollars'),
+            ('£5', '(-€5)', 'minus [music] 5 euros'), ('£5', '€ [music] -5', '(minus 5 euros)'),
+            ('£5/8', '€5/8', '5/8 euros'), ('£5,000', '€5.000', '5,000 euros'),
+            ('£5.50', '€5.40', '5.50 euros'), ('£5 million', '€5 million', '5 euros million'),
+            ('£5 million', '€5 million to 6 million', '5 million euros'),
+            ('£5 and £5', '€5 and £5', '£5 and 5 euros'),
+        ):
+            self._assert_currency_agreement(source, symbol, unit, 0)
+        self.assertTrue(get_speech_comparison('ID９ paid £5', 'ID9 paid £5')['differences'])
+
+    @given(st.sampled_from((' ', '\t', '\u00a0', '\u1680', *(chr(i) for i in range(0x2000, 0x200b)),
+                            '\u202f', '\u205f', '\u3000')))
+    @example('\u2007')
+    def test_mixed_currency_readings_stay_separate_across_horizontal_spaces(self, space):
+        self._assert_currency_agreement('£5', '€5' + space + '000', '5 euros', 0)
+        self._assert_currency_agreement('£5', '€5' + space + '00' + space + '000', '5 euros', 0)
+        self._assert_currency_agreement('£5', 'U.S.' + space + '$5', '5 US dollars', 0)
+        self._assert_currency_agreement('£5', 'U.' + space + 'S$5', '5 Singapore dollars', 0)
+
+    def test_currency_prefixes_keep_combining_marks_through_dotted_initials(self):
+        for code in ('U.كِ.', 'U.שָׁ.', 'كِ.U.', 'U.S\u0301.'):
+            self._assert_currency_agreement('£5', code + ' $5', '5 dollars', 0)
+            self._assert_currency_agreement('£5', code + '$5', '5 dollars', 0)
+            self._assert_currency_agreement('£5', code + '$5', '5 US dollars', 0)
+            self._assert_currency_agreement('£5 and £6', code + '$5 and U.S.$6', '5 dollars and 6 US dollars', 0)
+        for code, name in (('A\u0301', 'Australian'), ('U.S\u0301', 'US'), ('CكِD', 'Canadian')):
+            self._assert_currency_agreement('£5', code + '$5', '5 dollars', 0)
+            self._assert_currency_agreement('£5', code + '$5', '5 ' + name + ' dollars', 0)
+        # Inspect decomposed text too. Normal comparison composes A + acute into Á.
+        for code, index in (('A\u0301', 1), ('U.S\u0301.', 2), ('U.S\u0301', 2)):
+            text = code + '$5'
+            rows = comparison_module.get_word_tokens(text)
+            self.assertEqual({index: (0, None)}, comparison_module._get_dollar_prefixes(text, rows))
+        self._assert_currency_agreement('£5', 'U.S. $5', '5 US dollars', 0)
+        self._assert_currency_agreement('£5', '[music]$5', '5 dollars', 0)
+        self._assert_currency_agreement('كَتَبَ £5', 'كَتَبَ U.S.$5', 'كَتَبَ US$5', 1)
+
+    def test_currency_readings_still_respect_breaks_in_the_amount(self):
+        for source, reading in (('€5–€6', '5–6 euros'), ('€5 – €6', '5 – €6 euros'),
+                                ('€5 — £6', '5 — 6 pounds'), ('€5:8', '5:8 euros'),
+                                ('€5∶8', '5∶8 euros'), ('€5：8', '5：8 euros'),
+                                ('£5 [pause] million', '5 million pounds')):
+            self._assert_currency_agreement(source, reading, reading, 0)
+        self._assert_currency_agreement('€5:8', '5:8. euros', '5:8. euros', 1)
+        for gap in (' - -', '–+', '–−', ' to -', ' to minus ', ' to plus ', '−+', '－﹣',
+                    ' to positive ', ' to negative ', '–positive ', '−minus ', ' to ＋'):
+            self._assert_currency_agreement('£5', '€5' + gap + '6', '5 euros', 0)
+            self._assert_currency_agreement('€5' + gap + '6', '5' + gap + '6 euros', '5' + gap + '6 euros', 0)
+        self._assert_currency_agreement('€5--6-7', '5-6--7 euros', '5-6--7 euros', 1)
+        self._assert_currency_agreement('€5--6', '5-+6 euros', '5-+6 euros', 1)
+        self._assert_currency_agreement('€5–+6', '5–-6 euros', '5–-6 euros', 1)
+        self._assert_currency_agreement('€5 - -6', '5 - -6. euros', '5 - -6. euros', 1)
+
+    def test_dotted_and_plain_dollar_lookalikes_cannot_identify_a_currency(self):
+        # Cyrillic Es and A resemble Latin C and A. Long s folds to ASCII s.
+        for code in ('U.С.', 'C.А.', 'C.А.D.', 'C.A.D.D.', 'U.ſ.', 'ſ', 'R.S.', 'ك', 'كِ', 'A.₁.'):
+            self._assert_currency_agreement('£5', code + '$5', '5 dollars', 0)
+            self._assert_currency_agreement('£5', code + '$5', code + '$5', 0)
+            self._assert_currency_agreement(code + '$5', '$5', '5 dollars', 0)
+        self._assert_currency_agreement('£5', 'US$5', '5 U.ſ. dollars', 0)
+        self._assert_currency_agreement('£5', 'US$5', '5 Uſ dollars', 0)
+        self._assert_currency_agreement('£5', 'U.ſ.$5', '5 US dollars', 0)
+        self._assert_currency_agreement('£5', 'ſ$5', '5 Singapore dollars', 0)
+        self._assert_currency_agreement('£5', 'U.S.$5', '5 US dollars', 0)
+        self._assert_currency_agreement('£5', 'C.A.$5', '5 Canadian dollars', 0)
+        self._assert_currency_agreement('£5', 'ABC.X$5', 'ABC.X$5', 0)
+        self._assert_currency_agreement('US$5', '5 U.ſ. dollars', '5 U.ſ. dollars', 1)
+
+    def test_currency_symbols_agree_across_signs_quotes_and_notes(self):
+        self._assert_currency_agreement('£5', 'minus €5', '€-5', 1)
+        for reading in (' (-€5)', ' (€−5)', ' “€-5”', ' "-€5"', ' -€5', ' € [music] -5',
+                        ' -€ [music] 5', ' “−€5”', '; -€5'):
+            self._assert_currency_agreement('£5', reading, '€-5', 1)
+            self._assert_currency_agreement('£5', reading, '€5', 1)
+        for reading in (' "-CAD$5"', ' CAD$ [music] -5', ' (-CAD$5)', ' CAD$−5'):
+            self._assert_currency_agreement('£5', reading, '5 Canadian dollars', 0)
+            self._assert_currency_agreement('£5', reading, 'CAD$-5', 1)
+
+    def test_unknown_currency_prefixes_never_identify_a_bare_dollar(self):
+        line = 'I paid {} before the market closed.'
+
+        def compare(source, reading):
+            return get_speech_comparison(line.format(source), line.format(reading))
+
+        dollars = compare('£5', '5 dollars')
+        for code in ('R', 'MX', 'Mex', 'Arg', 'ABCD', 'A₁', 'U.С.', 'C.A.Ｄ.'):
+            with self.subTest(code=code):
+                amount = code + '$5'
+                unknown = compare('£5', amount)
+                self.assertEqual([], get_corroborated_regions(unknown, dollars))
+                self.assertEqual([], get_corroborated_regions(unknown, unknown))
+                self.assertEqual([], get_corroborated_regions(compare(amount, '$5'), compare(amount, '5 dollars')))
+                self.assertEqual([], get_material_regions(compare(amount, '£5')))
+                for result in (compare(amount, '5 dollars'), compare('5 dollars', amount)):
+                    self.assertFalse(any('numeric_normalization' in b['ambiguity'] for b in result['differences']))
+                cued = code + '$ [music] 5'
+                self.assertEqual([], get_corroborated_regions(compare(cued, '$5'), compare(cued, '5 dollars')))
+                self.assertEqual([], get_corroborated_regions(compare('£5', cued), dollars))
+        for code, name in (('S', 'Singapore'), ('NT', 'New Taiwan'), ('AU', 'Australian'),
+                           ('CAD', 'Canadian'), ('HK', 'Hong Kong'), ('US', 'US')):
+            specific = compare('£5', code + '$5')
+            self.assertEqual([], get_corroborated_regions(specific, dollars))
+            self.assertEqual([], get_corroborated_regions(specific, compare('£5', f'5 {name} dollars')))
+
+    def test_saved_currency_comparisons_still_compare_the_reported_regions(self):
+        line = 'I paid {} before the market closed.'
+        source = line.format('£5')
+        legacy = json.loads(json.dumps(get_speech_comparison(source, line.format('€5'))))
+        legacy['differences'][0]['currency_conflict'] = {'amount': 2, 'observed_sign': '€'}
+        for reading, agree in (('5 euros', False), ('€5', True), ('€−5', True)):
+            current = json.loads(json.dumps(get_speech_comparison(source, line.format(reading))))
+            self.assertEqual(agree, bool(get_corroborated_regions(legacy, current)), reading)
+            self.assertEqual(agree, bool(get_corroborated_regions(current, legacy)), reading)
+
+    def test_currency_conflicts_respect_the_projected_amount_and_signed_spacing(self):
+        line = 'I paid {} before the market closed.'
+        for reading in ('€5 [music] million', '5 million euros'):
+            for span, protected in (((3, 4), True), ((4, 5), False)):
+                result = get_speech_comparison(line.format('£5 million'), line.format(reading),
+                                               ambiguous_expected_regions=[span])
+                self.assertEqual(protected, not get_material_regions(result), (reading, span))
+        for sign in ('-', '−'):
+            source = line.format(f'£ {sign} 5')
+            same = get_speech_comparison(source, line.format('5 pounds'))
+            self.assertIn('numeric_normalization', same['differences'][0]['ambiguity'])
+            for reading in (f'$ {sign} 5', '5 dollars'):
+                for regions, material in (([(2, 3)], False), ([(1, 2)], True)):
+                    result = get_speech_comparison(source, line.format(reading), ambiguous_expected_regions=regions)
+                    self.assertEqual(material, bool(get_material_regions(result)), (sign, reading, regions))
+
+    def test_article_starts_an_amount_only_before_a_scale_or_fraction(self):
+        for amount in ('a hundred', 'a quarter million', 'a half', 'a thousand'):
+            line = 'The broker earned {}' + amount + ' at the market that afternoon.'
+            result = get_speech_comparison(line.format('£'), line.format('€'))
+            self.assertEqual(['replace'], [r['kind'] for r in get_material_regions(result)])
+        for word in ('a book', 'guide', 'a'):
+            line = 'The guide found this marker today {}' + word
+            self.assertEqual([], get_material_regions(get_speech_comparison(line.format('$'), line.format('£'))))
+
+    def test_currency_conflicts_share_the_block_limit_and_short_line_policy(self):
+        for count in (1, 5, 6, MAX_BLOCKS):
+            with self.subTest(count=count):
+                result = get_speech_comparison('£5 ' * count, '$5 ' * count)
+                self.assertEqual(count, len(result['differences']))
+                self.assertEqual(0, result['matched_words'])
+                self.assertEqual(count, result['unmatched_expected'])
+                self.assertEqual(count, result['unmatched_observed'])
+                self.assertEqual(count if count >= 6 else 0, len(get_material_regions(result)))
+                for i, block in enumerate(result['differences']):
+                    self.assertEqual((i, i + 1, i, i + 1), (block['expected_from'], block['expected_to'],
+                                                             block['observed_from'], block['observed_to']))
+                    self.assertEqual(('£5', '$5'), (block['expected'], block['observed']))
+        for a, b in (('£5 ', '€5 '), ('first ', 'last ')):
+            with self.assertRaisesRegex(SpeechComparisonUnavailable, 'diagnostic_block_limit'):
+                get_speech_comparison(a + '£5 ' * MAX_BLOCKS, b + '$5 ' * MAX_BLOCKS)
+
+    def test_signed_amounts_ranges_and_compounds_still_allow_the_unit(self):
+        line = 'She collected {} before lunch at the market.'
+        for amount in ('-500 million', '−500 million', '−five million', '20-30 million', '20‐30 million',
+                       '20‑30 million', '20‒30 million', '20–30 million', '20 – 30 million',
+                       '20 to 30 million', '20.5–30.5 million', '20,000–30,000', 'twenty-five', 'five‑million'):
+            self._assert_currency_reading('£' + amount, amount + ' British pounds', split=False)
+        for symbol, full in (('£5', '5-pound'), ('£five million', 'five-million-pound'),
+                             ('£20–30 million', '20 to 30 million British pounds')):
+            result = get_speech_comparison(line.format(symbol), line.format(full))
+            self.assertEqual([], get_corroborated_regions(result, result))
+        for split in ('20–30 million–British pounds', '−500 million-British pounds',
+                      '20 to 30 million. British pounds', '20–30 million [music]–British pounds'):
+            symbol = '£' + split.split(' million')[0] + ' million'
+            result = get_speech_comparison(line.format(symbol), line.format(split))
+            self.assertEqual(['insert'], [r['kind'] for r in get_corroborated_regions(result, result)])
+
+    def test_figure_dashes_only_join_digits_and_not_hashtags(self):
+        line = 'She posted {} before lunch at the market.'
+        for dash in ('‒', '—', '―', '−', ' - ', ' ‑ ', ' – '):
+            for tag in ('winning', '7'):
+                for full in (f'hash{dash}tag {tag}', f'hashtag{dash}{tag}'):
+                    with self.subTest(full=full):
+                        result = get_speech_comparison(line.format('#' + tag), line.format(full))
+                        self.assertEqual(['insert'], [r['kind'] for r in get_corroborated_regions(result, result)])
+
+    def test_a_nearby_digit_cannot_hide_a_dash_in_the_written_amount(self):
+        for dash in ('—', '―', '−', '--', ' - ', '–', '‒'):
+            self._assert_currency_reading(f'£5{dash}million', '5 million British pounds', split=True)
+            self._assert_currency_reading('500', f'500{dash}British pounds', split=True)
+        for dash in ('—', '―', '−', '--'):
+            self._assert_currency_reading(f'£20{dash}30', '20 30 British pounds', split=True)
+
+    def test_closing_an_isolate_also_closes_its_nested_embeddings(self):
+        for isolate in ('\u2066', '\u2067', '\u2068'):
+            for inner in ('\u202a', '\u202b', '\u202d\u202e', '\u202d\u202c',
+                          '\u202b\u2067\u202e\u2069\u202c'):
+                self.assertEqual(['british'], comparison_module.get_comparison_tokens(f'Brit{isolate}{inner}i\u2069sh'))
+                for punctuation in ('', '.'):
+                    with self.subTest(isolate=isolate, inner=inner, punctuation=punctuation):
+                        text = f'The guide paid {isolate}{inner}500\u2069{punctuation} British pounds at lunch.'
+                        heard = 'The guide paid £500 at lunch.'
+                        prepared = get_speech_normalization(text)
+                        for expected in (text, prepared['text']):
+                            result = get_speech_comparison(expected, heard)
+                            self.assertEqual(bool(punctuation), bool(get_corroborated_regions(result, result)))
+        for controls in ('\u202a500\u2069', '\u2066500\u202c\u2069', '\u202a\u2066500\u202c\u2069\u202c'):
+            result = get_speech_comparison(f'The guide paid {controls} British pounds at lunch.',
+                                           'The guide paid £500 at lunch.')
+            self.assertEqual(['delete'], [r['kind'] for r in get_corroborated_regions(result, result)])
+
+    def test_source_spelling_can_be_projected_but_speech_must_still_be_valid(self):
+        locate = comparison_module.get_reading_break_positions
+        for name in ('За́ря', 'Za̸ra', 'a⃝', 'میِنا'):
+            with self.subTest(name=name):
+                trace = [dict(type='structural_break'), dict(type='pronunciation_lexicon',
+                         substitutions=[dict(name=name, spoken='five million')])]
+                self.assertEqual((2,), locate(name + '·British pounds', 'five million British pounds', trace))
+                self.assertEqual((), locate('Other·British pounds', 'five million British pounds', trace))
+        for bad in ('За́ря', 'Za̸ra', 'a⃝'):
+            with self.assertRaisesRegex(SpeechComparisonUnavailable, 'unsupported_combining_notation'):
+                locate(bad + '·British pounds', bad + ' British pounds', [dict(type='structural_break')])
+            with self.assertRaisesRegex(SpeechComparisonUnavailable, 'unsupported_combining_notation'):
+                get_speech_comparison('Zara', bad)
+
+    def test_preparation_preserves_only_recorded_separator_gaps(self):
+        from speech_policy import SCENE_BREAK_CHARS
+        locate=comparison_module.get_reading_break_positions
+        for sign in (*sorted(SCENE_BREAK_CHARS),'†','‡','☆☆','🦋🦋','❤️❤️','⭐️⭐️','❤⭐️',
+                     '★\u00ad☆','🦋\u2060🦋','★~☆'):
+            with self.subTest(sign=sign):
+                source=f'Five million{sign}British pounds.'
+                prepared=get_speech_normalization(source)
+                self.assertEqual((2,),locate(source,prepared['text'],prepared['transformations']))
+                self.assertEqual((),locate(source,prepared['text'],[]))
+        for source,positions in (
+                ('Five†million·British‡pounds|today.',(1,2,3,4)),
+                ('♪ Five mil~lion†British pounds ♪',(2,)),
+                ('Five mil\u00adlion‡British pounds.',(2,)),
+                ('Five million~ British pounds.',()),
+                ('Five million *British* _pounds_ today.',()),
+                ('*Five* million _British_ pounds·today.',(4,)),
+                ('Five million *** british pounds.',(2,)),
+                ('Five million _ _ _ british pounds.',(2,)),
+                ('Five million,*** british pounds.',(2,)),
+                ('Five million ❤ British pounds.',()),
+                ('Five million ❤️ heart pounds·today.',(5,)),
+                ('They sang one more ❤️ heart.',()),
+                ('Five million & British pounds.',()),
+                ('She paid CAD$5.50 on 12/31/2020.',()),
+                ('Copyright © five million British pounds.',())):
+            with self.subTest(source=source):
+                prepared=get_speech_normalization(source)
+                self.assertEqual(positions,locate(source,prepared['text'],prepared['transformations']))
+        scene=[dict(type='structural_break')]
+        self.assertEqual((),locate(None,'a b',[]))
+        self.assertEqual((),locate('a†b','a b',[dict(type='dropped_reference_mark',symbol='‡')]))
+        self.assertEqual((),locate('a·b','a b',[dict(type='collapsed_spacing')]))
+        self.assertEqual((),locate('a|b','a b',scene))
+        self.assertEqual((),locate('a *b* _c_','a b c',scene))
+        self.assertEqual((),locate('a·b','c d',scene))
+        # An unrelated sign or an unchanged token sequence needs no alignment grid.
+        self.assertEqual((),locate('a '*(MAX_TOKENS+1),'a',scene))
+        self.assertEqual((),locate('·'+'a '*1024,'b '*1024,scene))
+        self.assertEqual((1,),locate('a·'+'a '*1023,'a '*1024,scene))
+
     def test_internal_checks_keep_the_short_line_and_uncertain_number_limits(self):
         for expected, heard, regions in [
                 ('Close the old garden gate.','Close the old banana garden gate.',0),
@@ -429,6 +1729,10 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             'The calm guide quietly velvet orbit the noticed the quiet garden gate.')['differences']
         self.assertEqual(['velvet','orbit','the'],block['observed_tokens'])
         self.assertEqual('junk_insertion',block['internal_defect'])
+        source='The calm guide quietly noticed the quiet garden gate.'
+        block,=get_speech_comparison(source,source.replace(
+            'noticed','noticed calm to garden from quiet you he'))['differences']
+        self.assertNotIn('internal_defect',block)
 
     def test_a_written_sound_note_is_not_a_junk_word(self):
         first,second='She stopped at the old door.','Then she turned and walked slowly back again.'
@@ -463,6 +1767,9 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         self.assertEqual(1,len(get_material_regions(
             get_speech_comparison(f'{first} {second}',
                                   f'{first} [Music] {second}'.replace('slowly ','slowly music ')))))
+        result=get_speech_comparison('She waited by the river for the guide.',
+                                     'She waited [soft music] banana by the river for the guide.')
+        self.assertEqual('junk_insertion',result['differences'][0].get('internal_defect'))
         accented=f'{first} Cafe\u0301 cafe\u0301 cafe\u0301. {second}'
         self.assertEqual([],get_material_regions(get_speech_comparison(accented,
             accented.replace('She stopped','She [Music] stopped').replace(
@@ -545,6 +1852,16 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                            'stone wall before leaving today.')
         self.assertEqual([],get_material_regions(
             get_speech_comparison(long_single_source,long_single_heard)))
+        self.assertEqual([],get_material_regions(get_speech_comparison(
+            'The elephant walked along the river bank today.',
+            'The walked along the river bank today.')))
+        two_changes=get_speech_comparison(
+            'The grey guide noticed the old stone wall beside the river.',
+            'The gray guide noticed the wall beside the river.')
+        first,second=two_changes['differences']
+        self.assertNotIn('internal_defect',first)
+        self.assertEqual('dropped_phrase',second['internal_defect'])
+        self.assertEqual(['old','stone'],get_material_regions(two_changes)[0]['expected_tokens'])
         lead_num=get_speech_comparison(
             'twenty five garden gates stood beside the old stone wall before leaving today.',
             'stood beside the old stone wall before leaving today.')
@@ -618,14 +1935,14 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 self.assertEqual('junk_insertion',comparison['differences'][0]['internal_defect'])
                 self.assertEqual(1,len(get_material_regions(comparison)))
         de_src='Der ruhige Führer schloss das Gartentor vor dem Gehen heute.'
-        for de_slip in ('ähm','nein','die','war','man'):
+        for de_slip in ('ähm','nein','die','war','man','also'):
             with self.subTest(de_slip=de_slip):
                 self.assertEqual([],get_material_regions(
                     get_speech_comparison(de_src,de_src.replace('schloss ',f'schloss {de_slip} '),language='German')))
         self.assertEqual(1,len(get_material_regions(
             get_speech_comparison(de_src,de_src.replace('schloss ','schloss ähm ')))))
         fr_src='Le guide calme a fermé la porte du jardin avant de partir.'
-        for fr_slip in ('euh','son','pour','par'):
+        for fr_slip in ('euh','son','pour','par','dont'):
             with self.subTest(fr_slip=fr_slip):
                 self.assertEqual([],get_material_regions(
                     get_speech_comparison(fr_src,fr_src.replace('fermé ',f'fermé {fr_slip} '),language='fr')))
@@ -690,6 +2007,15 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 'The calm guide quietly noticed cannot beside the garden gate.')
             self.assertEqual([],get_material_regions(resplit))
         self.assertEqual(1,len(calls))
+        calls.clear()
+        for expected,heard in [('قَلَم كَتب كتب','قلم كُتب كتب'),('كتب كَتب كُتب','كَتب كُتب')]:
+            with patch.object(comparison_module.difflib,'SequenceMatcher',CountingMatcher), \
+                    patch.object(comparison_module,'get_speech_token_opcodes',
+                                 wraps=comparison_module.get_speech_token_opcodes) as align:
+                partial=get_speech_comparison(expected,heard)
+                self.assertEqual(2,partial['matched_words'])
+                align.assert_called_once()
+                self.assertEqual([],calls)
         for source,heard in [('x'*20001,'x'),('a '*2049,'a'),('a '*1024,'a '*1024),
                              ('','heard'),('bad\ud800','bad'),('\u0301text','text')]:
             with self.subTest(length=len(source)),self.assertRaises(SpeechComparisonUnavailable):
@@ -718,6 +2044,277 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(amount=st.integers(1, 999), cents=st.integers(1, 98),
+           note=st.sampled_from(('', ' [music]', ' (pause. 7)')))
+    @example(amount=5, cents=25, note='')
+    def test_currency_confirmation_ignores_minor_amounts_but_keeps_the_unit(self, amount, cents, note):
+        line = 'The broker paid {} at the market that afternoon.'
+        expected = line.format(f'£{amount}')
+        reports = [get_speech_comparison(expected, line.format(f'€{amount}{note} and {value} {unit}'))
+                   for value, unit in ((cents, 'cents'), (cents + 1, 'cents'), (cents, 'pence'))]
+        first, second, other = json.loads(json.dumps(reports))
+        for a, b in ((first, second), (second, first)):
+            self.assertEqual(1, len(get_corroborated_regions(a, b)))
+            self.assertEqual([], get_corroborated_regions(a, other))
+            self.assertEqual([], get_corroborated_regions(other, a))
+
+    @given(amount=st.integers(1, 999),
+           continuation=st.sampled_from(('/8', ' ½', ' to six', ' through 6', '—+6', ' k', '+')))
+    @example(amount=5, continuation='/8')
+    def test_currency_confirmation_requires_the_full_amount(self, amount, continuation):
+        line = 'The broker earned {} at the market that afternoon.'
+        expected = line.format(f'£{amount}')
+        symbol = get_speech_comparison(expected, line.format(f'€{amount}{continuation}'))
+        unit = get_speech_comparison(expected, line.format(f'{amount} euros'))
+        self.assertEqual([], get_corroborated_regions(symbol, unit))
+        self.assertEqual([], get_corroborated_regions(unit, symbol))
+
+    @given(value=st.integers(1, 999), scale=st.sampled_from(('thousand', 'million', 'billion')),
+           note=st.sampled_from(('[music]', '(pause. 7)', '[door creaks]')))
+    @example(value=5, scale='million', note='[music]')
+    def test_currency_amounts_keep_their_scale_across_sound_notes(self, value, scale, note):
+        line = 'I paid {} before the market closed.'
+        for source_scale in (f' {scale}', ''):
+            expected = line.format(f'£{value}{source_scale}')
+            written = get_speech_comparison(expected, line.format(f'€{value} {note} {scale}'))
+            spoken = get_speech_comparison(expected, line.format(f'{value}{source_scale} euros'))
+            self.assertIn(note[1:-1].split()[0].rstrip('.'), written['differences'][-1]['observed_tokens'])
+            self.assertEqual([], get_corroborated_regions(written, spoken))
+            self.assertEqual([], get_corroborated_regions(spoken, written))
+
+    @given(amount=st.integers(1, 999), currency=st.sampled_from((
+        ('€', 'euros'), ('$', 'dollars'), ('CAD$', 'C.A dollars'), ('US$', 'United States dollars'),
+        ('HK$', 'Hong Kong dollars'))))
+    @example(amount=5, currency=('€', 'euros'))
+    def test_mixed_currency_readings_survive_json_without_confirmation(self, amount, currency):
+        sign, name = currency
+        line = 'I paid {} before the market closed.'
+        source = line.format(f'£{amount}')
+        symbol = get_speech_comparison(source, line.format(f'{sign}{amount}'))
+        unit = get_speech_comparison(source, line.format(f'{amount} [music.] {name}'))
+        for left, right in ((symbol, unit), (unit, symbol)):
+            first, second = json.loads(json.dumps([left, right], allow_nan=False))
+            regions = get_corroborated_regions(first, second)
+            self.assertEqual([], regions)
+            self.assertEqual(1, len(get_corroborated_regions(symbol, symbol)))
+            self.assertEqual(regions, get_corroborated_regions(left, second))
+            self.assertEqual((left, right), (first, second))
+
+    @given(comma=st.sampled_from((',', '，', '،', '、')), pos=st.integers(min_value=1, max_value=9))
+    @example(comma=',', pos=5)
+    def test_only_the_aligned_projected_break_can_turn_a_comma_into_an_insertion(self, comma, pos):
+        source = 'The auction ended at £five were all she carried home.'
+        heard = f'The auction ended at five{comma} [music.] British pounds were all she carried home.'
+        result = get_speech_comparison(source, heard, reading_break_positions=[pos])
+        self.assertEqual(['insert'] if pos == 5 else [], [r['kind'] for r in get_corroborated_regions(result,result)])
+
+    @given(amount=st.integers(1, 999), note=st.sampled_from(('[music.]', '[pause]', '(applause)')),
+           projected=st.booleans())
+    @example(amount=5, note='[music.]', projected=False)
+    def test_currency_insertion_corroborates_with_different_sound_notes(self, amount, note, projected):
+        rest = 'were all she carried home.'
+        literal_break = '' if projected else '.'
+        expected = f'The auction ended at £{amount}{literal_break} {rest}'
+        primary = f'The auction ended at {amount}, {note} British pounds {rest}'
+        confirmation = f'The auction ended at {amount}, British pounds {rest}'
+        positions = [5] if projected else []
+        first = get_speech_comparison(expected, primary, reading_break_positions=positions)
+        second = get_speech_comparison(expected, confirmation, reading_break_positions=positions)
+        for left, right in ((first, second), (second, first)):
+            self.assertEqual([['british', 'pounds']],
+                             [r['observed_tokens'] for r in get_corroborated_regions(left, right)])
+
+    @given(isolates=st.lists(st.sampled_from(('\u2066','\u2067','\u2068')), min_size=1, max_size=8),
+           inner=st.sampled_from(('\u202a','\u202b','\u202d','\u202e')),
+           mark=st.sampled_from(('\u061c','\u200e','\u200f')))
+    @example(isolates=['\u2066','\u2068','\u2067'], inner='\u202d', mark='\u061c')
+    def test_nested_direction_controls_preserve_words_and_real_mismatches(self, isolates, inner, mark):
+        start = '\u202a' + ''.join(isolate + inner + mark for isolate in isolates)
+        end = '\u2069' * len(isolates) + '\u202c'
+        for word in ('500', 'British', 'शाम', 'กี่', 'كَتَبَ', 'שׁוֹן'):
+            self.assertEqual([word.casefold()], comparison_module.get_comparison_tokens(
+                word[0] + start + word[1] + end + word[2:]))
+        for extra in ('', ' quiet evening'):
+            expected = f'The guide posted #{start}winning{end}{extra} on the sign today.'
+            result = get_speech_comparison(expected, 'The guide posted hashtag winning on the sign today.')
+            self.assertEqual(['delete'] if extra else [], [r['kind'] for r in get_corroborated_regions(result,result)])
+
+    @given(value=st.integers(min_value=1, max_value=9999),
+           mark=st.sampled_from(('†', '‡', '\u061c', '\u200e', '\u200f')))
+    @example(value=500, mark='†')
+    @example(value=500, mark='\u200f')
+    def test_silent_marks_keep_the_same_reading_but_do_not_hide_a_period(self, value, mark):
+        tail = 'before lunch at the shop.'
+        for punctuation, material in ((' ', False), ('. ', True)):
+            source = f'The guide paid {value}{mark}{punctuation}British pounds {tail}'
+            normalized = get_speech_normalization(source)
+            heard = f'The guide paid £{value}{punctuation}{tail}'
+            positions = comparison_module.get_reading_break_positions(
+                source, normalized['text'], normalized['transformations'])
+            raw = get_speech_comparison(source, heard)
+            rendered = get_speech_comparison(normalized['text'], heard, reading_break_positions=positions)
+            for result in (raw, rendered):
+                self.assertEqual(material, bool(get_corroborated_regions(result, result)))
+
+    @given(mark=st.sampled_from(('·','•','‣','∙','■')),
+           prefix=st.sampled_from(('', 'She had paid $5.50. ',
+                                   'She had counted five million British pounds. ')))
+    @example(mark='·',prefix='')
+    @example(mark='•',prefix='She had paid $5.50. ')
+    def test_prepared_inline_scene_sign_keeps_the_later_unit_deletion_material(self,mark,prefix):
+        frame=prefix+'The guide collected five million{}British pounds filled the sack.'
+        heard=get_speech_normalization(
+            prefix+'The guide collected £five million. Filled the sack.')['text']
+        for separator,material in ((mark,True),(' ',False)):
+            source=frame.format(separator)
+            prepared=get_speech_normalization(source)
+            self.assertEqual(get_speech_normalization(frame.format(' '))['text'],prepared['text'])
+            positions=comparison_module.get_reading_break_positions(
+                source,prepared['text'],prepared['transformations'])
+            result=get_speech_comparison(prepared['text'],heard,reading_break_positions=positions)
+            regions=get_corroborated_regions(result,result)
+            self.assertEqual([['british','pounds']] if material else [],
+                             [region['expected_tokens'] for region in regions])
+
+    @given(mark=st.characters(categories=('Po','Pd','Sm')).filter(
+        lambda char: char not in ",，،、'#"))
+    @example(mark='⸺')
+    @example(mark='|')
+    @example(mark='؟')
+    @example(mark='।')
+    def test_unapproved_spaced_punctuation_breaks_a_reading(self,mark):
+        gap=f'five million {mark} British pounds'
+        self.assertTrue(comparison_module._has_reading_break(gap,0,len(gap)))
+        expected='The guide collected '+gap+' before leaving the shop.'
+        result=get_speech_comparison(expected,'The guide collected £five million before leaving the shop.')
+        self.assertEqual(['delete'],[r['kind'] for r in get_corroborated_regions(result,result)])
+
+    @given(dash=st.sampled_from(('–','―','‒','‐','‑','-','--','---','|',
+                                '\u2e3a','\u2e3b','\ufe58','\ufe63','\uff0d','\u061b','\u061f')),
+           spacing=st.sampled_from((' ','\t','\xa0','\u202f','\u200b')))
+    @example(dash='–',spacing=' ')
+    @example(dash='-',spacing=' ')
+    @example(dash='--',spacing=' ')
+    @example(dash='―',spacing='\xa0')
+    @example(dash='‒',spacing='\u202f')
+    @example(dash='---',spacing=' ')
+    @example(dash='--',spacing='')
+    @example(dash='---',spacing='')
+    @example(dash='|',spacing='')
+    @example(dash='\u2e3a',spacing='')
+    @example(dash='\u2e3b',spacing='')
+    @example(dash='\ufe58',spacing='')
+    @example(dash='\ufe63',spacing=' ')
+    @example(dash='\uff0d',spacing=' ')
+    @example(dash='–',spacing='\u200b')
+    @example(dash='\u061b',spacing=' ')
+    @example(dash='\u061f',spacing=' ')
+    def test_spaced_clause_dashes_keep_currency_and_hashtags_material(self,dash,spacing):
+        separator=f'{spacing}{dash}{spacing}'
+        for source,heard,kind in (
+                (f'The guide collected five million{separator}British pounds filled the sack.',
+                 'The guide collected £five million. Filled the sack.','delete'),
+                ('The guide collected £five million. She filled the sack.',
+                 f'The guide collected five million{separator}British pounds she filled the sack.','insert'),
+                ('The guide collected £5. She filled the sack.',
+                 f'The guide collected 5{separator}British pounds she filled the sack.','insert'),
+                ('The guide ended the show. #winning appeared on the screen.',
+                 f'The guide ended the show hashtag{separator}Winning appeared on the screen.','insert')):
+            result=get_speech_comparison(source,heard)
+            self.assertEqual([kind],[region['kind'] for region in get_corroborated_regions(result,result)])
+
+    @given(pair=st.sampled_from([('كَ','كُ'),('שׁ','שׂ'),('בָ','בַ'),('مِ','مْ')]),
+           before=st.integers(0,5),after=st.integers(0,5))
+    @example(pair=('كَ','كُ'),before=0,after=2)
+    @example(pair=('שׁ','שׂ'),before=1,after=0)
+    def test_optional_marks_may_be_missing_but_must_not_conflict(self,pair,before,after):
+        from persona_ref_check import score_reference_transcript
+
+        base=pair[0][0]
+        plain=base*(before+1+after)
+        left,right=(base*before+marked+base*after for marked in pair)
+        for source,heard in ((left,right),(right,left)):
+            self.assertEqual(1.0,score_reference_transcript(source,plain)['score'])
+            self.assertEqual(1.0,score_reference_transcript(plain,source)['score'])
+            self.assertEqual(0.0,score_reference_transcript(source,heard)['score'])
+            self.assertEqual('review',get_speech_comparison(source,heard)['status'])
+        longer=f'then {plain} {left} {right} now'
+        shorter=f'then {left} {right} now'
+        for expected,heard,kind in ((longer,shorter,'delete'),(shorter,longer,'insert')):
+            result=get_speech_comparison(expected,heard)
+            block,=result['differences']
+            self.assertEqual(4,result['matched_words'])
+            self.assertEqual(kind,block['kind'])
+            self.assertEqual(plain,block['expected'] or block['observed'])
+
+    @given(place=st.sampled_from([('HK','Hong Kong'),('NZ','New Zealand'),('NT','New Taiwan')]),
+           amount=st.integers(1,9999),scale=st.sampled_from(['',' million',' hundred thousand']),
+           gap=st.sampled_from(['', ' ', '\xa0', '\u202f']))
+    @example(place=('HK','Hong Kong'),amount=500,scale='',gap='')
+    @example(place=('HK','Hong Kong'),amount=5,scale=' million',gap='')
+    @example(place=('HK','Hong Kong'),amount=5,scale=' million',gap=' ')
+    @example(place=('HK','Hong Kong'),amount=5,scale=' million',gap='\xa0')
+    @example(place=('NZ','New Zealand'),amount=5,scale=' million',gap='')
+    @example(place=('NZ','New Zealand'),amount=5,scale=' million',gap=' ')
+    def test_currency_name_in_the_line_is_not_a_repeated_phrase(self, place, amount, scale, gap):
+        code,name=place
+        unit='dollar' if amount==1 and not scale else 'dollars'
+        for line in ('In '+name+' we paid {} today.',
+                     'In '+name+' we paid {} for the lamp before leaving the shop that afternoon.'):
+            result=get_speech_comparison(line.format(code+'$'+gap+str(amount)+scale),
+                                         line.format(f'{amount}{scale} {name} {unit}'))
+            self.assertEqual('review',result['status'])
+            self.assertFalse(any(b.get('internal_defect') for b in result['differences']))
+            self.assertEqual([],get_corroborated_regions(result,result))
+            added=get_speech_comparison(line.format('$'+gap+str(amount)+scale),
+                                        line.format(f'{amount}{scale} {name} {unit}'))
+            self.assertEqual(1,len(get_corroborated_regions(added,added)))
+
+    @given(place=st.sampled_from([('US','US'),('US','U.S.'),('CAD','CAD'),('HK','Hong Kong'),
+                                  ('A','Australian'),('J','Jamaican')]),
+           amount=st.integers(2,9999),scale=st.sampled_from(['',' million']),
+           rate=st.sampled_from([('/day','a day'),('/hour','an hour'),('/week','per week'),('+','or more')]))
+    @example(place=('US','US'),amount=7,scale='',rate=('+','or more'))
+    @example(place=('US','US'),amount=500,scale='',rate=('/week','a week'))
+    @example(place=('HK','Hong Kong'),amount=500,scale='',rate=('/week','a week'))
+    def test_a_rate_read_with_its_currency_name_is_not_a_repeated_phrase(self, place, amount, scale, rate):
+        code,name=place
+        written,spoken=rate
+        for line in ('He earns {} at the inn.',
+                     'The captain earns {} and a bed or an extra meal per man at the inn.'):
+            text=get_speech_normalization(line.format(f'{code}${amount}{scale}{written}'))['text']
+            result=get_speech_comparison(text,line.format(f'{amount}{scale} {name} dollars {spoken}'))
+            self.assertEqual('review',result['status'])
+            self.assertEqual([],get_corroborated_regions(result,result))
+            repeated=get_speech_comparison(text,
+                line.format(f'{amount}{scale} {name} dollars earns at the inn {spoken}'))
+            self.assertTrue(get_corroborated_regions(repeated,repeated))
+
+    @given(name=st.sampled_from(['Canadian','Australian','New Zealand','Hong Kong','Singapore','New Taiwan']),
+           picks=st.lists(st.integers(1,10),max_size=3,unique=True),
+           gap=st.sampled_from(['$','$ ',' $','. $',' ',': ','-']),amount=st.sampled_from(['7','3,200','5 million']))
+    @example(name='Canadian',picks=[2,3],gap='$',amount='7')
+    @example(name='Australian',picks=[1,2],gap='$',amount='5 million')
+    def test_a_shortened_country_name_in_front_of_the_amount_names_its_dollar(self, name, picks, gap, amount):
+        letters=name.casefold().replace(' ','')
+        code=name[0]+''.join(letters[i] for i in sorted(picks) if i < len(letters))
+        assume(not comparison_module._get_spaced_dollar_code(code))
+        line='The captain paid {} for the lamp that evening.'
+        for heard,refused in ((name,False),('US',True)):
+            result=get_speech_comparison(line.format(code+gap+amount),line.format(f'{amount} {heard} dollars'))
+            self.assertEqual(refused,bool(get_corroborated_regions(result,result)))
+
+    @given(words=st.lists(st.sampled_from(('ฟ้า','น้ำ','क्षेत्र','हिंदी','بيت','שיר','abc_def')),
+                          min_size=1,max_size=10))
+    @example(words=['ฟ้า','क्षेत्र','हिंदी'])
+    def test_marks_stay_in_their_words_across_token_and_note_boundaries(self, words):
+        source=' '.join(words)
+        self.assertEqual(words,comparison_module.get_comparison_tokens(source))
+        line='We saw '+source+' beside the old gate and walked away together.'
+        result=get_speech_comparison(line,line.replace(' beside',' [เสียง] beside'))
+        self.assertEqual(['เสียง'],result['differences'][0]['observed_tokens'])
+        self.assertEqual([],get_material_regions(result))
+
     def test_uses_shared_hypothesis_profile(self):
         configured=hypothesis_profile.given_test_settings(sys.modules[__name__])
         self.assertTrue(configured)

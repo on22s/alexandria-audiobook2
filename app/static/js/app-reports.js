@@ -196,12 +196,6 @@
         }
         loadBuildBadge();
 
-        /** @param {string} status A checkpoint task status: pending, running, done or failed. */
-        function taskStatusLabel(status) {
-            return /** @type {Record<string, string>} */ ({ pending: t('reports.task.status.pending', 'pending'), running: t('reports.task.status.running', 'running'),
-                     done: t('reports.task.status.done', 'done'), failed: t('reports.task.status.failed', 'failed') })[status] || status;
-        }
-
         /** @param {RunStatus | null | undefined} status */
         function runStatusLabel(status) {
             return (status && /** @type {Record<string, string>} */ ({ running: t('reports.run.status.running', 'running'), completed: t('reports.run.status.completed', 'completed'),

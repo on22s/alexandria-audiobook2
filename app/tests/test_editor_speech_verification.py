@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -13,7 +14,7 @@ from book_state_transaction import get_book_operation_token
 from editor_speech_verification import recheck_editor_speech
 from speech_verification_receipt import get_current_speech_verification_receipt
 from tests import test_speech_verification_publication as publication
-from tests.test_speech_verification_receipt import get_report
+from tests.test_speech_verification_receipt import get_identity, get_report
 
 
 class EditorSpeechVerificationTests(unittest.TestCase):
@@ -34,6 +35,68 @@ class EditorSpeechVerificationTests(unittest.TestCase):
                     raise ValueError('Book or line changed')
             def run():return recheck_editor_speech(manager,0,request,{}, {},check)
             yield root,manager,row,path.read_bytes(),flags,run
+
+    def test_recheck_preserves_the_render_reading_break_with_and_without_saved_positions(self):
+        from cpu_asr_scratch import is_close_owned_cpu_asr_supported
+        from speech_text import get_speech_normalization
+
+        if not is_close_owned_cpu_asr_supported():
+            return
+        publication_test = publication.SpeechVerificationPublicationTests()
+        heard = 'The guide collected £five million. Filled the sack.'
+
+        def identity(runtime, role, cancel):
+            result = get_identity(role)
+            result['decoder']['resolved_path'] = shutil.which('ffmpeg')
+            return result
+
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), publication_test.fixture() as (root, manager, *_), \
+                    patch('speech_verification_receipt._ctime_attests_change', return_value=True), \
+                    patch('cpu_asr_scratch.get_cpu_asr_scratch_parent', return_value=root), \
+                    patch('speech_verification.get_verifier_identity', side_effect=identity), \
+                    patch('speech_verification.transcribe_asr_audio') as transcribe:
+                source = 'The guide collected five million·British pounds filled the sack.'
+                if not legacy:
+                    source = source.replace('million', 'mil')
+                lexicon = root / 'test-pronunciation.json'
+                lexicon.write_text(json.dumps({'mil': 'million'}), encoding='utf-8')
+                with patch('pronunciation.get_pronunciation_path', return_value=lexicon):
+                    manager._update_chunk_fields_by_uid('line-0', text=source)
+                    expected = get_speech_normalization(source)['text']
+                    transcribe.return_value = {'transcription': [{'text': expected}]}
+                    self.assertTrue(publication_test.generate(manager, 'single'))
+
+                row = manager.load_chunks()[0]
+                receipt = row['speech_verification']
+                self.assertEqual(receipt['status'], 'no_content_candidate')
+                self.assertEqual(receipt['expected_text'], expected)
+                if legacy:
+                    receipt.pop('reading_break_positions', None)
+                    manager._update_chunk_fields_by_uid(row['uid'], speech_verification=receipt)
+                else:
+                    self.assertEqual(receipt.get('reading_break_positions'), [5])
+                lexicon.unlink()
+                token = get_book_operation_token(root)
+                request = SimpleNamespace(expected_book_token=token, expected_uid=row['uid'],
+                                          expected_audio_revision=row['audio_revision'])
+                path = root / row['audio_path']
+                contents = path.read_bytes()
+
+                def check(index, book, uid):
+                    self.assertEqual(get_book_operation_token(root), book)
+                    self.assertEqual(manager.load_chunks()[index]['uid'], uid)
+
+                transcribe.reset_mock()
+                transcribe.return_value = {'transcription': [{'text': heard}]}
+                result = recheck_editor_speech(manager, 0, request, {}, {}, check)
+                updated = manager.load_chunks()[0]
+                self.assertEqual(result['receipt']['status'], 'corroborated_content_difference')
+                self.assertEqual(result['receipt']['reading_break_positions'], [5])
+                self.assertEqual(transcribe.call_count, 2)
+                self.assertEqual(updated['speech_verification'], result['receipt'])
+                self.assertEqual(updated['audio_revision'], row['audio_revision'])
+                self.assertEqual(path.read_bytes(), contents)
 
     def test_same_stat_byte_change_refuses_before_asr_and_retains_prior_audio(self):
         with self.fixture() as (root,manager,before,prior,flags,run):

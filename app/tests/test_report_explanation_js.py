@@ -70,3 +70,32 @@ const late=deferred();ctx.fetch=async url=>({ok:true,text:()=>url.endsWith('firs
 await ctx.loadReports();await ctx.viewReport('first.md');const choice=deferred();ctx.confirmIfRemote=()=>choice.promise;const pending=ctx.onExplainReport();await ctx.viewReport('second.md');choice.resolve(true);await pending;assert.strictEqual(posts.length,0);assert.strictEqual(poll,undefined);
 await ctx.viewReport('first.md');ctx.confirmIfRemote=async()=>true;ctx.API.post=async()=>({status:'started'});await ctx.onExplainReport();assert.strictEqual(poll,undefined);assert.match(toasts.at(-1)[0],/run identifier/);assert.strictEqual(el('btn-report-explain').disabled,false);
 ''')
+
+    def test_reports_does_not_shadow_core_task_status_label(self):
+        script = r'''
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const jsDir=path.dirname(process.argv[1]);
+const core=fs.readFileSync(path.join(jsDir,'app-core.js'),'utf8');
+const reports=fs.readFileSync(process.argv[1],'utf8');
+const start=core.indexOf('function taskStatusLabel(');
+const end=core.indexOf('// Notify the user that a long-running job finished',start);
+assert(start>=0&&end>start,'missing canonical taskStatusLabel in app-core.js');
+const el=()=>({style:{},disabled:false,innerHTML:'',textContent:'',addEventListener(){}});
+const calls=[];
+const ctx={
+    document:{getElementById:el,querySelectorAll:()=>[]},
+    escapeHtml:x=>String(x),
+    API:{get:async()=>({})},
+    restoreTab(){},
+    t:(key,fallback)=>{calls.push(key);return `${key}:${fallback}`;},
+};
+vm.createContext(ctx);
+vm.runInContext(core.slice(start,end),ctx);
+vm.runInContext(reports,ctx);
+for(const status of ['pending','running','skipped','done','finished','failed','cancelled','stopped','idle']){
+    assert.strictEqual(ctx.taskStatusLabel(status),`core.task-status.${status}:${status}`);
+}
+assert(calls.every(key=>key.startsWith('core.task-status.')),`unexpected keys: ${calls.join(',')}`);
+'''
+        result = subprocess.run(['node', '-e', script, str(SOURCE)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(0, result.returncode, result.stderr)

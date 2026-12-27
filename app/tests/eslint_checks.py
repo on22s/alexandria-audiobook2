@@ -36,6 +36,17 @@ SHARED = """function sharedHelper(flag) {
     return 0;
 }
 """
+HTML_HELPERS = """var a, b, c;
+function ping() {}
+function pong() {}
+function poke() {}
+function wave() {}
+function ring() {}
+function done() {}
+function next() {}
+function y() {}
+"""
+CLEAN_B = "const ok = true;\n"
 
 
 class EslintGateTests(unittest.TestCase):
@@ -47,7 +58,7 @@ class EslintGateTests(unittest.TestCase):
                        env=get_isolated_git_environment())
         self.js = self.root / "app" / "static" / "js"
         self.js.mkdir(parents=True)
-        (self.js / "a.js").write_text(SHARED, encoding="utf-8")
+        (self.js / "a.js").write_text(HTML_HELPERS + SHARED, encoding="utf-8")
         self.script = self.js / "b.js"
         self.write_page()
 
@@ -265,7 +276,7 @@ class EslintGateTests(unittest.TestCase):
         self.write_page(raw_html=(
             "<!doctype html>\n<script>\n// <!-- <script> </script> -->\n"
             "if (true) ping();\n</script>"))
-        self.assertIn("index.html:4:11: curly", self.check(SHARED, 1))
+        self.assertIn("index.html:4:11: curly", self.check(CLEAN_B, 1))
 
     def test_inert_and_external_bodies_are_skipped(self):
         for markup in (
@@ -278,17 +289,18 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(markup=markup):
                 self.write_page(raw_html=markup)
-                self.assertIn("0 findings", self.check(SHARED, 0))
+                self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
     def test_svg_script_text_and_raw_html_script_text(self):
         self.write_page(raw_html=(
             "<svg><script><![CDATA[if (a < b) { ping(); }]]></script>"
-            "<script>if (a &lt; b &amp;&amp; c) { ping(); }</script></svg>"))
-        self.assertIn("0 findings", self.check(SHARED, 0))
+            "<script>if (a &lt; b &amp;&amp; c) { ping(); }</script></svg>"
+            '<script src="/static/js/a.js?v=__APP_BUILD__"></script>'))
+        self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
         raw = '<script type="text&#47;javascript">if ("&amp;") ping();</script>'
         self.write_page(raw_html=raw)
-        self.assertIn(f"index.html:1:{raw.index('ping') + 1}: curly", self.check(SHARED, 1))
+        self.assertIn(f"index.html:1:{raw.index('ping') + 1}: curly", self.check(CLEAN_B, 1))
 
     def test_svg_locations_follow_physical_lines_and_columns(self):
         lines = [
@@ -298,9 +310,11 @@ class EslintGateTests(unittest.TestCase):
             'if ("&#x1F600;&amp;&NotEqualTilde;") <!-- ignored -->wave();',
             'if (a && b) ring();</script></svg><script>if (ok) done();</script>',
         ]
-        page = lines[0] + "\r\n" + lines[1] + "\r" + lines[2] + "\n" + "\r\n".join(lines[3:])
+        page = (lines[0] + "\r\n" + lines[1] + "\r" + lines[2] + "\n" + "\r\n".join(lines[3:])
+                + '<script src="/static/js/a.js?v=__APP_BUILD__"></script>'
+                + '<script src="/static/js/b.js?v=__APP_BUILD__"></script>')
         (self.root / "app/static/index.html").write_bytes(page.encode())
-        output = self.check(SHARED, 1)
+        output = self.check("const ok = true;\n", 1)
         for line, marker in [(1, "ping"), (2, "pong"), (3, "&#x70;"),
                              (4, "wave"), (5, "ring"), (5, "done")]:
             column = lines[line - 1].index(marker) + 1
@@ -308,9 +322,10 @@ class EslintGateTests(unittest.TestCase):
         self.assertIn("6 findings", output)
 
     def test_svg_diagnostic_span_excludes_cdata_markers(self):
-        page = '<svg><script>&#xfeff;if (a &lt; b) <![CDATA[ping();]]></script></svg>'
+        page = ('<svg><script>&#xfeff;if (a &lt; b) <![CDATA[ping();]]></script></svg>'
+                '<script src="/static/js/a.js?v=__APP_BUILD__"></script>')
         self.write_page(raw_html=page)
-        self.script.write_text(SHARED, encoding="utf-8")
+        self.script.write_text(CLEAN_B, encoding="utf-8")
         targets = eslint_gate.get_targets(self.root)
         [(path, message)] = eslint_gate.run_eslint(self.root, targets)
         self.assertEqual(path, "app/static/index.html")
@@ -322,11 +337,12 @@ class EslintGateTests(unittest.TestCase):
     def test_svg_syntax_errors_use_the_original_column(self):
         page = '<svg><script>if (a &lt; b) <![CDATA[const = ;]]></script></svg>'
         self.write_page(raw_html=page)
-        output = self.check(SHARED, 2)
+        output = self.check(CLEAN_B, 2)
         self.assertIn(f"index.html:1:{page.index('const') + 1}: fatal Parsing error", output)
 
     def test_svg_exclusive_end_precedes_cdata_gap_and_comment(self):
-        page = '<svg><script><![CDATA[if (true) ping();]]><!--between--><![CDATA[next();]]></script></svg>'
+        page = ('<svg><script><![CDATA[if (true) ping();]]><!--between--><![CDATA[next();]]></script></svg>'
+                '<script src="/static/js/a.js?v=__APP_BUILD__"></script>')
         self.write_page(raw_html=page)
         [(path, message)] = eslint_gate.run_eslint(self.root, eslint_gate.get_targets(self.root))
         self.assertEqual((path, message["ruleId"]), ("app/static/index.html", "curly"))
@@ -342,7 +358,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(executable=markup):
                 self.write_page(raw_html=markup)
-                output = self.check(SHARED, 1)
+                output = self.check(CLEAN_B, 1)
                 self.assertIn(f"index.html:1:{markup.index('ping') + 1}: curly", output)
 
         for markup in (
@@ -355,7 +371,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(external=markup):
                 self.write_page(raw_html=markup)
-                self.assertIn("0 findings", self.check(SHARED, 0))
+                self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
     def test_declarative_shadow_root_traversal_and_inert_templates(self):
         for markup in (
@@ -373,7 +389,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(attached=markup):
                 self.write_page(raw_html=markup)
-                output = self.check(SHARED, 1)
+                output = self.check(CLEAN_B, 1)
                 self.assertIn(f"index.html:1:{markup.index('ping') + 1}: curly", output)
 
         for markup in (
@@ -393,11 +409,11 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(inert=markup):
                 self.write_page(raw_html=markup)
-                self.assertIn("0 findings", self.check(SHARED, 0))
+                self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
     def test_ordinary_template_in_valid_shadow_host_stays_inert(self):
         self.write_page(raw_html="<div><template><script>if (</script></template></div>")
-        self.assertIn("0 findings", self.check(SHARED, 0))
+        self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
     def test_shadow_hosts_in_customizable_selects(self):
         for mode, markup in (
@@ -429,7 +445,7 @@ class EslintGateTests(unittest.TestCase):
                 page = markup.format(f'<template shadowrootmode="{mode}">'
                                      '<script>if (true) ping();</script></template>')
                 self.write_page(raw_html=page)
-                self.assertIn(f"index.html:1:{page.index('ping') + 1}: curly", self.check(SHARED, 1))
+                self.assertIn(f"index.html:1:{page.index('ping') + 1}: curly", self.check(CLEAN_B, 1))
 
         for markup in (
             '<select><option><span><template>{}</template></span></option></select>',
@@ -452,7 +468,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(inert=markup):
                 self.write_page(raw_html=markup.format("<script>if (</script>"))
-                self.assertIn("0 findings", self.check(SHARED, 0))
+                self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
     def test_mime_whitespace_is_ascii_only(self):
         for markup in (
@@ -463,11 +479,11 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(inert=markup):
                 self.write_page(raw_html=markup)
-                self.assertIn("0 findings", self.check(SHARED, 0))
+                self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
         ascii_padded = '<script type="\t\f text/javascript\t\f ; charset=utf-8">if (true) ping();</script>'
         self.write_page(raw_html=ascii_padded)
-        output = self.check(SHARED, 1)
+        output = self.check(CLEAN_B, 1)
         self.assertIn(f"index.html:1:{ascii_padded.index('ping') + 1}: curly", output)
 
     def test_html_language_attribute_fallback(self):
@@ -485,7 +501,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(executable=markup):
                 self.write_page(raw_html=markup)
-                output = self.check(SHARED, 1)
+                output = self.check(CLEAN_B, 1)
                 self.assertIn(f"index.html:1:{markup.index('ping') + 1}: curly", output)
 
         for markup in (
@@ -500,7 +516,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(inert=markup):
                 self.write_page(raw_html=markup)
-                self.assertIn("0 findings", self.check(SHARED, 0))
+                self.assertIn("0 findings", self.check(CLEAN_B, 0))
 
     def test_inline_module_scripts_parse_as_module_alongside_classic_scripts(self):
         clean_js = "const ok = true;\nif (ok) { document.title = 'ok'; }\n"
@@ -515,8 +531,11 @@ class EslintGateTests(unittest.TestCase):
                 "</script>\n"
                 "</body></html>\n"
             ))
-        output = self.check(clean_js, 0)
-        self.assertIn("ESLint checked 3 files, 0 findings", output)
+        output = self.check(clean_js, 1)
+        self.assertIn("app/static/index.html:3:30: no-redeclare", output)
+        self.assertNotIn("fatal", output)
+        self.assertNotIn("curly", output)
+        self.assertIn("ESLint checked 3 files, 1 findings", output)
 
         for mod_type in ("module", "MODULE"):
             with self.subTest(mod_type=mod_type):
@@ -644,14 +663,14 @@ class EslintGateTests(unittest.TestCase):
         self.check("const ok = true;\n", 0, tools=tools)
         manifest_path = tools / "package.json"
         base_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0"}
+        pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0", "acorn": "8.19.2"}
         for name, version in pins.items():
             with self.subTest(package=name):
                 manifest_path.write_text(
                     json.dumps({**base_manifest, "dependencies": {**pins, name: "0.0.0"}}),
                     encoding="utf-8",
                 )
-                output = self.check(SHARED, 2, tools=tools)
+                output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(f"Required version: {name} 0.0.0, installed {version}", output)
                 self.assertIn(f"node_modules/{name}/package.json", output)
                 self.assertIn(eslint_gate.INSTALL, output)
@@ -660,16 +679,16 @@ class EslintGateTests(unittest.TestCase):
                     json.dumps({**base_manifest, "dependencies": {k: v for k, v in pins.items() if k != name}}),
                     encoding="utf-8",
                 )
-                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=tools))
+                self.assertIn(f"must pin {name}", self.check(CLEAN_B, 2, tools=tools))
 
                 manifest_path.write_text(
                     json.dumps({**base_manifest, "dependencies": {**pins, name: ""}}),
                     encoding="utf-8",
                 )
-                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=tools))
+                self.assertIn(f"must pin {name}", self.check(CLEAN_B, 2, tools=tools))
 
         manifest_path.write_text("[]", encoding="utf-8")
-        output = self.check(SHARED, 2, tools=tools)
+        output = self.check(CLEAN_B, 2, tools=tools)
         self.assertIn("must contain a JSON object", output)
         self.assertIn("Restore", output)
         self.assertIn(eslint_gate.INSTALL, output)
@@ -680,13 +699,13 @@ class EslintGateTests(unittest.TestCase):
         base_lock = json.loads(lock_path.read_text(encoding="utf-8"))
 
         lock_path.unlink()
-        output = self.check(SHARED, 2, tools=tools)
+        output = self.check(CLEAN_B, 2, tools=tools)
         self.assertIn("package-lock.json", output)
         self.assertIn("Restore", output)
         self.assertIn(eslint_gate.INSTALL, output)
 
         lock_path.write_text("{not valid json", encoding="utf-8")
-        output = self.check(SHARED, 2, tools=tools)
+        output = self.check(CLEAN_B, 2, tools=tools)
         self.assertIn("ESLint gate failed:", output)
         self.assertIn("Restore", output)
         self.assertIn(eslint_gate.INSTALL, output)
@@ -701,32 +720,32 @@ class EslintGateTests(unittest.TestCase):
                     bad_lock if isinstance(bad_lock, str) else json.dumps(bad_lock),
                     encoding="utf-8",
                 )
-                output = self.check(SHARED, 2, tools=tools)
+                output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(expected, output)
                 self.assertIn("Restore", output)
                 self.assertIn(eslint_gate.INSTALL, output)
 
-        pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0"}
+        pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0", "acorn": "8.19.2"}
         for name, version in pins.items():
             with self.subTest(locked_version_mismatch=name):
                 altered = json.loads(json.dumps(base_lock))
                 altered["packages"][f"node_modules/{name}"]["version"] = "0.0.0"
                 lock_path.write_text(json.dumps(altered), encoding="utf-8")
-                output = self.check(SHARED, 2, tools=tools)
+                output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(f"locks {name} 0.0.0, expected {version}", output)
 
             with self.subTest(locked_entry_missing=name):
                 altered = json.loads(json.dumps(base_lock))
                 del altered["packages"][f"node_modules/{name}"]
                 lock_path.write_text(json.dumps(altered), encoding="utf-8")
-                output = self.check(SHARED, 2, tools=tools)
+                output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(f"locks {name} None, expected {version}", output)
 
             with self.subTest(root_dep_mismatch=name):
                 altered = json.loads(json.dumps(base_lock))
                 altered["packages"][""]["dependencies"][name] = "0.0.0"
                 lock_path.write_text(json.dumps(altered), encoding="utf-8")
-                output = self.check(SHARED, 2, tools=tools)
+                output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(f"root pin for {name} is 0.0.0, expected {version}", output)
                 self.assertIn("Restore the tracked manifest file in tools/eslint", output)
                 self.assertIn(eslint_gate.INSTALL, output)
@@ -740,12 +759,12 @@ class EslintGateTests(unittest.TestCase):
         lock["packages"] = {key: packages[key] for key in direct | {""}}
         lock_path.write_text(json.dumps(lock), encoding="utf-8")
         self.assertTrue((tools / "node_modules/eslint/bin/eslint.js").is_file())
-        self.assertIn("package-lock.json", self.check(SHARED, 2, tools=tools))
+        self.assertIn("package-lock.json", self.check(CLEAN_B, 2, tools=tools))
 
         lock["packages"] = packages
         packages[""]["dependencies"]["missing-root-package"] = "1"
         lock_path.write_text(json.dumps(lock), encoding="utf-8")
-        self.assertIn("missing-root-package", self.check(SHARED, 2, tools=tools))
+        self.assertIn("missing-root-package", self.check(CLEAN_B, 2, tools=tools))
 
     def test_installed_transitive_package_versions_match_lock(self):
         tools = self.copy_tools()
@@ -758,7 +777,7 @@ class EslintGateTests(unittest.TestCase):
         bad_lock["packages"]["node_modules/uri-js"]["version"] = "0.0.0"
         lock_path.write_text(json.dumps(bad_lock), encoding="utf-8")
         try:
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn(f"Required version: node_modules/uri-js 0.0.0, installed {uri_version}", output)
             self.assertIn("node_modules/uri-js/package.json", output)
             self.assertIn(eslint_gate.INSTALL, output)
@@ -769,7 +788,7 @@ class EslintGateTests(unittest.TestCase):
         parked = tools / ".parked-missing-uri-js"
         uri_dir.rename(parked)
         try:
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn("node_modules/uri-js is not installed", output)
             self.assertIn("node_modules/uri-js/package.json", output)
             self.assertIn(eslint_gate.INSTALL, output)
@@ -784,7 +803,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(manifest_body=manifest_body):
                 with self._replace_manifest(pkg_json, manifest_body.encode("utf-8")):
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(expected, output)
                 self.assertIn("node_modules/uri-js/package.json", output)
                 self.assertIn(eslint_gate.INSTALL, output)
@@ -818,7 +837,7 @@ class EslintGateTests(unittest.TestCase):
             ):
                 with self.subTest(pkg=pkg, case=case):
                     with self._replace_manifest(pkg_json, payload):
-                        output = self.check(SHARED, 2, tools=tools)
+                        output = self.check(CLEAN_B, 2, tools=tools)
                     self.assertIn(rel_manifest, output)
                     self.assertIn(expected, output)
                     self.assertIn(eslint_gate.INSTALL, output)
@@ -826,7 +845,7 @@ class EslintGateTests(unittest.TestCase):
 
             with self.subTest(pkg=pkg, case="symlink_manifest"):
                 with self._park_as_symlink(pkg_json, tools):
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(rel_manifest, output)
                 self.assertIn("symlink", output)
                 self.assertIn(eslint_gate.INSTALL, output)
@@ -860,7 +879,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(unreadable=label):
                 with patch.object(Path, attr, side_effect):
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn("cannot read", output)
                 self.assertIn("node_modules/uri-js/package.json", output)
                 self.assertIn(eslint_gate.INSTALL, output)
@@ -888,7 +907,7 @@ class EslintGateTests(unittest.TestCase):
             for case, payload, expected in cases:
                 with self.subTest(root_file=fname, case=case):
                     with self._replace_manifest(target, payload):
-                        output = self.check(SHARED, 2, tools=tools)
+                        output = self.check(CLEAN_B, 2, tools=tools)
                     self.assertIn(str(target), output)
                     self.assertIn(expected, output)
                     self.assertIn("Restore", output)
@@ -902,14 +921,14 @@ class EslintGateTests(unittest.TestCase):
                     return orig_read_text(path_self, *args, **kwargs)
 
                 with patch.object(Path, "read_text", fail_root_read):
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(str(target), output)
                 self.assertIn("cannot read", output)
                 self.assertIn("Restore", output)
                 self.assertIn(eslint_gate.INSTALL, output)
                 self.assertNotIn("Traceback (most recent call last)", output)
 
-        self.assertIn("0 findings", self.check(SHARED, 0, tools=tools))
+        self.assertIn("0 findings", self.check(CLEAN_B, 0, tools=tools))
 
     def test_unexpected_and_shadowing_node_modules_fail_with_path_and_repair_command(self):
         tools = self.copy_tools()
@@ -921,7 +940,7 @@ class EslintGateTests(unittest.TestCase):
         qnm_bin.mkdir()
         (qnm_bin / "hookified-bin").symlink_to("../hookified/package.json")
         try:
-            self.assertIn("0 findings", self.check(SHARED, 0, tools=tools))
+            self.assertIn("0 findings", self.check(CLEAN_B, 0, tools=tools))
         finally:
             shutil.rmtree(qnm_bin)
 
@@ -950,7 +969,7 @@ class EslintGateTests(unittest.TestCase):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     dest.write_text(body, encoding="utf-8")
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                     self.assertIn(expected_path, output)
                     self.assertIn(eslint_gate.INSTALL, output)
                 finally:
@@ -965,7 +984,7 @@ class EslintGateTests(unittest.TestCase):
             with self.subTest(case=label):
                 try:
                     setup(ajv_nm)
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                     self.assertIn("ajv/node_modules", output)
                     self.assertIn(eslint_gate.INSTALL, output)
                 finally:
@@ -980,7 +999,7 @@ class EslintGateTests(unittest.TestCase):
         deep_pkg.parent.mkdir(parents=True)
         try:
             deep_pkg.write_text(json.dumps({"version": "4.2.2"}), encoding="utf-8")
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn("ajv/lib/node_modules", output)
             self.assertIn(eslint_gate.INSTALL, output)
         finally:
@@ -994,7 +1013,7 @@ class EslintGateTests(unittest.TestCase):
                 extra.parent.mkdir(parents=True)
                 try:
                     extra.write_text(json.dumps({"version": "0.1.0"}), encoding="utf-8")
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                     self.assertIn(f"qified/node_modules/{rel}", output)
                     self.assertIn(eslint_gate.INSTALL, output)
                 finally:
@@ -1003,7 +1022,7 @@ class EslintGateTests(unittest.TestCase):
         empty_qscope = qnm / "@empty-scope"
         empty_qscope.mkdir()
         try:
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn("qified/node_modules/@empty-scope", output)
             self.assertIn(eslint_gate.INSTALL, output)
         finally:
@@ -1015,7 +1034,7 @@ class EslintGateTests(unittest.TestCase):
         extra3.parent.mkdir(parents=True)
         try:
             extra3.write_text(json.dumps({"version": "0.1.0"}), encoding="utf-8")
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn("qified/node_modules/hookified/node_modules/extra", output)
             self.assertIn(eslint_gate.INSTALL, output)
         finally:
@@ -1033,7 +1052,7 @@ class EslintGateTests(unittest.TestCase):
                 extra.parent.mkdir(parents=True)
                 try:
                     extra.write_text(json.dumps({"version": "1.0.0"}), encoding="utf-8")
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                     self.assertIn(f"node_modules/{cleanup_rel}", output)
                     self.assertIn(eslint_gate.INSTALL, output)
                 finally:
@@ -1042,7 +1061,7 @@ class EslintGateTests(unittest.TestCase):
         empty_scope_root = nm / "@empty-scope"
         empty_scope_root.mkdir()
         try:
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn("node_modules/@empty-scope", output)
             self.assertIn(eslint_gate.INSTALL, output)
         finally:
@@ -1051,7 +1070,7 @@ class EslintGateTests(unittest.TestCase):
         extra_regular_file = nm / "unexpected-extra.txt"
         extra_regular_file.write_text("stray file", encoding="utf-8")
         try:
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn("node_modules/unexpected-extra.txt", output)
             self.assertIn(eslint_gate.INSTALL, output)
         finally:
@@ -1060,7 +1079,7 @@ class EslintGateTests(unittest.TestCase):
         unlisted_link = nm / "external-probe"
         unlisted_link.symlink_to(self.root, target_is_directory=True)
         try:
-            output = self.check(SHARED, 2, tools=tools)
+            output = self.check(CLEAN_B, 2, tools=tools)
             self.assertIn("node_modules/external-probe", output)
             self.assertIn(eslint_gate.INSTALL, output)
         finally:
@@ -1079,7 +1098,7 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(locked_symlink=label):
                 with self._park_as_symlink(target, tools):
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn(expected_sub, output)
                 self.assertIn("symlink", output)
                 self.assertIn(eslint_gate.INSTALL, output)
@@ -1118,15 +1137,15 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(inspect_error=label):
                 with patch.object(target_obj, attr, side_effect):
-                    output = self.check(SHARED, 2, tools=tools)
+                    output = self.check(CLEAN_B, 2, tools=tools)
                 self.assertIn("cannot inspect", output)
                 self.assertIn(expected_sub, output)
                 self.assertIn(eslint_gate.INSTALL, output)
 
-        self.assertIn("0 findings", self.check(SHARED, 0, tools=tools))
+        self.assertIn("0 findings", self.check(CLEAN_B, 0, tools=tools))
 
     def _prepare_cli(self):
-        self.script.write_text(SHARED, encoding="utf-8")
+        self.script.write_text(CLEAN_B, encoding="utf-8")
         tools = self.copy_tools(dest=self.root / "tools" / "eslint")
         cli = self.root / "app" / "eslint_gate.py"
         shutil.copyfile(eslint_gate.__file__, cli)
@@ -1299,11 +1318,11 @@ class EslintGateTests(unittest.TestCase):
             pkg = nested_tools / rel / "package.json"
             pkg.parent.mkdir(parents=True)
             pkg.write_text(json.dumps({"version": "1"}), encoding="utf-8")
-        self.assertIn("0 findings", self.check(SHARED, 0, tools=nested_tools))
+        self.assertIn("0 findings", self.check(CLEAN_B, 0, tools=nested_tools))
 
         del packages[leaf]
         (nested_tools / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
-        self.assertIn("leaf", self.check(SHARED, 2, tools=nested_tools))
+        self.assertIn("leaf", self.check(CLEAN_B, 2, tools=nested_tools))
         # A malformed nearer entry must produce CLI exit 2 even with a valid fallback.
         packages["node_modules/leaf"] = {"version": "1"}
         tools = self.root / "tools" / "eslint"
@@ -1360,6 +1379,50 @@ class EslintGateTests(unittest.TestCase):
         (self.root / "app" / "static" / "index.html").unlink()
         output = self.check("const ok = true;\n", 2)
         self.assertIn("not found", output)
+
+    def test_cross_file_undef_assign_redeclare_and_duplicate_decl_rules(self):
+        # typeof on an undeclared binding must still fail (#4303 class).
+        output = self.check(
+            "const hasLegacy = typeof undeclaredLegacyToken !== 'undefined';\n"
+            "if (hasLegacy) { document.title = 'legacy'; }\n", 1)
+        self.assertIn("app/static/js/b.js:1:26: no-undef", output)
+        self.assertIn("undeclaredLegacyToken", output)
+
+        # Assigning to another classic script's top-level declaration fails.
+        output = self.check("sharedHelper = 1;\n", 1)
+        self.assertIn("app/static/js/b.js:1:1: no-global-assign", output)
+        self.assertIn("sharedHelper", output)
+
+        # Duplicate declaration within one file fails.
+        output = self.check("var dupLocal = 1;\nvar dupLocal = 2;\n", 1)
+        self.assertIn("app/static/js/b.js:2:5: no-redeclare", output)
+
+        # Duplicate top-level declarations across classic scripts fail (#4302 class).
+        for decl, label in (
+            ("function sharedHelper() { return 9; }\n", "Top-level function 'sharedHelper'"),
+            ("const a = 2;\n", "Top-level const 'a'"),
+            ("let b = 3;\n", "Top-level let 'b'"),
+            ("var c = 4;\n", "Top-level var 'c'"),
+        ):
+            with self.subTest(decl=label):
+                output = self.check(decl, 1)
+                self.assertIn("aa2/no-duplicate-global-decl", output)
+                self.assertIn(label, output)
+                self.assertIn("app/static/js/a.js", output)
+
+        # Inline classic scripts also participate in duplicate detection.
+        self.write_page(
+            raw_html=(
+                "<!DOCTYPE html><html><body>\n"
+                "<script>var inlineDup = 1;</script>\n"
+                "<script>var inlineDup = 2;</script>\n"
+                '<script src="/static/js/a.js?v=__APP_BUILD__"></script>\n'
+                '<script src="/static/js/b.js?v=__APP_BUILD__"></script>\n'
+                "</body></html>\n"
+            ))
+        output = self.check("const ok = true;\nif (ok) { document.title = 'ok'; }\n", 1)
+        self.assertIn("app/static/index.html:3:13: aa2/no-duplicate-global-decl", output)
+        self.assertIn("inlineDup", output)
 
     def test_cli_passes_on_repository_head(self):
         result = subprocess.run([sys.executable, str(eslint_gate.APP / "eslint_gate.py")],
