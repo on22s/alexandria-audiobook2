@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import benchmark_runner as runner
 import generate_personas as personas
+import elinalise_advanced_personas
 import generate_script as gs
 from benchmark_fixtures import build_persona_generation_manifest
 
@@ -46,7 +47,7 @@ class PersonaBenchmarkIsolationTests(unittest.TestCase):
             return runner._run_persona_case(fixture,client,'fixture',4096)
         try:
             with tempfile.TemporaryDirectory() as tmp, \
-                 patch.object(personas,'_discover_batch_characters',side_effect=discover), \
+                 patch.object(elinalise_advanced_personas, '_discover_batch_characters',side_effect=discover), \
                  patch.object(gs,'get_response_log_path',side_effect=lambda *args,**kwargs:str(Path(tmp)/f'{threading.get_ident()}.log')), \
                  ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(run,fixtures))
@@ -72,8 +73,8 @@ class PersonaBenchmarkIsolationTests(unittest.TestCase):
             self.assertIs(original_sleep,time.sleep)
             self.assertIs(original_save,personas._save_generated_preview)
             raise RuntimeError('fixture compilation failed')
-        with patch.object(personas,'_discover_batch_characters',return_value=[{'name':'ALICE','features':['calm'],'sample_lines':['Hello there.']}]), \
-             patch.object(personas,'_compile_persona',side_effect=fail):
+        with patch.object(elinalise_advanced_personas, '_discover_batch_characters',return_value=[{'name':'ALICE','features':['calm'],'sample_lines':['Hello there.']}]), \
+             patch.object(elinalise_advanced_personas, '_compile_persona',side_effect=fail):
             with self.assertRaisesRegex(RuntimeError,'fixture compilation failed'):
                 runner._run_persona_case(fixture,object(),'fixture',4096)
         self.assertIs(original_sleep,time.sleep)

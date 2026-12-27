@@ -16,6 +16,8 @@ import book_state_transaction as bst
 import core
 from core import AppError
 import generate_personas as gp
+import elinalise_advanced_personas
+from tests.refactor_patch_helpers import patch_family
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_name, get_voice_card_entry, get_voices_with_kept_names, is_same_person_card
 from routers import voice_library as vl, voices as rv
@@ -24,6 +26,7 @@ from tests.test_voice_design_text_range import FakeEngine, run_main
 from tests.test_voice_page_unedited_save import FinishedBookCase
 import tts
 from voice_collisions import require_one_voice_per_person
+import generate_personas
 
 LORA_OAK = {"type": "lora", "adapter_id": "warm_tenor", "adapter_path": "lora_models/warm_tenor", "seed": 7}
 LORA_ELM = {"type": "lora", "adapter_id": "dark_alto", "adapter_path": "lora_models/dark_alto", "seed": 7}
@@ -725,7 +728,7 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             speakers = ["Maria", "MARIA", "María"]
-            with patch.object(gp, "_save_generated_preview", return_value=False):
+            with patch_family((generate_personas, elinalise_advanced_personas), "_save_generated_preview", return_value=False):
                 with self.assertRaises(RuntimeError) as exc:
                     _run_main_with_fake_llm(root, {}, speakers, [])
             for name in speakers:
@@ -738,7 +741,7 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             speakers = ["Maria", "MARIA", "María"]
-            with patch.object(gp, "_save_generated_preview", return_value=False):
+            with patch_family((generate_personas, elinalise_advanced_personas), "_save_generated_preview", return_value=False):
                 with self.assertRaises(RuntimeError):
                     _run_main_with_fake_llm(root, {"Maria": {}, "MARIA": LORA_OAK}, speakers, [])
             saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))

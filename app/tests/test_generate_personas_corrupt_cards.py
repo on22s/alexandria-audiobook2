@@ -12,6 +12,9 @@ import unittest
 from unittest.mock import patch
 
 import generate_personas as gp
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 from speaker_traits import get_persona_state_targets
 
 
@@ -202,7 +205,7 @@ class DamagedVoiceCardNewOnlyTests(unittest.TestCase):
                                       "ref_text": "Hello.", "description": "Clear voice."}
             return []
 
-        with patch.object(gp, "_run_advanced_speaker_generation", side_effect=fake_regular):
+        with patch.object(elinalise_advanced_personas, "_run_advanced_speaker_generation", side_effect=fake_regular):
             failures, updated = gp.run_advanced_persona_generation(
                 state_script, ["PIP", "BOB"], {"PIP": ["Hi."], "BOB": ["Yo."]},
                 {"PIP": "text"}, None, "model", None, ".", args, state_targets=targets,
@@ -243,9 +246,9 @@ class DamagedVoiceCardNewOnlyTests(unittest.TestCase):
                         patch.object(gp, "ensure_ideal_settings", return_value=(None, {"context_length": 4096}, "ok")), \
                         patch.object(gp, "make_run_client", return_value=object()), \
                         patch.object(gp, "TTSEngine", return_value=object()), \
-                        patch.object(gp, "request_persona_with_evidence", side_effect=fake_persona), \
-                        patch.object(gp, "_discover_batch_characters", return_value={"PIP": {}, "BOB": {}}), \
-                        patch.object(gp, "_generate_persona_preview_wav", side_effect=fake_generate_wav), \
+                        patch_family((elinalise_persona_llm, elinalise_advanced_personas), "request_persona_with_evidence", side_effect=fake_persona), \
+                        patch.object(elinalise_advanced_personas, "_discover_batch_characters", return_value={"PIP": {}, "BOB": {}}), \
+                        patch.object(elinalise_advanced_personas, "_generate_persona_preview_wav", side_effect=fake_generate_wav), \
                         patch("builtins.print") as mock_print:
                     with self.assertRaisesRegex(RuntimeError, r"^Persona generation failed for: PIP$"):
                         gp.main()

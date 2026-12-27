@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import generate_personas as personas
+import elinalise_advanced_personas
 from speaker_traits import (get_persona_state_targets, get_persona_state_entries,
                             get_persona_state_chunk_indices)
 from tests import test_state_personas as fixtures
@@ -251,7 +252,7 @@ class StatePublicationCandidateRegressionTests(unittest.TestCase):
                                 ('VOICE_CONFIG_PATH', str(root / 'voice_config.json'))]:
                 stack.enter_context(patch.object(voices, name, value))
             app = FastAPI(); app.include_router(voices.router); client = stack.enter_context(TestClient(app))
-            original = personas._compile_persona; deleted = []
+            original = elinalise_advanced_personas._compile_persona; deleted = []
             def compile_hook(*args, **kwargs):
                 if args[6] == 'NARRATOR':
                     token = client.get('/api/voice_config/snapshot').json()['book_token']
@@ -260,7 +261,7 @@ class StatePublicationCandidateRegressionTests(unittest.TestCase):
                     deleted.append(target)
                     self.assertNotIn(target, json.loads((root / 'voice_config.json').read_text())['ARTHUR']['versions'])
                 return original(*args, **kwargs)
-            with patch.object(personas, '_compile_persona', side_effect=compile_hook):
+            with patch.object(elinalise_advanced_personas, '_compile_persona', side_effect=compile_hook):
                 fixtures.StatePersonaPipelineTests().run_generation(root, initial={'ARTHUR': {'type': 'clone', 'ref_audio': 'base.wav'}})
             versions = json.loads((root / 'voice_config.json').read_text())['ARTHUR']['versions']
             self.assertEqual(deleted, [target])

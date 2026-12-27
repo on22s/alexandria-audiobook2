@@ -7,18 +7,23 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+import time
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import get_deep_json_array
+import generate_personas
 
 
 class PersonaBatchTests(unittest.TestCase):
     def test_appending_to_a_deep_character_reference_preserves_prior_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(personas._character_ref_path(tmp, 'Hero'))
+            path = Path(elinalise_advanced_personas._character_ref_path(tmp, 'Hero'))
             nested = get_deep_json_array()
             before = b'{"features":["old"],"extra":' + nested + b'}'
             path.write_bytes(before)
             with self.assertRaises(RecursionError):
-                personas._append_character_ref(tmp, 'Hero', 1, {'features': ['new']})
+                elinalise_advanced_personas._append_character_ref(tmp, 'Hero', 1, {'features': ['new']})
             self.assertEqual(before, path.read_bytes())
 
     def test_advanced_fallback_honors_context_lines_and_existing_maximum(self):
@@ -30,9 +35,9 @@ class PersonaBatchTests(unittest.TestCase):
                 def request(client, model, system, build_prompt, evidence, params, label, **kwargs):
                     seen.append([json.loads(text) for field, text in evidence if field == 'sample_lines'])
                     return {'description': 'A clear warm voice.', 'ref_text': lines[0]}
-                with patch.object(personas, '_discover_batch_characters', return_value=[]), \
-                     patch.object(personas, 'request_persona_with_evidence', side_effect=request), \
-                     patch.object(personas, '_save_generated_preview', return_value=True):
+                with patch.object(elinalise_advanced_personas, '_discover_batch_characters', return_value=[]), \
+                     patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'request_persona_with_evidence', side_effect=request), \
+                     patch_family((generate_personas, elinalise_advanced_personas), '_save_generated_preview', return_value=True):
                     failures, _ = personas.run_advanced_persona_generation(script, ['ALICE'], {'ALICE': lines}, {}, None, 'fixture', None, tmp, SimpleNamespace(batch_size=40, context_lines=requested, recovered_speaker=''), book_id='fixture')
                 self.assertEqual([], failures)
                 self.assertEqual([lines[:expected]], seen)
@@ -46,10 +51,10 @@ class PersonaBatchTests(unittest.TestCase):
             with self.subTest(count=count):
                 values = [str(i) for i in range(count)]
                 before = values[:]
-                result = personas._unique_extend(values, ['new', 'NEW', 'next'], limit=120)
+                result = elinalise_persona_llm._unique_extend(values, ['new', 'NEW', 'next'], limit=120)
                 self.assertEqual(120, len(result))
                 self.assertEqual(before, values)
-        self.assertEqual([], personas._unique_extend(['old'], ['new'], limit=0))
+        self.assertEqual([], elinalise_persona_llm._unique_extend(['old'], ['new'], limit=0))
 
     def run_cli(self, tmp, flags, voices, script, engine):
         root = Path(tmp)
@@ -62,15 +67,15 @@ class PersonaBatchTests(unittest.TestCase):
                                 ('make_run_client', object()), ('TTSEngine', engine)):
                 stack.enter_context(patch.object(personas, name, return_value=value))
             stack.enter_context(patch('sys.argv', ['generate_personas.py'] + flags))
-            stack.enter_context(patch.object(personas.time, 'sleep'))
+            stack.enter_context(patch.object(time, 'sleep'))
             personas.main()
         return json.loads((root / 'voice_config.json').read_text())
 
     def test_advanced_alias_check_publishes_requested_alias_without_compile(self):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(personas, '_resolve_aliases_batch', return_value={'BETTY':'ROOT'}) as aliases, \
-             patch.object(personas, '_compile_persona') as compile_voice, \
-             patch.object(personas, '_discover_batch_characters', return_value=[]):
+             patch.object(elinalise_advanced_personas, '_compile_persona') as compile_voice, \
+             patch.object(elinalise_advanced_personas, '_discover_batch_characters', return_value=[]):
             saved = self.run_cli(tmp, ['--advanced', '--alias-check', '--speakers', 'BETTY'],
                 {'ROOT':{'voice':'Ryan'}, 'BETTY':{'seed':0}},
                 [{'speaker':'BETTY','text':'Hello there.'}], object())
@@ -92,9 +97,9 @@ class PersonaBatchTests(unittest.TestCase):
                         stream.setparams((1, 2, 24000, 0, 'NONE', 'not compressed')); stream.writeframes(b'\0\0' * 2400)
                     engine = unittest.mock.Mock(); engine.generate_voice_design.return_value = (str(source), None)
                     before = copy.deepcopy(voices)
-                    with patch.object(personas, '_compile_persona') as compile_voice, \
-                         patch.object(personas, '_discover_batch_characters') as discover, \
-                         patch.object(personas, 'request_persona_with_evidence') as request:
+                    with patch.object(elinalise_advanced_personas, '_compile_persona') as compile_voice, \
+                         patch.object(elinalise_advanced_personas, '_discover_batch_characters') as discover, \
+                         patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'request_persona_with_evidence') as request:
                         saved = self.run_cli(tmp, (['--advanced'] if advanced else []) + ['--recovered-speaker', 'ALICE', '--age-group', age], copy.deepcopy(voices), [{'speaker': 'ALICE', 'text': 'Synthetic line.'}], engine)
                     chosen = young if age == 'young' else old
                     engine.generate_voice_design.assert_called_once_with(description=chosen['description'], sample_text=chosen['ref_text'])
@@ -111,7 +116,7 @@ class PersonaBatchTests(unittest.TestCase):
             with self.subTest(advanced=advanced), tempfile.TemporaryDirectory() as tmp:
                 voices = {'ALICE': {'description': 'Saved young voice.', 'ref_text': 'Saved greeting.', 'active_version': 'young'}}
                 engine = unittest.mock.Mock()
-                with patch.object(personas, '_discover_batch_characters') as discover:
+                with patch.object(elinalise_advanced_personas, '_discover_batch_characters') as discover:
                     with self.assertRaisesRegex(RuntimeError, 'ALICE'):
                         self.run_cli(tmp, (['--advanced'] if advanced else []) + ['--recovered-speaker', 'ALICE', '--age-group', 'old'], voices, [{'speaker': 'ALICE', 'text': 'Synthetic line.'}], engine)
                 engine.generate_voice_design.assert_not_called(); discover.assert_not_called()
@@ -124,8 +129,8 @@ class PersonaBatchTests(unittest.TestCase):
                 wav.setparams((1,2,24000,0,'NONE','not compressed'));wav.writeframes(b'\0\0' * 2400)
             engine = unittest.mock.Mock()
             engine.generate_voice_design.return_value = (str(source), None)
-            with patch.object(personas, '_compile_persona') as compile_voice, \
-                 patch.object(personas, '_discover_batch_characters') as discover:
+            with patch.object(elinalise_advanced_personas, '_compile_persona') as compile_voice, \
+                 patch.object(elinalise_advanced_personas, '_discover_batch_characters') as discover:
                 saved = self.run_cli(tmp, ['--advanced', '--recovered-speaker', 'ALICE'],
                     {'ALICE':{'description':'Saved warm voice.', 'ref_text':'Saved spoken line.', 'persona_ref':'legacy/ref.json'}},
                     [{'speaker':'ALICE','text':'New spoken line.'}], engine)
@@ -146,8 +151,8 @@ class PersonaBatchTests(unittest.TestCase):
             observed.append(('discovery', kwargs['batch_start']))
             return []
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(personas, '_discover_batch_characters', side_effect=discover), \
-             patch.object(personas, '_compile_persona'):
+             patch.object(elinalise_advanced_personas, '_discover_batch_characters', side_effect=discover), \
+             patch.object(elinalise_advanced_personas, '_compile_persona'):
             personas.run_advanced_persona_generation(script, ['ALICE'], {}, {}, object(), 'fixture',
                 object(), tmp, SimpleNamespace(batch_size=1))
         self.assertEqual([('slice',0), ('discovery',0), ('slice',1), ('discovery',1),
@@ -181,14 +186,14 @@ class PersonaBatchTests(unittest.TestCase):
                         # Inject a speaker compile failure to exercise partial-save
                         # reporting independently of provider response retries.
                         count[0] = 1
-                    original_compile = personas._compile_persona
+                    original_compile = elinalise_advanced_personas._compile_persona
                     def compile_voice(*args, **kwargs):
                         if failure == 'exception' and args[6] == 'ALICE':
                             raise OSError('fixture speaker compile failed')
                         return original_compile(*args, **kwargs)
-                    with patch.object(personas, '_discover_batch_characters', return_value=[]), \
-                         patch.object(personas, 'call_llm_for_object', side_effect=compile_reply), \
-                         patch.object(personas, '_compile_persona', side_effect=compile_voice):
+                    with patch.object(elinalise_advanced_personas, '_discover_batch_characters', return_value=[]), \
+                         patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=compile_reply), \
+                         patch.object(elinalise_advanced_personas, '_compile_persona', side_effect=compile_voice):
                         with self.assertRaisesRegex(RuntimeError, 'ALICE'):
                             self.run_cli(tmp, ['--advanced'] if advanced else [], {},
                                 [{'speaker':'ALICE','text':'Hello there.'}, {'speaker':'BOB','text':'Hello again.'}], engine)

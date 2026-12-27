@@ -47,6 +47,8 @@ from functools import wraps
 from benchmark_execution import (BENCHMARK_STATE, BenchmarkCancelled,
                                  run_benchmark_subprocess, get_cancellable_benchmark_client)
 from windows_subprocess_owner import WindowsOwnerCleanupError
+import elinalise_advanced_personas
+import elinalise_persona_llm
 import generate_personas
 from find_nicknames import find_nicknames
 from speaker_identity import get_case_folded
@@ -997,27 +999,27 @@ def _run_persona_case(fixture, client, model_name, context_length):
         ref_dir = os.path.join(root, "refs")
         os.makedirs(ref_dir)
         for batch_number, (batch_start, batch) in enumerate(
-                generate_personas._batch_entries(entries, fixture["batch_size"]), 1):
-            prompt = generate_personas._build_batch_discovery_prompt(
+                elinalise_persona_llm._batch_entries(entries, fixture["batch_size"]), 1):
+            prompt = elinalise_advanced_personas._build_batch_discovery_prompt(
                 batch_start, batch, speakers)
-            characters = generate_personas._discover_batch_characters(
+            characters = elinalise_advanced_personas._discover_batch_characters(
                 client, model_name, prompt, batch, batch_number, context_length,
                 batch_start=batch_start, allowed_speakers=speakers)
             discovery_calls += 1
-            generate_personas._write_batch_character_refs(
+            elinalise_advanced_personas._write_batch_character_refs(
                 ref_dir, characters, speakers, batch_number)
 
         def capture_preview(_root, _engine, _config, speaker, description, ref_text):
             captures[speaker] = {"description": description, "ref_text": ref_text}
             return True
         for speaker in speakers:
-            generate_personas._compile_persona(
+            elinalise_advanced_personas._compile_persona(
                 client, model_name, None, voice_config, root, ref_dir, speaker,
                 samples, generate_personas.PERSONA_SYSTEM_PROMPT,
                 generate_personas.PERSONA_ADVANCED_PROMPT, context_length,
                 preview_saver=capture_preview)
             compile_calls += 1
-        refs = {speaker: generate_personas._load_character_ref(ref_dir, speaker)
+        refs = {speaker: elinalise_advanced_personas._load_character_ref(ref_dir, speaker)
                 for speaker in speakers}
     complete = all(captures.get(speaker, {}).get("description")
                    and captures[speaker].get("ref_text")

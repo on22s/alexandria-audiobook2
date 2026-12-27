@@ -8,7 +8,10 @@ import unittest
 import wave
 from unittest.mock import patch
 
+import elinalise_advanced_personas
+import elinalise_persona_llm
 import generate_personas as personas
+from tests.refactor_patch_helpers import patch_family
 
 
 class RejectedPersonaAliasTests(unittest.TestCase):
@@ -37,11 +40,10 @@ class RejectedPersonaAliasTests(unittest.TestCase):
                             ("get_runtime_data_dir", tmp), ("load_app_config", {}),
                             ("get_active_llm_config", {"model_name": "fixture"}),
                             ("ensure_ideal_settings", (False, {"context_length": 4096}, "fixture")),
-                            ("make_run_client", object()), ("TTSEngine", Engine()),
-                            ("call_llm_for_object", discovery),
-                            ("request_persona_with_evidence", {"description": "Warm natural voice.",
-                                                              "ref_text": "Hello there, my friend."})):
+                            ("make_run_client", object()), ("TTSEngine", Engine())):
                             stack.enter_context(patch.object(personas, name, return_value=value))
+                        stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", return_value=discovery))
+                        stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), "request_persona_with_evidence", return_value={"description": "Warm natural voice.", "ref_text": "Hello there, my friend."}))
                         stack.enter_context(patch("sys.argv", ["generate_personas.py", "--new-only"]
                                                   + (["--advanced"] if advanced else [])))
                         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))

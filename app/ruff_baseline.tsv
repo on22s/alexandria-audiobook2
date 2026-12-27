@@ -116,6 +116,11 @@ app/device_utils.py	BLE001	f67885c5c63d84e6	observe - Optional hardware metric s
 app/dialogue_spans.py	B007	d51e5ceb9ad770dc	Retain the existing loop unpacking.
 app/docx_publication.py	B904	3bdf2dc749da3cb1	Preserve exception chains and existing error reporting.
 app/docx_publication.py	BLE001	d02f4d14bda0c3a6	publish_docx_upload - Close failure retained for the caller.
+app/elinalise_advanced_personas.py	BLE001	1ab781185e0ada67	_discover_batch_characters - Boundary reports failure or records an unavailable result.
+app/elinalise_advanced_personas.py	BLE001	9fc71e4f94e7df5a f0670a7cda6063d6	_run_advanced_speaker_generation - Boundary reports failure or records an unavailable result.
+app/elinalise_advanced_personas.py	BLE001	0cc8a53d88128286 1a6e20f7f27071d8	_save_generated_preview - Boundary reports failure or records an unavailable result.
+app/elinalise_advanced_personas.py	BLE001	40706423a7f5669c	run_advanced_persona_generation - Boundary reports failure or records an unavailable result.
+app/elinalise_persona_llm.py	BLE001	0c70726ca8f33605	_resolve_aliases_batch - Boundary reports failure or records an unavailable result.
 app/epub_readaloud.py	B007	4893c2885d8ffbe8	Retain the existing loop unpacking.
 app/epub_readaloud.py	B023	17ef71a1af150b48 935054e34e03be59 1f6cefea3892a173 8d42c96e1c01a553 9d8e11539a8572fd	next_id uses counter and assigned only during synchronous sentence and fragment allocation for the current chapter.
 app/epub_readaloud.py	BLE001	c36b585d56a13400	build_epub_readaloud - Any failure on the converted book falls back to the original book. Cancel passes through.
@@ -370,12 +375,7 @@ app/external_tts_capabilities.py	B905	d0bbcfea83089937 5ab84af6ef00fe88	Preserve
 app/external_tts_client.py	BLE001	83fcc7631208b018	run_client_worker - Boundary reports failure or records an unavailable result.
 app/external_tts_executor.py	BLE001	90616ef105413968	_run - Boundary reports failure or records an unavailable result.
 app/generate_personas.py	B023	7799b4b0a5b6d607	Keep loop closure binding pending a lifetime review.
-app/generate_personas.py	BLE001	1ab781185e0ada67	_discover_batch_characters - Boundary reports failure or records an unavailable result.
-app/generate_personas.py	BLE001	0c70726ca8f33605	_resolve_aliases_batch - Boundary reports failure or records an unavailable result.
-app/generate_personas.py	BLE001	9fc71e4f94e7df5a f0670a7cda6063d6	_run_advanced_speaker_generation - Boundary reports failure or records an unavailable result.
-app/generate_personas.py	BLE001	0cc8a53d88128286 1a6e20f7f27071d8	_save_generated_preview - Boundary reports failure or records an unavailable result.
 app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
-app/generate_personas.py	BLE001	40706423a7f5669c	run_advanced_persona_generation - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
 app/gpu_progress.py	B905	3b02f4405de37831 5abf886d653afbd6	Preserve zip truncation until input lengths are checked.
@@ -1195,10 +1195,10 @@ app/upload_operation.py	BLE001	69950ea7d8e63507	await_upload_operation - Cancell
 app/utils.py	BLE001	121069d1d58f334a	check_basic_auth - Failure denies a match or access.
 app/verify_release.py	BLE001	e41b3e02ac646e9f	main - Boundary reports failure or records an unavailable result.
 app/verify_release.py	BLE001	00b290cb640a8a78	read_output - Boundary reports failure or records an unavailable result.
+app/voice_analysis_cache.py	BLE001	b9062c3aed11aeb3	_load_voice_analysis_pickle_file - A damaged pickle can raise any type; the file is kept as .corrupt.
 app/voice_clustering.py	B905	5c286cd03d677bd3	Preserve zip truncation until input lengths are checked.
 app/voice_drift.py	B905	fd34771d11cd6ee7	Preserve zip truncation until input lengths are checked.
 app/voice_reference.py	B905	bc45a60d9c74895f	Preserve zip truncation until input lengths are checked.
-app/voice_analysis_cache.py	BLE001	b9062c3aed11aeb3	_load_voice_analysis_pickle_file - A damaged pickle can raise any type; the file is kept as .corrupt.
 app/voice_reference_import.py	BLE001	c926af48e052764d	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.

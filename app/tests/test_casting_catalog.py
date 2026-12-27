@@ -121,7 +121,7 @@ class CastingCatalogTests(unittest.TestCase):
         self.assertEqual(expected, config)
         self.assertEqual(expected, cc.get_persona_clone_entry(expected['ref_audio'], voice['ref_text'],
                                                               voice['description'], 'ADAM'))
-        source = (Path(cc.__file__).parent / 'generate_personas.py').read_text(encoding='utf-8')
+        source = (Path(cc.__file__).parent / 'elinalise_advanced_personas.py').read_text(encoding='utf-8')
         self.assertIn('get_persona_clone_entry(relative_path, ref_text, description, speaker)', source)
 
     def test_catalog_voice_lookup_rejects_malformed_ids(self):

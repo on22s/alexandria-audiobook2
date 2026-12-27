@@ -84,7 +84,7 @@ class TestAssignmentSitesUseIt(unittest.TestCase):
                          "a hard-coded -1 means the voice is redrawn per line")
 
     def test_persona_generation_sets_a_stable_seed(self):
-        src = self._source("generate_personas.py")
+        src = self._source("elinalise_advanced_personas.py")
         # Persona generation builds its entry with the shared casting builder (#1532),
         # which is where the per-character seed is set.
         self.assertIn("get_persona_clone_entry(", src)
@@ -95,7 +95,7 @@ class TestAssignmentSitesUseIt(unittest.TestCase):
     def test_neither_site_seeds_from_a_literal(self):
         """A constant seed shared by every character is as wrong as none."""
         for rel in (os.path.join("routers", "voices.py"),
-                    "generate_personas.py"):
+                    "elinalise_advanced_personas.py"):
             with self.subTest(file=rel):
                 tree = ast.parse(self._source(rel))
                 for node in ast.walk(tree):

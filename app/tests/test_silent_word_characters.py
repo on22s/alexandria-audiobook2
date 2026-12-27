@@ -37,7 +37,8 @@ from literal_fidelity import audit_literal_words, iter_literal_words
 from script_preflight import get_normalized_word_tokens, find_adjacent_duplicate_blocks
 from dialogue_spans import mark_entries, speaker_labels, uses_speaker_labels
 from speech_text import get_speech_normalization, normalize_for_speech
-from generate_personas import _resolve_to_canonical, normalize_speaker_name
+from elinalise_speaker_aliases import _resolve_to_canonical
+from generate_personas import normalize_speaker_name
 from pronunciation import (OccurrenceAnchorConflict, apply_pronunciation,
                            get_occurrence_pronunciation_resolution,
                            get_pronunciation_result,

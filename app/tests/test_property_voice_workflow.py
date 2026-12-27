@@ -51,6 +51,9 @@ from hypothesis import example, given, strategies as st
 import core
 from core import AppError, handle_app_error
 import generate_personas as gp
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_card, get_speaking_name
 from routers import voice_library as vl, voices as rv
@@ -277,7 +280,7 @@ class Book:
         engine.generate_voice_design = preview
         try:
             with patch("builtins.print", lambda *values, **_options: self.printed.append(" ".join(map(str, values)))), \
-                    patch.object(gp, "call_llm_for_object", return_value={}):
+                    patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", return_value={}):
                 run_main(str(self.root), arguments, engine=engine, reply=reply)
         except (SystemExit, RuntimeError, ValueError, KeyboardInterrupt) as stopped:
             return designed, f"{type(stopped).__name__}: {stopped}"

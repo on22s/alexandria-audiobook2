@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import benchmark_runner as benchmark
 import generate_personas as personas
+import shutil
 import generate_script as generation
 import review_script
 import three_pass_generate as three_pass
@@ -133,7 +134,7 @@ class LlmBatchReviewRegressions(unittest.TestCase):
                 config = {}
                 with contextlib.ExitStack() as stack:
                     if fails:
-                        stack.enter_context(patch.object(personas.shutil, 'copy2', side_effect=OSError('disk full')))
+                        stack.enter_context(patch.object(shutil, 'copy2', side_effect=OSError('disk full')))
                     stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                     result = personas._save_generated_preview(folder, engine, config, 'A', 'voice', 'words')
                 self.assertEqual(not fails, result)

@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 import app as app_module
 import core
 import generate_personas as personas
+import elinalise_advanced_personas
 import routers.script as script_router
 import routers.voice_library as vl_router
 import routers.voices as voices_router
@@ -1198,7 +1199,7 @@ class Bugs456ExternalPersonaDesignTests(unittest.TestCase):
             engine = TTSEngine({"tts": {"mode": "external", "external_url": "http://127.0.0.1:7860"}})
             with patch("external_tts_design.generate_external_design", return_value=None):
                 with self.assertRaises(UnsupportedVoiceBackendError):
-                    personas._generate_persona_preview_wav(
+                    elinalise_advanced_personas._generate_persona_preview_wav(
                         tmp, engine, "Warm, steady narrator voice.", "Good morning, everyone."
                     )
 

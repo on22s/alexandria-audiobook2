@@ -8,6 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 from speaker_traits import get_persona_state_targets, get_persona_state_entries
 
 
@@ -60,7 +63,7 @@ class StatePersonaTests(unittest.TestCase):
             config['ARTHUR'] = {'type': 'clone', 'ref_audio': f'state{len(seen)}.wav',
                                 'description': samples['ARTHUR'][0], 'ref_text': samples['ARTHUR'][0]}
             return []
-        with patch.object(personas, '_run_advanced_speaker_generation', side_effect=run):
+        with patch.object(elinalise_advanced_personas, '_run_advanced_speaker_generation', side_effect=run):
             failures, voice = personas.run_advanced_persona_generation(script, ['ARTHUR'], {}, voice,
                 None, 'fixture', None, '/unused', SimpleNamespace(batch_size=40))
         self.assertEqual(failures, [])
@@ -322,8 +325,8 @@ class StatePersonaPipelineTests(unittest.TestCase):
                                 ('ensure_ideal_settings', (False, {'context_length': 4096}, 'fixture')),
                                 ('make_run_client', object()), ('TTSEngine', Engine())]:
                 stack.enter_context(patch.object(personas, name, return_value=value))
-            stack.enter_context(patch.object(personas, 'call_llm_for_object', side_effect=discovery))
-            stack.enter_context(patch.object(personas, 'request_persona_with_evidence', side_effect=compile_persona))
+            stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=discovery))
+            stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'request_persona_with_evidence', side_effect=compile_persona))
             stack.enter_context(patch('sys.argv', ['generate_personas.py', '--advanced', '--batch-size', '5'] + (['--new-only'] if new_only else [])))
             personas.main()
         return script
@@ -388,7 +391,7 @@ class StatePersonaPipelineTests(unittest.TestCase):
                 batch = [{'speaker': raw, 'text': line}]
                 self.assertEqual([], personas.get_validated_state_discovery(chars, batch, 0, [selected]))
                 with tempfile.TemporaryDirectory() as ref_dir:
-                    personas._write_batch_character_refs(ref_dir, chars, [selected], 1)
+                    elinalise_advanced_personas._write_batch_character_refs(ref_dir, chars, [selected], 1)
                     self.assertEqual([], list(Path(ref_dir).glob('*.json')))
         positive = personas.get_validated_state_discovery(
             [{'name': 'GUARD AT GATE', 'sample_lines': ['Halt there.'],

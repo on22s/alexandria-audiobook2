@@ -16,6 +16,7 @@ import tts
 from routers import voices as voices_module
 from speaker_traits import get_entry_speaker, get_persona_state_targets
 from tests import test_state_personas as state_persona_tests
+import elinalise_advanced_personas
 
 
 def two_state_script():
@@ -290,7 +291,7 @@ class T9UnsetBaseFromCurrentFirstStateTests(unittest.TestCase):
         first = get_persona_state_targets(script)["MIRA"][0]
         config = {"MIRA": {"type": "custom", "versions": {first["version_id"]: {
             "type": "design", "description": "child voice", "persona_state": first}}}}
-        with patch.object(personas, "_run_advanced_speaker_generation", side_effect=fake_state_run()):
+        with patch.object(elinalise_advanced_personas, "_run_advanced_speaker_generation", side_effect=fake_state_run()):
             failures, result = personas.run_advanced_persona_generation(
                 script, ["MIRA"], {}, config, None, "m", None, "/unused",
                 SimpleNamespace(batch_size=40, new_only=True))
@@ -421,12 +422,12 @@ class T12PromptBraceTests(unittest.TestCase):
             prompts.append(options["advanced_prompt"])
             config[selected[0]] = {"type": "design", "description": "d"}
             return []
-        with patch.object(personas, "_run_advanced_speaker_generation", side_effect=run):
+        with patch.object(elinalise_advanced_personas, "_run_advanced_speaker_generation", side_effect=run):
             personas.run_advanced_persona_generation(script, ["MIRA"], {}, {"MIRA": {}}, None, "m", None,
                                                      "/unused", SimpleNamespace(batch_size=40))
         self.assertEqual(2, len(prompts))
         for prompt in prompts:
-            rendered = personas._compile_character_prompt("ref", prompt, reference_text="ref")
+            rendered = elinalise_advanced_personas._compile_character_prompt("ref", prompt, reference_text="ref")
             self.assertIn("f{x}", rendered)
 
 

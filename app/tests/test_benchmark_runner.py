@@ -528,9 +528,9 @@ class PersonaEmptyFixtureTests(unittest.TestCase):
             with self.subTest(speakers=speakers):
                 fixture = self.fixture(speakers)
                 original = copy.deepcopy(fixture)
-                with patch.object(benchmark_runner.generate_personas, '_discover_batch_characters',
+                with patch.object(benchmark_runner.elinalise_advanced_personas, '_discover_batch_characters',
                                   side_effect=AssertionError('invalid fixture reached discovery')) as discover, \
-                     patch.object(benchmark_runner.generate_personas, '_compile_persona') as compile_persona:
+                     patch.object(benchmark_runner.elinalise_advanced_personas, '_compile_persona') as compile_persona:
                     with self.assertRaisesRegex(ValueError, 'persona speakers'):
                         benchmark_runner._run_persona_case(fixture, object(), 'model', 4096)
                     discover.assert_not_called()
@@ -544,7 +544,7 @@ class PersonaEmptyFixtureTests(unittest.TestCase):
         payload = {'base_url': 'http://fixture.invalid/v1', 'model_name': 'model',
                    'fixtures': [fixture]}
         with patch.object(llm_benchmark_worker, 'make_llm_client'), \
-             patch.object(benchmark_runner.generate_personas, '_discover_batch_characters') as discovery:
+             patch.object(benchmark_runner.elinalise_advanced_personas, '_discover_batch_characters') as discovery:
             with self.assertRaisesRegex(ValueError, 'persona speakers'):
                 llm_benchmark_worker.execute_payload('persona_generation', payload)
             discovery.assert_not_called()
@@ -568,8 +568,8 @@ class PersonaEmptyFixtureTests(unittest.TestCase):
             kwargs["preview_saver"](root, engine, config, speaker, 'Calm voice.', 'Hello there.')
         for compile_function, passed in ((compile_fixture, True), (lambda *args, **kwargs: None, False)):
             with self.subTest(passed=passed), \
-                 patch.object(benchmark_runner.generate_personas, '_discover_batch_characters', return_value=copy.deepcopy(characters)), \
-                 patch.object(benchmark_runner.generate_personas, '_compile_persona', side_effect=compile_function):
+                 patch.object(benchmark_runner.elinalise_advanced_personas, '_discover_batch_characters', return_value=copy.deepcopy(characters)), \
+                 patch.object(benchmark_runner.elinalise_advanced_personas, '_compile_persona', side_effect=compile_function):
                 result = benchmark_runner._run_persona_case(fixture, object(), 'model', 4096)
             self.assertEqual('passed' if passed else 'failed', result['status'])
             self.assertEqual(passed, result['quality']['passed'])

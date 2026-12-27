@@ -4,6 +4,9 @@ from unittest.mock import patch
 from llm_request_budget import get_budgeted_request, get_request_limits
 from lmstudio_settings import TokenBudgetError
 import three_pass_generate as tp
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 
 class ReviewRegressionTests(unittest.TestCase):
     def test_core_inherits_global_limits_with_cached_client(self):
@@ -49,7 +52,7 @@ class ReviewRegressionTests(unittest.TestCase):
             get_budgeted_request({'messages':[{'content':prompt}],'max_tokens':400},get_request_limits(profile))
             calls.append(prompt)
             return {'description':'ok','ref_text':'ok'}
-        with patch.object(gp,'call_llm_for_object',side_effect=request):
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object',side_effect=request):
             basic=gp.request_persona_with_evidence(SimpleNamespace(),'fixture','',lambda parts:''.join(v for k,v in parts),[('source','x'*200),('source','y'*200)],params,'BASIC',validate_object=lambda value:value)
             self.assertIsInstance(basic,dict)
             result=gp.request_persona_with_evidence(SimpleNamespace(),'fixture','',lambda parts:''.join(v for k,v in parts),[('source','x'*200),('source','y'*200)],params,'TEST',max_prompt_chars=10000,validate_object=lambda value:value)

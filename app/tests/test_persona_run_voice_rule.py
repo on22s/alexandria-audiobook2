@@ -19,6 +19,11 @@ import unittest
 from unittest.mock import patch
 
 import generate_personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+import elinalise_voice_config
+import shutil
+from tests.refactor_patch_helpers import patch_family
 from replaced_voice_lines import get_speaking_name, get_voices_with_kept_names
 from speaker_traits import PERSIST_LINES, get_persona_state_targets
 from tests.test_voice_design_text_range import FakeEngine, run_main
@@ -180,7 +185,7 @@ def run_book(book):
         user = json.loads(json.dumps(book["cards"]))  # the cards without any work of the run
         engine, calls, printed = FakeEngine(folder), [0], []
         edited, deleted, shown, reset_before_edit, after_edit = set(), set(), set(), set(), []
-        make_preview, copy2, write, written = engine.generate_voice_design, generate_personas.shutil.copy2, generate_personas._atomic_json_write, []
+        make_preview, copy2, write, written = engine.generate_voice_design, shutil.copy2, elinalise_voice_config._atomic_json_write, []
 
         def get_reset_lines():
             saved = json.loads((root / "chunks.json").read_text())
@@ -233,9 +238,9 @@ def run_book(book):
         engine.generate_voice_design, error = preview, ""
         warn = "The rendered lines could not be checked"
         try:
-            with patch.object(generate_personas, "call_llm_for_object", return_value={}), \
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", return_value={}), \
                     patch.object(generate_personas, "_resolve_aliases_batch", return_value=dict(book["links"])), \
-                    patch.object(generate_personas.shutil, "copy2", store), patch.object(generate_personas, "_atomic_json_write", save), \
+                    patch.object(shutil, "copy2", store), patch_family((elinalise_voice_config, elinalise_advanced_personas), "_atomic_json_write", save), \
                     patch("builtins.print", lambda *values, **_: printed.append(" ".join(map(str, values)))):
                 run_main(folder, book["arguments"], engine=engine, reply=answer)
         except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError, KeyboardInterrupt, SystemExit) as stopped:
