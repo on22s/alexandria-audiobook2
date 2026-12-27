@@ -1049,6 +1049,14 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
     marked = {w for w in words if re.search("[ыэё]", w) and re.search("[бвгджзклмнпрстфхцчшщ]", w)}
     verbs = {w for w in words if len(w) >= 3 and _RU_VERB_END_RE.search(w)}
     subjects = third_person | (words & {"я", "мы", "ты", "вы"})
+    # Bulgarian я follows a host, often той. Russian я can begin a clause
+    # or precede a first-person or singular past verb after a modifier.
+    initial_ya = "я" in words and re.search(r'(?:^|[.!?…,:;«„“"—–])\s*я\b', sample)
+    if "я" in words and not (initial_ya or marked) and re.search(
+        r"\bтой\s+я\b|\bя\s+[а-я]{3,}(?:[ие]|(?<!л)а|(?<!с)я)\b", sample
+    ):
+        subjects.discard("я")
+        stops.discard("я")
     rivals = words & _OTHER_CYRILLIC_WORDS
     # Bulgarian first-person plural past forms help distinguish shared
     # adverbs and pronouns from their Russian uses.
@@ -1077,8 +1085,11 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
                     return True
                 if marked and subjects and particles and verbs - stops:
                     return True
-                # Bulgarian я can be an object. Without distinctive spelling
-                # require a third-person pronoun and an agreeing past verb.
+                if "в" in particles and (
+                    (third_person and verbs) or (initial_ya and (verbs or re.search(r"\bя\s+[а-я]+[ую]\b", sample)))
+                ):
+                    return True
+                # Other prepositions need an agreeing third-person past verb.
                 if particles and any(
                     pronoun in third_person and any(v.endswith(ending) for v in verbs - stops)
                     for pronoun, ending in (("он", "л"), ("она", "ла"), ("они", "ли"))
@@ -1114,19 +1125,26 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
     # Mongolian uses он for years and за as an acknowledgement.
     if not marked or re.search(r"\b\d+\s+он[ды]?\b|\bза\s*[,!.?…]", sample):
         return False
-    # A Mongolian case ending or converb alongside a verb ending outweighs
-    # a possible Russian past tense. Russian also has -той and -ов.
+    # Russian also has adjective endings such as -той and noun endings
+    # such as -ов. Two shared endings alone are insufficient evidence.
     has_reversed_e = "э" in sample
-    if (
-        any(
-            (len(w) > 3 and w.endswith(("ын", "ийн")))
-            or (len(w) > 2 and w.endswith(("ж", "ч")))
-            or (has_reversed_e and (w in {"хотод", "голд"} or w.endswith(("тай", "тэй", "той"))))
-            for w in words
-        )
-        and any(w.endswith(("ав", "эв", "ив", "ов", "йв", "нэ", "лаа", "лээ", "лоо")) for w in words)
-    ):
+    distinct_verb_endings = ("эв", "йв", "нэ", "лаа", "лээ", "лоо", "даг", "дэг")
+    verb_endings = distinct_verb_endings + ("ав", "ив", "ов")
+    comitatives = {w for w in words if has_reversed_e and w.endswith(("тай", "той"))}
+    case_or_converb = any(
+        (len(w) > 3 and w.endswith(("ын", "ийн", "ааны", "ооны", "ууны", "ээний")))
+        or (len(w) > 2 and w.endswith(("ж", "ч")))
+        or (has_reversed_e and (w in {"хотод", "голд"} or w.endswith(("тэй", "ьтай", "ьтой"))))
+        for w in words
+    ) or any(re.search(r"аа|оо|уу|ээ", w) for w in comitatives)
+    if case_or_converb and any(w.endswith(verb_endings) for w in words):
         return False
+    # Internal э and doubled vowels also occur in Russian loans. Pair
+    # them with a distinctive Mongolian verb ending, even without a case suffix.
+    if comitatives or re.search(r"[а-я]э|аа|ээ|оо|уу", sample):
+        # The rounded habitual -дог follows о in the stem, unlike Russian бульдог.
+        if any(w.endswith(distinct_verb_endings) or (w.endswith("дог") and "о" in w[:-3]) for w in words):
+            return False
     if particles - {"за"} and "и" in sample:
         return True
     # A lone marked word needs a separate verb. Belarusian can share ы
@@ -1161,8 +1179,10 @@ def _has_latin_competitor(sample: str, words: list[str], winner: str, score: flo
         if len(foreign) >= 2 and len(foreign) > len(support):
             return True
         rivals = vocab & _GALICIAN
-        rivals.update(w for w in vocab if re.search(r"(?:ións?|aban|ían|án|cementos?)$", w))
+        rivals.update(w for w in vocab if re.search(r"(?:ións?|aban|ían|án|cementos?|[áéí]ronse)$", w))
         if rivals:
+            # Portuguese names can contain ñ or ll. Require a separate cue.
+            rivals.update(w for w in vocab if "ñ" in w or "ll" in w)
             rivals.update(vocab & _GL_AMBIGUOUS)
         support.update(w for w in vocab if re.search(r"[ãõç]|lh|(?:[aei]ram|[ai]am)$", w))
     else:

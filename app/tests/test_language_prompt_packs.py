@@ -409,6 +409,16 @@ class AutoDetectorTests(unittest.TestCase):
         with_name = "O retrato de Peña na parede da sala ficava perto da janela da varanda. Peña!"
         self.assertEqual("pt", lpp.detect_book_language(with_name))
 
+    def test_galician_enclitics_and_spelling_outweigh_shared_portuguese_words(self):
+        self._assert_auto_variants(
+            "off", "Na taberna do lugar xuntáronse os veciños para falar do temporal da noite anterior. "
+            "Un deles contou que a lancha pequena perdera o rumbo preto das illas.",
+        )
+        self._assert_auto_variants("off", "Na sala da casa xuntáronse os amigos para falar da viaxe ás illas.")
+        self._assert_auto_variants("off", "Os compañeiros da escola reuníronse na sala do fondo para falar da festa.")
+        self._assert_auto_variants("pt", "Na sala da casa juntaram-se os amigos de Peña e Miller para falar da festa.")
+        self._assert_auto_variants("pt", "Na sala da casa de Peña, os amigos de Miller falavam da festa.")
+
     def test_portuguese_place_names_and_surnames_do_not_count_as_competing_words(self):
         cases = (
             "Na varanda da casa do guia, os nomes Qatar e Qom brilhavam na capa do mapa.",
@@ -948,6 +958,40 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("ru", "Я уже был в Велико Търново.")
         self._assert_auto_variants("ru", "Она любит отдыхать в Търново.")
 
+    def test_bulgarian_object_clitic_without_a_hard_sign(self):
+        for text in (
+            "Той я срещна с приятел на гарата.",
+            "Той я помоли за помощ на гарата.",
+            "Той я покани на вечеря в града.",
+            "Анна я изпрати с приятел на гарата.",
+            "Той я чака с приятел на гарата.",
+            "Той я видя с учител на гарата.",
+            "Той я остави сама на гарата.",
+            "Иван я заведе при приятел на гарата.",
+            "Мария я помоли за помощ в града.",
+            "Иван я покани с приятел в града.",
+            "Той я помоли за помощ с приятел: «Ела!»",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Вечером я уехал на вокзал.")
+        self._assert_auto_variants("ru", "Вечером я наконец приехал на вокзал.")
+        self._assert_auto_variants("ru", "На рассвете я с другом сел в поезд.")
+        self._assert_auto_variants("ru", "К вечеру я с братом добрался до порта.")
+        self._assert_auto_variants("ru", "У той двери я заметил незнакомца.")
+
+    def test_russian_subjects_and_verbs_can_govern_a_bulgarian_place_name(self):
+        for clause in (
+            "Я приехал", "Я приехала", "Я уже приехал", "Он едет", "Она едет", "Они едут",
+            "Они работают", "Он учится", "Она учится", "Они учатся", "Он часто ездит", "Она часто гуляет",
+        ):
+            self._assert_auto_variants("ru", f"{clause} в Велико Търново.")
+        self._assert_auto_variants("ru", "Я приехал в Велико Търново вчера.")
+        self._assert_auto_variants("ru", "Я приехал в Велико Търново с другом.")
+        self._assert_auto_variants("ru", "— Я приехал в Велико Търново.")
+        self._assert_auto_variants("ru", "Я живу в Велико Търново уже давно.")
+        self._assert_auto_variants("ru", "Он работает в Велико Търново.")
+        self._assert_auto_variants("off", "Иван я покани в Търново на вечеря.")
+
     def test_russian_present_tense_with_a_bulgarian_location(self):
         for text in (
             "Она уже живёт в Велико Търново.",
@@ -961,6 +1005,35 @@ class AutoDetectorTests(unittest.TestCase):
             self._assert_auto_variants("ru", text)
         self._assert_auto_variants("off", "Тя живее в центъра на Велико Търново.")
         self._assert_auto_variants("off", "Берёт, берёт, берёт, берёт.")
+
+    def test_mongolian_spelling_and_finite_verbs_outweigh_lookalike_nouns(self):
+        for text in (
+            "Эрэлхэг багш ажил сайн хийв.",
+            "Эрэлхэг цэрэг ажил сайн хийв.",
+            "Цэрэг уул руу их хурдан явлаа.",
+            "Цэрэг гол руу их хурдан явлаа.",
+            "Би монгол хэл сайн мэднэ.",
+            "Би монгол хэл сайн мэдэв.",
+            "Эрэлхэг баатар ажил сайн хийв.",
+            "Цэрэг монгол хэл сайн мэднэ.",
+            "Эрэлхэг багш уул руу их хурдан явлаа.",
+            "Би монгол хэлээ сайн мэднэ.",
+            "Би монгол хэл сайн мэддэг.",
+            "Эмч уул руу их хурдан явдаг.",
+            "Энх уул руу их хурдан явдаг.",
+            "Би монгол хэл сайн ойлгодог.",
+            "Хааны ордонд их хурал болов.",
+            "Борооны дараа их хурал болов.",
+            "Зууны эхэнд их хурал болов.",
+            "Тэмээний эзэн хашаа руу алхав.",
+            "Эвдэрхий тоостой тэрэг гэнэт замаас гарав.",
+            "Морьтой цэрэг шинэ замаар холдов.",
+            "Морьтой цэрэг их гол гатлав.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Поэт молча смотрел на огни.")
+        self._assert_auto_variants("ru", "Старый мэр посетил зоопарк.")
+        self._assert_auto_variants("ru", "Серый бульдог спал у входа в зоопарк.")
 
     def test_mongolian_possessives_and_comitatives_do_not_supply_russian_endings(self):
         for text in (
@@ -1884,6 +1957,24 @@ class AutoPlanningTests(unittest.TestCase):
 
 
 class LanguagePackPropertyTests(unittest.TestCase):
+    @given(
+        st.sampled_from((
+            ("ru", "Седой экскурсовод свернул к пустой автостоянке", "у старых складов."),
+            ("ru", "Этажом выше хлопнуло окно,", "у пустой остановки прибавилось голосов."),
+            ("off", "Ширээний хажууд", "шилэн аяга хагарав."),
+            ("off", "Эртний сэлэмтэй цэрэг", "замаар оров."),
+            ("off", "Халхын голын эрэгт", "их цэрэг оров."),
+        )),
+        st.sampled_from((" ", "\n", "\n\n")),
+        st.booleans(),
+    )
+    @hyp_example(("ru", "Седой экскурсовод свернул к пустой автостоянке", "у старых складов."), " ", False)
+    @hyp_example(("off", "Ширээний хажууд", "шилэн аяга хагарав."), " ", False)
+    def test_cyrillic_case_and_verb_endings_need_independent_evidence(self, case, gap, upper):
+        expected, first, last = case
+        source = f"{first}{gap}{last}"
+        self.assertEqual(expected, lpp.resolve_book_prompt_language("auto", source.upper() if upper else source))
+
     @given(st.sampled_from(("манай", "танай", "миний", "бидний", "тэдний")),
            st.sampled_from((" ", "\n", "\n\n")), st.booleans())
     @hyp_example("манай", " ", False)
