@@ -77,9 +77,11 @@ _RU_SHARED = frozenset("как там она они он после перед �
 _RU_PARTICLES = frozenset(
     "не а и с из к у на в за по во о от до под над об со но без для при или него да так того".split()
 )
-_RU_VERB_END_RE = re.compile(r"(?:[аеёиоуыя]л[аои]?|[зрсш]л[аои]|[еиуюя]т|[аи]ть|с[яь])$")
+_RU_VERB_END_RE = re.compile(r"(?:[аеёиоуыя]л[аои]?|[зрсш]л[аои]|[еёиуюя]т|[аи]ть|с[яь])$")
 _RU_ADJECTIVE_ENDINGS = ("ый", "ий", "ая", "ое", "ые", "ие", "ой", "ого", "его", "ыми", "ими")
+_RU_PREDICATE_ENDINGS = _RU_ADJECTIVE_ENDINGS + ("ены", "аны", "яны", "овы", "иты", "ыты", "яты", "уты")
 _BG_SHARED = frozenset("само много дали след".split())
+_RU_BG_SHARED_STOPS = frozenset("вчера вечер около дома тихо почти".split())
 # Whole words only. Russian genitives and locatives can look like Bulgarian
 # articles, and Су and Рада can both be names in Russian.
 _OTHER_CYRILLIC_WORDS = frozenset(
@@ -98,7 +100,7 @@ _OTHER_CYRILLIC_WORDS = frozenset(
     "кожны таксама пасля вельмі сястра працуе працавала сядзела "
     # Mongolian also uses ы and э.
     "тэр энэ дээр байна гэж байлаа байсан болон нэг түүний юм биш тэгээд хэмээн "
-    "маань минь намайг бид байв".split()
+    "маань минь намайг бид байв манай танай миний бидний тэдний".split()
 )
 _SHORT_QUOTE_RE = re.compile(r'«[^«»]{1,160}»|„[^„“]{1,160}“|“[^“”]{1,160}”|"[^"]{1,160}"')
 # Project Gutenberg wraps every book, whatever its language, in English notices.
@@ -1041,17 +1043,22 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
         words.discard("написано")
     stops = words & _RU_STOPWORDS
     shared = words & _RU_SHARED
+    third_person = shared & {"он", "она", "они"}
     particles = words & _RU_PARTICLES
+    russian_prepositions = particles & {"в", "из", "от"}
     marked = {w for w in words if re.search("[ыэё]", w) and re.search("[бвгджзклмнпрстфхцчшщ]", w)}
     verbs = {w for w in words if len(w) >= 3 and _RU_VERB_END_RE.search(w)}
-    subjects = words & {"я", "мы", "ты", "вы", "он", "она", "они"}
+    subjects = third_person | (words & {"я", "мы", "ты", "вы"})
     rivals = words & _OTHER_CYRILLIC_WORDS
     # Bulgarian first-person plural past forms help distinguish shared
     # adverbs and pronouns from their Russian uses.
     rivals.update(w for w in words if w.endswith("хме"))
     bulgarian_forms = set(re.findall(r"\bе\s+(написано|казано)\b", sample)) if "е" in words else set()
-    if not subjects:
+    # Discount these shared words when Russian spelling or clause evidence
+    # supports their Russian uses.
+    if not (subjects or marked or (shared and russian_prepositions and stops & verbs)):
         rivals.update(words & _BG_SHARED)
+    if not subjects:
         # Bulgarian той is a subject pronoun. In Russian it can modify
         # a noun, as in у той двери стояла сестра.
         if "той" in words and not (marked or verbs):
@@ -1060,13 +1067,23 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
     # Bulgarian also uses it as a vowel before е and ю in these families.
     bulgarian_forms.update(w for w in words if "ъ" in w and re.search(r"ъ(?![еёюя])|^съ(?:юз|един)", w))
     if bulgarian_forms:
-        stops -= {"вчера", "вечер", "около", "дома", "тихо", "почти"}
-        # One foreign name can accompany a short Russian sentence.
-        if len(bulgarian_forms) == 1 and not rivals and not _SHORT_QUOTE_RE.search(sample):
-            if len(marked & stops) >= 2 or (verbs and stops and marked):
+        stops -= _RU_BG_SHARED_STOPS
+        if not rivals and not _SHORT_QUOTE_RE.search(sample):
+            # A known Russian verb can introduce a location with a local qualifier.
+            if len(bulgarian_forms) == 2 and third_person and russian_prepositions and verbs & marked & stops:
                 return True
-            if subjects and particles and verbs - stops:
-                return True
+            if len(bulgarian_forms) == 1:
+                if len(marked & stops) >= 2 or (verbs and stops and marked):
+                    return True
+                if marked and subjects and particles and verbs - stops:
+                    return True
+                # Bulgarian я can be an object. Without distinctive spelling
+                # require a third-person pronoun and an agreeing past verb.
+                if particles and any(
+                    pronoun in third_person and any(v.endswith(ending) for v in verbs - stops)
+                    for pronoun, ending in (("он", "л"), ("она", "ла"), ("они", "ли"))
+                ):
+                    return True
     elif len(rivals) == 1:
         # Russian also has the note си, the verb било, initials and names.
         # Count these ambiguous words only alongside another Bulgarian cue.
@@ -1075,16 +1092,20 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
     # extra Russian vocabulary as well, so a short mixed clause stays off.
     rival_hits = len(rivals) + 2 * len(bulgarian_forms)
     min_stops = 5 if bulgarian_forms else 3
-    if rival_hits and (len(stops) < min_stops or len(stops | shared) <= 2 * rival_hits):
+    if rival_hits and (
+        len(stops) < min_stops
+        or len(stops | shared) <= 2 * rival_hits
+        or not (marked or stops - _RU_BG_SHARED_STOPS)
+    ):
         return False
     if stops and len(stops | shared | particles) >= 2:
         return True
     if len(shared) >= 2:
         return True
     # Serbian shares pronouns but uses different prepositions.
-    if shared and particles & {"в", "из", "от"}:
+    if shared and russian_prepositions:
         return True
-    if shared & {"он", "она", "они"} and (len(particles) >= 2 or particles & {"при", "для", "него"}):
+    if third_person and (len(particles) >= 2 or particles & {"при", "для", "него"}):
         return True
     if including_quotes and subjects and len(verbs) >= 2:
         return True
@@ -1093,21 +1114,29 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
     # Mongolian uses он for years and за as an acknowledgement.
     if not marked or re.search(r"\b\d+\s+он[ды]?\b|\bза\s*[,!.?…]", sample):
         return False
-    if particles - {"за"} and "и" in sample:
-        return True
-    # A Mongolian genitive or converb alongside a verb ending outweighs
-    # a possible Russian past tense. For example, хурал is a noun.
+    # A Mongolian case ending or converb alongside a verb ending outweighs
+    # a possible Russian past tense. Russian also has -той and -ов.
+    has_reversed_e = "э" in sample
     if (
-        any((len(w) > 3 and w.endswith(("ын", "ийн"))) or (len(w) > 2 and w.endswith(("ж", "ч"))) for w in words)
-        and any(w.endswith(("ав", "эв", "ив", "ов", "йв", "нэ")) for w in words)
+        any(
+            (len(w) > 3 and w.endswith(("ын", "ийн")))
+            or (len(w) > 2 and w.endswith(("ж", "ч")))
+            or (has_reversed_e and (w in {"хотод", "голд"} or w.endswith(("тай", "тэй", "той"))))
+            for w in words
+        )
+        and any(w.endswith(("ав", "эв", "ив", "ов", "йв", "нэ", "лаа", "лээ", "лоо")) for w in words)
     ):
         return False
+    if particles - {"за"} and "и" in sample:
+        return True
     # A lone marked word needs a separate verb. Belarusian can share ы
     # and the same past endings, but writes і instead of и.
     if len(marked) == 1:
         word = next(iter(marked))
         return bool(verbs - marked) and ("и" in sample or "ё" in word or word.endswith(_RU_ADJECTIVE_ENDINGS))
-    return bool(verbs) or any("ё" in w or w.endswith(_RU_ADJECTIVE_ENDINGS) for w in words)
+    # An adjective-like ending on a word such as Mongolian нохой (dog)
+    # cannot corroborate marked spellings in separate words.
+    return bool(verbs) or any("ё" in w or w.endswith(_RU_PREDICATE_ENDINGS) for w in marked)
 
 
 def _has_latin_competitor(sample: str, words: list[str], winner: str, score: float) -> bool:

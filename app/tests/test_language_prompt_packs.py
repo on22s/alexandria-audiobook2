@@ -887,6 +887,97 @@ class AutoDetectorTests(unittest.TestCase):
             self._assert_auto_variants("off", f"Халхын голын эрэгт {ending}")
         self._assert_auto_variants("off", "1939 он. Халхын голын эрэгт их цас оров.")
 
+    def test_mongolian_genitive_and_recent_past_outweigh_lookalike_noun(self):
+        self._assert_auto_variants("off", "Хотын захын айлуудын хурал сая тарлаа.")
+        self._assert_auto_variants("off", "Хотын захын айлуудын хурал сая эхэллээ.")
+        self._assert_auto_variants("off", "Хотын захын айлуудын хурал сая боллоо.")
+        self._assert_auto_variants("ru", "Сын врача любил тихий город.")
+
+    def test_mongolian_genitives_and_unmarked_adjective_like_words(self):
+        self._assert_auto_variants("off", "Хотын захын айлын бор нохой хуцлаа.")
+        self._assert_auto_variants("off", "Хотын захын айлын шар нохой орой хуцлаа.")
+        self._assert_auto_variants("off", "Хотын захын бор нохой их чанга хуцдаг.")
+        self._assert_auto_variants("ru", "Серый пёс быстро помчался домой.")
+        self._assert_auto_variants("ru", "Пёстрые крыши сверкали на солнце.")
+
+    def test_russian_clause_evidence_disambiguates_shared_bulgarian_words(self):
+        self._assert_auto_variants("ru", "После той ночи много воды утекло, но след остался.")
+        self._assert_auto_variants("ru", "Там много дали на ремонт, и след старой трещины сразу исчез.")
+        self._assert_auto_variants("ru", "После той бури много дней шли дожди, но след от молнии оставался виден на сосне.")
+        self._assert_auto_variants("off", "След много дни вчера вечер видях дома му.")
+        self._assert_auto_variants("off", "След бурята много клони паднаха от дърветата край селото.")
+
+    def test_colon_does_not_hide_cyrillic_rival_from_ambiguous_narration(self):
+        self._assert_auto_variants("off", "Вчера около дома беше тихо: това е обичайно за нашия квартал.")
+        self._assert_auto_variants("ru", "Всё это было написано на вывеске: Това е написано за децата.")
+
+    def test_russian_plural_predicates_support_short_statements(self):
+        for text in (
+            "Выборы полностью завершены.",
+            "Выборы окончательно завершены.",
+            "Выборы депутатов завершены.",
+            "Выборы завершены без споров.",
+            "Документы полностью готовы.",
+            "Документы окончательно проверены.",
+            "Документы окончательно подписаны.",
+            "Результаты полностью объявлены.",
+            "Приказы окончательно отменены.",
+            "Работы полностью закончены.",
+            "Маршруты тщательно изучены.",
+            "Материалы окончательно потеряны.",
+            "Журналы аккуратно прошиты.",
+            "Склады временно закрыты.",
+            "Законы официально приняты.",
+            "Границы слегка сдвинуты.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Готовы, готовы, готовы, готовы.")
+
+    def test_bulgarian_object_pronoun_does_not_license_a_russian_place_name(self):
+        for text in (
+            "Иван я видя с учител във Варна.",
+            "Той я видя на стол във стаята.",
+            "Той я заведе при учител във Варна.",
+            "Той я срещна с учител във Варна.",
+            "Той я помоли за помощ във Варна.",
+            "Мария я помоли за помощ във Варна.",
+            "Иван я помоли за помощ във Варна.",
+            "Иван я видя с приятел в Търново.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Я уже был в Велико Търново.")
+        self._assert_auto_variants("ru", "Она любит отдыхать в Търново.")
+
+    def test_russian_present_tense_with_a_bulgarian_location(self):
+        for text in (
+            "Она уже живёт в Велико Търново.",
+            "Она уже живёт в центъра на Велико Търново.",
+            "Она уже живёт в старом центре Велико Търново.",
+            "Она уже живёт в центре города Велико Търново.",
+            "Она уже живёт в Велико Търново вместе с мужем.",
+            "Она уже живёт одна в Велико Търново.",
+            "Он уже несёт письмо в Велико Търново.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Тя живее в центъра на Велико Търново.")
+        self._assert_auto_variants("off", "Берёт, берёт, берёт, берёт.")
+
+    def test_mongolian_possessives_and_comitatives_do_not_supply_russian_endings(self):
+        for text in (
+            "Тэдний хурдан морь хотод ирэв.",
+            "Бидний цэрэг хотод ирэв.",
+            "Миний эрэлхэг цэрэг хотод ирэв.",
+            "Цэрэг манай хотод ажил хийв.",
+            "Цэрэг хотод удаан ажил хийв.",
+            "Морьтой цэрэг ажил хийв.",
+            "Тэдний морьтой цэрэг хотод ирэв.",
+            "Цэрэг морьтой хотод ирэв.",
+            "Морьтой эр манай хотод ирэв.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants("ru", "Седой рыбак стоял у кромки воды.")
+        self._assert_auto_variants("ru", "Пустой вагон покинул ряд старых складов.")
+
     def test_russian_verb_endings_disambiguate_shared_vowel_spellings(self):
         self._assert_auto_variants(
             "ru", "Синий дым клубился. Рыбак молча грёб. Красный фонарь качался. Порыв ветра погасил огонёк."
@@ -1793,6 +1884,13 @@ class AutoPlanningTests(unittest.TestCase):
 
 
 class LanguagePackPropertyTests(unittest.TestCase):
+    @given(st.sampled_from(("манай", "танай", "миний", "бидний", "тэдний")),
+           st.sampled_from((" ", "\n", "\n\n")), st.booleans())
+    @hyp_example("манай", " ", False)
+    def test_mongolian_work_noun_is_not_a_russian_past_verb(self, owner, gap, upper):
+        text = f"Цэрэг {owner} ангид{gap}ажил хийв."
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
     @given(st.sampled_from((", ", ",\n", "! ", " ")), st.booleans(), st.sampled_from((
         "захидлаа тэнд тавиарай.", "ангийн багшийн номыг авчир.",
     )))
