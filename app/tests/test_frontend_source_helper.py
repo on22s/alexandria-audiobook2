@@ -429,3 +429,35 @@ class FrontendSourceTests(unittest.TestCase):
             check(start + f'<{element}><mi>{style}</mi></{element}>' + end)
             for parent in ('mi', 'mn', 'mo', 'ms', 'mtext'):
                 check(page + f'<math><{parent}><{element}>' + style, 'foreign')
+
+    def test_select_raw_text_cannot_hide_a_duplicate_script(self):
+        core = tag('app-core')
+        self.write_page(core)
+        (self.js / 'app-core.js').write_text('let x;', encoding='utf-8')
+        index = self.static / 'index.html'
+        page = index.read_text(encoding='utf-8')
+        for element in ('style', 'iframe', 'xmp', 'noembed', 'noframes', 'title', 'noscript', 'plaintext',
+                        'svg', 'math'):
+            with self.subTest(element=element):
+                index.write_text(page + f'<select><option><{element}>{core}</{element}></select>', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'text in select'):
+                    read_core_source(self.static)
+                self.run_node('assert.throws(() => readCoreSource(dir), /text in select/);')
+        for start in ('<select/>', '<select><template><select></select></template>', '<template><select>'):
+            with self.subTest(start=start):
+                index.write_text(page + start + '<style>' + core + '</style></select>', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'Invalid core|text in select'):
+                    read_core_source(self.static)
+                self.run_node('assert.throws(() => readCoreSource(dir), /Invalid core|text in select/);')
+        inert = '<style>' + core + '</style>'
+        for markup in ('<select><option>One</option></select>' + inert, '<select><input>' + inert,
+                       '<select><keygen>' + inert, '<select><select>' + inert,
+                       '<select><textarea>' + core + '</textarea>' + inert,
+                       '<template><select></template><template>' + inert + '</template>'):
+            with self.subTest(markup=markup):
+                index.write_text(markup + page, encoding='utf-8')
+                try:
+                    self.assertEqual('let x;', read_core_source(self.static))
+                except ValueError as exc:
+                    self.fail(f'Closed select still affects the next script: {exc}')
+                self.run_node("assert.equal(readCoreSource(dir), 'let x;');")

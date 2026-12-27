@@ -308,3 +308,30 @@ class PatchFamilyTests(unittest.TestCase):
             with self.subTest(subject=subject, pattern=pattern, guard=guard):
                 expected = [(9, 'helper')] if dead else []
                 self.assertEqual(expected, find_dead_patches('facade', 'from worker import helper', source))
+
+    def test_literal_sequence_capture_resolves_the_patch_target(self):
+        for subject, pattern, target in (
+            ('(MODULE,)', '(selected,)', 'selected'),
+            ("{'a': MODULE}", "{'a': selected} | {'b': selected}", 'selected'),
+            ("{'b': MODULE}", "{'a': selected} | {'b': selected}", 'selected'),
+            ("{'first': worker, 'other': MODULE}", "{'first': _, **rest}", "rest['other']"),
+            ('[MODULE, worker, worker]', '[first, *rest, last]', 'first'),
+            ('[worker, MODULE, worker, worker]', '[first, *rest, last]', 'rest[0]'),
+            ('[worker, worker, worker, MODULE, worker]', '[first, *rest, last]', 'rest[-1]'),
+            ('[worker, MODULE]', '[first, *rest, last]', 'last'),
+            ('[worker, MODULE, worker, worker]', '[first, *rest, last]', 'selected'),
+            ('[worker, worker, MODULE, worker]', '[first, *rest, last]', 'selected'),
+            ("{'a': MODULE} if active else {'b': worker}", "{'a': selected} | {'b': selected}", 'selected'),
+            ("{'a': worker} if active else {'b': MODULE}", "{'a': selected} | {'b': selected}", 'selected'),
+        ):
+            for module, expected in (('facade', True), ('worker', False)):
+                loop = 'for selected in rest: ' if target == 'selected' and '*rest' in pattern else ''
+                source = (
+                    'from unittest.mock import patch\nimport facade\nimport worker\n'
+                    f"subject = {subject.replace('MODULE', module)}\nalias = subject\n"
+                    "match alias:\n    case _ if (alias := None): pass\n"
+                    f"    case {pattern}:\n        {loop}patch.object({target}, 'helper')\n"
+                )
+                with self.subTest(subject=subject, module=module):
+                    sites = find_dead_patches('facade', 'from worker import helper', source)
+                    self.assertEqual([(9, 'helper')] if expected else [], sites)

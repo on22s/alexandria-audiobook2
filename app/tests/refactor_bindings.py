@@ -282,6 +282,7 @@ class WriteVisitor(BindingVisitor):
     def __init__(self, initial):
         super().__init__(initial)
         self.mappings = {}
+        self.parts = {}
         self.breaks = []
         self.continues = []
         self.interrupted = None
@@ -394,6 +395,8 @@ class WriteVisitor(BindingVisitor):
             return isinstance(pattern, ast.MatchOr) and any(irrefutable(p) for p in pattern.patterns)
 
         self.visit(node.subject)
+        # The subject is evaluated once. A failed guard can rebind its
+        # input names before a later case examines the original object.
         subject = self.get_dotted(node.subject)
         exits = []
         for case in node.cases:
@@ -418,12 +421,97 @@ class WriteVisitor(BindingVisitor):
             exits.append(self._snapshot())
         self._join_paths(exits)
 
+    @staticmethod
+    def _get_key(node):
+        if (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub)
+                and isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, int)):
+            return -node.operand.value
+        return node.value if isinstance(node, ast.Constant) else None
+
+    def _remember_parts(self, token, node):
+        # Keep one level of evaluated references per object. In particular,
+        # do not re-resolve a name in a literal when matching its alias.
+        if isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(item, ast.Starred) for item in node.elts):
+            self.parts[token] = tuple(self.get_dotted(item) for item in node.elts)
+        elif isinstance(node, ast.Dict) and all(isinstance(key, ast.Constant) for key in node.keys):
+            self.parts[token] = {key.value: self.get_dotted(value)
+                                 for key, value in zip(node.keys, node.values, strict=True)}
+
+    def _get_parts(self, owner):
+        return self.parts.get(owner)
+
+    def _get_item(self, owner, key):
+        parts = self._get_parts(owner)
+        if isinstance(parts, tuple) and isinstance(key, int) and -len(parts) <= key < len(parts):
+            return parts[key]
+        if isinstance(parts, dict):
+            return parts.get(key, '')
+        return ''
+
+    def _get_subscript(self, subject, index):
+        key = self._get_key(index)
+        return self._get_choice({self._get_item(owner, key) for owner in self._get_sources(subject)})
+
+    def _get_rest(self, owner, excluded):
+        token = f'<rest>{len(self.parts)}'
+        parts = self.parts.get(owner, {})
+        self.parts[token] = {key: value for key, value in parts.items() if key not in excluded}
+        self.mappings[token] = set(self.mappings.get(owner, ())) - excluded
+        return token
+
+    def _get_star(self, items):
+        token = f'<star>{len(self.parts)}'
+        self.parts[token] = items
+        return token
+
+    def _get_match_captures(self, pattern, subject):
+        if isinstance(pattern, ast.MatchAs):
+            if pattern.name:
+                yield pattern.name, subject
+            if pattern.pattern:
+                yield from self._get_match_captures(pattern.pattern, subject)
+        elif isinstance(pattern, ast.MatchOr):
+            for arm in pattern.patterns:
+                yield from self._get_match_captures(arm, subject)
+        elif isinstance(pattern, ast.MatchMapping):
+            keys = [self._get_key(key) for key in pattern.keys]
+            for owner in self._get_sources(subject):
+                parts = self._get_parts(owner)
+                if isinstance(parts, tuple) or isinstance(parts, dict) and not set(keys).issubset(parts):
+                    continue
+                for key, subpattern in zip(keys, pattern.patterns, strict=True):
+                    yield from self._get_match_captures(subpattern, self._get_item(owner, key))
+                if pattern.rest:
+                    yield pattern.rest, self._get_rest(owner, set(keys))
+        elif isinstance(pattern, ast.MatchSequence):
+            patterns = pattern.patterns
+            star = next((i for i, part in enumerate(patterns) if isinstance(part, ast.MatchStar)), None)
+            for owner in self._get_sources(subject):
+                parts = self._get_parts(owner)
+                if isinstance(parts, dict):
+                    continue
+                if parts is not None:
+                    extra = len(parts) - len(patterns)
+                    if (star is None and extra != 0) or extra < -1:
+                        continue
+                for i, part in enumerate(patterns):
+                    if i == star:
+                        if part.name:
+                            # A star gets a new list, excluding the fixed
+                            # prefix and suffix. Its members still alias.
+                            items = parts[i:i + extra + 1] if parts is not None else (self._get_item(owner, None),)
+                            yield part.name, self._get_star(items)
+                    else:
+                        key = i if star is None or i < star else i - len(patterns)
+                        yield from self._get_match_captures(part, self._get_item(owner, key))
+
     def _bind_match_pattern(self, node, subject):
         self.visit(node)
-        for pattern in ast.walk(node):
-            if name := get_binding(pattern):
-                capture = pattern is node and isinstance(pattern, ast.MatchAs)
-                self.aliases[name] = subject if capture else ''
+        # OR alternatives bind the same names to potentially different objects.
+        bindings = {name: set() for pattern in ast.walk(node) if (name := get_binding(pattern))}
+        for name, source in self._get_match_captures(node, subject):
+            bindings[name].add(source)
+        self.aliases.update({name: self._get_choice(sources or {''}) for name, sources in bindings.items()})
 
     def _bind_iteration(self, target, iterable):
         bindings = {}
@@ -431,6 +519,11 @@ class WriteVisitor(BindingVisitor):
             for item in iterable.elts:
                 for name, value in get_assigned_values(target, item):
                     bindings.setdefault(name, set()).add(self.get_dotted(value))
+        elif isinstance(target, ast.Name):
+            for owner in self._get_sources(self.get_dotted(iterable)):
+                parts = self._get_parts(owner)
+                if isinstance(parts, tuple) and parts:
+                    bindings.setdefault(target.id, set()).update(parts)
         super()._bind_iteration(target, iterable)
         for name, sources in bindings.items():
             self.aliases[name] = self._get_choice(sources)
@@ -579,6 +672,14 @@ class NamespaceWrites(WriteVisitor):
                              if isinstance(item, ast.Call)}
         super().visit_Module(node)
 
+    def _get_star(self, items):
+        # A captured list of pairs may itself feed globals().update().
+        token = super()._get_star(items)
+        self.mappings[token] = {key.removeprefix('<key>') for item in items
+                                for owner in self._get_sources(item)
+                                for key in self._get_sources(self._get_item(owner, 0)) if key.startswith('<key>')}
+        return token
+
     def get_dotted(self, node):
         if isinstance(node, ast.Constant) and node.value in self.names:
             return '<key>' + node.value
@@ -595,9 +696,11 @@ class NamespaceWrites(WriteVisitor):
                 return sources.pop()
             self.choices[token] = sources
             return token
-        if isinstance(node, ast.Subscript) and self.get_dotted(node.value) == 'sys.modules':
-            if '<module name>' in self._get_sources(self.get_dotted(node.slice)):
+        if isinstance(node, ast.Subscript):
+            owner = self.get_dotted(node.value)
+            if owner == 'sys.modules' and '<module name>' in self._get_sources(self.get_dotted(node.slice)):
                 return '<module>'
+            return self._get_subscript(owner, node.slice)
         functions = self._get_sources(self.get_dotted(node.func)) if isinstance(node, ast.Call) else set()
         results = set()
         if functions:
@@ -625,6 +728,7 @@ class NamespaceWrites(WriteVisitor):
             else:
                 keys = self._get_mapping_keys(node)
             self.mappings[token] = self.names.intersection(keys)
+            self._remember_parts(token, node)
             results.add(token)
         if results:
             return self._get_choice(results)
@@ -662,7 +766,7 @@ class NamespaceWrites(WriteVisitor):
         if isinstance(value, (ast.IfExp, ast.BoolOp)):
             for operand in get_operands(value, nonempty=True, results_only=True):
                 yield from self._get_mapping_keys(operand, pairs_only=pairs_only)
-        elif isinstance(value, (ast.Name, ast.NamedExpr)):
+        elif isinstance(value, (ast.Name, ast.NamedExpr, ast.Subscript)):
             yield from self._get_source_keys(self.get_dotted(value), pairs_only=pairs_only)
         elif pairs_only and not isinstance(value, (ast.Call, ast.List, ast.Tuple)):
             return

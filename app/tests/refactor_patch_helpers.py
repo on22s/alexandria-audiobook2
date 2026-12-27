@@ -82,11 +82,21 @@ class _PatchFinder(WriteVisitor):
                                    for source in sources))
 
     @staticmethod
+    def _get_sources(source):
+        return {source} if isinstance(source, str) else source
+
+    @staticmethod
     def _get_paths(bindings, name):
         value = bindings.get(name, name)
         return frozenset((value,)) if isinstance(value, str) else value
 
     def get_dotted(self, node):
+        if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
+            token = f'<literal>{id(node)}'
+            self._remember_parts(token, node)
+            return frozenset((token,))
+        if isinstance(node, ast.Subscript):
+            return self._get_subscript(self.get_dotted(node.value), node.slice)
         if isinstance(node, ast.Name):
             return self._get_paths(self.aliases, node.id)
         if isinstance(node, ast.Attribute):

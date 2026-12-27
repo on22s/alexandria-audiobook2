@@ -749,3 +749,36 @@ class RefactorSafetyTests(unittest.TestCase):
                             guard.visit(ast.parse(text))
                     else:
                         guard.visit(ast.parse(text))
+
+    def test_nested_match_capture_survives_a_failed_guard(self):
+        for subject, pattern, captured in (
+            ("({'updates': payload},)", "({'updates': captured},)", 'captured'),
+            ("{'a': payload}", "{'a': captured} | {'b': captured}", 'captured'),
+            ("{'b': payload}", "{'a': captured} | {'b': captured}", 'captured'),
+            ("[{}, payload, {}]", "[head, *tail, last]", 'tail[0]'),
+            ("[payload, {}, {}]", "[head, *tail, last]", 'head'),
+            ("[{}, {}, payload]", "[head, *tail, last]", 'last'),
+            ("{'a': {}, 'b': payload}", "{'a': _, **remaining}", "remaining['b']"),
+            ('payload', '{**remaining}', 'remaining'),
+            ("[0, ('KEY', replacement), 1]", "[_, *pairs, _]", 'pairs'),
+        ):
+            for name in ('__getattr__', 'other'):
+                source = (
+                    f"payload = {{{name!r}: replacement}}\noriginal = {subject.replace('KEY', name)}\nsubject = original\n"
+                    "payload = {}\nmatch subject:\n"
+                    "    case _ if (subject := None): pass\n"
+                    f"    case {pattern} if False: pass\n"
+                    f"    case _: globals().update({captured})\n"
+                )
+                with self.subTest(name=name, subject=subject, captured=captured):
+                    if name == '__getattr__':
+                        with self.assertRaisesRegex(AssertionError, 'namespace write'):
+                            check_module_attributes('fixture', source)
+                    else:
+                        check_module_attributes('fixture', source)
+        check_module_attributes('fixture', "match {'__getattr__': hook, 'other': 1}:\n"
+                                "    case {'__getattr__': _, **rest}: globals().update(rest)")
+        check_module_attributes('fixture', "match [('__getattr__', hook), ('other', 1)]:\n"
+                                "    case [first, *rest]: globals().update(rest)")
+        check_module_attributes('fixture', "match [('other', 1), ('__getattr__', hook)]:\n"
+                                "    case [*rest, last]: globals().update(rest)")

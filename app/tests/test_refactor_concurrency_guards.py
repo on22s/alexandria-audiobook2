@@ -162,13 +162,42 @@ class TableWrites(WriteVisitor):
         self.possible_keys.update(item.arg for item in ast.walk(node) if isinstance(item, ast.keyword))
         super().visit_Module(node)
 
-    @staticmethod
-    def _get_key(node):
-        # None represents an unknown key or a borrow of all entries.
-        if (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub)
-                and isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, int)):
-            return -node.operand.value
-        return node.value if isinstance(node, ast.Constant) else None
+    def _set_sequence(self, owner, items):
+        # Keep references, not recursively expanded contents. Even a list
+        # containing itself can be followed one subscript at a time.
+        self.mappings['<sequence>' + owner] = set(enumerate(items))
+        return owner
+
+    def _copy_sequence(self, local, source, span=None):
+        # A conditional can supply lists of different lengths. Keep each
+        # alternative separate so even a negative index picks its own tail.
+        token = f'{local}:{source}'
+        items = self._get_parts(source)
+        if span is None:
+            self.mappings[token] = self.mappings.get(source, set())
+        elif span.step != 0:
+            items = items[span]
+        return self._set_sequence(token, items)
+
+    def _get_parts(self, owner):
+        entries = self.mappings.get('<sequence>' + owner)
+        if entries is not None:
+            slots = {}
+            for index, value in entries:
+                slots.setdefault(index, set()).add(value)
+            return tuple(self._get_choice(slots[index]) for index in sorted(slots))
+        return None
+
+    def _get_item(self, owner, key):
+        return self._get_choice(self._get_value_origins(owner, key) or {''})
+
+    def _get_rest(self, owner, excluded):
+        token = f'<local mapping>rest{len(self.mappings)}'
+        self.mappings[token] = {(key, value) for key, value in self._get_source_keys(owner) if key not in excluded}
+        return token
+
+    def _get_star(self, items):
+        return self._set_sequence(f'<local mapping>star{len(self.mappings)}', items)
 
     def _record_borrow(self, owner, keys):
         if owner.startswith('<local mapping>') and keys:
@@ -186,7 +215,13 @@ class TableWrites(WriteVisitor):
     def _get_value_origins(self, owner, key):
         if owner in self.shallow_sources:
             return {'<table>'}
-        return {origin for slot, origin in self.mappings.get(owner, ()) if key is None or slot == key}
+        entries = self.mappings.get('<sequence>' + owner)
+        if entries is None:
+            entries = self.mappings.get(owner, ())
+        elif isinstance(key, int) and key < 0:
+            key += len(self._get_parts(owner))
+        return {source for slot, origin in entries if key is None or slot == key
+                for source in self._get_sources(origin)}
 
     def _get_source_keys(self, source):
         source = source.removeprefix('<items>').removeprefix('<pair>')
@@ -194,13 +229,16 @@ class TableWrites(WriteVisitor):
             return {(key, '<table>') for key in self.possible_keys}
         return self.mappings.get(source, ())
 
+    def _is_container_origin(self, source):
+        return source in self.shallow_sources or (source.startswith('<local mapping>') and '.' not in source)
+
     def _get_slot_keys(self, current, key, value, *, definite=True):
         # A borrowed object and a private container that holds borrowed
         # objects have different mutation rules.
-        # Retain the local mapping's identity as well as its shallow
-        # origin. A later write through an alias can replace a nested slot.
+        # Keep local containers even before they borrow from the schema.
+        # Shallow copies still see writes through an alias to that container.
         origins = {source for source in self._get_sources(self.get_dotted(value))
-                   if self._get_origin(source, None) in self.shallow_sources}
+                   if self._is_container_origin(source)}
         fresh = isinstance(value, (ast.List, ast.Dict, ast.Set))
         if isinstance(value, ast.Call):
             func = self.get_dotted(value.func)
@@ -291,7 +329,15 @@ class TableWrites(WriteVisitor):
                 return '<table>'
             return self._get_choice({f'{owner}.{node.attr}'
                                      for owner in self._get_sources(self.get_dotted(node.value))})
-        if (isinstance(node, (ast.Dict, ast.List, ast.Tuple, ast.DictComp, ast.GeneratorExp, ast.ListComp))
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            # Keep positional references separate from the key/value view
+            # used by dict(pairs). Resolve each nested literal only once.
+            if '<sequence>' + local in self.mappings:
+                return local
+            if isinstance(node, (ast.List, ast.Tuple)):
+                self.mappings[local] = self._get_borrowed_keys(node)
+            return self._set_sequence(local, (self.get_dotted(item) for item in node.elts))
+        if (isinstance(node, (ast.Dict, ast.DictComp, ast.GeneratorExp, ast.ListComp))
                 or isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)):
             self.mappings[local] = self._get_borrowed_keys(node)
             return local
@@ -302,7 +348,11 @@ class TableWrites(WriteVisitor):
             key = self._get_key(node.slice)
             origins = set()
             for owner in self._get_sources(self.get_dotted(node.value)):
-                if owner.startswith(('<items>', '<values>')) and isinstance(node.slice, ast.Slice):
+                if '<sequence>' + owner in self.mappings and isinstance(node.slice, ast.Slice):
+                    bounds = node.slice.lower, node.slice.upper, node.slice.step
+                    span = slice(*(n if isinstance(n := self._get_key(bound), int) else None for bound in bounds))
+                    origins.add(self._copy_sequence(local, owner, span))
+                elif owner.startswith(('<items>', '<values>')) and isinstance(node.slice, ast.Slice):
                     origins.add(owner)
                 elif owner.startswith('<items>'):
                     origins.add('<pair>' + owner.removeprefix('<items>'))
@@ -333,11 +383,23 @@ class TableWrites(WriteVisitor):
         if source_method in {'get', 'setdefault', 'pop', '__getitem__'}:
             origins = self._get_value_origins(source_owner, key)
             if source_method != '__getitem__' and len(node.args) == 2:
-                origins |= self._get_origins(node.args[1]) & self.shallow_sources
+                origins |= {origin for origin in self._get_sources(self.get_dotted(node.args[1]))
+                            if self._is_container_origin(origin)}
             if origins:
                 return self._get_choice(origins)
         func = self._get_origin(source, key).removeprefix('builtins.')
         owner, _, method = func.rpartition('.')
+        if func in {'list', 'tuple', 'set'} and not node.args:
+            return self._set_sequence(local, ())
+        if source_method == 'copy' and not (node.args or node.keywords):
+            sources = {source_owner}
+        elif func in {'copy.copy', 'list.copy', 'set.copy', 'list', 'tuple', 'set'}:
+            sources = self._get_sources(self.get_dotted(get_copy_source(node)))
+        else:
+            sources = set()
+        copies = {self._copy_sequence(local, src) for src in sources if '<sequence>' + src in self.mappings}
+        if copies:
+            return self._get_choice(copies)
         if owner in self.shallow_sources and method == 'copy' and not (node.args or node.keywords):
             self._record_borrow(local, self._get_source_keys(source_owner))
             return local
@@ -394,8 +456,15 @@ class TableWrites(WriteVisitor):
                 owners = self._get_sources(self.get_dotted(target.value))
                 for owner in owners:
                     if owner.startswith('<local mapping>'):
-                        current = self.mappings.get(owner, set())
-                        self.mappings[owner] = self._get_slot_keys(current, key, node.value, definite=len(owners) == 1)
+                        if '<sequence>' + owner in self.mappings and isinstance(key, int):
+                            current = self.mappings['<sequence>' + owner]
+                            index = key if key >= 0 else key + len(self._get_parts(owner))
+                            if len(owners) == 1:
+                                current = {item for item in current if item[0] != index}
+                            self.mappings['<sequence>' + owner] = current | {(index, self.get_dotted(node.value))}
+                        else:
+                            current = self.mappings.get(owner, set())
+                            self.mappings[owner] = self._get_slot_keys(current, key, node.value, definite=len(owners) == 1)
         # A module initializer owns its result. Preserve method aliases so
         # that calls from a later function still point at the original table.
         for name in self.module_assignments.get(node, ()):
@@ -439,7 +508,11 @@ class TableWrites(WriteVisitor):
             if not owner.startswith('<local mapping>'):
                 continue
             current = self.mappings.get(owner, set())
-            if method in {'update', '__ior__'}:
+            if method in {'append', 'add'} and len(node.args) == 1:
+                items = self._get_parts(owner)
+                if items is not None:
+                    self._set_sequence(owner, (*items, self.get_dotted(node.args[0])))
+            elif method in {'update', '__ior__'}:
                 updated = self._get_update_keys(node, current)
                 self.mappings[owner] = updated if len(callees) == 1 else current | updated
             elif method in {'setdefault', '__setitem__'} and len(node.args) == 2:
@@ -1286,3 +1359,69 @@ class RefactorConcurrencyTests(unittest.TestCase):
                             check_entry_script(path, ast.parse(text))
                     else:
                         check_entry_script(path, ast.parse(text))
+
+    def test_nested_pattern_captures_keep_schema_origins(self):
+        for subject, pattern, target in (
+            ('VALUE', "{'field': {'items': rows}}", 'rows'),
+            ("{'a': VALUE}", "{'a': data} | {'b': data}", "data['field']['items']"),
+            ("{'b': VALUE}", "{'a': data} | {'b': data}", "data['field']['items']"),
+            ("{'a': [], 'b': VALUE}", "{'a': _, **rest}", "rest['b']['field']['items']"),
+            ("[0, VALUE, 1]", "[first, *middle, last]", "middle[0]['field']['items']"),
+            ("(0, VALUE)", "[*prefix, {'field': {'items': rows}}]", "rows"),
+            ("[VALUE, 0]", "[{'field': field} as data, *tail]", "field['items']"),
+        ):
+            self.check_nested_borrow(f"original = {subject}\nalias = original\n"
+                                     "match alias:\n    case _ if (alias := None): pass\n"
+                                     f"    case {pattern}: {target}.append('new')", 'TABLE')
+
+    def test_shallow_copy_retains_a_local_container_that_later_borrows(self):
+        for copy in ('local.copy()', 'copy.copy(local)', 'dict(local)', '{**local}', 'local | {}',
+                     '{}; clone.update(local)', "{}; clone.setdefault('field', inner)",
+                     "{'field': local.get('field')}", "{'field': {}.get('missing', inner)}"):
+            self.check_nested_borrow("inner = {}; local = {'field': inner}\n"
+                                     f"clone = {copy}\ninner['items'] = VALUE\n"
+                                     "clone['field']['items'].append(1)")
+        for copy in ('rows.copy()', 'rows[:]', 'list(rows)', 'tuple(rows)', 'copy.copy(rows)', 'rows[::-1]'):
+            index = 0 if copy == 'rows[::-1]' else -1
+            self.check_nested_borrow(f"inner = {{}}; rows = [{{}}, inner]; clone = {copy}\n"
+                                     f"rows[-1] = {{}}; inner['items'] = VALUE\nclone[{index}]['items'].append(1)")
+        for copy in ('rows.copy()', 'rows[:]', 'list(rows)', 'copy.copy(rows)'):
+            self.check_nested_borrow("inner = {}; rows = [inner] if active else [{}, {'items': []}]\n"
+                                     f"clone = {copy}; inner['items'] = VALUE\nclone[-1]['items'].append(1)")
+        for body in (
+            "local = {}; local['self'] = local; clone = local.copy()\n"
+            "local['items'] = VALUE; clone['self']['items'].append(1)",
+            "a = {}; b = {'next': a}; a['next'] = b; clone = dict(a)\n"
+            "a['items'] = VALUE; clone['next']['next']['items'].append(1)",
+            "rows = []; rows.append(rows); clone = rows[:]; rows.append(VALUE); clone[0][1].append(1)",
+            "inner = []; clone = [inner].copy(); inner.append(VALUE); clone[0][0].append(1)",
+            "inner = {}; rows = [{'items': []}, TABLE['field']]; rows[-1] = inner; clone = rows.copy()\n"
+            "inner['items'] = VALUE; clone[1]['items'].append(1)",
+            "inner = {}; rows = list(); rows.append(inner); clone = list.copy(rows)\n"
+            "inner['items'] = VALUE; clone[0]['items'].append(1)",
+            "inner = {}; rows = (inner,); clone = list(rows); inner['items'] = VALUE\n"
+            "for item in clone: item['items'].append(1)",
+            "class Bucket(dict): __hash__ = object.__hash__\n"
+            "inner = Bucket(); rows = {inner}; clone = set(rows.copy()); inner['items'] = VALUE\n"
+            "for item in clone: item['items'].append(1)",
+            "class Bucket(dict): __hash__ = object.__hash__\n"
+            "inner = Bucket(); rows = set(); rows.add(inner); clone = set.copy(rows); inner['items'] = VALUE\n"
+            "for item in clone: item['items'].append(1)",
+        ):
+            self.check_nested_borrow(body)
+
+    def check_nested_borrow(self, body, shared="TABLE['field']['items']"):
+        for path, table in (
+            ('review_script.py', 'REVIEW_ANNOTATION_SCHEMA'),
+            ('three_pass_generate.py', 'ATTRIBUTION_RESPONSE_SCHEMA'),
+        ):
+            for value in (shared, f'copy.deepcopy({shared})'):
+                code = body.replace('VALUE', value).replace('TABLE', table)
+                source = (f"import copy\n{table} = {{'field': {{'items': []}}}}\ndef run(active):\n    "
+                          + code.replace('\n', '\n    '))
+                with self.subTest(path=path, code=code):
+                    if value == shared:
+                        with self.assertRaisesRegex(AssertionError, 'mutation'):
+                            check_entry_script(path, ast.parse(source))
+                    else:
+                        check_entry_script(path, ast.parse(source))

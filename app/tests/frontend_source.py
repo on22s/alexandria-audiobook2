@@ -46,6 +46,7 @@ class _Scripts(HTMLParser):
         self.offsets.extend(i + 1 for i, char in enumerate(html) if char == '\n')
         self.scripts = []
         self.templates = 0
+        self.select_scopes = set()
         self.foreign = []
         self.text_element = None
         self.script_body = False
@@ -115,13 +116,16 @@ class _Scripts(HTMLParser):
             self.leave_foreign_content()
         elif self.foreign and tag == self.foreign[-1]:
             self.foreign.pop()
+        elif tag == 'select' and not self.in_foreign_content():
+            self.select_scopes.discard(self.templates)
         elif tag == 'template' and self.templates:
+            self.select_scopes.discard(self.templates)
             self.templates -= 1
         elif tag == 'script':
             self.script_body = False
 
     def handle_startendtag(self, tag, attrs):
-        if tag in self.TEXT_ELEMENTS or tag in {'script', 'template', 'frameset'}:
+        if tag in self.TEXT_ELEMENTS or tag in {'script', 'template', 'frameset', 'select'}:
             # HTML ignores the slash. SVG and MathML acknowledge it, so
             # there is no body to consume and no open element to pop.
             if not self.in_foreign_content():
@@ -138,8 +142,22 @@ class _Scripts(HTMLParser):
             return
         if tag in self.HTML_BREAKOUT or (tag == 'font' and {'color', 'face', 'size'}.intersection(dict(attrs))):
             self.leave_foreign_content()
+        if self.templates in self.select_scopes:
+            # In the select insertion mode these controls first pop the
+            # select. A second select is itself ignored. Templates have
+            # their own insertion mode and restore the outer one on exit.
+            if tag in {'input', 'keygen', 'textarea', 'select'}:
+                self.select_scopes.remove(self.templates)
+                if tag == 'select':
+                    return
+            elif tag in self.TEXT_ELEMENTS or tag in {'svg', 'math'}:
+                # Legacy parsers ignore the start tag, leaving scripts
+                # active where a customizable select can hide them.
+                raise ValueError('Unexpected text in select')
         if tag in self.TEXT_ELEMENTS:
             self.text_element = tag
+        elif tag == 'select' and not self.in_foreign_content():
+            self.select_scopes.add(self.templates)
         elif tag == 'frameset' and not self.templates:
             raise ValueError('Unexpected frameset for core scripts')
         elif tag == 'template':
