@@ -22,11 +22,12 @@ class _Scripts(HTMLParser):
     """Read the page's active script elements, retaining their original spelling."""
 
     TEXT_ELEMENTS = ('textarea', 'title', 'noscript', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext')
+    FOREIGN_HTML = {'svg': {'foreignobject', 'desc'}, 'math': {'mi', 'mo', 'mn', 'ms', 'mtext'}}
 
     def __init__(self, html):
         # Some Python maintenance releases backported the scripting flag.
         options = {'scripting': True} if SUPPORTS_SCRIPTING else {}
-        super().__init__(**options)
+        super().__init__(convert_charrefs=False, **options)
         if not SUPPORTS_SCRIPTING:
             self.CDATA_CONTENT_ELEMENTS = (*HTMLParser.CDATA_CONTENT_ELEMENTS, *self.TEXT_ELEMENTS)
         self.html = html
@@ -36,6 +37,7 @@ class _Scripts(HTMLParser):
         self.templates = 0
         self.foreign = []
         self.text_element = None
+        self.script_body = False
         self.feed(html)
         self.close()
 
@@ -44,8 +46,6 @@ class _Scripts(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_comment(self, data):
-        if self.text_element or self.templates:
-            return
         # Older HTMLParser versions can consume a real script after <!-->
         # as part of a longer comment. Refuse ambiguous comment boundaries.
         if (data.startswith(('>', '->')) or '<!--' in data or '--!>' in data
@@ -57,10 +57,29 @@ class _Scripts(HTMLParser):
             self.unknown_decl(decl)
 
     def unknown_decl(self, data):
-        if not (self.foreign or self.templates or self.text_element):
+        if not (self.foreign and self.foreign[-1] in {'svg', 'math'} and data.startswith('CDATA[')):
             raise ValueError('Unexpected HTML declaration')
 
     handle_pi = unknown_decl
+
+    def handle_data(self, data):
+        # HTMLParser treats script bodies as raw text and can end a
+        # double-escaped script early. The page uses ordinary classic tags.
+        if self.script_body and '<!--' in data and '<script' in data.lower():
+            raise ValueError('Unexpected escaped script body')
+        # An HTML textarea inside a MathML text integration point is raw
+        # text. An SVG title itself can contain active HTML script tags.
+        if self.foreign and self.foreign[-1] in {'svg', 'math'} and self.text_element and '<' in data:
+            raise ValueError('Unexpected markup in foreign text element')
+
+    def is_html_integration_point(self, tag, attrs):
+        if not self.foreign:
+            return False
+        parent = self.foreign[-1]
+        if parent == 'math' and tag == 'annotation-xml':
+            encoding = dict(attrs).get('encoding') or ''
+            return encoding.lower() in {'text/html', 'application/xhtml+xml'}
+        return tag in self.FOREIGN_HTML.get(parent, ())
 
     def handle_endtag(self, tag):
         if self.text_element:
@@ -70,6 +89,8 @@ class _Scripts(HTMLParser):
             self.foreign.pop()
         elif tag == 'template' and self.templates:
             self.templates -= 1
+        elif tag == 'script':
+            self.script_body = False
 
     def handle_startendtag(self, tag, attrs):
         if tag in {'script', 'template', 'noscript', 'textarea', 'title', 'plaintext', 'frameset'}:
@@ -85,11 +106,14 @@ class _Scripts(HTMLParser):
             raise ValueError('Unexpected frameset for core scripts')
         elif tag == 'template':
             self.templates += 1
-        elif tag in {'svg', 'math'}:
+        elif tag in {'svg', 'math'} or self.is_html_integration_point(tag, attrs):
             self.foreign.append(tag)
         elif tag == 'base' and not self.templates:
             raise ValueError('Unexpected base URL for script tags')
-        elif tag == 'script' and not self.templates:
+        elif tag == 'script':
+            self.script_body = True
+            if self.templates:
+                return
             if self.foreign:
                 raise ValueError('Unexpected script in foreign content')
             sources = [value for key, value in attrs if key == 'src']

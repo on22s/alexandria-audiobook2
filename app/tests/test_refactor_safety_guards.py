@@ -3,12 +3,13 @@
 import ast
 from functools import lru_cache
 from itertools import combinations_with_replacement
+import symtable
 import unittest
 
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute
 from starlette.convertors import PathConvertor
-from starlette.routing import Mount, compile_path
+from starlette.routing import PARAM_REGEX, Match, Mount, Router, compile_path
 
 from api_routes import get_app_routes
 from tests.refactor_bindings import NamespaceWrites, get_binding, walk_module_scope
@@ -32,11 +33,19 @@ timeline_anchors tts tts_capabilities tts_diagnostics utils voice_manifest
 def check_module_attributes(module, source):
     tree = ast.parse(source, filename=module)
     hook = '__getattr__'
-    # A class can implement its own hook. A global declaration or explicit
-    # module write inside a class or a function still changes the module.
+    # A class can implement its own hook. A global declaration alone is
+    # harmless. The compiler distinguishes reads from assignments and imports.
     for node in walk_module_scope(tree):
         if get_binding(node) == hook:
             raise AssertionError(f'{module}:{node.lineno} defines module {hook}')
+    scopes = [symtable.symtable(source, module, 'exec')]
+    while scopes:
+        scope = scopes.pop()
+        scopes.extend(scope.get_children())
+        if hook in scope.get_identifiers():
+            symbol = scope.lookup(hook)
+            if symbol.is_global() and (symbol.is_assigned() or symbol.is_imported()):
+                raise AssertionError(f'{module}:{scope.get_lineno()} binds global {hook}')
     NamespaceWrites({hook}, module, module_only=True).visit(tree)
 
 
@@ -104,7 +113,13 @@ def check_priority(registered, included):
         mount = isinstance(row['route'], Mount)
         if not row['methods'] and not mount:
             continue
-        route_path = row['path'] + ('/{rest:path}' if mount else '')
+        route_path = row['path']
+        if mount:
+            parameters = {match[1] for match in PARAM_REGEX.finditer(route_path)}
+            remainder = 'rest'
+            while remainder in parameters:
+                remainder += '_'
+            route_path += '/{' + remainder + ':path}'
         pattern = compile_path(route_path)[0]
         if id(row) in guarded:
             method, = row['methods']
@@ -197,6 +212,12 @@ class RefactorSafetyTests(unittest.TestCase):
         preamble = 'import sys\ncurrent = sys.modules[__name__]\nns = vars(current)\n'
         for source in (
             'ns.get("__getattr__")', 'ns["__getattr__"]', 'ns.update(other="__getattr__")',
+            'changes = {"__getattr__": func}\nns.get("__getattr__", changes)',
+            'def read():\n    global __getattr__\n    return __getattr__',
+            '[vars().update(__getattr__=func) for item in ("local",)]',
+            '{item: locals().update(__getattr__=func) for item in rows}',
+            '(vars().update(__getattr__=func) for item in rows)',
+            'class Proxy:\n    def read(self):\n        global __getattr__\n        return __getattr__',
             'name = "__getattr__"\ndef read(name): ns.pop(name)',
             'name = "__getattr__"\nns.get(name)',
             'def f(ns, /): ns.pop("__getattr__")',
@@ -216,6 +237,14 @@ class RefactorSafetyTests(unittest.TestCase):
             'ns.__setitem__("__getattr__", func)', 'ns.__delitem__("__getattr__")',
             'del ns["__getattr__"]', 'ns |= {"__getattr__": func}',
             'ns.update(dict(__getattr__=func))', 'ns.update({**{"__getattr__": func}})',
+            'changes = dict(__getattr__=func)\nns.update(changes)',
+            'def remove():\n    global __getattr__\n    del __getattr__',
+            'del __getattr__',
+            'def install():\n    global __getattr__\n    from x import __getattr__',
+            'def install():\n    global __getattr__\n    import x as __getattr__',
+            '[x for x in (vars().update(__getattr__=func),)]',
+            '[globals().update(__getattr__=func) for x in rows]',
+            'class Proxy(vars().update(__getattr__=func)): pass',
             'ns.update([("__getattr__", func)])', 'write = ns.update\nwrite(__getattr__=func)',
             'vars().update(__getattr__=func)', 'locals()["__getattr__"] = func',
             'class Proxy:\n    current = other\n    def run(self): current.__getattr__ = func',
@@ -223,6 +252,29 @@ class RefactorSafetyTests(unittest.TestCase):
         ):
             with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
                 check_module_attributes('writer', preamble + source)
+
+    def test_module_updates_track_mapping_aliases_and_copies(self):
+        preamble = 'ns = globals()\nchanges = dict(__getattr__=func)\n'
+        for source in (
+            'ns.update(**changes)', 'ns |= changes', 'ns.update({} | changes)',
+            'ns.update(changes.copy())', 'alias = changes\nns.update({**alias})',
+            'other = changes.copy()\nchanges.clear()\nns.update(other)',
+            'def clear(): changes.clear()\ndef install(): ns.update(changes)',
+            'empty = {}\nalias = empty\nalias["__getattr__"] = func\nns.update(empty)',
+            'changes.clear()\nchanges.update(__getattr__=func)\nns.update(changes)',
+            'changes.clear()\nchanges |= {"__getattr__": func}\nns.update(changes)',
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
+                check_module_attributes('writer', preamble + source)
+        for source in (
+            'other = changes.copy()\nother.clear()\nns.update(other)',
+            'alias = changes\nalias.pop("__getattr__")\nns.update(changes)',
+            'changes = dict(other=func)\nns.update(**changes)',
+            'def run(changes): ns.update(changes)',
+            'ns.update(other=changes)',
+        ):
+            with self.subTest(source=source):
+                check_module_attributes('reader', preamble + source)
 
     def test_script_json_route_survives_registration(self):
         import app
@@ -355,6 +407,39 @@ class RefactorSafetyTests(unittest.TestCase):
         embedded.add_api_route('/{a:path}x', lambda: None, methods=['GET'])
         with self.assertRaisesRegex(AssertionError, 'shadowed'):
             check_script_routes(direct, [*get_app_routes(embedded), *registered])
+
+    def test_mount_parameters_do_not_collide_with_the_remainder(self):
+        from routers import script
+
+        direct = get_app_routes(script.router)
+        scope = dict(type='http', method='GET', path='/api/generate_script/preflight/example')
+        # The mount needs a following slash even when its remainder is empty.
+        parent = FastAPI()
+        parent.mount('/api/status/{task}', Router())
+        self.assertEqual(Match.NONE, parent.routes[-1].matches(dict(scope, path='/api/status/x'))[0])
+        parent.include_router(script.router)
+        check_script_routes(direct, get_app_routes(parent))
+
+        for suffix in ('/{rest:path}', '/{rest}/{rest_:path}'):
+            for prefix in ('/assets', '/api'):
+                with self.subTest(prefix=prefix, suffix=suffix):
+                    parent = FastAPI()
+                    # An empty router isolates the mount. FastAPI's default
+                    # OpenAPI route can independently shadow a script path.
+                    parent.mount(prefix + suffix, Router())
+                    mount = parent.routes[-1]
+                    parent.include_router(script.router)
+                    registered = get_app_routes(parent)
+                    try:
+                        if prefix == '/assets':
+                            self.assertEqual(Match.NONE, mount.matches(scope)[0])
+                            check_script_routes(direct, registered)
+                        else:
+                            self.assertEqual(Match.FULL, mount.matches(scope)[0])
+                            with self.assertRaisesRegex(AssertionError, 'shadowed.*by /api/'):
+                                check_script_routes(direct, registered)
+                    except ValueError as exc:
+                        self.fail(f'Guard could not compile valid mount {mount.path}: {exc}')
 
     def test_route_subclasses_must_preserve_the_depth_check(self):
         from core import ScriptJSONRoute

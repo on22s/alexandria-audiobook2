@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 from tests.lock_watch import HANG_SECONDS, LockOrder
 from tests.refactor_bindings import (
-    FUNCTIONS, NamespaceWrites, get_binding, get_local_bindings, walk_module_scope,
+    FUNCTIONS, BindingVisitor, NamespaceWrites, get_assigned_values, get_binding, walk_module_scope,
 )
 
 APP = Path(__file__).resolve().parent.parent
@@ -135,127 +135,174 @@ def get_name(node):
     return getattr(node, 'id', getattr(node, 'attr', ''))
 
 
-def check_table_writes(path, statements, visible, args=None):
-    nodes = [node for stmt in statements for node in walk_module_scope(stmt)]
-    shared = visible - get_local_bindings(nodes, args) if args is not None else visible.copy()
-    for node in nodes:
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and (
-                isinstance(node.value, ast.Name) and node.value.id in shared
-                or isinstance(node.value, ast.Attribute) and node.value.attr == 'UNITS'):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            shared.update(target.id for target in targets if isinstance(target, ast.Name))
-    for node in nodes:
-        if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            target = node.value
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {
-                'add', 'append', 'appendleft', 'clear', 'discard', 'extend', 'extendleft', 'insert',
-                'pop', 'popleft', 'popitem', 'remove', 'reverse', 'setdefault', 'sort', 'update',
-                '__setitem__', '__delitem__'}:
-            target = node.func.value
-        elif isinstance(node, ast.AugAssign):
-            target = node.target
-        else:
-            continue
-        while isinstance(target, ast.Subscript):
-            target = target.value
-        if (isinstance(target, ast.Name) and target.id in shared
-                or isinstance(target, ast.Attribute) and target.attr == 'UNITS'):
-            raise AssertionError(f'{path}:{node.lineno} mutation of {get_name(target)}')
-    for node in nodes:
-        if isinstance(node, FUNCTIONS):
-            check_table_writes(path, node.body, shared, node.args)
-        elif isinstance(node, ast.ClassDef):
-            check_table_writes(path, node.body, shared)
+class TableWrites(BindingVisitor):
+    """Follow shared tables and their bound mutators in the caller's scope."""
+
+    methods = {'add', 'append', 'appendleft', 'clear', 'discard', 'extend', 'extendleft', 'insert',
+               'pop', 'popleft', 'popitem', 'remove', 'reverse', 'setdefault', 'sort', 'update',
+               '__setitem__', '__delitem__', '__ior__', '__iadd__', '__imul__'}
+    bound_mutators = {f'{owner}.{method}' for method in methods for owner in ('<table>', '<global>')}
+
+    def __init__(self, path, module_assignments):
+        super().__init__({name: '<table>' for name in TABLES[path]})
+        self.path = path
+        self.module_assignments = module_assignments
+
+    def get_dotted(self, node):
+        if isinstance(node, ast.Attribute) and node.attr == 'UNITS':
+            return '<table>'
+        if isinstance(node, ast.Subscript) and self.get_dotted(node.value) == '<table>':
+            return '<table>'
+        return super().get_dotted(node)
+
+    def visit_Assign(self, node):
+        super().visit_Assign(node)
+        # A module initializer owns its result. Preserve method aliases so
+        # that calls from a later function still point at the original table.
+        for name in self.module_assignments.get(node, ()):
+            if self.aliases.get(name) not in self.bound_mutators:
+                self.aliases[name] = '<table>' if name in TABLES[self.path] else '<global>'
+
+    visit_AnnAssign = visit_NamedExpr = visit_Assign
+
+    def _bind_iteration(self, target, iterable):
+        bindings = {}
+        if isinstance(iterable, (ast.Tuple, ast.List)):
+            for item in iterable.elts:
+                for name, value in get_assigned_values(target, item):
+                    origin = self.get_dotted(value)
+                    if origin == '<table>' or origin in self.bound_mutators:
+                        bindings[name] = origin
+        super()._bind_iteration(target, iterable)
+        self.aliases.update(bindings)
+
+    def visit_arguments(self, node):
+        for value in (*node.defaults, *node.kw_defaults):
+            origin = self.get_dotted(value)
+            if origin == '<table>' or origin in self.bound_mutators:
+                raise AssertionError(f'{self.path}:{value.lineno} shared table as a default')
+        self.generic_visit(node)
+
+    def visit_Call(self, node):
+        if self.get_dotted(node.func) in self.bound_mutators:
+            raise AssertionError(f'{self.path}:{node.lineno} mutation through {get_name(node.func)}')
+        self.generic_visit(node)
+
+    def visit_Subscript(self, node):
+        if isinstance(node.ctx, (ast.Store, ast.Del)) and self.get_dotted(node.value) in {'<table>', '<global>'}:
+            raise AssertionError(f'{self.path}:{node.lineno} mutation of {get_name(node.value)}')
+        self.generic_visit(node)
+
+    def visit_AugAssign(self, node):
+        if self.get_dotted(node.target) == '<table>':
+            raise AssertionError(f'{self.path}:{node.lineno} mutation of {get_name(node.target)}')
+        self.generic_visit(node)
 
 
 def check_entry_script(path, tree):
-    nodes = list(walk_module_scope(tree, enter_classes=True))
-    imported = {}
-
-    def qualified(node):
+    def qualified(node, imported):
         if isinstance(node, ast.Name):
             return imported.get(node.id, node.id).removeprefix('builtins.')
         if isinstance(node, ast.Attribute):
-            return f'{qualified(node.value)}.{node.attr}'
+            return f'{qualified(node.value, imported)}.{node.attr}'
         return ''
 
-    def resolve(node):
-        return qualified(node).rpartition('.')[2]
+    def resolve(node, imported):
+        return qualified(node, imported).rpartition('.')[2]
 
-    def is_exception(base):
-        name = resolve(base)
+    def is_exception(base, imported):
+        name = resolve(base, imported)
         value = getattr(builtins, name, None)
         return (name.endswith(('Error', 'Exception')) or name in EXCEPTIONS[path]
                 or isinstance(value, type) and issubclass(value, BaseException))
 
-    def makes_container(value):
+    def makes_container(value, imported):
         if isinstance(value, ast.Name):
             return value.id in TABLES[path]
         if isinstance(value, ast.Attribute):
             return value.attr == 'UNITS'
         if isinstance(value, ast.Subscript):
-            return makes_container(value.value)
+            return makes_container(value.value, imported)
         if isinstance(value, (ast.Tuple, ast.BoolOp)):
             items = value.elts if isinstance(value, ast.Tuple) else value.values
-            return any(makes_container(item) for item in items)
+            return any(makes_container(item, imported) for item in items)
         if isinstance(value, ast.BinOp):
-            return makes_container(value.left) or makes_container(value.right)
+            return makes_container(value.left, imported) or makes_container(value.right, imported)
         if isinstance(value, ast.IfExp):
-            return makes_container(value.body) or makes_container(value.orelse)
+            return makes_container(value.body, imported) or makes_container(value.orelse, imported)
         if isinstance(value, ast.Call):
             # A new factory can return shared state under any name. Review
             # it rather than guessing its return type from a blacklist.
             if (isinstance(value.func, ast.Attribute) and value.func.attr == 'join'
                     and isinstance(value.func.value, ast.Constant)):
                 return False
-            return qualified(value.func) not in {
+            return qualified(value.func, imported) not in {
                 'frozenset', 'object', 'os.path.join', 're.compile', 'str',
                 'os.environ.get', 'review_startup.ReviewStartupTrace'}
         return isinstance(value, (ast.Dict, ast.Set, ast.List, ast.DictComp, ast.SetComp, ast.ListComp))
 
-    globals_ = set()
-    module_nodes = set(walk_module_scope(tree))
+    module_assignments = {}
     # The only existing mutable class constant is RunProgress.UNITS.
     units = {item for cls in tree.body if path == 'three_pass_generate.py'
              and isinstance(cls, ast.ClassDef) and cls.name == 'RunProgress' for item in cls.body}
-    for node in nodes:
-        if isinstance(node, ast.ImportFrom):
-            for item in node.names:
-                imported[item.asname or item.name] = f'{node.module}.{item.name}'
-        elif isinstance(node, ast.Import):
-            for item in node.names:
-                root = item.name.partition('.')[0]
-                imported[item.asname or root] = item.name if item.asname else root
-        if isinstance(node, ast.ClassDef) and node.name not in EXCEPTIONS[path]:
-            if any(is_exception(base) for base in node.bases):
-                raise AssertionError(f'{path}:{node.lineno} exception {node.name}')
-        if isinstance(node, ast.Call) and resolve(node.func) in {
-                'Lock', 'RLock', 'Event', 'Condition', 'Semaphore', 'BoundedSemaphore',
-                'ContextVar', 'local', 'lru_cache', 'cache', 'allocate_lock', 'Barrier'}:
-            raise AssertionError(f'{path}:{node.lineno} shared {resolve(node.func)}')
-        if isinstance(node, FUNCTIONS) and any(resolve(d) in {'cache', 'lru_cache'} for d in node.decorator_list):
-            raise AssertionError(f'{path}:{node.lineno} cached function {node.name}')
-        if isinstance(node, ast.arguments) and any(
-                makes_container(value) for value in [*node.defaults, *node.kw_defaults]):
-            raise AssertionError(f'{path} function uses a shared container as a default')
-        if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        names = {part.id for target in targets for part in ast.walk(target)
-                 if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)}
-        if node in module_nodes:
-            globals_.update(names)
-        if isinstance(node.value, (ast.Name, ast.Attribute)):
-            for name in names:
-                imported[name] = qualified(node.value)
-        allowed = TABLES[path] if node in tree.body else {'UNITS'} if node in units else set()
-        if makes_container(node.value) and (not names or names - allowed):
-            raise AssertionError(f'{path}:{node.lineno} shared container {names}')
+    module_imports = {}
+
+    def check_scope(body, imported):
+        for node in (item for stmt in body for item in walk_module_scope(stmt)):
+            if isinstance(node, ast.ImportFrom):
+                for item in node.names:
+                    imported[item.asname or item.name] = f'{node.module}.{item.name}'
+            elif isinstance(node, ast.Import):
+                for item in node.names:
+                    root = item.name.partition('.')[0]
+                    imported[item.asname or root] = item.name if item.asname else root
+            if isinstance(node, ast.ClassDef):
+                if node.name not in EXCEPTIONS[path] and any(is_exception(base, imported) for base in node.bases):
+                    raise AssertionError(f'{path}:{node.lineno} exception {node.name}')
+                check_scope(node.body, module_imports.copy())
+            if isinstance(node, ast.Call) and resolve(node.func, imported) in {
+                    'Lock', 'RLock', 'Event', 'Condition', 'Semaphore', 'BoundedSemaphore',
+                    'ContextVar', 'local', 'lru_cache', 'cache', 'allocate_lock', 'Barrier'}:
+                raise AssertionError(f'{path}:{node.lineno} shared {resolve(node.func, imported)}')
+            if isinstance(node, FUNCTIONS) and any(
+                    resolve(decorator, imported) in {'cache', 'lru_cache'} for decorator in node.decorator_list):
+                raise AssertionError(f'{path}:{node.lineno} cached function {node.name}')
+            if isinstance(node, ast.arguments) and any(
+                    makes_container(value, imported) for value in [*node.defaults, *node.kw_defaults]):
+                raise AssertionError(f'{path} function uses a shared container as a default')
+            if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = {part.id for target in targets for part in ast.walk(target)
+                     if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)}
+            if imported is module_imports:
+                module_assignments[node] = names
+            allowed = TABLES[path] if node in tree.body else {'UNITS'} if node in units else set()
+            if makes_container(node.value, imported) and (not names or names - allowed):
+                raise AssertionError(f'{path}:{node.lineno} shared container {names}')
+            bindings = {name: qualified(value, imported) for target in targets
+                        for name, value in get_assigned_values(target, node.value)
+                        if isinstance(value, (ast.Name, ast.Attribute))}
+            imported.update(bindings)
+
+    check_scope(tree.body, module_imports)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Global):
             raise AssertionError(f'{path}:{node.lineno} shared global {node.names}')
-    check_table_writes(path, tree.body, globals_ | TABLES[path])
+    TableWrites(path, module_assignments).visit(tree)
+
+
+def get_literal_sequence(node):
+    if isinstance(node, (ast.List, ast.Tuple)) and all(
+            isinstance(item, ast.Constant) and isinstance(item.value, str) for item in node.elts):
+        return type(node), node.elts
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left_type, left = get_literal_sequence(node.left)
+        right_type, right = get_literal_sequence(node.right)
+        if left_type is not None and left_type is right_type:
+            return left_type, [*left, *right]
+    return None, ()
 
 
 def get_literal_exports(tree):
@@ -266,10 +313,8 @@ def get_literal_exports(tree):
             target = stmt.target
         else:
             continue
-        if (isinstance(target, ast.Name) and target.id == '__all__'
-                and isinstance(stmt.value, (ast.List, ast.Tuple))
-                and all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in stmt.value.elts)):
-            yield from stmt.value.elts
+        if isinstance(target, ast.Name) and target.id == '__all__':
+            yield from get_literal_sequence(stmt.value)[1]
 
 
 def check_switch_calls(trees):
@@ -353,6 +398,12 @@ class RefactorConcurrencyTests(unittest.TestCase):
             ('import sys\nsys.modules["core"].__dict__["_gpu_lock"] = other', 'owners'),
             ('from app import core as owner\nsetattr(owner, "_gpu_lock", other)', 'owners'),
             ('import core\nns = vars(core)\nns.update(**{"_gpu_lock": other})', 'owners'),
+            ('import core\nchanges = {"_gpu_lock": other}\nvars(core).update(changes)', 'owners'),
+            ('changes = dict(_gpu_lock=other)\nvars(core).update(**changes)', 'owners'),
+            ('ns = vars(core)\nchanges = {"_gpu_lock": other}\nns |= changes', 'owners'),
+            ('changes = {}\nchanges["_gpu_lock"] = other\nvars(core).update(changes)', 'owners'),
+            ('changes = dict(_gpu_lock=other)\nvars(core).update({} | changes)', 'owners'),
+            ('def f():\n    changes = [("_gpu_lock", new)]\n    vars(core).update(changes)', 'owners'),
             ('import core\ncore.__dict__.update([("_gpu_lock", other)])', 'owners'),
             ('globals().pop("_book_reader", None)', 'owners'),
             ('vars(core).setdefault("_gpu_lock", other)', 'owners'),
@@ -377,6 +428,11 @@ class RefactorConcurrencyTests(unittest.TestCase):
             with self.subTest(misplaced=misplaced), self.assertRaisesRegex(AssertionError, 'owners'):
                 check_owners([(path, other if path == 'project.py' else tree) for path, tree in trees])
         check_owners([*trees, ('reader.py', ast.parse('import core\ncurrent = vars(core).get("_gpu_lock")'))])
+        check_owners([*trees, ('reader.py', ast.parse('import core\nchanges = {"_gpu_lock": other}\n'
+                                                    'vars(core).get("_gpu_lock", changes)'))])
+        for source in ('changes.clear()', 'del changes["_gpu_lock"]', 'changes = {"other": value}'):
+            reader = ast.parse('changes = {"_gpu_lock": other}\n' + source + '\nvars(core).update(changes)')
+            check_owners([*trees, ('reader.py', reader)])
         check_owners([*trees, ('reader.py', ast.parse('name = "_gpu_lock"\nname = "other"\nvars(core)[name] = value'))])
         positional = ast.parse(project.replace('__init__(self)', '__init__(self, /)'))
         check_owners([(path, positional if path == 'project.py' else tree) for path, tree in trees])
@@ -414,6 +470,8 @@ class RefactorConcurrencyTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'mutation'):
                 check_entry_script(path, ast.parse(f'{table} = {{}}\ndef f():\n    {table}[0] = 1'))
             with self.assertRaisesRegex(AssertionError, 'mutation'):
+                check_entry_script(path, ast.parse(f'{table}: dict = {{}}\ndef f():\n    {table}.clear()'))
+            with self.assertRaisesRegex(AssertionError, 'mutation'):
                 check_entry_script(path, ast.parse(f'def f():\n    data: dict = {table}\n    data.clear()'))
             for source in (
                 f'{table} = {{}}\ndef run(options={table}): options.clear()',
@@ -432,18 +490,63 @@ class RefactorConcurrencyTests(unittest.TestCase):
                          'def run(options=TABLE["rows"]): pass',
                          'from collections import deque as object\ndef run(options=object()): pass',
                          'import collections as c\nobject = c.deque\nshared = object()',
+                         'import collections\nobject, tag = collections.deque, 1\nEMPTY = object()',
+                         'from factory import object\nEMPTY = object()',
+                         'class C:\n    from collections import deque as object\n    EMPTY = object()',
+                         'from collections import deque as object\nclass C:\n    shared = object()',
+                         'def run():\n    reset = TABLE.clear\n    reset()',
+                         'def run():\n    alias, value = TABLE, 1\n    alias.update(value=value)',
                          'def run():\n    alias = TABLE\n    alias.clear()'):
                 with self.subTest(path=path, code=code), self.assertRaises(AssertionError):
                     check_entry_script(path, ast.parse(code.replace('TABLE', table)))
             for code in ('def run(*, options=()): pass', 'def run(options=()): pass',
                          'from builtins import object as sentinel\nEMPTY = sentinel()',
+                         'class C:\n    from collections import deque as object\nEMPTY = object()',
+                         'class C:\n    from collections import deque as object\n    class D:\n        EMPTY = object()',
+                         'def run():\n    TABLE = {}\n    reset = TABLE.clear\n    reset()',
+                         'def run():\n    reset = TABLE.clear\n    reset = {}.clear\n    reset()',
+                         'LABEL = "a"\ndef run():\n    label, value = LABEL, 1\n    label += str(value)',
                          'def run(TABLE, /): TABLE.clear()', 'def run(*, TABLE): TABLE.clear()',
                          'def run():\n    TABLE = {}\n    def inner(): TABLE.clear()'):
                 with self.subTest(path=path, code=code):
                     check_entry_script(path, ast.parse(code.replace('TABLE', table)))
 
+    def test_bound_methods_follow_table_aliases_and_rebinding(self):
+        def check(path, body):
+            source = 'def run():\n    ' + body.replace('\n', '\n    ')
+            check_entry_script(path, ast.parse(source.replace('TABLE', min(TABLES[path]))))
+
+        for path in TABLES:
+            for body in (
+                'reset = TABLE.clear\nreset = reset()',
+                'reset = TABLE.clear\nother = reset\nreset = None\nother()',
+                'reset = TABLE.clear\ndef inner(): reset()',
+                'def inner(reset=TABLE.clear): reset()',
+                'alias, (reset, tag) = 1, (TABLE.clear, 2)\nreset()',
+                'rows = TABLE["rows"]\nrows.append(1)',
+                '(alias := TABLE).clear()',
+                'for item in [TABLE]: item.clear()',
+                'for reset in [TABLE.clear]: reset()',
+                '[TABLE.clear() for TABLE in (TABLE,)]',
+                '[item.clear() for item in (TABLE,)]',
+                'def inner(rows=TABLE): rows.clear()',
+            ):
+                with self.subTest(path=path, body=body), self.assertRaises(AssertionError):
+                    check(path, body)
+            for body in (
+                'alias = TABLE\nalias = {}\nalias.clear()',
+                'reset = TABLE.clear\ndef inner(reset): reset()',
+                '[TABLE.clear() for TABLE in (other,)]',
+                'rows = TABLE.copy()\nrows.clear()',
+            ):
+                with self.subTest(path=path, body=body):
+                    check(path, body)
+
     def test_switch_requires_explicit_false(self):
         for source in ('core.ensure_book_switch_allowed()', 'ensure_book_switch_allowed(hold_task_mutex=True)',
+                       '__all__ = names() + ["ensure_book_switch_allowed"]',
+                       '__all__ = ("other",) + ["ensure_book_switch_allowed"]',
+                       '__all__ = ["other"] + [getattr(core, "ensure_book_switch_allowed")]',
                        'switch = core.ensure_book_switch_allowed\nswitch()',
                        'getattr(core, "ensure_book_switch_allowed")()',
                        'vars(core)["ensure_book_switch_allowed"]()',
@@ -463,6 +566,9 @@ class RefactorConcurrencyTests(unittest.TestCase):
         self.assertEqual(0, check_switch_calls([('split.py', facade)]))
         for export in ('__all__ = ("ensure_book_switch_allowed",)',
                        '__all__: list = ["ensure_book_switch_allowed"]',
+                       '__all__ = ["other"] + ["ensure_book_switch_allowed"]',
+                       '__all__ = []\n__all__ += ["other"] + ([] + ["ensure_book_switch_allowed"])',
+                       '__all__ = ("other",) + ("more",) + ("ensure_book_switch_allowed",)',
                        '__all__ = []\n__all__ += ["ensure_book_switch_allowed"]',
                        '__all__ = ()\n__all__ += ("ensure_book_switch_allowed",)'):
             with self.subTest(export=export):

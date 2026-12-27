@@ -76,6 +76,18 @@ class _PatchFinder(BindingVisitor):
         super().__init__({'patch': 'unittest.mock.patch', 'mock': 'unittest.mock'})
         self.sites = []
 
+    def visit_If(self, node):
+        test = node.test
+        negated = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+        condition = test.operand if negated else test
+        if isinstance(condition, ast.Constant) or self.get_dotted(condition) in {
+                'typing.TYPE_CHECKING', 'typing_extensions.TYPE_CHECKING'}:
+            value = bool(condition.value) if isinstance(condition, ast.Constant) else False
+            for item in node.body if value != negated else node.orelse:
+                self.visit(item)
+        else:
+            self.generic_visit(node)
+
     def visit_Call(self, node):
         self.generic_visit(node)
         method = self.get_dotted(node.func)

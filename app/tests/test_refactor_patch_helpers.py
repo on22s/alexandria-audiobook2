@@ -152,6 +152,14 @@ class PatchFamilyTests(unittest.TestCase):
             '{x: patch.object(root, "helper") for x, root in rows}',
             '(patch.object(root, "helper") for root in rows)',
             '[x for x in rows for root in x if patch.object(root, "helper")]',
+            'class C:\n    root = other\n    sites = [x for x in patch.object(root, "helper")]',
+            'class C:\n    root = other\n    site = lambda p=patch.object(root, "helper"): p',
+            'class C:\n    root = other\n    site = lambda root: patch.object(root, "helper")',
+            'class C:\n    root = other\n    sites = [patch.object(root, "helper") for root in rows]',
+            'if False: patch.object(root, "helper")',
+            'from typing import TYPE_CHECKING\nif TYPE_CHECKING: patch.object(root, "helper")',
+            'from typing import TYPE_CHECKING\nif not TYPE_CHECKING: import unrelated as root\n'
+            'patch.object(root, "helper")',
         ):
             with self.subTest(shadow=shadow):
                 self.assertEqual([], find_dead_patches('routers.script', source, preamble + shadow))
@@ -170,3 +178,29 @@ class PatchFamilyTests(unittest.TestCase):
                  'patch.object(root, "helper")\n')
         self.assertEqual([(3, 'helper'), (5, 'helper'), (7, 'helper'), (8, 'helper')],
                          find_dead_patches('routers.script', source, tests))
+
+    def test_type_only_imports_and_class_scopes(self):
+        source = 'from worker import helper'
+        preamble = 'import routers.script as root\nfrom unittest.mock import patch\n'
+        for snippet, line in (
+            ('from typing import TYPE_CHECKING as TYPES\n'
+             'if TYPES:\n    import unrelated as root\n'
+             'def f(): patch.object(root, "helper")', 6),
+            ('if False: import unrelated as root\npatch.object(root, "helper")', 4),
+            ('import typing as t\nif t.TYPE_CHECKING: import unrelated as root\n'
+             'else: patch.object(root, "helper")', 5),
+            ('from typing_extensions import TYPE_CHECKING\n'
+             'if not TYPE_CHECKING: patch.object(root, "helper")', 4),
+            ('from typing_extensions import TYPE_CHECKING\n'
+             'if TYPE_CHECKING: import unrelated as root\npatch.object(root, "helper")', 5),
+            ('if not False:\n    patch.object(root, "helper")', 4),
+            ('if flag: patch.object(root, "helper")', 3),
+            ('class C:\n    root = other\n    sites = [patch.object(root, "helper") for _ in rows]', 5),
+            ('class C:\n    root = other\n    site = lambda: patch.object(root, "helper")', 5),
+            ('class C:\n    root = other\n    sites = [i for x in rows for i in patch.object(root, "helper")]', 5),
+            ('class C:\n    root = other\n    class D:\n        site = patch.object(root, "helper")', 6),
+            ('def f():\n    import routers.script as target\n    class C:\n        target = other\n'
+             '        site = lambda: patch.object(target, "helper")', 7),
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertEqual([(line, 'helper')], find_dead_patches('routers.script', source, preamble + snippet))

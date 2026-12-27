@@ -207,6 +207,7 @@ class FrontendSourceTests(unittest.TestCase):
 
     def test_raw_text_with_native_scripting_and_legacy_parser(self):
         self.write_page(tag('app-core'))
+        core = tag('app-core')
         page = (self.static / 'index.html').read_text(encoding='utf-8')
         (self.js / 'app-core.js').write_bytes(b'let x;')
         for native in {False, frontend_source.SUPPORTS_SCRIPTING}:
@@ -216,11 +217,21 @@ class FrontendSourceTests(unittest.TestCase):
                     '<noscript>' + page + '</noscript>' + page,
                     '<noscript><frameset><![CDATA[></noscript>' + page,
                     '<template><frameset></frameset></template>' + page,
+                    '<svg><title>A &lt; B</title><![CDATA[' + core + ']]></svg>' + page,
+                    '<math><mi><textarea>' + core + '</textarea></mi></math>' + page,
+                    '<math><![CDATA[' + core + ']]></math>' + page,
+                    '<template><!--' + core + '--></template>' + page,
+                    '<script>let name = "<script>";</script>' + page,
+                    '<script><!--\nlet n = 1;\n//--></script>' + page,
                     page + '<plaintext>fallback</plaintext>' + page,
                 ):
-                    self.assertEqual(3, len(frontend_source._Scripts(source).scripts))
-                    (self.static / 'index.html').write_text(source, encoding='utf-8')
-                    self.assertEqual('let x;', read_core_source(self.static))
+                    with self.subTest(source=source):
+                        scripts = frontend_source._Scripts(source).scripts
+                        self.assertEqual(['/static/js/' + name for name in
+                                          (frontend_source.BEFORE, 'app-core.js', frontend_source.AFTER)],
+                                         [path for _, path in scripts if path.startswith('/static/js/')])
+                        (self.static / 'index.html').write_text(source, encoding='utf-8')
+                        self.assertEqual('let x;', read_core_source(self.static))
                 for source, reason in (
                     ('<plaintext></plaintext>' + page, 'boundaries'),
                     (page + '<![CDATA[>', 'declaration'),
@@ -231,6 +242,7 @@ class FrontendSourceTests(unittest.TestCase):
                     with self.subTest(source=source), self.assertRaisesRegex(ValueError, reason):
                         (self.static / 'index.html').write_text(source, encoding='utf-8')
                         read_core_source(self.static)
+        (self.static / 'index.html').write_text('<frameset>' + page + '</frameset>', encoding='utf-8')
         self.run_node("assert.throws(() => readCoreSource(dir), /frameset/);")
 
         # Older parsers can resume callbacks after a literal </plaintext>.
@@ -239,6 +251,34 @@ class FrontendSourceTests(unittest.TestCase):
         parser.handle_endtag('plaintext')
         parser.handle_starttag('script', [('src', '/static/js/app-core.js')])
         self.assertEqual([], parser.scripts)
+
+    def test_template_foreign_and_script_boundaries_match_in_both_readers(self):
+        core = tag('app-core')
+        self.write_page(core)
+        page = (self.static / 'index.html').read_text(encoding='utf-8')
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        # The HTML tokenizer sees a second core tag in the first cases.
+        # A double-escaped inline script hides the entire block in the last two.
+        for source, reason in (
+            (page + '<template><![CDATA[></template>' + core + ']]>', 'HTML declaration'),
+            (page + '<template><!--></template>' + core + '<!-- tail -->', 'comment'),
+            (page + '<template><!--x--!></template>' + core + '<!-- tail -->', 'comment'),
+            (page + '<svg><title>' + core + '</title></svg>', 'foreign text'),
+            (page + '<svg><foreignObject><![CDATA[>' + core + ']]></foreignObject></svg>', 'declaration'),
+            (page + '<svg><desc><![CDATA[>' + core + ']]></desc></svg>', 'declaration'),
+            (page + '<math><mtext><![CDATA[>' + core + ']]></mtext></math>', 'declaration'),
+            (page + '<math><annotation-xml encoding="text/html"><![CDATA[>' + core
+             + ']]></annotation-xml></math>', 'declaration'),
+            ('<script><!--\n<script>\n</script>\n' + page + '\n</script>', 'escaped script'),
+            ('<script><!--\n<ScRiPt>\n</script>\n' + page + '\n</script>', 'escaped script'),
+        ):
+            (self.static / 'index.html').write_text(source, encoding='utf-8')
+            with self.subTest(source=source):
+                for native in {False, frontend_source.SUPPORTS_SCRIPTING}:
+                    with patch.object(frontend_source, 'SUPPORTS_SCRIPTING', native), self.assertRaisesRegex(
+                            ValueError, reason):
+                        read_core_source(self.static)
+                self.run_node(f'assert.throws(() => readCoreSource(dir), /{reason}/);')
 
     def test_missing_or_reversed_markers_are_never_offsets(self):
         source = 'a:b a:c'

@@ -10689,6 +10689,7 @@
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_only_canonical_classic_tags_can_make_up_the_block"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_raw_text_with_native_scripting_and_legacy_parser"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_split_preserves_bytes_scope_and_order"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_template_foreign_and_script_boundaries_match_in_both_readers"
   ]
   , "test_full_sequence_scoring": [
     "tests.test_full_sequence_scoring.FullSequenceScoringTests.test_recover_logprob_inverts_single_token_bias"
@@ -20469,6 +20470,7 @@
   , "test_refactor_concurrency_guards": [
     "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_audio_admission_never_blocks_on_the_book_under_gpu"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_blocking_book_wait_under_gpu_fails_before_entering_the_file_lock"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_bound_methods_follow_table_aliases_and_rebinding"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_entry_scripts_keep_only_constant_tables_and_known_exceptions"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_inverse_wait_does_not_touch_the_lock_or_leak_to_another_thread"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_reject_extra_state_bindings_and_imports"
@@ -20487,10 +20489,13 @@
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_one_mock_reaches_all_loaded_readers_and_restores_on_error"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_reexport_does_not_keep_a_patch_alive"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_shadowed_names_do_not_create_dead_facade_patches"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_type_only_imports_and_class_scopes"
   ]
   , "test_refactor_safety_guards": [
     "tests.test_refactor_safety_guards.RefactorSafetyTests.test_exact_take_modules"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_module_namespace_mutations_and_reads_obey_scope"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_module_updates_track_mapping_aliases_and_copies"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_mount_parameters_do_not_collide_with_the_remainder"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_nested_routers_mounts_and_narrower_paths"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_no_dynamic_module_attributes_in_the_take_walk"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_path_converter_overlap_agrees_with_starlette"
