@@ -727,11 +727,11 @@ class LineageCollidingTargetCache(unittest.TestCase):
                   for _ in range(3)]
         output.append(keyrow('é ñ ... ;', LAYOUTS[2], 'MIRA'))
         real_normalize = rev.normalize_text
-        try:
-            rev.normalize_text = lambda text: _CollidingText(real_normalize(text))
+        with patch.object(cliff_review_source_order, 'normalize_text',
+                          side_effect=lambda text: _CollidingText(real_normalize(text))) as normalize:
             templates = rev.get_review_source_order_templates(output, source)
-        finally:
-            rev.normalize_text = real_normalize
+        # Without this, the test also passes when the stand-in is never used.
+        normalize.assert_called()
         self.assertEqual([LAYOUTS[0]] * 3 + [LAYOUTS[2]],
                          [list(item) for item in templates])
 

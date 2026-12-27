@@ -20754,7 +20754,8 @@
     , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_worker_refuses_mismatched_receipt_digest"
   ]
   , "test_refactor_concurrency_guards": [
-    "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_audio_admission_never_blocks_on_the_book_under_gpu"
+    "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_a_table_moved_to_another_module_stays_protected"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_audio_admission_never_blocks_on_the_book_under_gpu"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_augmented_sequence_assignment_preserves_aliases_and_writes_back"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_blocking_book_wait_under_gpu_fails_before_entering_the_file_lock"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_bound_methods_follow_table_aliases_and_rebinding"
