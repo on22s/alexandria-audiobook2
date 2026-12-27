@@ -419,6 +419,14 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("pt", "Na sala da casa juntaram-se os amigos de Peña e Miller para falar da festa.")
         self._assert_auto_variants("pt", "Na sala da casa de Peña, os amigos de Miller falavam da festa.")
 
+    def test_portuguese_names_can_share_galician_spellings(self):
+        for text in (
+            "Na sala da casa dos avós, Iván Bellini deixou os sapatos ao lado da porta.",
+            "Na varanda da casa, Julián Castillo pousou as malas dos avós perto da porta.",
+            "Os documentos da pessoa que ocupa a sala do fundo trazem as iniciais de Miller.",
+        ):
+            self._assert_auto_variants("pt", text)
+
     def test_portuguese_place_names_and_surnames_do_not_count_as_competing_words(self):
         cases = (
             "Na varanda da casa do guia, os nomes Qatar e Qom brilhavam na capa do mapa.",
@@ -979,6 +987,17 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("ru", "К вечеру я с братом добрался до порта.")
         self._assert_auto_variants("ru", "У той двери я заметил незнакомца.")
 
+    def test_russian_subject_can_precede_an_adverb_and_past_verb(self):
+        for text in (
+            "За обедом я едва удержался от смеха.",
+            "За дверью я едва различал шаги.",
+            "На рассвете я едва успела добежать до станции.",
+            "На рассвете я едва не опоздал на поезд.",
+            "На перроне я молча сжал билет.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Вчера едва я забеляза в мъглата.")
+
     def test_russian_subjects_and_verbs_can_govern_a_bulgarian_place_name(self):
         for clause in (
             "Я приехал", "Я приехала", "Я уже приехал", "Он едет", "Она едет", "Они едут",
@@ -1034,6 +1053,37 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("ru", "Поэт молча смотрел на огни.")
         self._assert_auto_variants("ru", "Старый мэр посетил зоопарк.")
         self._assert_auto_variants("ru", "Серый бульдог спал у входа в зоопарк.")
+
+    def test_russian_spelling_outweighs_endings_shared_with_mongolian(self):
+        for text in (
+            "Первый луч солнца упал на крыши домов.",
+            "Старый врач снял очки, выпив стакан воды.",
+            "Рыжий мальчик поймал мяч, показал язык, пробежал мимо столов.",
+            "Тяжёлый плащ, старый нож, пара сапогов лежали у порога.",
+            "Старый князь Голицын снял перчатки, подозвал адъютантов.",
+            "Старый драгун рассказывал мальчишкам о битве при Ватерлоо: пушки, дым, крики.",
+        ):
+            self._assert_auto_variants("ru", text)
+
+    def test_russian_first_person_verb_can_follow_a_modifier(self):
+        for text in (
+            "Утром я молча собрал чемодан.",
+            "Вчера я Марине подарил букет роз.",
+            "Летом я каждое утро плавал в озере.",
+            "Зимой я иногда ходил на каток с сестрой.",
+            "Потом я тебе расскажу одну историю.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Анна я изпрати до учител в града.")
+
+    def test_mongolian_and_kyrgyz_spelling_outvotes_borrowed_words(self):
+        for text in (
+            "Музей, театр, номын сан хотын захиргааны хажууд бий.",
+            "Хурандаа Семёнов анхны хурлын даргаар сонгогдож байжээ.",
+            "Эмээ галын дэргэд сууж, ааруул хатаав.",
+            "Айыл четинде карыя жана анын кызы жашачу.",
+        ):
+            self._assert_auto_variants("off", text)
 
     def test_mongolian_possessives_and_comitatives_do_not_supply_russian_endings(self):
         for text in (
@@ -1974,6 +2024,17 @@ class LanguagePackPropertyTests(unittest.TestCase):
         expected, first, last = case
         source = f"{first}{gap}{last}"
         self.assertEqual(expected, lpp.resolve_book_prompt_language("auto", source.upper() if upper else source))
+
+    @given(
+        st.sampled_from(("Старый врач", "Рыжий скрипач", "Сонный сторож", "Усатый силач")),
+        st.sampled_from(("вымыл пол", "открыл багаж", "выронил ключ", "услышал крики")),
+        st.sampled_from(("возле домов", "у прилавков", "напротив складов", "среди столов")),
+        st.sampled_from((" ", "\n")), st.booleans(),
+    )
+    @hyp_example("Старый врач", "вымыл пол", "возле домов", " ", False)
+    def test_russian_nouns_with_mongolian_looking_endings_keep_the_pack(self, subject, verb, place, gap, upper):
+        text = f"{subject}{gap}{verb}{gap}{place}."
+        self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
 
     @given(st.sampled_from(("манай", "танай", "миний", "бидний", "тэдний")),
            st.sampled_from((" ", "\n", "\n\n")), st.booleans())

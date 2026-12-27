@@ -67,7 +67,7 @@ _RU_STOPWORDS = frozenset(
     "пришла ушла стал стала стали ждал ждала спросил спросила читала говорили проговорил работает "
     "ночь день слово речь голос свет будут должны должен многих всех людей "
     "говорил говорила передал работал работала остались ждали увидела увидел "
-    "думал думала давно часто стояла поёт поют лежит стоит висит читает читают "
+    "сын думал думала давно часто стояла поёт поют лежит стоит висит читает читают "
     "написал шепнула спросили прошептала ест готовит начал играет летит звонит "
     "видит бежит идёт гремит стучит чинит заказал купил ушёл пришёл роятся воробей "
     "видел эту написано написала зачем крикнула ребята пишут хочет хочешь каждый почти какой какие".split()
@@ -77,9 +77,20 @@ _RU_SHARED = frozenset("как там она они он после перед �
 _RU_PARTICLES = frozenset(
     "не а и с из к у на в за по во о от до под над об со но без для при или него да так того".split()
 )
+# Russian я with a verb that agrees within a few words. A noun after a
+# preposition can end like a verb, as in Bulgarian с приятел.
+_RU_FIRST_PERSON_RE = re.compile(
+    r"\bя\s+(?:[а-я]+\s+){0,4}?(?<!\b[скву]\s)(?<!\b(?:до|за|от|на|по)\s)(?<!\b(?:при|без|под)\s)"
+    r"[а-я]{2,}(?:[аеиоуя]ла?|ла?с[ья]|[ую])\b"
+)
 _RU_VERB_END_RE = re.compile(r"(?:[аеёиоуыя]л[аои]?|[зрсш]л[аои]|[еёиуюя]т|[аи]ть|с[яь])$")
-_RU_ADJECTIVE_ENDINGS = ("ый", "ий", "ая", "ое", "ые", "ие", "ой", "ого", "его", "ыми", "ими")
-_RU_PREDICATE_ENDINGS = _RU_ADJECTIVE_ENDINGS + ("ены", "аны", "яны", "овы", "иты", "ыты", "яты", "уты")
+# Mongolian has ы only in the endings -ын, -ыг and -ны. Apart from loans it lacks
+# щ, ё after a consonant, э in a word with а, о, у or я, and these verb and case endings.
+_RU_SPELLING_RE = re.compile(
+    r"ы[^\Wнг]|[^\Wн]ы$|щ|[бвгджзклмнпрстфхцчш]ё|[аоуиеюя]э|^э.*[аоуя]|ть(?:ся)?$|..(?:с[ья]|[ая]ми|[ое](?:го|му))$"
+)
+# Russian has these only in a few loans and surnames such as Голицын.
+_MN_SPELLING_RE = re.compile(r"[бвгджзйклмнпрстфхцчшщ]э|аа|ээ|оо|уу|..(?:ын|ыг)$")
 _BG_SHARED = frozenset("само много дали след".split())
 _RU_BG_SHARED_STOPS = frozenset("вчера вечер около дома тихо почти".split())
 # Whole words only. Russian genitives and locatives can look like Bulgarian
@@ -97,7 +108,9 @@ _OTHER_CYRILLIC_WORDS = frozenset(
     "таму читаа пишува што дека радили ходали гледали позориште продавницу цркву "
     # Ukrainian and Belarusian
     "вона вони було була але працювала прийде каже щоб гэта яны ужо каля котка сасна чалавек "
-    "кожны таксама пасля вельмі сястра працуе працавала сядзела "
+    "кожны таксама пасля вельмі сястра працуе працавала сядзела стаяла "
+    # Kyrgyz
+    "жана менен "
     # Mongolian also uses ы and э.
     "тэр энэ дээр байна гэж байлаа байсан болон нэг түүний юм биш тэгээд хэмээн "
     "маань минь намайг бид байв манай танай миний бидний тэдний".split()
@@ -1049,10 +1062,10 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
     marked = {w for w in words if re.search("[ыэё]", w) and re.search("[бвгджзклмнпрстфхцчшщ]", w)}
     verbs = {w for w in words if len(w) >= 3 and _RU_VERB_END_RE.search(w)}
     subjects = third_person | (words & {"я", "мы", "ты", "вы"})
-    # Bulgarian я follows a host, often той. Russian я can begin a clause
-    # or precede a first-person or singular past verb after a modifier.
+    # Bulgarian я follows a host, often той. Russian я can begin a clause or
+    # agree with a first-person or singular past verb.
     initial_ya = "я" in words and re.search(r'(?:^|[.!?…,:;«„“"—–])\s*я\b', sample)
-    if "я" in words and not (initial_ya or marked) and re.search(
+    if "я" in words and not (initial_ya or marked or _RU_FIRST_PERSON_RE.search(sample)) and re.search(
         r"\bтой\s+я\b|\bя\s+[а-я]{3,}(?:[ие]|(?<!л)а|(?<!с)я)\b", sample
     ):
         subjects.discard("я")
@@ -1120,41 +1133,18 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
         return True
     if including_quotes and subjects and len(verbs) >= 2:
         return True
-    if stops or shared - {"он"}:
-        return bool(marked - stops)
-    # Mongolian uses он for years and за as an acknowledgement.
-    if not marked or re.search(r"\b\d+\s+он[ды]?\b|\bза\s*[,!.?…]", sample):
+    # Bulgarian, Serbian and Macedonian have no ы, э or ё.
+    if not marked:
         return False
-    # Russian also has adjective endings such as -той and noun endings
-    # such as -ов. Two shared endings alone are insufficient evidence.
-    has_reversed_e = "э" in sample
-    distinct_verb_endings = ("эв", "йв", "нэ", "лаа", "лээ", "лоо", "даг", "дэг")
-    verb_endings = distinct_verb_endings + ("ав", "ив", "ов")
-    comitatives = {w for w in words if has_reversed_e and w.endswith(("тай", "той"))}
-    case_or_converb = any(
-        (len(w) > 3 and w.endswith(("ын", "ийн", "ааны", "ооны", "ууны", "ээний")))
-        or (len(w) > 2 and w.endswith(("ж", "ч")))
-        or (has_reversed_e and (w in {"хотод", "голд"} or w.endswith(("тэй", "ьтай", "ьтой"))))
-        for w in words
-    ) or any(re.search(r"аа|оо|уу|ээ", w) for w in comitatives)
-    if case_or_converb and any(w.endswith(verb_endings) for w in words):
-        return False
-    # Internal э and doubled vowels also occur in Russian loans. Pair
-    # them with a distinctive Mongolian verb ending, even without a case suffix.
-    if comitatives or re.search(r"[а-я]э|аа|ээ|оо|уу", sample):
-        # The rounded habitual -дог follows о in the stem, unlike Russian бульдог.
-        if any(w.endswith(distinct_verb_endings) or (w.endswith("дог") and "о" in w[:-3]) for w in words):
-            return False
-    if particles - {"за"} and "и" in sample:
-        return True
-    # A lone marked word needs a separate verb. Belarusian can share ы
-    # and the same past endings, but writes і instead of и.
-    if len(marked) == 1:
-        word = next(iter(marked))
-        return bool(verbs - marked) and ("и" in sample or "ё" in word or word.endswith(_RU_ADJECTIVE_ENDINGS))
-    # An adjective-like ending on a word such as Mongolian нохой (dog)
-    # cannot corroborate marked spellings in separate words.
-    return bool(verbs) or any("ё" in w or w.endswith(_RU_PREDICATE_ENDINGS) for w in marked)
+    # Ask for two Russian signs, at least one of which Mongolian lacks, and
+    # let words with Mongolian spelling outvote them.
+    mongolian = {w for w in words if _MN_SPELLING_RE.search(w)}
+    russian = (stops | shared) - {"он"} | {w for w in words - mongolian if _RU_SPELLING_RE.search(w)}
+    signs = (russian | verbs | marked) - mongolian
+    # Belarusian shares these short words but writes і instead of и.
+    if "и" in sample:
+        signs |= particles - {"за"}
+    return bool(russian) and len(signs) >= max(2, len(mongolian))
 
 
 def _has_latin_competitor(sample: str, words: list[str], winner: str, score: float) -> bool:
@@ -1179,10 +1169,13 @@ def _has_latin_competitor(sample: str, words: list[str], winner: str, score: flo
         if len(foreign) >= 2 and len(foreign) > len(support):
             return True
         rivals = vocab & _GALICIAN
-        rivals.update(w for w in vocab if re.search(r"(?:ións?|aban|ían|án|cementos?|[áéí]ronse)$", w))
-        if rivals:
-            # Portuguese names can contain ñ or ll. Require a separate cue.
+        rivals.update(w for w in vocab if re.search(r"(?:ións?|aban|ían|án|cementos?)$", w))
+        enclitics = {w for w in vocab if re.search(r"[áéí]ronse$", w)}
+        if enclitics:
+            # Both a name ending in -án and one with ñ or ll can occur in Portuguese prose.
+            rivals.update(enclitics)
             rivals.update(w for w in vocab if "ñ" in w or "ll" in w)
+        if rivals:
             rivals.update(vocab & _GL_AMBIGUOUS)
         support.update(w for w in vocab if re.search(r"[ãõç]|lh|(?:[aei]ram|[ai]am)$", w))
     else:
