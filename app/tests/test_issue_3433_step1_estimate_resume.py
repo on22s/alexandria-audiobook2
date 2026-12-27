@@ -25,6 +25,7 @@ from utils import atomic_json_write
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 _SENTENCES = ("小林推开木门，看见院子里堆满了刚劈好的柴火。", "“你今天怎么回来得这么早？”母亲在厨房里问。",
               "他放下书包，走到井边打了一桶凉水。", "“老师说下午不上课，让我们回家帮忙。”小林答道。",
@@ -43,7 +44,7 @@ def _planned_before_3433():
 
     def old_ceiling(*args, count_unspaced_scripts=True, **kwargs):
         return ceiling(*args, count_unspaced_scripts=False, **kwargs)
-    with patch.object(worker, "resolve_completion_ceiling", old_ceiling), \
+    with patch_family(THREE_PASS_FAMILY, "resolve_completion_ceiling", old_ceiling), \
             patch.object(worker, "get_output_estimate_fields", return_value={}), \
             patch.object(three_pass_run_spec, "get_output_estimate_fields", return_value={}), \
             patch.object(ruijerd_script_recovery_admission, "get_output_estimate_fields", return_value={}):
@@ -359,7 +360,7 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         argv = ["three_pass_generate", str(self.source), "--output", str(self.output),
                 "--pass2-on-exhaustion", "keep"]
         with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.root)}), patch.object(sys, "argv", argv), \
-                patch.object(worker, "get_runtime_data_dir", return_value=str(self.root)), \
+                patch_family(THREE_PASS_FAMILY, "get_runtime_data_dir", return_value=str(self.root)), \
                 contextlib.redirect_stdout(printed), self.assertRaises(_CancelRun):
             worker.main(client_factory=lambda *_a, **_k: _step1_client(self.checkpoint_path, cancel_after, sent))
         return sent, _planned_step1(printed.getvalue()), worker.load_generation_delta_checkpoint(

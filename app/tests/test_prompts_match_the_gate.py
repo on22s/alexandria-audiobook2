@@ -316,9 +316,9 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
                 (script, "register_claimed_background_task",
                  {"side_effect": lambda *args, **kwargs: scheduled.append(args)}),
                 (core, "acquire_gpu_lock", {"return_value": None}),
-                (tp, "get_runtime_data_dir", {"return_value": str(root)}),
             ):
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, **options) if target is script else patch.object(target, name, **options))
+            stack.enter_context(patch_family(THREE_PASS_FAMILY, "get_runtime_data_dir", return_value=str(root)))
             stack.enter_context(patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}))
             app = FastAPI()
             app.add_exception_handler(core.AppError, core.handle_app_error)
