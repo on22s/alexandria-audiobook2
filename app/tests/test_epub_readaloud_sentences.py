@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 import epub_readaloud
+import norn_readaloud_markup
 from epub_readaloud import (build_epub_readaloud, validate_epub_readaloud)
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
@@ -96,7 +97,7 @@ class SentenceSpanTests(unittest.TestCase):
                        "start_frame": 0, "end_frame": count * 10}
                 identifiers = iter("sentence-%d" % index
                                    for index in range(count))
-                with patch.object(epub_readaloud, "enumerate",
+                with patch.object(norn_readaloud_markup, "enumerate",
                                   counted_enumerate, create=True):
                     rows, _charged_bytes = epub_readaloud._sentence_rows_for_segment(
                         {"element": element, "text": text}, row, [entry],
