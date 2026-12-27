@@ -2806,7 +2806,8 @@ class ContextualDashResumeTests(unittest.TestCase):
             self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], _auto_params()))
 
     def test_an_inscription_after_a_reporting_clause_stays_narrated(self):
-        for sentence in ('“Keep out!” was painted on the wall.', '“Look out!” is the book’s title.'):
+        for sentence in ('“Keep out!” was painted on the wall.', '“Look out!” is the book’s title.',
+                         '“Keep out.” hung above the gate.', '“Time’s up.” became the school motto.'):
             for ending in ("", ' “Turn around!”'):
                 source = f'— “Halt!” Tom said. {sentence}{ending}'
                 quote, predicate = sentence.split("” ", 1)
@@ -2819,11 +2820,70 @@ class ContextualDashResumeTests(unittest.TestCase):
                         wrong = _rows(("S", first), ("N", "Tom said."), ("S", quote[1:]), ("N", predicate), *tail)
                         self.check_worker_and_resume(mode, source, truth, wrong)
 
+    def test_a_reply_before_was_stays_spoken_after_a_reporting_clause(self):
+        for first, tag, quote, clause, last in (
+                ("“Go!”", "said Jo.", "“Never!”", "was the reply.", None),
+                ("“Go!”", "Tom said.", "“No,”", "was all she said.", None),
+                ("“Go!”", "said Jo.", "“Never.”", "had been her last word.", None),
+                ("“Go!”", "said Jo.", "“Fire!”", "was shouted from the deck.", "“Run!”"),
+                ("“Go!”", "said Jo.", "“No!”", "was her written reply.", "“Run!”"),
+                ("« Partez ! »", "dit Paul.", "« Jamais ! »", "était sa seule réponse.", None)):
+            source = " ".join(("—", first, tag, quote, clause, *([last] if last else [])))
+            tail = [("S", last)] if last else []
+            truth = _rows(("S", first), ("N", tag), ("S", quote), ("N", clause), *tail)
+            wrong = _rows(("S", first), ("N", f"{tag} {quote} {clause}"), *tail)
+            for mode in ("auto", "lexical"):
+                with self.subTest(source=source, mode=mode):
+                    params = _auto_params() if mode == "auto" else _llm_params()
+                    params.segmentation = mode
+                    self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], params))
+                    self.assertEqual(truth, tp.segment_chunk_adaptively(_stub_client([wrong]), "stub", source, params))
+            if first.startswith("“"):
+                with self.subTest(source=source, mode="llm"):
+                    self.check_worker_and_resume("llm", source, truth, wrong)
+
+    def test_many_quoted_subjects_are_read_in_linear_time(self):
+        row = "“No!” was painted there. "
+        for count in (3, 40):
+            line = f"“Go!” Tom said. {row * count}“Now!”"
+            parts, ambiguous, _, _, _ = pq._get_dash_line_reading(line, 0, len(line))
+            self.assertFalse(ambiguous)
+            self.assertEqual(["“Go!”", f"Tom said. {row * count}".strip(), "“Now!”"], [line[a:b] for _, a, b in parts])
+
+        read = []
+        pattern = ds._DASH_WORK_TITLE_LEAD
+
+        class Lead:
+            def search(self, text, start=0, end=None):
+                read.append((len(text) if end is None else end) - start)
+                return pattern.search(text, start, len(text) if end is None else end)
+
+        with mock.patch.object(ds, "_DASH_WORK_TITLE_LEAD", Lead()):
+            pq._get_dash_line_reading(line, 0, len(line))
+        self.assertLess(sum(read), 3 * len(line))
+
+    def test_later_words_after_was_are_left_to_the_reply(self):
+        for clause in ("Tom said. “Emma” was his book.", "Tom said. “No” was the reply.",
+                       "Tom said. “Keep out!” was painted there. — Run!", "said Tom. “Keep out!” was painted there — run!"):
+            source = f"— “Halt!” {clause}"
+            for mode in ("auto", "lexical"):
+                with self.subTest(source=source, mode=mode):
+                    params = _auto_params() if mode == "auto" else _llm_params()
+                    params.segmentation = mode
+                    analysis = tp.get_segment_analysis(source, params)
+                    self.assertIsNone(tp.quote_regions_decision(mode, source, analysis)[0])
+
     def test_an_unstopped_french_quotation_can_be_the_subject_of_a_perfect(self):
         for line in ("« Le Monde » a déclaré le professeur persona non grata.",
                      "« Le Monde » a interrompu le professeur.",
                      "« Les Échos » ont interrompu les débats.",
-                     "« Le Monde » a dit le docteur."):
+                     "« Le Monde » a dit le docteur.",
+                     "« Le Monde » a interrompu Paul.",
+                     "« Le Monde » a demandé Paul.",
+                     "« Les Échos » ont interrompu Paul.",
+                     "« Le Figaro » a répondu Paul.",
+                     "« Le Monde » a déclaré Paul coupable.",
+                     "« Le Monde » a repris Paul."):
             source = f"— {line}"
             for mode in ("auto", "lexical", "llm"):
                 with self.subTest(source=source, mode=mode):
@@ -3034,7 +3094,20 @@ class ContextualDashResumeTests(unittest.TestCase):
                 "— Роман опубликован под псевдонимом «Ночь», она же «Тень».",
                 "— Его новые повести вышли под псевдонимом «Ночь», они же «Тени».",
                 "— Пьеса была написана под псевдонимом «Ночь», она же «Тень».",
-                "— Его поэмы печатались под псевдонимом «Ночь», они же «Тени»."):
+                "— Его поэмы печатались под псевдонимом «Ночь», они же «Тени».",
+                "— Иная книга вышла под псевдонимом «Ян», он же «Мартин».",
+                "— Такой роман вышел под псевдонимом «Ночь», она же «Тень».",
+                "— Произведение было опубликовано под псевдонимом «Ночь», оно же «Тень».",
+                "— Стихотворение напечатано под псевдонимом «Ночь», оно же «Тень».",
+                "— Произведение издано под псевдонимом «Ночь», оно же «Тень».",
+                "— Его стихотворение вышло под псевдонимом «Ночь», оно же «Тень».",
+                "— Сказка вышла под псевдонимом «Ночь», она же «Тень».",
+                "— Его сказки публиковались под псевдонимом «Ночь», они же «Тени».",
+                "— Его сборник сказок вышел под псевдонимом «Ночь», он же «Тень».",
+                "— Сборник произведений вышел под псевдонимом «Ночь», он же «Тень».",
+                "— Его дневник вышел под псевдонимом «Ночь», он же «Тень».",
+                "— Его мемуары вышли под псевдонимом «Ночь», они же «Тени».",
+                "— Его эссе публиковались под псевдонимом «Ночь», они же «Тени»."):
             for mode in ("auto", "lexical", "llm"):
                 with self.subTest(source=source, mode=mode):
                     self.check_worker_and_resume(
@@ -3054,9 +3127,7 @@ class ContextualDashResumeTests(unittest.TestCase):
                      "Твое стихотворение было напечатано под псевдонимом «Ночь», она же «Тень».",
                      "Ваше произведение было издано под псевдонимом «Ночь», она же «Тень».",
                      "Какой роман вышел под псевдонимом «Ночь», она же «Тень».",
-                     "Свой роман вышел под псевдонимом «Ночь», она же «Тень».",
-                     "Такой роман вышел под псевдонимом «Ночь», она же «Тень».",
-                     "Иной роман вышел под псевдонимом «Ночь», она же «Тень»."):
+                     "Свой роман вышел под псевдонимом «Ночь», она же «Тень»."):
             for mode in ("auto", "lexical", "llm"):
                 with self.subTest(line=line, mode=mode):
                     source = f"— {line}"
@@ -3141,7 +3212,15 @@ class ContextualDashResumeTests(unittest.TestCase):
                 ("— « Va ! » avaient répondu les enfants hier.", "« Va ! »", "avaient répondu les enfants hier."),
                 ("— « Va ! » ont crié les enfants fort.", "« Va ! »", "ont crié les enfants fort."),
                 ("— « Va ! » a crié une femme.", "« Va ! »", "a crié une femme."),
-                ("— « Va ! » ont répété les vieux soldats.", "« Va ! »", "ont répété les vieux soldats.")):
+                ("— « Va ! » ont répété les vieux soldats.", "« Va ! »", "ont répété les vieux soldats."),
+                ("— « Va ! » ont crié les étudiants.", "« Va ! »", "ont crié les étudiants."),
+                ("— « Va ! » ont crié les manifestants.", "« Va ! »", "ont crié les manifestants."),
+                ("— « Va ! » ont crié les journalistes.", "« Va ! »", "ont crié les journalistes."),
+                ("— « Va ! » ont crié les villageois.", "« Va ! »", "ont crié les villageois."),
+                ("— « Va ! » ont crié les passants.", "« Va ! »", "ont crié les passants."),
+                ("— « Va ! » ont crié les dames.", "« Va ! »", "ont crié les dames."),
+                ("— « Va ! » ont murmuré les invités.", "« Va ! »", "ont murmuré les invités."),
+                ("— « Va ! » ont répondu les collègues.", "« Va ! »", "ont répondu les collègues.")):
             with self.subTest(source=source):
                 self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], _auto_params()))
                 kept = tp.segment_chunk_adaptively(

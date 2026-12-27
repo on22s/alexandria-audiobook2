@@ -2305,25 +2305,26 @@ _CREDIT_COLLECTION = re.compile(r"(?:in|from) (?=[A-Z])")  # `“The Awful Germa
 _CREDIT_TITLE_JOIN = re.compile(
     rf"[{_HORIZONTAL_SPACE},;]*(?:(?:and|&|und|et|y|e|i|и|in|from)[{_HORIZONTAL_SPACE},;]*)?", re.I)
 _CREDIT_PUBLISHER_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+(?:издательство|издательский дом)[{_HORIZONTAL_SPACE}]+", re.I)
-_CREDIT_ALIAS_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+он[аи]? же[{_HORIZONTAL_SPACE}]+", re.I)
+_CREDIT_ALIAS_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+он[аои]? же[{_HORIZONTAL_SPACE}]+", re.I)
 _CREDIT_PSEUDONYM_LEAD = re.compile(
     rf"(?:(?:его|е[её]|их|перв\w+|втор\w+|последн\w+|все|всё|ранн\w+|поздн\w+"
     rf"|[^\W\d_]+(?:ые|ие|ый|ий|ой|ая|яя|ое|ее))[{_HORIZONTAL_SPACE}]+){{0,3}}"
     rf"(?:стихи|стихотворени[ея]|рассказы|романы|очерки|переводы|пьес[аы]|роман|повест[ьи]|поэм[аы]"
-    rf"|сборник(?:[{_HORIZONTAL_SPACE}]+(?:рассказов|стихов|стихотворений|повестей|очерков|пьес|переводов))?"
+    rf"|сказк[аи]|дневник[и]?|мемуары|эссе"
+    rf"|сборник(?:[{_HORIZONTAL_SPACE}]+(?:рассказов|стихов|стихотворений|повестей|очерков|пьес|переводов|сказок|произведений))?"
     rf"|рассказ|книга|книги|произведени[ея])"
-    rf"(?:[{_HORIZONTAL_SPACE}]+(?:вышел|вышла|вышли(?:[{_HORIZONTAL_SPACE}]+из[{_HORIZONTAL_SPACE}]+печати)?"
+    rf"(?:[{_HORIZONTAL_SPACE}]+(?:вышел|вышла|вышло|вышли(?:[{_HORIZONTAL_SPACE}]+из[{_HORIZONTAL_SPACE}]+печати)?"
     rf"|печатались|печатался|печаталась|публиковались|публиковался|публиковалась"
     rf"|издавались|издавался|издавалась"
     rf"|(?:(?:был[аои]?|будет|будут)[{_HORIZONTAL_SPACE}]+)?(?:написан|опубликован|напечатан|издан)[аоы]?)"
     rf"|,[{_HORIZONTAL_SPACE}]+(?:опубликованн|напечатанн|изданн|написанн)[^\W\d_]+)?"
     rf"[{_HORIZONTAL_SPACE}]+под[{_HORIZONTAL_SPACE}]+(?:этим[{_HORIZONTAL_SPACE}]+)?псевдонимом", re.I)
 # The speaker's or the listener's own work is speech. Books print `моё` as `мое`,
-# and `твой`, `свой`, `такой`, `иной`, and `мной` end like `большой`.
+# and `твой`, `свой`, and `мной` end like `большой`.
 _SPOKEN_RU_LEAD = re.compile(
     r"(?<![^\W_])(?:(?:мо|тво|сво)[йяиеё]|твоих|[нв]аш[аеи]?|я|ты|[мв]ы"
     r"|мне|меня|мной|мною|тебе|тебя|тобой|тобою|собой|собою"
-    r"|[нв]ас|[нв]ам|[нв]ами|(?:как|так)(?:ой|ая|ое|ие)|ин(?:ой|ая|ое|ые))(?![^\W_])", re.I)
+    r"|[нв]ас|[нв]ам|[нв]ами|как(?:ой|ая|ое|ие))(?![^\W_])", re.I)
 _RUSSIAN_DIALOGUE_VERB = re.compile(
     r"(?<![^\W_])(?:"
     r"пиш(?:у|ешь|ет|ем|ете|ут|и|ите)|писал[аи]?|написал[аи]?|"
@@ -2671,7 +2672,8 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
             tail = text[closer:end]
             if ((_has_stopped_dash_lead(text, at + 1, opener)
                  or _STANDALONE_NO.fullmatch(text, at + 1, opener))
-                    and (_is_quote_reporting_tag(tail)
+                    and (_is_quote_reporting_tag(
+                            tail, quote_stopped=_get_inner_stop(text, opener, closer) in tuple(".,!?…"))
                          or _get_inner_stop(text, opener, closer) == "," and _is_dash_attribution(tail.strip(" .")))
                     and not any(role == "NARRATOR" and stop <= opener for role, _, stop in reading[0])
                     and not _is_wrapped_narration_dash(text, at, end)):
@@ -2682,7 +2684,9 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
             parts = reading[0]
             if (len(parts) == 2 and parts[1][0] == "NARRATOR"
                     and parts[1][1] >= nested[-1][1]
-                    and _is_quote_reporting_tag(text[parts[1][1]:end])):
+                    and _is_quote_reporting_tag(
+                        text[parts[1][1]:end],
+                        quote_stopped=_get_inner_stop(text, *nested[-1]) in tuple(".,!?…"))):
                 # The lead can belong to quoted dialogue or the surrounding
                 # narration. A separate reporting tag belongs to neither reading's speech.
                 reporting_starts[at] = parts[1][1]
@@ -2692,7 +2696,8 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
             elif len(parts) == 1 and len(nested) == 1 and not text[at:nested[0][0]].strip(_HORIZONTAL_SPACE + "—–"):
                 # `—“Go!” Tom said.`: the clause must reach the end of the line. Behind a comma, speech can go on.
                 tag = _QUOTE_FIRST_TAG.fullmatch(text, nested[0][1], end)
-                if tag and _is_quote_reporting_tag(tag[1]):
+                if tag and _is_quote_reporting_tag(
+                        tag[1], quote_stopped=_get_inner_stop(text, *nested[0]) in tuple(".,!?…")):
                     reporting_starts[at] = tag.start(1)
 
     def is_quote_alone(at):
