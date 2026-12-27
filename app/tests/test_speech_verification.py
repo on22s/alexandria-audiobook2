@@ -175,101 +175,36 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                 self.assertIn(note,
                               report['primary']['comparison']['differences'][0]['observed_tokens'])
 
-    def test_currency_confirmation_matches_the_unit_across_notation(self):
+    def test_mixed_currency_formats_stay_at_review_in_both_orders(self):
         if not is_close_owned_cpu_asr_supported():
             return
         line = 'The broker earned {} at the market that afternoon.'
-        for source, first, second, calls, regions in (
-                ('£5', '€5', '5 euros', 2, 1),
-                ('£5', '5 (euros)', '€5', 2, 1),
-                ('€5', '5 British pounds', '£5', 2, 1),
-                ('£5', 'CAD$5', '5 C.A dollars', 2, 1),
-                ('£5', '5 [dollars]', '$5', 2, 1),
-                ('£5', '€5', '5 Canadian dollars', 2, 0),
-                ('£5', '€5', '6 euros', 2, 0),
-                ('£5 million', '€5 million', '6 million euros', 2, 0),
-                ('£5', '€5', '5. Euros', 2, 0),
-                ('£5', '5 British pounds', '€5', 1, 0),
-                ('£5 and £5', '€5 and £5', '£5 and 5 euros', 2, 0),
-                ('£-5', '$- 5', '$ - 5', 2, 1)):
-            with self.subTest(source=source, first=first, second=second):
-                self.transcribe.reset_mock()
-                report = self.run_case(line.format(first), line.format(second), text=line.format(source))
-                self.assertEqual(calls, self.transcribe.call_count)
-                self.assertEqual(regions, len(report.get('corroborated_regions', [])))
-                self.assertEqual('corroborated_content_difference' if regions else 'review', report['status'])
-
-    def test_currency_confirmation_cannot_use_an_amount_prefix(self):
-        if not is_close_owned_cpu_asr_supported():
-            return
-        line = 'The broker earned {} at the market that afternoon.'
-        cases = (
-            ('£5', '€5/8', '5 euros', 0),
-            ('£5', '€5⁄8', '5 euros', 0),
-            ('£5', '€5 [music]/8', '5 euros', 0),
-            ('£5', '€5 ½', '5 euros', 0),
-            ('£5', '€5 1/2', '5 euros', 0),
-            ('£5', '€5٫8', '5 euros', 0),
-            ('£5', '€5\u200800\u2008000', '5 euros', 0),
-            ('£5', '€5 00 00 000', '5 euros', 0),
-            ('£5', '€5 through 6', '5 euros', 0),
-            ('£5', '€5 to six', '5 euros', 0),
-            ('£5 million', '€5 million to 6 million', '5 million euros', 0),
-            ('£5', '€5 to €6', '5 euros', 0),
-            ('£5', '€5—+6', '5 euros', 0),
-            ('£5', '€5 to ±6', '5 euros', 0),
-            ('£5', '±€5', '5 euros', 0),
-            ('£5', '€5+', '5 euros', 0),
-            ('£5', '€5 k', '5 euros', 0),
-            ('£5', 'CAD $5', '5 dollars', 0),
-            ('£5', 'CÁD $5', '5 dollars', 0),
-            ('£5', 'CAD＄5', '5 dollars', 0),
-            ('£5', '€5', '5 euros', 1),
-            ('£5', '＄5', '5 dollars', 1),
-            ('£5', '﹩5', '5 dollars', 1),
-            ('€5', '￡5', '5 pounds', 1),
-            ('£5', '€5 00', '5 euros', 1),
-            ('£5', '€5. 000', '5 euros', 1),
-            ('£5 through 6', '€5 through 6', '5 through 6 euros', 1),
-            ('£5/8', '€5/8', '5/8 euros', 1),
-            ('£5/8', '€5 [music] / 8', '5/8 euros', 1),
-            ('£5 1/2', '€5 1/2', '5 1/2 euros', 1),
-            ('£5 00 000', '€5\u200800\u2008000', '5 00 000 euros', 1),
-            ('£5', 'CAD $5', '5 Canadian dollars', 1),
-        )
-        for source, first, second, count in cases:
-            for primary, confirmation in ((first, second), (second, first)):
-                with self.subTest(source=source, primary=primary, confirmation=confirmation):
-                    result = self.run_case(line.format(primary), line.format(confirmation), text=line.format(source))
-                    self.assertEqual(count, len(result.get('corroborated_regions', ())))
-                    status = 'corroborated_content_difference' if count else 'review'
-                    self.assertEqual(status, result['status'])
-        for line in ('The guide gave us {} before she left the market.',
-                     'The invoice read PAY {} before the end of the month.'):
-            with self.subTest(line=line):
-                result = self.run_case(line.format('$5'), line.format('5 dollars'), text=line.format('£5'))
-                self.assertEqual('corroborated_content_difference', result['status'])
-                self.assertEqual(1, len(result['corroborated_regions']))
-
-    def test_currency_confirmation_uses_the_amount_beyond_a_sound_note(self):
-        if not is_close_owned_cpu_asr_supported():
-            return
-        line = 'The broker earned {} at the market that afternoon.'
-        for source, first, second, status, passes in (
-            ('£5 million', '€5 [music] million', '5 million euros', 'corroborated_content_difference', 2),
-            ('£5', '€5 [music] million', '5 euros', 'review', 1),
-            ('£5', '5 euros', '€5 [music] million', 'review', 2),
-            ('£5', '(-€5)', 'minus [music] 5 euros', 'corroborated_content_difference', 2),
-            ('£5', '“€-5”', '5 euros', 'review', 2),
-            ('£5', '€ [music] -5', '(minus 5 euros)', 'corroborated_content_difference', 2),
+        for symbol, unit in (
+            ('€5', '5 euros'), ('€5', '5 (euros)'), ('CAD$5', '5 C.A dollars'), ('$5', '5 [dollars]'),
+            ('CLP $5', '5 dollars'), ('CAD +$5', '5 dollars'), ('€5 and 50 cents', '5 euros'),
+            ('€5·8', '5 euros'), ('approximately €5', '5 euros'), ('±€5', '5 euros'),
+            ('€5/8', '5 euros'), ('€5 [music] million', '5 euros'), ('€5 [music]/8', '5 euros'),
+            ('€5 ½', '5 euros'), ('€5٫8', '5 euros'), ('€5\u200800\u2008000', '5 euros'),
+            ('€5 through 6', '5 euros'), ('€5 to €6', '5 euros'), ('CÁD $5', '5 dollars'),
         ):
-            with self.subTest(source=source, first=first):
-                self.transcribe.reset_mock()
-                result = self.run_case(line.format(first), line.format(second), text=line.format(source))
-                self.assertEqual(status, result['status'])
-                self.assertEqual(passes, self.transcribe.call_count)
+            for first, second in ((symbol, unit), (unit, symbol)):
+                with self.subTest(first=first, second=second):
+                    report = self.run_case(line.format(first), line.format(second), text=line.format('£5'))
+                    self.assertEqual('review', report['status'])
+                    self.assertFalse(report.get('corroborated_regions'))
 
-    def test_cross_format_currency_evidence_round_trips_through_report_and_receipt(self):
+    def test_confirmation_checks_both_explicit_currency_range_endpoints(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for first, second, count in (('£5 to €6', '£5 to €6', 1), ('€5 to €6', '€5 to €6', 2),
+                                     ('£5 to €6', '£5 to $6', 0), ('£5 to €6', '£5 to 6 euros', 0)):
+            with self.subTest(first=first, second=second):
+                report = self.run_case(line.format(first), line.format(second), text=line.format('£5 to £6'))
+                self.assertEqual('corroborated_content_difference' if count else 'review', report['status'])
+                self.assertEqual(count, len(report.get('corroborated_regions', ())))
+
+    def test_symbol_swap_round_trips_through_report_and_receipt(self):
         if not is_close_owned_cpu_asr_supported():
             return
         from editor_poll_snapshot import get_snapshot_digest
@@ -280,7 +215,7 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self._prepare_render_verification()
         line = 'The broker earned {} at the market that afternoon.'
         source = line.format('£5')
-        report = self.run_case(line.format('€5'), line.format('5 euros'), text=source)
+        report = self.run_case(line.format('€5'), line.format('€5'), text=source)
         self.assertEqual('corroborated_content_difference', report['status'])
         replay = json.loads(json.dumps(report, allow_nan=False))
         regions = get_corroborated_regions(replay['primary']['comparison'], replay['confirmation']['comparison'])

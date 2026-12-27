@@ -724,6 +724,9 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         note='five [music | softly] million'
         self.assertTrue(comparison_module._has_reading_break(note,0,len(note)))
         self.assertFalse(comparison_module._has_reading_break(note,0,len(note),skip_sound_notes=True))
+        note='five [music] million-pounds'
+        self.assertTrue(comparison_module._has_reading_break(
+            note,0,len(note),skip_sound_notes=True,currency_unit_at=note.index('pounds')))
 
     def test_dropped_separator_applies_only_inside_the_aligned_reading(self):
         source='The guide collected five million British pounds before leaving the shop.'
@@ -750,6 +753,7 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('She collected $5.50 then five million|British pounds today.',(10,)),
                 ('Five million|British pounds, then she paid $5.50.',(2,)),
                 ('The guide ⚡️ collected five million|British pounds today.',(2,5)),
+                ('One ❤️two|three.',(3,)),
                 ('The guide collected £5|million before leaving the shop.',(4,))):
             with self.subTest(source=source):
                 prepared=get_speech_normalization(source)
@@ -758,6 +762,7 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         self.assertEqual((),locate('a|b','a b',[]))
         self.assertEqual((),locate('a|b','a new b',dropped))
         self.assertEqual((),locate('a|b','a b',[dict(type='dropped_unspeakable',symbols=['+'])]))
+        self.assertEqual((),locate('a$b','a b',[dict(type='dropped_unspeakable',symbols=['$'])]))
         self.assertEqual((),locate('a\u200bb','a b',[dict(type='dropped_unspeakable',symbols=['\u200b'])]))
         with self.assertRaisesRegex(SpeechComparisonUnavailable,'comparison_limit'):
             locate('a|b '+'c '*1024,'a b '+'d '*1024,dropped)
@@ -1146,52 +1151,21 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             return get_speech_comparison(line.format('£5'), line.format(reading))
 
         unit = compare('5 Hong Kong dollars')
-        self.assertEqual(get_material_regions(unit), get_corroborated_regions(unit, compare('HK$5')))
+        self.assertEqual([], get_corroborated_regions(unit, compare('HK$5')))
         self.assertEqual(1, len(get_material_regions(unit)))
-        for phrase in ('5. Hong Kong dollars', '5 bright Hong Kong dollars'):
+        for phrase in ('5. Hong Kong dollars', '5 bright Hong Kong dollars', 'Hong Kong dollars 5'):
             other = compare(phrase)
             self.assertEqual(1, len(get_corroborated_regions(other, other)))
             self.assertEqual([], get_corroborated_regions(unit, other))
             self.assertEqual([], get_corroborated_regions(other, unit))
-
-    def test_a_partial_amount_cannot_confirm_a_currency_change(self):
-        line = 'I paid {} before the market closed.'
-        for amount, other in (('5.50', '5.40'), ('5 million', '5 thousand'), ('5.50', '5'), ('5', '5.40')):
-            with self.subTest(amount=amount, other=other):
-                source = line.format('£' + amount)
-                unit = get_speech_comparison(source, line.format(amount + ' euros'))
-                same = get_speech_comparison(source, line.format('€' + amount))
-                changed = get_speech_comparison(source, line.format('€' + other))
-                self.assertEqual(1, len(get_corroborated_regions(unit, same)))
-                self.assertEqual([], get_corroborated_regions(unit, changed))
-                self.assertEqual([], get_corroborated_regions(changed, unit))
-
-    def test_currency_agreement_requires_matching_amount_boundaries(self):
-        line = 'I paid {} before the market closed.'
-        for source, written, spoken, corroborated in (
-            ('£5 million', '€5 million', '5 euros million', False),
-            ('£5,000', '€5.000', '5,000 euros', False),
-            ('£5,000', '€5-000', '5,000 euros', False),
-            ('£5,000', '€5,000', '5,000 euros', True),
-            ('£5.50', '€5.50', '5.50 euros', True),
-            ('£5-6', '€5,6', '5-6 euros', False),
-            ('£5-6', '€5–6', '5-6 euros', True),
-            ('£5', '€-5', '5 euros', False),
-            ('£-5', '€5', 'minus 5 euros', False),
-            ('£-5', '€-5', 'minus 5 euros', True),
-            ('£-5', '€-5', '5 euros', True),
-            ('£5', '€−5', '€−5', True),
-            ('£5', '€-5', '€5', False),
-            ('£5', '$5', '5 dollars', True),
-            ('£5', 'R$5', '5 dollars', False),
-            ('£5', 'MX$5', '5 dollars', False),
-            ('£five and a half million', '€five and a half million', 'five and a half million euros', True),
-        ):
-            with self.subTest(source=source, written=written, spoken=spoken):
-                first = get_speech_comparison(line.format(source), line.format(written))
-                second = get_speech_comparison(line.format(source), line.format(spoken))
-                self.assertEqual(corroborated, bool(get_corroborated_regions(first, second)))
-                self.assertEqual(corroborated, bool(get_corroborated_regions(second, first)))
+        self._assert_currency_agreement('£5', '5 United States dollars', '5 U.S dollars', 1)
+        self._assert_currency_agreement('£5', '5 Hong Kong dollars', '5 Canadian dollars', 0)
+        self._assert_currency_agreement('£5', '5 euros', '5. euros', 0)
+        self._assert_currency_agreement('£5', '5 euros', 'euros 5', 0)
+        self._assert_currency_agreement('5', 'US dollars 5', 'US dollars 5', 1)
+        first, = get_speech_comparison('£5', '[music] dollars 5')['differences']
+        self.assertEqual(['dollars'], first['material_observed_tokens'])
+        self.assertNotIn('numeric_normalization', first['ambiguity'])
 
     def _assert_currency_agreement(self, source, first, second, count):
         line = 'The broker earned {} at the market that afternoon.'
@@ -1201,102 +1175,65 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             for primary, confirmation in (reports, reports[::-1]):
                 self.assertEqual(count, len(get_corroborated_regions(primary, confirmation)))
 
-    def test_currency_compounds_compare_the_full_number_and_scale(self):
-        for value in ('5k', '5 k', '5M', '5 M', '5B', '5 B', '5bn', '5 bn', '5.5k', '5 000k',
-                      '5½', '5 ½', '5 1/2', '5/8', '5⁄8', '5∕8', '5٫8', '5٬000', '5,00,000',
-                      '5 00 000', '5 00 00 000', '5 through 6', '5 thru 6', '5 through six',
-                      '5 to six', '5 to minus 6', '5—+6', '5—-6', '5-+6'):
-            self._assert_currency_agreement('£5', '€' + value, '5 euros', 0)
-            self._assert_currency_agreement('£' + value, '€' + value, value + ' euros', 1)
-        for tail in ('–€6', '—€6', '-€+6', '–+€6', '–six', ' to €6', ' through 6k', ' to ±6',
-                     ' [music]/8', ' 000½', ' [music] thru 6', ' 00 000 [music] million',
-                     ' to CAD$6', ' - CAD $6', ' — USD ＄6', ' [music] thru U.S. $6'):
-            self._assert_currency_agreement('£5', '€5' + tail, '5 euros', 0)
-        for tail in (' to 6 million', '–€6 million', ' through six million'):
-            self._assert_currency_agreement('£5 million', '€5 million' + tail, '5 million euros', 0)
-        self._assert_currency_agreement('£5/8', '€5 [music] / 8', '5⁄8 euros', 1)
-        self._assert_currency_agreement('£5/8', '€5.8', '5/8 euros', 0)
-        self._assert_currency_agreement('£5٬000', '€5٫000', '5٬000 euros', 0)
-        self._assert_currency_agreement('£5-6', '€5-€6', '5-6 euros', 0)
-        self._assert_currency_agreement('£5 to 6', '€5 to €6', '5 to 6 euros', 0)
-        for source, reading in (('€5–€6', '5–6 euros'), ('€5 – €6', '5 – €6 euros'),
-                                ('€5 — £6', '5 — 6 pounds'), ('€5:8', '5:8 euros'),
-                                ('€5∶8', '5∶8 euros'), ('€5：8', '5：8 euros')):
-            self._assert_currency_agreement(source, reading, reading, 0)
-        self._assert_currency_agreement('€5:8', '5:8. euros', '5:8. euros', 1)
-        self._assert_currency_agreement('£5', '€5 00', '5 euros', 1)
-        self._assert_currency_agreement('£5', '€5. 000', '5 euros', 1)
+    def test_currency_swaps_use_the_explicit_symbol_at_each_aligned_endpoint(self):
+        for gap in (' to ', ' through ', '–', '-', ' — '):
+            source = '£5' + gap + '£6'
+            second = '£5' + gap + '€6'
+            both = '€5' + gap + '€6'
+            self._assert_currency_agreement(source, second, second, 1)
+            self._assert_currency_agreement(source, both, both, 2)
+            self._assert_currency_agreement(source, second, '£5' + gap + '$6', 0)
+            self._assert_currency_agreement(source, both, '€5' + gap + '$6', 1)
+            self._assert_currency_agreement(source, second, '£5' + gap + '6 euros', 0)
+            self._assert_currency_agreement(source, '£7' + gap + '€6', '£8' + gap + '€6', 0)
+            for code in ('US$', 'CAD $', 'U.S.$', 'USD $'):
+                right = '£5' + gap + code + '6'
+                both = code + '5' + gap + code + '6'
+                self._assert_currency_agreement(source, right, right, 1)
+                self._assert_currency_agreement(source, both, both, 2)
+        self._assert_currency_agreement('£5.50', '€5,50', '€5.50', 0)
+        self._assert_currency_agreement('£5', '€5', '€5. 6 joined', 1)
+        self._assert_currency_agreement('£5', '€5', '€5 [music. 5]', 1)
+        self._assert_currency_agreement('£five', '€five', '€five [music. five]', 1)
+        self._assert_currency_agreement('£5--6', '€5 - -6', '€5–−6', 1)
+        self._assert_currency_agreement('£5--6', '€5 - -6', '€5–+6', 0)
+        self._assert_currency_agreement('£5 to 6', '€5 to 6', '€5–−6', 0)
+        self._assert_currency_agreement('£5', '€5 [music] million', '€5 [pause] million', 0)
+        self._assert_currency_agreement('£5 million', '€5 [music] million', '€5 million', 1)
+        self._assert_currency_agreement('£5', '€-5', '€5', 0)
+        self._assert_currency_agreement('£5', '€−5', '€−5', 1)
 
-    def test_currency_qualifiers_cannot_confirm_an_exact_amount(self):
-        for mark in '±∓~≈～≃≅<>≤≥':
+    def test_currency_symbols_and_spoken_units_never_corroborate_each_other(self):
+        for tail in (' through 6', ' to six', ' to €6', '—+6', ' to ±6', '–€6', ' to CAD $6',
+                     ' and 50 cents', ' and ½', ' & ½', '·8', '½', ' ½', ' 1/2', '/8', '⁄8', '∕8',
+                     ' [music]/8', '٫8', '٬000', ',00,000', ' 00 000', ' 00 00 000', ' 000½',
+                     '.5k', ' k', 'M', 'B', 'bn', '+', '＋', '﹢', '±', '-', '%', ' %', ':8', '∶8'):
+            self._assert_currency_agreement('£5', '€5' + tail, '5 euros', 0)
+        for mark in ('±', '∓', '~', '≈', 'approximately ', 'minus ', 'negative '):
             self._assert_currency_agreement('£5', mark + '€5', '5 euros', 0)
             self._assert_currency_agreement('£5', '€5', mark + '5 euros', 0)
-            self._assert_currency_agreement('£5', '€' + mark + '5', '5 euros', 0)
-        for tail in ('+', '＋', '﹢', '±', '∓', '-', '−', '－', '﹣', '%', '％', '٪', '‰', '‱',
-                     ' %', ' [music] %', ':8', '∶8', '：8', ' +', ' ± 6', ' [music] ＋'):
-            self._assert_currency_agreement('£5', '€5' + tail, '5 euros', 0)
-        self._assert_currency_agreement('£5', '±€-5', 'minus 5 euros', 0)
-        self._assert_currency_agreement('£5', '~CAD $5', '5 Canadian dollars', 0)
-        self._assert_currency_agreement('£5', '€5', '5 euros+', 0)
-        self._assert_currency_agreement('£5', '€5-year', '5 euros', 1)
-        self._assert_currency_agreement('£5', '€5: later', '5 euros', 1)
-        self._assert_currency_agreement('£5', '€5 - later', '5 euros', 1)
-        self._assert_currency_agreement('£5', '€5', '5-euros', 0)
-
-    def test_spaced_dollar_codes_distinguish_currencies_from_prose(self):
-        for code, name in (('CAD', 'Canadian'), ('USD', 'US'), ('AUD', 'Australian'), ('NZD', 'New Zealand'),
-                           ('HKD', 'Hong Kong'), ('SGD', 'Singapore'), ('TWD', 'New Taiwan'),
-                           ('US', 'US'), ('U.S.', 'US')):
-            for gap in ('', ' ', '\u2007'):
-                for symbol in '$＄﹩':
-                    written = code + gap + symbol + '5'
-                    self._assert_currency_agreement('£5', written, '5 dollars', 0)
-                    self._assert_currency_agreement('£5', written, '5 ' + name + ' dollars', 1)
-        for code in ('MXN', 'CÁD', 'CАD'):
+        for code in ('CLP', 'ARS', 'COP', 'MXN', 'CAD', 'CÁD', 'USD', 'NZD', 'HKD', 'SGD', 'U.S.'):
             self._assert_currency_agreement('£5', code + ' $5', '5 dollars', 0)
-            self._assert_currency_agreement('£5', code + ' ＄5', '5 Canadian dollars', 0)
-        for phrase in ('gave us ', 'read PAY ', 'read NOT ', 'read AND ', 'read für '):
-            self._assert_currency_agreement(phrase + '£5', phrase + '$5', phrase + '5 dollars', 1)
-        self._assert_currency_agreement('£5', 'AUD $5', '5 A.U.D. dollars', 1)
-        self._assert_currency_agreement('CAD$5', 'usd$5', '5 US dollars', 0)
-        self._assert_currency_agreement('CAD$5', 'USD$5', '5 US dollars', 1)
-        self._assert_currency_agreement('CAD$5', 'us$5', '5 US dollars', 1)
-        line = '{} was the price she paid for the parcel.'
-        reports = [get_speech_comparison(line.format('£5'), line.format(value))
-                   for value in ('CAD $5', '5 Canadian dollars')]
-        self.assertEqual(1, len(get_corroborated_regions(*reports)))
-
-    def test_currency_width_variants_round_trip_without_folding_other_identifiers(self):
-        line = 'The broker earned {} at the market that afternoon.'
-        for source, first, second, count in (
-            ('£5', '＄５', '5 dollars', 1), ('£５', '＄5', '5 dollars', 1),
-            ('£5', '﹩５', '５ dollars', 1), ('€5', '￡５', '5 pounds', 1),
-            ('£5', '＄－５', 'minus 5 dollars', 1), ('£5', '＄＋５', 'minus 5 dollars', 0),
-            ('£5', '＄＋５', 'plus ５ dollars', 1), ('£5', 'CAD ＄５', '5 Canadian dollars', 1),
-            ('£5', '＄５．０', '5 dollars', 0), ('£5.5', '＄５．５', '5.5 dollars', 1),
-            ('£5,00,000', '€５，００，０００', '5,00,000 euros', 1), ('£5/8', '€５／８', '5/8 euros', 1),
-            ('£5', '€５，０００', '5 euros', 0), ('£5', '€５％', '5 euros', 0),
-            ('£0123456789', '＄０１２３４５６７８９', '0123456789 dollars', 1),
+        for source, symbol, unit in (
+            ('£5', 'CAD +$5', '5 dollars'), ('£5', 'CAD ＄5', '5 Canadian dollars'),
+            ('£5', '＄5', '5 dollars'), ('£5', '﹩5', '5 dollars'), ('€5', '￡5', '5 pounds'),
+            ('£5', '€5', '6 euros'), ('£5', '€5', '5. Euros'), ('£5', '€5', '5 Canadian dollars'),
+            ('£5', '(-€5)', 'minus [music] 5 euros'), ('£5', '€ [music] -5', '(minus 5 euros)'),
+            ('£5/8', '€5/8', '5/8 euros'), ('£5,000', '€5.000', '5,000 euros'),
+            ('£5.50', '€5.40', '5.50 euros'), ('£5 million', '€5 million', '5 euros million'),
+            ('£5 million', '€5 million to 6 million', '5 million euros'),
+            ('£5 and £5', '€5 and £5', '£5 and 5 euros'),
         ):
-            with self.subTest(source=source, first=first, second=second):
-                reports = [get_speech_comparison(line.format(source), line.format(value)) for value in (first, second)]
-                saved = json.loads(json.dumps(reports, allow_nan=False))
-                self.assertEqual(reports, saved)
-                for pair in (saved, saved[::-1]):
-                    self.assertEqual(count, len(get_corroborated_regions(*pair)))
+            self._assert_currency_agreement(source, symbol, unit, 0)
         self.assertTrue(get_speech_comparison('ID９ paid £5', 'ID9 paid £5')['differences'])
 
     @given(st.sampled_from((' ', '\t', '\u00a0', '\u1680', *(chr(i) for i in range(0x2000, 0x200b)),
                             '\u202f', '\u205f', '\u3000')))
     @example('\u2007')
-    @example('\u2009')
-    def test_currency_grouping_is_complete_across_horizontal_spaces(self, space):
+    def test_mixed_currency_readings_stay_separate_across_horizontal_spaces(self, space):
         self._assert_currency_agreement('£5', '€5' + space + '000', '5 euros', 0)
-        self._assert_currency_agreement('£5 000', '€5' + space + '000', '5 000 euros', 1)
-        self._assert_currency_agreement('£5', '€−' + space + '5', 'minus 5 euros', 1)
-        self._assert_currency_agreement('£5', 'U.S.' + space + '$5', '5 US dollars', 1)
-        self._assert_currency_agreement('£5', 'U.كِ.' + space + '$5', '5 dollars', 0)
-        self._assert_currency_agreement('£5', 'U.' + space + 'S.$5', '5 dollars', 0)
+        self._assert_currency_agreement('£5', '€5' + space + '00' + space + '000', '5 euros', 0)
+        self._assert_currency_agreement('£5', 'U.S.' + space + '$5', '5 US dollars', 0)
         self._assert_currency_agreement('£5', 'U.' + space + 'S$5', '5 Singapore dollars', 0)
 
     def test_currency_prefixes_keep_combining_marks_through_dotted_initials(self):
@@ -1304,7 +1241,7 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             self._assert_currency_agreement('£5', code + ' $5', '5 dollars', 0)
             self._assert_currency_agreement('£5', code + '$5', '5 dollars', 0)
             self._assert_currency_agreement('£5', code + '$5', '5 US dollars', 0)
-            self._assert_currency_agreement('£5 and £6', code + '$5 and U.S.$6', '5 dollars and 6 US dollars', 1)
+            self._assert_currency_agreement('£5 and £6', code + '$5 and U.S.$6', '5 dollars and 6 US dollars', 0)
         for code, name in (('A\u0301', 'Australian'), ('U.S\u0301', 'US'), ('CكِD', 'Canadian')):
             self._assert_currency_agreement('£5', code + '$5', '5 dollars', 0)
             self._assert_currency_agreement('£5', code + '$5', '5 ' + name + ' dollars', 0)
@@ -1313,74 +1250,25 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             text = code + '$5'
             rows = comparison_module.get_word_tokens(text)
             self.assertEqual({index: (0, None)}, comparison_module._get_dollar_prefixes(text, rows))
-        self._assert_currency_agreement('£5', 'U.S. $5', '5 US dollars', 1)
-        self._assert_currency_agreement('£5', '[music]$5', '5 dollars', 1)
+        self._assert_currency_agreement('£5', 'U.S. $5', '5 US dollars', 0)
+        self._assert_currency_agreement('£5', '[music]$5', '5 dollars', 0)
+        self._assert_currency_agreement('كَتَبَ £5', 'كَتَبَ U.S.$5', 'كَتَبَ US$5', 1)
 
-    def test_currency_verification_keeps_signed_range_endpoints(self):
+    def test_currency_readings_still_respect_breaks_in_the_amount(self):
+        for source, reading in (('€5–€6', '5–6 euros'), ('€5 – €6', '5 – €6 euros'),
+                                ('€5 — £6', '5 — 6 pounds'), ('€5:8', '5:8 euros'),
+                                ('€5∶8', '5∶8 euros'), ('€5：8', '5：8 euros'),
+                                ('£5 [pause] million', '5 million pounds')):
+            self._assert_currency_agreement(source, reading, reading, 0)
+        self._assert_currency_agreement('€5:8', '5:8. euros', '5:8. euros', 1)
         for gap in (' - -', '–+', '–−', ' to -', ' to minus ', ' to plus ', '−+', '－﹣',
                     ' to positive ', ' to negative ', '–positive ', '−minus ', ' to ＋'):
             self._assert_currency_agreement('£5', '€5' + gap + '6', '5 euros', 0)
-            self._assert_currency_agreement('£5' + gap + '6', '€5' + gap + '6', '5' + gap + '6 euros', 1)
             self._assert_currency_agreement('€5' + gap + '6', '5' + gap + '6 euros', '5' + gap + '6 euros', 0)
-        for gap, cued in ((' to minus ', ' to [music] minus '), (' to -', ' [music] to -'),
-                          (' to +', ' to [music] +'), ('–−', '–[music]−')):
-            self._assert_currency_agreement('£5', '€5' + cued + '6', '5 euros', 0)
-            self._assert_currency_agreement('£5' + gap + '6', '€5' + cued + '6', '5' + gap + '6 euros', 1)
-            self._assert_currency_agreement('£5' + gap + '6', '€5' + gap + '6', '5' + cued + '6 euros', 1)
-        for gap in ('\n', '\r\n', '\u2028', '\u2029', '. '):
-            self._assert_currency_agreement('£5', '€5' + gap + '000', '5 euros', 1)
-            self._assert_currency_agreement('£5', '€5' + gap + 'to -6', '5 euros', 1)
-            self._assert_currency_agreement('£5', '€' + gap + '5', '5 euros', 0)
-        # Different endpoints and a break before the unit must remain visible.
         self._assert_currency_agreement('€5--6-7', '5-6--7 euros', '5-6--7 euros', 1)
         self._assert_currency_agreement('€5--6', '5-+6 euros', '5-+6 euros', 1)
+        self._assert_currency_agreement('€5–+6', '5–-6 euros', '5–-6 euros', 1)
         self._assert_currency_agreement('€5 - -6', '5 - -6. euros', '5 - -6. euros', 1)
-        self._assert_currency_agreement('£5 to 6', '€5 to -6', '5 to 6 euros', 0)
-        self._assert_currency_agreement('£5 to +6', '€5 to -6', '5 to +6 euros', 0)
-        self._assert_currency_agreement('£5', '€−\u20095', 'minus 5 euros', 1)
-
-    def test_currency_agreement_preserves_internal_signs_and_grouping(self):
-        for source, first, second, count in (
-            ('£5-6', '€5–−6', '5-6 euros', 0),
-            ('£5-6', '€5--6', '5-6 euros', 0),
-            ('£5-6', '€5–6', '5-6 euros', 1),
-            ('£5', '€5 000', '5 euros', 0),
-            ('£5', '€5 000', '5 euros', 0),
-            ('£5', '€5 000', '5 euros', 0),
-            ('£5', '€5 000', '5 euros', 0),
-            ('£5 000', '€5 000', '5 000 euros', 1),
-            ('£5,000', '€5.000', '5,000 euros', 0),
-            ('£5', 'CАD$5', '5 dollars', 0),
-            ('£5', 'Å$5', '5 dollars', 0),
-            ('£5', 'A₁$5', '5 dollars', 0),
-            ('£5', 'CAD$5', '5 Canadian dollars', 1),
-            ('£5', '$5', '5 dollars', 1),
-        ):
-            self._assert_currency_agreement(source, first, second, count)
-
-    def test_currency_signs_do_not_truncate_ranges_or_override_explicit_readings(self):
-        for gap in (' - -', '–+', '–＋', '– −', '–[music]−', '–minus ', '–positive '):
-            self._assert_currency_agreement('£5-6', '€5' + gap + '6', '5-6 euros', 0)
-            self._assert_currency_agreement('£5', '€5' + gap + '6', '5 euros', 0)
-        self._assert_currency_agreement('£5--6', '€5 - -6', '€5–−6', 1)
-        self._assert_currency_agreement('£5--6', '€5 - -6', '€5–+6', 0)
-        self._assert_currency_agreement('£5-6', '€5 - 6', '5-6 euros', 1)
-        self._assert_currency_agreement('£5', '€+5', 'minus 5 euros', 0)
-        self._assert_currency_agreement('£-5', '€5', 'minus 5 euros', 0)
-        for sign in ('＋', '﹢', 'plus ', 'positive '):
-            self._assert_currency_agreement('£-5', '€-5', sign + '5 euros', 0)
-            self._assert_currency_agreement('£-5', '(+€5)', sign + '5 euros', 1)
-        for sign in ('－', '﹣'):
-            self._assert_currency_agreement('£5', '€' + sign + '5', 'minus 5 euros', 1)
-
-    def test_currency_groups_span_notes_but_stop_at_sentence_and_clause_breaks(self):
-        self._assert_currency_agreement('£1', '€1 000 000', '1 euro', 0)
-        self._assert_currency_agreement('£1 000 000', '€1 000 000', '1 000 000 euros', 1)
-        self._assert_currency_agreement('£5', '€5 [music] 000', '5 euros', 0)
-        for suffix in (', 000', '. 000', ' 00', ' 0000'):
-            self._assert_currency_agreement('£5', '€5' + suffix, '5 euros', 1)
-            self._assert_currency_agreement('£5' + suffix, '€5' + suffix, '5 euros' + suffix, 1)
-            self._assert_currency_agreement('£5 000', '€5' + suffix, '5 000 euros', 0)
 
     def test_dotted_and_plain_dollar_lookalikes_cannot_identify_a_currency(self):
         # Cyrillic Es and A resemble Latin C and A. Long s folds to ASCII s.
@@ -1392,60 +1280,20 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         self._assert_currency_agreement('£5', 'US$5', '5 Uſ dollars', 0)
         self._assert_currency_agreement('£5', 'U.ſ.$5', '5 US dollars', 0)
         self._assert_currency_agreement('£5', 'ſ$5', '5 Singapore dollars', 0)
-        self._assert_currency_agreement('£5', 'U.S.$5', '5 US dollars', 1)
-        self._assert_currency_agreement('£5', 'C.A.$5', '5 Canadian dollars', 1)
+        self._assert_currency_agreement('£5', 'U.S.$5', '5 US dollars', 0)
+        self._assert_currency_agreement('£5', 'C.A.$5', '5 Canadian dollars', 0)
+        self._assert_currency_agreement('£5', 'ABC.X$5', 'ABC.X$5', 0)
+        self._assert_currency_agreement('US$5', '5 U.ſ. dollars', '5 U.ſ. dollars', 1)
 
     def test_currency_signs_belong_to_the_amount_across_quotes_and_notes(self):
-        line = 'I paid{} before the market closed.'
-
-        def compare(text):
-            return get_speech_comparison(line.format(' £5'), line.format(text))
-
-        positive, negative = compare(' €5'), compare(' €-5')
-        for reading in (' (-€5)', ' (€−5)', ' “€-5”', ' "-€5"', ' (minus 5 euros)', ' -€5',
-                        ' minus [music] 5 euros', ' negative (pause. 7) 5 euros', ' € [music] -5',
+        self._assert_currency_agreement('£5', 'minus €5', '€-5', 1)
+        for reading in (' (-€5)', ' (€−5)', ' “€-5”', ' "-€5"', ' -€5', ' € [music] -5',
                         ' -€ [music] 5', ' “−€5”', '; -€5'):
-            with self.subTest(reading=reading):
-                result = compare(reading)
-                self.assertEqual(1, len(get_corroborated_regions(result, negative)))
-                self.assertEqual([], get_corroborated_regions(positive, result))
-        for reading in ('-€5', ' minus. 5 euros', ' negative [music]; 5 euros'):
-            with self.subTest(reading=reading):
-                result = compare(reading)
-                self.assertEqual([], get_corroborated_regions(result, negative))
-                self.assertEqual(1, len(get_corroborated_regions(result, positive)))
+            self._assert_currency_agreement('£5', reading, '€-5', 1)
+            self._assert_currency_agreement('£5', reading, '€5', 0)
         for reading in (' "-CAD$5"', ' CAD$ [music] -5', ' (-CAD$5)', ' CAD$−5'):
-            result = compare(reading)
-            self.assertEqual(1, len(get_corroborated_regions(result, compare(' minus 5 Canadian dollars'))))
-            self.assertEqual([], get_corroborated_regions(result, compare(' 5 Canadian dollars')))
-
-    def test_currency_amounts_stop_at_punctuation_and_include_the_full_projection(self):
-        line = 'I paid {} before the market closed.'
-        for amount, reading in (('5', '5, 6 million'), ('5', '5; million'), ('5', '5 [music]; million'),
-                                ('5 million', '5 (pause. 7) million'), ('5 thousand', '5 [door creaks] thousand'),
-                                ('5 and a half million', '5 [music] and a half million')):
-            with self.subTest(amount=amount, reading=reading):
-                source = line.format('£' + amount)
-                written = get_speech_comparison(source, line.format('€' + reading))
-                spoken = get_speech_comparison(source, line.format(amount + ' euros'))
-                self.assertEqual(1, len(get_corroborated_regions(written, spoken)))
-        source = line.format('£5 [pause] million')
-        symbol = get_speech_comparison(source, line.format('€5 million'))
-        spoken = get_speech_comparison(source, line.format('5 [music] million euros'))
-        self.assertEqual(1, len(get_corroborated_regions(symbol, spoken)))
-        faithful = get_speech_comparison(source, line.format('5 million pounds'))
-        self.assertEqual([], get_material_regions(faithful))
-        source = line.format('[pause] £5 million')
-        symbol = get_speech_comparison(source, line.format('€5 million'))
-        spoken = get_speech_comparison(source, line.format('5 million euros'))
-        self.assertEqual(1, len(get_corroborated_regions(symbol, spoken)))
-        for reading in ('€5 [music] million', '5 million euros'):
-            for span, protected in (((3, 4), True), ((4, 5), False)):
-                result = get_speech_comparison(line.format('£5 million'), line.format(reading),
-                                               ambiguous_expected_regions=[span])
-                self.assertEqual(not protected, bool(get_material_regions(result)), (reading, span))
-                self.assertEqual(protected, any('pronunciation_projection' in b['ambiguity']
-                                                for b in result['differences']))
+            self._assert_currency_agreement('£5', reading, '5 Canadian dollars', 0)
+            self._assert_currency_agreement('£5', reading, 'CAD$-5', 1)
 
     def test_unknown_currency_prefixes_never_identify_a_bare_dollar(self):
         line = 'I paid {} before the market closed.'
@@ -1471,23 +1319,25 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                            ('CAD', 'Canadian'), ('HK', 'Hong Kong'), ('US', 'US')):
             specific = compare('£5', code + '$5')
             self.assertEqual([], get_corroborated_regions(specific, dollars))
-            self.assertEqual(1, len(get_corroborated_regions(specific, compare('£5', f'5 {name} dollars'))))
+            self.assertEqual([], get_corroborated_regions(specific, compare('£5', f'5 {name} dollars')))
 
-    def test_saved_currency_comparisons_default_to_unsigned_evidence(self):
+    def test_saved_currency_comparisons_still_compare_the_reported_regions(self):
         line = 'I paid {} before the market closed.'
         source = line.format('£5')
         legacy = json.loads(json.dumps(get_speech_comparison(source, line.format('€5'))))
-        self.assertEqual(1, len(legacy['differences']))
-        legacy['differences'][0]['currency_conflict'].pop('negative', None)
-        for reading, agree in (('5 euros', True), ('minus 5 euros', False), ('€5', True), ('€−5', False),
-                               ('(+€5)', True), ('﹣5 euros', False)):
+        legacy['differences'][0]['currency_conflict'] = {'amount': 2, 'observed_sign': '€'}
+        for reading, agree in (('5 euros', False), ('€5', True), ('€−5', False)):
             current = json.loads(json.dumps(get_speech_comparison(source, line.format(reading))))
             self.assertEqual(agree, bool(get_corroborated_regions(legacy, current)), reading)
             self.assertEqual(agree, bool(get_corroborated_regions(current, legacy)), reading)
-        self.assertEqual(1, len(get_corroborated_regions(legacy, legacy)))
 
     def test_currency_conflicts_respect_the_projected_amount_and_signed_spacing(self):
         line = 'I paid {} before the market closed.'
+        for reading in ('€5 [music] million', '5 million euros'):
+            for span, protected in (((3, 4), True), ((4, 5), False)):
+                result = get_speech_comparison(line.format('£5 million'), line.format(reading),
+                                               ambiguous_expected_regions=[span])
+                self.assertEqual(protected, not get_material_regions(result), (reading, span))
         for sign in ('-', '−'):
             source = line.format(f'£ {sign} 5')
             same = get_speech_comparison(source, line.format('5 pounds'))
@@ -1965,41 +1815,24 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
         self.assertEqual([], get_corroborated_regions(symbol, unit))
         self.assertEqual([], get_corroborated_regions(unit, symbol))
 
-    @given(amount=st.integers(1, 999),
-           positive_word=st.sampled_from(('plus', 'positive', '+')),
-           negative_word=st.sampled_from(('minus', 'negative', '−')))
-    @example(amount=5, positive_word='plus', negative_word='minus')
-    def test_an_explicit_positive_sign_does_not_inherit_a_negative_sign(self, amount, positive_word, negative_word):
-        line = 'The broker earned {} at the market that afternoon.'
-        expected = line.format(f'£-{amount}')
-        for written, spoken, count in (
-            (f'€-{amount}', f'{positive_word} {amount} euros', 0),
-            (f'€-{amount}', f'{negative_word} {amount} euros', 1),
-            (f'€-{amount}', f'{amount} euros', 1),
-            (f'(+€{amount})', f'{positive_word} {amount} euros', 1),
-        ):
-            reports = [get_speech_comparison(expected, line.format(reading)) for reading in (written, spoken)]
-            for primary, confirmation in (reports, reports[::-1]):
-                self.assertEqual(count, len(get_corroborated_regions(primary, confirmation)), (written, spoken))
-
     @given(value=st.integers(1, 999), scale=st.sampled_from(('thousand', 'million', 'billion')),
            note=st.sampled_from(('[music]', '(pause. 7)', '[door creaks]')))
     @example(value=5, scale='million', note='[music]')
     def test_currency_amounts_keep_their_scale_across_sound_notes(self, value, scale, note):
         line = 'I paid {} before the market closed.'
-        for source_scale, count in ((f' {scale}', 1), ('', 0)):
+        for source_scale in (f' {scale}', ''):
             expected = line.format(f'£{value}{source_scale}')
             written = get_speech_comparison(expected, line.format(f'€{value} {note} {scale}'))
             spoken = get_speech_comparison(expected, line.format(f'{value}{source_scale} euros'))
             self.assertIn(note[1:-1].split()[0].rstrip('.'), written['differences'][-1]['observed_tokens'])
-            self.assertEqual(count, len(get_corroborated_regions(written, spoken)))
-            self.assertEqual(count, len(get_corroborated_regions(spoken, written)))
+            self.assertEqual([], get_corroborated_regions(written, spoken))
+            self.assertEqual([], get_corroborated_regions(spoken, written))
 
     @given(amount=st.integers(1, 999), currency=st.sampled_from((
         ('€', 'euros'), ('$', 'dollars'), ('CAD$', 'C.A dollars'), ('US$', 'United States dollars'),
         ('HK$', 'Hong Kong dollars'))))
     @example(amount=5, currency=('€', 'euros'))
-    def test_currency_agreement_survives_json_in_either_order(self, amount, currency):
+    def test_mixed_currency_readings_survive_json_without_confirmation(self, amount, currency):
         sign, name = currency
         line = 'I paid {} before the market closed.'
         source = line.format(f'£{amount}')
@@ -2008,8 +1841,8 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
         for left, right in ((symbol, unit), (unit, symbol)):
             first, second = json.loads(json.dumps([left, right], allow_nan=False))
             regions = get_corroborated_regions(first, second)
-            self.assertEqual(1, len(regions))
-            self.assertEqual(get_material_regions(left), regions)
+            self.assertEqual([], regions)
+            self.assertEqual(1, len(get_corroborated_regions(symbol, symbol)))
             self.assertEqual(regions, get_corroborated_regions(left, second))
             self.assertEqual((left, right), (first, second))
 
