@@ -263,6 +263,9 @@ class RefactorSafetyTests(unittest.TestCase):
             'ns.update(tuple(changes.items()))',
             'ns.update(changes if enabled else {})', 'ns.update({} if enabled else changes)',
             'other = changes.copy()\nchanges.clear()\nns.update(other)',
+            'import copy\nother = copy.copy(changes)\nchanges.clear()\nns.update(other)',
+            'import copy\nother = copy.deepcopy(changes)\nchanges.clear()\nns.update(other)',
+            'ns.update(dict.copy(changes))',
             'def clear(): changes.clear()\ndef install(): ns.update(changes)',
             'empty = {}\nalias = empty\nalias["__getattr__"] = func\nns.update(empty)',
             'changes.clear()\nchanges.update(__getattr__=func)\nns.update(changes)',
@@ -292,6 +295,10 @@ class RefactorSafetyTests(unittest.TestCase):
             'globals().update(tuple(view if enabled else ()))',
             'globals().update((changes if enabled else {}).items())',
             'globals().update((changes or {}).items())',
+            'selected = {} if enabled else changes\nselected.clear()\nglobals().update(view)',
+            'changes.pop("__getattr__" if enabled else "safe", None)\nglobals().update(view)',
+            'changes.clear()\nselected = changes if enabled else {}\n'
+            'selected["__getattr__"] = load\nglobals().update(view)',
         ):
             with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
                 check_module_attributes('writer', preamble + source)
@@ -300,6 +307,8 @@ class RefactorSafetyTests(unittest.TestCase):
             'changes.clear()\npairs = list(view)\nchanges["__getattr__"] = load\nglobals().update(pairs)',
             'pairs = view if enabled else ()\nchanges.clear()\nglobals().update(pairs)',
             'changes.pop("__getattr__")\nglobals().update(view)',
+            'selected = changes if True else {}\nselected.clear()\nglobals().update(view)',
+            'selected = False or changes\nselected.clear()\nglobals().update(view)',
         ):
             with self.subTest(source=source):
                 check_module_attributes('reader', preamble + source)
@@ -311,17 +320,89 @@ class RefactorSafetyTests(unittest.TestCase):
             'ns.update(enabled and changes or {})', 'ns.update({} or (enabled and changes) or {})',
             'ns.update(**(changes or {}))', 'ns |= ({} or changes)',
             'ns.update(changes if not False else {})', 'ns.update((changes or {}).copy())',
+            'selected = ns if enabled else {}\nselected["__getattr__"] = load',
+            'key = "__getattr__" if enabled else "safe"\nns[key] = load',
         ):
             with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
                 check_module_attributes('writer', preamble + source)
         for source in (
             'ns.update(changes and {})', 'ns.update(False and changes or {})',
+            'ns.update((changes and {}).items())',
+            'ns.update(list((changes and {}).items()))', 'ns.update([*(changes and {}).items()])',
             'ns.update({"safe": 1} or changes)', 'ns.update({} if not False else changes)',
             'False and ns.update(changes)', 'True or ns.update(changes)',
             'ns.update(changes) if False else None',
         ):
             with self.subTest(source=source):
                 check_module_attributes('reader', preamble + source)
+
+    def test_conditional_module_and_key_writes(self):
+        preamble = 'import sys\ncurrent = sys.modules[__name__]\n'
+        with self.assertRaisesRegex(AssertionError, '__getattr__'):
+            source = 'sys.modules[__name__ if active else "proxy"].__getattr__ = load'
+            check_module_attributes('writer', preamble + source)
+        with self.assertRaisesRegex(AssertionError, '__getattr__'):
+            source = 'get_ns = vars if True else dict\nget_ns(current)["__getattr__"] = load'
+            check_module_attributes('writer', preamble + source)
+        for action in (
+            'vars(mod)[key] = load', 'mod.__dict__[key] = load',
+            'setattr(mod, key, load)', 'delattr(mod, key)',
+            'mod.__getattr__ = load', 'del mod.__getattr__',
+        ):
+            for condition in ('enabled', 'False'):
+                source = preamble + f'mod = current if {condition} else proxy\n'
+                source += 'key = "__getattr__" if active else "safe"\n' + action
+                with self.subTest(source=source):
+                    if condition == 'False':
+                        check_module_attributes('reader', source)
+                    else:
+                        with self.assertRaisesRegex(AssertionError, '__getattr__'):
+                            check_module_attributes('writer', source)
+
+    def test_conditional_destinations_preserve_possible_writes(self):
+        preamble = 'edits = {}\nview = edits.items()\nns = globals()\nkey = "__getattr__"\n'
+        for source in (
+            'selected = edits if enabled else {}\nselected |= {key: load}\nns.update(view)',
+            'selected = ns if enabled else {}\nselected |= {key: load}',
+            'selected = edits and {}\nselected[key] = load\nns.update(view)',
+            'write = ns.update if enabled else edits.update\nwrite({key: load})',
+            'if enabled: selected = ns\nelse: selected = edits\nselected[key] = load',
+            'selected = edits\nif enabled: selected = ns\nselected[key] = load',
+            'selected = ns\n' + 'selected = selected if enabled else edits\n' * 1100 + 'selected[key] = load',
+            'selected = ns\nselected = (selected := selected if active else edits)\nselected[key] = load',
+        ):
+            with self.subTest(source=source[:90]), self.assertRaisesRegex(AssertionError, '__getattr__'):
+                check_module_attributes('writer', preamble + source)
+        for remove in ('selected.clear()', 'selected.pop(key)', 'del selected[key]', 'selected.__delitem__(key)'):
+            for condition in ('enabled', 'True'):
+                source = preamble + f'edits[key] = load\nselected = edits if {condition} else edits.copy()\n'
+                source += remove + '\nns.update(view)'
+                with self.subTest(source=source):
+                    if condition == 'True':
+                        check_module_attributes('reader', source)
+                    else:
+                        with self.assertRaisesRegex(AssertionError, '__getattr__'):
+                            check_module_attributes('writer', source)
+        for remove in ('edits.pop(choice)', 'del edits[choice]', 'edits.__delitem__(choice)'):
+            source = preamble + 'edits.update({key: load, "safe": 1})\nchoice = key if enabled else "safe"\n'
+            with self.subTest(remove=remove), self.assertRaisesRegex(AssertionError, '__getattr__'):
+                check_module_attributes('writer', source + remove + '\nns.update(view)')
+
+    def test_conditional_removals_only_clear_definite_keys(self):
+        preamble = 'edits = {"__getattr__": load}\nother = {}\n'
+        for source in (
+            'enabled and edits.clear()', 'edits.clear() if enabled else None',
+            'if enabled: edits.clear()', 'if enabled: pass\nelse: edits.clear()',
+            'reset = edits.clear if enabled else other.clear\nreset()',
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
+                check_module_attributes('writer', preamble + source + '\nglobals().update(edits)')
+        for source in (
+            'True and edits.clear()', 'edits.clear() if True else None',
+            'if True: edits.clear()', 'if enabled: edits.clear()\nelse: edits.pop("__getattr__")',
+        ):
+            with self.subTest(source=source):
+                check_module_attributes('reader', preamble + source + '\nglobals().update(edits)')
 
     def test_script_json_route_survives_registration(self):
         import app

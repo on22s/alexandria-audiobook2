@@ -20476,6 +20476,7 @@
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_inverse_wait_does_not_touch_the_lock_or_leak_to_another_thread"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_reject_extra_state_bindings_and_imports"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_same_lock_cannot_wait_again_even_under_an_alias"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shallow_copies_share_values_but_own_the_outer_mapping"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shared_table_borrows_and_local_shadows"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shared_values_from_get_and_iteration"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_state_owners_and_switch_calls"
@@ -20495,7 +20496,10 @@
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_type_only_imports_and_class_scopes"
   ]
   , "test_refactor_safety_guards": [
-    "tests.test_refactor_safety_guards.RefactorSafetyTests.test_exact_take_modules"
+    "tests.test_refactor_safety_guards.RefactorSafetyTests.test_conditional_destinations_preserve_possible_writes"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_conditional_module_and_key_writes"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_conditional_removals_only_clear_definite_keys"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_exact_take_modules"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_item_views_stay_live_and_snapshots_keep_their_keys"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_module_namespace_mutations_and_reads_obey_scope"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_module_updates_track_mapping_aliases_and_copies"

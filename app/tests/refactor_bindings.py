@@ -65,8 +65,15 @@ def get_literal_truth(node):
     return None
 
 
-def get_operands(node, *, nonempty=False):
-    """Yield reachable operands, optionally only those that can supply keys."""
+def get_copy_source(call):
+    """The source object for dict.copy and the copy module's copy functions."""
+    if call.args:
+        return call.args[0]
+    return next((kw.value for kw in call.keywords if kw.arg == 'x'), None)
+
+
+def get_operands(node, *, nonempty=False, results_only=False):
+    """Yield evaluated operands or possible results of the expression."""
     if isinstance(node, ast.IfExp):
         truth = get_literal_truth(node.test)
         if truth is not False:
@@ -76,10 +83,12 @@ def get_operands(node, *, nonempty=False):
         return
     stop_when = isinstance(node.op, ast.Or)
     for value in node.values[:-1]:
-        # An early result of 'and' is false, so it cannot supply any keys.
-        if not nonempty or stop_when:
+        truth = get_literal_truth(value)
+        can_return = truth is None or truth is stop_when
+        # A false 'and' operand is empty on an immediate read of its keys.
+        if (not results_only or can_return) and (not nonempty or stop_when):
             yield value
-        if get_literal_truth(value) is stop_when:
+        if truth is stop_when:
             return
     yield node.values[-1]
 
@@ -266,6 +275,7 @@ class NamespaceWrites(BindingVisitor):
         self.module_only = module_only
         self.mappings = {}
         self.choices = {}
+        self.conditional = False
 
     def _visit_scope(self, body, args=None):
         # A function under inspection does not execute while its siblings
@@ -281,39 +291,79 @@ class NamespaceWrites(BindingVisitor):
                              if isinstance(item, ast.Call)}
         super().visit_Module(node)
 
+    def visit_BoolOp(self, node):
+        # BindingVisitor also uses this for the arms of a conditional
+        # expression. A skipped call cannot remove a known key.
+        outer = self.conditional
+        if isinstance(node, ast.IfExp) and get_literal_truth(node.test) is None:
+            self.conditional = True
+        for operand in get_operands(node):
+            self.visit(operand)
+            if get_literal_truth(operand) is None:
+                self.conditional = True
+        self.conditional = outer
+
+    def visit_If(self, node):
+        self.visit(node.test)
+        truth = get_literal_truth(node.test)
+        if truth is not None:
+            for stmt in node.body if truth else node.orelse:
+                self.visit(stmt)
+            return
+        # Inspect both branches from the same bindings. A protected key
+        # survives if either branch retains it, even when the alias changes.
+        incoming, mappings = self.aliases, self.mappings
+        self.aliases, self.mappings = incoming.copy(), mappings.copy()
+        for stmt in node.body:
+            self.visit(stmt)
+        body, changed = self.aliases, self.mappings
+        self.aliases, self.mappings = incoming, mappings
+        for stmt in node.orelse:
+            self.visit(stmt)
+        for owner, keys in changed.items():
+            self.mappings[owner] = self.mappings.get(owner, set()) | keys
+        for name in body.keys() | self.aliases.keys():
+            sources = {body.get(name, name), self.aliases.get(name, name)}
+            if len(sources) > 1:
+                token = f'<choice>{id(node)}:{name}'
+                self.choices[token] = sources
+                self.aliases[name] = token
+
     def get_dotted(self, node):
         if isinstance(node, ast.Constant) and node.value in self.names:
             return '<key>' + node.value
         if isinstance(node, (ast.IfExp, ast.BoolOp)):
             # Keep references to live sources. Taking the union of their
             # keys here would freeze a view before a later clear or update.
-            sources = {self.get_dotted(value) for value in get_operands(node, nonempty=True)}
+            token = f'<choice>{id(node)}'
+            # An enclosing assignment can revisit a named expression after
+            # it has rebound its own input. Keep the original alternatives.
+            if token in self.choices:
+                return token
+            sources = {self.get_dotted(value) for value in get_operands(node, results_only=True)}
             if len(sources) == 1:
                 return sources.pop()
-            token = f'<choice>{id(node)}'
             self.choices[token] = sources
             return token
         if isinstance(node, ast.Subscript) and self.get_dotted(node.value) == 'sys.modules':
-            if self.get_dotted(node.slice) == '<module name>':
+            if '<module name>' in self._get_sources(self.get_dotted(node.slice)):
                 return '<module>'
         func = self.get_dotted(node.func) if isinstance(node, ast.Call) else ''
         if func:
             if func == 'globals' or (func in {'vars', 'locals'} and not node.args and node in self.module_calls):
                 return '<namespace>'
-            if func == 'vars' and len(node.args) == 1 and (
-                    not self.module_only or self.get_dotted(node.args[0]) == '<module>'):
+            if func == 'vars' and len(node.args) == 1 and self._is_target(node.args[0]):
                 return '<namespace>'
             owner, _, method = func.rpartition('.')
             if method == 'items' and (owner in self.mappings or owner in self.choices) and not (
                     node.args or node.keywords):
                 # An items view sees later changes to the original mapping.
                 return '<items>' + owner
-        if isinstance(node, ast.Attribute) and node.attr == '__dict__':
-            if not self.module_only or self.get_dotted(node.value) == '<module>':
-                return '<namespace>'
+        if isinstance(node, ast.Attribute) and node.attr == '__dict__' and self._is_target(node.value):
+            return '<namespace>'
         if (isinstance(node, (ast.Dict, ast.List, ast.Tuple))
                 or isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)
-                or func in {'dict', 'list', 'tuple'} or func.endswith('.copy')):
+                or func in {'dict', 'list', 'tuple', 'copy.deepcopy'} or func.endswith('.copy')):
             # Aliases share a mapping. Two equal literals and a copy of
             # the original must each have their own set of protected keys.
             token = f'<mapping>{id(node)}'
@@ -321,27 +371,49 @@ class NamespaceWrites(BindingVisitor):
             return token
         return super().get_dotted(node).removeprefix('builtins.')
 
-    def _get_key(self, node):
+    def _is_target(self, node):
+        return not self.module_only or '<module>' in self._get_sources(self.get_dotted(node))
+
+    def _get_sources(self, source):
+        """Resolve each alternative once, including long chains of reassignments."""
+        if source not in self.choices:
+            return {source}
+        pending = [source]
+        seen = set()
+        results = set()
+        while pending:
+            candidate = pending.pop()
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            if candidate in self.choices:
+                pending.extend(self.choices[candidate])
+            else:
+                results.add(candidate)
+        return results
+
+    def _get_keys(self, node):
         # Keep a string assigned to a local distinct from a variable of the
-        # same spelling. Only literal keys and their known aliases count.
-        value = self.get_dotted(node)
-        if value.startswith('<key>'):
-            return value.removeprefix('<key>')
-        return None
+        # same spelling. Keep unknown choices when testing a removal.
+        for value in self._get_sources(self.get_dotted(node)):
+            yield value.removeprefix('<key>') if value.startswith('<key>') else None
 
     def _get_source_keys(self, source, *, pairs_only=False):
-        if source.startswith('<items>'):
-            source = source.removeprefix('<items>')
-            pairs_only = False
-        if source in self.choices:
-            for candidate in self.choices[source]:
-                yield from self._get_source_keys(candidate, pairs_only=pairs_only)
-        elif not pairs_only:
-            yield from self.mappings.get(source, ())
+        for candidate in self._get_sources(source):
+            if candidate.startswith('<items>'):
+                for owner in self._get_sources(candidate.removeprefix('<items>')):
+                    yield from self.mappings.get(owner, ())
+            elif not pairs_only:
+                yield from self.mappings.get(candidate, ())
 
-    def _get_mapping_keys(self, value):
-        if isinstance(value, (ast.Name, ast.IfExp, ast.BoolOp, ast.NamedExpr)):
-            yield from self._get_source_keys(self.get_dotted(value))
+    def _get_mapping_keys(self, value, *, pairs_only=False):
+        if isinstance(value, (ast.IfExp, ast.BoolOp)):
+            for operand in get_operands(value, nonempty=True, results_only=True):
+                yield from self._get_mapping_keys(operand, pairs_only=pairs_only)
+        elif isinstance(value, (ast.Name, ast.NamedExpr)):
+            yield from self._get_source_keys(self.get_dotted(value), pairs_only=pairs_only)
+        elif pairs_only and not isinstance(value, (ast.Call, ast.List, ast.Tuple)):
+            return
         elif isinstance(value, ast.BinOp) and isinstance(value.op, ast.BitOr):
             yield from self._get_mapping_keys(value.left)
             yield from self._get_mapping_keys(value.right)
@@ -350,21 +422,28 @@ class NamespaceWrites(BindingVisitor):
                 if key is None:
                     yield from self._get_mapping_keys(item)
                 else:
-                    yield self._get_key(key)
+                    yield from self._get_keys(key)
         elif isinstance(value, (ast.List, ast.Tuple)):
             for pair in value.elts:
                 if isinstance(pair, ast.Starred):
-                    yield from self._get_source_keys(self.get_dotted(pair.value), pairs_only=True)
+                    yield from self._get_mapping_keys(pair.value, pairs_only=True)
                 elif isinstance(pair, (ast.List, ast.Tuple)) and len(pair.elts) == 2:
-                    yield self._get_key(pair.elts[0])
+                    yield from self._get_keys(pair.elts[0])
         elif isinstance(value, ast.Call):
             func = self.get_dotted(value.func)
-            if func == 'dict':
-                yield from self._get_mutation_keys(value, 'update')
-            elif func.endswith('.items'):
-                yield from self._get_source_keys(self.get_dotted(value))
+            if func.endswith('.items'):
+                if isinstance(value.func, ast.Attribute) and not (value.args or value.keywords):
+                    yield from self._get_mapping_keys(value.func.value)
+                else:
+                    yield from self._get_source_keys(self.get_dotted(value))
             elif func in {'list', 'tuple'} and len(value.args) == 1 and not value.keywords:
-                yield from self._get_source_keys(self.get_dotted(value.args[0]), pairs_only=True)
+                yield from self._get_mapping_keys(value.args[0], pairs_only=True)
+            elif pairs_only:
+                return
+            elif func == 'dict':
+                yield from self._get_mutation_keys(value, 'update')
+            elif func in {'dict.copy', 'copy.copy', 'copy.deepcopy'}:
+                yield from self._get_mapping_keys(get_copy_source(value))
             elif isinstance(value.func, ast.Attribute) and value.func.attr == 'copy':
                 yield from self._get_mapping_keys(value.func.value)
 
@@ -374,39 +453,47 @@ class NamespaceWrites(BindingVisitor):
             for value in [*call.args, *(kw.value for kw in call.keywords if kw.arg is None)]:
                 yield from self._get_mapping_keys(value)
         elif method in {'setdefault', 'pop', '__setitem__', '__delitem__'} and call.args:
-            yield self._get_key(call.args[0])
+            yield from self._get_keys(call.args[0])
 
     def _check(self, node, keys):
         changed = self.names.intersection(keys)
         if changed:
             raise AssertionError(f'{self.label}:{node.lineno} namespace write to {sorted(changed)}')
 
-    def _apply_write(self, node, owner, method, keys):
-        if owner == '<namespace>':
-            self._check(node, keys)
-        elif owner in self.mappings:
+    def _apply_write(self, node, target, method, keys, *, conditional=False):
+        owners = self._get_sources(target)
+        mappings = owners.intersection(self.mappings)
+        if '<namespace>' not in owners and not mappings:
+            return
+        keys = set(keys)
+        protected = self.names.intersection(keys)
+        if '<namespace>' in owners:
+            self._check(node, protected)
+        for owner in mappings:
             current = self.mappings[owner]
-            if method == 'clear':
-                self.mappings[owner] = set()
-            elif method in {'pop', '__delitem__'}:
-                self.mappings[owner] = current.difference(keys)
+            if method in {'clear', 'pop', '__delitem__'}:
+                # A different destination or key can leave the entry intact.
+                if len(owners) == 1 and not (conditional or self.conditional):
+                    if method == 'clear':
+                        self.mappings[owner] = set()
+                    elif len(keys) == 1:
+                        self.mappings[owner] = current.difference(protected)
             else:
-                self.mappings[owner] = current | self.names.intersection(keys)
+                self.mappings[owner] = current | protected
 
     def visit_Global(self, node):
         if not self.module_only:
             self._check(node, node.names)
 
     def visit_Attribute(self, node):
-        if (self.module_only and isinstance(node.ctx, (ast.Store, ast.Del))
-                and self.get_dotted(node.value) == '<module>'):
+        if self.module_only and isinstance(node.ctx, (ast.Store, ast.Del)) and self._is_target(node.value):
             self._check(node, [node.attr])
         self.generic_visit(node)
 
     def visit_Subscript(self, node):
         if isinstance(node.ctx, (ast.Store, ast.Del)):
             method = '__setitem__' if isinstance(node.ctx, ast.Store) else '__delitem__'
-            self._apply_write(node, self.get_dotted(node.value), method, [self._get_key(node.slice)])
+            self._apply_write(node, self.get_dotted(node.value), method, self._get_keys(node.slice))
         self.generic_visit(node)
 
     def visit_AugAssign(self, node):
@@ -415,10 +502,11 @@ class NamespaceWrites(BindingVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node):
-        func = self.get_dotted(node.func)
-        if (func in {'setattr', 'delattr'} and len(node.args) >= 2
-                and (not self.module_only or self.get_dotted(node.args[0]) == '<module>')):
-            self._check(node, [self._get_key(node.args[1])])
-        owner, _, method = func.rpartition('.')
-        self._apply_write(node, owner, method, self._get_mutation_keys(node, method))
+        functions = self._get_sources(self.get_dotted(node.func))
+        for func in functions:
+            if func in {'setattr', 'delattr'} and len(node.args) >= 2 and self._is_target(node.args[0]):
+                self._check(node, self._get_keys(node.args[1]))
+            owner, _, method = func.rpartition('.')
+            self._apply_write(node, owner, method, self._get_mutation_keys(node, method),
+                              conditional=len(functions) > 1)
         self.generic_visit(node)

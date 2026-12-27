@@ -13,7 +13,8 @@ from unittest.mock import MagicMock, patch
 
 from tests.lock_watch import HANG_SECONDS, LockOrder
 from tests.refactor_bindings import (
-    FUNCTIONS, BindingVisitor, NamespaceWrites, get_assigned_values, get_binding, get_operands, walk_module_scope,
+    FUNCTIONS, BindingVisitor, NamespaceWrites, get_assigned_values, get_binding, get_copy_source, get_operands,
+    walk_module_scope,
 )
 
 APP = Path(__file__).resolve().parent.parent
@@ -142,34 +143,78 @@ class TableWrites(BindingVisitor):
                'pop', 'popleft', 'popitem', 'remove', 'reverse', 'setdefault', 'sort', 'update',
                '__setitem__', '__delitem__', '__ior__', '__iadd__', '__imul__'}
     bound_mutators = {f'{owner}.{method}' for method in methods for owner in ('<table>', '<global>')}
+    shallow_sources = {'<table>', '<table>.copy()'}
 
     def __init__(self, path, module_assignments):
         super().__init__({name: '<table>' for name in TABLES[path]})
         self.path = path
         self.module_assignments = module_assignments
 
+    def _shares_values(self, sources):
+        return any(self.get_dotted(value) in self.shallow_sources for value in sources)
+
+    def _copies_entries(self, call):
+        # Both dict() and update() accept a mapping, pairs or **keywords.
+        if self._shares_values(kw.value for kw in call.keywords if kw.arg is None):
+            return True
+        return bool(call.args) and self.get_dotted(call.args[0]) in self.shallow_sources | {'<table>.items()'}
+
     def get_dotted(self, node):
         if isinstance(node, ast.Attribute) and node.attr == 'UNITS':
             return '<table>'
+        if isinstance(node, ast.Dict):
+            unpacked = (value for key, value in zip(node.keys, node.values, strict=True) if key is None)
+            if self._shares_values(unpacked):
+                return '<table>.copy()'
+        if isinstance(node, ast.DictComp):
+            outer = self.aliases
+            self.aliases = outer.copy()
+            for generator in node.generators:
+                self._bind_iteration(generator.target, generator.iter)
+            origin = self.get_dotted(node.value)
+            self.aliases = outer
+            if origin == '<table>':
+                return '<table>.copy()'
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            if self._shares_values((node.left, node.right)):
+                return '<table>.copy()'
         if isinstance(node, (ast.IfExp, ast.BoolOp)):
-            for value in get_operands(node):
+            shallow = None
+            for value in get_operands(node, results_only=True):
                 origin = self.get_dotted(value)
-                if origin.startswith('<table>') or origin in self.bound_mutators:
+                if origin == '<table>.copy()':
+                    shallow = origin
+                elif origin.startswith('<table>') or origin in self.bound_mutators:
                     return origin
+            if shallow is not None:
+                return shallow
         if isinstance(node, ast.Subscript):
             owner = self.get_dotted(node.value)
-            if owner in {'<table>', '<table>.values()'}:
+            if owner in self.shallow_sources or owner == '<table>.values()':
+                if isinstance(node.slice, ast.Slice) and isinstance(node.ctx, ast.Load):
+                    return '<table>.copy()'
                 return '<table>'
             if owner == '<table>.items()':
                 return '<pair>'
             if owner == '<pair>' and isinstance(node.slice, ast.Constant) and node.slice.value == 1:
                 return '<table>'
         if isinstance(node, ast.Call):
-            func = self.get_dotted(node.func)
-            if func == '<table>.get':
-                return '<table>'
-            if func in {'<table>.values', '<table>.items'}:
-                return func + '()'
+            func = self.get_dotted(node.func).removeprefix('builtins.')
+            owner, _, method = func.rpartition('.')
+            if owner in self.shallow_sources:
+                if method == 'copy' and not (node.args or node.keywords):
+                    # The copy owns its keys and still holds the original values.
+                    return '<table>.copy()'
+                if method in {'get', 'setdefault', 'pop', '__getitem__'}:
+                    return '<table>'
+                if method == 'popitem':
+                    return '<pair>'
+                if method in {'values', 'items'}:
+                    return f'<table>.{method}()'
+            if func == 'dict' and self._copies_entries(node):
+                return '<table>.copy()'
+            if func in {'copy.copy', 'dict.copy'} and self.get_dotted(get_copy_source(node)) in self.shallow_sources:
+                return '<table>.copy()'
             if func in {'list', 'tuple'} and len(node.args) == 1:
                 # The list is local, but it still contains the original values.
                 origin = self.get_dotted(node.args[0])
@@ -203,7 +248,7 @@ class TableWrites(BindingVisitor):
             for item in iterable.elts:
                 for name, value in get_assigned_values(target, item):
                     origin = self.get_dotted(value)
-                    if origin == '<table>' or origin in self.bound_mutators:
+                    if origin in self.shallow_sources or origin in self.bound_mutators:
                         bindings[name] = origin
         super()._bind_iteration(target, iterable)
         self.aliases.update(bindings)
@@ -219,6 +264,9 @@ class TableWrites(BindingVisitor):
         if self.get_dotted(node.func) in self.bound_mutators:
             raise AssertionError(f'{self.path}:{node.lineno} mutation through {get_name(node.func)}')
         self.generic_visit(node)
+        if (isinstance(node.func, ast.Attribute) and node.func.attr in {'update', '__ior__'}
+                and isinstance(node.func.value, ast.Name) and self._copies_entries(node)):
+            self.aliases[node.func.value.id] = '<table>.copy()'
 
     def visit_Subscript(self, node):
         if isinstance(node.ctx, (ast.Store, ast.Del)) and self.get_dotted(node.value) in {'<table>', '<global>'}:
@@ -229,6 +277,9 @@ class TableWrites(BindingVisitor):
         if self.get_dotted(node.target) == '<table>':
             raise AssertionError(f'{self.path}:{node.lineno} mutation of {get_name(node.target)}')
         self.generic_visit(node)
+        if (isinstance(node.op, ast.BitOr) and isinstance(node.target, ast.Name)
+                and self.get_dotted(node.value) in self.shallow_sources | {'<table>.items()'}):
+            self.aliases[node.target.id] = '<table>.copy()'
 
 
 def check_entry_script(path, tree):
@@ -436,6 +487,21 @@ class RefactorConcurrencyTests(unittest.TestCase):
             ('changes = {"_gpu_lock": other}\nvars(core).update(changes or {})', 'owners'),
             ('changes = {"_gpu_lock": other}\nvars(core).update({} or changes)', 'owners'),
             ('changes = {"_gpu_lock": other}\nvars(core).update([*changes.items()])', 'owners'),
+            ('changes = {}\nview = changes.items()\nselected = changes if enabled else {}\n'
+             'selected.update(_gpu_lock=other)\nvars(core).update(view)', 'owners'),
+            ('ns = vars(core) if enabled else {}\nns["_gpu_lock"] = other', 'owners'),
+            ('ns = vars(core) if enabled else {}\nchanges = {"_gpu_lock": other}\nns |= changes', 'owners'),
+            ('edits = {}\nselected = edits if enabled else {}\nselected |= {"_gpu_lock": other}\n'
+             'vars(core).update(edits)', 'owners'),
+            ('mod = core if enabled else proxy\nmod._gpu_lock = other', 'owners'),
+            ('mod = core if enabled else proxy\nvars(mod).update(_gpu_lock=other)', 'owners'),
+            ('mod = core if enabled else proxy\nmod.__dict__["_gpu_lock"] = other', 'owners'),
+            ('mod = core if enabled else proxy\ndelattr(mod, "_gpu_lock")', 'owners'),
+            ('name = "_gpu_lock" if enabled else "safe"\nsetattr(core, name, other)', 'owners'),
+            ('changes = {}\nselected = changes and {}\nchanges["_gpu_lock"] = other\n'
+             'vars(core).update(selected)', 'owners'),
+            ('changes = {"_gpu_lock": other}\nchanges.pop("_gpu_lock" if enabled else "safe", None)\n'
+             'vars(core).update(changes)', 'owners'),
             ('changes = {"_gpu_lock": other}\nview = changes.items()\nchanges = {}\nvars(core).update(view)',
              'owners'),
             ('changes = dict(_gpu_lock=other)\nvars(core).update(**changes)', 'owners'),
@@ -477,6 +543,14 @@ class RefactorConcurrencyTests(unittest.TestCase):
             reader = ast.parse('changes = {"_gpu_lock": other}\nvars(core).update(' + expr + ')')
             with self.subTest(expr=expr):
                 check_owners([*trees, ('reader.py', reader)])
+        for source in (
+            'ns = vars(core) if False else {}\nns["_gpu_lock"] = other',
+            'changes = {"_gpu_lock": other}\nvars(core).update((changes and {}).items())',
+            'changes = {"_gpu_lock": other}\nselected = changes if True else {}\n'
+            'selected.clear()\nvars(core).update(changes.items())',
+        ):
+            with self.subTest(source=source):
+                check_owners([*trees, ('reader.py', ast.parse(source))])
         positional = ast.parse(project.replace('__init__(self)', '__init__(self, /)'))
         check_owners([(path, positional if path == 'project.py' else tree) for path, tree in trees])
 
@@ -598,6 +672,15 @@ class RefactorConcurrencyTests(unittest.TestCase):
                 'for rows in TABLE.values(): rows.append(1)',
                 'for key, rows in TABLE.items(): rows.clear()',
                 'for pair in TABLE.items(): pair[1].append(1)',
+                'schema = TABLE.copy()\nschema.get("required").append(1)',
+                'schema = TABLE.copy()\nfor rows in schema.values(): rows.append(1)',
+                'schema = dict(TABLE)\nfor key, rows in schema.items(): rows.append(1)',
+                'schema = TABLE.copy() if enabled else TABLE\nschema.clear()',
+                'schema = {}\nschema.update(TABLE)\nschema["required"].append(1)',
+                'schema = {}\nschema |= TABLE\nschema["required"].append(1)',
+                'schema = TABLE.copy()\nschema.popitem()[1].append(1)',
+                'schema = TABLE.copy()\nschema.__getitem__("required").append(1)',
+                'for schema in [TABLE.copy()]: schema["required"].clear()',
                 'values = list(TABLE.values())\nfor rows in values: rows.append(1)',
                 'pairs = tuple(TABLE.items())\npairs[0][1].append(1)',
                 '[rows.append(1) for rows in TABLE.values()]',
@@ -613,12 +696,45 @@ class RefactorConcurrencyTests(unittest.TestCase):
                 'for rows in TABLE.values(): print(len(rows))',
                 'for key, rows in TABLE.items(): print(rows)',
                 'rows = TABLE.get("required").copy()\nrows.clear()',
+                'schema = TABLE.copy()\nschema.clear()',
+                'schema = TABLE.copy()\nrows = schema["required"].copy()\nrows.clear()',
+                'schema = TABLE.copy() if True else TABLE\nschema.clear()',
+                'schema = {k: v.copy() for k, v in TABLE.items()}\nschema["required"].append(1)',
+                'schema = {}\nschema.update(extra=TABLE)\nschema.setdefault("required", []).append(1)',
                 'rows = [] if True else TABLE.get("required")\nrows.append(1)',
                 'values = list(TABLE.values())\nvalues.clear()',
             ):
                 source = 'def run():\n    ' + body.replace('\n', '\n    ')
                 with self.subTest(path=path, body=body):
                     check_entry_script(path, ast.parse(source.replace('TABLE', min(tables))))
+
+    def test_shallow_copies_share_values_but_own_the_outer_mapping(self):
+        copies = (
+            'TABLE.copy()', 'dict(TABLE)', 'dict(TABLE, extra=1)', 'dict(**TABLE)',
+            '{**TABLE}', '{**TABLE, "extra": []}', 'TABLE | {}', '{} | TABLE',
+            'copy.copy(TABLE)', 'copy.copy(x=TABLE)', 'dict.copy(TABLE)', 'dict(TABLE.items())',
+            '{k: v for k, v in TABLE.items()}',
+            'dict(TABLE.copy())', 'TABLE.copy() if enabled else {}',
+        )
+        for path, tables in TABLES.items():
+            for expr in copies:
+                setup = f'import copy\ndef run():\n    schema = {expr}\n    '.replace('TABLE', min(tables))
+                with self.subTest(path=path, expr=expr):
+                    check_entry_script(path, ast.parse(setup + 'schema.clear()'))
+                    check_entry_script(path, ast.parse(setup + 'schema["required"].copy().clear()'))
+                    check_entry_script(path, ast.parse(setup + 'schema["required"][:].clear()'))
+                for access in ('schema["required"]', 'schema.get("required")',
+                               'schema.setdefault("required", [])', 'schema.pop("required")'):
+                    with self.subTest(path=path, expr=expr, access=access), self.assertRaisesRegex(
+                            AssertionError, 'mutation'):
+                        check_entry_script(path, ast.parse(setup + access + '.append(1)'))
+            for expr in ('copy.deepcopy(TABLE)', 'TABLE.copy() if False else {"required": []}',
+                         'dict(extra=TABLE)', 'copy.copy({"required": []})'):
+                source = f'import copy\ndef run():\n    schema = {expr}\n    schema.setdefault("required", []).append(1)'
+                with self.subTest(path=path, local=expr):
+                    check_entry_script(path, ast.parse(source.replace('TABLE', min(tables))))
+            source = 'import copy\ndef run():\n    schema = copy.deepcopy(TABLE)\n    schema["required"].append(1)'
+            check_entry_script(path, ast.parse(source.replace('TABLE', min(tables))))
 
     def test_switch_requires_explicit_false(self):
         for source in ('core.ensure_book_switch_allowed()', 'ensure_book_switch_allowed(hold_task_mutex=True)',
