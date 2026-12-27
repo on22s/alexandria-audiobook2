@@ -282,6 +282,23 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             ("灯亮了。看https://example.com，然后走吧!", "3分钟后见。", "灯亮了。看https://example.com，然后走吧!"),
             ("灯亮了。看（https://example.com）走吧!", "3分钟后见。", "灯亮了。看（https://example.com）走吧!"),
             ("灯亮了。看https://example.com?", "参数=你好", "灯亮了。"),
+            ("灯亮了。看https://example.com/Item_(book)/read?", "参数=你好。", "灯亮了。"),
+            ("灯亮了。看https://example.com/O'Connor/read?", "参数=你好。", "灯亮了。"),
+            ("灯亮了。看https://[2001:db8::1]/read?", "参数=你好。", "灯亮了。"),
+            ("灯亮了。看www.example.com/(read?", "参数=" + "a" * 300 + ")。", "灯亮了。"),
+            ("灯亮了。看(https://example.com/Item_(book))再选A!", "3分钟后见。",
+             "灯亮了。看(https://example.com/Item_(book))再选A!"),
+            ("灯亮了。看'https://example.com'再选A!", "3分钟后见。",
+             "灯亮了。看'https://example.com'再选A!"),
+            ("灯亮了。「走吧‼️?」", "3分钟后见。", "灯亮了。「走吧‼️?」"),
+            ("灯亮了。「走吧‼️", "?」3分钟后见。", "灯亮了。"),
+            ('Wait. She asked "Ready?"', "🙂 Then we left.", 'Wait. She asked "Ready?"'),
+            ('Wait. She said "Done."', "🙂 Then we left.", 'Wait. She said "Done."'),
+            ('Wait. She said "Maybe…"', "→ Then we left.", 'Wait. She said "Maybe…"'),
+            ("Περίμενε. Είσαι έτοιμος;", " Πάμε τώρα.", "Περίμενε. Είσαι έτοιμος;"),
+            ("Wait. Keep the lamp lit;", " then leave.", "Wait."),
+            ("Wait. Press A.", " He's " + " " * 270 + "waiting for us.", "Wait. Press A."),
+            ("Wait. I met Dr. A.", " He’s missing " + " " * 270 + "deputy.", "Wait."),
             ("灯亮了。先选A…", "3分钟后见。", "灯亮了。先选A…"),
             ("灯亮了。设为3．", "5再出发。", "灯亮了。"),
         ):
@@ -1381,6 +1398,89 @@ class PersonaRefCandidateRules(unittest.TestCase):
                 self.assertEqual("灯亮了。", validation.get_bounded_sample(
                     prefix + query, len(prefix), latest_boundary=True))
 
+    def test_url_punctuation_can_belong_to_the_path_or_to_the_surrounding_prose(self):
+        for host in ("https://example.com", "www.example.com", "HTTPS://[2001:db8::1]:8080"):
+            for path in ("/Item_(book)/read", "/a_(b_(c))/read", "/O'Connor/read", "/(read"):
+                for left, right in (("", "，"), ("(", ")"), ("'", "'"), ("「", "」")):
+                    for length in (1, 255, 256, 300):
+                        prefix = "灯亮了。看" + left + host + path + "?"
+                        query = "参数=" + "a" * length + (")" if path == "/(read" else "")
+                        whole = prefix + query + right + "再选A!"
+                        line = whole + "3分钟后见。"
+                        self.assertEqual("灯亮了。", validation.get_bounded_sample(
+                            line, len(prefix), latest_boundary=True), prefix)
+                        self.assertEqual(whole, validation.get_bounded_sample(
+                            line, len(whole), latest_boundary=True), whole)
+            for delimiter in ("(", "'", "，", "」"):
+                prefix = "灯亮了。看" + host + delimiter + "再选A!"
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + "3分钟后见。", len(prefix), latest_boundary=True))
+            for prose in ("3分钟后走吧!", "A组准备好!", "Go!"):
+                prefix = "灯亮了。看'" + host + "/O'Connor'" + prose
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + "3分钟后见。", len(prefix), latest_boundary=True), prefix)
+            for path, tail in (("/εκεί;", "x=2"), ("/read?", "(参数)")):
+                prefix = "灯亮了。看" + host + path
+                self.assertEqual("灯亮了。", validation.get_bounded_sample(
+                    prefix + tail, len(prefix), latest_boundary=True))
+
+    def test_marked_stops_keep_their_source_offsets_and_closers(self):
+        first = "灯亮了。"
+        for marks in ("⁉️", "‼️?", "?⁉️", "！\ufe0f?", "‼\u0301\ufe0f?️", "…\u034f⁉️", "?\ufe0f!\u0301"):
+            prefix = first + "「走吧" + marks + "」"
+            line = prefix + "3分钟后见。"
+            for cap in range(len(first) + 3, len(prefix)):
+                self.assertEqual(first, validation.get_bounded_sample(line, cap, latest_boundary=True), (line, cap))
+            self.assertEqual(prefix, validation.get_bounded_sample(line, len(prefix), latest_boundary=True))
+        for mark in "。！？":
+            prefix = first + "走吧" + mark + "\ufe0f\u0301"
+            line = prefix + "」明天见。"
+            for cap in (len(prefix) - 2, len(prefix) - 1):
+                self.assertEqual(first, validation.get_bounded_sample(line, cap, latest_boundary=True))
+            self.assertEqual(prefix, validation.get_bounded_sample(line, len(prefix), latest_boundary=True))
+
+    def test_closed_sentences_before_symbols_keep_period_and_abbreviation_rules(self):
+        for symbol in ("🙂", "→", "↔", "🚲", "👩🏽‍🚀"):
+            for word in ("Ready?", "Go!", "Done.", "Maybe…", "Maybe...", "3.14."):
+                prefix = 'Wait. She said "' + word + '"'
+                line = prefix + symbol + " Then we left."
+                self.assertEqual(prefix, validation.get_bounded_sample(line, len(prefix), latest_boundary=True))
+                self.assertEqual("Wait.", validation.get_bounded_sample(line, len(prefix) - 1, latest_boundary=True))
+            for word in ("Dr.", "No.", "U.S.", "A.", "E\u0301."):
+                prefix = 'Wait. Read "' + word + '"'
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + symbol + " Smith.", len(prefix), latest_boundary=True), prefix)
+        for prefix, tail in (('Read "X!"', "+Y."), ('Read "X?"', "=Y."), ('Say "3.', '14"🙂'), ("3.", "5 kg.")):
+            self.assertEqual("Wait.", validation.get_bounded_sample(
+                "Wait. " + prefix + tail, 6 + len(prefix), latest_boundary=True))
+
+    def test_initial_uses_the_whole_predicate_across_gaps(self):
+        prefix = "Wait. I met Dr. A."
+        for gap in (" ", " " * 270, "\t\u2009\n" * 300):
+            for ending, fits in (("waiting for us.", True), ("waiting.", True), ("missing deputy.", False),
+                                 ("training center.", False), ("training the pilots.", True)):
+                line = prefix + " Heʼs" + gap + ending.replace(" ", gap)
+                self.assertEqual(prefix if fits else "Wait.", validation.get_bounded_sample(
+                    line, len(prefix), latest_boundary=True), ending)
+        # A long word can still exhaust the context. Its cut must not finish a predicate.
+        for last, rest in (("missing", " deputy."), ("the", "ater group.")):
+            lead = "He's "
+            suffix = "ly " + last
+            context = lead + "a" * (validation._REFERENCE_LOOKAHEAD - len(lead + suffix)) + suffix
+            self.assertEqual("Wait.", validation.get_bounded_sample(
+                prefix + " " + context + rest, len(prefix), latest_boundary=True))
+
+    def test_greek_question_marks_require_a_greek_letter(self):
+        for mark in ";;":
+            for word in ("Είσαι έτοιμος", "Είσαι εδώ", "Είσαι εδω\u0301", "Ἔστι"):
+                prefix = "Περίμενε. " + word + mark
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + " Πάμε τώρα.", len(prefix), latest_boundary=True))
+            for word in ("Keep the lamp lit", "cafe\u0301", "3", "Α1"):
+                prefix = "Wait. " + word + mark
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + " then leave.", len(prefix), latest_boundary=True), prefix)
+
     def test_attached_quote_can_close_beyond_sentence_lookahead(self):
         prefix = "Wait. Press A."
         for mark in "\"'＂＇":
@@ -1686,10 +1786,11 @@ class PersonaRefCandidateRules(unittest.TestCase):
             phrase = "Wait. " + word
             self.assertEqual("Wait.", validation._get_bounded_passage(phrase + tail, 1, len(phrase)), (word, tail))
 
-    @given(st.sampled_from(tuple("؟۔।॥｡．։።။៕‼⁇")), st.sampled_from(("", "”", "】", "）", "\ufe0f」")))
+    @given(st.sampled_from((*"؟۔।॥｡．։።။៕‼⁇", "‼\ufe0f?", "?⁉\ufe0f")), st.sampled_from(("", "”", "】", "）", "\ufe0f」")))
     @example("؟", "")
     @example("।", "”")
     @example("．", "\ufe0f」")
+    @example("‼\ufe0f?", "」")
     def test_multilingual_stops_keep_source_offsets(self, stop, closer):
         prefix = "Wait. Read the sign" + stop + closer
         self.assertEqual(prefix, validation._get_bounded_passage(prefix + " Then go.", 1, len(prefix)))

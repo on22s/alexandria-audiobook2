@@ -100,7 +100,10 @@ def get_reference_samples(character_ref, max_chars=2000):
 
 _STRONG_REFERENCE_STOPS = "。！？"
 _REFERENCE_STOPS = ".!?…" + _STRONG_REFERENCE_STOPS
-_REFERENCE_END = re.compile(rf"(?P<stop>[{_REFERENCE_STOPS}]+)[{re.escape(CLOSERS)}]*")
+# A placeholder retains one source offset per mark without breaking a stop run.
+_STOP_EXTEND = "\u034f"
+_REFERENCE_END = re.compile(
+    rf"(?P<stop>[{_REFERENCE_STOPS}][{_REFERENCE_STOPS}{_STOP_EXTEND}]*)[{re.escape(CLOSERS)}]*")
 _NEXT_NONSPACE = re.compile(r"\S")
 _DISCOURSE_STARTERS = {"Then", "However", "Meanwhile", "Later", "Now", "Still", "Yes", "No", "So"}
 _COMMA_STARTERS = _DISCOURSE_STARTERS | {"If", "When", "While"}
@@ -109,8 +112,10 @@ _IS_OR_HAS_CONTRACTION = re.compile(r"['’ʼ]s\b", re.IGNORECASE)
 _INVERTED_STOPS = "¿¡"
 _STRAIGHT_QUOTES = "\"'＂＇"
 _TOKEN_POINTS = ".．․﹒"
-_URL_DELIMITERS = "，、。！？；：｡「」『』【】（）《》〈〉“”‘’«»<>()[]{}" + _STRAIGHT_QUOTES
-_URL_BEFORE_STOP = re.compile(rf"(?:://|www\.)[^\s{re.escape(_URL_DELIMITERS)}]*\Z", re.IGNORECASE)
+_URL_DELIMITERS = '，、。！？；：｡「」『』【】（）《》〈〉“”‘’«»<>)[]{}"＂＇'
+_URL_START = re.compile(r"(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)", re.IGNORECASE | re.ASCII)
+_URL_IP_LITERAL = re.compile(r"\[(?:[a-fA-F0-9:.]+|v[0-9a-fA-F]+\.[a-zA-Z0-9._~!$&'()*+,;=:-]+)\]")
+_URL_QUOTE_AHEAD = re.compile(r"[^'\s]*'")
 # Unicode 17 SentenceBreakProperty.txt, STerm except ! ? 。 ！ ？ (handled
 # directly above). Map each strong terminator to one stop at its source offset.
 _OTHER_SENTENCE_STOPS = frozenset(
@@ -210,6 +215,8 @@ _INDIC_CONSONANT = re.compile(
 )
 # Read past the cut without parsing a whole book.
 _REFERENCE_LOOKAHEAD = 256
+# One extra character distinguishes a cut inside a word from a complete word.
+_STARTER_CHUNKS = re.compile(rf"\s+|\S{{1,{_REFERENCE_LOOKAHEAD + 1}}}")
 
 
 def _get_hangul_type(char):
@@ -415,6 +422,48 @@ def _is_reference_opening_mark(char):
     return char in _STRAIGHT_QUOTES or unicodedata.category(char) in {"Ps", "Pi"}
 
 
+def _get_reference_url_spans(text, window_end):
+    """Find URI spans without treating balanced path parentheses as prose delimiters."""
+    end = 0
+    for match in _URL_START.finditer(text, 0, window_end):
+        if match.start() < end:
+            continue
+        start = end = match.end()
+        if match[0].endswith("://"):
+            host = _URL_IP_LITERAL.match(text, start)
+            if host:
+                end = host.end()
+        single_quoted = match.start() > 0 and text[match.start() - 1] == "'"
+        parentheses = 0
+        opener = end
+        # Only an open parenthesis needs a decision beyond the sentence window.
+        while end < len(text) and (end < window_end or parentheses):
+            char = text[end]
+            if char == "(":
+                if not parentheses:
+                    opener = end
+                parentheses += 1
+            elif char == ")" and parentheses:
+                parentheses -= 1
+            elif char.isspace() or char in _URL_DELIMITERS:
+                break
+            elif char == "'":
+                # Inside a quoted URL, O'Connor leaves a closing quote ahead.
+                if _is_compact_reference_char(text[end + 1:end + 2]) or (
+                        single_quoted and not _URL_QUOTE_AHEAD.match(text, end + 1)):
+                    break
+            end += 1
+        if parentheses:
+            end = opener
+        yield start, end
+
+
+def _is_reference_greek_question(window, index):
+    # The Greek question mark is canonically equivalent to an ASCII semicolon.
+    end = _get_reference_base_end(window, index)
+    return end > 0 and window[end - 1].isalpha() and unicodedata.name(window[end - 1], "").startswith("GREEK ")
+
+
 def _get_reference_sentence_window(text, window_end):
     """Map punctuation to its role without moving source offsets."""
     window = text[:window_end]
@@ -432,19 +481,23 @@ def _get_reference_sentence_window(text, window_end):
             if char in quoted:
                 quoted.remove(char)
             elif (previous.isspace() or previous in "(,:;，：；—–" or _is_compact_reference_char(following)
-                  or (attached and (previous not in CLOSERS + _REFERENCE_STOPS or text.find(char, i + 2) != -1))):
+                  or (attached and (previous not in CLOSERS + _REFERENCE_STOPS + _STOP_EXTEND
+                                    or text.find(char, i + 2) != -1))):
                 quoted.add(char)
                 char = "("
         if (char in _INVERTED_STOPS or unicodedata.category(char) in {"Ps", "Pi"}
                 or (previous == "(" and _is_reference_extend(char))):
             char = "("
-        elif char in _OTHER_SENTENCE_STOPS and not _is_reference_joiner(window, i):
+        elif previous in _REFERENCE_STOPS + _STOP_EXTEND and _is_reference_extend(char):
+            char = _STOP_EXTEND
+        elif (char in _OTHER_SENTENCE_STOPS or (char in ";;" and _is_reference_greek_question(window, i))) and (
+                not _is_reference_joiner(window, i)):
             char = "。"
         elif char in _TOKEN_POINTS:
             char = "."
         elif char in "⋯︙‥":
             char = "…"
-        elif (previous in CLOSERS + _REFERENCE_STOPS and
+        elif (previous in CLOSERS + _REFERENCE_STOPS + _STOP_EXTEND and
               (unicodedata.category(char) in {"Pe", "Pf"} or char in "＂＇" or _is_reference_extend(char))):
             char = ")"
         chars.append(char)
@@ -490,12 +543,34 @@ def _has_compact_reference_neighbor(text, index, step):
     return False
 
 
-def _is_terminal_reference_stop(text, match, window):
+def _get_reference_starter_context(text, start):
+    """Read bounded sentence evidence even if a source line has large gaps."""
+    chunks = []
+    remaining = _REFERENCE_LOOKAHEAD
+    for match in _STARTER_CHUNKS.finditer(text, start):
+        first, end = match.span()
+        space = text[first].isspace()
+        chunk = " " if space else text[first:min(end, first + remaining)]
+        chunks.append(chunk)
+        remaining -= len(chunk)
+        if not remaining:
+            # Keep an unfinished word or clause from looking complete at the cap.
+            consumed = end if space else first + len(chunk)
+            if consumed < len(text):
+                chunks.append("x" if consumed < end else "\0")
+            break
+    return "".join(chunks)
+
+
+def _is_terminal_reference_stop(text, match, window, stop):
     """Check the source on both sides of a possible sentence end."""
     dot, end = _get_reference_base_end(text, match.start("stop")), match.end()
-    stop = match["stop"]
-    if not text[end].isspace() and window[end] != "(":
-        if not dot or not text[end].isalnum() or _URL_BEFORE_STOP.search(text, 0, dot):
+    # A symbol after a closing mark can separate sentences. A period still
+    # needs the abbreviation check below, as it does before whitespace.
+    closed_before_symbol = end > match.end("stop") and (
+        unicodedata.category(text[end]) == "So" or "ARROW" in unicodedata.name(text[end], ""))
+    if not text[end].isspace() and window[end] != "(" and not closed_before_symbol:
+        if not dot or not text[end].isalnum():
             return False
         before, after = text[dot - 1], text[end]
         # A fullwidth point can join a dotted code or introduce a fraction like ．５９.
@@ -524,7 +599,8 @@ def _is_terminal_reference_stop(text, match, window):
             text[start] in _INVERTED_STOPS or (text[end].isspace() and text[start].isdecimal())):
         return True
     # A modifier letter apostrophe otherwise hides the word boundary from the shared starter check.
-    text = text[:end] + " " + text[start:start + _REFERENCE_LOOKAHEAD].replace("ʼ", "’")
+    starter_context = _get_reference_starter_context(text, start).replace("ʼ", "’")
+    text = text[:end] + " " + starter_context
     if not _is_reference_starter(text, end, quoted):
         return False
     return (terminal_suffix or _is_terminal_acronym(text, dot, end)
@@ -557,17 +633,21 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     boundary = None
     rejected_ending = None
     sentence_window = _get_reference_sentence_window(text, len(window))
+    url_spans = tuple(_get_reference_url_spans(text, len(window)))
     for match in _REFERENCE_END.finditer(sentence_window):
         start, end = match.span()
         if start >= max_chars:
             break
-        stop = match["stop"]
+        if any(left <= start and match.end("stop") < right for left, right in url_spans):
+            continue
+        stop = match["stop"].replace(_STOP_EXTEND, "")
         # The lookahead lets us fit the run and its closers as one span.
         if end > max_chars:
-            source_marks = text[start:start + len(stop)]
+            source_marks = text[start:match.end("stop")]
             # The original CJK stops may end before optional closing marks.
             # Repeated ideographic periods may also fill the available range.
-            if (len(stop) == 1 and source_marks in _STRONG_REFERENCE_STOPS) or source_marks == "。" * len(stop):
+            if (len(stop) == 1 and source_marks[0] in _STRONG_REFERENCE_STOPS
+                    and match.end("stop") <= max_chars) or source_marks == "。" * len(stop):
                 end = max_chars
             else:
                 if len(stop) > 1 or stop == "…":
@@ -581,7 +661,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
             if following and following[0].islower():
                 rejected_ending = (start, end)
                 continue
-        if not strong and not _is_terminal_reference_stop(text, match, sentence_window):
+        if not strong and not _is_terminal_reference_stop(text, match, sentence_window, stop):
             continue
         boundary = end
         if not latest_boundary:
