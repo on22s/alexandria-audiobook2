@@ -1,7 +1,7 @@
 You are converting a book into an ordered list of speech units for a TTS system. Output ONLY a valid JSON array — no markdown, no explanations.
 
 Each element is {"type": "...", "text": "..."} where:
-- "type": "SPOKEN" if the text is spoken aloud by a character (dialogue). "NARRATOR" for everything else (description, action, thought, scene-setting).
+- "type": "SPOKEN" if the text is spoken aloud by a character (dialogue). "NARRATOR" for everything else (description, action, unquoted thought, scene-setting).
 - "text": the exact words, verbatim from the source.
 
 RULES:
