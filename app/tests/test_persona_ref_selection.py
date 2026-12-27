@@ -546,7 +546,21 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         long_range = validation.get_ref_choice_candidates(books["Chinese"], 120, 500)
         self.assertEqual(12, len(long_range))
         self.assertTrue(all(120 <= len(text) <= 140 for text in long_range), [len(text) for text in long_range])
-        self.assertGreaterEqual(len(validation.get_ref_choice_candidates([speech], 200, 500)[0]), 192)
+        self.assertEqual([speech[:len("灯笼在门边亮着。") * 17]],
+                         validation.get_ref_choice_candidates([speech], 200, 500))
+
+    def test_character_minimum_does_not_override_the_spoken_budget(self):
+        self.assertEqual(["灯" * 125], validation.get_ref_choice_candidates(["灯" * 200], 126, 500))
+        self.assertEqual(["灯" * 75], validation.get_ref_choice_candidates(["灯" * 75, "光" * 75], 120, 500))
+
+    def test_spoken_cut_does_not_turn_a_decimal_point_into_a_sentence_end(self):
+        first = "Please wait."
+        prefix = first + " " + "灯" * 121 + "x3."
+        decimal = prefix + "14" + "灯" * 500
+        self.assertEqual(500, validation.get_spoken_length(prefix))
+        self.assertEqual([first], validation.get_ref_choice_candidates([decimal]))
+        self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + " " + "灯" * 500]))
+        self.assertEqual([prefix], validation.get_ref_choice_candidates([decimal], max_chars=len(prefix)))
 
     def test_spoken_budget_uses_original_offsets_and_the_last_fitting_prefix(self):
         self.assertEqual(500, validation.DESIGN_TEXT_MAX_CHARS)
@@ -563,10 +577,8 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                                      ("灯" + "\u0304" * 499, 500, ""),
                                      ("Hi. " + "灯" * 124 + " ", 500, "Hi. " + "灯" * 124),
                                      ("The " + "한" * 124 + "  next", 500, "The " + "한" * 124)):
-            self.assertEqual(expected, validation._get_bounded_passage(line, 12, high))
-        self.assertEqual("", validation._get_bounded_passage("", 12, 500))
-        self.assertEqual("灯" * 150, validation._get_bounded_passage("灯" * 150, 200, 500))
-        self.assertEqual("灯" * 200, validation._get_bounded_passage("灯" * 216, 200, 500))
+            self.assertEqual(expected, validation._get_bounded_passage(line, high))
+        self.assertEqual("", validation._get_bounded_passage("", 500))
 
     def test_hard_cuts_keep_whole_letters_and_trim_trailing_whitespace(self):
         cut = validation.get_bounded_sample
@@ -839,7 +851,7 @@ class PersonaRefCandidateRules(unittest.TestCase):
         line = passage + gap + "carry the lantern home."
         limit = len(passage) + extra
         self.assertEqual(500, validation.get_spoken_length(passage))
-        self.assertEqual(passage, validation._get_bounded_passage(line, 12, limit))
+        self.assertEqual(passage, validation._get_bounded_passage(line, limit))
 
     @given(
         st.lists(st.sampled_from([
@@ -868,11 +880,11 @@ class PersonaRefCandidateRules(unittest.TestCase):
         self.assertLessEqual(len(candidates), validation.REF_CANDIDATES_MAX)
         self.assertEqual(len(candidates), len(set(candidates)))
         self.assertEqual(bool(candidates), any(line.strip() for line in lines))
-        pieces = [validation._get_bounded_passage(line.strip(), low, high)
+        pieces = [validation._get_bounded_passage(line.strip(), high)
                   for line in lines if line.strip()]
         for number, text in enumerate(candidates, 1):
             self.assertLessEqual(len(text), high)
-            self.assertLessEqual(validation.get_spoken_length(text), max(500, 4 * low))
+            self.assertLessEqual(validation.get_spoken_length(text), 500)
             chosen = validation.validate_persona_payload(
                 {"description": "Calm voice.", "ref_choice": number}, ref_candidates=candidates)
             self.assertEqual(chosen["ref_text"], text.strip())

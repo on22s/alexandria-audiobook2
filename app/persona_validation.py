@@ -95,7 +95,7 @@ def get_reference_samples(character_ref, max_chars=2000):
     return samples
 
 
-def get_bounded_sample(text, max_chars, latest_boundary=False):
+def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit=None):
     """Cut at the first sentence end, or the last one that fits when requested."""
     if len(text) <= max_chars:
         return text.rstrip()
@@ -105,9 +105,13 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if max_chars <= 0:
         return ""
     prefix = text[:max_chars]
-    ends = list(re.finditer(r"[.!?](?:[\"’”])?(?=\s|$)|[。！？](?:[」』”])?", prefix))
+    # Keep the character window for sentence detection when the spoken cut is
+    # shorter, so the lookahead still sees what follows that cut.
+    sentence_text = prefix if sentence_limit is None else text[:sentence_limit]
+    matches = re.finditer(r"[.!?](?:[\"’”])?(?=\s|$)|[。！？](?:[」』”])?", sentence_text)
+    ends = [min(match.end(), max_chars) for match in matches if match.start() < max_chars]
     if ends:
-        return prefix[:(ends[-1] if latest_boundary else ends[0]).end()].rstrip()
+        return prefix[:ends[-1] if latest_boundary else ends[0]].rstrip()
     complete = prefix if prefix[-1].isspace() else prefix.rsplit(" ", 1)[0]
     return complete.rstrip()
 
@@ -143,7 +147,7 @@ def get_design_text_candidates(lines, min_chars=DESIGN_TEXT_MIN_CHARS, max_chars
     for line in lines or []:
         if not isinstance(line, str) or not line.strip():
             continue
-        text = (_get_bounded_passage(line.strip(), min_chars, max_chars) if spoken_limit
+        text = (_get_bounded_passage(line.strip(), max_chars) if spoken_limit
                 else get_bounded_sample(line.strip(), max_chars, latest_boundary=True))
         if text and not get_unsafe_text_controls(text) and text not in bounded:
             bounded.append(text)
@@ -233,32 +237,31 @@ def _is_target_length(text, min_chars, max_chars):
 
 
 def _is_over_target(text, min_chars, max_chars):
-    """True when a join is past the design range or speaks longer than the target.
-
-    A larger configured minimum gets the same slack, so whole lines can still reach it.
-    """
-    return len(text) > max_chars or (
+    """True when a join exceeds the length limits or the usual passage target."""
+    if len(text) > max_chars:
+        return True
+    spoken = get_spoken_length(text)
+    return spoken > max(max_chars, DESIGN_TEXT_MAX_CHARS) or (
         len(text) * REF_TEXT_MIN_CHARS > min_chars * REF_TEXT_MAX_CHARS
-        and get_spoken_length(text) > REF_TEXT_MAX_CHARS)
+        and spoken > REF_TEXT_MAX_CHARS)
 
 
-def _get_bounded_passage(line, min_chars, max_chars):
-    """Cut a line to the design range, and to the speech length that range allows a Latin line."""
-    # Apply both limits before choosing the last sentence end in the prefix.
+def _get_bounded_passage(line, max_chars):
+    """Cut a line to the character and spoken length limits."""
     limit = min(len(line), max_chars)
     longest = max(max_chars, DESIGN_TEXT_MAX_CHARS)
     units = get_spoken_length(line[:limit])
-    if units > longest:
-        # NFC can shorten a prefix when the next combining mark lets it compose.
-        # Search only complete combining sequences, using offsets in the source.
-        ends = [0]
-        ends.extend(end for end in range(1, limit + 1)
-                    if end == len(line) or not unicodedata.category(line[end]).startswith("M"))
-        insertion = bisect_right(ends, longest, key=lambda end: get_spoken_length(line[:end].rstrip()))
-        limit = min(limit, max(min_chars, ends[insertion - 1]))
-    elif units == longest and line[limit:limit + 1].isspace():
-        limit += 1  # Include the word boundary. The sample drops the trailing space.
-    return get_bounded_sample(line, limit, latest_boundary=True)
+    if units <= longest:
+        if units == longest and line[limit:limit + 1].isspace():
+            limit += 1  # Include the word boundary. The sample drops the trailing space.
+        return get_bounded_sample(line, limit, latest_boundary=True)
+    # NFC can shorten a prefix when the next combining mark lets it compose.
+    # Search only complete combining sequences, using offsets in the source.
+    ends = [0]
+    ends.extend(end for end in range(1, limit + 1)
+                if end == len(line) or not unicodedata.category(line[end]).startswith("M"))
+    insertion = bisect_right(ends, longest, key=lambda end: get_spoken_length(line[:end].rstrip()))
+    return get_bounded_sample(line, ends[insertion - 1], latest_boundary=True, sentence_limit=limit)
 
 
 def _order_ref_candidates(candidates, max_candidates, min_chars, max_chars):
@@ -284,7 +287,7 @@ def _build_ref_passages(lines, min_chars, max_chars):
     for line in lines or []:
         if not isinstance(line, str) or not line.strip():
             continue
-        text = _get_bounded_passage(line.strip(), min_chars, max_chars)
+        text = _get_bounded_passage(line.strip(), max_chars)
         if text and not get_unsafe_text_controls(text):
             ordered.append(text)
     seen = set()

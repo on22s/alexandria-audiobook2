@@ -17077,6 +17077,7 @@
   ]
   , "test_persona_ref_selection": [
     "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_candidates_spread_across_the_book_order"
+    , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_character_minimum_does_not_override_the_spoken_budget"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_cjk_lines_join_without_inserted_space_and_latin_joins_with_space"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_clean_narration_fallback_when_dialogue_is_short_or_hard_to_hear"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_compact_scripts_aim_for_the_same_speaking_time_as_latin"
@@ -17092,6 +17093,7 @@
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_sentence_closers_at_the_character_limit"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_short_adjacent_lines_are_joined_toward_target_length"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_spoken_budget_uses_original_offsets_and_the_last_fitting_prefix"
+    , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_spoken_cut_does_not_turn_a_decimal_point_into_a_sentence_end"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_spoken_length_uses_the_weights_of_the_audio_duration_checks"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_target_and_short_groups_fill_in_book_order"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_target_length_tier_is_not_diluted_by_many_short_lines"
