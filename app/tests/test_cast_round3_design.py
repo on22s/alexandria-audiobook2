@@ -8,10 +8,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cast_list
+import luke_group_labels
 import speaker_identity
 from speaker_identity import get_speaker_identity_key as K
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
+from tests.refactor_patch_helpers import patch_family
 from tests.test_speaker_identity import KEPT_GROUP_LABELS, ONE_PERSON_LABELS, is_group_before_3576
 
 
@@ -3937,7 +3939,7 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
                 [tuple(row.values()) for row in data["provenance"].get("dropped_aliases", [])])
 
     def build_windows_before_3576(self, *args):
-        with patch("speaker_identity.is_group_speaker_head", is_group_before_3576):
+        with patch_family([speaker_identity, luke_group_labels], "is_group_speaker_head", is_group_before_3576):
             return self.build_windows(*args)
 
     def assert_aliases_kept(self, label, aliases):
@@ -4043,13 +4045,13 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
     def test_the_cast_row_rule_answers_as_it_did_before(self):
         labels = [*ONE_PERSON_LABELS, *(label for group in KEPT_GROUP_LABELS.values() for label in group)]
         now = {label: cast_list._is_cast_group_or_plural_label(label) for label in labels}
-        with patch("speaker_identity.is_group_speaker_head", is_group_before_3576):
+        with patch_family([speaker_identity, luke_group_labels], "is_group_speaker_head", is_group_before_3576):
             before = {label: cast_list._is_cast_group_or_plural_label(label) for label in labels}
         self.assertEqual(before, now)
         self.assertEqual({True, False}, set(now.values()))
 
     def test_the_label_rule_knows_the_cast_prepositions(self):
-        words = {word.lower() for word, kind in speaker_identity._LABEL_WORD_CLASSES.items() if kind == "P"}
+        words = {word.lower() for word, kind in luke_group_labels._LABEL_WORD_CLASSES.items() if kind == "P"}
         self.assertEqual(cast_list._GROUP_PREPOSITIONS - {"with", "by"}, words)
 
     def test_the_label_rule_knows_the_cast_numbers(self):
@@ -4057,7 +4059,7 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
         words = {*units, *tens, *cast_list._GROUP_CARDINAL_SCALES, *cast_list._GROUP_PLURAL_DETERMINERS,
                  *(f"{ten}-{unit}" for ten in tens for unit, value in units.items() if 1 <= value <= 9)}
         self.assertEqual({"one"}, {
-            word for word in words if speaker_identity._get_label_word_class(word.upper()) != "-"})
+            word for word in words if luke_group_labels._get_label_word_class(word.upper()) != "-"})
 
 
 if __name__ == "__main__":

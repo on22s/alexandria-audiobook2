@@ -9,8 +9,11 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import core
+import luke_alias_graph
+import luke_identity_keys
 from routers import script
 import speaker_identity
+from tests.refactor_patch_helpers import patch_family
 
 
 class ManualAliasValidationTests(unittest.TestCase):
@@ -195,9 +198,9 @@ class ManualAliasValidationTests(unittest.TestCase):
     def test_long_chain_reuses_validated_roots_without_quadratic_identity_checks(self):
         count = 1000
         mapping = {f'K{i}': f'K{i + 1}' for i in range(count)}
-        identity_key = speaker_identity._identity_key
-        with patch.object(speaker_identity, '_identity_key', wraps=identity_key) as normalize:
-            roots, cyclic = speaker_identity._get_alias_roots(mapping)
+        identity_key = luke_identity_keys._identity_key
+        with patch_family([luke_alias_graph, luke_identity_keys], '_identity_key', wraps=identity_key) as normalize:
+            roots, cyclic = luke_alias_graph._get_alias_roots(mapping)
         self.assertFalse(cyclic)
         self.assertEqual({key: f'K{count}' for key in mapping}, roots)
         self.assertLessEqual(normalize.call_count, 2 * count)

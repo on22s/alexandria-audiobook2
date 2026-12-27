@@ -32,8 +32,8 @@ import find_nicknames
 import qwen_align
 from repair_voice_config import find_splits
 from silent_word_characters import remove_silent_word_characters
-from speaker_identity import (_CANDRABINDU_ANUSVARA, _identity_key, _is_identity_mark,
-                              get_normalized_speaker_label, resolve_speaker_label)
+from luke_identity_keys import _CANDRABINDU_ANUSVARA, _identity_key, _is_identity_mark
+from speaker_identity import get_normalized_speaker_label, resolve_speaker_label
 
 REPO = Path(__file__).resolve().parent.parent.parent
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "faker_names.json"
