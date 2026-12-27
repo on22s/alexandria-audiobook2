@@ -14,6 +14,10 @@ import attribution_prompt_variants as apv
 import generate_script as gs
 import pass_quality as pq
 import three_pass_generate as tp
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 FROZEN = [{'type': 'SPOKEN', 'text': 'Hello,', 'uid': 'quote', 'custom': {'keep': [1]}},
           {'type': 'NARRATOR', 'text': 'said the lad.', 'uid': 'tag'}]
@@ -122,7 +126,7 @@ class FeedbackNativeTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        stack.enter_context(patch.object(gs, 'get_response_log_path', side_effect=lambda n: str(self.path / n)))
+        stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda n: str(self.path / n)))
         stack.enter_context(patch.object(gs.time, 'sleep'))
         stack.enter_context(patch.object(apv, 'rolling_summary', return_value='synthetic summary'))
         stack.enter_context(patch.dict(os.environ, {'JUDGE_WHY_PATH': str(self.path / 'why.jsonl')}))

@@ -18,6 +18,10 @@ from bracket_roles import get_bracket_paragraphs
 from pass_quality import iter_chunk_quote_analyses
 import review_script as rs
 import sound_design_decode as decoder
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class ReviewBracketSystemTraitTests(unittest.TestCase):
@@ -253,10 +257,7 @@ class ReviewBracketSystemTraitTests(unittest.TestCase):
                     if mode == "active":
                         stack.enter_context(patch.object(
                             script_selection_binding, "publish_controlled_script_edit", return_value=1))
-                    stack.enter_context(patch.object(
-                        generate_script, "get_response_log_path",
-                        return_value=str(data_dir / "response.log"),
-                    ))
+                    stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(data_dir / "response.log")))
                     argv = [
                         "review", "--input", str(script_path),
                         "--dedupe-speakers",

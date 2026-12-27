@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from dataclasses import replace
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
@@ -14,6 +15,10 @@ from compact_pass1 import segment_chunk_compact, split_units
 from generate_script import LLMGenParams
 from llm_provider import ConfiguredOpenAI, FailoverClient
 from lmstudio_settings import TokenBudgetError
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class SegmentOutputBudgetTests(unittest.TestCase):
@@ -21,10 +26,9 @@ class SegmentOutputBudgetTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.logs = Path(temporary.name)
-        redirect = patch.object(gs, "get_response_log_path",
-                                return_value=str(self.logs / "responses.log"))
-        redirect.start()
-        self.addCleanup(redirect.stop)
+        stack = ExitStack()
+        stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(self.logs / "responses.log")))
+        self.addCleanup(stack.close)
         self.source = "\n".join(f"Leaf{i} grows." for i in range(140))
         self.entries = [{"type": "NARRATOR", "text": line}
                         for line in self.source.splitlines()]

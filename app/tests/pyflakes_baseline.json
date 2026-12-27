@@ -25,8 +25,6 @@
   "app/export_staging_retirement.py: local variable 'marker' is assigned to but never used": 1,
   "app/generate_personas.py: 'utils.extract_json_object' imported but unused": 1,
   "app/generate_personas.py: f-string is missing placeholders": 1,
-  "app/generate_script.py: 'llm_provider.make_llm_client' imported but unused": 1,
-  "app/generate_script.py: 'utils.safe_load_json' imported but unused": 1,
   "app/llm_provider.py: 'manual_llm_context.ManualRequestCancelled' imported but unused": 1,
   "app/llm_provider.py: 'manual_llm_context.apply_manual_cancellation' imported but unused": 1,
   "app/norn_epub_xml_safety.py: 'utils' imported but unused": 1,

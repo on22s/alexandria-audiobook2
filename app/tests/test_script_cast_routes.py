@@ -23,6 +23,10 @@ from cast_list import get_cast_list_path
 from routers import script as script_module
 from tests.test_support import capture_script_worker_starts
 from utils import atomic_json_write
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 CAST = [{"name": "THE DETECTIVE", "aliases": []},
         {"name": "MAURICE OAKLEY", "aliases": ["MR. OAKLEY"]}]
@@ -136,7 +140,7 @@ class CastRoutesTest(unittest.TestCase):
                 patch("config_settings.load_app_config", return_value={}),
                 patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "fixture"}),
                 patch("llm_provider.make_run_client", return_value=client),
-                patch("generate_script.get_response_log_path", return_value=str(Path(self.dir, "private"))),
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(self.dir, "private"))),
                 patch("review_startup.get_failure_log_path", return_value=Path(self.dir, "diagnostic")),
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
             ):

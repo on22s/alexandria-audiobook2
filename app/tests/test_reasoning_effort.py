@@ -18,6 +18,9 @@ import llm_provider
 from routers import system
 from tests import test_llm_profile_requests_js as setup
 from tests.test_llm_provider import iter_ambiguous_effort_errors
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 UNSUPPORTED = 'reasoning_effort "medium" is not supported by the chat template'
@@ -137,7 +140,7 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                                       api_retry_limit=2, on_api_exhaustion="pause",
                                       response_schema={"schema": {"type": "array"}})
                 with patch.object(client, "failover", create=True, return_value=False) as switch, \
-                        patch("generate_script.pause_for_operator", return_value=False) as pause:
+                        patch_family((badigadi_llm, generate_script), 'pause_for_operator', return_value=False) as pause:
                     result = call_llm_for_entries(client, "qwen4", "System", "Hello", params,
                                                   "effort.log", "fixture", attempt_observer=attempts.append)
                 self.assertEqual([], result)
@@ -181,7 +184,7 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                         reasoning_effort="high", api_retry_limit=1,
                         on_api_exhaustion="pause", response_schema={"schema": {"type": "array"}})
                     with patch.object(client, "failover", create=True, return_value=False) as switch, \
-                            patch("generate_script.pause_for_operator", return_value=False) as pause:
+                            patch_family((badigadi_llm, generate_script), 'pause_for_operator', return_value=False) as pause:
                         result = call_llm_for_entries(
                             client, "qwen4", "System", "Hello", params,
                             "effort.log", "fixture", attempt_observer=attempts.append)
@@ -210,7 +213,7 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                 with self.subTest(case=label, charset=charset, budget=budget), \
                         httpx2.Client(transport=httpx2.MockTransport(respond)) as http, \
                         llm_provider.apply_script_split_policy(), patch("time.sleep"), \
-                        patch("generate_script.pause_for_operator", return_value=False) as pause, \
+                        patch_family((badigadi_llm, generate_script), 'pause_for_operator', return_value=False) as pause, \
                         redirect_stdout(io.StringIO()):
                     primary, standby = [
                         llm_provider.OpenAI(base_url=f"https://{name}.invalid/v1", api_key="fixture",
@@ -251,7 +254,7 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
 
             with httpx2.Client(transport=httpx2.MockTransport(respond)) as http, \
                     llm_provider.apply_script_split_policy(), patch("time.sleep"), \
-                    patch("generate_script.pause_for_operator", return_value=False) as pause, \
+                    patch_family((badigadi_llm, generate_script), 'pause_for_operator', return_value=False) as pause, \
                     redirect_stdout(io.StringIO()):
                 primary, standby = [
                     llm_provider.OpenAI(base_url=f"https://{name}.invalid/v1", api_key="fixture",

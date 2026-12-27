@@ -4,7 +4,7 @@ import re
 import unittest
 from unittest.mock import patch
 from dialogue_spans import spoken_spans
-from generate_script import _safe_cut_points
+from badigadi_source_chunks import _safe_cut_points
 
 
 class SafeCutSweepTests(unittest.TestCase):

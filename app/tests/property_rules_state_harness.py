@@ -244,7 +244,7 @@ class IsolatedAppSession:
                         self._stack.enter_context(patch.object(mod, attr, moved))
             if mod_vars.get("project_manager") is orig_manager:
                 self._stack.enter_context(patch.object(mod, "project_manager", self.manager))
-            if mod.__name__ == "generate_script" and "get_response_log_path" in mod_vars:
+            if mod.__name__ in ("generate_script", "badigadi_artifacts", "badigadi_llm") and "get_response_log_path" in mod_vars:
                 self._stack.enter_context(patch.object(
                     mod,
                     "get_response_log_path",

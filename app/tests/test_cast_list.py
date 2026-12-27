@@ -15,6 +15,10 @@ from unittest.mock import patch
 
 import cast_list
 from three_pass_generate import get_prepared_source
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 # Mojibake the shared source repair fixes ("Itâ€™s" -> "It’s"), so the prepared
 # text differs from the file and a CLI that sent the raw file would be caught.
@@ -130,7 +134,7 @@ class CastListTest(unittest.TestCase):
         self.assertFalse(os.path.exists(out))
 
     def test_unparseable_reply_writes_nothing(self):
-        with patch("generate_script.get_response_log_path", return_value=os.path.join(self.dir, "responses.log")):
+        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(self.dir, "responses.log")):
             code, out = self.run_main(_Client(content="Here are the characters: Holmes."))
         self.assertEqual(1, code)
         self.assertFalse(os.path.exists(out))
@@ -158,8 +162,7 @@ class CastListTest(unittest.TestCase):
              ("THE INSPECTOR", "A CLERK", "more than one character claims it"),
              ("UNKNOWN", "A CLERK", "narration, UNKNOWN and groups stay separate speakers")],
             legacy_dropped)
-        with patch("generate_script.get_response_log_path",
-                   return_value=os.path.join(self.dir, "responses.log")), \
+        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(self.dir, "responses.log")), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             code, out = self.run_main(_Client(content=json.dumps(reply)))
         self.assertEqual(0, code, printed.getvalue())
@@ -203,8 +206,7 @@ class CastListTest(unittest.TestCase):
                 patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
                 patch("llm_provider.make_run_client",
                       return_value=_Client(content=json.dumps(reply, ensure_ascii=False))), \
-                patch("generate_script.get_response_log_path",
-                      return_value=os.path.join(self.dir, "responses.log")), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(self.dir, "responses.log")), \
                 contextlib.redirect_stdout(ascii_stdout):
             code = cast_list.main([self.source, "--out", non_ascii_out, "--no-incremental"])
             ascii_stdout.flush()
@@ -245,8 +247,7 @@ class CastListTest(unittest.TestCase):
         with patch("config_settings.load_app_config", return_value={}), \
                 patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
                 patch("llm_provider.make_run_client", return_value=_PartialClient()), \
-                patch("generate_script.get_response_log_path",
-                      return_value=os.path.join(self.dir, "responses.log")), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(self.dir, "responses.log")), \
                 contextlib.redirect_stdout(partial_stdout):
             p_code = cast_list.main([partial_src, "--out", partial_out, "--incremental",
                                      "--source-chars", str(len(w1))])
@@ -268,8 +269,7 @@ class CastListTest(unittest.TestCase):
                 patch("llm_provider.make_run_client",
                       return_value=_Client(content=json.dumps([{"name": "JOSÉ", "aliases": []}],
                                                               ensure_ascii=False))), \
-                patch("generate_script.get_response_log_path",
-                      return_value=os.path.join(self.dir, "responses.log")), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(self.dir, "responses.log")), \
                 contextlib.redirect_stdout(cp_notice_stdout):
             cp_code = cast_list.main([cp_src, "--out", cp_out, "--no-incremental"])
             cp_notice_stdout.flush()
@@ -309,8 +309,7 @@ class CastListTest(unittest.TestCase):
                 with patch("config_settings.load_app_config", return_value=err_cfg), \
                         patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
                         patch("llm_provider.make_run_client", return_value=err_client), \
-                        patch("generate_script.get_response_log_path",
-                              return_value=os.path.join(self.dir, "responses.log")), \
+                        patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(self.dir, "responses.log")), \
                         err_patch, contextlib.redirect_stdout(err_stdout):
                     err_code = cast_list.main([self.source, "--out", os.path.join(self.dir, "err.json"), *err_args])
                     err_stdout.flush()

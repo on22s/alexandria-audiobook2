@@ -3204,7 +3204,7 @@ class MarkEntriesTest(_ScannerTestCase):
         self._assert_continuation_map(("I can wait here.", "We can stay.", "We can go now."), True)
 
     def test_splitting_a_paragraph_does_not_create_a_continuation(self):
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         speech = ("I can help.", "We could stay low.", "You must wait.")
         for parts in (("Lift the pin.", "We could stay low.", "A guard bolted the door."), speech):
@@ -7969,7 +7969,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             self.assertFalse(dialogue_spans.is_quote_reporting_tag(clause), clause)
 
     def test_mixed_close_checks_the_object_and_the_reply_before_allowing_cuts(self):
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         lead = '"Oh\n"m" Fine," Nell said. "Wait at the ferry.\n\n"The “rigging" '
         for tag, reply, tail, release in (
@@ -8000,7 +8000,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 self.assertEqual([end, end + 1] if release else [], [n for n in cuts if end <= n <= end + 1])
 
     def test_mixed_close_follows_each_punctuated_reply_to_its_end(self):
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         lead = '"Ah\n"q" Yes," Maren said. "Stand by the bridge.\n\n"The “turnstile" '
 
@@ -8057,7 +8057,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     self.assertEqual([75, 76] if release else [], [c for c in cuts if c in (75, 76)])
 
     def test_a_title_period_cannot_end_a_reply_attribution(self):
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" she said.\n\n'
         anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
@@ -8088,7 +8088,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                             self.assertEqual(read_map(rows, source), actual)
 
     def test_every_dotted_title_is_read_before_a_reply_attribution_ends(self):
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" she said.\n\n'
         anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
@@ -8123,7 +8123,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                             self.assertEqual(read_map(rows, source), actual)
 
     def test_a_quote_that_is_the_subject_of_the_tail_keeps_the_mixed_span(self):
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" she said.\n\n'
         anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
@@ -8249,7 +8249,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
 
     def _read_split(self, report, reply, separator=" "):
         """The map, spans and cuts for one report and one reply paragraph."""
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         quote, _, tail = reply.partition('" ')
         source = f"{self._REPLY_LEAD}{separator}{report}\n\n{reply}"
@@ -9068,7 +9068,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                          _spoken_texts(source))
 
     def test_a_guillemet_reprise_after_a_nested_quote_keeps_the_whole_speech(self):
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
 
         for nested in ("“va-t'en”", ": “Va-t'en.”", '"va-t\'en"', "“va” et “viens”"):
             for nl in self.LINE_BREAKS:
@@ -9167,7 +9167,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
     def test_callers_see_real_speech_and_unswallowed_narration(self):
         # mark_entries, _safe_cut_points and get_attribution_tag_proofs all
         # read spoken_spans.
-        from generate_script import _safe_cut_points
+        from badigadi_source_chunks import _safe_cut_points
         from pass_quality import get_attribution_tag_proofs
 
         guillemet = "«Hello\nThen she said «Goodbye» and left."

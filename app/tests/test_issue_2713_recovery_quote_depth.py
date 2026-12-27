@@ -29,6 +29,10 @@ from three_pass_generate import three_pass_checkpoint_path
 from tests import test_recovery_validation_matrix as matrix
 from tests import test_script_recovery as recovery
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 DEPTH_KEY = "safety.generation.recovery_quote_depth_unknown"
 DEPTH_MESSAGE = ("This older checkpoint does not record whether this chunk starts inside a quotation, "
@@ -405,7 +409,7 @@ class DisplayedObjectRepairTests(unittest.TestCase):
                 finish_reason="stop")], usage=None)
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         with tempfile.TemporaryDirectory() as logs, \
-                patch("generate_script.get_response_log_path", return_value=os.path.join(logs, "responses.log")), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(logs, "responses.log")), \
                 contextlib.redirect_stdout(io.StringIO()):
             return tp._call_segment(client, "fixture", self.SOURCE, "Segment.", self.SOURCE, params,
                                     "SEGMENT", 0, None, quote_analysis=analyze_outer_quote_regions(self.SOURCE))

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+import badigadi_llm
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
@@ -86,7 +87,7 @@ def main():
                 client, llm.get("model_name"), source, args.chunk, len(chunks),
                 params, attempt_observer=attempts.append)
         else:
-            context = generate_script._build_chunk_context(
+            context = badigadi_llm._build_chunk_context(
                 args.chunk, len(chunks), None)
             entries = generate_script.call_llm_for_entries(
                 client, llm.get("model_name"), DEFAULT_SYSTEM_PROMPT,

@@ -21,6 +21,10 @@ import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
@@ -59,7 +63,7 @@ class DiagnosticRecordsCause(unittest.TestCase):
         quality = {"passed": False, "findings": [
             {"code": "spoken_not_named", "message": "Synthetic unnamed speaker"}],
             "metrics": {}}
-        with patch("generate_script.get_response_log_path", side_effect=OSError("synthetic")):
+        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=OSError("synthetic")):
             with merge_validation_into_diagnostics(client) as observe:
                 out = call_llm_for_entries(
                     client, "stub", "Synthetic system", "Synthetic prompt",

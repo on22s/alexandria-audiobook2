@@ -22,7 +22,9 @@ APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class LlmClientTimeoutTest(unittest.TestCase):
     def _sources(self):
-        for name in ("generate_script.py", "review_script.py", "core.py",
+        for name in ("generate_script.py", "badigadi_json_repair.py",
+                     "badigadi_source_chunks.py", "badigadi_artifacts.py",
+                     "badigadi_llm.py", "review_script.py", "core.py",
                      "find_nicknames.py", "generate_personas.py"):
             path = os.path.join(APP, name)
             if os.path.exists(path):

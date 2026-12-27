@@ -23,6 +23,9 @@ import three_pass_generate
 from config_settings import LLMConfig, get_llm_retry_delay_settings
 from routers import script as script_routes
 from tests.test_support import app_python_files
+import badigadi_artifacts
+import badigadi_llm
+from tests.refactor_patch_helpers import patch_family
 
 APP = Path(__file__).resolve().parent.parent
 FIELDS = ("retry_initial_delay_seconds", "retry_multiplier",
@@ -241,8 +244,7 @@ class RetryDelayConsumerTest(unittest.TestCase):
             spreads.append((low, high))
             return high
         with tempfile.TemporaryDirectory() as tmp, \
-                patch.object(generate_script, "get_response_log_path",
-                             return_value=str(Path(tmp, "responses.log"))), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "responses.log"))), \
                 patch.object(generate_script.time, "sleep", sleeps.append), \
                 patch.object(llm_provider.random, "uniform", uniform), \
                 redirect_stdout(io.StringIO()):

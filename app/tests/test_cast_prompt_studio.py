@@ -10,6 +10,10 @@ import cast_list
 import config_settings
 from tests import test_incremental_cast as fixtures
 from tests import test_prompt_preset_transactions_js as js_fixtures
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 PRESET = {'name': 'synthetic', 'whole_book_prompt': 'Find synthetic speakers. {literal JSON}\n',
           'incremental_prompt': 'Find supported synthetic aliases.\n'}
@@ -114,7 +118,7 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
             self.assertTrue(all(r['messages'][0]['content'].startswith(PRESET['incremental_prompt']) for r in client.requests))
             previous = out.read_bytes()
             refused = ['malformed'] * cast_list.MAX_ATTEMPTS
-            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                 client = fixtures.Client(refused * 2)
                 self.assertEqual(1, self.run_main(source, out, client, config=config))
                 self.assertEqual(previous, out.read_bytes())

@@ -26,6 +26,9 @@ import review_script as review
 import three_pass_generate as tp
 from review_startup import get_path_free_traceback, get_safe_error, get_safe_file_name, get_safe_load_error
 from validation_reporting import format_validation_findings, get_text_fingerprint
+import badigadi_llm
+import badigadi_artifacts
+from tests.refactor_patch_helpers import patch_family
 
 DIR_MARK = 'PrivDirMarkerQ7'
 SENTENCE = 'Zephyrine marmalade drifted over the cobalt harbour'
@@ -122,8 +125,7 @@ def run_task(task, root, command, worker):
         stack.enter_context(patch.object(core, '_stream_subprocess_to_logs', side_effect=stream))
         stack.enter_context(patch.object(core, '_llm_summarize_report', side_effect=AssertionError))
         # The raw request/response log is a local debug file, not a task log.
-        stack.enter_context(patch.object(generate_script, 'get_response_log_path',
-                                         side_effect=lambda name: str(root / 'debug' / name)))
+        stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(root / 'debug' / name)))
         (root / 'debug').mkdir(exist_ok=True)
         core.run_process(command, task)
     files = sorted(path for path in (root / 'logs').rglob('*') if path.is_file())
@@ -143,8 +145,7 @@ def run_three_pass(root, *, extra=(), client=None):
         stack.enter_context(patch.object(tp, 'load_app_config', return_value=CONFIG))
         stack.enter_context(patch.object(tp, 'ensure_ideal_settings',
                                          return_value=(None, {'context_length': 32768}, 'fixture')))
-        stack.enter_context(patch.object(generate_script, 'get_response_log_path',
-                                         side_effect=lambda name: str(root / name)))
+        stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(root / name)))
         stack.enter_context(redirect_stdout(out))
         stack.enter_context(redirect_stderr(out))
         try:
@@ -665,11 +666,11 @@ class FatalErrorTests(unittest.TestCase):
             source.write_text(text, encoding='utf-8')
             entries = [dict(speaker='NARRATOR', instruct='Neutral.', text=text)]
             with patch.object(sys, 'argv', ['generate_script.py', str(source), '--output', str(output)]), \
-                    patch.object(generate_script, 'get_runtime_data_dir', return_value=tmp), \
+                    patch_family((badigadi_artifacts, generate_script), 'get_runtime_data_dir', return_value=tmp), \
                     patch.object(generate_script, 'load_app_config', return_value=CONFIG), \
                     patch.object(generate_script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')), \
                     patch.object(generate_script, 'make_run_client', return_value=None), \
-                    patch.object(generate_script, 'process_chunk_adaptively', return_value=(entries, False)), \
+                    patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', return_value=(entries, False)), \
                     redirect_stdout(io.StringIO()) as out:
                 generate_script.main()
                 self.assertIn('Output saved to: saved.json', out.getvalue())
@@ -1007,7 +1008,7 @@ class BookTextLineTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(out), \
-                patch.object(generate_script, 'get_response_log_path', side_effect=lambda name: str(Path(tmp, name))):
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp, name))):
             entries = generate_script.call_llm_for_entries(
                 client, 'fixture', 'system', 'user', generate_script.LLMGenParams(), 'fixture.log', 'FIXTURE',
                 max_retries=1, validate_entries=lambda _entries: next(verdicts))
@@ -1033,7 +1034,7 @@ class BookTextLineTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(out), \
-                patch.object(generate_script, 'get_response_log_path', side_effect=lambda name: str(Path(tmp, name))):
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp, name))):
             generate_script.call_llm_for_entries(client, 'fixture', 'system', 'user',
                                                  generate_script.LLMGenParams(), 'fixture.log', 'SEGMENT',
                                                  max_retries=1)
@@ -1046,8 +1047,8 @@ class BookTextLineTests(unittest.TestCase):
 
     def test_retry_prompt_keeps_the_line_and_the_log_does_not(self):
         quality = {'passed': False, 'findings': [self.FINDING]}
-        prompt = generate_script._build_retry_feedback_message(quality)
-        log = generate_script._build_retry_feedback_message(quality, for_log=True)
+        prompt = badigadi_llm._build_retry_feedback_message(quality)
+        log = badigadi_llm._build_retry_feedback_message(quality, for_log=True)
         self.assertIn(f'source line={json.dumps(SENTENCE)}', prompt)
         self.assertIn(f'source line {get_text_fingerprint(SENTENCE)}', log)
         self.assertNotIn('Zephyrine', log)
@@ -1057,17 +1058,17 @@ class BookTextLineTests(unittest.TestCase):
                    'findings': [{'code': 'low_source_token_recall', 'value': 0.8, 'message': 'low'}],
                    'missing_source_spans': [{'start_token': 9, 'token_count': 7, 'unit': 'words',
                                              'preview': 'zephyrine marmalade drifted'}]}
-        prompt = generate_script._build_retry_feedback_message(quality)
-        log = generate_script._build_retry_feedback_message(quality, for_log=True)
+        prompt = badigadi_llm._build_retry_feedback_message(quality)
+        log = badigadi_llm._build_retry_feedback_message(quality, for_log=True)
         self.assertIn('the passage beginning "zephyrine marmalade drifted ..."', prompt)
         self.assertIn('the passage at word 9 (about 7 words)', log)
         self.assertNotIn('zephyrine', log)
 
     def test_findings_without_messages_are_named_by_code_in_the_log(self):
         quality = {'passed': False, 'findings': [{'code': 'fixture_code', 'source_line': SENTENCE}]}
-        self.assertIn(SENTENCE, generate_script._build_retry_feedback_message(quality))
+        self.assertIn(SENTENCE, badigadi_llm._build_retry_feedback_message(quality))
         self.assertEqual('findings: fixture_code',
-                         generate_script._build_retry_feedback_message(quality, for_log=True))
+                         badigadi_llm._build_retry_feedback_message(quality, for_log=True))
 
     def test_unparseable_answers_are_logged_by_length_and_fingerprint(self):
         cases = {'Response': f'Here is the text: {SENTENCE}',
@@ -1078,8 +1079,7 @@ class BookTextLineTests(unittest.TestCase):
                     message=SimpleNamespace(content=answer), finish_reason='stop')], usage=None))))
             out = io.StringIO()
             with self.subTest(label), tempfile.TemporaryDirectory() as tmp, redirect_stdout(out), \
-                    patch.object(generate_script, 'get_response_log_path',
-                                 side_effect=lambda name, tmp=tmp: str(Path(tmp, name))):
+                    patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name, tmp=tmp: str(Path(tmp, name))):
                 generate_script.call_llm_for_entries(
                     client, 'fixture', 'system', 'user', generate_script.LLMGenParams(),
                     'fixture.log', 'FIXTURE', max_retries=0)

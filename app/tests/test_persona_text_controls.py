@@ -4,6 +4,10 @@ import unittest
 from unittest.mock import patch
 from persona_validation import validate_persona_payload
 import script_preflight as preflight
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class PersonaTextControlTests(unittest.TestCase):
@@ -48,7 +52,7 @@ class PersonaTextControlTests(unittest.TestCase):
             message=SimpleNamespace(content=json.dumps(payload)),finish_reason='stop')],usage=None))
         client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         attempts=[]
-        with tempfile.TemporaryDirectory() as tmp,patch.object(generation,'get_response_log_path',return_value=str(Path(tmp)/'response.log')),contextlib.redirect_stdout(io.StringIO()) as output:
+        with tempfile.TemporaryDirectory() as tmp,patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp)/'response.log')),contextlib.redirect_stdout(io.StringIO()) as output:
             result=generation.call_llm_for_object(client,'fixture','Return persona JSON.','ALICE',
                 generation.LLMGenParams(),label="PERSONA ALICE",validate_object=validate_persona_payload,max_retries=0,attempt_observer=attempts.append)
             self.assertIn('U+001B',output.getvalue())

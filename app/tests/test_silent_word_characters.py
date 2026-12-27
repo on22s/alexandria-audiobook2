@@ -43,7 +43,7 @@ from pronunciation import (OccurrenceAnchorConflict, apply_pronunciation,
                            get_pronunciation_result,
                            get_pronunciation_text_digest,
                            validate_occurrence_pronunciation_rules)
-from generate_script import _get_boundary_overlap
+from badigadi_json_repair import _get_boundary_overlap
 from text_diff import get_comparison_words, word_diff
 from speaker_identity import (stabilize_speaker_identities,
                               _is_extended_person_name,

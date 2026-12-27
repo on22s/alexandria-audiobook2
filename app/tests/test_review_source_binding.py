@@ -13,6 +13,9 @@ from generate_script import LLMGenParams
 from literal_policy import bind_literal_policy, get_literal_policy
 import review_script as review
 from tests.test_pass_boundary_retry_regressions import client_for
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 def row(text, speaker='ALICE', **metadata):
@@ -653,7 +656,7 @@ class ReviewSourceBindingTests(unittest.TestCase):
         client, calls = client_for([(source, 'length'), ([row('Hello.')], 'stop'),
                                     ([row('Goodbye.')], 'stop')])
         client.switched = True
-        with patch('generate_script.split_failed_chunk', return_value=['Hello.', 'Goodbye.']), \
+        with patch_family((badigadi_llm, generate_script), 'split_failed_chunk', return_value=['Hello.', 'Goodbye.']), \
              redirect_stdout(io.StringIO()):
             output = review.review_batch(client, 'fixture', source, 1, 1,
                 LLMGenParams(max_tokens=100, hard_max_tokens=100), max_retries=0)

@@ -14,6 +14,10 @@ from cast_list import (_ATTESTATION_TOKEN_CACHE, _get_attestation_tokens, get_ca
                        get_cast_without_chance_joins)
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 YARD = "A MAN IN THE YARD"
 SHARED = "the two names share this label"
@@ -56,7 +60,7 @@ class ChanceJoinTests(unittest.TestCase):
             parts = [f"Window {index}. {text}\n\n" for index in range(len(windows))]
             source.write_text("".join(parts), encoding="utf-8")
             mode = ["--incremental", "--source-chars", str(len(parts[0]))] if len(windows) > 1 else ["--no-incremental"]
-            with patch("generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 self.log = io.StringIO()
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, *mode, "--no-strip-front-matter", output=self.log)

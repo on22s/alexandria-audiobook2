@@ -15,6 +15,10 @@ import generate_script as generation
 import review_script
 import three_pass_generate as three_pass
 from tests.test_support import can_symlink
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -30,7 +34,7 @@ class LlmBatchReviewRegressions(unittest.TestCase):
         client = NS(base_url='http://invalid.test', chat=NS(completions=NS(create=create)), failover=failover)
         params = generation.LLMGenParams(max_tokens=100, structured_output='off',
             api_retry_limit=5, on_api_exhaustion='pause')
-        with patch.object(generation, 'pause_for_operator', return_value=False) as pause, \
+        with patch_family((badigadi_llm, generate_script), 'pause_for_operator', return_value=False) as pause, \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual([], generation.call_llm_for_entries(client, 'model', 'sys', 'prompt',
                 params, 'review.log', 'test', max_retries=1))
@@ -58,7 +62,7 @@ class LlmBatchReviewRegressions(unittest.TestCase):
                                    ConnectionError('second'), response(good)])
         client = NS(base_url='http://invalid.test', chat=NS(completions=NS(create=create)))
         with tempfile.TemporaryDirectory() as folder, \
-             patch.object(generation, 'get_response_log_path', return_value=str(Path(folder, 'reply.log'))), \
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(folder, 'reply.log'))), \
              contextlib.redirect_stdout(io.StringIO()):
             result = generation.call_llm_for_entries(client, 'model', 'sys', 'prompt',
                 generation.LLMGenParams(max_tokens=100, temperature=.5, structured_output='off', api_retry_limit=3),
@@ -88,13 +92,13 @@ class LlmBatchReviewRegressions(unittest.TestCase):
             with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as folder:
                 invalid = [{**original[0], key: value}]
                 client = NS(base_url='http://invalid.test', chat=NS(completions=NS(create=lambda **kw: response(invalid))))
-                with patch.object(generation, 'get_response_log_path', return_value=str(Path(folder, 'reply.log'))), contextlib.redirect_stdout(io.StringIO()):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(folder, 'reply.log'))), contextlib.redirect_stdout(io.StringIO()):
                     self.assertIsNone(review_script.review_batch(client, 'model', original, 1, 1,
                         generation.LLMGenParams(max_tokens=100, structured_output='off'), max_retries=0))
                 self.assertEqual('NARRATOR', original[0]['speaker'])
         with tempfile.TemporaryDirectory() as folder:
             client = NS(base_url='http://invalid.test', chat=NS(completions=NS(create=lambda **kw: response(original))))
-            with patch.object(generation, 'get_response_log_path', return_value=str(Path(folder, 'reply.log'))), contextlib.redirect_stdout(io.StringIO()):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(folder, 'reply.log'))), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(original, review_script.review_batch(client, 'model', original, 1, 1,
                     generation.LLMGenParams(max_tokens=100, structured_output='off'), max_retries=0))
 

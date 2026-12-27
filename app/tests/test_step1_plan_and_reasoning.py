@@ -17,6 +17,10 @@ from llm_provider import SERVING_EFFORT_LEVELS
 from lmstudio_settings import TokenBudgetError
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 def _synthetic_mixed_dialogue_book(speakers, unquoted_run, rounds):
@@ -2061,7 +2065,7 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
             lambda _u, _n: [{"type": "NARRATOR", "text": self.CHUNK}]
         )
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(gs, "get_response_log_path", side_effect=lambda name: str(Path(tmp) / name)), \
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), \
              patch.object(tp, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
              patch.object(tp, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
              contextlib.redirect_stdout(io.StringIO()):

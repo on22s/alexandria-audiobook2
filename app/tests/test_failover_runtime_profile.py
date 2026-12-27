@@ -18,6 +18,10 @@ import review_script as review
 import find_nicknames as nick
 import generate_personas as personas
 import three_pass_generate as tp
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class RuntimeTransport(httpx2.BaseTransport):
@@ -69,8 +73,7 @@ class RuntimeBudgetProbe(unittest.TestCase):
             context_length=98304, max_tokens=12000, hard_max_tokens=12000,
             temperature=0, api_retry_limit=0)
         original_context = params.context_length
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch(
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', side_effect=lambda mode, *args, **kwargs: {
                     'available': True, 'loaded': True, 'context_length': 98304 if mode == 'remote' else 8192,
                     'parallel': 2 if mode == 'remote' else 1, 'runtime': 'lmstudio'}):
@@ -226,8 +229,7 @@ class RuntimeSwitchRaceTests(unittest.TestCase):
             'available': True, 'loaded': True, 'context_length': 8192, 'parallel': 1})
 
     def call(self, client, params, attempts=None):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)):
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)):
             return gs.call_llm_for_entries(client, 'remote', 'Narrate.', 'The room was quiet.',
                 params, 'fixture.log', 'RACE', max_retries=0,
                 attempt_observer=(attempts.append if attempts is not None else None))
@@ -242,7 +244,7 @@ class RuntimeSwitchRaceTests(unittest.TestCase):
             variant.failover({'category': 'rate_limited'})
             return real_create(*args, **kwargs)
         attempts = []
-        with self.status(), patch.object(gs, 'create_completion', side_effect=switch_then_dispatch):
+        with self.status(), patch_family((badigadi_llm, generate_script), 'create_completion', side_effect=switch_then_dispatch):
             entries = self.call(client, params, attempts)
         self.assertTrue(entries, 'the secondary must get a complete safe request')
         self.assertEqual('The room was quiet.', entries[0]['text'])
@@ -284,8 +286,7 @@ class RuntimeSwitchRaceTests(unittest.TestCase):
         source = [{'speaker': 'NARRATOR', 'text': 'The room was quiet.', 'instruct': ''}]
         original = copy.deepcopy(source)
         attempts = []
-        with self.status(), tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch.object(
+        with self.status(), tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch.object(
                 review, 'wait_for_vram_headroom', return_value=False) as admission:
             denied = review.review_batch(client, 'remote', source, 1, 1, params,
                 max_retries=0, attempt_observer=attempts.append)
@@ -293,8 +294,7 @@ class RuntimeSwitchRaceTests(unittest.TestCase):
         self.assertEqual(1, admission.call_count)
         self.assertEqual([], secondary.requests)
         self.assertEqual('request_admission', attempts[-1]['error_category'])
-        with self.status(), tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch.object(
+        with self.status(), tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch.object(
                 review, 'wait_for_vram_headroom', return_value=True) as admission:
             accepted = review.review_batch(client, 'remote', source, 1, 1, params, max_retries=0)
         self.assertEqual(source, accepted)
@@ -320,8 +320,7 @@ class RuntimeSwitchRaceTests(unittest.TestCase):
                 params = self.params()
                 params.user_prompt_template = '{context}\nTARGET\n{batch}'
                 attempts = []
-                with self.status(), tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                        side_effect=lambda name: str(Path(tmp) / name)), patch.object(
+                with self.status(), tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch.object(
                         review, 'wait_for_vram_headroom', return_value=True):
                     output = review.review_batch(client, 'remote', source, 1, 1, params,
                         max_retries=0, attempt_observer=attempts.append)
@@ -358,8 +357,7 @@ class RuntimeSwitchRaceTests(unittest.TestCase):
         params = self.params()
         params.segment_system_prompt = 'SEGMENT'
         resolutions = []
-        with self.status(), tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch.object(
+        with self.status(), tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch.object(
                 tp, '_rescue_prompt_fits', wraps=tp._rescue_prompt_fits) as fits:
             output = tp.rescue_chunk_with_context(client, 'remote', chunks, 1, params,
                 resolution_sink=resolutions, windows=(20000, 500), max_retries=0)
@@ -428,8 +426,7 @@ class NicknameRuntimeRecoveryTests(unittest.TestCase):
         original = copy.deepcopy(entries)
         expected = nick.collect_context(entries)[2]
         self.assertEqual(100, len(expected))
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch(
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
                 'context_length': 8192, 'parallel': 1}):
             aliases, evidence = nick.find_nicknames(client, 'remote', entries,
@@ -485,8 +482,7 @@ class PersonaDiscoveryRuntimeRecoveryTests(unittest.TestCase):
                 'llm_remote': configs[0], 'llm_local': configs[1]}, configs[0], 30)
         original = copy.deepcopy(entries)
         prompt = personas._build_batch_discovery_prompt(start, entries, ['ALICE', 'BOB'])
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch(
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
                 'context_length': 8192, 'parallel': 1}):
             characters = personas._discover_batch_characters(client, 'remote', prompt, entries, 7,
@@ -545,8 +541,7 @@ class PersonaAliasRuntimeRecoveryTests(unittest.TestCase):
                 'llm_remote': configs[0], 'llm_local': configs[1]}, configs[0], 30)
         original = copy.deepcopy(speakers)
         initial = {'ALICE': {'seed': 17}, 'HUMAN': {'alias_of': 'ALICE', 'seed': 23}}
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch(
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
                 'context_length': 8192, 'parallel': 1}):
             aliases = personas._resolve_aliases_batch(client, 'remote', speakers, list(initial),
@@ -619,8 +614,7 @@ class PersonaEvidenceRuntimeRecoveryTests(unittest.TestCase):
                 ref = {'name': 'ALICE', 'features': ['clue %d ' % i + 'x' * 900 for i in range(15)],
                        'sample_lines': ['Hello.']}
                 previews = []
-                with tempfile.TemporaryDirectory() as root, patch.object(
-                        gs, 'get_response_log_path', side_effect=lambda name: str(Path(root) / name)), \
+                with tempfile.TemporaryDirectory() as root, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(root) / name)), \
                      patch.object(gs.time, 'sleep'):
                     refs = Path(root) / 'refs'; refs.mkdir()
                     source = Path(personas._character_ref_path(str(refs), 'ALICE'))
@@ -672,8 +666,7 @@ class PersonaEvidenceRuntimeRecoveryTests(unittest.TestCase):
         previews = []
         with tempfile.TemporaryDirectory() as root, patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True,
-                'loaded': True, 'context_length': 4096, 'parallel': 1}), patch.object(
-                gs, 'get_response_log_path', side_effect=lambda name: str(Path(root) / name)):
+                'loaded': True, 'context_length': 4096, 'parallel': 1}), patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(root) / name)):
             refs = Path(root) / 'refs'; refs.mkdir()
             source = Path(personas._character_ref_path(str(refs), 'ALICE'))
             source.write_text(json.dumps(ref))
@@ -717,8 +710,7 @@ class PersonaEvidenceRuntimeRecoveryTests(unittest.TestCase):
         evidence = [('sample_lines', ' '.join(f'Sentence {i} describes a quiet evening.' for i in range(500))),
                     ('narrator_context', ' '.join(f'Alice observation {i} is calm.' for i in range(300)))]
         original = copy.deepcopy(evidence)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch(
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
                 'context_length': 8192, 'parallel': 1}), patch.object(personas.time, 'sleep'):
             published = Path(tmp) / 'persona.json'
@@ -887,8 +879,7 @@ class ThreePassInstructionRuntimeRecoveryTests(unittest.TestCase):
                      'next_context': {'speaker': 'BOB', 'text': f'Next {i}'}} for i in range(40)]
         original_contexts = copy.deepcopy(contexts)
         exhausted = []
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch(
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
                 'context_length': 8192, 'parallel': 1}):
             if kind == 'instruct':
@@ -965,8 +956,7 @@ class ThreePassPipelineRuntimeRecoveryTests(unittest.TestCase):
         params = gs.LLMGenParams(context_length=98304, max_tokens=12000, api_retry_limit=0,
             segment_system_prompt='SEGMENT', segment_user_prompt_template='SOURCE\n{chunk}',
             instruct_system_prompt='INSTRUCT', instruct_user_prompt_template='{batch}')
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: str(Path(tmp) / name)), patch(
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
                 'context_length': 8192, 'parallel': 1}):
             output = str(Path(tmp) / 'script.json')

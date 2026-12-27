@@ -36,9 +36,12 @@ from routers import script
 import generate_script
 import pass_quality
 import three_pass_generate as tp
-from generate_script import LLMGenParams, _build_retry_feedback_message
+from generate_script import LLMGenParams
+from badigadi_llm import _build_retry_feedback_message
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from validation_reporting import get_text_fingerprint
+import badigadi_json_repair
+from tests.refactor_patch_helpers import patch_family
 
 # Read through the modules so each test fails on its own where they are absent.
 SPAN_CHARS = 80
@@ -274,8 +277,7 @@ class SegmentLogLineTests(unittest.TestCase):
         rows = [spoken(LAMP), narrator(DAWN), narrator(WIND)]
         # Normal JSON repair already extracts complete objects. Force only
         # that parser to fail so the last-resort extractor and gate run.
-        with patch.object(generate_script, "get_json_array_parse_result",
-                          return_value=(None, {"method": "unparsed"})), contextlib.redirect_stdout(out):
+        with patch_family((badigadi_json_repair, generate_script), 'get_json_array_parse_result', return_value=(None, {"method": "unparsed"})), contextlib.redirect_stdout(out):
             result = tp.segment_chunk(scripted_client(rows), "m", SOURCE,
                                       LLMGenParams(segmentation="llm"), max_retries=0)
         self.assertEqual([], result)

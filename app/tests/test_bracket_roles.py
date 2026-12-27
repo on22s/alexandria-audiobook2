@@ -39,6 +39,9 @@ from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _
 from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS, get_deep_json_array
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 GOLDEN = Path(__file__).parent / "fixtures" / "bracket_roles_default_golden.json"
 ALL_SPEECH = dict.fromkeys(br.BRACKET_SHAPES, "speech")
@@ -1605,7 +1608,7 @@ class HtmlContextTests(unittest.TestCase):
         self.assertFalse(_paragraphs("<p><br></p>", self.ROLES))
         import compact_pass1 as compact
         mixed = "Mara waited.\n\n<input disabled>\n\n<audio muted>"
-        with patch("generate_script.call_llm_for_entries", return_value=[]) as request:
+        with patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', return_value=[]) as request:
             compact.segment_chunk_compact(None, "stub", mixed, params)
         self.assertIn("target lines 2, 3", request.call_args.args[2])
         self.assertIn("N2: <input disabled>", request.call_args.args[3])
@@ -1613,7 +1616,7 @@ class HtmlContextTests(unittest.TestCase):
         # A single newline still separates two choices. Attribute quotes
         # must survive the rebuild from the compact model's numbered labels.
         stacked = '<input title="Ready">\n<audio muted>'
-        with patch("generate_script.call_llm_for_entries", return_value=[]) as request:
+        with patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', return_value=[]) as request:
             compact.segment_chunk_compact(None, "stub", stacked, params)
         self.assertIn("target lines 1, 2", request.call_args.args[2])
         self.assertIn("N2: <audio muted>", request.call_args.args[3])

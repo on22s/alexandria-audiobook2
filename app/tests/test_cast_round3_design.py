@@ -13,6 +13,10 @@ from speaker_identity import get_speaker_identity_key as K
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
 from tests.test_speaker_identity import KEPT_GROUP_LABELS, ONE_PERSON_LABELS, is_group_before_3576
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 KAPPA_TEXT = "「行こう」と僕は言った。僕は笑った。「はい」と田中が言った。"
@@ -297,8 +301,7 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(text, encoding="utf-8")
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client(replies), "--incremental", "--source-chars", "18")
             self.assertEqual(0, code)
@@ -336,8 +339,7 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(text, encoding="utf-8")
             stdout = io.StringIO()
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client(replies), "--incremental", "--source-chars", "36", output=stdout)
             self.assertEqual(0, code)
@@ -372,8 +374,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         for tag, reply, text in refuse_cases:
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
                 client = Client([(json.dumps(reply, ensure_ascii=False), "stop"), good_fallback])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
                 self.assertEqual(good_fallback, cast)
                 self.assertEqual(2, attempts)
@@ -435,7 +436,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 log_path = Path(directory) / "responses.log"
                 source.write_text(source_text, encoding="utf-8")
                 stdout = io.StringIO()
-                with patch("generate_script.get_response_log_path", return_value=str(log_path)):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(log_path)):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([reply]), mode, output=stdout)
                 self.assertEqual(0, code)
@@ -460,8 +461,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(source_text, encoding="utf-8")
             stdout = io.StringIO()
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client([reply]), "--no-incremental", output=stdout)
             self.assertEqual(0, code)
@@ -479,8 +479,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(source_text, encoding="utf-8")
             stdout = io.StringIO()
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client([reply_mixed]), "--no-incremental", output=stdout)
             self.assertEqual(0, code)
@@ -496,8 +495,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         good_fallback = [{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}]
         with tempfile.TemporaryDirectory() as directory:
             client = Client([(json.dumps(bad_mapping), "stop"), good_fallback])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
             self.assertEqual(good_fallback, cast)
             self.assertEqual(2, attempts)
@@ -512,8 +510,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(text, encoding="utf-8")
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client(replies), "--incremental", "--source-chars", "28")
             self.assertEqual(0, code)
@@ -591,8 +588,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(source_text, encoding="utf-8")
                     stdout = io.StringIO()
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, Client([reply]), mode, output=stdout)
                     results[mode] = code
@@ -633,8 +629,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source.write_text(text, encoding="utf-8")
                     # Exhaust all 3 attempts with the multi-alias mapping -> refused (rc 1, no cast saved).
                     replies = [(json.dumps(bad_mapping, ensure_ascii=False), "stop")] * 3
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, Client(replies), mode)
                     self.assertEqual(1, code, f"{tag} ({mode}) must refuse 2+ distinct aliases")
@@ -643,8 +638,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(tag=tag, check="retry"), tempfile.TemporaryDirectory() as directory:
                 fallback = [{"name": "ALICE", "aliases": []}]
                 client = Client([(json.dumps(bad_mapping, ensure_ascii=False), "stop"), fallback])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
                 self.assertEqual(fallback, cast)
                 self.assertEqual(2, attempts)
@@ -700,8 +694,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(tag=tag, outcome="refused"), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(full_text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([w1_reply, w2_bad, w2_bad, w2_bad]),
                         "--incremental", "--source-chars", window_chars)
@@ -710,8 +703,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(tag=tag, outcome="retried"), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(full_text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([w1_reply, w2_bad, [{"name": "CAROL", "aliases": []}]]),
                         "--incremental", "--source-chars", window_chars)
@@ -725,8 +717,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(full_text, encoding="utf-8")
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out,
                     Client([(json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop")] * 3),
@@ -761,8 +752,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     replies = [(json.dumps(bad_mapping, ensure_ascii=False), "stop")] * 3
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, Client(replies), mode)
                     self.assertEqual(1, code, f"{tag} ({mode}) must refuse near-duplicate keys")
@@ -791,8 +781,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(tag=tag, outcome="refused"), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(full_text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([w1_reply, w2_bad, w2_bad, w2_bad]),
                         "--incremental", "--source-chars", window_chars)
@@ -801,8 +790,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(tag=tag, outcome="retried"), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(full_text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([w1_reply, w2_bad, [{"name": "CAROL", "aliases": []}]]),
                         "--incremental", "--source-chars", window_chars)
@@ -819,8 +807,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(full_text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([(json.dumps(chain), "stop")] * 3), "--no-incremental")
                 self.assertEqual(1, code, f"{tag} must refuse alias chain")
@@ -833,8 +820,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
                 (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
             ]
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client(replies), "--incremental", "--source-chars", window_chars)
             self.assertEqual(0, code)
@@ -856,8 +842,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [{"name": "ALICE", "aliases": []}, {"name": "CAROL", "aliases": []}],
                 (json.dumps({"ALICE": ["ALLY"], "BOB": ["ROBERT"], "CAROL": []}), "stop"),
             ]
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client(replies), "--incremental", "--source-chars", window_chars)
             self.assertEqual(0, code)
@@ -893,8 +878,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(case=tag), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(full_text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([w1_reply, w2_bad, w2_bad, w2_bad]),
                         "--incremental", "--source-chars", window_chars)
@@ -913,8 +897,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     [{"name": "ALICE", "aliases": ["ALLY", "AL"]}, {"name": "CAROL", "aliases": []}],
                     (json.dumps(w2_q2), "stop"),
                 ]
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client(replies), "--incremental", "--source-chars", window_chars)
                 self.assertEqual(0, code)
@@ -931,8 +914,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 (json.dumps({"SPEAKERS": ["ALICE"], "OTHERS": ["BOB"]}), "stop"),
                 fallback,
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 _, _, attempts = cast_list.request_cast_list(unattested_client, "fixture", text, 1000)
             self.assertEqual(2, attempts)
             unattested_prompt = unattested_client.requests[1]["messages"][0]["content"]
@@ -945,8 +927,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 (json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop"),
                 fallback,
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 _, _, attempts = cast_list.request_cast_list(aliases_client, "fixture", text, 1000)
             self.assertEqual(2, attempts)
             aliases_prompt = aliases_client.requests[1]["messages"][0]["content"]
@@ -973,8 +954,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source.write_text(text, encoding="utf-8")
                     replies = [(raw_reply, "stop")] * 3
                     client = Client(replies)
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, client, mode)
                     self.assertEqual(1, code, f"{tag} in {mode} must be refused")
@@ -995,8 +975,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source.write_text(text, encoding="utf-8")
                     replies = [(raw_reply, "stop")] * 3
                     client = Client(replies)
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, client, mode)
                     self.assertEqual(1, code, f"{tag} in {mode} must be refused")
@@ -1012,8 +991,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     replies = [(raw_reply, "stop")] * 3
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         codes.append(inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, Client(replies), mode))
             self.assertEqual(codes[0], codes[1], f"contested cycle must be order-independent in {mode}")
@@ -1025,8 +1003,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(text + " Carol waved.", encoding="utf-8")
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client([(contested_non_cycle, "stop")]), "--no-incremental")
             self.assertEqual(0, code)
@@ -1036,8 +1013,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(text, encoding="utf-8")
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client([(benign_cycle, "stop")]), "--no-incremental")
             self.assertEqual(0, code)
@@ -1047,8 +1023,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(text + " Carol waved.", encoding="utf-8")
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client([(lollipop, "stop")] * 3), "--no-incremental")
             self.assertEqual(1, code)
@@ -1066,8 +1041,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [{"name": "THE FAMILY", "aliases": ["ALICE"]}, {"name": "CAROL", "aliases": []}],
                 (json.dumps({"ALICE": ["THE FAMILY"], "CAROL": []}), "stop"),
             ]
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, Client(replies), "--incremental", "--source-chars", window_chars)
             self.assertEqual(0, code)
@@ -1091,8 +1065,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([(bad_raw, "stop"), valid])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual(0, code)
                     self.assertEqual(2, len(client.requests))
@@ -1103,8 +1076,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([(bad_raw, "stop")] * 3)
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual(1, code)
                     self.assertEqual(3, len(client.requests))
@@ -1129,8 +1101,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(f"Then {label} met Alice and Clara.", encoding="utf-8")
                 client = Client([rows] * 3)
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client)
                 self.assertEqual(0, code)
                 self.assertEqual(1, len(client.requests))
@@ -1167,8 +1138,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(first + second, encoding="utf-8")
                 client = Client([previous, rows, rows, rows])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", str(len(first)))
                 self.assertEqual(1, code)
@@ -1231,8 +1201,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(first + cross_text, encoding="utf-8")
                 client = Client([previous, cross_rows, cross_rows, cross_rows])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", str(len(first)))
                 self.assertEqual(0, code)
@@ -1313,8 +1282,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(first + second, encoding="utf-8")
                     client = Client([previous, reply, reply, reply])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, client, "--incremental", "--source-chars", str(len(first)))
                     self.assertEqual(0, code)
@@ -1469,8 +1437,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(first + second, encoding="utf-8")
                     client = Client([previous, rows, previous] if recover else [previous, rows, rows, rows])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
                             self, source, out, client, "--incremental", "--source-chars", str(len(first)))
                     if recover:
@@ -1549,7 +1516,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text("".join(part.ljust(60) + "\n\n" for part in parts), encoding="utf-8")
             client = Client([*first, group, bad, retry])
-            with patch("generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", "62")
             self.assertEqual(0, code)
@@ -1666,8 +1633,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([rows])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual((int(not expected), bool(expected)), (code, out.exists()))
                     if expected:
@@ -1697,8 +1663,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         text = "Then the guards met Clara.\n\nThen Bob met Clara and Nadia."
         disputed = [{"name": "BOB", "aliases": ["CLARA"]}, *reply]
         client = Client([first, disputed, reply, reply])
-        with tempfile.TemporaryDirectory() as directory, patch(
-                "generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+        with tempfile.TemporaryDirectory() as directory, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
             cast, windows, _ = cast_list.request_incremental_cast(
                 client, "fixture", text, 29, 8000, report=lambda message: None)
         self.assertEqual(expected, cast)
@@ -1728,8 +1693,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text("".join(part.ljust(78) + "\n\n" for part in parts), encoding="utf-8")
                 client = Client([first, dispute, reply, reply])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", "80")
                 self.assertEqual((0, 3, True), (code, len(client.requests), out.exists()))
@@ -1760,8 +1724,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([rows] * 3)
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     if is_plural:
                         self.assertEqual(1, code)
@@ -1797,8 +1760,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([rows] * 3)
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual(0, code)
                     self.assertEqual(1, len(client.requests))
@@ -1866,7 +1828,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             log_path = Path(directory) / "responses.log"
             source.write_text("Then Alice spoke.", encoding="utf-8")
             client = Client([[{"name": "ALICE", "aliases": ["NARRATOR", "GHOST"]}]])
-            with patch("generate_script.get_response_log_path", return_value=str(log_path)):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(log_path)):
                 code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--no-incremental")
             self.assertEqual(0, code)
             log_text = log_path.read_text(encoding="utf-8")
@@ -1939,8 +1901,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 retry_reply = [{"name": "THE GUARDS", "aliases": ["CLARA", "EVE"]}]
                 replies = [w1, [guards, clara], retry_reply] if clarified else [w1, [guards, clara], [guards, clara], [guards, clara]]
                 client = Client(replies)
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", str(width))
                 if clarified:
@@ -2046,8 +2007,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(text, encoding="utf-8")
                 client = Client([rows] * 3)
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--incremental")
                 self.assertEqual(0, code)
                 self.assertEqual(1, len(client.requests))
@@ -2137,8 +2097,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(text, encoding="utf-8")
                 client = Client([rows, rows, rows])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--incremental")
                 self.assertEqual(1, code)
                 self.assertEqual(3, len(client.requests))
@@ -2159,8 +2118,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text("".join(blocks), encoding="utf-8")
                 client = Client([w1_reply, w2_reply, w3_reply, w3_reply, w3_reply])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", str(width))
                 saved = json.loads(out.read_bytes()) if out.exists() else None
@@ -2245,8 +2203,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                         source.write_text(s3_text, encoding="utf-8")
                         client = Client([rows] * 3)
-                        with patch("generate_script.get_response_log_path",
-                                   return_value=str(Path(directory) / "responses.log")):
+                        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                             code_f = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                         self.assertEqual(0, code_f)
                         self.assertEqual(1, len(client.requests))
@@ -2272,8 +2229,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(s3_text, encoding="utf-8")
             client = Client([unattested_contest] * 3)
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code_u = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--incremental")
             self.assertEqual(1, code_u)
             self.assertEqual(3, len(client.requests))
@@ -2436,8 +2392,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([bad_rows, bad_rows, bad_rows])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual(1, code, f"{tag} in {mode} must be refused")
                     self.assertEqual(3, len(client.requests))
@@ -2455,8 +2410,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             w2_bad = [{"name": "ALICE", "aliases": ["BOB"]}, {"name": "CAROL", "aliases": []}]
             w2_fixed = [{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}, {"name": "CAROL", "aliases": []}]
             client = Client([w1_reply, w2_bad, w2_fixed])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", str(len(w1)))
             self.assertEqual(0, code)
@@ -2493,8 +2447,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [{"name": "THE WOMEN", "aliases": ["CAROL"]}],
                 [{"name": "THE WOMEN", "aliases": ["CAROL"]}],
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", str(len(w1_c)))
             self.assertEqual(1, code)
@@ -2550,8 +2503,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [{"name": "ALICE", "aliases": ["CAROL"]}],
                 [{"name": "ALICE", "aliases": ["CAROL"]}],
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", str(len(w1_n1)))
             self.assertEqual(1, code)
@@ -2572,8 +2524,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [{"name": "ALICE", "aliases": ["BOB"]}],
                 [{"name": "BOB", "aliases": ["CAROL"]}],
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", str(len(w1_n3)))
             self.assertEqual(1, code)
@@ -2592,8 +2543,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [{"name": "ALICE", "aliases": ["BOB", "CAROL"]}],
                 [{"name": "ALICE", "aliases": ["BOB", "CAROL"]}],
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", str(len(w1_n4)))
             self.assertEqual(1, code)
@@ -2608,8 +2558,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             source.write_text(w1_n17 + w2_n17, encoding="utf-8")
             w2_rows = [{"name": "CAROL", "aliases": ["ALICE"]}, {"name": "ALICE", "aliases": ["DAVE"]}]
             client = Client([[{"name": "ALICE", "aliases": ["THE WOMEN"]}], w2_rows, w2_rows, w2_rows])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", str(len(w1_n17)))
             self.assertEqual(1, code)
@@ -2689,8 +2638,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(case_text, encoding="utf-8")
                     client = Client([bad_rows, bad_rows, bad_rows])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual(1, code)
                     self.assertEqual(3, len(client.requests))
@@ -2714,8 +2662,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(case_text, encoding="utf-8")
                     client = Client([ok_rows])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual(0, code)
                     self.assertEqual(1, len(client.requests))
@@ -2777,8 +2724,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             with self.subTest(case=ok_tag), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, Client([ok_rows] * 3), "--no-incremental")
                 self.assertEqual(0, code, f"{ok_tag} should be accepted")
 
@@ -2797,8 +2743,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, Client([valid_rows]), mode)
                 self.assertEqual(0, code)
                 saved = json.loads(out.read_text(encoding="utf-8"))
@@ -2834,7 +2779,7 @@ class CastWindowContractTests(unittest.TestCase):
         client = Client([("broken", "stop"), (json.dumps(rows), None)])
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "responses.log"
-            with patch("generate_script.get_response_log_path", return_value=str(log)):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(log)):
                 try:
                     result, _, attempts = cast_list.request_cast_list(client, "fixture-model", text, 731)
                 except cast_list._CastReplyInterrupted:
@@ -2980,8 +2925,7 @@ class CastWindowContractTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([rows] * 3)
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     if expect_refused:
                         self.assertEqual((1, 3, False), (code, len(client.requests), out.exists()))
@@ -3017,8 +2961,7 @@ class CastWindowContractTests(unittest.TestCase):
                         source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                         source.write_text(text, encoding="utf-8")
                         client = Client([order])
-                        with patch("generate_script.get_response_log_path",
-                                   return_value=str(Path(directory) / "responses.log")):
+                        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                             code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                         self.assertEqual((0, True), (code, out.exists()))
                         saved = json.loads(out.read_bytes())["cast"]
@@ -3049,8 +2992,7 @@ class CastWindowContractTests(unittest.TestCase):
                         source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                         source.write_text(text, encoding="utf-8")
                         client = Client([order])
-                        with patch("generate_script.get_response_log_path",
-                                   return_value=str(Path(directory) / "responses.log")):
+                        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                             code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                         self.assertEqual((0, True), (code, out.exists()))
                         saved = json.loads(out.read_bytes())["cast"]
@@ -3114,8 +3056,7 @@ class CastWindowContractTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text("".join(part.ljust(178) + "\n\n" for part in parts), encoding="utf-8")
                 client = Client(replies)
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", "180")
                 self.assertEqual((0, True), (code, out.exists()), tag)
@@ -3139,8 +3080,7 @@ class CastWindowContractTests(unittest.TestCase):
                 [{"name": "CLARA", "aliases": ["NADIA"]}, {"name": "DORA", "aliases": ["FAY"]},
                  {"name": "THE GUARDS", "aliases": ["EVE"]}],
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", "180")
             self.assertEqual((0, True), (code, out.exists()))
@@ -3212,8 +3152,7 @@ class CastWindowContractTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text("".join(part.ljust(178) + "\n\n" for part in sources), encoding="utf-8")
                 client = Client(replies)
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", "180")
                 self.assertEqual((0, True), (code, out.exists()), tag)
@@ -3236,8 +3175,7 @@ class CastWindowContractTests(unittest.TestCase):
                  {"name": "THE GUARDS", "aliases": ["EVE", "GINA"]}],
                 [clara_payload, {"name": "DORA", "aliases": ["FAY"]}, good_group],
             ])
-            with patch("generate_script.get_response_log_path",
-                       return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", "180")
             self.assertEqual((0, True), (code, out.exists()))
@@ -3359,8 +3297,7 @@ class CastWindowContractTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     client = Client([rows] * 3)
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     if expect_refused:
                         self.assertEqual((1, 3, False), (code, len(client.requests), out.exists()))
@@ -3526,8 +3463,7 @@ class CastWindowContractTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text("".join(part.ljust(218) + "\n\n" for part in parts), encoding="utf-8")
                 client = Client(replies)
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", "220")
                 self.assertEqual((0, True), (code, out.exists()), tag)
@@ -3554,8 +3490,7 @@ class CastWindowContractTests(unittest.TestCase):
                 source.write_text("".join(part.ljust(178) + "\n\n" for part in crowd_parts), encoding="utf-8")
                 client = Client([crowd_first, [{"name": "BOB", "aliases": [spelling]}, bad_group],
                                  [crowd_clarify, good_group], [crowd_clarify]])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", "180")
                 self.assertEqual((0, True), (code, out.exists()), tag)
@@ -3766,8 +3701,7 @@ class CastWindowContractTests(unittest.TestCase):
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text("".join(part.ljust(218) + "\n\n" for part in ds_parts), encoding="utf-8")
                 client = Client(replies)
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", "220")
                 self.assertEqual((0, True), (code, out.exists()), tag)
@@ -3795,8 +3729,7 @@ class CastWindowContractTests(unittest.TestCase):
                     [{"name": "CLARA", "aliases": ["NADIA"]}, good_group],
                     [{"name": "CLARA", "aliases": ["NADIA"]}],
                 ])
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, client, "--incremental", "--source-chars", "180")
                 self.assertEqual((0, True), (code, out.exists()), owner)
@@ -3898,7 +3831,7 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(" ".join(f"{name} spoke." for name in (label, *aliases, "CLARA")), encoding="utf-8")
             client = Client([rows])
-            with patch("generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
             return code, len(client.requests), load_cast(out)["alias_to_name"] if out.exists() else None
 
@@ -3926,7 +3859,7 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text("".join(parts), encoding="utf-8")
-            with patch("generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, mode, "--source-chars", str(len(parts[0])))
             data = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"cast": [], "provenance": {}}

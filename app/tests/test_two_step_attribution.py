@@ -8,6 +8,9 @@ import unittest
 
 from experiments.two_step_attribution import (entries_from_decisions,
                                               parse_decisions, build_provider)
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 FROZEN = [{"type": "NARRATOR", "text": "The room had gone cold."},
           {"type": "SPOKEN", "text": "Tell me the truth."},
@@ -54,8 +57,7 @@ class ValidationIsNotBypassed(unittest.TestCase):
         from response_codecs import FREEFORM_KEY
 
         validator = Mock(return_value={"passed": False})
-        with patch("generate_script.call_llm_for_entries",
-                   return_value=[{FREEFORM_KEY: NOTES}]) as stage1:
+        with patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', return_value=[{FREEFORM_KEY: NOTES}]) as stage1:
             provider = build_provider(mode="stage1_only")
             out = provider(None, "fixture-model", "system", "user", {},
                            frozen_batch=FROZEN, validate_entries=validator)

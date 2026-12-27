@@ -65,6 +65,7 @@ app/audiobookshelf_delivery.py	BLE001	aa853fe32f7c5bd5	get_library_items - Best-
 app/audiobookshelf_delivery.py	BLE001	023dca4ab2cd0597	send_preview - Boundary reports failure or records an unavailable result.
 app/audiobookshelf_delivery.py	S110	60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf	_download_candidate_digest, _fetch_item_detail, _post_snapshot, _read_json_limited, get_libraries - Best-effort cleanup preserves the primary outcome.
 app/audiobookshelf_delivery.py	S110	7c4a99582b096ae4	get_library_items - Best-effort cleanup preserves the primary outcome.
+app/badigadi_llm.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/benchmark_runner.py	B905	a36eaa5868d83685 a36eaa5868d83685	Preserve zip truncation until input lengths are checked.
 app/benchmark_runner.py	BLE001	4c12f35b2130f7df 4c12f35b2130f7df	_measure_llm_network_rtt, _rtt_probe_seconds - Optional network measurement uses a missing value.
 app/benchmark_worker_protocol.py	BLE001	22a825fcbe4edb5e	emit_benchmark_worker_result - Boundary reports failure or records an unavailable result.
@@ -376,7 +377,6 @@ app/generate_personas.py	BLE001	9fc71e4f94e7df5a f0670a7cda6063d6	_run_advanced_
 app/generate_personas.py	BLE001	0cc8a53d88128286 1a6e20f7f27071d8	_save_generated_preview - Boundary reports failure or records an unavailable result.
 app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
 app/generate_personas.py	BLE001	40706423a7f5669c	run_advanced_persona_generation - Boundary reports failure or records an unavailable result.
-app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
 app/gpu_progress.py	B905	3b02f4405de37831 5abf886d653afbd6	Preserve zip truncation until input lengths are checked.
 app/integration_corpus.py	BLE001	6a0eb31289f1282d	build_manifest - Boundary reports failure or records an unavailable result.

@@ -4,6 +4,9 @@ import math
 import unittest
 from unittest.mock import patch
 import generate_script as gs
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class RequestContextPreflightTests(unittest.TestCase):
@@ -38,7 +41,7 @@ class RequestContextPreflightTests(unittest.TestCase):
         params = gs.LLMGenParams(system_prompt='system', user_prompt_template='{context}\n{chunk}')
         expected = gs.build_chunk_request_prompt('The room was quiet.', 2, 2,
                                                 params.user_prompt_template, prior)
-        with patch.object(gs, 'call_llm_for_entries', return_value=[]) as call:
+        with patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', return_value=[]) as call:
             self.assertEqual([], gs.process_chunk(object(), 'model', 'The room was quiet.', 2, 2,
                                                  params, previous_entries=prior, max_retries=0))
         self.assertEqual(expected, call.call_args.args[3])

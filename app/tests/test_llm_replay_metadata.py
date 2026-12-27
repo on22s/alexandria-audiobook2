@@ -16,6 +16,10 @@ from openai import OpenAI
 import generate_script as gs
 import llm_provider as provider
 from tests import test_llm_request_log as request_tests
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class ReplayMetadataTests(unittest.TestCase):
@@ -100,8 +104,7 @@ class ReplayMetadataTests(unittest.TestCase):
             seen.append(request)
             raise httpx2.ReadTimeout('synthetic timeout', request=request)
         params = gs.LLMGenParams(max_tokens=4096, temperature=.4, api_retry_limit=1)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_effective_max_tokens',
-                side_effect=[4096, gs.TokenBudgetError('synthetic later admission refusal')]):
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_llm, generate_script), 'get_effective_max_tokens', side_effect=[4096, gs.TokenBudgetError('synthetic later admission refusal')]):
             result, _, attempts = self.run_sdk_call(tmp, handle, params)
             [prepared] = self.metadata(Path(tmp, 'llm_responses.requests.log'), 'REQUEST')
         self.assertEqual([], result)
@@ -174,7 +177,7 @@ class ReplayMetadataTests(unittest.TestCase):
                     lambda request: seen.append(json.loads(request.content)) or self.sdk_response()))) as sdk:
             client = provider.ConfiguredOpenAI(sdk, {'profile_option': True})
             params = gs.LLMGenParams(max_tokens=4096, temperature=.4)
-            with patch.object(gs, 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))), \
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))), \
                     patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}), contextlib.redirect_stdout(io.StringIO()):
                 result = gs.call_llm_for_entries(client, 'o3-mini', 'system', 'user', params,
                     'reply.log', 'ATTRIBUTE', max_retries=0, attempt_observer=attempts.append)
@@ -198,13 +201,11 @@ class ReplayMetadataTests(unittest.TestCase):
                 client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
                     create=lambda **kw: sent.append(kw) or reply)))
                 with contextlib.ExitStack() as stack:
-                    stack.enter_context(patch.object(gs, 'get_response_log_path',
-                                                    return_value=str(Path(tmp, 'reply.log'))))
+                    stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))))
                     stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}))
                     stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                     if failure == 'request':
-                        stack.enter_context(patch.object(gs, 'get_llm_request_log_metadata',
-                                                        side_effect=TypeError('synthetic metadata refusal')))
+                        stack.enter_context(patch_family((badigadi_llm, generate_script), 'get_llm_request_log_metadata', side_effect=TypeError('synthetic metadata refusal')))
                     else:
                         native_dumps = json.dumps
                         def dumping(value, *args, **kwargs):
@@ -212,7 +213,7 @@ class ReplayMetadataTests(unittest.TestCase):
                                 raise TypeError('synthetic response metadata refusal')
                             return native_dumps(value, *args, **kwargs)
                         stack.enter_context(patch.object(gs.json, 'dumps', side_effect=dumping))
-                    classify = stack.enter_context(patch.object(gs, 'classify_llm_error', wraps=gs.classify_llm_error))
+                    classify = stack.enter_context(patch_family((badigadi_llm, generate_script), 'classify_llm_error', wraps=gs.classify_llm_error))
                     result = gs.call_llm_for_entries(client, 'fixture', 'system', 'user',
                         gs.LLMGenParams(temperature=.4, api_retry_limit=2), 'reply.log',
                         'ATTRIBUTE', max_retries=0, attempt_observer=attempts.append)
@@ -238,9 +239,9 @@ class ReplayMetadataTests(unittest.TestCase):
                 sent, attempts = [], []
                 client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
                     create=lambda **kw: sent.append(kw) or Reply())))
-                with patch.object(gs, 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))), \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))), \
                         patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}), \
-                        patch.object(gs, 'classify_llm_error', wraps=gs.classify_llm_error) as classify, \
+                        patch_family((badigadi_llm, generate_script), 'classify_llm_error', wraps=gs.classify_llm_error) as classify, \
                         contextlib.redirect_stdout(io.StringIO()):
                     result = gs.call_llm_for_entries(client, 'fixture', 'system', 'user',
                         gs.LLMGenParams(temperature=.4, api_retry_limit=2), 'reply.log',
@@ -261,8 +262,7 @@ class ReplayMetadataTests(unittest.TestCase):
                                      finish_reason='stop')])
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply)))
         attempts = []
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                return_value=str(Path(tmp, 'reply.log'))), patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}), \
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))), patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}), \
                 contextlib.redirect_stdout(io.StringIO()):
             result = gs.call_llm_for_entries(client, 'fixture', 'system', 'user',
                 gs.LLMGenParams(temperature=.4), 'reply.log', 'ATTRIBUTE',
@@ -279,8 +279,7 @@ class ReplayMetadataTests(unittest.TestCase):
         import three_pass_generate as three
         attempts = []
         client, _ = request_tests.make_client([request_tests.SHIFTED])
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                return_value=str(Path(tmp, 'reply.log'))), patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}), \
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))), patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}), \
                 contextlib.redirect_stdout(io.StringIO()):
             result = gs.call_llm_for_entries(client, 'fixture', 'system', 'user',
                 gs.LLMGenParams(temperature=.4), 'reply.log', 'ATTRIBUTE', max_retries=0,
@@ -318,7 +317,7 @@ class ReplayMetadataTests(unittest.TestCase):
                                   'max_output_tokens': 1024, 'provider_extra_body': {'seed': 22}})
             stack.enter_context(patch('lmstudio_settings.get_current_status', return_value={
                 'available': True, 'loaded': True, 'context_length': 8192, 'parallel': 1}))
-            stack.enter_context(patch.object(gs, 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))))
+            stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, 'reply.log'))))
             stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_RUN_ID': ''}))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             params = gs.LLMGenParams(max_tokens=4096, hard_max_tokens=4096, context_length=16384,

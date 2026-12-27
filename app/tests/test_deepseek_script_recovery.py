@@ -15,6 +15,9 @@ import script_repair
 import source_repair_paths as sr
 import three_pass_generate as tp
 from tests.test_three_pass_generate import _client_returning, _load_orchestration_fixture_cast
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 class ScriptRecoveryTests(unittest.TestCase):
     def test_publication_failure_preserves_prior_bytes(self):
@@ -75,7 +78,7 @@ class ScriptRecoveryTests(unittest.TestCase):
         def process(*args,**kwargs):
             attempt={'length':len(args[2])};kwargs['attempt_observer'](attempt);attempt['outcome']='quality_rejected';return []
         def split(text): return [text[:len(text)//2],text[len(text)//2:]] if len(text)>1000 else None
-        with patch.object(gs,'process_chunk',side_effect=process),patch.object(gs,'split_failed_chunk',side_effect=split):
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', side_effect=process),patch_family((badigadi_llm, generate_script), 'split_failed_chunk', side_effect=split):
             gs.process_chunk_adaptively(object(),'fixture','x'*4000,1,1,gs.LLMGenParams(),attempt_observer=attempts.append)
         self.assertEqual([[1,1],[1,2],[2,1],[2,2]],[a['split_path'] for a in attempts if a['length']==1000])
         self.assertEqual('full',attempts[0]['phase'])

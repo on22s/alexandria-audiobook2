@@ -20,6 +20,9 @@ import llm_provider as lp
 from lmstudio_settings import get_active_llm_config
 from experiments import three_pass_vs_single as harness
 from tests.test_support import HANG_SECONDS, can_symlink
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -79,7 +82,7 @@ class GenerationModelBindingTests(unittest.TestCase):
         with patch.dict(os.environ,{'ALEXANDRIA_DATA_DIR':str(root)}),patch.object(sys,'argv',argv), \
              patch.object(module,'ensure_ideal_settings',return_value=(False,{'context_length':8192,'parallel':1},'CPU fixture')) as heal, \
              patch('llm_provider.make_llm_client',side_effect=create_client), \
-             patch.object(gs,'process_chunk_adaptively',side_effect=single_work), \
+             patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=single_work), \
              patch.object(tp,'instruct_batch',side_effect=instruct_work), \
              patch('attribution_adapter.check_adapter',return_value=(True,'')), \
              contextlib.redirect_stdout(io.StringIO()):

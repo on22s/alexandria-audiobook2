@@ -7,6 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import generate_personas as personas
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class PersonaProvenanceTests(unittest.TestCase):
@@ -80,7 +84,7 @@ class PersonaProvenanceTests(unittest.TestCase):
                 self.assertEqual(payload,result)
                 return result
             config={}
-            with patch.object(gs,'get_response_log_path',return_value=str(root/'response.log')), \
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(root/'response.log')), \
                  patch.object(personas,'call_llm_for_object',side_effect=actual_call), \
                  patch.object(personas,'validate_compiled_persona_payload',wraps=validate_compiled_persona_payload) as validate, \
                  patch.object(personas.time,'sleep'):

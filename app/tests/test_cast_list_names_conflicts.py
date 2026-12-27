@@ -10,6 +10,10 @@ from unittest.mock import patch
 import cast_list
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class CastAttestationTests(unittest.TestCase):
@@ -22,8 +26,7 @@ class CastAttestationTests(unittest.TestCase):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                 source.write_text(source_text, encoding="utf-8")
-                with patch("generate_script.get_response_log_path",
-                           return_value=str(Path(directory) / "responses.log")):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
                     code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, Client([reply]), mode)
                 self.assertEqual(0, code)
                 saved = json.loads(out.read_text(encoding="utf-8"))
@@ -42,7 +45,7 @@ class CastAttestationTests(unittest.TestCase):
                 log_path = Path(directory) / "responses.log"
                 source.write_text(source_text, encoding="utf-8")
                 stdout = io.StringIO()
-                with patch("generate_script.get_response_log_path", return_value=str(log_path)):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(log_path)):
                     code = inc_fixtures.IncrementalCastTests.run_main(
                         self, source, out, Client([reply]), mode, output=stdout)
                 self.assertEqual(0, code)
@@ -256,8 +259,7 @@ class CastReplyShapeAndRetryTests(unittest.TestCase):
         good_reply = [{"name": "ALICE", "aliases": []}]
         client = Client([(bad_reply, "stop"), good_reply])
         with tempfile.TemporaryDirectory() as directory, \
-                patch("generate_script.get_response_log_path",
-                      return_value=str(Path(directory) / "responses.log")):
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
             cast, _, attempts = cast_list.request_cast_list(client, "fixture", "Alice spoke.", 1000)
         self.assertEqual(good_reply, cast)
         self.assertEqual(2, attempts)
@@ -271,8 +273,7 @@ class CastReplyShapeAndRetryTests(unittest.TestCase):
         exact_limit = get_prompt_token_estimate([{"role": "user", "content": cast_list.PROMPT + "Alice spoke."}])
         tight_client = Client([(bad_reply, "stop"), good_reply])
         with tempfile.TemporaryDirectory() as directory, \
-                patch("generate_script.get_response_log_path",
-                      return_value=str(Path(directory) / "responses.log")):
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
             cast_tight, _, attempts_tight = cast_list.request_cast_list(
                 tight_client, "fixture", "Alice spoke.", 1000, limits={"max_input_tokens": exact_limit})
         self.assertEqual(good_reply, cast_tight)

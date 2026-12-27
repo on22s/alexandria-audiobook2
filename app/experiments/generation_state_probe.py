@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+import badigadi_llm
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
@@ -42,7 +43,7 @@ def main():
         top_p=generation.get("top_p", 0.8), top_k=generation.get("top_k"),
         min_p=generation.get("min_p"),
         presence_penalty=generation.get("presence_penalty", 0.0), seed=args.seed)
-    context = generate_script._build_chunk_context(args.chunk, len(chunks), None)
+    context = badigadi_llm._build_chunk_context(args.chunk, len(chunks), None)
     attempts = []
     started = time.time()
     entries = generate_script.call_llm_for_entries(

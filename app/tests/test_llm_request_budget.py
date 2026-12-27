@@ -10,6 +10,9 @@ from llm_request_budget import get_inherited_profile_limits, get_request_limits,
 from llm_provider import ConfiguredOpenAI, make_llm_client
 from lmstudio_settings import get_active_llm_config, get_effective_max_tokens, TokenBudgetError
 import three_pass_generate as tp
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class RequestBudgetTests(unittest.TestCase):
@@ -124,7 +127,7 @@ class RequestBudgetTests(unittest.TestCase):
         source='The gardener watered the flowers beside the wall.'
         entries=[{'speaker':'NARRATOR','text':source,'instruct':'Neutral.'}]
         params=LLMGenParams(max_input_tokens=10000)
-        with patch.object(gs,'call_llm_for_entries',return_value=entries):
+        with patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', return_value=entries):
             result=gs.process_chunk(None,'fixture',source,1,1,params)
         self.assertEqual(entries,result)
 

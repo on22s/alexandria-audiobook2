@@ -9,7 +9,6 @@ import sys
 import time
 from attribution_adapter import AdapterError
 from badigadi_artifacts import (
-    _rotate_log_if_large,
     build_final_generation_repair,
     build_generation_quality_manifest,
     clear_generation_checkpoint,
@@ -33,9 +32,6 @@ from badigadi_artifacts import (
 from badigadi_json_repair import (
     AdjacentArrayOverlapError,
     MAX_REPLY_JSON_DEPTH,
-    _extract_valid_json_objects,
-    _get_boundary_overlap,
-    _json_text_nesting_exceeds,
     clean_json_string,
     get_json_array_parse_result,
     load_reply_json,
@@ -44,11 +40,6 @@ from badigadi_json_repair import (
 )
 from badigadi_llm import (
     LLMGenParams,
-    _accept_near_miss,
-    _build_chunk_context,
-    _build_retry_feedback_message,
-    _is_near_miss_recall,
-    _report_near_miss,
     build_book_request_preflight,
     build_chunk_request_prompt,
     build_extra_body,
@@ -73,7 +64,6 @@ from badigadi_llm import (
     split_failed_chunk,
 )
 from badigadi_source_chunks import (
-    _safe_cut_points,
     fix_mojibake,
     get_preprocessed_source,
     get_valid_chunk_size,

@@ -25,7 +25,10 @@ if os.environ.get('SCRIPT_REPAIR_SOURCE'):
     spec = importlib.util.spec_from_file_location('repair_saved', os.environ['SCRIPT_REPAIR_SOURCE'])
     repair_saved = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(repair_saved)
+    import badigadi_artifacts, badigadi_llm
     gs.build_deterministic_repair = repair_saved.build_deterministic_repair
+    badigadi_artifacts.build_deterministic_repair = repair_saved.build_deterministic_repair
+    badigadi_llm.build_deterministic_repair = repair_saved.build_deterministic_repair
     tp.build_deterministic_repair = repair_saved.build_deterministic_repair
 
 

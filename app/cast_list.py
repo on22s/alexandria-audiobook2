@@ -1893,7 +1893,8 @@ def _get_name_answer(rows, known, new, content):
 
 def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason):
     """Keep model text in the private response log only, never the task log."""
-    from generate_script import _rotate_log_if_large, get_response_log_path
+    from badigadi_artifacts import _rotate_log_if_large
+    from generate_script import get_response_log_path
     try:
         # Keep one escaped line per entry, including unsupported JSON content parts.
         excerpt = (json.dumps(content[:MAX_LOGGED_REPLY_CHARS]) if isinstance(content, str)

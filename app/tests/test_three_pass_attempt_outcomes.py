@@ -16,6 +16,11 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams, get_effective_max_tokens
 from llm_provider import OpenAI
 from tests.test_three_pass_generate import _load_orchestration_fixture_cast
+import badigadi_artifacts
+import badigadi_json_repair
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 if os.environ.get('THREE_PASS_ATTEMPT_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_attempt_saved', os.environ['THREE_PASS_ATTEMPT_SOURCE'])
@@ -2198,7 +2203,7 @@ class ProviderSplitTests(unittest.TestCase):
                 return get_effective_max_tokens(*args, **kwargs)
 
             with self.subTest(failure=failure), contextlib.redirect_stdout(io.StringIO()), \
-                    patch('generate_script.get_effective_max_tokens', side_effect=budget), \
+                    patch_family((badigadi_llm, generate_script), 'get_effective_max_tokens', side_effect=budget), \
                     OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
                            http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
                 params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off',
@@ -2223,7 +2228,7 @@ class ProviderSplitTests(unittest.TestCase):
         refusal = RuntimeError('private account')
         refusal.status_code = 401
         refusal.body = {"code": "invalid_api_key"}
-        with patch('generate_script.create_completion', side_effect=refusal) as send, \
+        with patch_family((badigadi_llm, generate_script), 'create_completion', side_effect=refusal) as send, \
                 contextlib.redirect_stdout(io.StringIO()):
             rows = tp.segment_chunk_adaptively(None, 'fixture', self.source, params, attempt_sink=attempts)
         self.assertEqual([], rows)
@@ -2404,7 +2409,7 @@ class ProviderSplitTests(unittest.TestCase):
     def test_diagnostic_outage_records_all_rows_without_subdivision(self):
         params = LLMGenParams(max_tokens=500, segmentation='quotes', api_retry_limit=0)
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
-                patch('generate_script.create_completion', side_effect=ConnectionError('offline')) as send:
+                patch_family((badigadi_llm, generate_script), 'create_completion', side_effect=ConnectionError('offline')) as send:
             output = str(Path(tmp) / 'book.json')
             rows = tp.run_three_pass(None, 'fixture', '"First." "Second."', params, 6000,
                                      output_path=output, collect_all_failures=True)
@@ -2489,7 +2494,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
             # The sibling request log can be created, but the reply path is a directory.
             path = Path(tmp) / 'reply.log'
             path.mkdir()
-            with patch('generate_script.get_response_log_path', return_value=str(path)):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(path)):
                 failed = self.run_failure('Rain fell.', [(reply, 'stop')], temperature=0)
         attempt, = failed['attempts']
         self.assertTrue(attempt['response_log_error'])
@@ -2541,7 +2546,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         left, right = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
         good = json.dumps([{'type': 'NARRATOR', 'text': left}])
         truncated = ('[]', 'length')
-        with patch('generate_script.get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
+        with patch_family((badigadi_json_repair, generate_script), 'get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
             replies = [truncated] + [(good, 'stop')] * 5 + [truncated]
             failed = self.run_failure(left + '\n\n' + right, replies,
                                       temperature=0.2, hard_max_tokens=500)
@@ -2563,7 +2568,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
     def test_regex_salvage_reports_unresolved_repair_instead_of_parse_failure(self):
         # An unsupported Cyrillic letter in an otherwise Latin word.
         bad = json.dumps([{'type': 'NARRATOR', 'text': 'Ra\u0436n fell.'}], ensure_ascii=False)
-        with patch('generate_script.get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
+        with patch_family((badigadi_json_repair, generate_script), 'get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
             failed = self.run_failure('Rain fell.', [(bad, 'stop')] * 5, temperature=0.2)
         last = failed['attempts'][-1]
         self.assertTrue(last['parse_provenance']['salvage_used'])
@@ -2574,7 +2579,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         source = 'Mara waited. "Go now."'
         bad = json.dumps([{'type': 'SPOKEN', 'text': 'Mara waited.'},
                           {'type': 'NARRATOR', 'text': 'Go now.'}])
-        with patch('generate_script.get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
+        with patch_family((badigadi_json_repair, generate_script), 'get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
             failed = self.run_failure(source, [(bad, 'stop')] * 5, temperature=0.3)
         self.assertIn('Regex-salvaged response failed quality validation', self.log)
         self.assertEqual(['quote_region_misclassified'], failed['failure_codes'])
@@ -2755,7 +2760,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
     def test_provider_path_stays_in_local_checkpoint(self):
         from routers.script import build_recovery_detail
         with tempfile.TemporaryDirectory() as tmp:
-            with patch('generate_script.create_completion', side_effect=OSError(tmp)):
+            with patch_family((badigadi_llm, generate_script), 'create_completion', side_effect=OSError(tmp)):
                 failed = self.run_failure('Rain fell.', [], temperature=0)
             self.assertIn(tmp, failed['attempts'][0]['error'])
             detail = build_recovery_detail(self.checkpoint)

@@ -17,6 +17,10 @@ import cast_list
 from generate_script import LLMGenParams
 from three_pass_generate import build_attribute_request, get_attribute_sizing_request, get_cast_from_data, three_pass_fingerprint
 from attribution_prompt_variants import VARIANTS, build_variant_request
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class Client:
@@ -151,7 +155,7 @@ class IncrementalCastTests(unittest.TestCase):
             source.write_text(first + 'Le choeur et Mara.', encoding='utf8')
             choir = {'name': 'LE CHŒUR', 'aliases': []}
             client = Client([[choir], [{**choir, 'aliases': ['LE CHOEUR', 'MARA']}]])
-            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                 self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', str(len(first))))
             self.assertEqual(2, len(client.requests))
             self.assertEqual([{**choir, 'aliases': ['LE CHOEUR']}, {'name': 'MARA', 'aliases': []}],
@@ -163,7 +167,7 @@ class IncrementalCastTests(unittest.TestCase):
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
                 source.write_text('Alice, The Pilot.\n\nBob, The Cook.\n\n', encoding='utf8')
                 client = Client([ALICE, (bad, 'stop'), (json.dumps(ALICE), 'length'), BOB])
-                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                     self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '20'))
                 saved = json.loads(out.read_bytes())
                 self.assertEqual(ALICE + BOB, saved['cast'])
@@ -184,7 +188,7 @@ class IncrementalCastTests(unittest.TestCase):
                 private, diagnostic = Path(directory) / 'responses.log', Path(directory) / 'diagnostics.log'
                 client = Client([ALICE, ('[]', 'length'), (body, 'stop'), (body, 'stop'), BOB])
                 output = io.StringIO()
-                with patch('generate_script.get_response_log_path', return_value=str(private)) as log_path, \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(private)) as log_path, \
                         patch('review_startup.get_failure_log_path', return_value=diagnostic):
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
@@ -221,7 +225,7 @@ class IncrementalCastTests(unittest.TestCase):
                 client = Client([ALICE, first, ('[]', 'length'), (terminal, 'length'), BOB])
                 private, diagnostic = Path(directory) / 'responses.log', Path(directory) / 'diagnostics.log'
                 output = io.StringIO()
-                with patch('generate_script.get_response_log_path', return_value=str(private)), \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(private)), \
                         patch('review_startup.get_failure_log_path', return_value=diagnostic), \
                         patch.object(cast_list, 'parse_cast_list', wraps=cast_list.parse_cast_list) as parse:
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
@@ -257,7 +261,7 @@ class IncrementalCastTests(unittest.TestCase):
                 out.write_bytes(b'previous complete cast')
                 private, diagnostic = Path(directory) / 'responses.log', Path(directory) / 'diagnostics.log'
                 output = io.StringIO()
-                with patch('generate_script.get_response_log_path', return_value=str(private)), \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(private)), \
                         patch('review_startup.get_failure_log_path', return_value=diagnostic):
                     code = self.run_main(source, out, client, '--no-incremental', output=output)
                 self.assertEqual(1, code)
@@ -295,7 +299,7 @@ class IncrementalCastTests(unittest.TestCase):
                 output = io.StringIO()
                 mode = '--incremental' if category == 'server_error' else '--no-incremental'
                 private = Path(directory) / 'responses.log'
-                with patch('generate_script.get_response_log_path', return_value=str(private)):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(private)):
                     code = self.run_main(source, out, client, mode, '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
                 self.assertEqual(3 if failure == 'after-malformed' else 1, handle.call_count)
@@ -345,7 +349,7 @@ class IncrementalCastTests(unittest.TestCase):
                 private = Path(directory) / 'responses.log'
                 output = io.StringIO()
                 client = Client(replies)
-                with patch('generate_script.get_response_log_path', return_value=str(private)):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(private)):
                     self.assertEqual(1, self.run_main(source, out, client, mode, '--source-chars', '4', output=output))
                 self.assertEqual(len(replies), len(client.requests))
                 self.assertEqual(b'previous complete cast', out.read_bytes())
@@ -362,7 +366,7 @@ class IncrementalCastTests(unittest.TestCase):
             source, out, output = Path(directory) / 'book.txt', Path(directory) / 'cast.json', io.StringIO()
             source.write_text('Then the porter sat.\n\nThen Porter spoke up.\n\n', encoding='utf8')
             client = Client([porter, porter])
-            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                 self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '24', output=output))
             self.assertEqual((2, ['PORTER']), (len(client.requests), [row['name'] for row in json.loads(out.read_text(encoding='utf8'))['cast']]))
             self.assertIn('refused 1 unattested cast name(s)', output.getvalue())
@@ -380,7 +384,7 @@ class IncrementalCastTests(unittest.TestCase):
                 extra = ['--incremental', '--source-chars', '20']
                 if failure == 'identity':
                     extra += ['--source-sha256', '0' * 64]
-                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                     code = self.run_main(source, out, client, *extra)
                 self.assertNotEqual(0, code)
                 self.assertEqual(b'previous complete cast', out.read_bytes())
@@ -477,7 +481,7 @@ class IncrementalCastTests(unittest.TestCase):
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
                 source.write_text('Synthetic dialogue.', encoding='utf8')
                 out.write_bytes(b'previous complete cast')
-                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                     self.assertEqual(1, self.run_main(source, out, Client([(json.dumps(ALICE), reason)]), '--incremental'))
                 self.assertEqual(b'previous complete cast', out.read_bytes())
 
@@ -487,7 +491,7 @@ class IncrementalCastTests(unittest.TestCase):
             source.write_text('Alice, The Pilot.\n\nBob, The Pilot.\n\n', encoding='utf8')
             output = io.StringIO()
             client = Client([ALICE, [{'name': 'BOB', 'aliases': ['THE PILOT']}]])
-            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                 code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
             self.assertEqual(0, code)
             saved = json.loads(out.read_text(encoding='utf8'))
@@ -601,7 +605,7 @@ class IncrementalCastTests(unittest.TestCase):
 
                 client.chat.completions.create = with_usage
                 output = io.StringIO()
-                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'private')), \
                         patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
@@ -660,7 +664,7 @@ class IncrementalCastTests(unittest.TestCase):
 
                 client = Client(replies, change_source if case == 'changed' else None)
                 output = io.StringIO()
-                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'private')), \
                         patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
@@ -722,7 +726,7 @@ class IncrementalCastTests(unittest.TestCase):
                 out.write_bytes(previous)
                 partial = Path(str(out) + '.partial.json')
                 output = io.StringIO()
-                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'private')), \
                         patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
@@ -762,7 +766,7 @@ class IncrementalCastTests(unittest.TestCase):
 
             output = io.StringIO()
             with patch('utils.os.replace', side_effect=refuse_report), \
-                    patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                    patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'private')), \
                     patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
                 code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
             self.assertEqual(1, code)
@@ -785,7 +789,7 @@ class IncrementalCastTests(unittest.TestCase):
                 yield
 
             with patch.object(cast_list, 'file_lock', changed_lock), \
-                    patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                    patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'private')), \
                     patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
                 self.assertEqual(1, self.run_main(source, out, client, '--incremental', '--source-chars', '4'))
             self.assertEqual('changed while waiting', source.read_text(encoding='utf8'))
@@ -810,7 +814,7 @@ class IncrementalCastTests(unittest.TestCase):
                 [{'name': 'BOB', 'aliases': ['ALICE']}],
             ])
             stdout = io.StringIO()
-            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
                 code = self.run_main(source, out, client, '--incremental', '--source-chars', str(len(w1)), output=stdout)
             self.assertEqual(0, code, stdout.getvalue())
             saved = json.loads(out.read_text(encoding='utf-8'))
