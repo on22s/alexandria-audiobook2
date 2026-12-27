@@ -13,6 +13,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 import lmstudio_settings as settings
 
 if os.environ.get('SETTINGS_SOURCE'):
@@ -46,7 +50,7 @@ class LocalPollCacheTests(unittest.TestCase):
                 kwargs.pop('cache_local', None)
             return settings.get_current_status(*args, **kwargs)
 
-        with patch.object(system, 'load_app_config', return_value=config), \
+        with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value=config), \
              patch.object(system, 'get_current_status', side_effect=dispatch), \
              patch.object(settings, 'get_llama_cpp_status', return_value=None) as props, \
              patch.object(settings, 'get_lmstudio_endpoint_status', return_value={'available': True}), \

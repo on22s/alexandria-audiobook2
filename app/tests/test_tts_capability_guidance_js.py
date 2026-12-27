@@ -558,6 +558,8 @@ assert.doesNotMatch(note.innerHTML,/This build cannot send/);
         import tts
         import external_tts_client
         from routers import system
+        import julie_config_validation
+        from tests.refactor_patch_helpers import patch_family
         from tests.test_external_tts_capabilities import (design_parameters, clone_parameters, custom_parameters,
                                                           parameter, schema)
         from tests.test_external_design_preview import RealWorkerClient, WorkerSdk
@@ -597,7 +599,7 @@ assert.doesNotMatch(note.innerHTML,/This build cannot send/);
         def editor_state():
             app = FastAPI()
             app.include_router(system.router)
-            with TestClient(app) as http, patch.object(system, 'load_app_config_result', return_value=saved):
+            with TestClient(app) as http, patch_family((system, julie_config_validation), 'load_app_config_result', return_value=saved):
                 response = http.get('/api/tts/external-clone-delivery')
             self.assertEqual(200, response.status_code)
             return response.json()
@@ -624,7 +626,7 @@ assert.doesNotMatch(note.innerHTML,/This build cannot send/);
                     app = FastAPI()
                     app.include_router(system.router)
                     with TestClient(app) as http, patch.object(system, 'ExternalTTSClient', setup_client), \
-                            patch.object(system, 'load_app_config_result', return_value=saved):
+                            patch_family((system, julie_config_validation), 'load_app_config_result', return_value=saved):
                         response = http.post('/api/tts/external-capabilities', json={'server_index': 0})
                     self.assertEqual(200, response.status_code)
                     # A page load reads the record the Setup check wrote.
@@ -671,6 +673,8 @@ assert.doesNotMatch(note.innerHTML,/This build cannot send/);
     def test_clone_delivery_box_follows_the_latest_live_check_of_every_pool_server(self):
         import external_tts_client
         from routers import system
+        import julie_config_validation
+        from tests.refactor_patch_helpers import patch_family
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         self.addCleanup(external_tts_client._clone_delivery_observations.clear)
@@ -679,7 +683,7 @@ assert.doesNotMatch(note.innerHTML,/This build cannot send/);
         def editor_state(config):
             app = FastAPI()
             app.include_router(system.router)
-            with TestClient(app) as http, patch.object(system, 'load_app_config_result', return_value=config):
+            with TestClient(app) as http, patch_family((system, julie_config_validation), 'load_app_config_result', return_value=config):
                 response = http.get('/api/tts/external-clone-delivery')
             self.assertEqual(200, response.status_code)
             return response.json()["mode"]
@@ -806,6 +810,8 @@ for (const startMode of ['supported', 'unsupported']) {
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from routers import system
+        import julie_config_validation
+        from tests.refactor_patch_helpers import patch_family
         from external_tts_capabilities import make_unknown_capability_report, UNAVAILABLE_ERROR
         instances = []
         class Client:
@@ -818,7 +824,7 @@ for (const startMode of ['supported', 'unsupported']) {
                 self.closed = True
         app = FastAPI()
         app.include_router(system.router)
-        with TestClient(app) as client, patch.object(system, 'ExternalTTSClient', Client), patch.object(system, 'load_app_config_result', return_value=self.make_config_result()):
+        with TestClient(app) as client, patch.object(system, 'ExternalTTSClient', Client), patch_family((system, julie_config_validation), 'load_app_config_result', return_value=self.make_config_result()):
             self.assertTrue(system._external_capability_check_slot.acquire(blocking=False))
             try:
                 self.assertEqual(409, client.post('/api/tts/external-capabilities', json={'server_index': 0}).status_code)

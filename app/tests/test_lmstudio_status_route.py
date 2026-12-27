@@ -2,6 +2,10 @@ import unittest
 from unittest.mock import patch
 
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 class LmStudioStatusRouteTest(unittest.IsolatedAsyncioTestCase):
@@ -12,7 +16,7 @@ class LmStudioStatusRouteTest(unittest.IsolatedAsyncioTestCase):
             "llm_remote": {"base_url": "http://remote:8090/v1",
                            "model_name": "remote", "api_key": "active-fixture"},
         }
-        with patch.object(system, "load_app_config", return_value=config), \
+        with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), "load_app_config", return_value=config), \
              patch.object(system, "get_current_status",
                           return_value={"available": True}) as current:
             result = await system.lmstudio_status()

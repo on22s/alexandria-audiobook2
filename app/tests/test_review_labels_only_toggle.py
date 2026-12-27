@@ -25,6 +25,10 @@ from fastapi.testclient import TestClient
 from generate_script import LLMGenParams
 import review_script as review
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from tests import test_prompt_preset_transactions_js as fixtures
 from tests.test_pass_boundary_retry_regressions import client_for
 from tests.frontend_source import build_frontend_js_dir
@@ -397,9 +401,11 @@ class LabelsOnlyServerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'config.json'
         self.manager = Mock()
-        for patcher in (patch.object(system, 'CONFIG_PATH', str(self.path)),
-                        patch.object(system, 'project_manager', self.manager)):
-            patcher.start(); self.addCleanup(patcher.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  'CONFIG_PATH', str(self.path))
+        config_ctx.__enter__(); self.addCleanup(config_ctx.__exit__, None, None, None)
+        pm = patch.object(system, 'project_manager', self.manager)
+        pm.start(); self.addCleanup(pm.stop)
         app = FastAPI(); app.include_router(system.router)
         self.client = TestClient(app); self.addCleanup(self.client.close)
 

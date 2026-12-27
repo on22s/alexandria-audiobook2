@@ -16,6 +16,10 @@ from fastapi.testclient import TestClient
 import config_settings
 import review_script
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 VALID = "Context:\n{context}\nEntries:\n{batch}"
@@ -43,11 +47,14 @@ class ActiveReviewPromptApiTests(unittest.TestCase):
         self.addCleanup(self.root.cleanup)
         self.path = Path(self.root.name, "config.json")
         self.path.write_text("{}", encoding="utf-8")
-        for item in (patch.object(system, "CONFIG_PATH", str(self.path)),
-                     patch.object(system, "project_manager",
-                                  Mock(reset_engine=lambda: None, engine=None))):
-            item.start()
-            self.addCleanup(item.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  "CONFIG_PATH", str(self.path))
+        config_ctx.__enter__()
+        self.addCleanup(config_ctx.__exit__, None, None, None)
+        pm = patch.object(system, "project_manager",
+                          Mock(reset_engine=lambda: None, engine=None))
+        pm.start()
+        self.addCleanup(pm.stop)
         self.client = TestClient(self.app)
 
     def test_missing_placeholders_are_refused_and_nothing_is_written(self):

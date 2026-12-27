@@ -11,6 +11,7 @@ import httpx2
 from openai import OpenAI
 
 from routers import system
+import julie_llm_diagnostics
 import llm_provider
 
 
@@ -43,7 +44,7 @@ class LlmTestErrorSanitizationTests(unittest.TestCase):
 
         with httpx2.Client(transport=httpx2.MockTransport(responder)) as transport, \
                 patch.object(llm_provider, 'OpenAI', side_effect=make_sdk), \
-                patch.object(system, 'API_LOG_DIR', str(directory)), \
+                patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(directory)), \
                 patch.object(system, 'claim_gpu_task', return_value='owned'), \
                 patch.object(system, 'release_gpu_task_claim') as release, \
                 TestClient(self.app) as client:
@@ -100,8 +101,8 @@ class LlmTestErrorSanitizationTests(unittest.TestCase):
             self.fail('validation failure must not reach the provider')
 
         with tempfile.TemporaryDirectory() as directory, \
-                patch.object(system, '_validate_local_llm_base_url',
-                             side_effect=system.LLMConfigError(LEAKY_DETAIL)):
+                patch.object(julie_llm_diagnostics, '_validate_local_llm_base_url',
+                             side_effect=julie_llm_diagnostics.LLMConfigError(LEAKY_DETAIL)):
             response, release = self.probe(respond, directory)
         self.assertEqual(200, response.status_code, response.text)
         body = response.json()

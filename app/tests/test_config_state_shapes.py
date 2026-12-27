@@ -7,6 +7,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 class ConfigStateShapeTests(unittest.TestCase):
@@ -15,7 +19,7 @@ class ConfigStateShapeTests(unittest.TestCase):
             directory = Path(root); config = directory / 'config.json'; state = directory / 'state.json'
             config.write_text('{}'); original_config = config.read_bytes()
             app = FastAPI(); app.include_router(system.router)
-            with patch.object(system, 'DATA_DIR', root), patch.object(system, 'CONFIG_PATH', str(config)), TestClient(app, raise_server_exceptions=False) as client:
+            with patch.object(system, 'DATA_DIR', root), patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(config)), TestClient(app, raise_server_exceptions=False) as client:
                 for value in [[], None, 'synthetic', 3, True, {'input_file_path': []}, {'input_file_path': {}}, {'input_file_path': 1}, {'input_file_path': True}]:
                     with self.subTest(value=value):
                         state.write_text(json.dumps(value)); before = state.read_bytes()

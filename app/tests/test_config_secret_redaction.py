@@ -3,7 +3,7 @@ import json
 import unittest
 
 from config_settings import AppConfig, LLMConfig, TTSConfig
-from routers.system import _redact_config_secrets, _restore_redacted_secrets
+from julie_config_secrets import _redact_config_secrets, _restore_redacted_secrets
 
 
 class ConfigSecretRedactionTests(unittest.TestCase):

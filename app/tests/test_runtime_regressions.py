@@ -32,6 +32,8 @@ from routers import lora as lora_module
 from routers import voice_design as voice_design_module
 from routers import scripts_library as scripts_library_module
 from routers import system as system_module
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from routers import voicelab as voicelab_module
 import utils
 from tests.test_frontend_regressions import _read_frontend_source
@@ -665,8 +667,8 @@ class RuntimeTests(unittest.TestCase):
             async with AsyncClient(transport=transport, base_url="http://testserver") as client:
                 with patch.object(system_module, "get_gpu_stats", side_effect=slow_gpu_probe), \
                      patch.object(system_module, "check_disk_space", return_value=(True, 10.0)), \
-                     patch.object(system_module, "_get_torch", return_value=None), \
-                     patch.object(system_module, "run_rocm_smi_json", return_value=None), \
+                     patch_family((system_module, julie_gpu_stats), "_get_torch", return_value=None), \
+                     patch_family((system_module, julie_gpu_stats), "run_rocm_smi_json", return_value=None), \
                      patch.object(system_module, "system_has_gpu", return_value=(False, None)):
                     stats_request = asyncio.create_task(client.get("/api/system/stats"))
                     try:
@@ -731,11 +733,11 @@ class RuntimeTests(unittest.TestCase):
             "allocated_percent": 12.5,
             "utilization_percent": 25.0,
         }
-        with patch.dict(system_module._gpu_stats_cache,
+        with patch.dict(julie_gpu_stats._gpu_stats_cache,
                         {"data": None, "timestamp": 0}, clear=True), \
-             patch.object(system_module.time, "time", side_effect=(100.0, 101.0)), \
-             patch.object(system_module, "_get_torch", return_value=None), \
-             patch.object(system_module, "_gpu_stats_via_rocm_smi",
+             patch.object(julie_gpu_stats.time, "time", side_effect=(100.0, 101.0)), \
+             patch.object(julie_gpu_stats, "_get_torch", return_value=None), \
+             patch.object(julie_gpu_stats, "_gpu_stats_via_rocm_smi",
                           return_value=fallback_stats) as rocm_fallback:
             first = system_module.get_gpu_stats()
             second = system_module.get_gpu_stats()

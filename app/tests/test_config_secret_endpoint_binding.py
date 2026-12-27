@@ -9,6 +9,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from config_settings import AppConfig, GenerationConfig, LLMConfig, TTSConfig
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 class ConfigSecretEndpointBindingTests(unittest.TestCase):
@@ -21,7 +25,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
         config = AppConfig(llm=self.profile('http://127.0.0.1:1235/v1', '[REDACTED]'), tts=TTSConfig())
         original = copy.deepcopy(existing)
         with self.assertRaises(HTTPException) as error:
-            system._restore_redacted_secrets(config, existing)
+            julie_config_secrets._restore_redacted_secrets(config, existing)
         self.assertEqual(400, error.exception.status_code)
         with self.assertRaises(HTTPException) as error:
             system._resolve_redacted_api_key('[REDACTED]', 'http://127.0.0.1:1235/v1', existing)
@@ -39,7 +43,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
             application = FastAPI(); application.include_router(system.router)
             incoming = config.model_dump()
             incoming['llm_local'].update(base_url='http://127.0.0.1:1235/v1', api_key='[REDACTED]')
-            with patch.object(system, 'CONFIG_PATH', str(path)), patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
                 result = client.post('/api/config', json=incoming)
                 self.assertEqual(400, result.status_code)
                 self.assertEqual(original, path.read_bytes())
@@ -60,7 +64,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
             incoming = system._redact_config_secrets(config.model_dump())
             incoming['llm_mode'] = 'remote'
             application = FastAPI(); application.include_router(system.router)
-            with patch.object(system, 'CONFIG_PATH', str(path)), patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
                 response = client.post('/api/config', json=incoming)
             self.assertEqual(200, response.status_code, response.text)
             saved = json.loads(path.read_text())
@@ -72,7 +76,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
         existing = {'llm_local': {'base_url': 'http://127.0.0.1:1234/v1', 'api_key': 'fixture-secret'}}
         application = FastAPI(); application.include_router(system.router)
         request = self.profile('http://127.0.0.1:1235/v1', '[REDACTED]').model_dump()
-        with patch.object(system, 'load_app_config', return_value=existing), \
+        with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value=existing), \
              patch.object(system, 'claim_gpu_task') as claim, \
              patch('llm_provider.make_llm_client') as client_factory, TestClient(application) as client:
             result = client.post('/api/llm/test', json=request)
@@ -95,7 +99,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
                 before = path.read_bytes() if path.exists() else None
                 application = FastAPI()
                 application.include_router(system.router)
-                with patch.object(system, 'CONFIG_PATH', str(path)), patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
+                with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
                     response = client.get('/api/config')
                     self.assertEqual(200, response.status_code)
                     self.assertEqual(before, path.read_bytes() if path.exists() else None)
@@ -120,7 +124,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
             with self.subTest(initial=initial), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp)/'config.json'; path.write_text(json.dumps(initial))
                 application = FastAPI(); application.include_router(system.router)
-                with patch.object(system, 'CONFIG_PATH', str(path)), \
+                with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), \
                         patch.object(system, 'project_manager', Mock()), \
                         patch('llm_provider.make_llm_client') as provider, TestClient(application) as client:
                     for cycle in range(3):
@@ -153,7 +157,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
                     incoming = copy.deepcopy(existing)
                     incoming['llm_remote'] = {'base_url': incoming_url, 'api_key': '[REDACTED]', 'model_name': 'fixture'}
                     application = FastAPI(); application.include_router(system.router); manager = Mock()
-                    with patch.object(system, 'CONFIG_PATH', str(path)), \
+                    with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), \
                             patch.object(system, 'project_manager', manager), TestClient(application) as client:
                         response = client.post('/api/config', json=incoming)
                     self.assertEqual(400, response.status_code, response.text)
@@ -167,7 +171,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
                 existing = AppConfig(llm=local, llm_local=local, tts=TTSConfig()).model_dump()
                 incoming = copy.deepcopy(existing); incoming[section]['api_key'] = '[REDACTED]'
                 with self.assertRaises(HTTPException) as error:
-                    system._restore_redacted_secrets(AppConfig(**incoming), existing)
+                    julie_config_secrets._restore_redacted_secrets(AppConfig(**incoming), existing)
                 self.assertEqual(400, error.exception.status_code)
 
     def test_live_inactive_profile_regression_restores_initial_and_legacy_config(self):
@@ -182,7 +186,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
                 if initial is not None:
                     path.write_text(json.dumps(initial))
                 application = FastAPI(); application.include_router(system.router)
-                with patch.object(system, 'CONFIG_PATH', str(path)), \
+                with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), \
                         patch.object(system, 'DATA_DIR', tmp), \
                         patch.object(system, 'project_manager', Mock()), \
                         patch('llm_provider.make_llm_client') as provider, TestClient(application) as client, \
@@ -210,7 +214,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
                                     generation=GenerationConfig(temperature=.37), tts=TTSConfig()).model_dump()
                 path.write_text(json.dumps(initial))
                 application = FastAPI(); application.include_router(system.router)
-                with patch.object(system, 'CONFIG_PATH', str(path)), \
+                with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), \
                         patch.object(system, 'DATA_DIR', tmp), \
                         patch.object(system, 'project_manager', Mock()), \
                         patch('llm_provider.make_llm_client') as provider, TestClient(application) as client:
@@ -252,7 +256,7 @@ class ProviderHeaderEndpointTests(unittest.TestCase):
             path = Path(tmp, 'config.json')
             path.write_text(json.dumps(self.config().model_dump()))
             application = FastAPI(); application.include_router(system.router)
-            with patch.object(system, 'CONFIG_PATH', str(path)), patch.object(system, 'DATA_DIR', tmp), \
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), patch.object(system, 'DATA_DIR', tmp), \
                     patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
                 response = client.get('/api/config')
             self.assertEqual(200, response.status_code)
@@ -272,7 +276,7 @@ class ProviderHeaderEndpointTests(unittest.TestCase):
                             provider_headers={'Authorization': '[REDACTED]', 'X-Unknown': '[REDACTED]'}).model_dump()
         fake = Mock(); fake.models.list.return_value = Mock(data=[])
         seen = []
-        with patch.object(system, 'load_app_config', return_value=existing), \
+        with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value=existing), \
              patch('llm_provider.make_llm_client',
                    side_effect=lambda profile, **kwargs: seen.append(profile) or fake), \
              TestClient(application) as client:
@@ -294,14 +298,14 @@ class ProviderHeaderEndpointTests(unittest.TestCase):
                              provider_headers={'Authorization': '[REDACTED]', 'X-New': 'typed'})
         config = AppConfig(llm=incoming, llm_local=incoming, tts=TTSConfig())
 
-        restored = system._restore_redacted_secrets(config, saved)
+        restored = julie_config_secrets._restore_redacted_secrets(config, saved)
 
         self.assertEqual({'X-New': 'typed'}, restored.llm_local.provider_headers)
         self.assertNotIn('saved-endpoint-only', json.dumps(restored.model_dump()))
         self.assertNotIn('[REDACTED]', json.dumps(restored.model_dump()))
         # The same header at the same endpoint is still restored.
         same = incoming.model_copy(update={'base_url': 'http://127.0.0.1:1234/v1'})
-        restored_same = system._restore_redacted_secrets(
+        restored_same = julie_config_secrets._restore_redacted_secrets(
             AppConfig(llm=same, llm_local=same, tts=TTSConfig()), saved)
         self.assertEqual({'Authorization': 'Bearer saved-endpoint-only', 'X-New': 'typed'},
                          restored_same.llm_local.provider_headers)
@@ -315,7 +319,7 @@ class ProviderHeaderEndpointTests(unittest.TestCase):
             path.write_text(json.dumps(AppConfig(llm=local, llm_local=local,
                                                  tts=TTSConfig()).model_dump()))
             application = FastAPI(); application.include_router(system.router)
-            with patch.object(system, 'CONFIG_PATH', str(path)), \
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), \
                     patch.object(system, 'DATA_DIR', tmp), \
                     patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
                 echoed = client.get('/api/config').json()
@@ -342,7 +346,7 @@ class ProviderHeaderEndpointTests(unittest.TestCase):
             path.write_text(json.dumps(AppConfig(llm=local, llm_local=local,
                                                  tts=TTSConfig()).model_dump()))
             application = FastAPI(); application.include_router(system.router)
-            with patch.object(system, 'CONFIG_PATH', str(path)), \
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), \
                     patch.object(system, 'DATA_DIR', tmp), \
                     patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
                 echoed = client.get('/api/config').json()
@@ -362,7 +366,7 @@ class ProviderHeaderEndpointTests(unittest.TestCase):
             config = self.config()
             path.write_text(json.dumps(config.model_dump()))
             application = FastAPI(); application.include_router(system.router)
-            with patch.object(system, 'CONFIG_PATH', str(path)), patch.object(system, 'DATA_DIR', tmp), \
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), patch.object(system, 'DATA_DIR', tmp), \
                     patch.object(system, 'project_manager', Mock()), TestClient(application) as client:
                 echoed = client.get('/api/config').json()
                 self.assertEqual(200, client.post('/api/config', json=echoed).status_code)
@@ -407,7 +411,7 @@ class ProviderHeaderResolutionBindingTests(unittest.TestCase):
         # sentinel in the editor means nothing to resolve and the editor is
         # forwarded untouched, so this goes through the restore helper.)
         self.assertEqual({'Authorization': 'Bearer typed'},
-                         system._restore_provider_headers(
+                         julie_config_secrets._restore_provider_headers(
                              {'AUTHORIZATION': 'Bearer typed'}, existing['llm_local']['provider_headers']))
 
     def test_two_saved_names_differing_only_by_case_resolve_the_same_way_every_time(self):
@@ -467,7 +471,7 @@ class ProviderHeaderResolutionBindingTests(unittest.TestCase):
         application = FastAPI(); application.include_router(system.router)
         request = LLMConfig(base_url=shared, api_key='[REDACTED]', model_name='fixture',
                             provider_headers={'X-Tenant': '[REDACTED]'}).model_dump()
-        with patch.object(system, 'load_app_config', return_value=existing), \
+        with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value=existing), \
              patch('llm_provider.make_llm_client') as client_factory, \
              TestClient(application) as client:
             response = client.post('/api/llm/models', json=request)
