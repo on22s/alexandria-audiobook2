@@ -601,7 +601,7 @@ What to check before assuming something's a bug:
   forwarding URL if it's not loaded with `--bind 0.0.0.0`.
 - There is no automatic Thunder-balance/cost check anywhere in this app (no
   billing API integration). The `confirmIfRemote()` prompt in
-  `app/static/js/app-core.js` (with Stage 1 split siblings `app/static/js/app-eris-*.js`,
+  `app/static/js/app-core.js` (with split siblings `app/static/js/app-eris-*.js`,
   shown before `batch_review`/batch script-gen starts)
   is the deliberate, simpler stand-in. It warns about cost, it doesn't
   compute it.

@@ -112,7 +112,7 @@ function load(start, end) {
 load('function escapeHtml(', '// Parse a numeric input');
 load('let characterAliasesLoaded', '// --- Persona Generation ---');
 load('let currentBookFilename =', '// --- Script Tab ---');
-load('async function loadConfig()', '// Reset prompts and generation settings to factory defaults');
+load('let promptDefaultsLoadPending', '// Reset prompts and generation settings to factory defaults');
 (async () => {
     await ctx.loadConfig();
     await new Promise(resolve => setImmediate(resolve));
@@ -133,7 +133,7 @@ const ctx={window:{},console:{error:(...args)=>errors.push(args),warn:(...args)=
 for(const name of ['renderConfigWarnings','applyPauseSupport','renderActiveLlmModeBadge','populateLlmInputs','onLlmModeChange','toggleSubBatchFields','toggleTTSMode','renderPromptPresets','renderPassPromptPresets']){ctx[name]=()=>{};}
 vm.createContext(ctx);ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));vm.runInContext(source.slice(source.indexOf('function escapeHtml('),source.indexOf('// Parse a numeric input')),ctx);
 const bookStart=source.indexOf('let currentBookFilename =');if(bookStart>=0){vm.runInContext(source.slice(bookStart,source.indexOf('// --- Script Tab ---',bookStart)),ctx);}
-vm.runInContext(source.slice(source.indexOf('async function loadConfig()'),source.indexOf('// Reset prompts and generation settings to factory defaults')),ctx);
+vm.runInContext(source.slice(source.indexOf('let promptDefaultsLoadPending'),source.indexOf('// Reset prompts and generation settings to factory defaults')),ctx);
 (async()=>{for(const name of names){filename=name;await ctx.loadConfig();rendered.push(element('upload-status').innerHTML);}assert.deepStrictEqual(errors,[]);console.log(JSON.stringify(rendered));})().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
         class Parsed(HTMLParser):

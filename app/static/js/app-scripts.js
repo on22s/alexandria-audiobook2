@@ -594,7 +594,7 @@
                             aliasSelect.appendChild(opt);
                         });
                         const entry = voices.find(v => v.name === voice.name);
-                        // One shared helper (app-core.js loads first):
+                        // One shared helper (app-eris-voice-roster.js loads first):
                         // never reimplement the effective-alias rule here.
                         const effectiveAlias = getEffectiveVoiceAlias(entry?.config || {});
                         if (entry && entry.config && effectiveAlias) {
