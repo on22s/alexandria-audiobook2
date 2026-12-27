@@ -125,17 +125,19 @@ _REFERENCE_RUSSIAN_TITLES = ("проф", "доц", "акад")
 _REFERENCE_ABBREVIATIONS = (*_REFERENCE_RUSSIAN_TITLES, "κ", "κα")
 _RUSSIAN_PRONOUN = r"(?:он[аи]?|я|ты|мы|вы)"
 _RUSSIAN_PREDICATE_LINK = r"(?:стал[аи]?|был[аи]?|—)"
+_RUSSIAN_DETERMINER = r"(?:(?:М|Тв)о[йяеёи]|[НВ]аш[аеи]?|Его|Е[её]|Их|Этот|Эт[аои]|Тот|Т[аое])"
 _REFERENCE_RUSSIAN_PREDICATE = re.compile(
     # A bare verb or dash can introduce a person: "На встрече был проф. Там".
     rf"(?:\b(?i:{_RUSSIAN_PRONOUN})\s+(?:(?i:давно|уже|теперь|ещ[её])\s+)*"
     rf"(?:(?i:{_RUSSIAN_PREDICATE_LINK})\s+)?"
-    rf"|(?:\A|[.!?]\s+)(?!(?i:{_RUSSIAN_PRONOUN})\b)(?P<possible_name>[А-ЯЁ][а-яё]+)"
+    rf"|(?:\A|[.!?]\s+)(?!(?i:{_RUSSIAN_PRONOUN})\b)"
+    rf"(?P<possible_subject>[А-ЯЁ][а-яё]+|{_RUSSIAN_DETERMINER}\s+[а-яё]+)"
     rf"\s+(?i:{_RUSSIAN_PREDICATE_LINK})\s+)"
     rf"(?i:{'|'.join(_REFERENCE_RUSSIAN_TITLES)})\Z")
 _REFERENCE_RUSSIAN_START = re.compile(
-    # A short impersonal clause like "Там тихо." can stand alone without a pronoun.
+    # A time or place and one word can form a complete clause, as in "Завтра лекция."
     rf"(?P<clause>[А-ЯЁ][а-яё]+\s+(?:тоже|{_RUSSIAN_PRONOUN})\s+[а-яё]"
-    r"|(?:Там|Здесь)\s+[а-яё]+о(?=[.!?]))"
+    r"|(?:Завтра|Вчера|Сегодня|Скоро|Потом|Там|Здесь)\s+[а-яё]+(?=[.!?]))"
     r"|(?:Потом|Затем|После|Теперь|Сейчас|Сегодня|Завтра|Вчера|Тогда|Однако|Он|Она|Они|Я|Ты|Мы|Вы|Это|Там|Здесь|Скоро"
     r"|Почему|Зачем|Кто|Что|Где|Когда|Как|Куда|Откуда)(?=[\s,!?])")
 _TOKEN_POINTS = ".．․﹒"
@@ -146,11 +148,14 @@ _URL_QUOTE_AHEAD = re.compile(r"[^'\s]*'")
 _URL_VALUE_END = _URL_DELIMITERS.replace(")", "")
 _URL_PART_END = _URL_VALUE_END + "/?!#"
 _URL_PART_CHAR = rf"[^\s{re.escape(_URL_PART_END)}]"
-# Keep the key disjoint from both the preceding question marks and the assignment.
-_URL_QUERY_KEY_CHAR = rf"[^=\s{re.escape(_URL_PART_END)}]"
+# Query keys can include slashes. Keep each run disjoint from '?' and '='.
+_URL_QUERY_KEY_CHAR = rf"[^=?#!\s{re.escape(_URL_VALUE_END)}]"
+_URL_ESCAPE = r"%[0-9a-fA-F]{2}"
+_URL_VALUE_CHARS = r"[\da-zA-Z_./:@+~?-]*"
 _URL_QUERY_START = (
-    rf"(?:[^\W\d]|~|%[0-9a-fA-F]{{2}}|\d{_URL_QUERY_KEY_CHAR}*="
-    rf"|\d+(?:[./:-]\d+)*(?=$|[#&')\s{re.escape(_URL_VALUE_END)}]|\?+{_URL_QUERY_KEY_CHAR}+=))")
+    rf"(?:[^\W\d]|~|{_URL_ESCAPE}|{_URL_QUERY_KEY_CHAR}+(?:\?+{_URL_QUERY_KEY_CHAR}+)*="
+    # A digit-led value must end at a URL boundary, unlike compact prose after "A?3/4".
+    rf"|\d{_URL_VALUE_CHARS}(?:{_URL_ESCAPE}{_URL_VALUE_CHARS})*(?=$|[#&')\s{re.escape(_URL_VALUE_END)}]))")
 # A simple value can run to the end of the URL. At a slash, query or
 # fragment, check that what follows continues the URL. A/B! can be prose.
 _URL_COMPACT_TAIL = re.compile(
@@ -158,6 +163,7 @@ _URL_COMPACT_TAIL = re.compile(
     rf"|[?#](?={_URL_QUERY_START}))"
     rf"|[\w'()&=%-]+(?=$|[\s{re.escape(_URL_VALUE_END)}])")
 _KEYCAP_EMOJI = re.compile(r"[0-9#*]\ufe0f?\u20e3")
+_EMPHASIZED_START = re.compile(r"\*[A-Z][a-z]+\*(?=\s)")
 _QUESTION_CONTEXT_WORD = re.compile(r"[^\W_]+")
 # Unicode 17 SentenceBreakProperty.txt, STerm except ! ? 。 ！ ？ (handled
 # directly above). Map each strong terminator to one stop at its source offset.
@@ -722,17 +728,30 @@ def _get_reference_starter_context(text, start):
 
 
 def _get_reference_option_anchor(text, left):
-    """Look through padding and paired empty brackets before a compact stop."""
+    """Find the word before padding, brackets, or emoji at a compact stop."""
     closers = []
+    option = None
     while left >= 0:
         char = text[left]
         if closers and closers[-1] in _REFERENCE_PAIRS.get(char, ""):
             closers.pop()
         elif char in _REFERENCE_CLOSERS:
             closers.append(char)
-        elif not char.isspace() and not (closers and _is_reference_extend(char)):
+        elif "A" <= char <= "Z":
+            # A/B and ( A ) can both follow compact text. Keep the option
+            # itself as the anchor if the brackets do not enclose it.
+            if left >= 2 and text[left - 1] == "/" and "A" <= text[left - 2] <= "Z":
+                left -= 1
+            elif not closers:
+                break
+            elif option is None:
+                option = left
+        elif not (char.isspace() or _is_reference_extend(char) or unicodedata.category(char) == "So"
+                  or _KEYCAP_EMOJI.match(text, left)):
             break
         left -= 1
+    if option is not None and (closers or left < 0 or not _is_compact_reference_char(text[left])):
+        return option
     return left
 
 
@@ -743,7 +762,8 @@ def _is_terminal_reference_stop(text, match, window, stop):
     # A period still needs the abbreviation check below.
     before_symbol = (end > match.end("stop") or stop.endswith(("!", "?"))) and (
         unicodedata.category(text[end]) == "So" or "ARROW" in unicodedata.name(text[end], "")
-        or _KEYCAP_EMOJI.match(text, end) is not None)
+        or _KEYCAP_EMOJI.match(text, end) is not None
+        or _EMPHASIZED_START.match(text, end, end + _REFERENCE_LOOKAHEAD) is not None)
     if not text[end].isspace() and window[end] != "(" and not before_symbol:
         if not dot or not text[end].isalnum():
             return False
@@ -775,8 +795,8 @@ def _is_terminal_reference_stop(text, match, window, stop):
     russian_start = _REFERENCE_RUSSIAN_START.match(text, start, start + _REFERENCE_LOOKAHEAD)
     if russian_start:
         predicate = _REFERENCE_RUSSIAN_PREDICATE.search(text, max(0, dot - _REFERENCE_LOOKAHEAD), dot)
-        # A capitalized word at the start of a clause can be a name or an introductory word.
-        if predicate and (not predicate["possible_name"] or russian_start["clause"]):
+        # A capitalized subject can also introduce a title and surname.
+        if predicate and (not predicate["possible_subject"] or russian_start["clause"]):
             return True
     if terminal_suffix and start < len(text) and (
             text[start] in _INVERTED_STOPS or (text[end].isspace() and text[start].isdecimal())):
@@ -823,6 +843,11 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
             break
         if any(left <= start and match.end("stop") < right for left, right in url_spans):
             continue
+        if end > match.end("stop"):
+            following_mark = _NEXT_NONSPACE.search(window, end)
+            if following_mark and following_mark[0] in ";;,:—–":
+                # Leave the boundary to the outer clause, including a Greek question.
+                continue
         stop = match["stop"].replace(_STOP_EXTEND, "")
         # The lookahead lets us fit the run and its closers as one span.
         if end > max_chars:

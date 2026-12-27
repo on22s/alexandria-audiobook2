@@ -377,6 +377,25 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             ("灯亮了。再选（ A ） ?", "3/4到达。", "灯亮了。再选（ A ） ?"),
             ("灯亮了。再选（ ）!", "3/4到达。", "灯亮了。再选（ ）!"),
             ("灯亮了。再选［（ ）］!", "3/4到达。", "灯亮了。再选［（ ）］!"),
+            ("灯亮了。现在出发🚀?", "3秒后走。", "灯亮了。现在出发🚀?"),
+            ("灯亮了。现在出发🧑🏽‍🚀!", "3秒后走。", "灯亮了。现在出发🧑🏽‍🚀!"),
+            ("Wait. Choose A🧑🏽‍🚀?", "3/4 complete.", "Wait."),
+            ("灯亮了。现在出发🏳️‍🌈?", "3秒后走。", "灯亮了。现在出发🏳️‍🌈?"),
+            ("Wait. Ready?", "*Then* go.", "Wait. Ready?"),
+            ("Wait. Read («Πού πας;»);", " then go.", "Wait."),
+            ('Wait. Read ("Where?"),', " then go.", "Wait."),
+            ('Wait. Read ("Stop!"):', " next.", "Wait."),
+            ("Περίμενε. Θέλεις «Πού πας;»;", " Πάμε τώρα.", "Περίμενε. Θέλεις «Πού πας;»;"),
+            ("Стой. Наш сосед стал доц.", " Завтра он выступает.", "Стой. Наш сосед стал доц."),
+            ("Стой. Борис стал доц.", " Завтра лекция.", "Стой. Борис стал доц."),
+            ("Стой. Эта соседка стала доц.", " Скоро экзамен.", "Стой. Эта соседка стала доц."),
+            ("Стой. Моя сестра — проф.", " Там конференция.", "Стой. Моя сестра — проф."),
+            ("Стой. В аудитории — проф.", " Там ведёт семинар.", "Стой."),
+            ("灯亮了。打开https://example.test/D'東京?", "2/lang=ja。", "灯亮了。"),
+            ("灯亮了。打开https://[::1]:8080/D'東京?", "3?4#5。", "灯亮了。"),
+            ("灯亮了。打开https://example.test/D'東京?", "2/a?b:c@d+e~f=%3F。", "灯亮了。"),
+            ("灯亮了。看'https://example.test/read'再选A?", "3?4分钟后见。",
+             "灯亮了。看'https://example.test/read'再选A?"),
             ("Wait. Press A.", " He's " + " " * 270 + "waiting for us.", "Wait. Press A."),
             ("Wait. I met Dr. A.", " He’s missing " + " " * 270 + "deputy.", "Wait."),
             ("灯亮了。先选A…", "3分钟后见。", "灯亮了。先选A…"),
@@ -1550,6 +1569,14 @@ class PersonaRefCandidateRules(unittest.TestCase):
             self.assertEqual(prefix, validation.get_bounded_sample(line, len(prefix), latest_boundary=True))
 
     def test_closed_sentences_before_symbols_keep_period_and_abbreviation_rules(self):
+        for tail in ("*Then* go.", "*Now* leave."):
+            prefix = "Wait. Ready?"
+            self.assertEqual(prefix, validation.get_bounded_sample(
+                prefix + tail, len(prefix), latest_boundary=True), tail)
+        for tail in ("*Y twice.", "*2* times.", "*X* 2.", "*Then*2.", "*Now go."):
+            prefix = "Wait. Enter X?"
+            self.assertEqual("Wait.", validation.get_bounded_sample(
+                prefix + tail, len(prefix), latest_boundary=True), tail)
         for symbol in ("🙂", "→", "↔", "🚲", "👩🏽‍🚀", "⟶", "1️⃣", "#️⃣", "*️⃣", "9\u20e3"):
             for prefix in ("Wait. Ready?", "Wait. Go!"):
                 self.assertEqual(prefix, validation.get_bounded_sample(
@@ -1667,6 +1694,45 @@ class PersonaRefCandidateRules(unittest.TestCase):
         self.assertEqual("Wait.", validation.get_bounded_sample(
             prefix + " then go.", len(prefix), latest_boundary=True))
 
+    def test_closed_titles_follow_the_outer_clause_punctuation(self):
+        for title in ("(«Πού πας;»)", "[«Πού πας;»]", "«Πού πας;»", '("Where?")', '("Stop!")',
+                      "“Where?”", "「本当？」", "( [ „ Πού πας; “ ] )"):
+            for gap in ("", " ", "\u202f"):
+                phrase = "Wait. Read " + title
+                for mark in ";;,:—–":
+                    text = phrase + gap + mark + " then go."
+                    for cap in (len(phrase), len(phrase + gap + mark)):
+                        self.assertEqual("Wait.", validation.get_bounded_sample(
+                            text, cap, latest_boundary=True), (text, cap))
+                for mark in ";;":
+                    outer = "Περίμενε. Θέλεις " + title + gap + mark
+                    self.assertEqual(outer, validation.get_bounded_sample(
+                        outer + " Πάμε τώρα.", len(outer), latest_boundary=True), outer)
+            self.assertEqual(phrase, validation.get_bounded_sample(
+                phrase + " Then we left.", len(phrase), latest_boundary=True), phrase)
+
+    def test_russian_titles_after_possessive_and_demonstrative_subjects(self):
+        for forms, predicate in (
+            ("Мой Твой Наш Ваш Его Её Ее Их Этот Тот", "сосед стал доц."),
+            ("Моя Твоя Наша Ваша Эта Та", "соседка стала проф."),
+            ("Моё Мое Твоё Твое Наше Ваше Это То", "начальство — проф."),
+            ("Мои Твои Наши Ваши Эти Те", "коллеги стали акад."),
+            ("Борис", "стал доц."),
+        ):
+            for word in forms.split():
+                prefix = f"Стой. {word} {predicate}"
+                for clause in ("Завтра лекция.", "Вчера экзамен.", "Сегодня семинар!", "Скоро обед.",
+                               "Потом бал?", "Там конференция.", "Здесь собрание.", "Завтра он выступает."):
+                    self.assertEqual(prefix, validation.get_bounded_sample(
+                        prefix + " " + clause, len(prefix), latest_boundary=True), (prefix, clause))
+                for surname in ("Там из Москвы.", "Там ведёт семинар.", "Сегодняшний из Казани."):
+                    self.assertEqual("Стой.", validation.get_bounded_sample(
+                        prefix + " " + surname, len(prefix), latest_boundary=True), (prefix, surname))
+        for phrase in ("В аудитории — проф.", "У нас был доц.", "После заседания выступил акад."):
+            prefix = "Стой. " + phrase
+            self.assertEqual("Стой.", validation.get_bounded_sample(
+                prefix + " Там ведёт семинар.", len(prefix), latest_boundary=True), prefix)
+
     def test_russian_titles_need_a_predicate_before_a_sentence_starter(self):
         for phrase in ("Он уже проф.", "Он давно уже доц.", "Она теперь акад.", "Он — проф.", "Она — доц.",
                        "Он проф.", "Она доц.", "Они акад.", "Он стал проф.", "Она была доц.", "Они были проф.",
@@ -1769,6 +1835,41 @@ class PersonaRefCandidateRules(unittest.TestCase):
                 self.assertEqual("Wait.", validation.get_bounded_sample(
                     prefix + "3/4 complete.", len(prefix), latest_boundary=True), prefix)
 
+    def test_compact_stops_look_through_symbol_sequences(self):
+        for symbol in ("🚀", "🧑🏽‍🚀", "❤️‍🔥", "🏳️‍🌈", "✈️", "🇯🇵", "☀", "©", "🧑🏽‍🚀🚀", "*️⃣", "#⃣", "3️⃣"):
+            for stop in "?!":
+                for phrase in ("现在出发", "再选「 A 」", "再选A\u0301", "再选（ ）"):
+                    prefix = "灯亮了。" + phrase + symbol + stop
+                    self.assertEqual(prefix, validation.get_bounded_sample(
+                        prefix + "3秒后走。", len(prefix), latest_boundary=True), prefix)
+                prefix = "Wait. Choose A" + symbol + stop
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + "3/4 complete.", len(prefix), latest_boundary=True), prefix)
+
+    @given(st.sampled_from(("https://example.test", "https://[::1]:8080", "www.example.test")),
+           st.sampled_from(("/D'東京?", "?q=D'東京?", "/資料/D'東京?", "/D'東京/資料?")),
+           st.sampled_from(("2/lang=ja", "2026?2/lang=ja", "3?4#5", "12??34#5", "2/城市/%E5%90%8D=ja",
+                            "2/a?b:c@d+e~f=%3F", "2:user@host+lang~a=ja", "2%3F/語=3?4/5",
+                            "2?3?4/5:10#6", "2/lang?x/y=ja", "2+3", "2@4", "2~3", "2%2F4", "2/a+b@c~d",
+                            "+lang=ja", "/a/b?lang=ja", "%3F=%21", "2?one/two?x=3")))
+    @example("https://example.test", "/D'東京?", "2/lang=ja")
+    @example("https://[::1]:8080", "/D'東京?", "3?4#5")
+    @example("https://example.test", "/D'東京?", "2%2F4")
+    @example("https://example.test", "/D'東京?", "2/a+b@c~d")
+    @example("https://example.test", "/D'東京?", "2?one/two?x=3")
+    @example("https://example.test", "/D'東京?", "2?3?4/5:10#6")
+    def test_query_slashes_and_question_marks_keep_the_link_whole(self, host, path, query):
+        prefix = "灯亮了。看" + host + path
+        text = prefix + query + "。"
+        self.assertEqual("灯亮了。", validation.get_bounded_sample(text, len(prefix), latest_boundary=True))
+        self.assertEqual([len(text) - 1], [end for _, end in validation._get_reference_url_spans(
+            text, len(text))])
+        for option, prose in (("A?", "3?4分钟后见。"), ("A?", "3??4分后见。"), ("A/B!", "3/4到达。"),
+                              ("A/B!", "3?4分钟后见。"), ("（ A ） ?", "12:34出发。"), ("「 A/B 」🚀!", "3?再选B。")):
+            prefix = "灯亮了。看'" + host + "/read'再选" + option
+            self.assertEqual(prefix, validation.get_bounded_sample(
+                prefix + prose, len(prefix), latest_boundary=True), prefix)
+
     @given(st.sampled_from((("«", "»"), ("(", ")"), ("[", "]"), ("“", "”"), ('"', '"'), ("（", "）"),
                             ("'", "'"), ("„", "“"), ("‚", "‘"), ("„", "”"), ("‚", "’"))),
            st.sampled_from(("πάμε τώρα αμέσως", "έλα γρήγορα εδώ", "πες μου πότε")), st.sampled_from(";;"),
@@ -1827,6 +1928,15 @@ class PersonaRefCandidateRules(unittest.TestCase):
             ("先选AB2!", "3 minutes later.", True),
             ("Choose A?", "12分钟后见。", True),
             ("再选A/B!", "3/4到达。", True),
+            ("再选A/B!", "3?4分钟后见。", True),
+            ("再选（ A ） ?", "12:34出发。", True),
+            ("再选「 A/B 」🚀!", "3?再选B。", True),
+            ("Choose ( A )!", "3?4 minutes later.", False),
+            ("Choose A/B!", "3?4 minutes later.", False),
+            ("Choose A/3!", "3?4 minutes later.", False),
+            ("Choose ( A )!", "3分钟后见。", True),
+            ("( A )!", "3分钟后见。", True),
+            ("先选 A )?", "3?4分钟后见。", False),
             ("Choose A/B!", "3/4 complete.", False),
             ("Check X?", "3/A到达。", False),
             ("Choose A…", "3 minutes later.", False),
