@@ -13749,6 +13749,7 @@
     , "tests.test_language_prompt_packs.PackContractAndGateTests.test_pack_identity_and_sha256_are_canonical_and_unique"
     , "tests.test_language_prompt_packs.PackContractAndGateTests.test_standing_rule_no_pack_puts_quoted_thought_or_mimicry_in_narrator"
     , "tests.test_language_prompt_packs.PackContractAndGateTests.test_step1_example_rows_are_isolated_copies"
+    , "tests.test_language_prompt_packs.PackContractAndGateTests.test_step1_prompts_stay_consistent_across_off_packs_and_auto_override"
     , "tests.test_language_prompt_packs.PackContractAndGateTests.test_validate_prompt_language_mode_and_lookup"
     , "tests.test_language_prompt_packs.PersonaPromptGuidanceTests.test_persona_prompts_require_english_description_and_native_ref_text"
     , "tests.test_language_prompt_packs.RunThreePassAutoResolutionTests.test_auto_mode_resolves_once_per_book_and_reaches_step1_and_step2"
@@ -18605,6 +18606,9 @@
   ]
   , "test_prompts_match_the_gate": [
     "tests.test_prompts_match_the_gate.Pass1PromptMatchesItsGate.test_a_quoted_term_must_be_its_own_spoken_entry"
+    , "tests.test_prompts_match_the_gate.Pass1PromptMatchesItsGate.test_auto_segment_prompt_keeps_quoted_thoughts_and_mimicry_spoken"
+    , "tests.test_prompts_match_the_gate.Pass1PromptMatchesItsGate.test_default_prompts_sha256_changes_with_line4_fix"
+    , "tests.test_prompts_match_the_gate.Pass1PromptMatchesItsGate.test_line4_does_not_contradict_rule7_on_quoted_thought"
     , "tests.test_prompts_match_the_gate.Pass1PromptMatchesItsGate.test_pre_rule7_checkpoint_does_not_resume_silently_under_new_prompt"
     , "tests.test_prompts_match_the_gate.Pass1PromptMatchesItsGate.test_quoted_thought_and_mimicry_are_spoken_like_dialogue"
     , "tests.test_prompts_match_the_gate.Pass1PromptMatchesItsGate.test_the_gate_rejects_the_normalised_reply_and_accepts_the_verbatim_one"
