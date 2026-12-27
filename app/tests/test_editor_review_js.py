@@ -155,6 +155,82 @@ assert.match(get('quality-binding').textContent, /^Stale/);
 assert.equal(badge.textContent, 'Source check pending');
 ''')
 
+    def test_single_line_poll_retries_only_transient_failures_for_the_same_selection(self):
+        for failure in (500, 'network', 'timeout', 400, 409, 422, 'switch', 'reselect', 'batch'):
+            with self.subTest(failure=failure):
+                self.run_js(f"const failure = {failure!r}; context._bookSelectionEpoch = 0;\n" + POLL_SETUP + r'''
+// Keep the real GET deadline and error handling. Drive only the network and clock.
+run(core.slice(core.indexOf('const API = {'), core.indexOf('function getTaskLogUpdate(')));
+const status = el('chunk-load-status'), timers = new Map();
+let reads = 0, retries = 0, signal;
+context.AbortController = AbortController;
+context.describeApiError = error => error.message;
+context.setTimeout = (callback, delay) => {
+    if (delay === 2000) { retries++; }
+    timers.set(callback, delay);
+    return callback;
+};
+context.clearTimeout = callback => timers.delete(callback);
+function fire(delay) {
+    assert.equal(timers.size, 1);
+    const [[callback, wait]] = timers;
+    assert.equal(wait, delay);
+    timers.delete(callback);
+    return callback();
+}
+const reply = data => ({ok:true, json:async () => data});
+context.fetch = async (url, options) => {
+    if (url === '/api/editor/integrity') { return reply(integrity()); }
+    if (url.startsWith('/api/chunks/quality?')) { return reply(savedFacts()); }
+    assert.match(url, /^\/api\/chunks\/status\?/);
+    if (++reads === 1) {
+        if (failure === 'timeout') {
+            signal = options.signal;
+            return reply(new Promise(() => {}));
+        }
+        if (typeof failure === 'number') {
+            return {ok:false, status:failure, json:async () => ({detail:'Failed'})};
+        }
+        throw new TypeError('Disconnected');
+    }
+    return reply({book_token:context.chunkSnapshotBookToken, revision:'d'.repeat(64), total:2,
+        full:false, changed_ids:[0], chunks:[{...line, status:'done', audio_path:'take.wav'}]});
+};
+const pending = poll();
+if (failure === 'timeout') {
+    const overlap = context.loadChunks(false, {generationPoll:true});
+    await tick();
+    assert.equal(signal.aborted, false);
+    fire(10000);
+    assert.equal(signal.aborted, true);
+    await overlap;
+}
+await pending;
+assert.equal(reads, 1);
+assert.match(status.innerHTML, /alert-warning/);
+assert.equal(context.cachedChunks[0].status, 'generating');
+if ([400, 409, 422].includes(failure)) {
+    assert.match(status.innerHTML, /Open Script/);
+    assert.equal(timers.size, 0);
+} else {
+    assert.equal(retries, 1, 'schedule just one retry after a failed status read');
+    if (failure === 'switch') { context.currentBookFilename = 'Book B'; }
+    if (failure === 'reselect') { context._bookSelectionEpoch++; }
+    if (failure === 'batch') { context.isRenderingAll = true; }
+    await fire(2000);
+    await tick();
+    if (['switch', 'reselect', 'batch'].includes(failure)) {
+        assert.equal(reads, 1, 'the old poll must stop');
+    } else {
+        assert.equal(reads, 2);
+        assert.equal(context.cachedChunks[0].status, 'done');
+        assert.equal(status.innerHTML, '');
+        assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+    }
+    assert.equal(timers.size, 0);
+}
+''')
+
     def test_generation_poll_rejects_failures_and_late_results_after_edits(self):
         self.run_js(POLL_SETUP + r'''
 review = async () => { throw Error('review failed'); };

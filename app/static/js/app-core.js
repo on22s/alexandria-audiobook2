@@ -10714,7 +10714,20 @@
             node.focus({ preventScroll: true });
         }
 
+        function scheduleGenerationChunkPoll(book, selectionEpoch, delay = 2000) {
+            const isCurrent = () => !isRenderingAll && book === currentBookFilename
+                && selectionEpoch === window._bookSelectionEpoch;
+            if (!isCurrent()) { return; }
+            clearTimeout(loadChunksTimer);
+            loadChunksTimer = setTimeout(() => {
+                loadChunksTimer = null;
+                if (isCurrent()) { return loadChunks(false, {generationPoll: true}); }
+            }, delay);
+        }
+
         async function loadChunks(forceFullRedraw = false, {generationPoll = false} = {}) {
+            const book = currentBookFilename;
+            const selectionEpoch = window._bookSelectionEpoch;
             if (!generationPoll) {
                 invalidateEditorIntegrity();
                 window.markEditorReviewStale?.();
@@ -10743,6 +10756,9 @@
                 const table = document.getElementById('chunks-table-body');
                 const placeholder = table?.rows?.[1];
                 const refused = e.status === 409 || e.status === 400 || e.status === 422;
+                if (generationPoll && !refused && !loadChunksTimer) {
+                    scheduleGenerationChunkPoll(book, selectionEpoch);
+                }
                 const message = refused
                     ? t('core.editor.prerequisite-refused', 'Editor is unavailable for the selected source. {reason} Open Script to review the source and publish its script before editing.', {reason: describeApiError(e)})
                     : t('core.editor.load-failed', 'Could not load editor chunks. Displayed rows may be out of date. Check that Alexandria is running, then retry.');
@@ -11196,7 +11212,7 @@
                 && pendingDelivery.token === snapshot.book_token);
             const hasGeneratingChunk = chunks.some(c => c.status === 'generating');
             if (!isRenderingAll && hasGeneratingChunk) {
-                loadChunksTimer = setTimeout(() => loadChunks(false, {generationPoll: true}), 2000);
+                scheduleGenerationChunkPoll(refreshBook, selectionEpoch);
             } else if (!isRenderingAll && (hadGeneratingChunk || pendingMatchesBook)) {
                 finishRenderDeliveryRefresh();
             }
@@ -12057,6 +12073,7 @@
         window.generateChunk = async (id) => {
             try {
                 const book = currentBookFilename;
+                const selectionEpoch = window._bookSelectionEpoch;
                 const context = captureChunkMutation(id);
                 // First, save any pending edits in this row
                 await saveRowEdits(id);
@@ -12098,7 +12115,7 @@
                 window._pendingSingleChunkDeliveryRefresh = {book, token: context.bookToken};
 
                 // Start polling with incremental updates (no full redraw)
-                setTimeout(() => loadChunks(false, {generationPoll: true}), 1000);
+                scheduleGenerationChunkPoll(book, selectionEpoch, 1000);
             } catch (e) {
                 showActionError(t('core.editor.generate-failed', 'Failed to start generation'), e, t('core.editor.generate-recovery', 'Check the audio task status and the line audio before starting again. If refused, review the selected voice and TTS configuration.'), "error");
                 loadChunks(true); // Revert UI with full redraw

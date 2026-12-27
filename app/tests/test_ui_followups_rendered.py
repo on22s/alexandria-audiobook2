@@ -234,6 +234,12 @@ def get_localized_page_source():
 
 class RenderedUiFollowupTests(unittest.TestCase):
     def test_audio_timer_keeps_neighboring_navbar_items_in_place(self):
+        self.check_timer_layout(['9/345', '10/345', '100/345'])
+
+    def test_batch_progress_keeps_neighboring_navbar_items_in_place(self):
+        self.check_timer_layout(['item 1/12 (9/345)', 'item 1/12 (10/345)', 'item 12/12 (345/345)'])
+
+    def check_timer_layout(self, progress):
         source = get_localized_page_source()
         workbench = (STATIC / 'js/app-workbench.js').read_text(encoding='utf-8')
         scripts = (STATIC / 'js/app-i18n.js').read_text(encoding='utf-8')
@@ -243,6 +249,7 @@ class RenderedUiFollowupTests(unittest.TestCase):
         for locale in ('zh-CN', 'ja', 'es-419'):
             messages = json.loads((STATIC / f'i18n/ui.{locale}.json').read_text(encoding='utf-8'))
             scripts += '\nuiCatalogs.set(' + json.dumps(locale) + ',{messages:' + json.dumps(messages) + '});'
+        scripts += '\nconst progress = ' + json.dumps(progress) + ';'
         scripts += r'''
         const node = id => document.getElementById(id);
         node('sys-eta').style.display = 'flex';
@@ -250,11 +257,11 @@ class RenderedUiFollowupTests(unittest.TestCase):
         const measurements = [];
         for (const locale of UI_SUPPORTED_LOCALES) {
             document.documentElement.lang = uiLocale = locale;
-            for (const field of ['eta_seconds', 'elapsed_seconds']) {
+            for (const field of ['eta_seconds', 'elapsed_seconds', null]) {
                 _etaStatusSnapshot = {running:true, label:'Audio generation'};
                 const rows = [0, 9, 10, 59, 60, 69, 70, 600, 3599, 3600, 4200, 36000, 86399].map(seconds => {
-                    _etaStatusSnapshot[field] = seconds;
-                    _etaStatusSnapshot.progress = (seconds < 10 ? 9 : seconds < 70 ? 10 : 100) + '/345';
+                    if (field) { _etaStatusSnapshot[field] = seconds; }
+                    _etaStatusSnapshot.progress = progress[seconds < 10 ? 0 : seconds < 70 ? 1 : 2];
                     renderEtaLocaleChrome();
                     const range = document.createRange();
                     range.selectNodeContents(value);
@@ -282,9 +289,9 @@ class RenderedUiFollowupTests(unittest.TestCase):
                 with self.subTest(width=width, locale=group['locale'], field=group['field']):
                     first = group['rows'][0]['positions']
                     self.assertTrue(all(item_width > 0 for _, _, item_width, _ in first))
-                    if group['locale'] == 'en':
-                        self.assertIn('9/345', group['rows'][0]['text'])
-                        self.assertIn('100/345', group['rows'][-1]['text'])
+                    self.assertIn(progress[0], group['rows'][0]['text'])
+                    self.assertIn(progress[-1], group['rows'][-1]['text'])
+                    if group['locale'] == 'en' and group['field']:
                         self.assertIn('23h 59m', group['rows'][-1]['text'])
                     for row in group['rows']:
                         self.assertEqual(first, row['positions'], row['text'])

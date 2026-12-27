@@ -1651,9 +1651,12 @@
             const withProgress = progress => progress
                 ? t('core.eta.with-progress', '{label} — {progress}', {label: task, progress})
                 : task;
-            const count = /^\d+\/(\d+)$/.exec(eta.progress || '');
-            let text = withProgress(eta.progress);
-            const sizedLabel = count ? withProgress(count[1] + '/' + count[1]) : text;
+            const progress = eta.progress;
+            // Batch status can include counts for both the book and its current pass.
+            const sizedProgress = typeof progress === 'string'
+                ? progress.replace(/\b\d+\/(\d+)\b/g, '$1/$1') : progress;
+            let text = withProgress(progress);
+            const sizedLabel = withProgress(sizedProgress);
             if (eta.eta_seconds != null || eta.elapsed_seconds != null) {
                 const withDuration = (label, seconds) => eta.eta_seconds != null
                     ? t('core.eta.with-remaining', '{label} (ETA {remaining})', {label, remaining: formatDuration(seconds)})
@@ -1662,7 +1665,7 @@
                 size?.setAttribute('data-duration-size', withDuration(sizedLabel, 3599));
                 size?.setAttribute('data-hour-size', withDuration(sizedLabel, 359999));
                 text = withDuration(text, eta.eta_seconds ?? eta.elapsed_seconds);
-            } else if (count) {
+            } else if (sizedProgress !== progress) {
                 size?.setAttribute('data-duration-size', sizedLabel);
             }
             applySystemStatusText('sys-eta-val', text);
