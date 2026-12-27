@@ -38,6 +38,8 @@ from tests import test_sound_design_capture as capture_fixtures
 from tests.test_sound_design_cues import pcm_plan, recipe
 from tests.test_sound_design_registry import registry
 from tests.test_support import BookProtocolCases
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 SOURCE = b'A synthetic source used only for regression fixtures.\n'
@@ -273,8 +275,8 @@ class CompanionSelectionRouteTests(unittest.IsolatedAsyncioTestCase):
             root, _source, cues, ledger = published_book(tmp)
             uploads = root / 'uploads'
             app = FastAPI(); app.include_router(script.router)
-            with patch.object(script, 'DATA_DIR', str(root)), \
-                    patch.object(script, 'UPLOADS_DIR', str(uploads)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
                     patch.object(core, 'DATA_DIR', str(root)), \
                     patch.object(core, 'process_state', {'script': {'running': False}}), \
                     patch.object(core, '_task_claims', {}), \

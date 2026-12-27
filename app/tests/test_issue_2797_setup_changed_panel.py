@@ -24,6 +24,7 @@ from tests import test_issue_2760_recovery_refusals as recovery_2760
 from tests import test_script_recovery_read_feedback_js as feedback
 from tests.test_ui_api_error_js import SETUP as API_ERROR_SETUP
 from tests.test_ui_help_js import DOM_FIXTURE
+import ruijerd_script_recovery_admission
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 I18N = STATIC / 'i18n'
@@ -312,7 +313,7 @@ class SetupChangeListTests(unittest.TestCase):
 
     def test_server_refusal_has_an_english_fallback_for_an_unnamed_change(self):
         with self.assertRaises(AppError) as raised:
-            script._refuse_recovery_setup_change(self.spec(), self.spec(), field='settings')
+            ruijerd_script_recovery_admission._refuse_recovery_setup_change(self.spec(), self.spec(), field='settings')
         self.assertEqual({'setup_changes': []}, raised.exception.data)
         self.assertEqual({'settings': 'other run settings'}, raised.exception.message_values)
         self.assertIn('started: other run settings.', raised.exception.detail)
@@ -322,7 +323,7 @@ class SetupChangeListTests(unittest.TestCase):
                                  max_tokens=2000, segment_output_ratio=2.0,
                                  model_profile={'chunk_size': 6000}),
                        model_name='/models/private/model-two.gguf')
-        changes = script.get_setup_changes(self.spec(), current)
+        changes = ruijerd_script_recovery_admission.get_setup_changes(self.spec(), current)
         self.assertEqual([
             {'setting': 'model_name', 'label_key': 'setup.llm.llm-model.label', 'label': 'Model Name'},
             {'setting': 'chunk_size', 'label_key': 'setup.strategy.tp-chunk-size.short',
@@ -341,7 +342,7 @@ class SetupChangeListTests(unittest.TestCase):
                           'Quoted must be Speaker (was on, now off)', 'Input ceiling (was blank, now 8000)',
                           'max_tokens (was 10000, now 2000)', 'Segment output ratio (was 1.0, now 2.0)',
                           'model_profile'],
-                         [script.format_setup_change(change) for change in changes])
+                         [ruijerd_script_recovery_admission.format_setup_change(change) for change in changes])
 
     def test_recovery_prints_switches_and_only_one_profile_ceiling(self):
         saved = self.spec(keep_scope='line')
@@ -352,39 +353,39 @@ class SetupChangeListTests(unittest.TestCase):
                 self.assertCountEqual([f'Keep batch when only names are refused ({values})',
                                        f'Experimental incremental cast and Step 2 aliases ({values})',
                                        f'Output ceiling ({ceiling})'],
-                                      script.get_changed_setup_settings(first, second))
+                                      ruijerd_script_recovery_admission.get_changed_setup_settings(first, second))
 
     def test_independent_max_tokens_change_is_not_hidden_by_a_ceiling_change(self):
         saved = self.spec(max_tokens=4000, profile_output_ceiling=6000)
         current = self.spec(max_tokens=2000, profile_output_ceiling=2000)
         self.assertCountEqual(['max_tokens (was 4000, now 2000)', 'Output ceiling (was 6000, now 2000)'],
-                              script.get_changed_setup_settings(saved, current))
+                              ruijerd_script_recovery_admission.get_changed_setup_settings(saved, current))
         self.assertCountEqual(['max_tokens (was 2000, now 4000)', 'Output ceiling (was 2000, now 6000)'],
-                              script.get_changed_setup_settings(current, saved))
+                              ruijerd_script_recovery_admission.get_changed_setup_settings(current, saved))
 
     def test_recovery_names_changed_brackets_in_english_and_japanese(self):
         current = self.spec(bracket_roles={'square': 'speech', 'angle': 'narration',
                                            'double_angle': 'system', 'lenticular': 'narration'})
-        changes = script.get_setup_changes(self.spec(), current)
+        changes = ruijerd_script_recovery_admission.get_setup_changes(self.spec(), current)
         self.assertEqual(['Bracketed paragraphs (was [] Narration (default), 《》 Narration (default), '
                           'now [] Speech, 《》 System voice)'],
-                         [script.format_setup_change(change) for change in changes])
+                         [ruijerd_script_recovery_admission.format_setup_change(change) for change in changes])
         self.assertEqual('setup.strategy.tp-bracket-roles.label', changes[0]['label_key'])
         run_api_error_js(self, real_catalog_js('en') + 'assert.strictEqual(context.formatSetupChanges('
-                         + json.dumps(changes) + '), ' + json.dumps(script.format_setup_change(changes[0])) + ');')
+                         + json.dumps(changes) + '), ' + json.dumps(ruijerd_script_recovery_admission.format_setup_change(changes[0])) + ');')
         run_api_error_js(self, real_catalog_js('ja') + 'const shown=context.formatSetupChanges('
                          + json.dumps(changes) + ');'
                          + 'assert(shown.includes("括弧だけの段落") && shown.includes("[] セリフ")'
                            ' && shown.includes("《》 システムの声"), shown);')
         bad = self.spec(bracket_roles={'square': 'private'})
-        self.assertEqual(['Bracketed paragraphs'], script.get_changed_setup_settings(current, bad))
+        self.assertEqual(['Bracketed paragraphs'], ruijerd_script_recovery_admission.get_changed_setup_settings(current, bad))
 
     def test_every_label_key_resolves_in_every_catalog(self):
         """A renamed Setup field must not leave the list naming a dead key."""
         from review_startup import get_setup_label_key
         from three_pass_generate import GENERATION_SETUP_FIELDS
         elements = {element for _field, element in GENERATION_SETUP_FIELDS.values()}
-        elements |= set(script._SETUP_SETTING_ELEMENTS.values()) | {'llm-model'}
+        elements |= set(ruijerd_script_recovery_admission._SETUP_SETTING_ELEMENTS.values()) | {'llm-model'}
         catalogs = {locale: json.loads((I18N / f'ui.{locale}.json').read_text(encoding='utf-8'))
                     for locale in LOCALES}
         for element in sorted(elements):

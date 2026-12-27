@@ -25,6 +25,8 @@ import cliff_review_source_order
 import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 APP = Path(__file__).resolve().parent.parent
 
@@ -148,7 +150,7 @@ class ReviewFailureStatusTests(unittest.TestCase):
         state = {'review': {'running': False, 'status': 'failed', 'logs': [],
                             'failure_message': _resume_refusal_message(),
                             'failure_kind': review_script.RESUME_MISALIGNED_KIND}}
-        with patch.object(script, 'process_state', state), TestClient(api) as client:
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), TestClient(api) as client:
             response = client.get('/api/status/review')
         self.assertEqual(200, response.status_code)
         self.assertEqual(_resume_refusal_message(), response.json()['failure_message'])
@@ -215,8 +217,8 @@ class ReviewFailureStatusTests(unittest.TestCase):
                  for name, row in core.process_state.items()}
         api = FastAPI()
         api.include_router(script.router)
-        for module in (core, script):
-            stack.enter_context(patch.object(module, 'process_state', state))
+        stack.enter_context(patch.object(core, 'process_state', state))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state))
         stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
         stack.enter_context(patch.object(core, '_gpu_leases', {}))
         stack.enter_context(patch.object(core, '_task_claims', {}))
@@ -230,11 +232,11 @@ class ReviewFailureStatusTests(unittest.TestCase):
             return code, lines
 
         stack.enter_context(patch.object(core, '_stream_subprocess_to_logs', side_effect=stream))
-        stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(source)))
-        stack.enter_context(patch.object(script, 'CONFIG_PATH', str(config)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(source)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(config)))
         stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
-        stack.enter_context(patch.object(script, 'DATA_DIR', tmp))
-        stack.enter_context(patch.object(script, 'SCRIPTS_DIR', str(scripts_dir)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts_dir)))
         stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))
         stack.enter_context(patch.object(script, '_init_task_log', return_value=None))
         return stack.enter_context(TestClient(api))

@@ -14,6 +14,8 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _synthetic_mp3_seconds(seconds, tmp):
@@ -428,7 +430,7 @@ console.log('player-gate-ok');
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp); uploads = root / 'uploads'; uploads.mkdir()
                 app = FastAPI(); app.include_router(rscript.router)
-                with patch.object(rscript, 'UPLOADS_DIR', str(uploads)), patch.object(rscript, 'DATA_DIR', str(root)):
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app, raise_app_exceptions=False),
                                                  base_url='http://fixture') as client:
                         raw = _make_source_epub_nested()

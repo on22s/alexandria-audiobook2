@@ -40,6 +40,8 @@ from source_upload_stage import (OwnedSourceUploadStage, get_upload_stage_accoun
 
 from fastapi import FastAPI, HTTPException
 import httpx
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests import test_saved_book_exports as saved_fixture
 from tests import test_source_upload_publication as upload_fixture
 import source_upload_publication as publication
@@ -828,8 +830,8 @@ class NativeWindowsBookRootSharingTests(unittest.TestCase):
                             files={'file': (name, payload)})
                         self.assertEqual(200, response.status_code, response.text)
                         self.assertEqual(payload, (uploads / name).read_bytes())
-            with patch.object(script, 'DATA_DIR', str(root)), \
-                    patch.object(script, 'UPLOADS_DIR', str(uploads)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
                     process_in_directory(uploads):
                 asyncio.run(run())
             self.assertEqual(0, get_upload_stage_inventory(uploads)['count'])

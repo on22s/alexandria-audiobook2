@@ -14,6 +14,9 @@ import zipfile
 from fastapi import FastAPI, UploadFile
 import httpx
 from routers import script
+import ruijerd_upload_store
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 TEXT = b'Shareable source paragraph.'
 
@@ -48,7 +51,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
             def observed(text):
                 worker_threads.append(threading.get_ident())
                 return original(text)
-            with patch.object(script, '_encode_epub_text', side_effect=observed):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_encode_epub_text', side_effect=observed):
                 response = await self.upload(client, epub())
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual(1, len(worker_threads))
@@ -56,14 +59,14 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_epub_storage_failure_is_not_reported_as_bad_input(self):
         async with self.environment() as (_, _, client):
-            with patch.object(script, 'extract_epub_text',
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'extract_epub_text',
                               side_effect=OSError('controlled storage failure')):
                 response = await self.upload(client, epub())
             self.assertEqual(503, response.status_code, response.text)
 
     async def test_epub_normalization_memory_failure_is_service_unavailable(self):
         async with self.environment() as (_, _, client):
-            with patch.object(script, '_encode_epub_text', side_effect=MemoryError()):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_encode_epub_text', side_effect=MemoryError()):
                 response = await self.upload(client, epub())
             self.assertEqual(503, response.status_code, response.text)
 
@@ -120,8 +123,8 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
             app = FastAPI(); app.include_router(script.router)
             import core
             with patch.object(core, 'DATA_DIR', str(root)), \
-                    patch.object(script, 'UPLOADS_DIR', str(uploads)), \
-                    patch.object(script, 'DATA_DIR', str(root)):
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app, raise_app_exceptions=False),
                                              base_url='http://fixture') as client:
                     yield root, uploads, client
@@ -201,7 +204,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
                 # different file at that label must never select its input.
                 (uploads / path).write_bytes(replacement)
                 return extract(path, **kwargs)
-            with patch.object(script, 'extract_epub_text', side_effect=replaced):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'extract_epub_text', side_effect=replaced):
                 response = await self.upload(client, original)
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual(TEXT, (uploads / 'book.txt').read_bytes())
@@ -261,8 +264,8 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(script, 'apply_publication_source_update', side_effect=fail_after_replace):
                 self.assertEqual(500, (await self.upload(client, raw, 'book.epub')).status_code)
             self.assertEqual(visible, {p.name: p.read_bytes() for p in uploads.iterdir()})
-            with patch.object(script, 'ensure_book_switch_allowed', return_value=nullcontext()), \
-                 patch.object(script, 'apply_book_input_selection', side_effect=ValueError('fixture selection refusal')):
+            with patch.object(ruijerd_upload_store, 'ensure_book_switch_allowed', return_value=nullcontext()), \
+                 patch.object(ruijerd_upload_store, 'apply_book_input_selection', side_effect=ValueError('fixture selection refusal')):
                 response = await self.upload(client, raw, 'book.epub', select=True)
                 self.assertEqual(409, response.status_code, response.text)
                 self.assertNotIn('fixture selection refusal', response.text)

@@ -10,6 +10,9 @@ from llm_request_budget import get_inherited_profile_limits, get_request_limits,
 from llm_provider import ConfiguredOpenAI, make_llm_client
 from lmstudio_settings import get_active_llm_config, get_effective_max_tokens, TokenBudgetError
 import three_pass_generate as tp
+import ruijerd_batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class RequestBudgetTests(unittest.TestCase):
@@ -146,11 +149,11 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
         config={'llm':{'model_name':'fixture','base_url':'http://unknown.invalid'},
                 'generation':{'three_pass_chunk_size':50000,'three_pass_segmentation':'quotes'}}
         request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='sample.txt')])
-        with patch.object(script,'check_global_gpu_lock'), patch.object(script,'_resolve_batch_script_input',return_value='/tmp/sample.txt'), \
-             patch.object(script,'get_batch_script_source_identity',return_value=(1,)), \
-             patch.object(script,'_capture_and_validate_batch_script_source',return_value=('Narration. "Hello."',0,(1,))), \
-             patch.object(script,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \
-             patch.object(script,'load_app_config',return_value=config), \
+        with patch.object(script,'check_global_gpu_lock'), patch_family(SCRIPT_ROUTER_FAMILY,'_resolve_batch_script_input',return_value='/tmp/sample.txt'), \
+             patch_family(SCRIPT_ROUTER_FAMILY,'get_batch_script_source_identity',return_value=(1,)), \
+             patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',return_value=('Narration. "Hello."',0,(1,))), \
+             patch_family(SCRIPT_ROUTER_FAMILY,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \
+             patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value=config), \
              patch('lmstudio_settings.get_current_status',return_value={'context_length':None}), \
              patch.object(script,'claim_gpu_task') as claim:
             with self.assertRaises(HTTPException) as caught:
@@ -165,14 +168,14 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
                 'generation':{'three_pass_chunk_size':50000,'three_pass_segmentation':'quotes'}}
         settings=tp.resolve_three_pass_generation_settings(config)
         job={'filename':'sample.txt','prepared_source':{}}
-        with patch.object(script,'load_app_config',return_value=config), \
-             patch.object(script,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \
+        with patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value=config), \
+             patch_family(SCRIPT_ROUTER_FAMILY,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \
              patch('lmstudio_settings.get_current_status') as probe:
             self.assertIsNone(script.three_pass_refusal([job]))
             # Both callers size with the one planned-context answer.
             context=script.get_planned_request_context(config)['context']
             report=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
-            job['prepared_source']['preflight']={'identity':script.get_batch_script_sizing_identity('Narration. "Hello."',settings,None,32000),'report':report}
+            job['prepared_source']['preflight']={'identity':ruijerd_batch_script_jobs.get_batch_script_sizing_identity('Narration. "Hello."',settings,None,32000),'report':report}
             cached=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
             self.assertEqual(32000,cached['context_length'])
             probe.assert_not_called()

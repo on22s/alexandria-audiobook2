@@ -10,6 +10,8 @@ import three_pass_generate as worker
 from tests.test_issue_3250_3098_step1_recovery import (
     CHUNK1_QUOTED, PARA_A, PARA_B, _Step1CancelHarness, _drop_comma, _exact_regions, _refusal_fields,
 )
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _flip(rows, index):
@@ -380,7 +382,7 @@ class RecoveryRolesTests(unittest.TestCase):
                             cut = worker.get_interrupted_checkpoint_cut(records, worker_cp, controls)
                             self.assertEqual("unresolved_source_cut", cut["code"])
                         else:
-                            with patch.object(script, "record_recovery_refusal",
+                            with patch_family(SCRIPT_ROUTER_FAMILY, "record_recovery_refusal",
                                               wraps=script.record_recovery_refusal) as refusal:
                                 with self.assertRaises(HTTPException) as err:
                                     script._get_verified_checkpoint_cut(route_cp, records, spec, legacy=True)

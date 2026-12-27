@@ -21,6 +21,8 @@ import core
 from routers import script
 from tests.test_support import intercept_book_publications
 from script_selection_binding import capture_generation_selection, publish_generated_script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class PublicationCancellationTests(unittest.TestCase):
@@ -42,7 +44,7 @@ class PublicationCancellationTests(unittest.TestCase):
             claims = {'script':{'id':run_id, 'phase':'started'}}
             for module, name, value in ((script,'DATA_DIR',tmp), (script,'process_state',states),
                                         (core,'process_state',states), (core,'_task_claims',claims)):
-                stack.enter_context(patch.object(module, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if module is script else patch.object(module, name, value))
             selection = capture_generation_selection(tmp, str(source))
             def publish():
                 return publish_generated_script(tmp, selection['book_token'], str(source),
@@ -251,7 +253,7 @@ class PublicationCancellationTests(unittest.TestCase):
 
     def test_failed_revoke_does_not_signal_or_change_run(self):
         with self.fixture() as (root, states, old, publish):
-            with patch.object(script, 'atomic_json_write', side_effect=OSError('disk failure')), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=OSError('disk failure')), \
                     patch.object(script, '_cancel_task') as cancel:
                 with self.assertRaises(HTTPException) as refused:
                     script._cancel_script_generation_sync()

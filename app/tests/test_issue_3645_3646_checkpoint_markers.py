@@ -28,6 +28,8 @@ from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
 from pass_quality import split_outer_quote_regions
 from routers import script
 from tests.test_recovery_validation_matrix import _config, _Harness
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 # Narration only: 3 chunks at 12,000 characters, 6 when sized to the context.
 GATES = "\n\n".join(
@@ -571,8 +573,8 @@ class MissingLabelTests(SavedRunTestCase):
         command = script.build_generate_script_command(str(harness.source), output_path=str(output))
         request = {"tasks": [{"filename": "book.txt"}]}
         saved = seed(command, output)
-        with patch.object(script, "UPLOADS_DIR", str(harness.root)), \
-                patch.object(script, "SCRIPTS_DIR", str(harness.root)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(harness.root)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", str(harness.root)):
             for label, checkpoint, status in (
                     ("no labels", self.get_unlabelled(saved), 200),
                     ("labels that disagree", {**saved, "resolutions": ["clean", "clean"]}, 400)):

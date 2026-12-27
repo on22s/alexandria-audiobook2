@@ -20,6 +20,10 @@ from routers import script
 from tests import test_issue_2713_recovery_quote_depth as depth
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
+import ruijerd_script_recovery_admission
+import ruijerd_skip_source_check
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _validate_fsync_fd(fd):
@@ -128,8 +132,8 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         app.add_exception_handler(core.AppError, core.handle_app_error)
         journal = harness.root / books.JOURNAL
         before = harness.snapshot()
-        with TestClient(app, raise_server_exceptions=False) as client, patch.object(
-                script, "ensure_book_state", partial(books.ensure_book_state, timeout=0.1)):
+        with TestClient(app, raise_server_exceptions=False) as client, patch_family(
+                SCRIPT_ROUTER_FAMILY, "ensure_book_state", partial(books.ensure_book_state, timeout=0.1)):
             for stage in ("read", "recovery"):
                 # For the second lock, capture a successful admission before inducing the fault.
                 admission = (patch.object(script, "_require_failed_unit", return_value=script._require_failed_unit(chunk))
@@ -252,7 +256,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                          "d'Иван waited."):
                 source = text.replace("'", mark)
                 with self.subTest(source=source):
-                    if mark in script._SKIP_APOSTROPHES:
+                    if mark in ruijerd_skip_source_check._SKIP_APOSTROPHES:
                         self._assert_saved_and_published(*self._failed_segment(source), source)
                     else:
                         self._assert_missing_entries(source)
@@ -260,7 +264,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
             # #3398 allows Japanese narration with ideographic full stop when
             # the apostrophe itself is allowed; corner quotes still refuse.
             jp_source = f"雨が降った。 O{mark}Neil stayed."
-            if mark in script._SKIP_APOSTROPHES:
+            if mark in ruijerd_skip_source_check._SKIP_APOSTROPHES:
                 self._assert_saved_and_published(*self._failed_segment(jp_source), jp_source)
             else:
                 self._assert_missing_entries(jp_source)
@@ -273,7 +277,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
             for source in (f"Rene\u0301{mark}s bicycle stood near the gate.",
                            f"L{mark}e\u0301cole was closed."):
                 with self.subTest(source=source):
-                    if mark in script._SKIP_APOSTROPHES:
+                    if mark in ruijerd_skip_source_check._SKIP_APOSTROPHES:
                         self._assert_saved_and_published(*self._failed_segment(source), source)
                     else:
                         self._assert_missing_entries(source)
@@ -358,7 +362,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
             for name in ("Ṫoole", "T\u0307oole"):
                 source = f"O{mark}{name} closed the door quietly."
                 with self.subTest(source=source):
-                    if mark in script._SKIP_APOSTROPHES:
+                    if mark in ruijerd_skip_source_check._SKIP_APOSTROPHES:
                         self._assert_saved_and_published(*self._failed_segment(source), source)
                     else:
                         self._assert_missing_entries(source)
@@ -370,11 +374,11 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         before = harness.snapshot()
         # Isolate each veto on an otherwise empty split. Actual carried
         # speech usually supplies regions, which already block the fallback.
-        analysis, = script.iter_chunk_quote_analyses([source])
+        analysis, = ruijerd_script_recovery_admission.iter_chunk_quote_analyses([source])
         self.assertFalse(analysis["regions"])
         for flag in ("initial_depth", "unverified_quote_split"):
             with self.subTest(flag=flag), patch.object(
-                    script, "iter_chunk_quote_analyses", return_value=[dict(analysis, **{flag: True})]):
+                    ruijerd_script_recovery_admission, "iter_chunk_quote_analyses", return_value=[dict(analysis, **{flag: True})]):
                 response = self._skip(harness, checkpoint)
                 self.assertEqual(422, response.status_code, response.text)
                 self.assertEqual(["missing_entries"], [f["code"] for f in response.json()["detail"]["findings"]])
@@ -574,7 +578,7 @@ class SkipAllowListTests(unittest.TestCase):
             # A combining mark is tested off a letter only; on a letter it may be part of the word.
             unassigned = unicodedata.category(char) in ("Cn", "Co", "Cs")
             for template in templates[:1] if self._is_allowed(char) else templates[2:] if unassigned else templates:
-                if script._is_unmarked_skip_source(template.format(char)):
+                if ruijerd_skip_source_check._is_unmarked_skip_source(template.format(char)):
                     saved.append(f"U+{code_point:04X}")
         self.assertEqual([], saved)
 
@@ -593,11 +597,11 @@ class SkipAllowListTests(unittest.TestCase):
                 spaced = unicodedata.category(char) in ("Mn", "Mc")
                 for template in (("Nia called {0}Bring the rope.{0} The rain.",) if spaced
                                  else ("Nia called{0}Bring the rope{0}and left.", "It{0}s late.")):
-                    if script._is_unmarked_skip_source(template.format(char)):
+                    if ruijerd_skip_source_check._is_unmarked_skip_source(template.format(char)):
                         saved.append(f"U+{code_point:04X}")
         self.assertEqual([], saved)
         for source in ("Ştefan waited.", "Șerban waited.", "Zoë met José."):
-            self.assertTrue(script._is_unmarked_skip_source(source), source)
+            self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
 
     def test_every_script_needs_a_word_of_its_own(self):
         # A run of letters must be one script, and each script in the text
@@ -606,14 +610,14 @@ class SkipAllowListTests(unittest.TestCase):
                        "\u0928\u0940\u0930\u093e \u0928\u0947 \u0926\u0947\u0916\u093e.",
                        "\u732b\u304c\u6765\u305f",
                        "\u1401\u1403 \u1405\u1406.", unicodedata.normalize("NFD", "\ube44\uac00 \uadf8\ucce4\ub2e4."), "\uff2e\uff49\uff41 waited."):
-            self.assertTrue(script._is_unmarked_skip_source(source), source)
+            self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
         for source in ("I.", "The sign said \u5c71 and nothing more.", "Nia\u5c71 waited.",
                        "Nia\u0391 waited.", "Nia waited \u03b1.", "\u3131\u314f waited.",
                        "\u1173 waited.", "\uffa1 waited.", "Nia waited \U0001bc80\U0001bc80.",
                        "Nia waited \u4e00\u4e00 then left.",
                        # An elided letter is no word of its script on its own.
                        "O\u2019\u0386\u03c1\u03b7\u03c2", "d\u2019\u0418\u0432\u0430\u043d"):
-            self.assertFalse(script._is_unmarked_skip_source(source), source)
+            self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
 
     def test_look_alikes_inside_a_run_of_their_own_script_stay_excluded(self):
         # The script rule cannot see a look-alike inside a word of its own
@@ -621,22 +625,22 @@ class SkipAllowListTests(unittest.TestCase):
         for source in ("Nia called \ua78cBring the rope.\ua78c The rain.",
                        "\u14c0\u1426\u14c2\u152d\u1426 \u1431\u14a7\u1426.",
                        "\u092e\u0940\u0930\u093e\ua8fb\u0928\u0947 \u0926\u0947\u0916\u093e."):
-            self.assertFalse(script._is_unmarked_skip_source(source), source)
+            self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
 
     def test_a_generic_combining_mark_must_fold_into_its_letter(self):
         # Composed forms are plain; a comma-like mark with no precomposed
         # letter keeps the refusal, while a script's own vowel signs do not.
         for source in ("Rene\u0301 waited.", "T\u0307oole waited.", unicodedata.normalize("NFD", "Ἀθηνᾶ waited."),
                        "मीरा ने दरवाज़ा खोला", "Nia waited\tthere."):
-            self.assertTrue(script._is_unmarked_skip_source(source), source)
+            self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
         for source in ("The log reads it\u0313Stop now.", "Nia called\u0315Bring it.", "Rene\u0301\u0323 waited.",
                        "Nia waited \u0301there.", "\u0301Nia waited."):
-            self.assertFalse(script._is_unmarked_skip_source(source), source)
+            self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
 
     def test_blank_source_is_refused(self):
         for source in ("", "  \n", "\t \r\n"):
             with self.subTest(source=source):
-                self.assertFalse(script._is_unmarked_skip_source(source))
+                self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source))
 
     def test_qualifying_word_first_satisfies_skip_script_rule(self):
         # A qualifying word anywhere in the chunk satisfies the script rule, even
@@ -648,13 +652,13 @@ class SkipAllowListTests(unittest.TestCase):
             "\u03b4\u03c1\u03cc\u03bc\u03bf\u03c2 \u03b1\u03b1.",
         ):
             with self.subTest(source=source):
-                self.assertTrue(script._is_unmarked_skip_source(source), source)
-        self.assertFalse(script._is_unmarked_skip_source("\u03b1 \u03b1\u03b1."))
+                self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source("\u03b1 \u03b1\u03b1."))
 
     def test_a_hyphen_is_plain_only_between_two_letters(self):
         for source in ("The well-known road.", "Zoe\u0308-Ann waited.", "\u00c9le-de-ville waited."):
-            self.assertTrue(script._is_unmarked_skip_source(source), source)
+            self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
         for source in ("-Bring the rope.", "Nia waited.\n- Bring the rope.", "Nia waited.\n\t-Bring it.",
                        "The well--known road.", "The well -known road.", "The well- known road.",
                        "The road was well-", "A 12-year wait.", "The north-12 road.", "Nia (-) waited."):
-            self.assertFalse(script._is_unmarked_skip_source(source), source)
+            self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)

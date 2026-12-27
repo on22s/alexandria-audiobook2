@@ -22,6 +22,9 @@ import pass_quality as pq
 import quote_role_parser
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+import ruijerd_script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 APP = Path(__file__).resolve().parent.parent
 CLAUSES = json.loads((APP / "tests" / "fixtures" / "quote_role_gate_clauses.json").read_text(encoding="utf-8"))["clauses"]
@@ -1379,26 +1382,26 @@ class ParseGatePolicyTests(unittest.TestCase):
             return claim_id
 
         patches = [
-            patch.object(script, "DATA_DIR", str(root)),
-            patch.object(script, "SCRIPT_PATH", str(root / "annotated_script.json")),
-            patch.object(script, "CONFIG_PATH", str(root / "config.json")),
+            patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(root / "annotated_script.json")),
+            patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")),
             patch.object(script, "check_global_gpu_lock"),
-            patch.object(script, "get_active_reasoning_effort", return_value=None),
+            patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None),
             patch.object(script, "reserve_background_task", side_effect=reserve),
             patch.object(script, "register_claimed_background_task",
                          side_effect=lambda *a, **kw: scheduled.append(a)),
             patch.object(core, "process_state", states),
-            patch.object(script, "process_state", states),
+            patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states),
             patch.object(core, "_task_claims", {}),
             patch.object(core, "_gpu_leases", {}),
             patch.object(core, "acquire_gpu_lock", return_value=None),
             patch.object(worker, "get_runtime_data_dir", return_value=str(root)),
         ]
         for item in patches:
-            item.start()
+            item.__enter__()
         self.addCleanup(tmp.cleanup)
         for item in reversed(patches):
-            self.addCleanup(item.stop)
+            self.addCleanup(item.__exit__, None, None, None)
         return root, source, scheduled, claim_counter
 
     @staticmethod
@@ -1712,7 +1715,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             {"relocate_source_cuts": worker.REPORT_SUBJECT_QUOTE_CUT_PLAN},
             worker.get_saved_plan_fields(worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, params=auto_on),
         )
-        self.assertIs(True, script.get_spec_auto_quote_policy({
+        self.assertIs(True, ruijerd_script_recovery_admission.get_spec_auto_quote_policy({
             "params": auto_spec_params, "relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN}))
 
         for label, params in (
@@ -1724,7 +1727,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertFalse(worker.get_segment_auto_quote_policy(params, True))
                 self.assertFalse(worker.get_segment_auto_quote_policy(vars(params), worker.AUTO_QUOTE_CUT_PLAN))
-                self.assertFalse(script.get_spec_auto_quote_policy({
+                self.assertFalse(ruijerd_script_recovery_admission.get_spec_auto_quote_policy({
                     "params": vars(params), "relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN}))
                 self.assertEqual(
                     {"relocate_source_cuts": worker.EVENT_PHRASE_RANK_CUT_PLAN},
@@ -2057,16 +2060,16 @@ class ParseGatePolicyTests(unittest.TestCase):
                  "script_generation_run_id": "1" * 32, "script_generation_options": {},
                  "script_generation_selection": {"source_sha256": "0" * 64, "book_token": "fixture-book"}}
         with tempfile.TemporaryDirectory() as tmp, \
-                patch.object(script, "SCRIPT_PATH", os.path.join(tmp, "annotated_script.json")), \
-                patch.object(script, "_strict_artifact"), \
-                patch.object(script, "_ensure_checkpoint_admission_shape"), \
-                patch.object(script, "_ensure_current_recovery_selection"), \
-                patch.object(script, "get_prepared_source", return_value=("Text.", None)), \
-                patch.object(script, "resolve_authoritative_run_spec", side_effect=Rebuilt) as rebuild:
+                patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", os.path.join(tmp, "annotated_script.json")), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "_strict_artifact"), \
+                patch.object(ruijerd_script_recovery_admission, "_ensure_checkpoint_admission_shape"), \
+                patch.object(ruijerd_script_recovery_admission, "_ensure_current_recovery_selection"), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "get_prepared_source", return_value=("Text.", None)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "resolve_authoritative_run_spec", side_effect=Rebuilt) as rebuild:
             with self.assertRaises(Rebuilt):
                 script._get_interrupted_legacy_cut(checkpoint, state)
             with self.assertRaises(Rebuilt):
-                script._get_verified_recovery_source(state, None, legacy_runtime=True,
+                ruijerd_script_recovery_admission._get_verified_recovery_source(state, None, legacy_runtime=True,
                                                      native_checkpoint=checkpoint)
         for call in rebuild.call_args_list:
             self.assertTrue(call.kwargs["legacy_runtime"])

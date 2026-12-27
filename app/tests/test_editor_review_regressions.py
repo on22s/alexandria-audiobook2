@@ -12,6 +12,8 @@ from fastapi import FastAPI
 import httpx
 from project import ProjectManager
 from routers import editor, script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
@@ -96,7 +98,7 @@ class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
             original = state.read_bytes()
             app = FastAPI()
             app.include_router(script.router)
-            with patch.object(script, 'DATA_DIR', folder), patch.object(script, 'UPLOADS_DIR', str(uploads)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', folder), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                     results = await asyncio.gather(*(client.post('/api/upload?select_active=false',
                         files={'file': (name, b'Uploaded source prose.')}) for name in ('a.txt', 'b.txt')))

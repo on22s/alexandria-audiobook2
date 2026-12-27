@@ -28,6 +28,8 @@ from tests import hypothesis_profile  # noqa: F401
 from tests.test_calibre_opds import feed_xml, start_server, stop_server
 from tests.test_calibre_catalog import FakeKeyring
 from tests.test_support import create_test_symlink_or_skip
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 USER, PW = "synthetic-user", "synthetic-pass"
 
@@ -137,8 +139,8 @@ class CaptureValidateTests(ImportMixin):
                     handle.close()
             return asyncio.run(run())
 
-        with mock.patch.object(script, "UPLOADS_DIR", str(uploads)), \
-             mock.patch.object(script, "DATA_DIR", self.data_dir):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.data_dir):
             result = self.service.import_confirmed(
                 status["confirmation_token"], status["sha256"], uploader)
         upload = result["upload"]
@@ -933,8 +935,8 @@ class SnapshotTests(ImportMixin):
                     handle.close()
             return asyncio.run(run())
 
-        with mock.patch.object(script, "UPLOADS_DIR", str(uploads)), \
-             mock.patch.object(script, "DATA_DIR", self.data_dir):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.data_dir):
             result = self.service.import_confirmed(
                 status["confirmation_token"], sha_a, uploader)
         self.assertEqual(hashlib.sha256(seen_raw[0]).hexdigest(), sha_a)
@@ -1206,8 +1208,8 @@ class ConfigChangeTests(ImportMixin):
                     handle.close()
             return asyncio.run(run())
 
-        with mock.patch.object(script, "UPLOADS_DIR", str(uploads)), \
-             mock.patch.object(script, "DATA_DIR", self.data_dir):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.data_dir):
             result = self.service.import_confirmed(
                 status["confirmation_token"], sha, changing_uploader)
         self.assertEqual(result["sha256"], sha)

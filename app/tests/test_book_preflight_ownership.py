@@ -14,6 +14,8 @@ from unittest.mock import patch
 from fastapi import BackgroundTasks, HTTPException
 import core
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class BookPreflightOwnershipTests(unittest.TestCase):
     def test_real_child_cancel_keeps_claim_until_child_reaped(self):
@@ -28,7 +30,7 @@ class BookPreflightOwnershipTests(unittest.TestCase):
                     (core, '_task_claims', {}), (core, '_gpu_leases', {}), (core, 'DATA_DIR', tmp),
                     (script, 'DATA_DIR', tmp), (script, 'CONFIG_PATH', str(config)),
                     (core, 'RUN_HISTORY_DIR', str(root / 'run_history'))]:
-                stack.enter_context(patch.object(module, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if module is script else patch.object(module, name, value))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
             stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=True))
             stack.enter_context(patch.object(script, 'get_active_book_id', return_value='book'))
@@ -97,7 +99,7 @@ class BookPreflightOwnershipTests(unittest.TestCase):
                 for module, name, value in [(core, 'process_state', states), (script, 'process_state', states),
                         (core, '_task_claims', {}), (core, '_gpu_leases', {}), (core, 'DATA_DIR', tmp),
                         (script, 'DATA_DIR', tmp), (script, 'CONFIG_PATH', str(config))]:
-                    stack.enter_context(patch.object(module, name, value))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if module is script else patch.object(module, name, value))
                 stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
                 stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=True))
                 stack.enter_context(patch.object(script, 'get_active_book_id', return_value='book'))
@@ -108,7 +110,7 @@ class BookPreflightOwnershipTests(unittest.TestCase):
                     if mode == 'receipt' and path == str(previous):
                         raise OSError('receipt publication refused')
                     return native_write(value, path, *args, **kwargs)
-                stack.enter_context(patch.object(script, 'atomic_json_write', side_effect=write))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=write))
                 with self.assertRaisesRegex((RuntimeError, OSError), 'rejected|refused'):
                     script.start_book_preflight(tasks, None)
                 self.assertFalse(core.is_task_running('script'))

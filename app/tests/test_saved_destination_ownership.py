@@ -17,6 +17,8 @@ from routers import script, scripts_library as library
 from review_script import _checkpoint_path
 from tests import test_saved_book_publication as saved_publication
 from tests.test_support import HANG_SECONDS, skip_unless_symlink
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 CLEAN = ['Review complete: 1 -> 1 entries', 'Total changes: 0']
@@ -28,11 +30,12 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
         helper = saved_publication.SavedBookPublicationTests()
         with helper.fixture() as (root, api), contextlib.ExitStack() as stack:
             states = {'batch_review': {'running': False, 'cancel': False}}
-            for module in (core, script, library):
+            for module in (core, library):
                 stack.enter_context(patch.object(module, 'process_state', states))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states))
             for name, value in (('DATA_DIR', root), ('SCRIPTS_DIR', root / 'scripts'), ('ROOT_DIR', root),
                                 ('CHARACTER_ALIASES_PATH', root / 'aliases.json')):
-                stack.enter_context(patch.object(script, name, str(value)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, str(value)))
             stack.enter_context(patch.object(core, '_task_claims', {}))
             stack.enter_context(patch.object(core, '_gpu_leases', {}))
             stack.enter_context(patch.object(core, '_saved_book_publications', {}))

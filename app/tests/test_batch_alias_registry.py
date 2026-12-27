@@ -12,6 +12,8 @@ import core
 import review_script
 import cliff_speaker_dedupe
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class BatchAliasRegistryTests(unittest.TestCase):
@@ -39,7 +41,7 @@ class BatchAliasRegistryTests(unittest.TestCase):
                                              (core,'_task_claims',{}),(core,'_gpu_leases',{}),
                                              (core,'DATA_DIR',tmp),(script,'DATA_DIR',tmp),(script,'SCRIPTS_DIR',str(library)),(script,'CHARACTER_ALIASES_PATH',str(public)),
                                              (script,'REPORTS_DIR',str(root/'reports')),(script,'ROOT_DIR',tmp)):
-                        stack.enter_context(patch.object(owner,name,value))
+                        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
                     stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
                     stack.enter_context(patch.object(core,'llm_is_on_this_gpu',return_value=True))
                     stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))

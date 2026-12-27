@@ -15,6 +15,8 @@ import three_pass_generate as worker
 from tests import hypothesis_profile  # noqa: F401 - activate the shared CI profile
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 from three_pass_generate import get_segment_chunk_records
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 _NAMES = st.sampled_from(("Mira", "Renée", "Zoë", "Álvaro"))
@@ -44,7 +46,7 @@ class RecoveryBoundaryProperties(unittest.TestCase):
         harness = _Harness({"case": "nested-quote-property"}, config=_config(force_segment_llm=True),
                            source_text=source)
         try:
-            with patch.object(script, "get_planned_request_context",
+            with patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context",
                               return_value={"context": 0, "known": False, "parallel": 1}):
                 command, _, _, _ = harness.admit()
             with patch.object(worker, "ensure_ideal_settings", return_value=(None, {}, "offline")):

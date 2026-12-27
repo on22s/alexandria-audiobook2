@@ -13,6 +13,9 @@ from routers import script
 from tests import test_sound_design_upload_selection as selection_tests
 from tests.test_upload_publication_source import epub
 from source_upload_stage import OwnedSourceUploadStage
+import ruijerd_upload_store
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class SourceUploadVisibilityTests(unittest.IsolatedAsyncioTestCase):
@@ -58,7 +61,7 @@ class SourceUploadVisibilityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_dedupe_storage_replacement_is_a_governed_conflict(self):
         async with selection_tests.SoundDesignUploadSelectionTests().fixture() as (_, uploads, client):
-            with patch.object(script, '_reuse_duplicate_upload',
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_reuse_duplicate_upload',
                               side_effect=ValueError('Upload storage changed during publication')):
                 response = await client.post('/api/upload', params={'select_active': 'false'},
                     files={'file': ('new.txt', b'New source.', 'text/plain')})
@@ -69,7 +72,7 @@ class SourceUploadVisibilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_busy_book_selection_is_a_retryable_conflict(self):
         async with selection_tests.SoundDesignUploadSelectionTests().fixture() as (_, uploads, client):
             (uploads / 'existing.txt').write_bytes(b'Existing reusable source.')
-            with patch.object(script, 'apply_book_input_selection',
+            with patch.object(ruijerd_upload_store, 'apply_book_input_selection',
                               side_effect=TimeoutError('controlled busy lock')):
                 selected = await client.post('/api/uploads/select', json={'filename': 'existing.txt'})
                 uploaded = await client.post('/api/upload', params={'select_active': 'true'},

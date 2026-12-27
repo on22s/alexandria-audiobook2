@@ -15,6 +15,8 @@ import core
 from routers import editor,script
 from tests.test_chapter_export import _project
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ExportTaskResultTests(unittest.TestCase):
@@ -22,8 +24,9 @@ class ExportTaskResultTests(unittest.TestCase):
     def fixture(self):
         with tempfile.TemporaryDirectory() as root,ExitStack() as stack:
             states={name:{'running':False,'logs':[],'cancel':False} for name in core.process_state}
-            for module in [core,editor,script]:
+            for module in (core, editor):
                 stack.enter_context(patch.object(module,'process_state',states));stack.enter_context(patch.object(module,'DATA_DIR',root))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'process_state',states));stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'DATA_DIR',root))
             stack.enter_context(patch.object(core,'_task_claims',{}));stack.enter_context(patch.object(core,'_gpu_leases',{}))
             app=FastAPI();app.include_router(editor.router);app.include_router(script.router)
             with TestClient(app) as client:yield root,states,client

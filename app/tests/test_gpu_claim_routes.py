@@ -11,6 +11,8 @@ from fastapi import HTTPException
 import core
 from routers import system, voices, editor
 from tests.test_support import use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class _IsolatedDataDirTestCase(unittest.TestCase):
@@ -204,13 +206,13 @@ class NicknameReservedSubprocessTests(_IsolatedDataDirTestCase):
                 exit_codes.append(result[0])
                 return result
             with patch.object(core,'process_state',state), \
-                 patch.object(script,'process_state',state), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'process_state',state), \
                  patch.object(core,'llm_is_on_this_gpu',return_value=True), \
                  patch.object(core,'acquire_gpu_lock',return_value=None) as acquire, \
                  patch.object(core,'_gpu_leases',{}), \
                  patch.object(core,'_init_task_log',return_value=str(log)), \
                  patch.object(core,'_stream_subprocess_to_logs',side_effect=cpu_child), \
-                 patch.object(script,'SCRIPT_PATH',str(source)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPT_PATH',str(source)), \
                  patch.object(script,'CHARACTER_ALIASES_PATH',str(aliases)), \
                  TestClient(api) as client:
                 state['audio']['running']=True
@@ -388,7 +390,7 @@ class SingleChunkTaskReportingTests(_IsolatedDataDirTestCase):
                 return str(destination.relative_to(root))
             with patch.object(core,'process_state',state), \
                  patch.object(editor,'process_state',state), \
-                 patch.object(script,'process_state',state), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'process_state',state), \
                  patch.object(core,'llm_is_on_this_gpu',return_value=True), \
                  patch.object(core,'acquire_gpu_lock',return_value=None), \
                  patch.object(core,'_gpu_leases',{}), \
@@ -453,7 +455,7 @@ class SingleChunkTaskReportingTests(_IsolatedDataDirTestCase):
         api = FastAPI();api.include_router(editor.router);api.include_router(script.router)
         with patch.object(core,'process_state',state), \
              patch.object(editor,'process_state',state), \
-             patch.object(script,'process_state',state), \
+             patch_family(SCRIPT_ROUTER_FAMILY,'process_state',state), \
              patch.object(core,'llm_is_on_this_gpu',return_value=True), \
              patch.object(core,'acquire_gpu_lock',return_value=None), \
              patch.object(core,'_gpu_leases',{}), \

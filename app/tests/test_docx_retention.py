@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from docx_retention import get_retained_docx_inventory
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class RetentionTests(unittest.TestCase):
@@ -44,7 +46,7 @@ class RetentionTests(unittest.TestCase):
 
     def test_configured_endpoint(self):
         from routers import script
-        with tempfile.TemporaryDirectory() as directory, patch.object(script, 'UPLOADS_DIR', directory):
+        with tempfile.TemporaryDirectory() as directory, patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', directory):
             result = script.get_docx_retained_uploads()
             self.assertEqual(str(Path(directory).absolute()), result['location'])
             self.assertEqual(script.MAX_UPLOAD_STORAGE_BYTES, result['quota_limit_bytes'])

@@ -11,6 +11,9 @@ from unittest.mock import patch
 from routers import script, scripts_library
 from tests.test_support import capture_script_worker_starts
 import three_pass_generate as tp
+import ruijerd_batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class OwnedScriptTestCase(unittest.TestCase):
@@ -35,13 +38,13 @@ class OwnedScriptTestCase(unittest.TestCase):
                 (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                 (core, "API_LOG_DIR", str(root / "api-logs")),
         ):
-            context = patch.object(owner, name, value)
-            context.start()
-            self.addCleanup(context.stop)
+            context = patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value)
+            context.__enter__()
+            self.addCleanup(context.__exit__, None, None, None)
         for context in (patch.object(core, "acquire_gpu_lock", return_value=None),
                         patch.object(core, "llm_is_on_this_gpu", return_value=True)):
-            context.start()
-            self.addCleanup(context.stop)
+            context.__enter__()
+            self.addCleanup(context.__exit__, None, None, None)
         self.addCleanup(core.release_pending_task_claims)
 
 
@@ -52,11 +55,11 @@ class BatchScriptConcurrencyTests(OwnedScriptTestCase):
             path.write_text("Book text.", encoding="utf-8")
             jobs = [{"filename": "book-1.txt", "input_path": str(path)},
                     {"filename": "book-2.txt", "input_path": str(path)}]
-            with patch.object(script, "load_app_config", return_value={
+            with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={
                     "llm": {"model_name": "model"}, "generation": {}, "prompts": {}}), \
                  patch('lmstudio_settings.get_planned_ideal_settings', return_value={
                     "context_length": context, "parallel": parallel}), \
-                 patch.object(script, "build_three_pass_request_preflight",
+                 patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                     return_value={"chunk_count": 1, "worst_predicted_tokens": worst,
                                   "p95_predicted_tokens": worst,
                                   "average_predicted_tokens": float(worst)}):
@@ -72,12 +75,12 @@ class BatchScriptConcurrencyTests(OwnedScriptTestCase):
                 state = Path(tmp, "state.json"); state.write_text(json.dumps({"input_file_path": str(source)}) if valid else "{}")
                 request = script.GenerateScriptRequest(first_person_narrator=name, start_over=True)
                 background = BackgroundTasks()
-                with patch.object(script, "DATA_DIR", tmp), \
-                     patch.object(script, "SCRIPT_PATH", str(Path(tmp, "annotated_script.json"))), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(Path(tmp, "annotated_script.json"))), \
                      patch.object(script, "check_global_gpu_lock"), \
-                     patch.object(script, "load_app_config", return_value={}), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}), \
                      patch.object(script, "build_generate_script_command", return_value=["fake command"]), \
-                     patch.object(script, "apply_book_state_locked", wraps=script.apply_book_state_locked) as publish, \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "apply_book_state_locked", wraps=script.apply_book_state_locked) as publish, \
                      patch.object(core, "claim_gpu_task", wraps=core.claim_gpu_task) as claim:
                     if valid:
                         with capture_script_worker_starts() as run:
@@ -113,7 +116,7 @@ class BatchScriptConcurrencyTests(OwnedScriptTestCase):
 
     def test_worker_compatibility_helper_uses_shared_report(self):
         expected = {"workers": 2, "worst_request_tokens": 9000, "context_length": 32768}
-        with patch.object(script, "build_batch_script_preflight", return_value=expected):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "build_batch_script_preflight", return_value=expected):
             self.assertEqual((2, 9000, 32768), script._get_batch_script_workers([]))
 
     def test_status_omits_all_live_process_objects(self):
@@ -201,10 +204,10 @@ class BatchScriptConcurrencyTests(OwnedScriptTestCase):
                     },
                 },
             }
-            with patch.object(script, "load_app_config", return_value=config), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value=config), \
                  patch('lmstudio_settings.get_planned_ideal_settings', return_value={
                      "context_length": 32768, "parallel": 1}), \
-                 patch.object(script, "build_three_pass_request_preflight",
+                 patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                               side_effect=estimate):
                 script.build_batch_script_preflight(jobs)
 
@@ -300,7 +303,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             path = Path(tmp, "book.txt")
             path.write_text(" ".join(["word"] * words), encoding="utf-8")
             jobs = [{"filename": "book.txt", "input_path": str(path)}]
-            with patch.object(script, "load_app_config", return_value={
+            with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={
                     "llm": {"model_name": "model"},
                     "generation": {"three_pass_chunk_size": chunk_size, "max_tokens": 4096},
                     "prompts": {}}):
@@ -321,7 +324,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             path = Path(tmp, "book.txt")
             path.write_text(text, encoding="utf-8")
             jobs = [{"filename": "book.txt", "input_path": str(path)}]
-            with patch.object(script, "load_app_config", return_value={
+            with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={
                     "llm": {"model_name": "model"},
                     "generation": {"three_pass_chunk_size": 3000, "max_tokens": 4096,
                                    "three_pass_segmentation": "quotes"},
@@ -346,7 +349,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             path = Path(tmp, "book.txt")
             path.write_text(" ".join(["word"] * 12000), encoding="utf-8")
             jobs = [{"filename": "book.txt", "input_path": str(path)}]
-            with patch.object(script, "load_app_config", return_value={
+            with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={
                     "llm": {"model_name": "model"},
                     "generation": {"three_pass_chunk_size": 30000, "max_tokens": 4096,
                                    "three_pass_segmentation": "quotes"},
@@ -380,11 +383,11 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             state = script.process_state["script"]; original = dict(state)
             try:
                 state.update({"running": True})
-                with patch.object(script, "DATA_DIR", tmp), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                      patch.object(core, '_task_claims', {'script': {'phase': 'started', 'id': run_id}}), \
-                     patch.object(script, "SCRIPT_PATH", script_path), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
                      patch.object(script, "VOICE_CONFIG_PATH", os.path.join(tmp, "voice_config.json")), \
-                     patch.object(script, "SCRIPTS_DIR", scripts_dir), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", scripts_dir), \
                      patch.object(script, "get_active_book_id", return_value="book"), \
                      patch.object(script, "_saved_book_meta_path", lambda name: os.path.join(scripts_dir, f"{name}.meta.json")):
                     res = asyncio.run(script.snapshot_script(script.SnapshotRequest(name="first forty")))
@@ -432,9 +435,9 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             state = {'input_file_path': str(source), 'script_generation_selection': selection}
             state_path.write_text(json.dumps(state))
             original_state, original_manifest = state_path.read_bytes(), manifest.read_bytes()
-            with patch.object(script, 'SCRIPT_PATH', str(script_path)), \
-                 patch.object(script, 'DATA_DIR', tmp), \
-                 patch.object(script, 'load_app_config', return_value={
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(script_path)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={
                      'llm': {'model_name': 'model'},
                      'generation': {'three_pass_chunk_size': 3000, 'max_tokens': 4096},
                      'prompts': {}}), \
@@ -468,15 +471,15 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             state = {'input_file_path': str(source), 'script_generation_selection': selection,
                      'script_generation_base_sha256': hashlib.sha256(b'original script').hexdigest()}
             state_path.write_text(json.dumps(state))
-            with patch.object(script, 'SCRIPT_PATH', str(script_path)), \
-                 patch.object(script, 'DATA_DIR', tmp), \
-                 patch.object(script, 'load_app_config', return_value={
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(script_path)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={
                      'llm': {'model_name': 'model'},
                      'generation': {'three_pass_chunk_size': 3000, 'max_tokens': 4096},
                      'prompts': {}}), \
                  patch.object(script, 'check_global_gpu_lock'), \
                  patch.object(script, 'build_generate_script_command', return_value=['x']), \
-                 patch.object(script, 'get_script_recovery_manifest', return_value={'status': 'failed'}):
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'get_script_recovery_manifest', return_value={'status': 'failed'}):
                 for require_recovery in (False, True):
                     with self.subTest(require_recovery=require_recovery):
                         tasks = script.BackgroundTasks()
@@ -504,9 +507,9 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             for start_over in (False, True):
                 ckpt.write_text("{}", encoding="utf-8")
                 manifest.write_text("{}", encoding="utf-8")
-                with patch.object(script, "SCRIPT_PATH", script_path), \
-                     patch.object(script, "DATA_DIR", tmp), \
-                     patch.object(script, "load_app_config", return_value={
+                with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={
                          "llm": {"model_name": "model"},
                          "generation": {"three_pass_chunk_size": 3000, "max_tokens": 4096},
                          "prompts": {}}), \
@@ -535,7 +538,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
             manifest = Path(script.three_pass_manifest_path(script_path))
             ckpt.write_text("checkpoint")
             manifest.write_text("manifest")
-            with patch.object(script, "SCRIPT_PATH", script_path), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
                  patch.object(script, "check_global_gpu_lock"), \
                  patch.object(core, "claim_gpu_task", wraps=core.claim_gpu_task) as claim, \
                  patch.object(script, "build_generate_script_command",
@@ -552,7 +555,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "book.txt")
             path.write_text(" ".join(["word"] * 12000), encoding="utf-8")
-            with patch.object(script, "load_app_config", return_value={
+            with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={
                     "llm": {"model_name": "model"},
                     "generation": {"three_pass_chunk_size": 30000, "max_tokens": 4096},
                     "prompts": {}}), \
@@ -579,7 +582,7 @@ class OwnedScriptIsolationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as outer_tmp:
             outer_lock = Path(outer_tmp) / ".task_ownership" / "task-batch_script.lock"
             with patch.object(core, "DATA_DIR", outer_tmp), \
-                    patch.object(script, "DATA_DIR", outer_tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", outer_tmp), \
                     patch.object(scripts_library, "DATA_DIR", outer_tmp), \
                     acquire_task_lease(outer_tmp, "batch_script", ["batch_script"]):
                 before_lock = stat_key(outer_lock)

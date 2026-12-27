@@ -21,6 +21,8 @@ from routers import script, voices
 # The module, not its TestCase classes: importing those by name makes discovery run them twice.
 from tests import test_voice_design_text_range as design_tests
 from tests.test_voice_design_text_range import FakeEngine, run_main
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 OLD_VOICE = {"type": "clone", "ref_audio": "designed_voices/persona/old/preview.wav", "ref_text": "Okay",
              "description": "Bright, quick voice.", "seed": 7}
@@ -108,8 +110,8 @@ class DesignCountRouteTests(unittest.TestCase):
             def observe(*_args):
                 observed.append(asyncio.run(script.get_status("persona")))
             with stack, patch.object(voices, "project_manager", SimpleNamespace(engine=None)), \
-                 patch.object(voices, "process_state", states), patch.object(script, "process_state", states), \
-                 patch.object(script, "DATA_DIR", tmp), patch.object(core, "DATA_DIR", tmp), \
+                 patch.object(voices, "process_state", states), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), patch.object(core, "DATA_DIR", tmp), \
                  patch.object(script, "is_manual_request_owner_alive", return_value=True), \
                  patch.object(voices, "check_global_gpu_lock"), patch.object(core, "process_state", states), \
                  patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \

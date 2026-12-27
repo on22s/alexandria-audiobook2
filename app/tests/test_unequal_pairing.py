@@ -22,6 +22,7 @@ from generate_script import LLMGenParams
 from routers import script as script_module
 from tests.test_readalong_r2 import _FixtureMixin
 from tests import test_script_recovery as recovery_cases
+import ruijerd_script_recovery_admission
 
 UNEQUAL = r'zip\(\) argument 2 is (shorter|longer) than argument 1'
 
@@ -127,7 +128,7 @@ class PastedSpeakerTests(unittest.TestCase):
     def test_every_line_of_the_batch_needs_a_speaker(self):
         answer = script_module.InjectSegmentationRequest(entries=[
             {'n': 0, 'speaker': 'HOLMES'}, {'n': 1, 'speaker': 'NARRATOR'}, {'n': 2, 'speaker': 'WATSON'}])
-        with patch.object(script_module, 'get_pass2_recovery_destination', return_value=[1, 2, 3, 4]), \
+        with patch.object(ruijerd_script_recovery_admission, 'get_pass2_recovery_destination', return_value=[1, 2, 3, 4]), \
              self.assertRaisesRegex(ValueError, UNEQUAL):
             self._run(script_module.generate_script_inject, answer,
                       writer=recovery_cases._write_failed_attribute_run)

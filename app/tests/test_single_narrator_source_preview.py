@@ -17,6 +17,8 @@ from unittest.mock import patch
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from routers import script as script_router
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class SingleNarratorSourcePreviewTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class SingleNarratorSourcePreviewTests(unittest.TestCase):
         (root / 'state.json').write_text(json.dumps(
             {"active_book_id": "book", "book_generation": "one",
              "input_file_path": str(source)}))
-        stack.enter_context(patch.object(script_router, 'DATA_DIR', str(root)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
         app = FastAPI()
         app.include_router(script_router.router)
         return stack.enter_context(TestClient(app)), source, text
@@ -62,7 +64,7 @@ class SingleNarratorSourcePreviewTests(unittest.TestCase):
             (root / 'state.json').write_text(json.dumps(
                 {"active_book_id": "book", "book_generation": "one",
                  "input_file_path": "book.txt"}))
-            stack.enter_context(patch.object(script_router, 'DATA_DIR', str(root)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
             app = FastAPI()
             app.include_router(script_router.router)
             client = stack.enter_context(TestClient(app))
@@ -170,7 +172,7 @@ class SingleNarratorSourcePreviewTests(unittest.TestCase):
             (root / 'state.json').write_text(json.dumps(
                 {"active_book_id": "book", "book_generation": "one",
                  "input_file_path": str(uploads / names['text'])}))
-            stack.enter_context(patch.object(script_router, 'DATA_DIR', str(root)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
             body = script_router._get_single_narrator_source_preview()
             self.assertEqual(text, body['text_start'])
             self.assertEqual(hashlib.sha256(text_bytes).hexdigest(), body['source_sha256'])
@@ -236,7 +238,7 @@ class SingleNarratorSourcePreviewTests(unittest.TestCase):
             response, error = None, None
             try:
                 with ExitStack() as stack:
-                    stack.enter_context(patch.object(script_router, 'DATA_DIR', str(data)))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(data)))
                     stack.enter_context(patch.object(builtins, 'open', inject_open))
                     stack.enter_context(patch.object(os, 'open', inject_os_open))
                     try:
@@ -363,7 +365,7 @@ class SingleNarratorSourcePreviewTests(unittest.TestCase):
             (root / 'state.json').write_text(json.dumps(
                 {"active_book_id": "book", "book_generation": "one",
                  "input_file_path": path}))
-            stack.enter_context(patch.object(script_router, 'DATA_DIR', str(root)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
             body = script_router._get_single_narrator_source_preview()
             self.assertIn('Synthetic', body['text_start'])
             self.assertTrue(body['source_sha256'])

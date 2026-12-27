@@ -10,6 +10,8 @@ from fastapi import BackgroundTasks,FastAPI,HTTPException
 from fastapi.testclient import TestClient
 import core
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class TaskClaimOwnershipTests(unittest.TestCase):
@@ -27,7 +29,7 @@ class TaskClaimOwnershipTests(unittest.TestCase):
             def add_task(self,*args,**kwargs):raise RuntimeError('registration rejected')
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'script.json';path.write_text('[]')
-            with patch.object(script,'SCRIPT_PATH',str(path)),self.assertRaisesRegex(RuntimeError,'registration rejected'):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPT_PATH',str(path)),self.assertRaisesRegex(RuntimeError,'registration rejected'):
                 asyncio.run(script.review_script(RejectTasks()))
         self.assertFalse(self.state['review']['running']);self.assertNotIn('review',core._task_claims)
         owner=core.claim_gpu_task('review');self.assertTrue(core.release_gpu_task_claim('review',owner))
@@ -157,7 +159,7 @@ class TaskClaimOwnershipTests(unittest.TestCase):
             manager.load_chunks.return_value=[{'text':'alpha beta'}]
             manager.chunks_path = str(Path(tmp) / 'chunks.json')
             manager.read_saved_chunk_rows.side_effect = FileNotFoundError(manager.chunks_path)
-            with patch.object(script,'SCRIPT_PATH',str(path)),patch.object(script,'process_state',self.state),patch.object(editor,'DATA_DIR',tmp),patch.object(editor,'SCRIPT_PATH',str(path)),patch.object(editor,'process_state',self.state),patch.object(editor,'project_manager',manager),patch.object(script,'run_process') as run,TestClient(app,raise_server_exceptions=False) as client:
+            with patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPT_PATH',str(path)),patch_family(SCRIPT_ROUTER_FAMILY,'process_state',self.state),patch.object(editor,'DATA_DIR',tmp),patch.object(editor,'SCRIPT_PATH',str(path)),patch.object(editor,'process_state',self.state),patch.object(editor,'project_manager',manager),patch.object(script,'run_process') as run,TestClient(app,raise_server_exceptions=False) as client:
                 for url,name in (('/api/merge','audio'),('/api/export_audacity','audacity_export'),('/api/find_nicknames','nicknames'),('/api/review_script','review')):
                     with self.subTest(url=url):
                         with patch.object(BackgroundTasks,'add_task',side_effect=RuntimeError('registration rejected')):

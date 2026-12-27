@@ -10,6 +10,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor, script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 CLEAN = ['Review complete: 2 -> 2 entries', 'Total changes: 0']
@@ -58,10 +60,11 @@ class BatchReviewPassStatusTests(unittest.TestCase):
 
                 app = FastAPI()
                 app.include_router(script.router)
-                with patch.multiple(script, SCRIPTS_DIR=str(scripts),
-                                    CHARACTER_ALIASES_PATH=str(root/'aliases.json'),
-                                    REPORTS_DIR=str(reports), ROOT_DIR=str(root),
-                                    process_state=state), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
+                     patch.object(script, 'CHARACTER_ALIASES_PATH', str(root/'aliases.json')), \
+                     patch.object(script, 'REPORTS_DIR', str(reports)), \
+                     patch.object(script, 'ROOT_DIR', str(root)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
                      patch.object(script,'check_global_gpu_lock') as check, \
                      patch.object(core,'claim_gpu_task',wraps=core.claim_gpu_task) as claim, \
                      patch.multiple(core, DATA_DIR=str(root), process_state=state,
@@ -133,8 +136,8 @@ class BatchOptionAdmissionTests(unittest.TestCase):
                 state = {'batch_review': {'running': False, 'cancel': False}}
                 app = FastAPI(); app.include_router(script.router)
                 app.add_exception_handler(core.AppError, core.handle_app_error)
-                with patch.object(script, 'SCRIPTS_DIR', str(scripts)), \
-                     patch.object(script, 'process_state', state), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
                      patch.object(core, 'process_state', state), \
                      patch.object(script, 'check_global_gpu_lock') as check, \
                      patch.object(core, 'claim_gpu_task') as claim, \
@@ -155,10 +158,12 @@ class BatchOptionAdmissionTests(unittest.TestCase):
             (scripts / 'book.json').write_text('[]')
             state = {'batch_review': {'running': False, 'cancel': False}}
             app = FastAPI(); app.include_router(script.router)
-            with patch.multiple(script, DATA_DIR=str(root), SCRIPTS_DIR=str(scripts),
-                                CHARACTER_ALIASES_PATH=str(root / 'aliases.json'),
-                                REPORTS_DIR=str(root / 'reports'), ROOT_DIR=str(root),
-                                process_state=state), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
+                 patch.object(script, 'CHARACTER_ALIASES_PATH', str(root / 'aliases.json')), \
+                 patch.object(script, 'REPORTS_DIR', str(root / 'reports')), \
+                 patch.object(script, 'ROOT_DIR', str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
                  patch.multiple(core, DATA_DIR=str(root), process_state=state,
                                 _task_claims={}, _gpu_leases={}), \
                  patch.object(core, 'acquire_gpu_lock', return_value=None), \
@@ -202,7 +207,7 @@ class BatchOptionAdmissionTests(unittest.TestCase):
             state["batch_review"]["running"] = True
             return "new-claim"
 
-        with patch.object(script, "process_state", state), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
              patch.object(editor, "process_state", state), \
              patch.object(editor, "_get_review_checkpoint_snapshot", return_value=([], "fixture")), \
              patch.object(script, "check_global_gpu_lock"), \

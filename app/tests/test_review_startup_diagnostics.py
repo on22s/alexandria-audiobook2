@@ -7,6 +7,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import core
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class ReviewStartupDiagnosticsTests(unittest.TestCase):
     def test_admission_failure_has_durable_download_without_truncating_active_log(self):
@@ -43,7 +45,7 @@ class ReviewStartupLifecycleTests(unittest.TestCase):
         from review_startup import ReviewStartupTrace
         with tempfile.TemporaryDirectory() as tmp:
             trace=ReviewStartupTrace(Path(tmp,'review-startup.log'))
-            with patch.object(script,'_require_published_script', side_effect=HTTPException(409,'secret')), patch.object(script,'process_state',{'review':{}}), patch.object(script,'run_process') as dispatch:
+            with patch.object(script,'_require_published_script', side_effect=HTTPException(409,'secret')), patch_family(SCRIPT_ROUTER_FAMILY,'process_state',{'review':{}}), patch.object(script,'run_process') as dispatch:
                 self.assertEqual(1,script._run_review_worker(['private-command'],'review',trace))
             records=[json.loads(line) for line in trace.path.read_text().splitlines()]
             self.assertEqual({trace.correlation},{row['id'] for row in records})

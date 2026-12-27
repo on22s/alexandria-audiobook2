@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 import core
 from routers import script, scripts_library
 from utils import file_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class BatchScriptWorkerFailureTests(unittest.TestCase):
@@ -54,17 +56,17 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
                     (core, "DATA_DIR", str(data)),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(api_logs))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
             if file_lock_factory is not None:
                 stack.enter_context(
-                    patch.object(script, "file_lock", file_lock_factory))
+                    patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", file_lock_factory))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
-            stack.enter_context(patch.object(script, "three_pass_refusal", return_value=None))
-            stack.enter_context(patch.object(script, "load_app_config", return_value={}))
-            stack.enter_context(patch.object(script, "get_active_reasoning_effort",
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort",
                                              return_value=None))
-            stack.enter_context(patch.object(
-                script, "_get_batch_script_workers", return_value=(2, 100, 4096)))
+            stack.enter_context(patch_family(
+                SCRIPT_ROUTER_FAMILY, "_get_batch_script_workers", return_value=(2, 100, 4096)))
             stack.enter_context(patch.object(
                 script, "ensure_ideal_settings", return_value=(True, {}, "CPU test provider")))
             streamed = stack.enter_context(

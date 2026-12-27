@@ -1,0 +1,1441 @@
+import difflib
+from functools import partial
+import hashlib
+import io
+import logging
+import re
+import zipfile
+from html import unescape
+from xml.sax.saxutils import quoteattr
+from scene_breaks import is_scene_break_ornament
+from speech_policy import SCENE_BREAK_MARKER
+from utils import is_nonverbal_text
+from ruby_text import RUBY_TAG, RubyCollector
+from alexandria_alignment import (
+    HTML_RCDATA_TAGS,
+    get_epub_word_text,
+    HTML_SKIPPED_TAGS,
+    HTML_SKIP_OPEN_RE,
+    XHTML_HEAD_OPEN_RE,
+    needs_xhtml_projection,
+    get_tolerant_xhtml_markup,
+    HtmlFlowParser,
+    HTML_BLOCKS,
+    HTML_CONTAINERS,
+    HTML_HEADINGS,
+    HTML_VOID_TAGS,
+    get_xhtml_text_cut,
+    EPUB_XML_DECL_MAX_BYTES,
+    decode_epub_markup,
+    EpubMarkupRefusal,
+    get_epub_mixed_encoding_count,
+    get_epub_navigation_export_bytes,
+    get_epub_utf8_recovery,
+    validate_epub_manifest_ids,
+    html_hidden_handling_applies,
+    is_safe_epub_member_name,
+    is_well_formed_xml,
+    validate_epub_archive,
+)
+from epub_html5 import Html5Reader
+from epub_package import (
+    EpubAmbiguousResourceError,
+    UnsafeEpubMember,
+    get_epub_navigation_omissions,
+    EpubNavigationEvidence,
+    _normalize_toc_label,
+    _TITLE_PRESENT_RATIO,
+    EpubMissingSpineResourceError,
+    EpubResourceResolver,
+    _prepare_navigation_import,
+    get_declared_manifest_paths,
+    get_epub_manifest,
+    get_epub_package,
+    get_epub_toc_entries,
+    get_spine_index_by_key,
+    get_spine_itemrefs,
+    is_html_document,
+    is_linear_spine_item,
+    is_navigation_document,
+    is_ncx_document,
+    preflight_retained_members,
+    validate_retained_member_name,
+)
+from epub_extraction_report import EpubExtractionReport
+
+
+logger = logging.getLogger("AlexandriaUI")
+MAX_SCRIPT_UPLOAD_BYTES = 512 * 1024**2
+
+
+# Normalize fixed spaces for text matching. alexandria_alignment.get_epub_word_text
+# removes zero-width characters for all three EPUB readers.
+# Keep standalone numeric lines because they can be chapter numbers.
+_INVISIBLE = str.maketrans({
+    "\u00a0": " ", "\u202f": " ", "\u2009": " ",              # fixed spaces
+})
+
+
+def normalize_extracted_text(text):
+    """-> text with invisible characters removed and blank runs collapsed."""
+    text = get_epub_word_text(text).translate(_INVISIBLE)
+    # Three or more newlines carry no more meaning than two, and uneven runs
+    # make paragraph counts depend on the publisher's spacer markup.
+    return re.sub(r"\n{3,}", "\n\n", text)
+
+
+def _get_anchor_id(tag, attrs):
+    """Return the anchor id an XHTML element contributes to navigation lookup.
+
+    MUST match the inline lookup in ``_HTMLTextExtractor.on_start``
+    exactly (``id``, then ``xml:id``, then ``name`` on ``<a>``), because the
+    extraction report compares this helper's XML-path results with that
+    extractor's ``anchor_counts``/``anchor_positions`` for
+    ``target_in_hidden_subtree``. Expat reports attribute names as written,
+    while HTMLParser lowercases them, so the attribute names are lowercased
+    here (``<p ID="x">`` contributes the same anchor as ``id="x"``).
+    """
+    attributes = {
+        str(name).lower(): value
+        for name, value in (attrs.items() if isinstance(attrs, dict) else attrs)
+    }
+    return (attributes.get('id') or attributes.get('xml:id')
+            or (attributes.get('name') if tag == 'a' else None))
+
+
+class _HTMLTextExtractor(HtmlFlowParser):
+    """Strip HTML tags from EPUB content, preserving block-level structure.
+
+    A real ``<hr/>`` scene break is written as ``speech_policy.SCENE_BREAK_MARKER``
+    in its own paragraph, which the speech pipeline turns into a pause and never
+    narrates. Decorative rules (leading, trailing, repeated, under a heading,
+    above or inside footnotes, or beside a printed scene-break ornament) stay as
+    the plain paragraph break main produced (#2328).
+    """
+    BLOCK_TAGS = HTML_BLOCKS | HTML_CONTAINERS | {'br', 'hr'}
+    SKIP_TAGS = HTML_SKIPPED_TAGS
+    HEADING_TAGS = HTML_HEADINGS
+    # EPUB footnote sections, matched on the semantics a publisher can state
+    # rather than on surrounding prose (see _is_footnote_container).
+    FOOTNOTE_EPUB_TYPES = frozenset({
+        'footnote', 'footnotes', 'endnote', 'endnotes',
+        'rearnote', 'rearnotes',
+    })
+    FOOTNOTE_ROLES = frozenset({
+        'doc-footnote', 'doc-footnotes', 'doc-endnote', 'doc-endnotes',
+    })
+    FOOTNOTE_CLASS_TOKENS = frozenset({
+        'footnote', 'footnotes', 'endnote', 'endnotes',
+        'rearnote', 'rearnotes',
+    })
+    # In text/html these are RCDATA: their content is literal text, so markup
+    # that looks like a skipped element inside them is not an element at all.
+    RCDATA_TAGS = HTML_RCDATA_TAGS
+
+    # A paragraph ends with a BLANK LINE, not a single newline. `br` is a line
+    # break inside one paragraph and stays single.
+    #
+    # WHY IT MATTERS: everything downstream that reasons about structure keys
+    # on "\n\n" - the dialogue span map refuses to let a quote cross a
+    # paragraph break, and chunking splits on them. With one newline per block
+    # this extractor produced 162 paragraph breaks for a book where ebooklib
+    # found 3,830, and 25 against 1,445 for another. The words were all there;
+    # the shape was gone, and it depended on the publisher: books that leave an
+    # empty <p> between paragraphs looked fine, books that do not looked like
+    # one enormous paragraph.
+    PARAGRAPH_TAGS = BLOCK_TAGS - {'br', 'td', 'th'}
+
+    def __init__(self, anchor_ids=None, *, html_rcdata=False, joined_tags=frozenset(), older_ruby=False):
+        super().__init__(html_rcdata=html_rcdata)
+        # Read-along also reads a chapter by the ruby rule from before #4019.
+        self._older_ruby = older_ruby
+        # Read-along names the tags whose words an older version joined (#3702),
+        # to read a chapter as that version did.
+        self._joined_tags = joined_tags
+        if joined_tags:
+            self.BLOCK_TAGS = self.BLOCK_TAGS - joined_tags
+            self.PARAGRAPH_TAGS = self.PARAGRAPH_TAGS - joined_tags
+            # That version did let these three end a paragraph, and closed
+            # hidden paragraphs at the other five HTML5 block tags.
+            self._P_END = self._P_END - (joined_tags - {'details', 'summary', 'form'})
+            self._ENDS_HIDDEN = {
+                **self._ENDS_HIDDEN,
+                **{tag: 'p' for tag in joined_tags & {'center', 'dir', 'listing', 'menu', 'search'}},
+            }
+        self._pending_newline = 0
+        self._pending_option_space = False
+        self._after_block = None
+        self._after_option = False
+        self._at_divider = False
+        self._page_stack = []
+        # Skipped-element names are kept on a stack only so the EOF
+        # diagnostic can name the pending element. End tags pop count-wise
+        # (the original tolerant balancing): on the qualified raw/RCDATA
+        # parsers a skipped close is only delivered for the open skipped
+        # element, and XHTML structure is owned by the XML parser before
+        # this extractor runs, so no name-mismatch policy is needed here.
+        self._skip_stack = []
+        self._anchor_ids = frozenset(anchor_ids or ())
+        self.anchor_counts = {}
+        self.hidden_anchors = set()
+        # Ruby is narrated by ruby_text's rule (a kana reading replaces its
+        # base), the same rule the read-aloud mapper applies.
+        self._ruby = None
+        # A rule is a candidate scene break until the block that follows it
+        # ends. The block's own words decide whether the rule is a scene break
+        # or decoration: a chapter heading's underline and a footnote
+        # separator carry no words, and a printed ornament that is already a
+        # scene-break rendering (a row of asterisks, bullets or box glyphs)
+        # carries the pause itself.
+        self._saw_text = False
+        self._heading_depth = 0
+        self._last_text_was_heading = False
+        self._footnote_stack = []
+        self._pending_scene_break = None
+        self._scene_break_text_seen = False
+        self._scene_break_word_seen = False
+        self._scene_break_following_text = ''
+        # Text in the current paragraph, so a rule can tell that the book
+        # printed its own ornament immediately before it.
+        self._paragraph_tail = ''
+        # Whether a kept marker already separates the text we have read: a run
+        # of silent ornament glyphs between two rules is one break, and giving
+        # it a pause on both sides would be the "second pause" of #2328.
+        self._post_marker_valid = False
+        self._post_marker_text = False
+        self._post_marker_word = False
+
+    def on_start(self, tag, attrs):
+        tag = tag.lower()
+        if tag in self.SKIP_TAGS and not (tag == 'template' and self._may_lack_end(tag)):
+            self._skip_stack.append(tag)
+            return
+        if self._skip_stack:
+            return
+        if self._xhtml and tag == 'body':
+            self._pending_newline = 2
+        if self._ruby is not None:
+            self._ruby.start_tag(tag)
+        elif tag == RUBY_TAG and not self._skip_stack:
+            self._ruby = RubyCollector(older_rule=self._older_ruby)
+        if tag in self.HEADING_TAGS:
+            self._heading_depth += 1
+        page = self._is_page_marker(attrs)
+        if tag not in HTML_VOID_TAGS and (page or self._page_stack):
+            self._page_stack.append(tag)
+        if self._is_explicit_divider(attrs):
+            self._at_divider = True
+            if not self._scene_break_text_seen:
+                self._drop_pending_scene_break()
+        if (tag in self.BLOCK_TAGS and tag not in ('hr', 'br')
+                and self._is_footnote_container(tag, attrs)):
+            self._footnote_stack.append(tag)
+            # A rule immediately above a footnote section separates notes from
+            # story; it is not a scene break, and narrating a pause there
+            # would also put silence between the text and its own notes.
+            if self._pending_scene_break is not None and not self._scene_break_text_seen:
+                self._drop_pending_scene_break()
+        if tag in self.BLOCK_TAGS:
+            self._after_block = None
+            self._pending_newline = max(
+                self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
+            if tag == 'hr' and not (page or self._page_stack or self._at_divider):
+                self._start_scene_break()
+            elif tag != 'br' and self._scene_break_text_seen:
+                # Soft line breaks keep the following paragraph open.
+                self._resolve_pending_scene_break()
+        elif tag == 'option':
+            if self._after_option:
+                self._pending_newline = max(1, self._pending_newline)
+            elif (tag not in self._joined_tags and not self._pending_newline and self._paragraph_tail
+                  and not self._paragraph_tail[-1].isspace()):
+                self._pending_option_space = True
+        if tag in self.BLOCK_TAGS or tag == 'option':
+            self._after_option = False
+        if not self._skip_stack and self._anchor_ids:
+            attributes = dict(attrs)
+            anchor_id = (attributes.get('id') or attributes.get('xml:id')
+                         or (attributes.get('name') if tag == 'a' else None))
+            if anchor_id in self._anchor_ids:
+                self.anchor_counts[anchor_id] = self.anchor_counts.get(anchor_id, 0) + 1
+                self.parts.append(('anchor', anchor_id))
+
+    def on_end(self, tag):
+        tag = tag.lower()
+        if self._skip_stack:
+            if tag in self.SKIP_TAGS:
+                self._skip_stack.pop()
+            return
+        # Malformed XHTML can close a marker's container before the marker.
+        # A self-closing void tag has no corresponding entry to unwind.
+        if tag not in HTML_VOID_TAGS:
+            while self._page_stack:
+                if self._page_stack.pop() == tag:
+                    break
+        if tag == 'option':
+            self._after_option = True
+        if self._xhtml and tag == 'body':
+            self._pending_newline = 2
+        if tag in self.HEADING_TAGS and self._heading_depth:
+            self._heading_depth -= 1
+        if self._footnote_stack:
+            if tag == self._footnote_stack[-1]:
+                self._footnote_stack.pop()
+            elif tag in self._footnote_stack:
+                # Tolerant balancing for a mismatched close, matching the
+                # extractor's existing no-name-mismatch policy.
+                self._footnote_stack.remove(tag)
+        if tag in self.BLOCK_TAGS and tag not in ('br', 'hr'):
+            self._after_block = tag
+            if self._scene_break_text_seen:
+                # The block that followed the rule has ended.
+                self._resolve_pending_scene_break()
+        if self._ruby is not None and self._ruby.end_tag(tag):
+            self._flush_ruby()
+
+    def on_hidden_start(self, tag, attrs):
+        anchor_id = _get_anchor_id(tag, attrs) if self._anchor_ids else None
+        if anchor_id in self._anchor_ids:
+            self.hidden_anchors.add(anchor_id)
+
+    @staticmethod
+    def _is_explicit_divider(attrs):
+        # Like _is_footnote_container, both checks recognize only literal
+        # epub:type. HTMLParser cannot resolve another prefix for the OPS namespace.
+        return any(name == 'epub:type' and {'section-divider', 'backmatter', 'part',
+                                             'chapter', 'section'}.intersection((value or '').split())
+                   for name, value in attrs)
+
+    @staticmethod
+    def _is_page_marker(attrs):
+        # A page marker applies to its own rule or descendants, never a sibling.
+        return any((name == 'role' and 'doc-pagebreak' in (value or '').split())
+                   or (name == 'epub:type' and 'pagebreak' in (value or '').split())
+                   for name, value in attrs)
+
+    @classmethod
+    def _is_footnote_container(cls, tag, attrs):
+        """Whether this element opens a footnote/endnote section.
+
+        Judged on the semantics the markup states (``epub:type``, ``role``,
+        class tokens), not on the text, so real prose is never guessed at.
+        """
+        if not attrs:
+            return False
+        attributes = {str(name).lower(): value or '' for name, value in attrs}
+        for name, allowed in (('epub:type', cls.FOOTNOTE_EPUB_TYPES),
+                              ('role', cls.FOOTNOTE_ROLES)):
+            if set(attributes.get(name, '').split()) & allowed:
+                return True
+        return bool(set(attributes.get('class', '').split())
+                    & cls.FOOTNOTE_CLASS_TOKENS)
+
+    _is_scene_break_ornament = staticmethod(is_scene_break_ornament)
+
+    @classmethod
+    def _has_trailing_scene_break_ornament(cls, text):
+        """Whether a paragraph ends with a printed ornament next to a rule.
+
+        A soft break can put prose and an ornament in one paragraph:
+
+            <p>Prose.<br/>* * *</p>
+
+        ``_is_scene_break_ornament`` sees the prose and says no, so a rule
+        beside that paragraph keeps its marker and the ornament adds a second
+        pause (#2521). The ornament line itself is still the printed divider;
+        the rule is redundant only when it follows that ornament without
+        intervening prose.
+        """
+        lines = [line for line in (text or '').splitlines() if line.strip()]
+        for line in reversed(lines):
+            if not is_nonverbal_text(line):
+                break
+            if cls._is_scene_break_ornament(line):
+                return True
+        return False
+
+    def _start_scene_break(self):
+        """Register an eligible <hr/> as a pending scene-break placeholder.
+
+        Decided when the rule itself is read (leading, heading, ornament and
+        already-separated text), and finished when the block after it ends
+        (printed scene-break ornament, trailing and repeated rules). The
+        placeholder is a tuple part so a later decision can remove it; anchors
+        already use that shape.
+        """
+        # A rule inside a footnote section or inside skipped markup never
+        # separates story scenes.
+        self._resolve_pending_scene_break()
+        if self._footnote_stack or self._skip_stack:
+            return
+        # A rule with nothing before it has no audio anchor to pause at.
+        if not self._saw_text or self._last_text_was_heading:
+            return
+        # The book printed its own scene-break rendering at the paragraph edge
+        # immediately above.
+        if self._has_trailing_scene_break_ornament(self._paragraph_tail):
+            return
+        # A kept marker already pauses before the silent ornament glyphs
+        # between it and this rule; a second pause there would read as a long
+        # stall around a divider the narrator never speaks.
+        if (self._post_marker_valid and self._post_marker_text
+                and not self._post_marker_word):
+            return
+        if (self.parts and isinstance(self.parts[-1], tuple)
+                and self.parts[-1][0] == 'scene-break'):
+            # Consecutive rules are one break.
+            return
+        self._pending_scene_break = len(self.parts)
+        self._scene_break_text_seen = False
+        self._scene_break_word_seen = False
+        self._scene_break_following_text = ''
+        self.parts.append(('scene-break',))
+
+    def _drop_pending_scene_break(self):
+        if self._pending_scene_break is None:
+            return
+        del self.parts[self._pending_scene_break]
+        self._pending_scene_break = None
+
+    def _keep_pending_scene_break(self):
+        self._pending_scene_break = None
+        # The text that has been read since the marker is the block that
+        # followed it; it decides whether a second rule right after silent
+        # glyphs would stack a second pause on the same divider.
+        self._post_marker_valid = True
+        self._post_marker_text = self._scene_break_text_seen
+        self._post_marker_word = self._scene_break_word_seen
+
+    def _resolve_pending_scene_break(self):
+        """Decide the pending marker from the block that followed the rule."""
+        if self._pending_scene_break is None:
+            return
+        if self._scene_break_word_seen:
+            # Keep the marker before prose, even when a leading ornament is
+            # folded into the following script entry. Speech preparation
+            # coalesces adjacent breaks at the previous speakable part.
+            self._keep_pending_scene_break()
+            return
+        if self._is_scene_break_ornament(self._scene_break_following_text):
+            # The following block is entirely a printed ornament.
+            self._drop_pending_scene_break()
+            return
+        if self._scene_break_text_seen:
+            # Glyphs such as "❦" and "—" need the rule's marker to pause
+            # when the surrounding paragraphs share one entry.
+            self._keep_pending_scene_break()
+            return
+        # Nothing followed the rule: a trailing rule is decoration.
+        self._drop_pending_scene_break()
+
+    def _flush_ruby(self):
+        """Emit the open ruby collector's text, if any."""
+        if self._ruby is None:
+            return
+        spoken, self._ruby = self._ruby.finish(), None
+        if spoken:
+            self._append_text(spoken)
+
+    def flush_unclosed_ruby(self):
+        """Emit an unterminated <ruby> collector's text at end of document.
+
+        HTMLParser never synthesizes the closing tag at EOF, so a <ruby> left
+        open dropped its base text even though a browser shows it (#2383).
+        Flush any trailing cut-entity text first so text held inside an open
+        ruby reaches the collector before it closes (#3759).
+        This is deliberately not HTMLParser.close(): extraction keeps
+        feed-only semantics for every other incomplete EOF element.
+        """
+        self._finalize_pending_rcdata()
+        self._flush_ruby()
+
+    def on_text(self, data):
+        if self._skip_stack:
+            return
+        if self.cdata_elem == 'textarea':
+            # RCDATA decodes character references; HTMLParser suppresses its
+            # own unescape in raw-text mode (script/style stay raw), so apply
+            # it here for the one RCDATA element whose text is narration.
+            # Decode before any consuming collector (ruby below) sees it.
+            data = unescape(data)
+        if self._ruby is not None:
+            self._ruby.add(data)
+            return
+        self._append_text(data)
+
+    def _append_text(self, data):
+        if self._after_block and data.strip():
+            data = data.lstrip(" ")
+            self._pending_newline = 2
+        if self._pending_newline and self.parts:
+            newlines = '\n' * self._pending_newline
+            self.parts.append(newlines)
+            if self._pending_newline >= 2:
+                # A blank line is the paragraph boundary trailing text is
+                # measured against.
+                self._paragraph_tail = ''
+            else:
+                # A soft break is a line boundary, not a paragraph boundary.
+                # Keep it in the structural text so an ornament on its own
+                # line is still recognised beside a rule (#2521).
+                self._paragraph_tail = (self._paragraph_tail + newlines)[-400:]
+                if self._pending_scene_break is not None:
+                    self._scene_break_following_text = (
+                        self._scene_break_following_text + newlines)[-400:]
+        if self._pending_option_space:
+            self._pending_option_space = False
+            if not self._pending_newline and data and not data[0].isspace():
+                self.parts.append(' ')
+        if (self._after_option and 'option' not in self._joined_tags
+                and not self._pending_newline and data and data[0].isalnum()):
+            last_text = next((part for part in reversed(self.parts) if isinstance(part, str)), '')
+            if last_text and not last_text[-1].isspace():
+                self.parts.append(' ')
+        self._pending_newline = 0
+        self.parts.append(data)
+        if data.strip():
+            self._after_option = False
+            self._at_divider = False
+            self._after_block = None
+            self._saw_text = True
+            self._last_text_was_heading = self._heading_depth > 0
+            self._paragraph_tail = (self._paragraph_tail + data)[-400:]
+            word_seen = any(char.isalnum() for char in data)
+            if self._post_marker_valid:
+                self._post_marker_text = True
+                if word_seen:
+                    self._post_marker_word = True
+            if self._pending_scene_break is not None:
+                self._scene_break_text_seen = True
+                self._scene_break_following_text = (
+                    self._scene_break_following_text + data)[-400:]
+                if word_seen:
+                    self._scene_break_word_seen = True
+
+    def _consume_pending_rawdata(self):
+        pending = self.rawdata
+        self.rawdata = ''
+        # Python 3.14 buffers short trailing feeds in _pending instead of rawdata.
+        # A chunked feed can leave the trailing suffix there, so include it too;
+        # on older versions there is no _pending and rawdata already has it all.
+        buffered = getattr(self, '_pending', None)
+        if buffered:
+            pending += ''.join(buffered)
+            self._pending = []
+            # close() also clears the buffered-length counter; leave the parser
+            # consistent if a caller feeds again after a text accessor.
+            if hasattr(self, '_pending_len'):
+                self._pending_len = 0
+        return pending
+
+    def _finalize_pending_rcdata(self):
+        # html.parser buffers RCDATA that is still open at EOF and its close()
+        # intentionally will not flush it while cdata_elem is set. Finalise
+        # ONLY that buffer, through handle_data so entities are decoded once
+        # and the same dispatch applies. Without this, a readable <textarea>
+        # left open at EOF silently loses its whole suffix. Unrelated
+        # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
+        # elements (title/script/style) keep their feed-only contracts.
+        if self.cdata_elem in ('textarea', 'xmp') and not self._xhtml:
+            pending = self._consume_pending_rawdata()
+            if pending:
+                self.handle_data(pending)
+            self.cdata_elem = None
+            return
+        # #3759: HTMLParser.goahead(0) holds plain text back at EOF when it
+        # ends in a cut entity reference (e.g. "tail &am" or "tail &"). Flush
+        # only pure text (no '<' markup opener), decoding references once just
+        # as HTMLParser.goahead(1) does.
+        if self.cdata_elem is None:
+            buffered = getattr(self, '_pending', None)
+            if self.rawdata or buffered:
+                peek = self.rawdata + (''.join(buffered) if buffered else '')
+                if '&' in peek and '<' not in peek:
+                    pending = self._consume_pending_rawdata()
+                    if self.convert_charrefs and getattr(self, '_escapable', True):
+                        pending = unescape(pending)
+                    self.handle_data(pending)
+
+    def _ensure_skipped_elements_closed(self):
+        # Balance is validated here, in the text accessors, rather than by
+        # flushing the parser with close(): feed() alone leaves any skipped
+        # element still open at the end of the fed document on the stack,
+        # while close() would decode/flush buffered trailing data first -
+        # including the skipped payload itself - changing extraction
+        # semantics for incomplete EOF markup unrelated to skipped elements.
+        if self._skip_stack:
+            raise ValueError(
+                f'unclosed <{self._skip_stack[-1]}> element: '
+                'skipped content would hide the rest of the resource')
+
+    def _render_parts(self):
+        """Return [(text, anchor_id_or_None)] for the parts stream.
+
+        Scene-break placeholders render as the canonical marker in their own
+        paragraph. A placeholder that was still undecided at end of document
+        is resolved first, so a trailing rule contributes nothing.
+        """
+        self._resolve_pending_scene_break()
+        rendered = []
+        for part in self.parts:
+            if isinstance(part, str):
+                rendered.append((part, None))
+            elif part[0] == 'anchor':
+                rendered.append(('', part[1]))
+            else:
+                # The paragraph break is part of the marker so a dropped
+                # placeholder leaves no stray blank line behind, and a
+                # navigation label inserted at the next anchor still lands
+                # on its own paragraph.
+                prefix = ('' if rendered and rendered[-1][0].endswith('\n\n')
+                          else '\n\n')
+                rendered.append((prefix + SCENE_BREAK_MARKER + '\n\n', None))
+        return rendered
+
+    def get_text(self):
+        self._finalize_pending_rcdata()
+        self._ensure_skipped_elements_closed()
+        return ''.join(text for text, _ in self._render_parts())
+
+    def get_text_with_anchor_positions(self):
+        """Return extracted text and character offsets for requested anchors."""
+        self._finalize_pending_rcdata()
+        self._ensure_skipped_elements_closed()
+        text_parts = []
+        positions = {}
+        length = 0
+        for text, anchor_id in self._render_parts():
+            if anchor_id is not None:
+                positions.setdefault(anchor_id, length)
+            text_parts.append(text)
+            length += len(text)
+        return ''.join(text_parts), positions
+
+
+# Conservative hint for the XML pass below (``HTML_SKIP_OPEN_RE``,
+# imported from alexandria_alignment and built from the same SKIP_TAGS set,
+# so the #2449 decision shares it): a resource with no possible '<skip-name'
+# opening (XML name boundary, case-insensitive) cannot contain a real ignored
+# element or a metadata literal that could become a phantom ignored start, so
+# it needs neither the UTF-8 copy nor the Expat pass. False positives (e.g.
+# a literal opening inside CDATA/PI/DTD text) simply take the XML path.
+# Conservative linear hint for possible HTML `hidden` markup. Any occurrence of
+# the exact bytes `hidden` engages the strict pass, which then decides with the
+# one attribute predicate. This covers a literal `hidden="..."` attribute and a
+# DTD internal-subset `<!ATTLIST ... hidden ...>` that defaults it onto every
+# element: Expat applies that default exactly as browsers do, so the walker -
+# not this hint - must make the hidden decision. False positives (prose,
+# `class="hidden"`, `aria-hidden`) simply take the XML path, whose output is
+# unchanged when nothing is hidden. A plain substring test is linear and has
+# none of the backtracking memory a start-tag regex needs on a huge tag.
+_HIDDEN_MARKUP_HINT = 'hidden'
+# Conservative linear hint for a possible XHTML ``head`` element (#2561,
+# ``XHTML_HEAD_OPEN_RE``, imported from alexandria_alignment): a start
+# tag named ``head``, optionally prefixed, never prose that merely contains
+# the word. It engages the well-formedness probe and the XML pass, which
+# decide by namespace and exact name. The prefix class excludes ``<``, so the
+# scans started at different ``<`` never overlap and the search is linear.
+# HTML void elements omit no text of their own, so a hidden void element is
+# not counted as an omitted element in the extraction report.
+_XML_VOID_TAGS = HTML_VOID_TAGS
+
+
+def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None,
+                              omit_hidden: bool = True, omit_head: bool = False,
+                              keep_subtree_at=None) -> str:
+    """Omit true XML ignored subtrees, preserving everything outside them.
+
+    :func:`alexandria_alignment.get_xhtml_text_cut` shares the XML walk and
+    omission rules with ``load_epub``. Extraction also tracks anchors, reports
+    hidden content and names the resource on failure.
+
+    WHY THE WALK MATTERS. Well-formed XHTML can carry literal skipped-element
+    markup inside CDATA sections, comments and processing instructions (only
+    the CDATA/comment terminator ends those constructs). HTMLParser's raw-text
+    scanning would end the skipped element at the literal close and
+    reinterpret a literal open as a phantom element, falsely rejecting the
+    book or silently swallowing following chapters. Expat (stdlib, no fetch,
+    no entity expansion) locates the real ignored elements in a UTF-8 copy of
+    the already-decoded resource; the untouched outside slices - CRLF,
+    whitespace, anchors and all - are fed to the HTML extractor instead.
+    In XHTML body flow, the XML walk protects foreign names from HTML skips.
+    ``omit_hidden`` additionally omits subtrees whose attributes
+    match :func:`alexandria_alignment.is_html_hidden_attrs`; the shared
+    predicate :func:`html_hidden_handling_applies` answers it for the caller,
+    and it is True only for well-formed ``application/xhtml+xml`` resources.
+    ``omit_head`` omits every XHTML ``head`` the same way (#2561) and records
+    ``stats['head_body_start']`` and ``stats['head_text_line']``;
+    ``keep_subtree_at`` returns only the subtree starting at that offset (see
+    :func:`alexandria_alignment.cut_xml_subtrees`). A requested anchor that
+    either drops is kept as an empty ``<a>`` where the dropped region was, so
+    a TOC target there resolves at the cut point, as it did before #2561.
+    Nonspoken PIs outside ignored elements are omitted likewise,
+    and a DOCTYPE whose internal subset or identifiers could carry literal
+    skip markup makes the whole nonspoken prolog be omitted at the root
+    element (its lexical start is not directly reported by Expat).
+    Resources with no possible skip opening (or hidden markup, when hidden
+    handling applies) skip the copy and the XML pass entirely (see
+    HTML_SKIP_OPEN_RE and _HIDDEN_MARKUP_HINT).
+    This helper is invoked only for application/xhtml+xml resources (see
+    extract_epub_text): if the resource is not XML well-formed, a genuine
+    ExpatError rejects actionably with the pending ignored element named
+    when one is open. No partial transformed output is ever fed on XML
+    failure.
+    """
+    has_hidden_attr = omit_hidden and _HIDDEN_MARKUP_HINT in html_content
+    # A malformed chapter with only a template stays readable. The extractor
+    # skips the template itself (#3764).
+    skip_names = {name.lower() for name in HTML_SKIP_OPEN_RE.findall(html_content)}
+    has_skip = bool(skip_names - {'<template'}) or bool(skip_names) and is_well_formed_xml(html_content)
+    if (not has_skip and not has_hidden_attr
+            and not omit_head and not (needs_xhtml_projection(html_content)
+                                       and is_well_formed_xml(html_content))):
+        return get_tolerant_xhtml_markup(html_content)
+
+    def track_hidden(name, attrs, line, inside_ignored, in_hidden, hidden_start):
+        # Extraction's own extra work: anchors inside a hidden subtree and the
+        # hidden_content report. The shared walker owns the cut and the state.
+        if not in_hidden:
+            return
+        lower_name = name.lower()
+        if inside_ignored:
+            if anchor_ids:
+                anchor_id = _get_anchor_id(lower_name, attrs)
+                if anchor_id in anchor_ids:
+                    stats['hidden_anchors'].add(anchor_id)
+            return
+        # hidden_start: the outermost hidden element, the one that can omit
+        # text and is counted in the report.
+        if lower_name not in _XML_VOID_TAGS:
+            # A hidden void element (br/img/...) omits no text, so it is not
+            # an omitted element in the report.
+            stats['hidden_elements'] += 1
+            if stats['first_hidden_location'] is None:
+                stats['first_hidden_location'] = f'line {line}, <{lower_name}>'
+        anchor_id = _get_anchor_id(lower_name, attrs)
+        if anchor_ids and anchor_id in anchor_ids:
+            stats['hidden_anchors'].add(anchor_id)
+
+    def keep_anchor(name, attrs):
+        # The anchor the extractor would have recorded for this element.
+        anchor_id = _get_anchor_id(name.lower(), attrs)
+        if anchor_id in anchor_ids:
+            return f'<a id={quoteattr(anchor_id)}></a>'
+        return None
+
+    try:
+        cut = get_xhtml_text_cut(
+            html_content, omit_hidden=omit_hidden, omit_head=omit_head,
+            on_element=track_hidden if stats is not None else None,
+            keep_subtree_at=keep_subtree_at,
+            relocate_element=keep_anchor if anchor_ids else None,
+        )
+    except UnicodeEncodeError as error:
+        # A declared nonstandard codec can decode to lone surrogates
+        # (e.g. unicode_escape with a literal \ud800), which cannot be
+        # represented in UTF-8 for the XML pass. Fail closed with an
+        # actionable error (the caller adds spine index/resource) instead
+        # of silently falling back to the raw-HTML path, which can drop
+        # chapters. Ordinary ExpatError tolerant fallback is unaffected.
+        raise ValueError(
+            'invalid Unicode: decoded resource cannot be encoded as UTF-8'
+        ) from error
+    except UnicodeDecodeError as error:
+        raise ValueError(
+            'invalid Unicode: transformed resource cannot be decoded '
+            'as UTF-8') from error
+    if stats is not None:
+        stats['head_body_start'] = cut.head_body_start
+        stats['head_text_line'] = cut.dropped_text_line
+    if not cut.omitted:
+        return html_content
+    return cut.visible
+
+
+def _toc_title_already_present(label, window):
+    """Whether `label` is effectively already written in `window`.
+
+    Exact containment first, because it is cheap and covers the common case.
+    Then line by line: a heading occupies its own line, so comparing against
+    whole lines keeps the ratio meaningful instead of diluting it across 500
+    characters of surrounding prose.
+    """
+    normalized_label = _normalize_toc_label(label)
+    if not normalized_label:
+        return True
+    if normalized_label in _normalize_toc_label(window):
+        return True
+    for line in window.splitlines():
+        normalized_line = _normalize_toc_label(line)
+        if not normalized_line:
+            continue
+        ratio = difflib.SequenceMatcher(
+            None, normalized_label, normalized_line).ratio()
+        if ratio >= _TITLE_PRESENT_RATIO:
+            return True
+    return False
+
+
+def _block_starts_with_toc_label(block, label):
+    """Whether `block` opens with the whole `label`, as a heading or a heading
+    with a subtitle does. Prose that merely mentions the title does not, and
+    `Chapter 10` does not open with `Chapter 1`."""
+    normalized_block = _normalize_toc_label(block)
+    normalized_label = _normalize_toc_label(label)
+    if not normalized_label or not normalized_block.startswith(normalized_label):
+        return False
+    rest = normalized_block[len(normalized_label):]
+    return not rest or not rest[0].isalnum()
+
+
+def _get_epub_toc_title_decisions(text, anchor_positions, toc_targets, *, hidden_anchors=None):
+    decisions = []
+    seen = set()
+    for fragment, label in toc_targets:
+        key = (fragment, label.casefold())
+        if key in seen:
+            decisions.append({'fragment': fragment, 'label': label, 'position': None,
+                              'reason': 'duplicate_navigation_entry'})
+            continue
+        seen.add(key)
+        if fragment is None:
+            position = 0
+        elif fragment in anchor_positions:
+            position = anchor_positions[fragment]
+        else:
+            reason = ('target_in_hidden_subtree'
+                      if hidden_anchors and fragment in hidden_anchors
+                      else 'unresolved_anchor')
+            decisions.append({'fragment': fragment, 'label': label, 'position': None,
+                              'reason': reason})
+            continue
+        present = _toc_title_already_present(label, text[position:position + 500])
+        if position and not present:
+            boundary = text.rfind('\n\n', 0, position)
+            start = boundary + 2 if boundary >= 0 else 0
+            if text.startswith('\n\n', position):
+                # A trailing heading anchor and the next block's anchor can
+                # share this offset. Only suppress a preceding block that
+                # opens with the title, such as the heading itself.
+                present = _block_starts_with_toc_label(text[start:position], label)
+                if not present:
+                    position += 2
+            else:
+                # Inline anchors use their paragraph start. An anchor after
+                # the final paragraph places the title before that paragraph.
+                position = start
+                present = _toc_title_already_present(label, text[position:position + 500])
+                if not present and start >= 2:
+                    # The heading just before this paragraph may already say it.
+                    previous = text.rfind('\n\n', 0, start - 2)
+                    present = _block_starts_with_toc_label(
+                        text[previous + 2 if previous >= 0 else 0:start - 2], label)
+        reason = 'label_already_near_target' if present else 'insert_navigation_label'
+        decisions.append({'fragment': fragment, 'label': label, 'position': position, 'reason': reason})
+    return decisions
+
+
+def _insert_epub_toc_titles(text, anchor_positions, toc_targets, *, decisions=None):
+    """Insert missing TOC labels at their resolved positions in one document."""
+    if decisions is None:
+        decisions = _get_epub_toc_title_decisions(text, anchor_positions, toc_targets)
+    insertions = [(row['position'], row['label']) for row in decisions
+                  if row['reason'] == 'insert_navigation_label']
+    # BACK TO FRONT BY POSITION, not by TOC order. Inserting shifts every
+    # offset after the insertion point, so each insert must happen at a
+    # position no earlier than the ones already applied. `reversed()` alone
+    # gives that only when the TOC happens to list anchors in ascending
+    # document order - legal EPUBs need not, and a table of contents that
+    # names a later anchor first then lands its title short by the length of
+    # everything inserted before it, which can be mid-word.
+    # Equal-offset labels are prepended in reverse TOC order so their final
+    # order matches the TOC, while distinct offsets still run back to front.
+    for position, label in sorted(reversed(insertions), key=lambda entry: entry[0],
+                                  reverse=True):
+        text = text[:position] + label + '\n\n' + text[position:]
+    return text
+
+
+def get_epub_xhtml_text(data: bytes, *, resource=None) -> str:
+    """Decode XHTML using its Unicode byte order or XML encoding declaration.
+
+    ``resource`` names the archive member in the refusal raised when the
+    declaration is unreadable and the bytes are not valid UTF-8, so the
+    diagnostic identifies the one member that must be fixed.
+    """
+    return decode_epub_markup(data, resource=resource)
+
+
+def _is_head_body_chapter(content, href, text):
+    """Whether only the body inside the XHTML head is the chapter (#2561).
+
+    Read-aloud's own decision (:func:`epub_readaloud.is_head_body_chapter`),
+    asked of the same decoded markup, so extraction and read-aloud choose the
+    same chapter text (Rule 15). Read-aloud refuses a document it cannot build
+    a tree for - an undefined entity such as ``&nbsp;`` under an external DTD,
+    which Expat's well-formedness probe accepts - or cannot segment, so there
+    is no decision to share. Extraction then keeps narrating the chapter with
+    the words test read-aloud applies: the head body is the chapter when the
+    rest of the extracted ``text`` says nothing.
+    """
+    from epub_readaloud import get_head_body_chapter_decision
+    return get_head_body_chapter_decision(content, href, get_fallback_text=lambda: text)
+
+
+def _get_new_xml_stats():
+    return {'hidden_elements': 0, 'first_hidden_location': None, 'hidden_anchors': set(),
+            'head_body_start': None, 'head_text_line': None, 'head_body_only': False}
+
+
+def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids, *,
+                                        joined_tags=frozenset(), older_ruby=False):
+    """Extract a spine resource and retain the positions used for TOC insertions."""
+    # text/html RCDATA (<title>, <textarea>) keeps literal markup as
+    # text; XHTML stays on the strict XML path with element semantics.
+    def extract(content):
+        extractor = _HTMLTextExtractor(
+            anchor_ids,
+            html_rcdata=media_type != 'application/xhtml+xml', joined_tags=joined_tags,
+            older_ruby=older_ruby)
+        extractor.feed(content)
+        # The text accessor validates skipped-element balance.
+        # close() is deliberately not called here: it would flush
+        # incomplete EOF markup (and decode buffered skipped
+        # content) into extraction, changing feed-only semantics.
+        # Ruby is the one collector that must still emit at EOF.
+        extractor.flush_unclosed_ruby()
+        text, positions = extractor.get_text_with_anchor_positions()
+        if media_type != 'application/xhtml+xml':
+            # XHTML counts these in its own XML pass, before the extractor.
+            xml_stats.update(hidden_elements=extractor.hidden_elements,
+                             first_hidden_location=extractor.first_hidden_location,
+                             hidden_anchors=extractor.hidden_anchors)
+        return text, positions, extractor.anchor_counts
+
+    xml_stats = _get_new_xml_stats()
+    html_content = get_epub_xhtml_text(html_bytes, resource=href)
+    # XHTML resources are XML: omit true ignored subtrees via
+    # the strict XML path (a malformed XHTML resource with a
+    # skip-tag opening rejects actionably, exactly as before this
+    # feature). Hidden omission is gated by the one shared
+    # predicate (Rule 15): well-formed application/xhtml+xml.
+    # The probe below uses the extraction pass's own Expat
+    # configuration (DefaultHandler, no entity expansion), so
+    # extraction and load_epub agree on "well-formed". Only a
+    # document the predicate accepts may let a hidden attribute
+    # engage the strict pass; a malformed one keeps origin/main's
+    # gate exactly (skip-tag openings only), so its output or
+    # refusal is byte-identical to origin/main and a hidden-only
+    # document is narrated, never newly refused. The tolerant HTML
+    # parser honors aria-hidden independently of the HTML hidden attribute.
+    # The XHTML head is omitted under the same predicate (#2561):
+    # read-aloud never maps it, because a reading system parses the
+    # document as XML and does not render it. text/html keeps
+    # narrating stray head flow, which an HTML parser renders.
+    # Rebind so the original string is released before the
+    # HTML parser accumulates its parts; html_bytes (used for
+    # report hashes) is unchanged by this.
+    source = None
+    omit_hidden = False
+    if media_type == 'application/xhtml+xml':
+        has_aria = HtmlFlowParser.needs_aria_projection(html_content)
+        has_hidden = _HIDDEN_MARKUP_HINT in html_content
+        has_head = bool(XHTML_HEAD_OPEN_RE.search(html_content))
+        xml_semantics = (has_hidden or has_head or has_aria) and html_hidden_handling_applies(
+            media_type, xml_well_formed=is_well_formed_xml(html_content))
+        apply_head = has_head and xml_semantics
+        omit_hidden = has_hidden and xml_semantics
+        cut_content = _omit_xml_ignored_subtrees(
+            html_content, anchor_ids=anchor_ids, stats=xml_stats,
+            omit_hidden=omit_hidden, omit_head=apply_head)
+        if xml_stats['head_body_start'] is not None:
+            # Kept only for the rare older-book fallback below.
+            source = html_content
+        html_content = cut_content
+        if not xml_semantics and has_aria:
+            html_content = HtmlFlowParser.get_visible_markup(html_content)
+    text, positions, anchor_counts = extract(html_content)
+    head_body_start = xml_stats.pop('head_body_start')
+    if head_body_start is not None and _is_head_body_chapter(source, href, text):
+        # Read-aloud's fallback (epub_readaloud.get_xhtml_segments): that body
+        # alone is the chapter. The second walk covers the whole document, so
+        # its hidden-content and dropped-text report replaces the first.
+        xml_stats = _get_new_xml_stats()
+        text, positions, anchor_counts = extract(_omit_xml_ignored_subtrees(
+            source, anchor_ids=anchor_ids, stats=xml_stats, omit_hidden=omit_hidden,
+            omit_head=True, keep_subtree_at=head_body_start))
+        del xml_stats['head_body_start']
+        xml_stats['head_body_only'] = True
+    return text, positions, anchor_counts, xml_stats
+
+
+def _apply_epub_encoding_warnings(report, data, visible, member, spine_index):
+    """Report only text kept in the script, under its own source encoding."""
+    for reason, count in (
+            ('literal_replacement_character', visible.count('\ufffd')),
+            ('ambiguous_mixed_encoding', get_epub_mixed_encoding_count(data, visible))):
+        if count:
+            report.apply_row('encoding_warning', resource=member, spine_index=spine_index,
+                             reason=reason, count=count)
+
+
+def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, include_report=False,
+                      include_navigation_only=False):
+    """Extract plain text from an EPUB file, ordered by spine (reading order).
+
+    Parses the EPUB ZIP structure directly using stdlib only:
+    META-INF/container.xml -> .opf manifest+spine -> XHTML content files.
+
+    ``include_report`` returns ``(text, report)``. ``include_navigation_only``
+    returns ``(text, report_or_None, navigation_only)``. A captured upload with
+    an export warning includes its report even without opt-in. This lets one caller
+    (the upload route) act on the extractor's own spine classification without
+    a second pass over the same bytes.
+    """
+    if include_report and archive_bytes is None:
+        with open(epub_path, 'rb') as source:
+            archive_bytes = source.read(MAX_SCRIPT_UPLOAD_BYTES + 1)
+        if len(archive_bytes) > MAX_SCRIPT_UPLOAD_BYTES:
+            raise ValueError('EPUB exceeds source upload limit')
+    report = EpubExtractionReport(archive_bytes) if include_report else None
+    if archive_bytes is None:
+        validate_epub_archive(epub_path)
+    else:
+        validate_epub_archive(epub_path, archive_bytes=archive_bytes)
+    source = io.BytesIO(archive_bytes) if archive_bytes is not None else epub_path
+    with zipfile.ZipFile(source, 'r') as zf, Html5Reader() as html5_reader:
+        # Share the package parser with bounded publication metadata review.
+        if report is not None:
+            opf_path, opf, package_details = get_epub_package(
+                zf, include_details=True, require_safe_names=True)
+            report.apply_row('package', resource=opf_path, sha256=hashlib.sha256(zf.read(opf_path)).hexdigest(),
+                             digest_scope='original_archive_member_bytes', **package_details)
+        else:
+            opf_path, opf = get_epub_package(zf, require_safe_names=True)
+        # Detect OPF namespace (varies between EPUB 2 and 3)
+        opf_ns = opf.tag.split('}')[0] + '}' if '}' in opf.tag else ''
+
+        # Build manifest from the package's direct manifest children. EbookLib
+        # reads the same set, so an OPF-namespaced element elsewhere (metadata,
+        # for example) cannot supply a spine item or navigation properties.
+        manifest_element = opf.find(f'{opf_ns}manifest')
+        manifest_items = (manifest_element.findall(f'{opf_ns}item')
+                          if manifest_element is not None else ())
+        validate_epub_manifest_ids(item.get('id') for item in manifest_items)
+        manifest, manifest_item_ids = get_epub_manifest(opf_path, manifest_items)
+
+        # Get spine order. Keep each itemref beside its idref: the ``linear``
+        # attribute is read from the same element read-aloud reads.
+        spine_items = []
+        for itemref in get_spine_itemrefs(opf, opf_ns):
+            idref = itemref.get('idref')
+            if idref:
+                spine_items.append((idref, itemref))
+        spine_ids = [item_id for item_id, _itemref in spine_items]
+
+        resolver = EpubResourceResolver(
+            zf.namelist(),
+            declared_paths=get_declared_manifest_paths(manifest),
+            package_path=opf_path)
+        if report is not None:
+            # Identical duplicate member names are not an ambiguity: zipfile
+            # reads the last copy (main's behaviour). Name them once.
+            for name, count in resolver.duplicate_members:
+                report.apply_row('duplicate_archive_member', member=name,
+                                 count=count)
+        spine_index_by_key = get_spine_index_by_key(
+            manifest[item_id]['path'] if item_id in manifest else None
+            for item_id in spine_ids)
+
+        # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
+        from epub_readaloud import (MissingNavTarget, get_readaloud_navigation_points, get_readaloud_toc_status,
+                                    validate_readaloud_link, validate_readaloud_spine,
+                                    validate_retained_nav_count)
+        omitted = get_epub_navigation_omissions(zf, opf, opf_ns, manifest, resolver)
+        toc_manifest = {key: item for key, item in manifest.items() if key not in omitted}
+        omitted_names = set(omitted.values())
+        archive_paths = set(zf.namelist()) - omitted_names
+        # Keep the first publication problem outside the report's row budget.
+        blocker = None
+        try:
+            preflight_retained_members(zf.infolist(), omitted_nav=omitted_names)
+            validate_retained_nav_count([item for item in manifest_items
+                                         if item.get('id') not in omitted
+                                         and is_navigation_document(item.get('properties'))])
+            validate_readaloud_spine([key for key in spine_ids if key not in omitted])
+        except ValueError as error:
+            blocker = error
+
+        missing_target = None
+
+        def check_link(path, href, *, ncx=False):
+            nonlocal blocker, missing_target
+            if blocker is None:
+                try:
+                    validate_readaloud_link(path, href, archive_paths, resolver=resolver)
+                except MissingNavTarget as error:
+                    if ncx:
+                        blocker = error
+                    elif missing_target is None:
+                        missing_target = href[:480]
+                except ValueError as error:
+                    blocker = error
+
+        tocs = []
+        encoding_notices = []
+        evidence = EpubNavigationEvidence(zf.read, resolver, toc_manifest, opf.find(opf_ns + 'spine'),
+                                          on_warning=encoding_notices.append)
+        toc_entries, navigation = get_epub_toc_entries(
+            zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report, evidence=evidence,
+            spine_index_by_key=spine_index_by_key, on_link=check_link, on_toc=tocs.append)
+        used_ncx = navigation[-1][1] == 'selected_epub2_navigation'
+        replacement = None
+        if blocker is None and (report is not None or include_navigation_only):
+            try:
+                _, replacement = get_readaloud_navigation_points(
+                    zf, toc_manifest, opf_path, opf.find(opf_ns + 'spine'),
+                    toc_status=get_readaloud_toc_status(tocs, navigation),
+                    ncx_selected=used_ncx, omitted=omitted_names, resolver=resolver,
+                    prepare_navigation=partial(get_epub_navigation_export_bytes, evidence=evidence))
+            except ValueError as error:
+                blocker = error
+        skipped = []
+        for key, member in omitted.items():
+            if is_ncx_document(manifest[key]['media_type']):
+                reason = 'unusable_ncx_skipped' if is_safe_epub_member_name(member) else 'unsafe_ncx_skipped'
+            else:
+                reason = 'unsafe_navigation_replaced_by_ncx' if used_ncx else 'unsafe_navigation_skipped'
+            skipped.append((member, reason))
+        navigation = skipped + navigation
+        navigation_head = None
+        if report is not None or (include_navigation_only and blocker is None):
+            # Export also keeps NCX files that supplied no titles. Check
+            # their retained bytes even when the upload omits the report.
+            reported = {resource for resource, _ in navigation}
+            checked = {resource for resource, reason in navigation if reason == 'selected_epub2_navigation'}
+            for item in toc_manifest.values():
+                if not is_ncx_document(item['media_type']):
+                    continue
+                try:
+                    member, _ = resolver.resolve(item['path'], context='navigation document')
+                except EpubAmbiguousResourceError:
+                    continue
+                if member and member not in checked and is_safe_epub_member_name(member):
+                    checked.add(member)
+                    if blocker is not None and member in reported:
+                        continue
+                    raw = zf.read(member)
+                    if report is not None and member not in reported:
+                        _prepare_navigation_import(raw, member, report, evidence)
+                    if blocker is None:
+                        try:
+                            get_epub_navigation_export_bytes(raw, member, retained_only=True, evidence=evidence)
+                        except EpubMarkupRefusal as error:
+                            blocker = error
+        if report is not None:
+            for resource, reason in navigation:
+                report.apply_row('navigation_source', resource=resource, reason=reason)
+                if reason in ('selected_epub2_navigation', 'selected_epub3_navigation'):
+                    # Inserted titles use the navigation codec, not the chapter's.
+                    # Keep only the bounded declaration for the report.
+                    with zf.open(resource) as stream:
+                        navigation_head = (resource, stream.read(EPUB_XML_DECL_MAX_BYTES + 3))
+        toc_by_path = {}
+        for path, fragment, label in toc_entries:
+            toc_by_path.setdefault(path, []).append((fragment, label))
+
+        # 4. Extract text from each spine item in order.
+        chapters = []
+        reader_warnings = {}  # by chapter
+        processed_paths = set()
+        skipped_paths = {}
+        # Text documents declared in the spine, and how many of those are
+        # navigation documents. An empty import whose only text document was
+        # the navigation document can say so instead of refusing generically.
+        text_documents = 0
+        navigation_documents = 0
+        for spine_index, (item_id, itemref) in enumerate(spine_items):
+            item = manifest.get(item_id)
+            if item is None:
+                if item_id in manifest_item_ids:
+                    # The item exists but its href is external (or absent), so
+                    # it has no in-archive resource to read.
+                    reason = 'has no in-archive href'
+                else:
+                    reason = 'not found'
+                raise EpubMissingSpineResourceError(
+                    f'Missing EPUB spine resource at spine index {spine_index}: '
+                    f'manifest item {item_id!r} {reason}',
+                    spine_index=spine_index, item_id=item_id, resource=None)
+            # One canonical media-type value drives both spine admission
+            # and the strict-XML dispatch below (RFC 6838 sec. 4.2: MIME
+            # type/subtype is case-insensitive). Parameters are stripped
+            # from the value, never searched for HTML classification.
+            media_type = item['media_type'].split(';', 1)[0].strip().lower()
+            declared_href = item['path']
+            # The EPUB 3 navigation document is a table of contents, not
+            # story text. Read-aloud already skips the whole document, so
+            # extraction skips it too (either one skipping only part would
+            # make the two disagree about what text the book contains).
+            # Only an (X)HTML document can be the navigation document: a
+            # non-HTML item that also declares properties="nav" is not a
+            # table of contents and follows the non-text spine exception
+            # below (it must keep importing, as before #2324/#2325).
+            if is_html_document(item['media_type']) and is_navigation_document(item['properties']):
+                # Every navigation document is advisory, a missing or
+                # ambiguous in-spine (X)HTML nav included (#2455's rule,
+                # decided for #2461 r7). A nav carries no narrated text, so an
+                # absent member drops the table of contents and the chapters
+                # still import, exactly as main imported these books. The
+                # spine row is the warning; the navigation_source rows above
+                # already name the lost nav.
+                try:
+                    member, recovered = resolver.resolve(
+                        declared_href, spine_index=spine_index)
+                except EpubAmbiguousResourceError:
+                    member, recovered = None, False
+                if member is None:
+                    skipped_paths[declared_href] = 'missing_archive_resource'
+                    if report is not None:
+                        report.apply_row('spine', index=spine_index,
+                                         item_id=item_id,
+                                         resource=declared_href,
+                                         reason='missing_archive_resource')
+                    continue
+                navigation_documents += 1
+                skipped_paths[member] = 'navigation_document'
+                if report is not None:
+                    recovery_fields = {}
+                    if recovered:
+                        report.apply_resource_recovery(
+                            context='spine', spine_index=spine_index,
+                            item_id=item_id, href=declared_href, member=member)
+                        recovery_fields = {'declared_href': declared_href,
+                                           'path_resolution': 'normalized_full_path'}
+                    report.apply_row('spine', index=spine_index, item_id=item_id,
+                                     resource=member, reason='navigation_document',
+                                     **recovery_fields)
+                continue
+            if not is_html_document(item['media_type']):
+                # A deliberately non-text entry is never read. Resolve it so a
+                # case-recovered image reports `non_html_resource` against the
+                # member a navigation target now names, but keep main's import
+                # for a missing or ambiguous image: it cannot change the text.
+                try:
+                    member, recovered = resolver.resolve(
+                        declared_href, spine_index=spine_index)
+                except EpubAmbiguousResourceError:
+                    member, recovered = None, False
+                reported_resource = member if member is not None else declared_href
+                skipped_paths[reported_resource] = 'non_html_resource'
+                if report is not None:
+                    recovery_fields = {}
+                    if recovered and member is not None:
+                        report.apply_resource_recovery(
+                            context='spine', spine_index=spine_index,
+                            item_id=item_id, href=declared_href, member=member)
+                        recovery_fields = {'declared_href': declared_href,
+                                           'path_resolution': 'normalized_full_path'}
+                    report.apply_row('spine', index=spine_index, item_id=item_id,
+                                     resource=reported_resource,
+                                     reason='non_html_resource', **recovery_fields)
+                continue
+            member, recovered = resolver.resolve(declared_href, spine_index=spine_index)
+            if member is None:
+                raise EpubMissingSpineResourceError(
+                    f'Missing EPUB spine resource at spine index {spine_index}: '
+                    f'{declared_href!r} is not in the archive',
+                    spine_index=spine_index, item_id=item_id, resource=declared_href)
+            validate_retained_member_name(member)
+            href = member
+            # Counted before the linear decision: this is a declared text
+            # document even when it is outside the primary reading order, so a
+            # book with a nav plus only non-linear chapters is not misreported
+            # as navigation-only.
+            text_documents += 1
+            if not is_linear_spine_item(itemref):
+                # A ``linear="no"`` document is outside the primary reading
+                # order. Read-aloud skips it and load_epub skips it, so
+                # narration must skip it too (Rule 15): otherwise the script
+                # holds text the read-aloud EPUB has no document for. Resolve
+                # first, so a missing or ambiguous member still refuses with
+                # the same diagnostics as a linear spine item.
+                skipped_paths[href] = 'non_linear_spine_item'
+                if report is not None:
+                    recovery_fields = {}
+                    if recovered:
+                        report.apply_resource_recovery(
+                            context='spine', spine_index=spine_index,
+                            item_id=item_id, href=declared_href, member=href)
+                        recovery_fields = {'declared_href': declared_href,
+                                           'path_resolution': 'normalized_full_path'}
+                    report.apply_row('spine', index=spine_index, item_id=item_id,
+                                     resource=href, reason='non_linear_spine_item',
+                                     **recovery_fields)
+                continue
+            html_bytes = zf.read(href)
+            targets = toc_by_path.get(href, [])
+            anchor_ids = {fragment for fragment, _ in targets if fragment}
+            html5 = html5_reader.get_chapter(
+                html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
+            try:
+                text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
+                    *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
+                    anchor_ids)
+            except ValueError as error:
+                # Report and ordinary extraction share this path, so a
+                # malformed resource is an actionable error in both. The
+                # static reason and bounded spine index come before the
+                # user-controlled resource path, so diagnostics truncation
+                # (2000 chars) cannot push the reason out of the detail
+                # for a very long internal member name. Resource text is
+                # never included.
+                message = (f'Malformed EPUB resource at spine index '
+                           f'{spine_index}: {error}')
+                if repr(href) not in str(error):
+                    # The shared markup refusals and the #2368 strict
+                    # fallback already name the resource; append it only for
+                    # a cause that does not, so the name appears once
+                    # (review 4 N5).
+                    message += f' (resource {href!r})'
+                raise ValueError(message) from error
+            # The report names a line of the page in the book, not of the XHTML.
+            hidden = vars(html5) if html5 else xml_stats
+            hidden_count = hidden['hidden_elements']
+            first_hidden_location = hidden['first_hidden_location']
+            hidden_anchors = xml_stats['hidden_anchors']
+            if report is not None:
+                recovered_page = get_epub_utf8_recovery(html_bytes)
+                if recovered_page is not None:
+                    report.apply_row('encoding_warning', resource=href, spine_index=spine_index,
+                                     reason='recovered_utf8', count=1)
+                _apply_epub_encoding_warnings(report, recovered_page or html_bytes, text, href, spine_index)
+            body_characters = len(text.strip())
+            processed_paths.add(href)
+            decisions = (_get_epub_toc_title_decisions(text, anchor_positions, targets,
+                                                       hidden_anchors=hidden_anchors)
+                         if report is not None else None)
+            insertion_options = {'decisions': decisions} if report is not None else {}
+            text = _insert_epub_toc_titles(text, anchor_positions, targets, **insertion_options).strip()
+            if report is not None:
+                if recovered:
+                    report.apply_resource_recovery(
+                        context='spine', spine_index=spine_index, item_id=item_id,
+                        href=declared_href, member=href)
+                if navigation_head is not None:
+                    member, head = navigation_head
+                    titles = '\n'.join(row['label'] for row in decisions
+                                       if row['reason'] == 'insert_navigation_label')
+                    _apply_epub_encoding_warnings(report, head, titles, member, spine_index)
+                for decision in decisions:
+                    report.apply_row('navigation_target', resource=href, spine_index=spine_index,
+                                     coordinate_scope='plain_resource_before_titles_and_normalization',
+                                     anchor_occurrences=anchor_counts.get(decision['fragment'], 0),
+                                     **decision)
+                if hidden_count:
+                    report.note_html_hidden_omitted()
+                    report.apply_row('hidden_content', resource=href, spine_index=spine_index,
+                                     reason='html_hidden_attribute',
+                                     omitted_elements=hidden_count,
+                                     first_location=first_hidden_location)
+                if xml_stats['head_text_line'] is not None:
+                    # Text the XHTML head rule dropped (#2561); read-aloud
+                    # never maps it either.
+                    report.apply_row('omitted_content', resource=href, spine_index=spine_index,
+                                     reason='xhtml_head_not_spoken',
+                                     head_body_only=xml_stats['head_body_only'],
+                                     first_location=f"line {xml_stats['head_text_line']}")
+                resolved = list(anchor_positions.values())
+                report.apply_row('resource_policy', resource=href,
+                                 reason='all_extracted_text_kept_including_before_first_target',
+                                 characters_before_first_resolved_anchor=min(resolved) if resolved else None,
+                                 duplicate_anchor_policy='first_occurrence',
+                                 inserted_navigation_labels=sum(row['reason'] == 'insert_navigation_label' for row in decisions),
+                                 body_characters_before_titles=body_characters)
+                spine_recovery_fields = (
+                    {'declared_href': declared_href, 'path_resolution': 'normalized_full_path'}
+                    if recovered else {})
+                report.apply_row('spine', index=spine_index, item_id=item_id, resource=href,
+                                 reason='included' if body_characters else 'navigation_label_only' if text else 'no_readable_text',
+                                 resource_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                                 text_sha256=hashlib.sha256(normalize_extracted_text(text).encode('utf-8')).hexdigest(),
+                                 **spine_recovery_fields)
+            if text:
+                chapters.append(text)
+
+        if report is not None:
+            # main's label parity: a navigation target is "in the manifest"
+            # only when an item declares that path exactly. A resolved member
+            # must not change the label (it can be another item's exact file).
+            manifest_paths = set(get_declared_manifest_paths(manifest))
+            for path, fragment, label in toc_entries:
+                if path not in processed_paths:
+                    report.apply_row('navigation_target', resource=path, fragment=fragment, label=label,
+                                     reason=skipped_paths.get(path) or ('missing_archive_resource' if path not in archive_paths
+                                         else 'target_not_in_manifest' if path not in manifest_paths else 'target_outside_spine_not_extracted'))
+    text = normalize_extracted_text('\n\n'.join(chapters))
+    navigation_only = bool(navigation_documents) and not text_documents
+    extracted = report.get_report(text) if report is not None else None
+    if (blocker or omitted or replacement or missing_target) and (report is not None or include_navigation_only):
+        if extracted is None:
+            extracted = {}
+        if blocker:
+            detail = str(blocker)[:512]
+            warning = f'Read-along export is unavailable. {detail}'
+            if isinstance(blocker, UnsafeEpubMember):
+                key = 'script.upload.unsafe-member'
+                values = {'member': blocker.member[:480]}
+            else:
+                key = 'script.upload.readaloud-warning'
+                values = {'detail': detail}
+        elif replacement:
+            members = ', '.join([replacement, *omitted.values()])[:480]
+            warning = f'Could not use EPUB navigation files {members}. Read-along export will rebuild navigation from the NCX.'
+            key = 'script.upload.rebuilt-nav'
+            values = {'members': members}
+        elif missing_target:
+            warning = f'Read-along export will skip table of contents links to missing files, including {missing_target}.'
+            key = 'script.upload.missing-nav-target'
+            values = {'href': missing_target}
+        elif len(skipped) == 1 and skipped[0][1] == 'unsafe_navigation_replaced_by_ncx':
+            member = skipped[0][0][:480]
+            warning = f'Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.'
+            key = 'script.upload.replaced-nav'
+            values = {'member': member}
+        else:
+            members = ', '.join(omitted.values())[:480]
+            warning = f'Skipped unsafe EPUB navigation files: {members}'
+            key = 'script.upload.skipped-navigation'
+            values = {'members': members}
+        extracted.update(readaloud_warning=warning, readaloud_warning_key=key,
+                         readaloud_warning_values=values)
+    if encoding_notices:
+        warning = ('The EPUB table of contents can be read in two encodings. '
+                   'Check the chapter titles before recording.')
+        logger.warning(warning)
+        if include_navigation_only or include_report:
+            if extracted is None:
+                extracted = {}
+            if extracted.get('readaloud_warning'):
+                extracted['readaloud_warning'] += ' ' + warning
+                extracted['ambiguous_navigation_encoding'] = True
+            else:
+                extracted.update(readaloud_warning=warning,
+                                 readaloud_warning_key='script.upload.ambiguous-navigation',
+                                 readaloud_warning_values={})
+    if reader_warnings and (include_navigation_only or include_report):
+        resource, warning = next(iter(reader_warnings.items()))
+        if len(reader_warnings) > 1:
+            warning += f' ({len(reader_warnings)} chapters)'
+        if extracted is None:
+            extracted = {}
+        extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), warning]))
+        # The page writes this sentence in its own language, after any other.
+        extracted['html_reader_warning'] = {
+            'count': len(reader_warnings), 'resource': resource[:480],
+            'command': html5_reader.install_command}
+    if include_navigation_only:
+        return text, extracted, navigation_only
+    if extracted is not None:
+        return text, extracted
+    return text

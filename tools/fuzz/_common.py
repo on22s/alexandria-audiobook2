@@ -26,6 +26,7 @@ _ZIPFILE_PATH = Path(zipfile.__file__).resolve()
 # startup stays fast (~1 s) and coverage feedback stays focused instead of
 # instrumenting FastAPI, Pydantic, NumPy, or stdlib networking.
 EPUB_INSTRUMENT_MODULES = [
+    "ruijerd_epub_text_import",
     "routers.script",
     "epub_package",
     "epub_extraction_report",
@@ -41,6 +42,7 @@ EPUB_INSTRUMENT_MODULES = [
 
 TXT_INSTRUMENT_MODULES = [
     "source_encoding",
+    "ruijerd_epub_text_import",
     "routers.script",
     "three_pass_generate",
     "repair_source_encoding",
@@ -52,6 +54,7 @@ TXT_INSTRUMENT_MODULES = [
 ]
 
 PARITY_INSTRUMENT_MODULES = [
+    "ruijerd_epub_text_import",
     "routers.script",
     "epub_package",
     "epub_extraction_report",
@@ -424,6 +427,7 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
 )
 
 
+_EPUB_TEXT_IMPORT = APP_DIR / "ruijerd_epub_text_import.py"
 _SCRIPT = APP_DIR / "routers" / "script.py"
 _ALIGNMENT = REPO_ROOT / "alexandria_alignment.py"
 _TEXT_DECODE = REPO_ROOT / "nanahoshi_epub_text_decode.py"
@@ -432,14 +436,14 @@ _PACKAGE = APP_DIR / "epub_package.py"
 _TEXT_DECODE_SITES = {"_decode_epub_markup_text", "_decode_bomless_utf16_markup_text"}
 _MARKUP_CLEANUP_SITES = {"_decode_epub_markup_checked"}
 _RESOURCE_SITES = {
-    _SCRIPT: {"_ensure_skipped_elements_closed", "_omit_xml_ignored_subtrees"},
+    _EPUB_TEXT_IMPORT: {"_ensure_skipped_elements_closed", "_omit_xml_ignored_subtrees"},
     _TEXT_DECODE: _TEXT_DECODE_SITES,
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES | {
         "cut_xml_subtrees", "_xml_start_tag_end", "processing_instruction",
         "start_element", "end_element"},
 }
 _EXTRACT_SITES = {
-    _SCRIPT: {"extract_epub_text"},
+    _EPUB_TEXT_IMPORT: {"extract_epub_text"},
     _PACKAGE: {"get_epub_package", "read_member", "parse_epub_xml", "resolve",
                "get_epub_navigation_omissions", "validate_retained_member_name"},
     _TEXT_DECODE: _TEXT_DECODE_SITES,
@@ -481,7 +485,7 @@ def is_expected_epub_extract_value_error(exc: BaseException) -> bool:
     if message.startswith(_MALFORMED_RESOURCE_VALUE_ERROR_PREFIX):
         cause = exc.__cause__
         return (
-            _is_epub_refusal_site(exc, {_SCRIPT: {"extract_epub_text"}})
+            _is_epub_refusal_site(exc, {_EPUB_TEXT_IMPORT: {"extract_epub_text"}})
             and isinstance(cause, ValueError)
             and str(cause).startswith(_EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES)
             and _is_epub_refusal_site(cause, _RESOURCE_SITES)

@@ -235,7 +235,7 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual([{'type': 'NARRATOR', 'text': 'Hello.'}], rows)
 
     def test_provider_body_absent_from_diagnostics_and_recovery(self):
-        from routers.script import build_recovery_detail
+        from ruijerd_script_recovery_admission import build_recovery_detail
         marker = 'private-provider-marker'
 
         def respond(request):
@@ -2158,7 +2158,7 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual(sorted(attempt['failure_codes']), failed['failure_codes'])
                 if cause.startswith('error.llm.'):
                     import llm_provider
-                    from routers.script import build_recovery_detail
+                    from ruijerd_script_recovery_admission import build_recovery_detail
                     detail = build_recovery_detail(checkpoint)
                     expected_error = llm_provider._REASONING_EFFORT_MESSAGES[cause]
                     self.assertEqual(cause, attempt['message_key'])
@@ -2517,7 +2517,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertNotIn('malformed_json', self.error)
         self.assertEqual('split_exhausted', failed['stop_reason'])
         root, accepted, *rejected = failed['attempts']
-        from routers.script import build_recovery_detail
+        from ruijerd_script_recovery_admission import build_recovery_detail
         detail = build_recovery_detail(self.checkpoint)
         self.assertEqual('split_exhausted', detail['stop_reason'])
         self.assertFalse(detail['attempts'][1].get('quote_rules'))
@@ -2581,12 +2581,12 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual(['unquoted_must_be_narrator', 'quoted_must_be_spoken'],
                          [item['rule'] for item in failed['rejection_evidence']])
         self.assertEqual(failed['rejection_evidence'], failed['attempts'][-1]['rejection_evidence'])
-        from routers.script import build_recovery_detail
+        from ruijerd_script_recovery_admission import build_recovery_detail
         self.assertEqual(['unquoted_must_be_narrator', 'quoted_must_be_spoken'],
                          build_recovery_detail(self.checkpoint)['quote_rules']['quote_region_misclassified'])
 
     def test_recovery_exposes_only_the_matching_quote_rules(self):
-        from routers.script import build_recovery_detail
+        from ruijerd_script_recovery_admission import build_recovery_detail
         code = 'quote_region_misclassified'
         for wrong, rule in (('NARRATOR', 'quoted_must_be_spoken'), ('SPOKEN', 'unquoted_must_be_narrator')):
             with self.subTest(wrong=wrong):
@@ -2613,7 +2613,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
                 self.assertNotIn('PRIVATE', json.dumps(detail))
 
     def test_repeat_guard_and_retry_budget_are_distinct_and_private(self):
-        from routers.script import build_recovery_detail
+        from ruijerd_script_recovery_admission import build_recovery_detail
         reply = 'PRIVATE_REPLY' + 'z' * 9000
         for temperature, count, reason in ((0, 1, 'deterministic_repeat'), (0.2, 5, 'retries_exhausted')):
             with self.subTest(temperature=temperature):
@@ -2753,7 +2753,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual('bad 34', failed['attempts'][-1]['rejected_reply'])
 
     def test_provider_path_stays_in_local_checkpoint(self):
-        from routers.script import build_recovery_detail
+        from ruijerd_script_recovery_admission import build_recovery_detail
         with tempfile.TemporaryDirectory() as tmp:
             with patch('generate_script.create_completion', side_effect=OSError(tmp)):
                 failed = self.run_failure('Rain fell.', [], temperature=0)

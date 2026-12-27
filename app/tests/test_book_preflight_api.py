@@ -9,11 +9,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import script
 import core
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class BookPreflightApiTests(unittest.TestCase):
     def _assert_source_refused(self, tmp, detail):
         app = FastAPI(); app.include_router(script.router)
-        with patch.object(script, 'DATA_DIR', tmp), patch.object(script, 'CONFIG_PATH', str(Path(tmp, 'config.json'))), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(Path(tmp, 'config.json'))), \
                 patch.object(script, 'get_active_book_id', return_value='fixture'), \
                 patch.object(script, 'schedule_claimed_background_task', return_value='owned-claim') as schedule:
             response = TestClient(app).post('/api/generate_script/preflight', json={})
@@ -30,7 +32,7 @@ class BookPreflightApiTests(unittest.TestCase):
             Path(tmp, 'state.json').write_text(json.dumps({'input_file_path': str(source)}))
             Path(tmp, 'script_preflight.json').write_bytes(b'prior receipt')
             # Exercise the real bounded read and refusal with a scaled limit.
-            with patch.object(script, 'MAX_SCRIPT_UPLOAD_BYTES', 16):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_SCRIPT_UPLOAD_BYTES', 16):
                 self._assert_source_refused(tmp, 'Source exceeds')
 
     def test_source_changed_during_copy_refuses_without_claim_or_receipt(self):
@@ -65,7 +67,7 @@ class BookPreflightApiTests(unittest.TestCase):
                 for name, value in [('DATA_DIR', tmp), ('CONFIG_PATH', str(root / 'config.json')),
                                     ('get_active_book_id', lambda: 'fixture'),
                                     ('schedule_claimed_background_task', schedule)]:
-                    stack.enter_context(patch.object(script, name, value))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value))
                 app = FastAPI(); app.include_router(script.router); client = TestClient(app)
                 started = client.post('/api/generate_script/preflight', json={})
                 self.assertEqual(200, started.status_code, started.text)
@@ -103,7 +105,7 @@ class BookPreflightApiTests(unittest.TestCase):
             for name, value in [('DATA_DIR', tmp), ('CONFIG_PATH', str(root / 'config.json')),
                                 ('get_active_book_id', lambda: 'fixture'),
                                 ('schedule_claimed_background_task', schedule)]:
-                stack.enter_context(patch.object(script, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value))
             app = FastAPI(); app.include_router(script.router); client = TestClient(app)
             started = client.post('/api/generate_script/preflight', json={})
             self.assertEqual(200, started.status_code, started.text)
@@ -133,7 +135,7 @@ class BookPreflightApiTests(unittest.TestCase):
             for name, value in [('DATA_DIR', tmp), ('CONFIG_PATH', str(config)),
                                 ('get_active_book_id', lambda: 'book-id'),
                                 ('schedule_claimed_background_task', schedule)]:
-                stack.enter_context(patch.object(script, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value))
             app = FastAPI(); app.include_router(script.router)
             client = TestClient(app)
             result = client.post('/api/generate_script/preflight', json={'strip_front_matter': False, 'first_person_narrator': 'ALICE'})
@@ -171,7 +173,7 @@ class BookPreflightApiTests(unittest.TestCase):
             self.assertEqual(409, client.get('/api/generate_script/preflight/' + 'f' * 32).status_code)
 
     def test_interrupted_workspace_limit_refuses_without_deleting_files(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(script, 'DATA_DIR', tmp):
+        with tempfile.TemporaryDirectory() as tmp, patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp):
             for number in range(4):
                 path = Path(tmp, 'script_preflight_old_' + str(number))
                 path.mkdir()
@@ -193,7 +195,7 @@ class BookPreflightApiTests(unittest.TestCase):
                 script.get_completed_book_preflight_summary(output)
 
     def test_cancel_refuses_another_script_owner(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(script, 'DATA_DIR', tmp):
+        with tempfile.TemporaryDirectory() as tmp, patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp):
             job = 'a' * 32
             script.atomic_json_write({'job_id': job, 'claim_id': 'old'}, str(Path(tmp, 'script_preflight.json')))
             app = FastAPI(); app.include_router(script.router)

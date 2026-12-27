@@ -8,6 +8,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ScriptRequestSizeTests(unittest.TestCase):
@@ -20,7 +22,7 @@ class ScriptRequestSizeTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(script.router)
         with patch.object(script, 'check_global_gpu_lock', side_effect=AssertionError('oversized batch reached GPU admission')), \
-             patch.object(script, '_resolve_batch_script_input', side_effect=AssertionError('oversized batch reached preflight')), \
+             patch_family(SCRIPT_ROUTER_FAMILY, '_resolve_batch_script_input', side_effect=AssertionError('oversized batch reached preflight')), \
              TestClient(app) as client:
             for url, payload in cases:
                 with self.subTest(url=url):
@@ -49,7 +51,7 @@ class ScriptRequestSizeTests(unittest.TestCase):
             response_file = root / 'response.json'
             response_file.write_bytes(b'original recovery bytes')
             # This fixture tests reply size; owner liveness has separate coverage.
-            with patch.object(script, 'DATA_DIR', tmp), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
                  patch.object(script, 'is_manual_request_owner_alive', return_value=True), \
                  TestClient(app) as client:
                 response = client.post('/api/manual_llm/response', json={'id': 'pending', 'content': 'x' * (count + 1)})

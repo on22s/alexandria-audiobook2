@@ -20,6 +20,8 @@ import core
 import delivery_review
 from project import ProjectManager, group_into_chunks
 from routers import script as script_router
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _make_app():
@@ -56,8 +58,8 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
             state_data = {"input_file_path": str(source)} if state_obj is None else state_obj
             (root / "state.json").write_text(json.dumps(state_data), encoding="utf-8")
             app = _make_app()
-            with patch.object(script_router, "DATA_DIR", tmp), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
                  TestClient(app, raise_server_exceptions=False) as client:
                 script_resp = client.get("/api/annotated_script")
                 diff_resp = client.get("/api/annotated_script/diff")
@@ -144,8 +146,8 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
             (root / "annotated_script.json").write_text(json.dumps(valid), encoding="utf-8")
             (root / books.JOURNAL).write_bytes(b"{damaged")
             app = _make_app()
-            with patch.object(script_router, "DATA_DIR", tmp), \
-                 patch.object(script_router, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(root / "annotated_script.json")), \
                  TestClient(app, raise_server_exceptions=False) as client:
                 for route in ("/api/annotated_script", "/api/annotated_script/diff"):
                     resp = client.get(route)
@@ -160,8 +162,8 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
             script_dir.mkdir()
             (root / "state.json").write_text("{}", encoding="utf-8")
             app = _make_app()
-            with patch.object(script_router, "DATA_DIR", tmp), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_dir)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_dir)), \
                  TestClient(app, raise_server_exceptions=False) as client:
                 for route in ("/api/annotated_script", "/api/annotated_script/diff"):
                     resp = client.get(route)
@@ -178,8 +180,8 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
             script_path.write_text(json.dumps(valid), encoding="utf-8")
             (root / "state.json").write_text("{}", encoding="utf-8")
             app = _make_app()
-            with patch.object(script_router, "DATA_DIR", tmp), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
                  TestClient(app, raise_server_exceptions=False) as client:
                 with patch.object(script_router, "get_source_integrity",
                                   side_effect=books.BookTransactionError("injected book fault")):
@@ -208,15 +210,15 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
                     raise OSError(errno.ENOSPC, "No space left on device")
                 return real_open(path, *args, **kwargs)
 
-            with patch.object(script_router, "DATA_DIR", tmp), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
                  TestClient(app, raise_server_exceptions=False) as client:
                 with patch("builtins.open", side_effect=enospc_on_script):
                     for route in ("/api/annotated_script", "/api/annotated_script/diff"):
                         resp = client.get(route)
                         self.assertEqual(507, resp.status_code, resp.text)
                         self.assertNotIn(tmp, resp.text)
-                with patch.object(script_router, "safe_load_json",
+                with patch_family(SCRIPT_ROUTER_FAMILY, "safe_load_json",
                                   side_effect=RecursionError("deep state")):
                     resp = client.get("/api/annotated_script/diff")
                     self.assertLess(resp.status_code, 500, resp.text)
@@ -246,16 +248,16 @@ class ContextualReviewCorruptScriptTests(unittest.TestCase):
 
             app = _make_app()
             with ExitStack() as stack:
-                for mod in (core, script_router):
-                    stack.enter_context(patch.object(mod, "process_state", state))
+                stack.enter_context(patch.object(core, "process_state", state))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state))
                 stack.enter_context(patch.object(core, "DATA_DIR", tmp))
                 stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
                 stack.enter_context(patch.object(core, "_gpu_leases", {}))
                 stack.enter_context(patch.object(core, "_task_claims", {}))
                 stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
-                stack.enter_context(patch.object(script_router, "DATA_DIR", tmp))
-                stack.enter_context(patch.object(script_router, "SCRIPT_PATH", str(script_path)))
-                stack.enter_context(patch.object(script_router, "CONFIG_PATH", str(config_path)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(config_path)))
                 stack.enter_context(patch.object(script_router, "_schedule_review_start", side_effect=fake_schedule))
                 client = stack.enter_context(TestClient(app, raise_server_exceptions=False))
                 resp = client.post("/api/review_script_contextual", json={"window_size": 4, "dedupe_speakers": False})
@@ -296,7 +298,7 @@ class ContextualReviewCorruptScriptTests(unittest.TestCase):
     def test_config_recursion_error_falls_back_to_default_review_batching(self):
         """Pin M32: RecursionError from config loading falls back cleanly to default batching."""
         entries = [{"speaker": "ALICE", "text": f"Line {i}."} for i in range(6)]
-        with patch.object(script_router, "load_app_config", side_effect=RecursionError("deep config")):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", side_effect=RecursionError("deep config")):
             resp, scheduled = self._post_contextual_review(json.dumps(entries).encode("utf-8"))
         self.assertEqual(200, resp.status_code, resp.text)
         body = resp.json()
@@ -321,7 +323,7 @@ class DeliveryReviewZeroCountFastPathTests(unittest.TestCase):
                       for idx, group in enumerate(group_into_chunks(rows))]
             ProjectManager(tmp).save_chunks(chunks)
             app = _make_app()
-            with patch.object(script_router, "DATA_DIR", tmp), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(
                      delivery_review, "get_delivery_retry_chunks",
                      side_effect=AssertionError("get_delivery_retry_chunks must not run when count == 0"),
@@ -353,7 +355,7 @@ class DeliveryReviewZeroCountFastPathTests(unittest.TestCase):
                       for idx, group in enumerate(group_into_chunks(rows))]
             ProjectManager(tmp).save_chunks(chunks)
             app = _make_app()
-            with patch.object(script_router, "DATA_DIR", tmp), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(
                      delivery_review, "get_delivery_retry_chunks",
                      wraps=delivery_review.get_delivery_retry_chunks,

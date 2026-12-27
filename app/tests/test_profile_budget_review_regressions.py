@@ -4,6 +4,8 @@ from unittest.mock import patch
 from llm_request_budget import get_budgeted_request, get_request_limits
 from lmstudio_settings import TokenBudgetError
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class ReviewRegressionTests(unittest.TestCase):
     def test_core_inherits_global_limits_with_cached_client(self):
@@ -131,8 +133,8 @@ class ReviewFindingFixTests(unittest.TestCase):
         job={'filename':'sample.txt','prepared_source':{}}
         probe=patch('lmstudio_settings.get_current_status',side_effect=error) if error else \
               patch('lmstudio_settings.get_current_status',return_value=status)
-        with patch.object(script,'load_app_config',return_value=config), \
-             patch.object(script,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), probe:
+        with patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value=config), \
+             patch_family(SCRIPT_ROUTER_FAMILY,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), probe:
             return script.three_pass_refusal([job])
 
     def test_admission_uses_planned_context_not_pre_heal_status(self):

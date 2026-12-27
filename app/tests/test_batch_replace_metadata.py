@@ -28,6 +28,8 @@ from sound_design_renditions import (ACTIVE_RENDITIONS, MAX_RENDITION_BYTES,
 import three_pass_generate as worker
 from tests.test_sound_design_registry import registry as make_sound_registry
 from tests.test_support import can_symlink, write_three_pass_completion_manifest
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 OLD = b'[{"text":"Old words."}]\r\n'
 META = b'{"book_id":"prior", "strip_front_matter":true,"foreign":1}\r\n'
@@ -118,7 +120,7 @@ class BatchReplacementTests(unittest.TestCase):
         output = str(self.output)
         job = dict(output_path=output, input_path=str(self.source))
         with patch.object(script, "ensure_saved_book_destination_available", reserve), \
-                patch.object(script, "file_lock", lock):
+                patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", lock):
             for policy in json.loads('["replace", "version", "cancel"]'):
                 events.clear()
                 with script.ensure_batch_script_output(dict(job, collision_policy=policy, index=0),
@@ -421,11 +423,11 @@ class BatchReplacementTests(unittest.TestCase):
 
         output = str(self.output)
         job = dict(output_path=output, input_path=str(self.source))
-        with patch.object(script, "DATA_DIR", str(self.root)), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)), \
                 patch.object(script, "ensure_saved_book_destination_available", reserve), \
                 patch.object(script, "ensure_saved_book_state", recover), \
-                patch.object(script, "file_lock", lock), \
-                patch.object(script, "_resolve_batch_output_path", side_effect=resolve):
+                patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", lock), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "_resolve_batch_output_path", side_effect=resolve):
             for policy in ("replace", "version", "cancel"):
                 events.clear()
                 with script.ensure_batch_script_output(dict(job, collision_policy=policy, index=0),

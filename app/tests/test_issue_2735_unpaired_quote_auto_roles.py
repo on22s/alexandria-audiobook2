@@ -11,6 +11,7 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams
 from routers import script
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
+import ruijerd_script_recovery_admission
 
 
 POLICY = tp.get_auto_quote_policy(tp.NATIVE_AUTO_QUOTE_PLAN)
@@ -633,7 +634,7 @@ class CheckpointBeforeUpgradeTests(unittest.TestCase):
         # The upgraded code reads the chunk differently, yet keeps the saved rows.
         records = [{"text": source}]
         controls = {"segmentation": "auto", "quoted_must_be_spoken": True, "unquoted_must_be_narrator": True,
-                    "auto_quote_roles": script.get_spec_auto_quote_policy(receipt["spec"])}
+                    "auto_quote_roles": ruijerd_script_recovery_admission.get_spec_auto_quote_policy(receipt["spec"])}
         self.assertTrue(controls["auto_quote_roles"])
         self.assertIn("auto_quote_spans", analyze(source))
         tp.get_interrupted_checkpoint_cut(records, {**saved, "stage": "segment_incomplete"}, controls)

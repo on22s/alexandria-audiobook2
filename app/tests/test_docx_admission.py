@@ -6,6 +6,7 @@ from source_encoding import read_source_text
 from tests import test_docx_upload
 from tests.test_docx_preview import archive
 from routers import script
+import ruijerd_batch_script_jobs
 
 
 class DocxAdmissionTests(unittest.IsolatedAsyncioTestCase):
@@ -36,7 +37,7 @@ class DocxAdmissionTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaises(ValueError):
                             read_source_text(path)
                         with self.assertRaises(ValueError):
-                            script.get_validated_batch_script_source({'input_path': str(path),
+                            ruijerd_batch_script_jobs.get_validated_batch_script_source({'input_path': str(path),
                                 'filename': name, 'prepared_source': {'identity': (), 'text': 'cached'}})
 
     def test_ordinary_text_is_not_docx(self):

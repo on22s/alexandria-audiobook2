@@ -21,6 +21,8 @@ import routers.script as script
 from tests.test_calibre_opds import feed_xml, start_server, stop_server
 from tests.test_calibre_catalog import FakeKeyring
 from tests.test_calibre_import import EPUB_BIG, EPUB_HEADERS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 USER, PW = "synthetic-user", "synthetic-pass"
 
@@ -50,14 +52,14 @@ class RouteMixin(unittest.TestCase):
         app.include_router(script.router)
         self.client = TestClient(app)
         self._patch = [
-            mock.patch.object(script, "DATA_DIR", self.data_dir),
-            mock.patch.object(script, "UPLOADS_DIR", str(self.uploads)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.data_dir),
+            patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(self.uploads)),
             mock.patch.dict(script._calibre_services,
                             {self.data_dir: (self.catalog, self.service)}),
         ]
         for patcher in self._patch:
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
 
     def poll_captured(self, job_token, timeout=20.0):
         deadline = time.monotonic() + timeout

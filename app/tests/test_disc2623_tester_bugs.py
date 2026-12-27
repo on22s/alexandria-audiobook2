@@ -27,6 +27,8 @@ from script_selection_binding import capture_generation_selection
 from tests.test_support import HANG_SECONDS
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
 from tts import TTSEngine, UnsupportedVoiceBackendError
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _write_silence_wav(path: Path) -> None:
@@ -94,14 +96,14 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                 checkpoint={"stage": "segment", "failed": {"pass": "segment", "chunk": 1}, "segmented": [], "named": [], "annotated": []},
                 manifest={"status": "incomplete", "failed_pass": "segment", "failed_chunk": 1, "diagnostic_failures": []},
             )
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
-                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                  patch.object(core, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
-                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
-                 patch.object(script_router, "three_pass_refusal", return_value=None):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None):
                 with self.assertRaises(HTTPException) as ctx:
                     script_router.start_script_generation(
                         background_tasks=Mock(),
@@ -120,14 +122,14 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                 manifest={"status": "complete", "diagnostic_failures": []},
                 record_selection=False,
             )
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
-                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                  patch.object(core, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
-                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
-                 patch.object(script_router, "three_pass_refusal", return_value=None):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None):
                 with self.assertRaises(HTTPException) as ctx:
                     script_router.start_script_generation(
                         background_tasks=Mock(),
@@ -143,14 +145,14 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                 checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
                 manifest={"status": "publishing", "diagnostic_failures": []},
             )
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
-                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                  patch.object(core, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
-                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
-                 patch.object(script_router, "three_pass_refusal", return_value=None):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None):
                 with self.assertRaises(HTTPException) as ctx:
                     script_router.start_script_generation(
                         background_tasks=Mock(),
@@ -161,19 +163,19 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
 
     def _assert_start_refuses_409(self, root, uploads, script_path, book_b, *, extra_patches=()):
         patches = [
-            patch.object(script_router, "DATA_DIR", str(root)),
-            patch.object(script_router, "SCRIPT_PATH", str(script_path)),
-            patch.object(script_router, "UPLOADS_DIR", str(uploads)),
-            patch.object(script_router, "CONFIG_PATH", str(root / "config.json")),
+            patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")),
             patch.object(core, "DATA_DIR", str(root)),
-            patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}),
-            patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}),
-            patch.object(script_router, "three_pass_refusal", return_value=None),
+            patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}),
+            patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}),
+            patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None),
             *extra_patches,
         ]
         with patch.object(script_router, "run_process") as run_proc:
             for p in patches:
-                p.start()
+                p.__enter__()
             try:
                 with self.assertRaises(HTTPException) as ctx:
                     script_router.start_script_generation(
@@ -183,7 +185,7 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                     )
             finally:
                 for p in reversed(patches):
-                    p.stop()
+                    p.__exit__(None, None, None)
             run_proc.assert_not_called()
         self.assertEqual(ctx.exception.status_code, 409)
 
@@ -214,7 +216,7 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             )
             self._assert_start_refuses_409(
                 root, uploads, script_path, book_b,
-                extra_patches=[patch.object(script_router, "get_script_recovery_manifest",
+                extra_patches=[patch_family(SCRIPT_ROUTER_FAMILY, "get_script_recovery_manifest",
                                             return_value={"status": "incomplete"})],
             )
 
@@ -238,9 +240,9 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                 manifest={"status": "complete", "diagnostic_failures": []},
             )
             state = json.loads((root / "state.json").read_text(encoding="utf-8"))
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(script_router, "get_script_recovery_manifest", return_value=None):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "get_script_recovery_manifest", return_value=None):
                 # Control: the same checkpoint with a dict state is discardable.
                 self.assertTrue(script_router._is_completed_other_selection_checkpoint(state, str(book_b)))
                 self.assertFalse(script_router._is_completed_other_selection_checkpoint([state], str(book_b)))
@@ -256,8 +258,8 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             state = json.loads(state_path.read_text(encoding="utf-8"))
             state["script_generation_selection"] = capture_generation_selection(str(root), str(book_b))
             state_path.write_text(json.dumps(state), encoding="utf-8")
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)):
                 self.assertFalse(script_router._is_completed_other_selection_checkpoint(state, str(book_b)))
 
     def test_unreadable_checkpoint_with_other_selection_refuses_with_409_and_keeps_file(self):
@@ -282,14 +284,14 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             )
             cp_path = Path(three_pass_checkpoint_path(str(script_path)))
             before_bytes = cp_path.read_bytes()
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
-                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                  patch.object(core, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
-                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
-                 patch.object(script_router, "three_pass_refusal", return_value=None), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None), \
                  patch.object(script_router, "run_process") as run_proc, \
                  patch.object(
                      script_router,
@@ -335,14 +337,14 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             started_event.set()
             return 0
 
-        with patch.object(script_router, "DATA_DIR", str(root)), \
-             patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-             patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
-             patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(uploads)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
              patch.object(core, "DATA_DIR", str(root)), \
-             patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
-             patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
-             patch.object(script_router, "three_pass_refusal", return_value=None), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None), \
              patch.object(script_router, "run_process", side_effect=fake_run_process) as run_proc:
             # Start over and auto-discard run their worker in a thread; a plain
             # start queues it on the request's background tasks, so run those

@@ -19,6 +19,8 @@ from routers import script
 from tests import test_saved_publication_source as fixtures
 from tests import test_saved_book_publication as saved
 from tests.test_support import intercept_book_publications
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class SnapshotPublicationSourceTests(unittest.TestCase):
@@ -27,9 +29,9 @@ class SnapshotPublicationSourceTests(unittest.TestCase):
         with fixtures.SavedPublicationSourceTests().fixture() as (root, _), ExitStack() as stack:
             for key, value in (('DATA_DIR', root), ('SCRIPTS_DIR', root / 'scripts'),
                     ('SCRIPT_PATH', root / 'annotated_script.json'), ('VOICE_CONFIG_PATH', root / 'voice_config.json')):
-                stack.enter_context(patch.object(script, key, str(value)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, key, str(value)))
             states = {'script': {'running': True, 'logs': ['generation still running']}}
-            stack.enter_context(patch.object(script, 'process_state', states))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states))
             run_id = 'a' * 32
             selected = capture_generation_selection(root, str(root / 'uploads/source.txt'))
             state_path = root / 'state.json'

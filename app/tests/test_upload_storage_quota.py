@@ -31,6 +31,8 @@ from unittest.mock import patch
 from routers import script
 from tests import test_sound_design_upload_selection as selection_tests
 from source_upload_stage import OwnedSourceUploadStage
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class _ProxyEntry:
@@ -185,9 +187,9 @@ class UploadStorageQuotaTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.uploads = Path(self._tmp.name) / 'uploads'
         self.uploads.mkdir(parents=True)
-        patcher = patch.object(script, 'UPLOADS_DIR', str(self.uploads))
-        self.addCleanup(patcher.stop)
-        patcher.start()
+        patcher = patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(self.uploads))
+        patcher.__enter__()
+        self.addCleanup(patcher.__exit__, None, None, None)
         self._real_scandir = os.scandir
 
     def _write(self, name, data):

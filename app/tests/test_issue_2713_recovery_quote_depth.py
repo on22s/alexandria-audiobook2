@@ -29,6 +29,8 @@ from three_pass_generate import three_pass_checkpoint_path
 from tests import test_recovery_validation_matrix as matrix
 from tests import test_script_recovery as recovery
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 DEPTH_KEY = "safety.generation.recovery_quote_depth_unknown"
 DEPTH_MESSAGE = ("This older checkpoint does not record whether this chunk starts inside a quotation, "
@@ -74,9 +76,9 @@ class LegacyCheckpointDepthTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(script.router)
             app.add_exception_handler(core.AppError, core.handle_app_error)
-            with patch.object(script, "SCRIPT_PATH", script_path), \
-                    patch.object(script, "DATA_DIR", tmp), \
-                    patch.object(script, "CONFIG_PATH", os.path.join(tmp, "config.json")), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", os.path.join(tmp, "config.json")), \
                     patch.dict(script.process_state["script"], running=False), \
                     TestClient(app) as client:
                 response = client.post(route, json=payload)

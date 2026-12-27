@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from source_upload_stage import OwnedSourceUploadStage
 from tests.test_source_upload_publication import _held_error
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class UploadHeldRouteTests(unittest.IsolatedAsyncioTestCase):
     """Held-file route mapping (issue #1784): 503, honest wording, no traceback."""
@@ -26,8 +28,8 @@ class UploadHeldRouteTests(unittest.IsolatedAsyncioTestCase):
             uploads.mkdir()
             app = FastAPI()
             app.include_router(script.router)
-            with patch.object(script, 'UPLOADS_DIR', str(uploads)), \
-                    patch.object(script, 'DATA_DIR', str(root)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)):
                 async with httpx.AsyncClient(
                         transport=httpx.ASGITransport(app, raise_app_exceptions=False),
                         base_url='http://fixture') as client:
