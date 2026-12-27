@@ -23,7 +23,7 @@ from typing import Annotated, Callable, Dict, List, Optional, Literal
 
 from core import BoundedJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Path, Query
-from pydantic import BaseModel, Field, ValidationError, model_validator, field_validator
+from pydantic import AfterValidator, BaseModel, Field, ValidationError, model_validator, field_validator
 from config_settings import load_app_config
 from editor_poll_snapshot import get_snapshot_digest
 from voice_config_store import (apply_voice_config_update, get_voice_config_revision,
@@ -243,11 +243,22 @@ class StateRequestScope(BaseModel):
     book_token: Optional[str] = Field(default=None, pattern=BOOK_TOKEN_PATTERN)
 
 
+def _validate_utf8_text(value: str, *, label: str = "Text") -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{label} must be valid UTF-8 text") from exc
+    return value
+
+
+Utf8Text = Annotated[str, AfterValidator(_validate_utf8_text)]
+
+
 class SuggestVoicesRequest(StateRequestScope):
     only_unset: bool = False  # only suggest for characters not already set to a lora/builtin_lora voice
     max_lines: int = 8        # how many sample dialogue lines per character to feed the matcher
-    cast: Optional[str] = None
-    characters: Optional[List[str]] = None
+    cast: Optional[Utf8Text] = None
+    characters: Optional[List[Utf8Text]] = None
 
 _SUGGESTION_STRING_FIELDS = (
     "state_version",
@@ -277,10 +288,11 @@ def _validate_suggestion_payload(suggestion: Dict, *, context: str | None = None
     """Validate every suggestion field read by `_apply_voice_suggestions` (#4077)."""
     prefix = f"suggestions[{context!r}]" if context is not None else "suggestion"
     for field in _SUGGESTION_STRING_FIELDS:
-        if field in suggestion:
-            val = suggestion[field]
-            if val is not None and not isinstance(val, str):
+        val = suggestion.get(field)
+        if val is not None:
+            if not isinstance(val, str):
                 raise ValueError(f"{prefix}.{field} must be a string or null")
+            _validate_utf8_text(val, label=f"{prefix}.{field}")
     for field in _SUGGESTION_BOOL_FIELDS:
         if field in suggestion:
             val = suggestion[field]
@@ -290,8 +302,8 @@ def _validate_suggestion_payload(suggestion: Dict, *, context: str | None = None
 
 
 class VoiceSuggestionApplyRequest(BaseModel):
-    character: str
-    cast: Optional[str] = None
+    character: Utf8Text
+    cast: Optional[Utf8Text] = None
     suggestion: Dict
     # Confirmed after a 409 "voice_overrides": clear the alias, version
     # timeline and narrator strategy that would keep another voice effective
@@ -304,7 +316,7 @@ class VoiceSuggestionApplyRequest(BaseModel):
         return _validate_suggestion_payload(value)
 
 class VoiceSuggestionApplyBulkRequest(BaseModel):
-    cast: Optional[str] = None
+    cast: Optional[Utf8Text] = None
     suggestions: Dict[str, Dict]
     clear_overrides: bool = False
 
@@ -313,6 +325,7 @@ class VoiceSuggestionApplyBulkRequest(BaseModel):
     def validate_suggestions(cls, value: Dict[str, Dict]) -> Dict[str, Dict]:
         for character, suggestion in value.items():
             _validate_suggestion_payload(suggestion, context=character)
+            _validate_utf8_text(character, label="Character name")
         return value
 
 
@@ -363,32 +376,30 @@ def _validate_persona_recovery(value: str) -> tuple[str, str]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return normalized["description"], normalized["ref_text"]
 
+
+def _validate_voice_config(value: Dict) -> Dict:
+    # The book, speaker and versions map or candidate list surround the config.
+    limit = STATE_MAX_JSON_DEPTH - 3
+    if is_json_depth_exceeded(value, limit):
+        raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
+    # Check nested numbers and UTF-8 keys and values before taking any locks.
+    ensure_voice_config_storable(value)
+    return value
+
+
+VoiceConfigPayload = Annotated[Dict, AfterValidator(_validate_voice_config)]
+
+
 class VoiceVersionRequest(BaseModel):
     book_token: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     version_id: str = Field(min_length=1, max_length=80)
     age_group: str = Field(default="adult", max_length=40)
-    config: Dict = Field(default_factory=dict)
-
-    @field_validator("config")
-    @classmethod
-    def _validate_config_depth(cls, value: Dict) -> Dict:
-        limit = STATE_MAX_JSON_DEPTH - 3
-        if is_json_depth_exceeded(value, limit):
-            raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
-        return value
+    config: VoiceConfigPayload = Field(default_factory=dict)
 
 
 class VoiceCandidateRequest(VoiceTargetScope):
     candidate_id: str = Field(min_length=1, max_length=80)
-    config: Dict = Field(default_factory=dict)
-
-    @field_validator("config")
-    @classmethod
-    def _validate_config_depth(cls, value: Dict) -> Dict:
-        limit = STATE_MAX_JSON_DEPTH - 3
-        if is_json_depth_exceeded(value, limit):
-            raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
-        return value
+    config: VoiceConfigPayload = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_scoped_config_depth(self):
@@ -1205,6 +1216,16 @@ async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
     return {"status": "saved", "speaker": speaker, "candidates": entry.get("candidates", [])}
 
 
+def _get_voice_with_checked_archive(entry, version_id=None):
+    """Archive the old voice only if its candidate list fits at the saved location."""
+    archived = get_entry_with_current_candidate(entry, any_preset=has_voice_to_save(entry))
+    # A version adds the versions map and the version itself below the speaker.
+    limit = STATE_MAX_JSON_DEPTH - (4 if version_id else 2)
+    if is_json_depth_exceeded(archived.get("candidates"), limit):
+        raise JSONDepthError("Saved voice is nested too deeply to archive as a candidate")
+    return archived
+
+
 @router.post("/api/voices/{speaker}/candidates/{candidate_id}/select", responses=_VOICE_RESPONSES)
 async def select_voice_candidate(speaker: str, candidate_id: str, request: VoiceTargetScope = VoiceTargetScope()):
     await asyncio.to_thread(_require_script_speaker, speaker)
@@ -1217,8 +1238,7 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
         # including voices made before every voice was saved (#1297). The voices
         # that play with the seed in use keep it when the new voice has its own.
         seed = get_version_seed(speaker, card, request.version_id) if request.version_id else get_played_seed(entry)
-        entry["candidates"] = get_entry_with_current_candidate(entry, any_preset=has_voice_to_save(entry)).get(
-            "candidates", entry.get("candidates", []))
+        entry["candidates"] = _get_voice_with_checked_archive(entry, request.version_id)["candidates"]
         next_seed = get_played_seed(candidate) if "seed" in candidate else seed
         entry.update(get_card_with_seeds(
             speaker, entry, next_seed, get_narrator_selection(speaker, entry), seed))
@@ -1933,7 +1953,7 @@ async def register_delivery_clip(speaker: str, clip: DeliveryClipName, request: 
 class DeliveryClipDesignRequest(BaseModel):
     book_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     version_id: Optional[str] = Field(default=None, min_length=1, max_length=80)
-    phrase: Optional[str] = None  # None: the w1 default for the clip
+    phrase: Optional[Utf8Text] = None  # None: the w1 default for the clip
     confirm_child_shout: bool = False
 
     @field_validator("phrase")
@@ -4419,8 +4439,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
                                             f"Restore {file} from a backup, then apply the suggestion again.",
                                        key="error.voice.candidates_damaged", values={"character": character, "file": file})
-                    cfg = get_card_with_seeds(character, get_entry_with_current_candidate(
-                        cfg, any_preset=has_voice_to_save(cfg)), seed, "global")
+                    cfg = get_card_with_seeds(character, _get_voice_with_checked_archive(cfg), seed, "global")
                     if override:
                         # Confirmed: make the suggestion effective. Saved
                         # versions stay as history; only what selects
