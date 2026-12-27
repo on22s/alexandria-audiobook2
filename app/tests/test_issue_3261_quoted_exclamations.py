@@ -889,3 +889,109 @@ class QuotedExclamationTests(unittest.TestCase):
                 with self.subTest(marks=marks, body=body, tail=tail):
                     self.assert_step1(lead, body, tail, marks, spoken=True)
             self.assert_step1("The", "Stay close!", "thought came to life in the novel.", marks, spoken=False)
+
+    def test_an_immediate_doubt_qualifies_the_same_event(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Nora gave the", "order, or did she?", False),
+                ("The", "order rang out, or so it seemed.", False),
+                ("She heard the", "cry, maybe.", False),
+                ("The", "order was read aloud, she hoped.", False),
+                ("The", "order was read aloud, or would it be?", False),
+                ("The", "thought came to her, or so he guessed.", False),
+                ("The", "thought crosses her mind, perhaps.", False),
+                ("The", "cry rang out, if anyone was listening.", False),
+                ("The", "cry rang out, if memory serves.", False),
+                ("Nora gave the", "order, and maybe she left.", True),
+                ("The", "cry rang out, and perhaps someone heard.", True),
+                ("The", "cry rang out, if you must know.", True),
+                ("Nora gave the", "order. Or did she leave before dawn?", True),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=spoken)
+
+    def test_silent_manner_does_not_confirm_delivery(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Nora gave the", "order, without opening her mouth.", False),
+                ("Nora gave the", "order from the hall, without making a noise.", False),
+                ("Nora gave the", "order, never opening her mouth.", False),
+                ("Nora gave the", "order, by flashing a light.", False),
+                ("Nora gave the", "order, by blinking twice.", False),
+                ("The", "order was read aloud, without moving her lips.", False),
+                ("The", "cry came out, without opening her mouth.", False),
+                ("Nora shouted the", "order, then withdrew without saying a thing.", True),
+                ("Nora gave the", "order. She gestured without opening her mouth.", True),
+                ("The", "cry rang out in total silence.", True),
+                ("The", "order rang out, without a sound from the crew.", True),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=spoken)
+
+    def test_a_nod_can_accompany_an_explicit_shout(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Nora shouted the", "order, with a nod.", True),
+                ("The", "order was shouted with a nod.", True),
+                ("Nora shouted the", "order to her, with a nod.", True),
+                ("Nora gave the", "order, with a nod.", False),
+                ("Nora shouted the", "order with a nod, wordlessly.", True),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=spoken)
+
+    def test_plain_thoughts_allow_present_tense_and_temporal_adverbs(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("thought enters her mind.", True),
+                ("thought suddenly came to her.", True),
+                ("thought possibly came to her.", False),
+                ("thought suddenly came to her in the comic.", False),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("The", "Get back!", tail, marks, spoken=spoken)
+
+    def test_a_named_idea_is_no_thought(self):
+        for marks in MARKS:
+            for body, noun, tail, spoken in (
+                ("New Deal", "idea", "came to him.", False), ("Home Rule", "idea", "never left his mind.", False),
+                ("Plan B", "thought", "came to her.", False), ("Run away!", "idea", "came to him.", True),
+                ("I'm doomed", "thought", "came to him.", True), ("What Now?", "thought", "came to her.", True),
+            ):
+                with self.subTest(marks=marks, body=body):
+                    self.assert_step1("The", body, f"{noun} {tail}", marks, spoken=spoken)
+
+    def test_a_reading_that_happened_nowhere_narrates(self):
+        for marks in MARKS:
+            for ending, spoken in (
+                ("only in legend", False), ("only in name", False), ("only in the plan", False),
+                ("only in some old and forgotten dream", False), (", I believe", False), (", he claimed", False),
+                (", it seems", False), (", wasn't it", False), ("only in the old courtyard", True),
+                ("only in public", True), (", and he wept", True),
+            ):
+                with self.subTest(marks=marks, ending=ending):
+                    self.assert_step1("The", "Get back!", f"order was read aloud{'' if ending[0] == ',' else ' '}{ending}.",
+                                      marks, spoken=spoken)
+
+    def test_the_last_subject_before_the_verb_speaks(self):
+        for lead, role in (
+            ('At the foot of the hill Nora shouted "Wait!" She gave the', None),
+            ('At the end of the long road he shouted "Wait!" She gave the', None),
+            ('At the edge of the old town the captain shouted "Wait!" He gave the', None),
+            ('In the hall she cried out "Wait!" The captain gave the', None),
+            ('In the hall Nora called "Wait!" The captain gave the', None),
+            ('In the comic Nora called "Wham!" Captain Vane gave the', "NARRATOR"),
+            ('In the play Nora wrote "Murder!" Captain Vane gives the', "NARRATOR"),
+            ('In the film everyone called "Fire!" Nora gave the', "NARRATOR"),
+        ):
+            with self.subTest(lead=lead):
+                analysis = next(pq.iter_chunk_quote_analyses([f'{lead} "Halt!" order.'],
+                                                             auto_quote_roles=self.params.auto_quote_roles))
+                self.assertEqual(role, analysis["auto_quote_spans"][-1][2])
+
+    def test_a_negated_question_has_no_first_name(self):
+        for marks in MARKS:
+            for lead in ("Didn't Nora hear the", "Can’t Nora hear the", "Let Nora hear the", "Likely Nora heard the"):
+                with self.subTest(marks=marks, lead=lead):
+                    self.assert_step1(lead, "Get back!", "cry from the hall.", marks, spoken=False)
+            self.assert_step1("He gave the", "Get back!", "order, saying nothing more.", marks, spoken=True)
