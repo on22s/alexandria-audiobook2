@@ -116,6 +116,12 @@ _URL_DELIMITERS = '，、。！？；：｡「」『』【】（）《》〈〉�
 _URL_START = re.compile(r"(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)", re.IGNORECASE | re.ASCII)
 _URL_IP_LITERAL = re.compile(r"\[(?:[a-fA-F0-9:.]+|v[0-9a-fA-F]+\.[a-zA-Z0-9._~!$&'()*+,;=:-]+)\]")
 _URL_QUOTE_AHEAD = re.compile(r"[^'\s]*'")
+_URL_PART_END = _URL_DELIMITERS + "'/?!#"
+_URL_PART_CHAR = rf"[^\s{re.escape(_URL_PART_END)}]"
+# A slash in attached prose like A/B! does not establish a path continuation.
+_URL_COMPACT_PATH_TAIL = re.compile(rf"{_URL_PART_CHAR}+(?:/(?!{_URL_PART_CHAR}*!)|\?{_URL_PART_CHAR}+?=)")
+_KEYCAP_EMOJI = re.compile(r"[0-9#*]\ufe0f?\u20e3")
+_QUESTION_CONTEXT_WORD = re.compile(r"[^\W_]+")
 # Unicode 17 SentenceBreakProperty.txt, STerm except ! ? 。 ！ ？ (handled
 # directly above). Map each strong terminator to one stop at its source offset.
 _OTHER_SENTENCE_STOPS = frozenset(
@@ -448,9 +454,13 @@ def _get_reference_url_spans(text, window_end):
             elif char.isspace() or char in _URL_DELIMITERS:
                 break
             elif char == "'":
-                # Inside a quoted URL, O'Connor leaves a closing quote ahead.
-                if _is_compact_reference_char(text[end + 1:end + 2]) or (
-                        single_quoted and not _URL_QUOTE_AHEAD.match(text, end + 1)):
+                # A path can continue through balanced parentheses, a slash
+                # or an assigned query. A slash past a prose stop is too late.
+                if _is_compact_reference_char(text[end + 1:end + 2]) and (
+                        text.find("/", start, end) == -1
+                        or (not parentheses and not _URL_COMPACT_PATH_TAIL.match(text, end + 1))):
+                    break
+                if single_quoted and not _URL_QUOTE_AHEAD.match(text, end + 1):
                     break
             end += 1
         if parentheses:
@@ -458,10 +468,26 @@ def _get_reference_url_spans(text, window_end):
         yield start, end
 
 
-def _is_reference_greek_question(window, index):
-    # The Greek question mark is canonically equivalent to an ASCII semicolon.
-    end = _get_reference_base_end(window, index)
-    return end > 0 and window[end - 1].isalpha() and unicodedata.name(window[end - 1], "").startswith("GREEK ")
+def _is_reference_greek_question(window, mapped_prefix):
+    """Read the semicolon as a question mark in a Greek clause."""
+    # A question can end in a number or code. A Greek word inside a mostly
+    # Latin clause does not make its semicolon a question mark.
+    index = len(mapped_prefix)
+    start = max(0, index - _REFERENCE_LOOKAHEAD)
+    for pos in range(index - 1, start - 1, -1):
+        if mapped_prefix[pos] in _REFERENCE_STOPS + ";;" and not _is_reference_joiner(window, pos):
+            start = pos + 1
+            break
+    # Count accented words once without changing the source offsets.
+    clause = unicodedata.normalize("NFC", window[start:index])
+    scripts = [
+        unicodedata.name(word[0], "").startswith("GREEK ")
+        for word in _QUESTION_CONTEXT_WORD.findall(clause) if word.isalpha()
+    ]
+    if not scripts:
+        return False
+    greek = sum(scripts)
+    return greek * 2 > len(scripts) or (greek * 2 == len(scripts) and scripts[0])
 
 
 def _get_reference_sentence_window(text, window_end):
@@ -490,7 +516,7 @@ def _get_reference_sentence_window(text, window_end):
             char = "("
         elif previous in _REFERENCE_STOPS + _STOP_EXTEND and _is_reference_extend(char):
             char = _STOP_EXTEND
-        elif (char in _OTHER_SENTENCE_STOPS or (char in ";;" and _is_reference_greek_question(window, i))) and (
+        elif (char in _OTHER_SENTENCE_STOPS or (char in ";;" and _is_reference_greek_question(window, chars))) and (
                 not _is_reference_joiner(window, i)):
             char = "。"
         elif char in _TOKEN_POINTS:
@@ -537,7 +563,8 @@ def _has_compact_reference_neighbor(text, index, step):
         char = text[index]
         if _is_compact_reference_char(char):
             return True
-        if not (char.isdecimal() or (char.isascii() and char.isupper()) or _is_reference_extend(char)):
+        if not (char.isdecimal() or (char.isascii() and char.isupper()) or _is_reference_extend(char)
+                or (char == "/" and _is_reference_joiner(text, index))):
             break
         index += step
     return False
@@ -565,11 +592,12 @@ def _get_reference_starter_context(text, start):
 def _is_terminal_reference_stop(text, match, window, stop):
     """Check the source on both sides of a possible sentence end."""
     dot, end = _get_reference_base_end(text, match.start("stop")), match.end()
-    # A symbol after a closing mark can separate sentences. A period still
-    # needs the abbreviation check below, as it does before whitespace.
-    closed_before_symbol = end > match.end("stop") and (
-        unicodedata.category(text[end]) == "So" or "ARROW" in unicodedata.name(text[end], ""))
-    if not text[end].isspace() and window[end] != "(" and not closed_before_symbol:
+    # A symbol can follow a closed quote or an explicit question or exclamation.
+    # A period still needs the abbreviation check below.
+    before_symbol = (end > match.end("stop") or stop.endswith(("!", "?"))) and (
+        unicodedata.category(text[end]) == "So" or "ARROW" in unicodedata.name(text[end], "")
+        or _KEYCAP_EMOJI.match(text, end) is not None)
+    if not text[end].isspace() and window[end] != "(" and not before_symbol:
         if not dot or not text[end].isalnum():
             return False
         before, after = text[dot - 1], text[end]
