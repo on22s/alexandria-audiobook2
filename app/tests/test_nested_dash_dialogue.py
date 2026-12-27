@@ -228,6 +228,9 @@ class DashTurnEvidenceTests(unittest.TestCase):
         # The clause between two quotations on one line decides too (kills the between-quotes mutant).
         self.assertTrue(pq._is_quotation_framed_by_cjk("e-mail 제목은 “안녕” 그리고 “가자.”", False))
         self.assertFalse(pq._is_quotation_framed_by_cjk("e-mail 제목은 “안녕” 그리고 and “가자.”", False))
+        self.assertTrue(pq._is_quotation_framed_by_cjk("“Hello.” 说。", False, True))
+        self.assertTrue(pq._is_quotation_framed_by_cjk("“Hello.” van Gogh 说。", False, True))
+        self.assertFalse(pq._is_quotation_framed_by_cjk("e-mail 제목는 “Hello.”", False, False))
         # A Western word on either side, or no other sign of the script, keeps the dash turn.
         for speech in ("She wrote 北京 “Peking” on the map.", "She wrote 北京 “首都” on the map.",
                        "I love 서울 “a lot.”", "The word 서울 means “수도” here."):
@@ -255,6 +258,28 @@ class DashTurnEvidenceTests(unittest.TestCase):
         padded_colon = "— The sign 東京都庁舎前駅： 「metro」 — said Ann."
         self.assertEqual(_turn("The sign 東京都庁舎前駅： 「metro」", "said Ann."),
                          pq.analyze_outer_quote_regions(padded_colon, auto_quote_roles=True)["regions"])
+
+    @given(st.sampled_from(("e-mail 제목은", "app store 이름은", "van Gogh 편지에는", "Wi-Fi 이름은")))
+    @example("e-mail 제목은")
+    def test_a_korean_topic_frames_a_foreign_quote_without_neighboring_lines(self, lead):
+        source = f"— {lead} “Hello.”"
+        truth = _rows(("N", f"— {lead}"), ("S", "Hello."))
+        wrong = _rows(("S", source[2:]))
+        self.assertTrue(_passes_step_one(source, truth))
+        self.assertFalse(_passes_step_one(source, wrong))
+        self.assertTrue(_resumes(source, truth, _auto_params(), "quote_presegmented"))
+        self.assertFalse(_resumes(source, wrong, _auto_params(), "clean"))
+
+    def test_foreign_punctuation_and_names_do_not_invert_a_western_turn(self):
+        for speech in ("I called 박성은 “my friend.”",
+                       "We call it “the old road” near 東京都庁舎前駅。",
+                       "On the sign I can read 東京都庁舎前駅： 「metro」 is underneath.",
+                       "She shouted “stop” and then 走れ。"):
+            with self.subTest(speech=speech):
+                source = f"— {speech}"
+                truth = _rows(("S", speech))
+                self.assertTrue(_passes_step_one(source, truth))
+                self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
 
     def test_a_stop_inside_the_closing_mark_ends_the_speech_before_its_tag(self):
         for quote, tag in (("«\xa0Va\u202f!\xa0»", "dit Paul."), ("«¡Corre!»", "dijo Ana."),
@@ -419,6 +444,36 @@ class DashTurnEvidenceTests(unittest.TestCase):
         # The sentence of a wrapped line goes on below, so its missing stop proves nothing.
         source = "— Az egyik neve «Laila», a másiké «Feri». Az első\nanyáról is nővére.\n\n— A fiam beteg."
         self.assertFalse(_passes_step_one(source, _rows(("N", source))))
+
+    def test_author_first_credit_shape_cannot_hide_a_spoken_sentence(self):
+        for speech in ("Meet Nora Moss, in “Studio Two,” after lunch.",
+                       "Was Nora Moss, in “The Gate,” the editor?",
+                       "Nora Moss, in “Studio Two” or “Studio Three”?",
+                       "Nora Moss, in “Studio Two,” please!",
+                       "Leo Tolstoy, in “War and Peace,” wrote about Russia.",
+                       "Mary Jane, in “The Gate,” found a key.",
+                       "Émile Zola, dans «Germinal», décrit la mine.",
+                       "Gabriel García Márquez, en «Cien años de soledad», cuenta una historia.",
+                       "Johann Wolfgang von Goethe, in „Faust“, beschreibt eine Wette.",
+                       "Лев Толстой, в «Войне и мире», описал войну.",
+                       "Extrait de « Germinal » d’Émile Zola ?",
+                       "Trecho de “Dom Casmurro” de Machado de Assis?",
+                       "Tratto da «I promessi sposi» di Manzoni?",
+                       "One of “The Gate” chapters is missing.",
+                       "Stories of “War and Peace” are long.",
+                       "I read a passage from “The Gate,” Aunt May.",
+                       "I read a chapter from “War and Peace” by Leo Tolstoy.",
+                       "I read a poem from “Leaves of Grass” by Walt Whitman.",
+                       "J’ai lu un extrait de « Germinal » par Émile Zola.",
+                       "Leí un fragmento de «Cien años de soledad» de Gabriel García Márquez.",
+                       "Eu li um trecho de “Dom Casmurro” de Machado de Assis.",
+                       "Ho letto un brano da “I promessi sposi” di Alessandro Manzoni."):
+            with self.subTest(speech=speech):
+                source = f"— {speech}"
+                self.assertTrue(_passes_step_one(source, _rows(("S", speech))))
+                narration = _rows(("N", source))
+                self.assertFalse(_passes_step_one(source, narration))
+                self.assertFalse(_resumes(source, narration, _auto_params(), "clean"))
 
     def test_a_quotation_that_closes_on_a_later_line_keeps_its_marks(self):
         for source, truth in (
@@ -660,6 +715,32 @@ class ReplyRangeTests(unittest.TestCase):
                 self.assertTrue(_resumes(source, truth, params, "quote_presegmented"))
                 for rows in wrong:
                     self.assertFalse(_resumes(source, rows, params, "quote_presegmented"))
+
+    def assert_certified(self, source, truth, wrong):
+        """Step 1 certifies `truth` without a model call, and refuses `wrong`."""
+        with self.subTest(source=source):
+            self.assertEqual((truth, "quote_presegmented"), tp.quote_regions_decision(
+                "auto", source, tp.get_segment_analysis(source, _auto_params())))
+            self.assertTrue(_passes_step_one(source, truth))
+            self.assertFalse(_passes_step_one(source, wrong))
+
+    def test_an_apostrophe_does_not_turn_cjk_dash_dialogue_into_narration(self):
+        for source, truth in (
+                ("— 안녕, 잘 지냈어?\n— Tom's Diner에서 만나자.\n— 그럼 가자.",
+                 _rows(("S", "안녕, 잘 지냈어?"), ("S", "Tom's Diner에서 만나자."), ("S", "그럼 가자."))),
+                ("그들은 McDonald's 앞에서 만났다.\n— 안녕, 잘 지냈어?\n그는 웃었다.",
+                 _rows(("N", "그들은 McDonald's 앞에서 만났다."), ("S", "안녕, 잘 지냈어?"), ("N", "그는 웃었다."))),
+                ("O'Brien打开了门。\n—你好吗？\n他笑了。",
+                 _rows(("N", "O'Brien打开了门。"), ("S", "你好吗？"), ("N", "他笑了。")))):
+            self.assert_certified(source, truth, _rows(("N", source)))
+
+    def test_a_quotation_in_the_script_of_the_chunk_decides_the_dash(self):
+        for line in ("It is written 東京 “とうきょう.”", "You write it 東京 (“とうきょう”).", "My name is 山田 “山” 太郎."):
+            source = f"Ann sat down.\n— {line}"
+            self.assert_certified(source, _rows(("N", "Ann sat down."), ("S", line)), _rows(("N", source)))
+        self.assert_certified("밤이 왔다.\n— 제목 e-mail: “안녕.”\n아무도 없었다.",
+                              _rows(("N", "밤이 왔다.\n— 제목 e-mail:"), ("S", "안녕."), ("N", "아무도 없었다.")),
+                              _rows(("N", "밤이 왔다."), ("S", "제목 e-mail: “안녕.”"), ("N", "아무도 없었다.")))
 
     def test_a_dash_before_cjk_text_is_a_pause_and_the_marks_decide(self):
         for source, truth, wrong in (
@@ -1392,11 +1473,48 @@ class InterruptedGuillemetTests(unittest.TestCase):
                        "— Czytałem „Lalkę” Bolesława Prusa.",
                        "— From “The Gate” by Leo Tolstoy?",
                        "— From “The Gate” (Leo Tolstoy)?",
+                       "— Leo Tolstoy, “Anna Karenina,”?",
                        "— The opening of “The Gate” Aunt May.",
                        "— Tolstoy’s “War” and “Peace.”",
                        "— J’ai lu «Germinal», Paul."):
             self.assertEqual(_rows(("S", speech[2:])), pq.analyze_outer_quote_regions(speech)["regions"])
             self.assertFalse(_passes_step_one(speech, _rows(("N", speech))))
+
+    def test_a_credit_with_a_place_in_the_work_is_left_to_the_reply(self):
+        for credit in ("— Shakespeare, “Hamlet,” Act III.", "— Shakespeare, “Hamlet,” Act III, Scene 1.",
+                       "— Shakespeare, “Hamlet” (1603).", "— Shakespeare, “Hamlet,” 3.1.",
+                       "— Homer, “The Odyssey,” Book One.", "— Homer, “The Odyssey” — Book One.",
+                       "— Homer, “The Odyssey,” translated by Samuel Butler.", "— Shakespeare, “Hamlet” and “Macbeth.”",
+                       "— Goethe, „Faust“, Erster Teil.", "— Толстой, «Война и мир», Часть Первая.",
+                       "— Cervantes, «Don Quijote», Capítulo Primero.", "— Shakespeare’s “Hamlet,” Act III.",
+                       "— Homer’s “Odyssey,” Book Nine.", "— From the novel “Emma” by Jane Austen.",
+                       "— from the poem “The Raven,” Edgar Allan Poe.", "— Из романа «Война и мир» Л. Н. Толстого.",
+                       "— From “Hamlet” and “Macbeth,” William Shakespeare.", "— Uit „Max Havelaar” van Multatuli.",
+                       "— Introduction to “War and Peace,” Leo Tolstoy.",
+                       "— Machado de Assis, em “Dom Casmurro”.", "— Bolesław Prus, w „Lalce”.",
+                       "— Auszug aus „Faust“ (anonym).", "— Из «Слова о полку Игореве» (аноним).",
+                       "— Fragment z „Lalki” (anonim)."):
+            for before, after in (("", ""), ("Nobody spoke.\n", ""), ("Nobody spoke.\n", "\nIt was cold."),
+                                  ("Nobody spoke.\n", "\n— Qui est là ? demanda Paul.")):
+                with self.subTest(credit=credit, before=before, after=after):
+                    source = before + credit + after
+                    self.assertEqual((None, None), tp.quote_regions_decision(
+                        "auto", source, pq.analyze_outer_quote_regions(source)))
+                    if "\n—" not in after:
+                        rows = [("N", part.strip()) for part in (before, credit, after) if part]
+                        self.assertTrue(_passes_step_one(source, _rows(*rows)))
+                        self.assertTrue(_resumes(source, _rows(*rows), _auto_params(), "clean"))
+        for speech in ("— Paul, “The Gate” is closed.", "— Paul, “The Gate,” Act III?", "— Read “The Gate,” Aunt May.",
+                       "— You know, “The Gate,” Aunt May.", "— From the street “go” sounds odd.",
+                       "— It is from the novel “Emma.”", "— Mom’s “Busy” again.",
+                       "— de Gaulle 장군이 “가자.”", "— de Gaulle said “Go.”"):
+            with self.subTest(speech=speech):
+                if speech == "— de Gaulle 장군이 “가자.”":
+                    nested = [(speech.index("“"), speech.index("”") + 1)]
+                    self.assertFalse(pq._is_credit_line(speech, 2, len(speech), nested))
+                    continue
+                self.assertEqual(_rows(("S", speech[2:])), pq.analyze_outer_quote_regions(speech)["regions"])
+                self.assertFalse(_passes_step_one(speech, _rows(("N", speech))))
 
     def test_a_list_item_above_a_new_sentence_is_left_to_the_reply(self):
         for source in ("— a copy of “The Times”\nAnn closed the door.",
