@@ -982,6 +982,7 @@ class DiagnosticLogs(unittest.TestCase):
         # L2d/N3d: import does not build the table; an empty token list returns
         # before folding; the first real lookup builds the table once.
         script = (
+            'import review_startup\n'
             'import atofe_token_folding as rs\n'
             'print(rs._get_ignorecase_fold_rules.cache_info().currsize)\n'
             "print(rs.redact_known_tokens('alpha', []))\n"
