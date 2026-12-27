@@ -29,7 +29,8 @@ _DROPPED_PHRASE_MIN_LETTERS = 8
 _DROPPED_DIGIT_GAP_MAX_WORDS = 4
 _JUNK_WORD_MIN_LETTERS = 3
 _AMOUNT_SCALES = frozenset(('hundred', 'thousand', 'million', 'billion', 'trillion'))
-_RANGE_DASH = re.compile(r'(?<=\d)\s*([-‐‑‒–])\s*(?=\d)')
+_RANGE_DASHES = '-‐‑‒–'
+_RANGE_DASH = re.compile(rf'(?<=\d)\s*([{_RANGE_DASHES}])\s*(?=\d)')
 _READING_COMMAS = ',，،、'
 _READING_JOINERS = "\t'’ʼ#" + _READING_COMMAS
 _UNIT_FRACTIONS = frozenset(('half', 'quarter'))
@@ -44,9 +45,14 @@ _DOLLAR_QUALIFIERS = {spelling: name.casefold()
                       for dotted in ('.'.join(code.casefold()),)
                       for spelling in (code.casefold(), dotted, dotted + '.')}
 _DOLLAR_QUALIFIERS['united states'] = _SPOKEN_CURRENCIES['US'].casefold()
-_DOLLAR_PREFIX = re.compile(r'(?<![\w.])((?:[A-Za-z]\.[ \t\u00a0\u202f]*){1,2}'
-                            r'[A-Za-z]\.?[ \t\u00a0\u202f]*|[A-Za-z]+)\$')
+# Keep even a long run of attached initials together. Across spaces, only
+# scan the two or three initials that can spell a known currency code.
+_DOLLAR_PREFIX = re.compile(r'(?<![\w.])((?:(?:[^\W_]\.)+|(?:[^\W_]\.[ \t\u00a0\u202f]*){1,2})'
+                            r'[^\W_]\.?[ \t\u00a0\u202f]*|[^\W_]+)\$')
 _CURRENCY_SIGNS = ('$', '£', '€')
+_AMOUNT_SIGNS = dict.fromkeys(('-', '−', '－', '﹣', 'minus', 'negative'), '-') | dict.fromkeys(
+    ('+', '＋', '﹢', 'plus', 'positive'), '+')
+_AMOUNT_GROUPING_SPACES = ' \u00a0\u2009\u202f'
 _CURRENCY_MODIFIERS = frozenset(word for name in _DOLLAR_NAMES for word in name.split()) | {'british'}
 _CURRENCY_UNIT_WORDS = _CURRENCY_UNITS | _CURRENCY_MODIFIERS
 _KNOWN_WORD_BOUNDARY_VARIANTS = frozenset((
@@ -284,12 +290,28 @@ def _get_currency_amount_start(side, index, break_positions):
     return positions[amount]
 
 
+def _get_digit_separator(gap, word):
+    """Use the same digit boundaries to find and compare complete amounts."""
+    if gap in ('.', ','):
+        return gap
+    # A masked sound note leaves several spaces between groups.
+    if len(word) == 3 and gap and not gap.strip(_AMOUNT_GROUPING_SPACES):
+        return ' '
+    dash = gap.strip()
+    if len(dash) > 1 and dash[0] in _RANGE_DASHES:
+        sign = _AMOUNT_SIGNS.get(dash[1:].strip())
+        if sign:
+            return '-' + sign
+    if dash in ('−', '－', '﹣') or len(dash) > 1 and all(c == '−' or unicodedata.category(c) == 'Pd' for c in dash):
+        return dash
+    return None
+
+
 def _get_amount_predecessor(text, rows, index, projected_break=False):
     word, start, _ = rows[index]
     prior, _, end = rows[index - 1]
     gap = text[end:start]
-    # Digit groups and decimal points belong to one number.
-    if gap in ('.', ',') and word.isdigit() and prior.isdigit():
+    if word.isdigit() and prior.isdigit() and _get_digit_separator(gap, word) is not None:
         return index - 1
     dash = gap.strip()
     if any(c != '−' and unicodedata.category(c) != 'Pd' for c in dash):
@@ -297,10 +319,13 @@ def _get_amount_predecessor(text, rows, index, projected_break=False):
     if word.isdecimal():
         if prior.isdecimal() and (dash or projected_break):
             return index - 1
-        # Speech preparation can spell a digit range with "to".
-        if (prior == 'to' and index >= 2 and rows[index - 2][0].isdecimal()
-                and gap.isspace() and text[rows[index - 2][2]:rows[index - 1][1]].isspace()):
-            return index - 2
+        if index >= 2 and rows[index - 2][0].isdecimal() and gap.isspace():
+            before = text[rows[index - 2][2]:rows[index - 1][1]]
+            # The range can read "5 to 6" or include an explicit sign, as in "5–minus 6".
+            if prior == 'to' and before.isspace():
+                return index - 2
+            if prior in _AMOUNT_SIGNS and len(before.strip()) == 1 and before.strip() in _RANGE_DASHES:
+                return index - 2
     if prior == 'a':
         joins = word in _AMOUNT_SCALES or word in _UNIT_FRACTIONS
     elif prior == 'and':
@@ -329,15 +354,15 @@ class _CurrencyConflict(NamedTuple):
     negative: bool = False
 
 
-def _is_wrapped_negative_currency(content):
+def _is_wrapped_signed_currency(content):
     """Distinguish a complete signed reading like (minus 5 euros) from a sound note."""
-    if not any(mark in content for mark in ('-', '−', 'minus', 'negative')):
+    if not any(mark in content for mark in _AMOUNT_SIGNS):
         return False
     rows = get_word_tokens(content)
     side = _ReadingSide(content, rows, [False] * len(rows), _get_dollar_prefixes(content, rows))
     for index, amount in _get_currency_amounts(side).items():
         first = side.prefixes.get(index, (index, None))[0]
-        if not amount.negative or first and (first != 1 or rows[0][0] not in ('minus', 'negative')):
+        if not amount.sign or first and (first != 1 or rows[0][0] not in _AMOUNT_SIGNS):
             continue
         if amount.last == len(rows) - 1:
             return bool(_get_currency_symbol(side, index))
@@ -351,7 +376,7 @@ def _get_reading_side(text, rows, notes):
     def mask_note(match):
         # A transcript can wrap the entire denomination, as in "(U.S. dollars)".
         content = ' '.join(match[0][1:-1].casefold().split())
-        if content in _WRAPPED_DENOMINATIONS or (match[0][0] == '(' and _is_wrapped_negative_currency(content)):
+        if content in _WRAPPED_DENOMINATIONS or (match[0][0] == '(' and _is_wrapped_signed_currency(content)):
             return match[0]
         parts = content.rsplit(None, 1)
         if (len(parts) == 2 and parts[1] in ('dollar', 'dollars')
@@ -386,7 +411,10 @@ def _get_dollar_prefixes(text, rows, notes=()):
             end += 1
         if end >= len(rows) or not _is_amount_start(rows, end):
             continue
-        if '.' in code:
+        # Check the original spelling before a case fold can turn ſ into s.
+        if not code.isascii():
+            prefixes[end] = first, None
+        elif '.' in code:
             prefixes[end] = first, _DOLLAR_QUALIFIERS.get(code.casefold())
         else:
             name = _SPOKEN_CURRENCIES.get(code.upper())
@@ -417,9 +445,9 @@ def _get_amount_prefix(side, index):
     boundary = _get_boundary_before_cues(side, index)
     previous_end = side.rows[boundary - 1][2] if boundary else 0
     gap = side.text[previous_end:side.rows[index][1]]
-    # The sign can be spaced on either side of a minus, in both notations.
+    # The currency symbol and the amount sign can have spaces on either side.
     prefix = gap.rstrip(' \t\u00a0\u202f')
-    if prefix.endswith(('-', '−')):
+    if prefix[-1:] in _AMOUNT_SIGNS:
         gap = prefix[:-1]
     return gap, gap.rstrip()
 
@@ -431,6 +459,9 @@ def _get_currency_symbol(side, index):
         name = side.prefixes[index][1]
         # An unrecognized prefix, e.g. R$, is distinct from a bare dollar sign.
         return _DOLLAR_CODES[name] + '$' if name else None
+    # A token ending in a combining mark can extend past the regex match.
+    if index and prefix in ('$', '.$'):
+        return None
     return symbol if symbol in _CURRENCY_SIGNS else None
 
 
@@ -444,25 +475,27 @@ def _is_currency_conflict(expected, observed):
 class _CurrencyAmount(NamedTuple):
     last: int
     words: tuple[str, ...]
-    decimals: tuple[tuple[int, str], ...]
-    negative: bool
+    separators: tuple[tuple[int, str], ...]
+    sign: str
 
 
-def _is_negative_amount(side, index):
+def _get_amount_sign(side, index):
     prefix_index = side.prefixes.get(index, (index, None))[0]
     previous = _get_boundary_before_cues(side, prefix_index) - 1
     previous_end = side.rows[previous][2] if previous >= 0 else 0
     prefix = side.text[previous_end:side.rows[index][1]].rstrip()
-    # Check the minus next to the number or just before the currency, inside any quotes.
-    if not prefix.endswith(('-', '−')):
+    # Check for a sign next to the number or just before the currency.
+    if prefix[-1:] not in _AMOUNT_SIGNS:
         if prefix_index != index:
             prefix = side.text[previous_end:side.rows[prefix_index][1]].rstrip()
         elif prefix[-1:] in _CURRENCY_SIGNS:
             prefix = prefix[:-1].rstrip()
-    if prefix.endswith(('-', '−')):
-        # A hyphen attached to the preceding word ("paid-€5") is not a sign.
-        return prefix != '-' or previous < 0
-    return not prefix and previous >= 0 and side.rows[previous][0] in ('minus', 'negative')
+    # A hyphen attached to the preceding word ("paid-€5") is not a sign.
+    if prefix == '-' and previous >= 0:
+        return ''
+    if not prefix and previous >= 0:
+        return _AMOUNT_SIGNS.get(side.rows[previous][0], '')
+    return _AMOUNT_SIGNS.get(prefix[-1:], '')
 
 
 def _get_currency_amounts(side):
@@ -481,19 +514,22 @@ def _get_currency_amounts(side):
     amounts = {}
     for start, stop in ends.items():
         span = rows[start:stop]
-        # Keep decimal points and grouping commas distinct from digit ranges.
-        decimals = tuple((i, gap) for i, (left, right) in enumerate(pairwise(span))
-                         if left[0].isdigit() and right[0].isdigit()
-                         and (gap := side.text[left[2]:right[1]]) in ('.', ','))
+        separators = []
+        for i, (left, right) in enumerate(pairwise(span)):
+            if not (left[0].isdigit() and right[0].isdigit()):
+                continue
+            separator = _get_digit_separator(side.text[left[2]:right[1]], right[0])
+            if separator is not None:
+                separators.append((i, separator))
         first, last = positions[start], positions[stop - 1]
-        amounts[first] = _CurrencyAmount(last, tuple(row[0] for row in span), decimals,
-                                         _is_negative_amount(side, first))
+        amounts[first] = _CurrencyAmount(last, tuple(row[0] for row in span), tuple(separators),
+                                         _get_amount_sign(side, first))
     return amounts
 
 
 def _is_same_currency_amount(written, observed):
     return (written is not None and observed is not None
-            and (written.words, written.decimals) == (observed.words, observed.decimals))
+            and (written.words, written.separators) == (observed.words, observed.separators))
 
 
 def _get_currency_symbol_conflicts(expected, heard, left, right, start):
@@ -595,6 +631,8 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
     name = ' '.join(words[:-1])
     if words[-1] in ('dollar', 'dollars') and name:
         qualifier = unit_text[unit_rows[first][1]:unit_rows[last][1]].rstrip()
+        if not qualifier.isascii() and qualifier.casefold() in _DOLLAR_QUALIFIERS:
+            return 'unverified_dollar_qualifier'
         canonical = _DOLLAR_QUALIFIERS.get(qualifier.casefold())
         if canonical:
             # Mask just the abbreviation periods. Keep both surrounding gaps.
@@ -626,8 +664,9 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
             written_amount, spoken_amount = authored_amounts.get(amount), heard_amounts.get(begin)
             if (_is_same_currency_amount(written_amount, spoken_amount)
                     and written_amount.last == index - 1 and spoken_amount.last == last_aligned):
-                # An ASR spelling only the unit can omit an authored minus.
-                return _CurrencyConflict(amount, spoken_sign, spoken_amount.negative or written_amount.negative)
+                # An omitted sign can inherit the authored sign. An explicit sign takes precedence.
+                sign = spoken_amount.sign or written_amount.sign
+                return _CurrencyConflict(amount, spoken_sign, sign == '-')
             return 'numeric_normalization'
     if symbol == '$' and words[-1] in ('dollar', 'dollars'):
         if amount in prefixes or (amount and prefix == '$'):
@@ -1029,7 +1068,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                     observed_tokens=[heard_amount], transcript_repetition=False,
                     ambiguity=reasons, internal_defect='currency_symbol_mismatch')
                 if same_amount:
-                    block['currency_conflict'] = _CurrencyConflict(i, spoken_sign, heard_shape.negative)._asdict()
+                    block['currency_conflict'] = _CurrencyConflict(i, spoken_sign, (heard_shape.sign == '-'))._asdict()
                 blocks.append(block)
                 matched -= 1
             continue
@@ -1087,7 +1126,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
         blocks.append(block)
         if kind == 'insert':
             # Keep raw evidence while assessing only the spoken insertion.
-            block['material_observed_tokens'] = spoken
+            block['material_observed_tokens'] = [] if reading == 'unknown_currency_prefix' else spoken
             block['material_expected_from'] = _get_boundary_before_cues(authored, left)
             if not spoken or currency or reading in ('word_boundary_normalization', 'unknown_currency_prefix'):
                 continue
