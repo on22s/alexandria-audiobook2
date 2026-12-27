@@ -599,7 +599,11 @@ class RuntimeTests(unittest.TestCase):
                     r1 = asyncio.run(system_module.read_index()).body.decode("utf-8")
                     core_path.write_text("function a() { return 22; }\n", encoding="utf-8")
                     r2 = asyncio.run(system_module.read_index()).body.decode("utf-8")
+                    # Same length, so only the time differs. Set it: a coarse file
+                    # clock can give both writes the same time.
+                    css_time = css_path.stat().st_mtime_ns + 1_000_000_000
                     css_path.write_text("body { color: white; }\n", encoding="utf-8")
+                    os.utime(css_path, ns=(css_time, css_time))
                     r3 = asyncio.run(system_module.read_index()).body.decode("utf-8")
             finally:
                 system_module._INDEX_HTML_CACHE.update(key=None, html=None)

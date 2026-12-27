@@ -1077,7 +1077,7 @@
             const name = getUrlTabName() || 'setup';
             if (name !== currentTabName) { activateTab(name, false); }
         }
-        function bindTabNavigationListeners() {
+        function bindTabNavigationListeners(readyEvent) {
             document.querySelectorAll('.nav-link').forEach(link => {
                 link.addEventListener('click', (e) => {
                     e.preventDefault();
@@ -1091,6 +1091,8 @@
             });
             window.addEventListener('popstate', onTabHistoryChange);
             window.addEventListener('hashchange', onTabHistoryChange);
+            // A link clicked after restoreTab() but before this ran only changed the URL.
+            if (readyEvent) { onTabHistoryChange(); }
         }
         document.getElementById('skip-main-link')?.addEventListener('click', event => {
             const main = document.getElementById('app-main');
@@ -10074,6 +10076,20 @@
 
         restoreVoiceReviewVisibility();
 
+        // Defer early navigation and model-picker listeners until classic
+        // scripts finish loading so slow networks cannot trigger activateTab()
+        // or refreshLlmModels() before later core or sibling bindings exist.
+        function _runWhenScriptsReady(fn) {
+            if (typeof document !== 'undefined' && document.readyState === 'loading'
+                    && typeof document.addEventListener === 'function') {
+                document.addEventListener('DOMContentLoaded', fn, { once: true });
+                return;
+            }
+            fn();
+        }
+        _runWhenScriptsReady(bindTabNavigationListeners);
+        _runWhenScriptsReady(bindLlmModelPickerListeners);
+
         // --- Editor Tab: text integrity (issue #522 s7.4/7.5) ---
         let editorIntegrityView = 0;
         let editorIntegrityPending = null;
@@ -13371,20 +13387,6 @@
                 state: status.paused ? 'paused' : null,
             });
         }
-
-        // Defer early navigation and model-picker listeners until classic
-        // scripts finish loading so slow networks cannot trigger activateTab()
-        // or refreshLlmModels() before later core or sibling bindings exist.
-        function _runWhenScriptsReady(fn) {
-            if (typeof document !== 'undefined' && document.readyState === 'loading'
-                    && typeof document.addEventListener === 'function') {
-                document.addEventListener('DOMContentLoaded', fn, { once: true });
-                return;
-            }
-            fn();
-        }
-        _runWhenScriptsReady(bindTabNavigationListeners);
-        _runWhenScriptsReady(bindLlmModelPickerListeners);
 
         // Pause decorative pixel-art and indeterminate bar animations while the tab is hidden (#3998, #4000).
         function syncPageHiddenAnimationClass() {

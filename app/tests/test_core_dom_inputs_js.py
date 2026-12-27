@@ -48,6 +48,8 @@ c.links[2].click({currentTarget:c.links[2],preventDefault(){}});assert.deepStric
 c.window.location.hash='#voices';c.events.popstate();c.events.hashchange();assert.deepStrictEqual(c.loads,['voices','editor','editor','voices'],'one transition, one refresh despite both browser events');assert.deepStrictEqual(c.pushes,['#editor'],'Back must not push a new entry');
 c.window.location.hash='#bad"selector';c.events.popstate();c.events.hashchange();assert.strictEqual(c.loads.at(-1),'setup');assert.strictEqual(c.loads.filter(v=>v==='setup').length,1);assert.strictEqual(c.tabs['setup-tab'].style.display,'block');
 const old=c.loads.length;c.ctx.activateTab('unknown');assert.strictEqual(c.loads.length,old);assert.deepStrictEqual(c.pushes,['#editor']);
+const late=client();late.ctx.restoreTab();late.window.location.hash='#voices';late.ctx.bindTabNavigationListeners({type:'DOMContentLoaded'});assert.deepStrictEqual(late.loads,['voices'],'a link clicked before the listeners existed opens once the page is ready');
+const still=client('editor');still.ctx.restoreTab();still.ctx.bindTabNavigationListeners({type:'DOMContentLoaded'});assert.deepStrictEqual(still.loads,['editor'],'no second load when nothing was clicked');
 ''')
 
     def test_skip_link_preserves_route_and_visible_tab_while_focusing_main(self):
