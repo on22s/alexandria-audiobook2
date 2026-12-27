@@ -1635,6 +1635,8 @@
         let _etaStatusSnapshot = null;
         function renderEtaLocaleChrome() {
             const eta = _etaStatusSnapshot;
+            const value = document.getElementById('sys-eta-val');
+            value?.removeAttribute?.('data-duration-size');
             if (eta?.ownership_unconfirmed) {
                 applySystemStatusText('sys-eta-val', getTaskOwnershipMessage(eta));
                 return;
@@ -1642,10 +1644,14 @@
             if (!eta?.running) { return; }
             let text = eta.task ? getTaskLabel(eta.task) : eta.label;
             if (eta.progress) { text = t('core.eta.with-progress', '{label} — {progress}', {label: text, progress: eta.progress}); }
-            if (eta.eta_seconds != null) {
-                text = t('core.eta.with-remaining', '{label} (ETA {remaining})', {label: text, remaining: formatDuration(eta.eta_seconds)});
-            } else if (eta.elapsed_seconds != null) {
-                text = t('core.eta.with-elapsed', '{label} (running {elapsed})', {label: text, elapsed: formatDuration(eta.elapsed_seconds)});
+            if (eta.eta_seconds != null || eta.elapsed_seconds != null) {
+                const label = text;
+                const withDuration = seconds => eta.eta_seconds != null
+                    ? t('core.eta.with-remaining', '{label} (ETA {remaining})', {label, remaining: formatDuration(seconds)})
+                    : t('core.eta.with-elapsed', '{label} (running {elapsed})', {label, elapsed: formatDuration(seconds)});
+                // Reserve two digits per unit in this locale without padding the live announcement.
+                value?.setAttribute?.('data-duration-size', withDuration(3599));
+                text = withDuration(eta.eta_seconds ?? eta.elapsed_seconds);
             }
             applySystemStatusText('sys-eta-val', text);
         }
@@ -1669,6 +1675,7 @@
                 _etaStatusSnapshot = null;
                 console.error('Failed to update ETA status', e);
                 if (wrap.style.display !== 'none' && valEl.textContent) {
+                    valEl.removeAttribute?.('data-duration-size');
                     if (!valEl.title) { valEl.title = valEl.textContent; }
                     applySystemStatusText('sys-eta-val', t('core.eta.unavailable', 'Status unavailable — a task may still be running'));
                 }

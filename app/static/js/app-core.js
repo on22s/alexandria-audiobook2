@@ -2729,6 +2729,7 @@
             });
             window.resetScriptIngestFacts?.();
             window.renderPendingCount?.(null);
+            window.invalidateEditorIntegrity?.();
             window.resetEditorReview?.();
             window.resetPronunciationBook?.();
             window.loadBracketRoles?.();
@@ -9997,6 +9998,7 @@
 
         // --- Editor Tab: text integrity (issue #522 s7.4/7.5) ---
         let editorIntegrityView = 0;
+        let editorIntegrityPending = null;
         let textDiffRequest = 0;
 
         function invalidateEditorIntegrity(message = 'Source check pending') {
@@ -10039,10 +10041,12 @@
                 invalidateEditorIntegrity('Save edits before checking source');
                 return;
             }
+            if (editorIntegrityPending === editorIntegrityView) { return; }
             const view = ++editorIntegrityView;
+            editorIntegrityPending = view;
             const edits = chunkEditsRevision;
             try {
-                const report = await API.get('/api/editor/integrity');
+                const report = await API.get('/api/editor/integrity', {timeoutMs: 10000});
                 if (view !== editorIntegrityView || edits !== chunkEditsRevision) { return; }
                 if (report.status === 'verified') {
                     setUiMessage(badge, 'editor.integrity.verified', 'Saved text matches source');
@@ -10063,6 +10067,8 @@
                     setUiMessage(badge, 'editor.integrity.unavailable', 'Source comparison unavailable');
                     badge.className = 'badge bg-secondary';
                 }
+            } finally {
+                if (editorIntegrityPending === view) { editorIntegrityPending = null; }
             }
         }
 
@@ -10599,6 +10605,9 @@
                             chunkRefreshForced = chunkRefreshForced || forced;
                         }
                     } while (chunkRefreshAgain);
+                    // Batch rendering and speech rechecks also install snapshots
+                    // directly, without going through loadChunks.
+                    if (chunkSnapshotBook === currentBookFilename) { void window.refreshEditorIntegrity?.(); }
                     return chunks;
                 } finally { chunkRefreshPromise = null; }
             })();
@@ -10705,8 +10714,8 @@
             node.focus({ preventScroll: true });
         }
 
-        async function loadChunks(forceFullRedraw = false) {
-            invalidateEditorIntegrity();
+        async function loadChunks(forceFullRedraw = false, {generationPoll = false} = {}) {
+            if (!generationPoll) { invalidateEditorIntegrity(); }
             ++deliveryReviewView;
             try {
                 const status = document.getElementById('chunk-load-status');
@@ -10716,13 +10725,14 @@
                 if (window._voiceRosterStartupPending) { await window._voiceRosterStartupPending; }
                 const chunks = await ensureChunkRefresh(forceFullRedraw);
                 if (status) { status.innerHTML = ''; }
-                void refreshEditorIntegrity();
                 void refreshRuntimeEstimate();
-                window.refreshEditorReview?.();
+                if (generationPoll) { window.refreshEditorReview?.({background: true}); }
+                else { window.refreshEditorReview?.(); }
                 await refreshDeliveryReview();
                 return chunks;
             } catch (e) {
                 console.error("Error loading chunks:", e);
+                invalidateEditorIntegrity();
                 window.markEditorReviewStale?.();
                 // A first load that fails would otherwise leave the loading row
                 // in place, so the table reads "Loading chunks..." forever while
@@ -10909,6 +10919,12 @@
                 throw new Error(t('core.editor.snapshot-incomplete', 'Editor snapshot is incomplete.'));
             }
             const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
+            // A poll alone says nothing about freshness. Retire the old checks
+            // as soon as the server confirms a change, before a redraw can yield.
+            if (tokenAtRead && (!sameBook || snapshot.revision !== chunkSnapshotRevision)) {
+                invalidateEditorIntegrity();
+                window.markEditorReviewStale?.();
+            }
             const hadGeneratingChunk = sameBook && cachedChunks.some(c => c.status === 'generating');
             const completed = chunks.filter(c => c.status === 'done').length;
             window.renderPendingCount?.(chunks);
@@ -11174,7 +11190,7 @@
                 && pendingDelivery.token === snapshot.book_token);
             const hasGeneratingChunk = chunks.some(c => c.status === 'generating');
             if (!isRenderingAll && hasGeneratingChunk) {
-                loadChunksTimer = setTimeout(() => loadChunks(false), 2000);
+                loadChunksTimer = setTimeout(() => loadChunks(false, {generationPoll: true}), 2000);
             } else if (!isRenderingAll && (hadGeneratingChunk || pendingMatchesBook)) {
                 finishRenderDeliveryRefresh();
             }
@@ -12076,7 +12092,7 @@
                 window._pendingSingleChunkDeliveryRefresh = {book, token: context.bookToken};
 
                 // Start polling with incremental updates (no full redraw)
-                setTimeout(() => loadChunks(false), 1000);
+                setTimeout(() => loadChunks(false, {generationPoll: true}), 1000);
             } catch (e) {
                 showActionError(t('core.editor.generate-failed', 'Failed to start generation'), e, t('core.editor.generate-recovery', 'Check the audio task status and the line audio before starting again. If refused, review the selected voice and TTS configuration.'), "error");
                 loadChunks(true); // Revert UI with full redraw
@@ -12191,10 +12207,17 @@
                 // other poller in this file already has, instead of a 9th
                 // bespoke setInterval loop with console-only error handling.
                 _startPolling('render_batch', async () => {
-                    const audio = await API.get('/api/status/audio', {timeoutMs: 10000});
-                    if (typeof audio.running !== 'boolean') { throw new Error(t('core.audio.status-unavailable', 'Audio task status is unavailable.')); }
-                    const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});
-                    return { audio, chunks };
+                    try {
+                        const audio = await API.get('/api/status/audio', {timeoutMs: 10000});
+                        if (typeof audio.running !== 'boolean') { throw new Error(t('core.audio.status-unavailable', 'Audio task status is unavailable.')); }
+                        const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});
+                        window.refreshEditorReview?.({background: true});
+                        return { audio, chunks };
+                    } catch (error) {
+                        invalidateEditorIntegrity();
+                        window.markEditorReviewStale?.();
+                        throw error;
+                    }
                 }, {
                     intervalMs: 2000,
                     doneCheck: updated => !isRenderingAll || (!updated.audio.running && !updated.audio.ownership_unconfirmed),

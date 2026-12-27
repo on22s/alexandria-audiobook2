@@ -571,6 +571,10 @@
             min-width: 0; font-size: .8rem; flex-wrap: wrap;
         }
         .status-pill > span { padding: .12rem .35rem; border: 1px solid rgba(255,255,255,.16); border-radius: .35rem; background: rgba(255,255,255,.06); white-space: nowrap; }
+        #sys-eta-val { font-variant-numeric: tabular-nums; }
+        #sys-eta-val[data-duration-size]::after {
+            content: attr(data-duration-size); display: block; height: 0; visibility: hidden;
+        }
         :root { --card-elevation: 0 2px 10px rgba(25,35,50,.07); }
         html[data-theme="night"] { --card-elevation: 0 3px 12px rgba(0,0,0,.18); }
         html[data-theme="super-night"] { --card-elevation: 0 2px 10px rgba(255,255,255,.035); }

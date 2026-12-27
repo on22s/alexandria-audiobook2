@@ -50,7 +50,197 @@ let completed=false;process.on('beforeExit',()=>assert(completed,'scenario must 
 '''
 
 
+POLL_SETUP = r'''
+// Run the real status delta, save queue, badge, review and speech controls together.
+Object.assign(context, context.window);
+context.window = context;
+let poll, delta = {}, review = () => savedFacts(), integrity = () => ({status:'differences', hunks:Array(6)});
+Object.assign(context, {
+    URLSearchParams, isPlayingSequence:false, isAudioPlaying:()=>false, isRenderingAll:false,
+    chunkRefreshPromise:null, chunkRefreshAgain:false, chunkRefreshForced:false, loadChunksTimer:null,
+    setTimeout(callback, delay) { assert.equal(delay, 2000); poll = callback; return 1; },
+    clearTimeout() {}, updateChunkRow() {}, _driftKey:JSON.stringify,
+});
+run(core.slice(core.indexOf('let editorIntegrityView ='), core.indexOf('async function refreshRuntimeEstimate(')));
+run(core.slice(core.indexOf('const pendingChunkEdits ='), core.indexOf('async function flushChunkEdits(')));
+run(core.slice(core.indexOf('function ensureChunkRefresh('), core.indexOf('window.toggleChunkExpand =')));
+run(fs.readFileSync(process.argv[1].replace('app-editor-review.js','app-speech-verification.js'),'utf8'));
+context.refreshRuntimeEstimate = context.refreshDeliveryReview = async () => {};
+tbody.rows = [{}, ...rows.values()];
+const badge = el('editor-integrity-badge');
+const get = id => document.getElementById('editor-' + id);
+const [line, saved] = context.cachedChunks;
+line.status = 'generating';
+saved.audio_revision = 'take';
+saved.speech_verification = {uid:saved.uid, book_token:context.chunkSnapshotBookToken,
+    audio_revision:'take', expected_text:saved.text, audio:{sha256:'digest'}};
+function savedFacts() {
+    const data = facts();
+    data.rows[0].outlier = {status:'not_rendered'};
+    return data;
+}
+context.API.get = async url => {
+    if (url.startsWith('/api/chunks/status?revision=')) {
+        return {book_token:context.chunkSnapshotBookToken, revision:context.chunkSnapshotRevision,
+            total:2, full:false, chunks:[], changed_ids:[], ...delta};
+    }
+    if (url === '/api/editor/integrity') { return integrity(); }
+    if (url.startsWith('/api/chunks/quality?')) { return review(); }
+    throw Error(url);
+};
+await context.loadChunks();
+await tick();
+assert(context.selectEditorReviewLineById(0, false));
+function display() {
+    return [badge.textContent, badge.className, get('quality-binding').textContent,
+        get('line-quality').textContent, get('line-outlier').textContent,
+        get('line-speech').textContent, get('line-speech-recheck').disabled];
+}
+assert.equal(badge.textContent, '6 word differences');
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+assert.match(get('line-quality').textContent, /^Audio not rendered/);
+assert.equal(get('line-outlier').textContent, 'Not rendered');
+assert.equal(get('line-speech').textContent, 'No current speech check');
+'''
+
+
 class EditorReviewJsTests(unittest.TestCase):
+    def test_generation_polls_keep_current_badge_and_inspector_while_checking(self):
+        self.run_js(POLL_SETUP + r'''
+for (const id of [0, 1]) {
+    assert(context.selectEditorReviewLineById(id, false));
+    const before = display();
+    assert.equal(get('line-speech-recheck').disabled, id === 0);
+    let finishReview, finishIntegrity, reads = 0;
+    review = () => new Promise(resolve => { reads++; finishReview = resolve; });
+    integrity = () => new Promise(resolve => { reads++; finishIntegrity = resolve; });
+    const reading = poll();
+    assert.deepEqual(display(), before, 'while reading chunk status');
+    await reading;
+    assert.deepEqual(display(), before, 'while rechecking the same revision');
+    await poll();
+    assert.deepEqual(display(), before, 'next tick during a slow check');
+    assert.equal(reads, 2, 'each check has only one request in flight');
+    finishReview(savedFacts());
+    finishIntegrity({status:'differences', hunks:Array(6)});
+    await tick();
+    assert.deepEqual(display(), before);
+}
+''')
+
+    def test_generation_poll_updates_external_facts_and_rejects_failed_status(self):
+        self.run_js(POLL_SETUP + r'''
+let finish;
+const slow = new Promise(resolve => { finish = resolve; });
+review = () => slow.then(() => {
+    const data = savedFacts();
+    data.rows[0].outlier.status = 'flagged';
+    return data;
+});
+integrity = () => slow.then(() => ({status:'verified'}));
+await poll();
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+assert.equal(get('line-outlier').textContent, 'Not rendered');
+finish(); await tick();
+assert.match(get('line-outlier').textContent, /Acoustic outlier/);
+assert.equal(badge.textContent, 'Saved text matches source');
+// Speech rechecks call the shared snapshot reader directly.
+delta = {revision:'f'.repeat(64)};
+integrity = () => ({status:'differences', hunks:[{}]});
+await context.ensureChunkRefresh(false); await tick();
+assert.equal(badge.textContent, '1 word difference');
+context.API.get = async () => { throw Error('status failed'); };
+await poll();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(badge.textContent, 'Source check pending');
+''')
+
+    def test_generation_poll_rejects_failures_and_late_results_after_edits(self):
+        self.run_js(POLL_SETUP + r'''
+review = async () => { throw Error('review failed'); };
+integrity = async () => { throw Error('integrity failed'); };
+await poll(); await tick();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.match(get('line-quality').textContent, /unavailable or stale/);
+assert.equal(badge.textContent, 'Source comparison unavailable');
+review = savedFacts;
+integrity = () => ({status:'verified'});
+await poll(); await tick();
+assert.match(get('quality-binding').textContent, /^Saved/);
+let finish, save;
+const slow = new Promise(resolve => { finish = resolve; });
+const prior = savedFacts();
+review = () => slow.then(() => prior);
+integrity = () => slow.then(() => ({status:'verified'}));
+await poll();
+assert.equal(run('editorReviewFresh'), true);
+const field = fields.get('u0').text;
+field.value = 'New line';
+field.fire('input');
+assert.match(get('line-state').textContent, /Unsaved row edits/);
+context.API.post = () => new Promise(resolve => { save = resolve; });
+const editing = context.applyChunkEdits(0, {text:field.value});
+finish(); await tick();
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(badge.textContent, 'Edits awaiting save');
+await poll(); await tick();
+assert.equal(get('line-text').textContent, 'New line');
+assert.equal(run('editorReviewFresh'), false);
+assert.equal(badge.textContent, 'Save edits before checking source');
+save({text:'New line'}); await editing; await tick();
+assert.equal(context.chunkSnapshotRevision, null);
+assert.equal(run('editorReviewFresh'), false);
+''')
+
+    def test_generation_poll_invalidates_rendered_revision_and_discards_old_book(self):
+        self.run_js(POLL_SETUP + r'''
+delta = {revision:'c'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'new.wav'}]};
+let finish;
+const slow = new Promise(resolve => { finish = resolve; });
+review = () => slow.then(savedFacts);
+integrity = () => slow.then(() => ({status:'verified'}));
+await poll();
+assert.equal(context.cachedChunks[0].status, 'done');
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.match(get('line-speech').textContent, /unavailable or stale/);
+assert.equal(badge.textContent, 'Source check pending');
+run(core.slice(core.indexOf('function applyCurrentBookFilename('), core.indexOf('function enqueueBookSelection(')));
+context.applyCurrentBookFilename('Book B');
+finish(); await tick();
+assert.equal(run('editorReviewFresh'), false);
+assert.equal(get('line-content').hidden, true);
+assert.equal(badge.textContent, 'Source check pending');
+''')
+
+    def test_batch_generation_polls_refresh_the_inspector_on_completion(self):
+        self.run_js(POLL_SETUP + r'''
+run(core.slice(core.indexOf('async function _runBatchRender('), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+let fetchState;
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context._startPolling = (name, fetch) => { assert.equal(name, 'render_batch'); fetchState = fetch; };
+context.API.post = async () => ({total_chunks:1, workers:1});
+const getStatus = context.API.get;
+context.API.get = async url => url === '/api/status/audio' ? {running:true} : getStatus(url);
+await context.renderBatchFast(false);
+const before = display();
+await fetchState(); await tick();
+assert.deepEqual(display(), before);
+let finish;
+const slow = new Promise(resolve => { finish = resolve; });
+review = () => slow.then(savedFacts);
+delta = {revision:'d'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'new.wav'}]};
+await fetchState();
+assert.match(get('line-quality').textContent, /unavailable or stale/);
+finish(); await tick();
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+assert.match(get('line-quality').textContent, /Nonempty audio file present/);
+context.API.get = async () => { throw Error('batch status failed'); };
+await assert.rejects(fetchState(), /batch status failed/);
+assert.match(get('quality-binding').textContent, /^Stale/);
+assert.equal(badge.textContent, 'Source check pending');
+''')
+
     def test_dismissal_confirms_the_displayed_warnings_and_refreshes_review(self):
         self.run_js(r'''
 const snapshot = facts(), list = document.getElementById('editor-quality-list');

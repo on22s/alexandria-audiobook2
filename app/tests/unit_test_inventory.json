@@ -7936,6 +7936,7 @@
   ]
   , "test_editor_review_js": [
     "tests.test_editor_review_js.EditorReviewJsTests.test_all_lines_view_exposes_unrendered_and_no_candidate_without_fabricated_findings"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_generation_polls_refresh_the_inspector_on_completion"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_clone_note_follows_selected_row_and_confirmed_speaker_without_replacing_delivery"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_damaged_pronunciation_report_with_revision_can_be_dismissed_and_refuses_stale"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_damaged_pronunciation_report_without_revision_has_no_dismiss_button"
@@ -7945,6 +7946,10 @@
     , "tests.test_editor_review_js.EditorReviewJsTests.test_editor_shortcuts_leave_focused_controls_and_plain_keys_alone"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_filters_counts_text_injection_and_inspector_use_saved_facts"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_first_recheck_without_current_digest_installs_evidence_and_refreshes"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_generation_poll_invalidates_rendered_revision_and_discards_old_book"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_generation_poll_rejects_failures_and_late_results_after_edits"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_generation_poll_updates_external_facts_and_rejects_failed_status"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_generation_polls_keep_current_badge_and_inspector_while_checking"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_historical_reason_copy_and_recheck_availability_are_distinct"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_historical_receipt_is_labelled_and_never_presented_as_current"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_historical_recheck_success_is_not_discarded_as_another_selection"
@@ -28499,7 +28504,8 @@
     , "tests.test_ui_followups.UiFollowupTests.test_waveform_seek_is_bounded_and_does_not_cross_take_identity"
   ]
   , "test_ui_followups_rendered": [
-    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_error_preserves_fixture_diagnostics"
+    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_audio_timer_keeps_neighboring_navbar_items_in_place"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_error_preserves_fixture_diagnostics"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_is_read_when_the_reaper_outlives_the_root"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_result_can_arrive_during_completion_grace"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout"

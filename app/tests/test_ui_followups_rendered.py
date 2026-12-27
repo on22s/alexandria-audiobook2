@@ -233,6 +233,33 @@ def get_localized_page_source():
 
 
 class RenderedUiFollowupTests(unittest.TestCase):
+    def test_audio_timer_keeps_neighboring_navbar_items_in_place(self):
+        source = get_localized_page_source()
+        workbench = (STATIC / 'js/app-workbench.js').read_text(encoding='utf-8')
+        scripts = (STATIC / 'js/app-i18n.js').read_text(encoding='utf-8')
+        for name in ('applySystemStatusText', 'formatDuration', 'renderEtaLocaleChrome'):
+            scripts += '\n' + extract_function(workbench, name)
+        scripts += r'''
+        const node = id => document.getElementById(id);
+        node('sys-eta').style.display = 'flex';
+        const _etaStatusSnapshot = {running:true, label:'Audio generation'};
+        const positions = [1, 2, 9, 10, 16, 59, 60, 599, 600, 3599].map(seconds => {
+            _etaStatusSnapshot.elapsed_seconds = seconds;
+            renderEtaLocaleChrome();
+            return ['theme-toggle', 'sys-build', 'sys-eta', 'sys-gpu', 'sys-disk'].map(id => {
+                const {x,y,width} = node(id).getBoundingClientRect();
+                return [x,y,width];
+            });
+        });
+        fetch('/results', {method:'POST', body:JSON.stringify({positions, text:node('sys-eta-val').textContent})});
+        '''
+        result = get_browser_result(source.replace('</body>', '<script>' + scripts + '</script></body>'), 1920)
+        self.assertEqual(result['text'], 'Audio generation (running 59m 59s)')
+        first = result['positions'][0]
+        self.assertTrue(all(width > 0 for _, _, width in first))
+        for positions in result['positions'][1:]:
+            self.assertEqual(first, positions)
+
     def test_populated_collection_keeps_locale_overflow_inside_its_container(self):
         from collection_overview import _unreadable_book_row
         source = get_localized_page_source()
