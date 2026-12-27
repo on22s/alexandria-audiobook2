@@ -524,6 +524,56 @@ class AutoDetectorTests(unittest.TestCase):
                 with self.subTest(sample=sample):
                     self.assertEqual(code, lpp.resolve_book_prompt_language("auto", sample))
 
+    def _assert_auto_variants(self, expected, passage):
+        for text in (passage, passage.upper()):
+            book = (text + "\n") * (lpp.DETECT_SAMPLE_CHARS // len(text) + 1)
+            for sample in (text, book):
+                with self.subTest(text=text, length=len(sample)):
+                    self.assertEqual(expected, lpp.resolve_book_prompt_language("auto", sample))
+
+    def test_french_context_distinguishes_names_and_mentioned_words(self):
+        for text in (
+            "Amb sait que les clefs que les voisines cherchent restent dans le jardin. "
+            "Els croit que les clefs restent ici.",
+            "Amb sait que les portes que les guides ouvrent restent au fond. Els croit que les portes restent ici.",
+            "Les guides ont mis les mots amb et els sur les panneaux que les voisins sont venus lire.",
+            "Les enfants que la guide anime visitent les salles où les récits catalans citent souvent pare et mare.",
+            "Els raconte que les portes qui donnent sur les quais restent ouvertes. Amb regarde les bateaux.",
+        ):
+            self._assert_auto_variants("fr", text)
+        self._assert_auto_variants("off", "Les portes del carrer són les portes que les dones volen que pintem ara.")
+
+    def test_spanish_and_catalan_shared_words_need_context(self):
+        self._assert_auto_variants(
+            "off", "El pare va arribar a casa. El té era calent i la taula era gran en un racó de la sala, "
+            "sobre la catifa.",
+        )
+        self._assert_auto_variants("off", "El pare va arribar a la casa del poble sobre un carro de fusta.")
+        self._assert_auto_variants("off", "El nen va arribar a la casa del poble en un carro de fusta.")
+        self._assert_auto_variants("es", "El barco va a arribar al puerto antes de que el té esté listo.")
+        self._assert_auto_variants("es", "El niño va a pedir que pare antes del té en el patio de la casa.")
+        self._assert_auto_variants("es", "El tren va a arribar a la estación del centro justo en la hora del té.")
+        self._assert_auto_variants("es", "El niño con el cartel pide que pare el tren a la hora del té.")
+
+    def test_portuguese_loans_and_hausa_names_need_context(self):
+        for text in (
+            "O sushi da cidade fica na mesa, mas o sashimi da casa sai quente.",
+            "O shawarma da banca fica na mesa, mas a shisha da loja chega mais tarde.",
+            "Na sala da casa alguém grita: «Shakira e Sheila chegaram!»; da varanda ninguém responde.",
+            "O shampoo da loja fica na mala, mas o sachê da farmácia sai mais barato.",
+            "O sushi da rua e o sashimi da casa ficam na mesa da sala.",
+        ):
+            self._assert_auto_variants("pt", text)
+        self._assert_auto_variants(
+            "off", "Da Alhamis na ziyarci gidan Alhaji, na karbi abinci, sai na dawo da kayan zuwa gidan.",
+        )
+        self._assert_auto_variants("off", "Da Alhaji na sayi abinci da Alhamis na je Alhassan da dare.")
+        self._assert_auto_variants("off", "Da safe na sayi shinkafa da wake da dare na zo da mota.")
+        self._assert_auto_variants("off", "Da safe na tafi gida da dare na zo da mota.")
+        self._assert_auto_variants("off", "Da safe na sha shayi da dare na sha ruwan zafi.")
+        # One Portuguese contraction alongside two independent Hausa cues.
+        self._assert_auto_variants("off", "da na da na do da na sayi shinkafa da na da na")
+
     def test_grammar_distinguishes_passages_with_shared_articles(self):
         for text in (
             "Na beira do mar, as luces da vila reflectían nas ondas e os barcos do porto voltaban no luscofusco.",
@@ -746,6 +796,63 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text))
+
+    def test_russian_predicates_with_shared_subjects(self):
+        for text in (
+            "Они после вчерашней встречи тихо говорили.",
+            "Они после встречи с другом тихо говорили.",
+            "Они после летней встречи с другом тихо говорили.",
+            "Они после обеда долго тихо говорили.",
+            "Она тиха и спокойна после обеда.",
+            "Они после ужина говорят в саду.",
+            "Они после обеда читают книгу.",
+            "Она молчит, она терпит, она помнит.",
+            "Он работает, он читает, он отдыхает.",
+            "Он считает, он пишет, он верит.",
+            "Он не молчит. Он не смотрит. Он не спит.",
+            "Они идут, они бегут, они спешат.",
+            "Она готова, она собрана, она полна сил.",
+            "Он спокоен, он сосредоточен, он внимателен.",
+            "Он молчалив, он насторожен, он собран.",
+            "Она читала вслух у окна до обеда.",
+            "Она тихо уснула у окна дома.",
+            "Они шептали о доме и саде.",
+            "Они сами долго говорили о школе.",
+            "Она говорила с другом до ночи.",
+            "Они в саду долго пели до зари.",
+            "Она ходила на работу рано.",
+            "Они играли возле старого дома.",
+            "Он молчал долго и слушал радио.",
+            "Я говорю, я молчу, я жду от утра до заката.",
+            "Я сам говорил, я сам молчал, я сам спал.",
+        ):
+            self._assert_auto_variants("ru", text)
+
+    def test_serbian_conditional_and_clipped_narrative(self):
+        for text in (
+            "После би они говорили о времену.",
+            "После би они говорили тихо.",
+            "Они после говорили о времену, а она седела поред прозора.",
+            "Она читала наглас у соби до ручка.",
+            "Она после читала наглас у соби до ручка.",
+            "Она пала у блато, лежала до зоре.",
+            "Она устала у зору, кувала кафу, читала до подне.",
+            "Она мирна, она тиха, она сталожена.",
+            "Он миран, он тих, он сталожен.",
+            "Она ради, она чита, она гледа.",
+            "Она читала у соби до зоре.",
+            "Они после певали у хору.",
+            "Они после ручка играли карте.",
+            "Она после ручка читала новине.",
+            "Она чита интернет, она користи интернет.",
+        ):
+            self._assert_auto_variants("off", text)
+
+    def test_russian_case_and_spelling_against_east_slavic_rivals(self):
+        self._assert_auto_variants("ru", "Ты там с братом, а мы с утра дома.")
+        self._assert_auto_variants("ru", "Ты там найдёшь тёплое место у окна.")
+        self._assert_auto_variants("off", "На двары стаяла малая хата, а кругом сад.")
+        self._assert_auto_variants("off", "Я встаю, я мовчу, я чекаю до ранку.")
 
     def test_bulgarian_and_ukrainian_shared_words_do_not_select_russian(self):
         for text in (
@@ -1305,6 +1412,14 @@ class LanguagePackPropertyTests(unittest.TestCase):
         ending = {"Он": "", "Она": "а", "Они": "и"}[pronoun]
         text = f"{pronoun} после {verb}{ending} {complement}."
         self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
+    @given(st.lists(st.sampled_from(("долго", "тихо", "медленно", "с другом", "у окна")), max_size=12),
+           st.booleans())
+    @hyp_example(["долго", "тихо"], True)
+    def test_past_agreement_extends_to_the_clause_boundary(self, modifiers, upper):
+        for separator, expected in ((" ", "ru"), (". ", "off"), (" она ", "off")):
+            text = " ".join(["Они после обеда", *modifiers]) + separator + "говорили."
+            self.assertEqual(expected, lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
 
     @given(st.sampled_from(_NAMES_IN_PROSE), st.integers(min_value=1, max_value=12))
     @hyp_example(_NAMES_IN_PROSE[0], 1)
