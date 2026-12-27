@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 from tests import test_review19_regressions as prior
 from tests._review_worker_helper import run_worker
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.test_support import FramedHttpFixtureHandler
 from utils import atomic_json_write
 
@@ -87,7 +89,7 @@ class Review20Regressions(unittest.TestCase):
                         self.assertEqual(('segment_failed', 1), (checkpoint['stage'], checkpoint['chunks_done']))
                         self.assertFalse(case.receipt.exists())
 
-                        with patch.object(gap.script, 'get_planned_request_context',
+                        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_planned_request_context',
                                           return_value={'known': True, 'context': context}) as planned:
                             # Change the specific setting that made this book's
                             # legacy identity distinct, while retaining its source.

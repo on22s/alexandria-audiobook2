@@ -14,6 +14,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.frontend_source import build_frontend_js_dir
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
@@ -143,7 +144,7 @@ class DurabilityTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
 class VoiceCardJsTests(unittest.TestCase):
     def run_node(self, script):
-        result = subprocess.run(['node', '-e', script, str(ROOT / 'app/static/js/app-core.js')],
+        result = subprocess.run(['node', '-e', script, str(build_frontend_js_dir() / 'app-core.js')],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

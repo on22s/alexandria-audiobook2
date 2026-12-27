@@ -3,8 +3,10 @@ from pathlib import Path
 from html.parser import HTMLParser
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+STATIC = Path(__file__).resolve().parent.parent / 'static'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 WORKBENCH = SOURCE.with_name('app-workbench.js')
 SETUP = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),core=fs.readFileSync(process.argv[1],'utf8'),workbench=fs.readFileSync(process.argv[2],'utf8');
@@ -50,7 +52,7 @@ assert.strictEqual(hint.hidden,false);
 for(const id of ids){assert(buttons[id].disabled);assert(buttons[id].title.includes('Use Cancel'));assert(buttons[id].classes.has('btn-outline-secondary'));assert(!buttons[id].classes.has('btn-outline-warning'));}
 for(const id of ids.slice(0,2)){assert.strictEqual(buttons[id].attrs['aria-describedby'],'script-pause-unavailable-help');}
 """
-        result = subprocess.run(['node', '-e', code, str(SOURCE), str(SOURCE.parent.parent / 'index.html')], capture_output=True, text=True)
+        result = subprocess.run(['node', '-e', code, str(SOURCE), str(STATIC / 'index.html')], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_script_cost_admission_is_owned_before_await_and_recovers(self):
@@ -86,7 +88,7 @@ completed=true;
                     self.buttons.append(dict(attrs))
 
         parser = Buttons()
-        parser.feed(SOURCE.parent.parent.joinpath('index.html').read_text())
+        parser.feed((STATIC / 'index.html').read_text())
         for id, handler in [('btn-export-audacity', 'exportAudacity()'), ('btn-export-m4b', 'exportM4B()')]:
             matches = [button for button in parser.buttons if button.get('id') == id]
             self.assertEqual(1, len(matches))

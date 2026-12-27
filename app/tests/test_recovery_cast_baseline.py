@@ -23,6 +23,8 @@ from three_pass_generate import (_save_three_pass_checkpoint, run_three_pass,
                                   three_pass_checkpoint_path, three_pass_fingerprint,
                                   three_pass_manifest_path)
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class RecoveryCastBaselineTests(unittest.TestCase):
@@ -41,11 +43,11 @@ class RecoveryCastBaselineTests(unittest.TestCase):
             atomic_json_write(state, root / 'state.json')
             scheduled = []
             patches = [
-                patch.object(script, 'DATA_DIR', tmp),
-                patch.object(script, 'SCRIPT_PATH', str(script_path)),
-                patch.object(script, 'CONFIG_PATH', str(root / 'config.json')),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(script_path)),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')),
                 patch.object(script, 'check_global_gpu_lock'),
-                patch.object(script, 'get_active_reasoning_effort', return_value=None),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None),
                 patch.object(script, 'reserve_background_task', return_value='baseline-claim'),
                 patch.object(script, 'register_claimed_background_task',
                     side_effect=lambda _t, _n, _c, _r, command, *_: scheduled.append(command)),
@@ -54,12 +56,12 @@ class RecoveryCastBaselineTests(unittest.TestCase):
                 patch.object(core, '_gpu_leases', {}),
             ]
             for item in patches:
-                item.start()
+                item.__enter__()
             try:
                 yield root, script_path, source, scheduled
             finally:
                 for item in reversed(patches):
-                    item.stop()
+                    item.__exit__(None, None, None)
 
     def _legacy_request(self, root):
         checkpoint = script.get_current_generation_checkpoint()

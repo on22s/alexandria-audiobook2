@@ -20,6 +20,7 @@ from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import (
     _aligned_rows, _build, _chapter, _clips, _make_epub, _script_entries)
 from tests.test_support import keep_html5_helper
+import ruijerd_epub_text_import
 
 setUpModule = keep_html5_helper  # hundreds of books
 XHTML = 'application/xhtml+xml'
@@ -66,7 +67,7 @@ class CutEntityAtEofTests(unittest.TestCase):
         self.assertEqual('One.\n\nbase &am', extract_epub_text('t.epub', archive_bytes=raw))
 
     def test_cut_entity_accessor_and_feed_only_controls(self):
-        extractor = script._HTMLTextExtractor(html_rcdata=True)
+        extractor = ruijerd_epub_text_import._HTMLTextExtractor(html_rcdata=True)
         extractor.feed('<p>One.</p><p>tail &am')
         self.assertEqual('One.\n\ntail &am', extractor.get_text())
         for doc, expected in (

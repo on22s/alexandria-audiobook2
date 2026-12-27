@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 MARKER = '// Export links the server may refuse'
@@ -195,7 +196,7 @@ class CheckedDownloadTests(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as handle:
             handle.write(HARNESS % {'marker': json.dumps(MARKER)})
-        result = subprocess.run(['node', handle.name, str(STATIC / 'js' / 'app-core.js')],
+        result = subprocess.run(['node', handle.name, str((build_frontend_js_dir() / 'app-core.js'))],
                                 capture_output=True, text=True, encoding='utf-8', timeout=60)
         Path(handle.name).unlink()
         if result.returncode != 0:

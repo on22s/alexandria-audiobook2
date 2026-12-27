@@ -10,13 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi import BackgroundTasks  # noqa: E402
 from routers import script  # noqa: E402
 import core  # noqa: E402
+from tests.refactor_patch_helpers import patch_family  # noqa: E402
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY  # noqa: E402
 
-script.DATA_DIR = str(root)
-script.SCRIPT_PATH = str(root / 'annotated_script.json')
-script.CONFIG_PATH = str(root / 'config.json')
 states = {'script': {'running': False, 'logs': [], 'cancel': False}}
 core.process_state = states
-script.process_state = states
 core._task_claims = {}
 core._gpu_leases = {}
 
@@ -37,18 +35,21 @@ def publish(*args, **kwargs):
 
 
 patches = [
-    patch.object(script, 'apply_book_state_locked', side_effect=publish),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=publish),
     patch.object(script, 'check_global_gpu_lock'),
-    patch.object(script, 'get_active_reasoning_effort', return_value=None),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None),
     patch.object(script, 'reserve_background_task', return_value='b' * 32),
     patch.object(core, 'process_state', states),
-    patch.object(script, 'process_state', states),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states),
     patch.object(core, '_task_claims', {'script': {'id': 'b' * 32, 'phase': 'pending'}}),
     patch.object(core, '_gpu_leases', {}),
     patch.object(core, 'acquire_gpu_lock', return_value=None),
 ]
 for item in patches:
-    item.start()
+    item.__enter__()
 
 script.start_script_generation(BackgroundTasks(), str(root / 'book.txt'),
                                script.GenerateScriptRequest(start_over=True))

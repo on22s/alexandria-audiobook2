@@ -17,7 +17,9 @@ import unittest.mock
 from lora_evidence import GENERATION_FILES
 from repair_voice_config import apply_unseeded_voice_seeds
 import review_script as review
+import cliff_speaker_dedupe
 from tests.test_support import skip_unless_symlink
+from tests.frontend_source import build_frontend_js_dir
 
 
 def _cfg(values):
@@ -480,11 +482,11 @@ class ChosenVoiceTests(unittest.TestCase):
                 with self.subTest(label, voice=voice):  # main: stock Ryan, or a mix of both cards
                     card = self.join({"Alice": alice, "Al": dict(voice), "Bob": dict(self.RYAN)})["Alice"]
                     self.assertEqual({**voice, **(alice if label == "a note" else {})},
-                                     {key: value for key, value in card.items() if key in review._CARD_VOICE_FIELDS})
+                                     {key: value for key, value in card.items() if key in cliff_speaker_dedupe._CARD_VOICE_FIELDS})
 
     def test_the_voice_that_nobody_chose_is_the_first_one_of_the_page(self):
-        page = (Path(review.__file__).parent / "static/js/app-core.js").read_text(encoding="utf-8")
-        self.assertEqual(review._PAGE_DEFAULT_VOICE, re.search(r'const AVAILABLE_VOICES = \["(\w+)"', page).group(1))
+        page = (build_frontend_js_dir() / 'app-core.js').read_text(encoding="utf-8")
+        self.assertEqual(cliff_speaker_dedupe._PAGE_DEFAULT_VOICE, re.search(r'const AVAILABLE_VOICES = \["(\w+)"', page).group(1))
 
     def test_a_preset_that_was_picked_on_the_page_is_never_replaced(self):
         for voice in ("Ryan", "Serena"):  # the page saves nothing but the name for it
@@ -1278,7 +1280,7 @@ class ChosenVoiceTests(unittest.TestCase):
                 cards = {"Alice": dict(self.UNSET), "Al": al, "Bob": dict(self.RYAN), "Allie": dict(self.CLONE), "Carol": {"alias_of": "Alice"}}
                 self.assertEqual(self.UNSET, self.join(cards)["Alice"])
                 alice = self.join(cards, {"Al": "Alice", "Allie": "Alice"})["Alice"]
-                self.assertEqual(self.CLONE, {key: value for key, value in alice.items() if key in review._CARD_VOICE_FIELDS})
+                self.assertEqual(self.CLONE, {key: value for key, value in alice.items() if key in cliff_speaker_dedupe._CARD_VOICE_FIELDS})
 
     def test_a_voice_that_cannot_speak_does_not_replace_one_that_does(self):
         loop = {"Bob": {"alias_of": "Carol"}, "Carol": {"alias_of": "Bob"}}
@@ -1300,7 +1302,7 @@ class ChosenVoiceTests(unittest.TestCase):
                 ("a joined link", {"Alice": self.UNSET, "Al": {"alias_of": "Allie"}, "Allie": self.CLONE}, self.CLONE)):
             with self.subTest(label):  # main: no voice, or stock Ryan
                 card = self.join(cards, {"Al": "Alice", "Allie": "Alice"})["Alice"]
-                self.assertEqual(voice, {key: value for key, value in card.items() if key in review._CARD_VOICE_FIELDS})
+                self.assertEqual(voice, {key: value for key, value in card.items() if key in cliff_speaker_dedupe._CARD_VOICE_FIELDS})
 
     def test_groups_and_links_of_other_characters_follow_the_join(self):
         cards = {"Alice": dict(self.RYAN), "Al": dict(self.RYAN), "Carol": {"type": "ensemble", "members": ["Al", "Alice", "Bob"]},

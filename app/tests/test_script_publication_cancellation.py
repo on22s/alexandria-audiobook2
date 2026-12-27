@@ -21,6 +21,9 @@ import core
 from routers import script
 from tests.test_support import intercept_book_publications
 from script_selection_binding import capture_generation_selection, publish_generated_script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 
 class PublicationCancellationTests(unittest.TestCase):
@@ -42,7 +45,7 @@ class PublicationCancellationTests(unittest.TestCase):
             claims = {'script':{'id':run_id, 'phase':'started'}}
             for module, name, value in ((script,'DATA_DIR',tmp), (script,'process_state',states),
                                         (core,'process_state',states), (core,'_task_claims',claims)):
-                stack.enter_context(patch.object(module, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if module is script else patch.object(module, name, value))
             selection = capture_generation_selection(tmp, str(source))
             def publish():
                 return publish_generated_script(tmp, selection['book_token'], str(source),
@@ -251,7 +254,7 @@ class PublicationCancellationTests(unittest.TestCase):
 
     def test_failed_revoke_does_not_signal_or_change_run(self):
         with self.fixture() as (root, states, old, publish):
-            with patch.object(script, 'atomic_json_write', side_effect=OSError('disk failure')), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=OSError('disk failure')), \
                     patch.object(script, '_cancel_task') as cancel:
                 with self.assertRaises(HTTPException) as refused:
                     script._cancel_script_generation_sync()
@@ -383,7 +386,7 @@ sys.exit(0)
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8');
 (async()=>{for(const status of ['published_cleanup_stop','published_cleanup_stop_requested']){const hint={hidden:true,textContent:''};const button={disabled:false};const c={document:{getElementById:id=>id==='script-cancellation-status'?hint:button},API:{post:async()=>({status})},_resetPauseBtn:()=>{},showToast:()=>{}};vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]]));vm.runInContext(source.slice(source.indexOf('async function cancelTask('),source.indexOf('// Same "unknown error" fallback')),c);assert(await c.requestScriptCancellation('script','/cancel','button','pause','script generation'));assert.match(hint.textContent,/already published/);assert.match(hint.textContent,/worker to stop/);}})().catch(e=>{console.error(e);process.exit(1)});'''
-        app_core = Path(__file__).resolve().parents[1] / 'static/js/app-core.js'
+        app_core = (build_frontend_js_dir() / 'app-core.js')
         result = subprocess.run(['node', '-e', code, str(app_core)], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

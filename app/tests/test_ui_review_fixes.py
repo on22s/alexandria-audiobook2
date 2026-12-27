@@ -95,12 +95,17 @@ class FrontendGuards(unittest.TestCase):
         """A storage-blocked browser throws on the first bare call, and the
         theme snippet runs before anything else - so one bare call kills the
         page. Every access must sit inside a try."""
+        from tests.frontend_source import build_frontend_js_dir
+        joined_js = build_frontend_js_dir()
         offenders = []
         for name in ("index.html", os.path.join("js", "app-core.js"), os.path.join("js", "app-scripts.js"),
                      os.path.join("js", "app-workbench.js"), os.path.join("js", "app-training.js"),
                      os.path.join("js", "app-reports.js"), os.path.join("js", "app-voicelab.js"),
                      os.path.join("js", "app-settings.js")):
-            path = os.path.join(STATIC, name)
+            if name == os.path.join("js", "app-core.js"):
+                path = str(joined_js / "app-core.js")
+            else:
+                path = os.path.join(STATIC, name)
             if not os.path.exists(path):
                 continue
             with open(path, encoding="utf-8") as handle:

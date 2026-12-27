@@ -2,8 +2,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+SOURCE=(build_frontend_js_dir() / 'app-core.js')
 HARNESS=r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');const source=fs.readFileSync(process.argv[1],'utf8'),artifact=process.argv[2];
 const marker=source.includes('const pendingChunkEdits =')?'const pendingChunkEdits =':'window.updateChunk =';

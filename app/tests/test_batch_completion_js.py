@@ -5,8 +5,9 @@ import subprocess
 import unittest
 
 from tests.test_chunk_refresh_js import SETUP
-
-SOURCE = Path(os.environ.get('BATCH_COMPLETION_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-core.js'))
+from tests.frontend_source import build_frontend_js_dir
+STATIC = Path(__file__).resolve().parent.parent / 'static'
+SOURCE = Path(os.environ.get('BATCH_COMPLETION_SOURCE', (build_frontend_js_dir() / 'app-core.js')))
 RENDER_SETUP = r'''
 run("chunkSnapshotBook=currentBookFilename;chunkSnapshotBookToken='fixture-token';");
 let poll,snapshot=[],audio={running:true};const toasts=[],drifts=[],requests=[];
@@ -24,7 +25,7 @@ const startBatch=()=>ctx._runBatchRender('/fixture',false,{label:'fixture',descr
 class BatchCompletionJsTests(unittest.TestCase):
     def run_js(self, code, setup=SETUP + RENDER_SETUP):
         script = setup + '\n(async()=>{\n' + code + '\n})().catch(e=>{console.error(e);process.exitCode=1;});'
-        result = subprocess.run(['node', '-e', script, str(SOURCE)], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['node', '-e', script, str(SOURCE), str(STATIC / 'index.html')], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_pending_start_and_done_chunks_do_not_finish_before_worker_stops(self):
@@ -95,7 +96,7 @@ ctx.API.post = async (url, payload) => {
     assert.strictEqual(url, '/api/review_script/batch/start');
     submitted.push([payload.dedupe_speakers, payload.find_nicknames, payload.bidirectional]);
 };
-const reviewMarkup = fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), '../index.html'), 'utf8');
+const reviewMarkup = fs.readFileSync(process.argv[2], 'utf8');
 const mode = 'review-batch-mode', merge = 'review-dedupe-speakers';
 const discover = 'review-batch-find-nicknames', twoPass = 'review-batch-bidirectional';
 function change(id, checked) {

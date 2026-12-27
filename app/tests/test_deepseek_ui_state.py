@@ -12,6 +12,7 @@ from tests import test_batch_script_cancel_js as batch
 from tests import test_llm_profile_requests_js as profiles
 from tests import test_prompt_reset_defaults_js as reset
 from tests import test_training_ui_contract as training_ui
+from tests.frontend_source import build_frontend_js_dir
 
 # A disposable source copy can verify these guards against the pre-fix code.
 if os.environ.get('DEEPSEEK_UI_BASELINE'):
@@ -108,7 +109,7 @@ console.log(JSON.stringify(context.buildConfigPayload(2)));
         reset.actions.PromptPresetTransactionTests().run_case(code)
 
     def test_new_manual_draft_retained_after_acknowledgement_unchanged_answer_not(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         if os.environ.get('DEEPSEEK_UI_BASELINE'): source=Path(os.environ['DEEPSEEK_UI_BASELINE'])/'app-core.js'
         script=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');

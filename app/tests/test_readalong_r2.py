@@ -719,8 +719,8 @@ class ReadalongR2JsTests(unittest.TestCase):
                       'app-readalong.js'):
             self.assertIn(token, html, f"index.html missing {token}")
         self.assertNotIn("Build the sidecar after Merge All", html)
-        core_js = (Path(__file__).parent.parent / "static" / "js"
-                   / "app-core.js").read_text(encoding="utf-8")
+        from tests.frontend_source import read_core_source
+        core_js = read_core_source()
         self.assertEqual(3, core_js.count("window.resetReadalongViews?.()"),
                          "reset invalidation must be wired at all three book paths")
         self.assertIn("window.ensureReadalongIntegrityApproval", core_js)

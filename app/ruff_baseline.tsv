@@ -96,6 +96,13 @@ app/calibre_opds.py	S110	60b4d6709741accf	_read_capped - Best-effort cleanup pre
 app/calibre_opds.py	S110	7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4	capture_epub, get - Best-effort cleanup preserves the primary outcome.
 app/calibre_opds.py	S110	3ddc2915fd210c09 3ddc2915fd210c09	close - Best-effort cleanup preserves the primary outcome.
 app/chunk_outlier_check.py	B905	b6a297dd4c49f4b4 b0a70410bf300045	Preserve zip truncation until input lengths are checked.
+app/cliff_review_checkpoint.py	B007	08fae86a92d7a572	Retain the existing loop unpacking.
+app/cliff_review_checkpoint.py	B905	3add49d1ca4297aa	Preserve zip truncation until input lengths are checked.
+app/cliff_review_checkpoint.py	BLE001	121069d1d58f334a	_legacy_dispatch_is_equivalent - Failure denies a match or access.
+app/cliff_review_checkpoint.py	BLE001	4c12f35b2130f7df	get_legacy_review_fingerprint - Failure denies a match or access.
+app/cliff_review_source_order.py	B007	ef97cee0a5837c45	Retain the existing loop unpacking.
+app/cliff_review_source_order.py	B905	6d47bb4acd2c6efb aecbd52a175ea6b8 49846f0c5b926610 c5a79917fecea3bd 9bc0ed22a86f289e 6f030fd2533ce148	Preserve zip truncation until input lengths are checked.
+app/cliff_speaker_dedupe.py	BLE001	5deb36f131f68789	dedupe_speakers - Boundary reports failure or records an unavailable result.
 app/config_change_preview.py	B905	2ece130242bb43b3	Preserve zip truncation until input lengths are checked.
 app/core.py	B904	06dbbdae6973abfd 06dbbdae6973abfd de08308de32af417 ec65ac8f330da2c5	Preserve exception chains and existing error reporting.
 app/core.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
@@ -448,11 +455,7 @@ app/recall_core.py	B905	e02befc0bca73684	Preserve zip truncation until input len
 app/reference_cleanup.py	BLE001	c2f0680da3bccf53 c2f0680da3bccf53	_verify_affine_candidate - Boundary reports failure or records an unavailable result.
 app/repair_source_encoding.py	B023	630d72d6ccbc4ca7 ff5a2838ec9865b5	Keep loop closure binding pending a lifetime review.
 app/repair_source_llm.py	BLE001	dc3208c17d4ab5dc	main - Boundary reports failure or records an unavailable result.
-app/review_script.py	B007	08fae86a92d7a572 ef97cee0a5837c45	Retain the existing loop unpacking.
-app/review_script.py	B905	3add49d1ca4297aa 6d47bb4acd2c6efb aecbd52a175ea6b8 49846f0c5b926610 c5a79917fecea3bd 9bc0ed22a86f289e 6f030fd2533ce148 8486035f22acaf4f e81b6d52c6841e13 44ff012346a485e3 c0fbeac249fc5d73 13c7bc98b326a632	Preserve zip truncation until input lengths are checked.
-app/review_script.py	BLE001	121069d1d58f334a	_legacy_dispatch_is_equivalent - Failure denies a match or access.
-app/review_script.py	BLE001	5deb36f131f68789	dedupe_speakers - Boundary reports failure or records an unavailable result.
-app/review_script.py	BLE001	4c12f35b2130f7df	get_legacy_review_fingerprint - Failure denies a match or access.
+app/review_script.py	B905	8486035f22acaf4f e81b6d52c6841e13 44ff012346a485e3 c0fbeac249fc5d73 13c7bc98b326a632	Preserve zip truncation until input lengths are checked.
 app/review_script.py	BLE001	cb558523f17b88df	get_vram_usage - Optional VRAM probe permits unavailable telemetry.
 app/review_script.py	BLE001	fdfb619965a0630b	main - Boundary reports failure or records an unavailable result.
 app/review_script.py	S110	2c5c1f239d6cd8e1	get_vram_usage - Optional VRAM probe permits unavailable telemetry.
@@ -479,10 +482,7 @@ app/routers/preparer.py	B008	0b6cf3e2ffa9758b ca21fe10151829bd 1689d3f742f49de5	
 app/routers/pronunciation_panel.py	B904	9ade6848eccf99d8	Preserve exception chains and existing error reporting.
 app/routers/script.py	B008	50a04a020b3da538	Preserve definition-time initialization.
 app/routers/script.py	B904	4f12727656a3683b 4f12727656a3683b 6340f2d3470cbb38 4f12727656a3683b 4f12727656a3683b 413b801839b1a1a9 f5c21f334e1f11e0 413b801839b1a1a9 8a60151f25bc1128 09062e1e56e6f259	Preserve exception chains and existing error reporting.
-app/routers/script.py	B905	00f225449d26e0e5 e9ccb47910e7ad42 5ddd381e3070cd57 5c40deca104e9e63	Preserve zip truncation until input lengths are checked.
 app/routers/script.py	BLE001	c926af48e052764d	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	BLE001	398d87d494131e3f	get_three_pass_admission_context - Admission has a context-size fallback. Review a zero estimate.
-app/routers/script.py	BLE001	cffce0a11bed3517	record_recovery_refusal - Boundary reports failure or records an unavailable result.
 app/routers/script.py	BLE001	6453617ae0fe48b6	run - Boundary reports failure or records an unavailable result.
 app/routers/script.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
 app/routers/script.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
@@ -514,6 +514,10 @@ app/routers/voices.py	B904	48df764f5376bdb1 787eb6ba30a763c6	Preserve exception 
 app/routers/voices.py	B905	701ced25509c75e0 5de46770540a48a8 684ac796f06e5b1f 64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
 app/routers/voices.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
 app/routers/voices.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
+app/ruijerd_batch_script_jobs.py	BLE001	398d87d494131e3f	get_three_pass_admission_context - Admission has a context-size fallback. Review a zero estimate.
+app/ruijerd_script_recovery_admission.py	B905	e9ccb47910e7ad42 5ddd381e3070cd57 5c40deca104e9e63	Preserve zip truncation until input lengths are checked.
+app/ruijerd_skip_source_check.py	B905	00f225449d26e0e5	Preserve zip truncation until input lengths are checked.
+app/ruijerd_skip_source_check.py	BLE001	cffce0a11bed3517	record_recovery_refusal - Boundary reports failure or records an unavailable result.
 app/run_spec_receipt.py	B904	8b1d8e498fdbd9fe	Preserve exception chains and existing error reporting.
 app/script_preflight.py	B905	e966e719d593015d 29fb45d15fab067c 28006962eb8442ed	Preserve zip truncation until input lengths are checked.
 app/sentence_gap_report.py	B023	f385f49588721e93 1d7741af69336e6c	Keep loop closure binding pending a lifetime review.
@@ -1108,7 +1112,7 @@ app/tests/test_ui_i18n_panels_calibre.py	B007	90cb37fee9543d8f	Retain the existi
 app/tests/test_ui_markup_gate.py	B007	ba2d560b8c42b92a	Retain the existing loop unpacking.
 app/tests/test_unicode_format_policy.py	B905	5ed8d99bb5c768c9	Preserve zip truncation until input lengths are checked.
 app/tests/test_unseen_books_reporting.py	B905	33df359289a5f0f9	Preserve zip truncation until input lengths are checked.
-app/tests/test_upload_hash_cache.py	B023	08d9441627e92a74 819177c8c92e2f94 7e1a4ece7c4202b4 4cb58b56041f6c1b 4ddac8427547d3e0 3aba7b7cd2fb6f86 3ddf66f0f4e12b7b d21eede608e94a77 d21eede608e94a77 dbf1468585b043c7 2ff44226064aec0f 71d26f54efa6621e c31a2be63b807edd 68bf21940fba1aeb dbf1468585b043c7 2ff44226064aec0f d15dae455d3f603b 9f784b2c0caf9aca f9b9a4484e7a8587 819177c8c92e2f94 275e55bb75d65a6d 178a23c2cb6a30af	Keep loop closure binding pending a lifetime review.
+app/tests/test_upload_hash_cache.py	B023	08d9441627e92a74 819177c8c92e2f94 7e1a4ece7c4202b4 4cb58b56041f6c1b 4ddac8427547d3e0 3aba7b7cd2fb6f86 3ddf66f0f4e12b7b d21eede608e94a77 d21eede608e94a77 2ff44226064aec0f 71d26f54efa6621e c31a2be63b807edd 68bf21940fba1aeb 2ff44226064aec0f 9f784b2c0caf9aca f9b9a4484e7a8587 819177c8c92e2f94 275e55bb75d65a6d 178a23c2cb6a30af 2a223ee72774e0bf 2a223ee72774e0bf 3452b1f2b998b9e9	Keep loop closure binding pending a lifetime review.
 app/tests/test_upload_storage_quota.py	B023	f504ce40aa332e9f dc7ddd10b45b1cc1	Keep loop closure binding pending a lifetime review.
 app/tests/test_version_route_refusal_v28.py	B023	897a6653e26b76e7 d1289125cde068e6 eeed6403c681afd5 4f552710c3660607	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_analysis_cache.py	BLE001	2319b5ee19b65316	_atomic_writer_worker - Fixture captures exceptions for observation or cleanup.

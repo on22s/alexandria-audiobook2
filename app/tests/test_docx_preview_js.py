@@ -3,11 +3,12 @@ import subprocess
 import unittest
 
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 
 class DocxPreviewJsTests(unittest.TestCase):
     def test_exact_preview_accept_cancel_and_stale_responses(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = DOM_FIXTURE + r'''
 const source=fs.readFileSync(process.argv[1],'utf8');
 Object.defineProperty(Element.prototype,'disabled',{get(){return this.hasAttribute('disabled');},set(value){if(value){this.setAttribute('disabled','');}else{this.removeAttribute('disabled');}}});

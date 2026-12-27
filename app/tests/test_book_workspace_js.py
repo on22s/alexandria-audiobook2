@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import unittest
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent/'static/js'
 SETUP = r'''
@@ -56,7 +57,7 @@ class BookWorkspaceJsTests(unittest.TestCase):
     def run_js(self, script):
         script = "let finished=false;process.on('beforeExit',()=>assert(finished,'Test did not finish'));\n" + script.replace('})().catch', '})().then(()=>{finished=true;}).catch')
         result = subprocess.run(['node','-e',DOM_FIXTURE+SETUP+script,
-                                 str(STATIC/'app-workspace.js'),str(STATIC/'app-core.js'),
+                                 str(STATIC/'app-workspace.js'),str((build_frontend_js_dir() / 'app-core.js')),
                                  str(STATIC/'app-workbench.js')],capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 

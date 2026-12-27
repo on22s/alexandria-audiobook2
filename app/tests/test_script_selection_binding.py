@@ -13,6 +13,8 @@ from book_state_transaction import ensure_book_state, get_book_operation_token
 from tests.test_support import (intercept_book_publications,
                                 write_three_pass_completion_manifest,
                                 build_three_pass_completion_manifest)
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ScriptSelectionBindingTests(unittest.TestCase):
@@ -364,8 +366,8 @@ class ScriptSelectionBindingTests(unittest.TestCase):
             entries = [{'speaker': 'Narrator', 'text': 'Legacy script.'}]
             (root / 'annotated_script.json').write_text(json.dumps(entries), encoding='utf-8')
             (root / 'state.json').write_text('{}', encoding='utf-8')
-            with patch.object(routes, 'DATA_DIR', tmp), \
-                 patch.object(routes, 'SCRIPT_PATH', str(root / 'annotated_script.json')):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')):
                 self.assertEqual(entries, routes._get_annotated_script_sync())
                 self.assertEqual('review admitted', routes._with_published_script(lambda: 'review admitted'))
             self.assertFalse((root / BINDING_NAME).exists())
@@ -376,9 +378,9 @@ class ScriptSelectionBindingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); (root / 'annotated_script.json').write_bytes(b'old script')
             (root / 'state.json').write_text(json.dumps({'script_selection_pending':True}))
-            with patch.object(routes, 'DATA_DIR', tmp), \
-                 patch.object(routes, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                 patch.object(routes, 'process_state', {'review':{}}), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', {'review':{}}), \
                  patch.object(routes, 'run_process') as worker:
                 with self.assertRaises(HTTPException) as preflight:
                     routes._with_published_script(lambda: None)

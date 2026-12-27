@@ -30,6 +30,8 @@ from audio_generation_owner import AudioGenerationCancelled
 from project import ProjectManager
 from routers import editor
 from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _m4b_settlement_ok(outcome):
@@ -1114,8 +1116,8 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
             ledger_path = Path(root) / scope_exports.PUBLICATIONS_FILE
             prior_ledger = ledger_path.read_bytes()
             with TestClient(api) as client, \
-                 patch.object(script, 'process_state', states), \
-                 patch.object(script, 'DATA_DIR', str(root)):
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)):
                 self.assertEqual('done', client.get('/api/status/audio').json().get('status'))
                 facts = {}
                 def initial(source, destination):

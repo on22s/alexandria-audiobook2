@@ -12,6 +12,9 @@ from fastapi import FastAPI
 import httpx
 from project import ProjectManager
 from routers import editor, script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 
 class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
@@ -96,7 +99,7 @@ class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
             original = state.read_bytes()
             app = FastAPI()
             app.include_router(script.router)
-            with patch.object(script, 'DATA_DIR', folder), patch.object(script, 'UPLOADS_DIR', str(uploads)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', folder), patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                     results = await asyncio.gather(*(client.post('/api/upload?select_active=false',
                         files={'file': (name, b'Uploaded source prose.')}) for name in ('a.txt', 'b.txt')))
@@ -111,5 +114,5 @@ class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
 class ConfigDefaultsRace(unittest.TestCase):
     def test_actual_configuration_loader_preserves_edits_during_both_fetches(self):
         script = Path(__file__).with_name('config_defaults_race_fixture.js')
-        result = subprocess.run(['node', str(script), str(Path(__file__).parent.parent / 'static/js/app-core.js')], capture_output=True, text=True)
+        result = subprocess.run(['node', str(script), str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)

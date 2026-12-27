@@ -3,7 +3,8 @@ from pathlib import Path
 import subprocess
 import unittest
 
-STATIC=Path(__file__).resolve().parent.parent/'static/js'
+from tests.frontend_source import build_frontend_js_dir
+STATIC=build_frontend_js_dir()
 SETUP=r'''const assert=require('assert'),fs=require('fs'),vm=require('vm');
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 function classes(initial=[]){const set=new Set(initial);return {add:x=>set.add(x),remove:x=>set.delete(x),contains:x=>set.has(x)};}

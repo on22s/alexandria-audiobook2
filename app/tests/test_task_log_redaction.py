@@ -22,10 +22,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import generate_script
+import cliff_review_checkpoint
 import review_script as review
+import cliff_review_source_order
+import cliff_speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 import three_pass_generate as tp
 from review_startup import get_path_free_traceback, get_safe_error, get_safe_file_name, get_safe_load_error
 from validation_reporting import format_validation_findings, get_text_fingerprint
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 DIR_MARK = 'PrivDirMarkerQ7'
 SENTENCE = 'Zephyrine marmalade drifted over the cobalt harbour'
@@ -305,10 +311,10 @@ class ReviewLineTests(unittest.TestCase):
             denied = PermissionError(errno.EACCES, 'fixture denied', review._checkpoint_path(output))
             exdev = OSError(errno.EXDEV, 'fixture cross-device', review._checkpoint_path(output))
             out = io.StringIO()
-            with patch.object(review, 'atomic_json_write', side_effect=denied), redirect_stdout(out):
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=denied), redirect_stdout(out):
                 review.save_checkpoint(output, 1, 2, 10, 5, [{'text': 'x'}], {}, None, [1], [], 'source-hash')
-            with patch.object(review, 'atomic_json_write', side_effect=exdev), \
-                    patch.object(review, 'record_failure'), self.assertRaises(OSError) as caught:
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=exdev), \
+                    patch_family((review, cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'record_failure'), self.assertRaises(OSError) as caught:
                 review.save_checkpoint(output, 1, 2, 10, 5, [{'text': 'x'}], {}, None, [1], [], 'source-hash')
         self.assertIn('WARNING: Failed to save checkpoint: PermissionError (fixture denied).', out.getvalue())
         self.assertIn(f'could not be written atomically at {name} (errno', str(caught.exception))
@@ -322,7 +328,7 @@ class ReviewLineTests(unittest.TestCase):
             Path(review._checkpoint_path(output)).write_text('{}', encoding='utf-8')
             error = PermissionError(errno.EACCES, 'fixture denied', review._checkpoint_path(output))
             out = io.StringIO()
-            with patch.object(review, 'remove_generation_shard_checkpoint', side_effect=error), \
+            with patch.object(cliff_review_checkpoint, 'remove_generation_shard_checkpoint', side_effect=error), \
                     redirect_stdout(out):
                 review.clear_checkpoint(output)
         self.assertIn(f'WARNING: Failed to clear checkpoint {Path(review._checkpoint_path(output)).name}: '
@@ -387,9 +393,11 @@ class ReviewLineTests(unittest.TestCase):
                         config.unlink(missing_ok=True)
                     else:
                         config.write_text(content, encoding='utf-8')
-                    stack.enter_context(patch.object(review, 'record_failure'))
+                    stack.enter_context(patch_family((review, cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'record_failure'))
                     if failure:
-                        stack.enter_context(patch.object(review, failure[0], side_effect=failure[1]))
+                        stack.enter_context(patch_family(
+                            (cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe),
+                            failure[0], side_effect=failure[1]))
                     text = remap(**options)
                     self.assertIn(expected, text)
                     assert_private_free(self, text, root)
@@ -527,8 +535,9 @@ class NicknameLineTests(unittest.TestCase):
             self.assertEqual([companion, 'app/' + companion], ignored.stdout.splitlines(), ignored.stderr)
             for name in ('AUDIOBOOK_PATH', 'M4B_PATH', 'CHUNKS_PATH'):
                 stack.enter_context(patch.object(scripts_library, name, str(root / Path(getattr(scripts_library, name)).name)))
-            stack.enter_context(patch.multiple(script, DATA_DIR=str(root), SCRIPT_PATH=str(book),
-                                               CHARACTER_ALIASES_PATH=str(aliases)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(book)))
+            stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(aliases)))
             api.include_router(script.router)
             client = stack.enter_context(TestClient(api))
             editor = '/api/character_aliases?include_reasons=true'
@@ -543,7 +552,7 @@ class NicknameLineTests(unittest.TestCase):
                 return file_lock(path, **kwargs)
 
             for module in (find_nicknames, script):
-                with patch.object(module, 'file_lock', side_effect=locked_registry) as lock:
+                with (patch_family(SCRIPT_ROUTER_FAMILY, 'file_lock', side_effect=locked_registry) if module is script else patch.object(module, 'file_lock', side_effect=locked_registry)) as lock:
                     if module is find_nicknames:
                         self.run_main(root, book, aliases, found=({'QV': 'Alice'}, {'QV': self.EVIDENCE}))
                     else:
@@ -587,7 +596,7 @@ class NicknameLineTests(unittest.TestCase):
             active = root / 'annotated_script.json'
             active.write_text('[{"speaker":"QV","text":"Hello."}]')
             editor = '/api/character_aliases?include_reasons=true'
-            with patch.object(core, 'SCRIPTS_DIR', str(library)), patch.object(script, 'SCRIPT_PATH', str(active)):
+            with patch.object(core, 'SCRIPTS_DIR', str(library)), patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(active)):
                 found = ({'QV': 'QUILL', 'Doc': 'QUILL'}, {'QV': self.EVIDENCE, 'Doc': 'A title.'})
                 # Another writer already set EXISTING to ROOT. A refused proposal
                 # for QUILL must never become evidence for that human choice.

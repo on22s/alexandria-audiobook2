@@ -6,7 +6,8 @@ import unittest
 
 class SavedScriptHydrationTests(unittest.TestCase):
     def test_confirmed_saved_loads_are_serialized_and_only_latest_publishes(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-scripts.js'
+        from tests.frontend_source import build_frontend_js_dir
+        source = build_frontend_js_dir() / 'app-scripts.js'
         code = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv[1],'utf8');const posts=[],events=[],toasts=[];
 const ctx={document:{getElementById:()=>({style:{}})},console:{error(){}},showConfirm:async()=>true,flushVoiceSaves:async()=>{},ensureCastListEditsDiscardable:async()=>true,currentBookFilename:'',API:{post:(path,body)=>new Promise((resolve,reject)=>posts.push({path,body,resolve,reject}))},applyCurrentBookFilename:name=>{events.push(name);ctx.currentBookFilename=name;ctx.window._selectedUploadIdentity=null;},showToast:(...args)=>toasts.push(args)};
@@ -26,7 +27,8 @@ const e=ctx.loadScript('E');await turn();posts[4].reject(Error('current error'))
         # must leave an explicit unavailable local context, so the next
         # unscoped read cannot adopt an arbitrary server book. A later
         # explicit reload with a valid token replaces it (recovery).
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-scripts.js'
+        from tests.frontend_source import build_frontend_js_dir
+        source = build_frontend_js_dir() / 'app-scripts.js'
         code = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');const source=fs.readFileSync(process.argv[1],'utf8');
 const ctx={document:{getElementById:()=>({style:{}})},console:{error(){}},showConfirm:async()=>true,flushVoiceSaves:async()=>{},ensureCastListEditsDiscardable:async()=>true,showToast(){},showActionError(){},currentBookFilename:''};
@@ -55,7 +57,8 @@ let finished=false;process.on('beforeExit',()=>assert(finished));
     def test_load_ack_then_hydration_failure_reports_committed_truth(self):
         # DS3011/DS3018: after the load POST acknowledges, a hydration
         # failure must report loaded-but-unrefreshed, not load failed.
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-scripts.js'
+        from tests.frontend_source import build_frontend_js_dir
+        source = build_frontend_js_dir() / 'app-scripts.js'
         code = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');const source=fs.readFileSync(process.argv[1],'utf8');
 const errors=[],toasts=[];
@@ -80,7 +83,8 @@ let finished=false;process.on('beforeExit',()=>assert(finished));
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_hydration_overlaps_but_voices_wait_for_both_and_admission_stays_ordered(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-scripts.js'
+        from tests.frontend_source import build_frontend_js_dir
+        source = build_frontend_js_dir() / 'app-scripts.js'
         code = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8');

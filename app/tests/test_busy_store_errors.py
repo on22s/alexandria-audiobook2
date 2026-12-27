@@ -21,6 +21,8 @@ from routers import lora, pronunciation_panel as panel, script, voice_design, vo
 from tests import test_voice_library_transactions as transactions
 from tests.test_delivery_clip_design import DESCRIPTION, SAMPLE, design_book
 from utils import file_lock
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def short_lock(path, **kwargs):
@@ -329,7 +331,7 @@ class BusyStoreTests(unittest.TestCase):
             client.app.include_router(script.router)
             for error, expected in [(TimeoutError('private'), BOOK_BUSY),
                                     (RecursionError('private'), None)]:
-                with self.subTest(error=error), patch.object(script, 'ensure_script_recovery_response', side_effect=error):
+                with self.subTest(error=error), patch_family(SCRIPT_ROUTER_FAMILY, 'ensure_script_recovery_response', side_effect=error):
                     response = client.get('/api/generate_script/recovery')
                     if expected:
                         self.assertEqual(409, response.status_code, response.text)

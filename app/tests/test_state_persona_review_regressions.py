@@ -15,6 +15,7 @@ import generate_personas as personas
 from routers import voices
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests import test_state_personas as state_persona_tests
+from tests.frontend_source import build_frontend_js_dir
 
 state_script = state_persona_tests.state_script
 
@@ -214,7 +215,7 @@ console.log(JSON.stringify(data.states.map((state,index)=>{
             snapshot = client.get('/api/voice_config/snapshot').json()
             snapshot['voices'] = client.get('/api/voices').json()
             tests = Path(__file__).parent
-            result = subprocess.run(['node', str(tests / 'state_persona_style_roundtrip_fixture.js'), str(tests.parent / 'static/js/app-core.js')], input=json.dumps(snapshot), capture_output=True, text=True, timeout=15)
+            result = subprocess.run(['node', str(tests / 'state_persona_style_roundtrip_fixture.js'), str((build_frontend_js_dir() / 'app-core.js'))], input=json.dumps(snapshot), capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             response = client.post('/api/voice_config/save', json={'revision': snapshot['revision'], 'book_token': snapshot['book_token'], 'voices': json.loads(result.stdout)})
             self.assertEqual(response.status_code, 200, response.text)
@@ -230,7 +231,7 @@ console.log(JSON.stringify(data.states.map((state,index)=>{
     def test_native_suggestion_sorting_keeps_collapsed_base_and_state_groups(self):
         tests = Path(__file__).parent
         result = subprocess.run(['node', str(tests / 'state_persona_review_tree_fixture.js'),
-            str(tests.parent / 'static/js/app-core.js')], capture_output=True, text=True, timeout=15)
+            str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_native_ui_recovery_payload_saves_and_resumes_only_its_target(self):
@@ -238,7 +239,7 @@ console.log(JSON.stringify(data.states.map((state,index)=>{
             client, path, targets = self.fixture(directory, stack)
             before = json.loads(path.read_text()); snapshot = client.get('/api/voice_config/snapshot').json()
             tests = Path(__file__).parent
-            result = subprocess.run(['node', str(tests / 'state_persona_review_fixture.js'), str(tests.parent / 'static/js/app-core.js'), str(tests.parent / 'static/js/app-scripts.js'), json.dumps(snapshot)], capture_output=True, text=True, timeout=20)
+            result = subprocess.run(['node', str(tests / 'state_persona_review_fixture.js'), str((build_frontend_js_dir() / 'app-core.js')), str(tests.parent / 'static/js/app-scripts.js'), json.dumps(snapshot)], capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             packet = json.loads(result.stdout)
             stack.enter_context(patch.object(voices, 'check_global_gpu_lock'))

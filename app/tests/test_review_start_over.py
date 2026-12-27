@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from routers import editor, script
 from completed_review_receipt import get_review_progress_paths, get_review_receipt_path
 from tests import test_llm_review_regressions as fixtures
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 REQUIRE_PUBLISHED_SCRIPT = script._require_published_script
 
@@ -34,10 +36,10 @@ class ReviewStartOverTests(unittest.TestCase):
         self.receipt.write_text('{}', encoding='utf-8')
         self.before = (self.path.read_bytes(), self.source.read_bytes())
         self.token = 'a' * 64
-        self.stack.enter_context(patch.object(script, 'DATA_DIR', str(self.root)))
-        self.stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(self.path)))
+        self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(self.root)))
+        self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(self.path)))
         self.stack.enter_context(patch.object(script, '_require_published_script'))
-        self.stack.enter_context(patch.object(script, 'load_app_config', return_value={}))
+        self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}))
         self.stack.enter_context(patch('book_state_transaction.get_book_operation_token', return_value=self.token))
         self.admission = self.stack.enter_context(patch.object(script, 'check_global_gpu_lock'))
         self.reserve = self.stack.enter_context(patch.object(script, 'reserve_background_task', return_value='claim'))
@@ -349,7 +351,7 @@ class ReviewStartOverTests(unittest.TestCase):
             stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=False))
             for name, value in {'SCRIPTS_DIR': str(scripts), 'REPORTS_DIR': str(self.root / 'reports'),
                     'ROOT_DIR': str(self.root), 'process_state': states}.items():
-                stack.enter_context(patch.object(script, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value))
             stack.enter_context(patch.object(script, '_init_task_log', return_value=str(self.root / 'batch.log')))
             stack.enter_context(patch.object(script, '_stream_subprocess_to_logs', side_effect=stream))
             stack.enter_context(patch.object(script, '_insert_llm_summary', side_effect=lambda lines, *args, **kwargs: lines))

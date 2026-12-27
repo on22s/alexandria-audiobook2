@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from routers import voices
+from tests.frontend_source import build_frontend_js_dir
 
 
 def pick(name, ranking=None):
@@ -90,7 +91,7 @@ class VoiceSuggestionProvenanceTests(unittest.TestCase):
 class VoiceSuggestionProvenanceUiTests(unittest.TestCase):
     def test_actual_handler_displays_mixed_status_and_escapes_the_warning(self):
         import subprocess
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');

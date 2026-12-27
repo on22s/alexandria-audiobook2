@@ -2,8 +2,9 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 class PollingRecoveryGuidanceJsTests(unittest.TestCase):
     def test_native_warning_cadence_labels_recovery_and_stop(self):

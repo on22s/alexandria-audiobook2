@@ -24,6 +24,7 @@ from tests.test_voice_design_text_range import FakeEngine, run_main
 from tests.test_voice_page_unedited_save import FinishedBookCase
 import tts
 from voice_collisions import require_one_voice_per_person
+from tests.frontend_source import build_frontend_js_dir
 
 LORA_OAK = {"type": "lora", "adapter_id": "warm_tenor", "adapter_path": "lora_models/warm_tenor", "seed": 7}
 LORA_ELM = {"type": "lora", "adapter_id": "dark_alto", "adapter_path": "lora_models/dark_alto", "seed": 7}
@@ -689,7 +690,7 @@ class AlternateSpellingPageFlowTests(FinishedBookCase):
                 self.assertEqual({"cast": expected_cast, "shared": expected_shared}, res["saved"])
 
         # Frontend keepCurrentVoicesIfAsked uses the server's saved counts, not have.length.
-        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        js_path = (build_frontend_js_dir() / 'app-core.js')
         harness = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(process.argv[1], 'utf8');

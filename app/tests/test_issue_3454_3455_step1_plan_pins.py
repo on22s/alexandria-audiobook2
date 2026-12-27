@@ -41,6 +41,9 @@ from script_selection_binding import (
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
 from utils import atomic_json_write
+import ruijerd_batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class _CancelStep1(BaseException):
@@ -867,11 +870,11 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                 "source_sha256": hashlib.sha256(book.encode("utf-8")).hexdigest(),
             }
             options = {"strip_front_matter": True, "first_person_narrator": None}
-            with patch.object(script, "DATA_DIR", str(root)), \
-                    patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                    patch.object(script, "get_active_reasoning_effort", return_value=None), \
-                    patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 8192}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context", return_value={"known": True, "context": 8192}):
                 # (a) Fresh admission defaults to relocated plan (5 chunks).
                 fresh = script.resolve_authoritative_run_spec(
                     book, str(source), options, captured, "1" * 32,
@@ -917,11 +920,11 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                 "book_token": "tok-rank",
                 "source_sha256": hashlib.sha256(rank_book.encode("utf-8")).hexdigest(),
             }
-            with patch.object(script, "DATA_DIR", str(root)), \
-                    patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                    patch.object(script, "get_active_reasoning_effort", return_value=None), \
-                    patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 32768}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context", return_value={"known": True, "context": 32768}):
                 for kw in (
                     {"legacy_runtime": True, "legacy_layout": False},
                     {"legacy_runtime": False, "legacy_layout": True},
@@ -954,20 +957,20 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
             output = root / "batch.json"
             job = {"filename": "book.txt", "output_path": str(output)}
 
-            with patch.object(script, "DATA_DIR", str(root)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)):
                 fresh_report, fresh_identity = script.get_batch_script_sizing(
                     job, cjk, settings, 4500, None, None,
                 )
             self.assertEqual(8, fresh_report["segmentation"]["chunks"])
             self.assertEqual(8, fresh_report["segmentation"]["llm_chunks"])
             self.assertEqual(
-                script.get_batch_script_sizing_identity(
+                ruijerd_batch_script_jobs.get_batch_script_sizing_identity(
                     cjk, {**settings, "relocate_source_cuts": True}, None, 4500,
                 ),
                 fresh_identity,
             )
             self.assertNotEqual(
-                script.get_batch_script_sizing_identity(cjk, settings, None, 4500),
+                ruijerd_batch_script_jobs.get_batch_script_sizing_identity(cjk, settings, None, 4500),
                 fresh_identity,
             )
 
@@ -988,7 +991,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                 str(output), fp, "segment", _exact_regions(saved_recs[0]["text"]),
                 1, [], [], ["clean"],
             )
-            with patch.object(script, "DATA_DIR", str(root)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)):
                 saved_report, _ = script.get_batch_script_sizing(
                     job, cjk, settings, 4500, None, None,
                 )
@@ -1138,21 +1141,21 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
             api = FastAPI()
             api.add_exception_handler(core.AppError, core.handle_app_error)
             api.include_router(script.router)
-            with patch.object(script, "DATA_DIR", str(root)), \
-                    patch.object(script, "SCRIPT_PATH", str(script_path)), \
-                    patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "process_state", states), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                     patch.object(core, "process_state", states), \
                     patch.object(script, "check_global_gpu_lock"), \
-                    patch.object(script, "get_active_reasoning_effort", return_value=None), \
-                    patch.object(script, "get_planned_request_context",
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context",
                                  return_value={"known": True, "context": 4500}), \
                     patch.object(script, "reserve_background_task", side_effect=reserve), \
                     patch.object(script, "register_claimed_background_task", side_effect=register), \
                     patch.object(core, "_task_claims", {}), \
                     patch.object(core, "_gpu_leases", {}), \
                     patch.object(core, "acquire_gpu_lock", return_value=None), \
-                    patch.object(script, "build_three_pass_request_preflight", side_effect=spy_preflight):
+                    patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight", side_effect=spy_preflight):
                 # A server exception becomes a 500 response, which the caller's status check fails.
                 response = TestClient(api, raise_server_exceptions=False).post("/api/generate_script")
             return seen, response, scheduled
@@ -1264,21 +1267,21 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 preflight_sink.append((dict(args[1]), report))
             return report
 
-        with patch.object(script, "DATA_DIR", str(root)), \
-                patch.object(script, "SCRIPT_PATH", str(script_path)), \
-                patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
-                patch.object(script, "process_state", states), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                 patch.object(core, "process_state", states), \
                 patch.object(script, "check_global_gpu_lock"), \
-                patch.object(script, "get_active_reasoning_effort", return_value=None), \
-                patch.object(script, "get_planned_request_context",
+                patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context",
                              return_value={"known": True, "context": context_length}), \
                 patch.object(script, "reserve_background_task", side_effect=reserve), \
                 patch.object(script, "register_claimed_background_task", side_effect=register), \
                 patch.object(core, "_task_claims", {}), \
                 patch.object(core, "_gpu_leases", {}), \
                 patch.object(core, "acquire_gpu_lock", return_value=None), \
-                patch.object(script, "build_three_pass_request_preflight", side_effect=spy_preflight):
+                patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight", side_effect=spy_preflight):
             # A server exception becomes a 500 response, which every status check fails.
             yield TestClient(api, raise_server_exceptions=False), scheduled
 
@@ -1644,13 +1647,13 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             first = self._interrupt_after_chunk(root, scheduled[0][4], str(cp), 1)
             self.assertEqual(1, len(first))
             self._cancel_via_http(http, root, state)
-            with patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 8192}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context", return_value={"known": True, "context": 8192}):
                 refused = http.post("/api/generate_script")
             self.assertEqual(409, refused.status_code, refused.text)
             self.assertEqual(1, len(scheduled))
             self.assertEqual(receipt, run_spec_receipt.load_receipt(str(root)))
 
-            with patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 65536}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context", return_value={"known": True, "context": 65536}):
                 response = http.post("/api/generate_script")
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual(2, len(scheduled))
@@ -1953,7 +1956,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                            bracket_roles=roles, cast_sha256=hashlib.sha256(cast.read_bytes()).hexdigest())
             selection = capture_generation_selection(str(root), str(source))
             with self._route_env(root, source, output) as (http, scheduled), \
-                    patch.object(script, "get_active_reasoning_effort", return_value="high"):
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value="high"):
                 for index, endpoint in enumerate(("/api/generate_script", "/api/generate_script/retry")):
                     claim = str(index + 1) * 32
                     response = http.post(endpoint, json=request if not index else None)

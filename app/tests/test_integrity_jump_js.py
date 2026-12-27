@@ -2,11 +2,12 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 
 class IntegrityJumpTests(unittest.TestCase):
     def test_jump_reveals_filtered_target_without_changing_filter_for_visible_or_missing_rows(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         script = r'''
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');

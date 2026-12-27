@@ -18,9 +18,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.test_support import create_test_api_server
+from tests.frontend_source import build_frontend_js_dir
 
 _HERE = Path(__file__).resolve().parent.parent
-CORE = _HERE / 'static/js/app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 GUIDES = _HERE / 'static/js/app-guides.js'
 
 _HARNESS = r'''

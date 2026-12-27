@@ -68,7 +68,7 @@ def send_state_controls(response, token, action="apply", locale="en"):
     vm = VoiceStatesJsTests()
     markup = vm.run_js(r'''
 const path=require('path');
-const assets=path.dirname(path.dirname(process.argv[1]));
+const assets=payload.assets;
 context.document={getElementById:()=>null, querySelectorAll:()=>[]};
 context.fetch=async url=>({ok:true,json:async()=>JSON.parse(fs.readFileSync(
     path.join(assets,'i18n',path.basename(url)),'utf8'))});
@@ -76,7 +76,8 @@ vm.runInContext(fs.readFileSync(path.join(assets,'js','app-i18n.js'),'utf8'),con
 await context.applyUiLocale(payload.locale);
 const data=JSON.parse(payload.response);
 console.log(JSON.stringify(context.renderVoiceStateRows(data,data.speaker)));
-''', {"response": response.text, "locale": locale})
+''', {"response": response.text, "locale": locale,
+     "assets": str(Path(__file__).resolve().parent.parent / "static")})
 
     class Controls(HTMLParser):
         def __init__(self):

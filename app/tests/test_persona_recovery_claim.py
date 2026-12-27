@@ -12,6 +12,8 @@ import book_state_transaction as books
 import core
 import voice_config_store as voice_store
 from routers import script, voices
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class PersonaRecoveryClaimTests(unittest.TestCase):
@@ -54,7 +56,7 @@ class PersonaRecoveryClaimTests(unittest.TestCase):
         def observe(*_args):
             observed.append(asyncio.run(script.get_status('persona')))
         pending = {'id': 'live-recovery', 'sequence': 1}
-        with patch.object(script, 'process_state', self.state), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', self.state), \
              patch.object(script, 'read_manual_pending', return_value=pending), \
              patch.object(voices, 'run_process', side_effect=observe):
             result = asyncio.run(voices.recover_persona(tasks, self.request()))

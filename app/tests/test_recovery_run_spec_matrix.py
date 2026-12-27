@@ -17,6 +17,8 @@ from generate_script import LLMGenParams
 from routers import script
 from tests.test_script_recovery import ATTESTED, SOURCE, _long_source, _write_fingerprinted_attribute_run
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 _SAFE_LLM_KEY_CHANGES = (
     ('model_name', 'fixture-model', 'other-model'),
@@ -66,17 +68,17 @@ class RunSpecReceiptTests(unittest.TestCase):
         for value in states.values():
             value['running'] = False
         patches = [
-            patch.object(script, 'SCRIPT_PATH', path),
-            patch.object(script, 'DATA_DIR', str(root)),
-            patch.object(script, 'CONFIG_PATH', str(root / 'config.json')),
-            patch.object(script, 'process_state', states),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', path),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states),
             patch.object(core, 'process_state', states),
         ]
         for item in patches:
-            item.start()
+            item.__enter__()
         self.addCleanup(tmp.cleanup)
         for item in reversed(patches):
-            self.addCleanup(item.stop)
+            self.addCleanup(item.__exit__, None, None, None)
         return root, path
 
     def test_secondary_provider_digest_binds_effective_failover_policy(self):
@@ -129,11 +131,11 @@ class RunSpecReceiptTests(unittest.TestCase):
                               root / 'state.json')
             scheduled = []
             patches = [
-                patch.object(script, 'DATA_DIR', tmp),
-                patch.object(script, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
-                patch.object(script, 'CONFIG_PATH', str(root / 'config.json')),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')),
                 patch.object(script, 'check_global_gpu_lock'),
-                patch.object(script, 'get_active_reasoning_effort', return_value=None),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None),
                 patch.object(script, 'reserve_background_task', return_value='claim-1'),
                 patch.object(script, 'register_claimed_background_task',
                              side_effect=lambda *args, **kwargs: scheduled.append(args)),
@@ -143,13 +145,13 @@ class RunSpecReceiptTests(unittest.TestCase):
                 patch.object(core, 'acquire_gpu_lock', return_value=None),
             ]
             for item in patches:
-                item.start()
+                item.__enter__()
             try:
                 script.start_script_generation(
                     script.BackgroundTasks(), str(source), None)
             finally:
                 for item in reversed(patches):
-                    item.stop()
+                    item.__exit__(None, None, None)
             self.assertEqual(1, len(scheduled))
             command = scheduled[0][4]
             self.assertIn('--run-spec-receipt', command)
@@ -204,7 +206,7 @@ class RunSpecReceiptTests(unittest.TestCase):
                     'book_generation': state.get('book_generation'),
                     'source_path': state.get('input_file_path'),
                     'selection': state.get('script_generation_selection')}
-        with patch.object(script, 'apply_book_state_locked', side_effect=racing_publish):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=racing_publish):
             with self.assertRaises(HTTPException) as raised:
                 script.apply_manual_recovery(
                     [{'n': 0, 'speaker': 'HOLMES'},

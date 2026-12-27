@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import script
 from core import _extract_review_stats, _combine_pass_stats, get_review_accounting_warning
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 if os.environ.get('BATCH_REVIEW_SOURCE'):
     spec=importlib.util.spec_from_file_location('saved_review_router',os.environ['BATCH_REVIEW_SOURCE'])
@@ -17,7 +19,7 @@ if os.environ.get('BATCH_REVIEW_SOURCE'):
 class BatchReviewTaskSnapshotTests(unittest.TestCase):
     def status(self,state):
         app=FastAPI();app.include_router(script.router)
-        with patch.object(script,'process_state',{'batch_review':state}),TestClient(app) as client:
+        with patch_family(SCRIPT_ROUTER_FAMILY,'process_state',{'batch_review':state}),TestClient(app) as client:
             response=client.get('/api/status/batch_review')
         self.assertEqual(200,response.status_code,response.text)
         return response.json()

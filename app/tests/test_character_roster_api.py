@@ -14,6 +14,8 @@ from character_roster_snapshot import MAX_ROSTER_BYTES
 from tests import test_character_roster_snapshot as fixtures
 from tests import test_character_roster_apply as apply_fixtures
 from tests.test_character_roster import SOURCE1, SOURCE2, A, B, C, D, entry, decision, proposal
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 BASE = '/api/character_roster'
 
@@ -275,7 +277,7 @@ class CharacterRosterApiTests(unittest.IsolatedAsyncioTestCase):
             from routers import script
             self.client._transport.app.include_router(script.router)
             uploads=self.root/'uploads';uploads.mkdir();(uploads/'book-b.txt').write_text(SOURCE2)
-            with patch.object(script,'DATA_DIR',str(self.root)),patch.object(script,'UPLOADS_DIR',str(uploads)):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'DATA_DIR',str(self.root)),patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',str(uploads)):
                 selected=await self.client.post('/api/uploads/select',json={'filename':'book-b.txt'})
                 self.assertEqual(200,selected.status_code,selected.text)
         else:

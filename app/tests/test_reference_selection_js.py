@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static/js'
 SOURCE = Path(os.environ.get('REFERENCE_SELECT_SOURCE', STATIC / 'app-scripts.js'))
@@ -23,7 +24,7 @@ function select(value,options=['','__manual__','clone:old','clone:new','design:d
 
 class ReferenceSelectionJsTests(unittest.TestCase):
     def run_js(self, code):
-        result = subprocess.run(['node', '-e', SETUP + code, str(SOURCE), str(STATIC / 'app-core.js')], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['node', '-e', SETUP + code, str(SOURCE), str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_missing_clone_designed_and_legacy_ids_restore_prior_reference_without_save(self):

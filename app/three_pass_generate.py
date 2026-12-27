@@ -48,7 +48,7 @@ from generate_script import (call_llm_for_entries, get_chunk_rejection_evidence,
                              split_failed_chunk, is_trigram_only_near_miss,
                              ensure_run_request_params, validate_generation_output_path,
                              print_pronunciation_rule_losses)
-from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
+from dialogue_spans import PAIRED, apply_dialogue_map, dash_line_unverified_tails, is_inch_mark
 from bracket_roles import (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
@@ -1983,18 +1983,31 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         adopted = [*((start, end) for _, start, end, _ in reading.get("adopted_single_quote_spans", ())),
                    *((start, end) for start, end, *_ in (*reading.get("single_speeches", ()),
                                                          *reading.get("open_single_ranges", ())))]
+        # A narrator row can hold a credit and the lines beside it. Its quotation marks belong to the credit.
+        narrator_quote_ranges = list(reading.get("dash_credit_ranges", ()))
+        # Where a dash turn defers its roles, keep the model's exact narrator marks for validation.
+        if reading.get("unverified_dash"):
+            narrator_quote_ranges.extend(dash_line_unverified_tails(chunk))
+        narrator_quote_ranges.extend(
+            (start, end) for start, end, speech_first in reading.get("reply_ranges", ())
+            if not speech_first and chunk.startswith(("—", "–", "--"), start))
+        narrator_marks = {at for start, end in narrator_quote_ranges for at in range(start, end)
+                          if chunk[at] in QUOTE_MARKS or chunk[at] == "”"}
         cursor = 0
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
             text = str(entry.get("text") or "").strip()
             # Locate the row in source order. The same quoted words can
             # occur both inside a single-quoted turn and as a separate turn.
-            nested = False
-            if adopted:
+            nested = keeps_narrator_marks = False
+            if adopted or narrator_marks:
                 at = chunk.find(text, cursor)
                 if at >= 0:
                     cursor = at + len(text)
                     nested = any(start <= at and cursor <= end for start, end in adopted)
+                    keeps_narrator_marks = bool(narrator_marks) and all(
+                        at + offset in narrator_marks for offset, char in enumerate(text)
+                        if char in QUOTE_MARKS or char == "”")
             if is_model_system_row(entry, is_model_system_allowed(params)):
                 quote_split.append(entry)
                 continue
@@ -2002,7 +2015,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 if any(char in text for char in (*QUOTE_MARKS, '”')):
                     # A source-attested displayed object belongs to this exact
                     # narrator row (merged or split at a legitimate boundary).
-                    if is_displayed_object_narrator_row(chunk, text):
+                    if keeps_narrator_marks or is_displayed_object_narrator_row(chunk, text):
                         quote_split.append(entry)
                         continue
                     parts, current, quoted, opener = [], [], False, None
@@ -2337,7 +2350,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         if not matches_auto_quote_roles(chunk, analysis["regions"], spans,
                                         analysis.get("auto_quote_continuations", ())):
             return None, None, "auto_quote_roles_disagree"
-    if policy is True and analysis.get("source_label_hints"):
+    if policy is True and (analysis.get("source_label_hints") or analysis.get("dash_title_hint")):
         return None, None, "auto_quote_role_undecided"
     if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
                              or analysis.get("uncertain_single_quoted_speech")):

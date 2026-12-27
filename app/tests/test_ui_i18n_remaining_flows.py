@@ -28,6 +28,7 @@ import unittest
 from pathlib import Path
 
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 I18N = STATIC / 'i18n'
@@ -280,7 +281,7 @@ class RealRendererTests(LocaleTestCase):
             self.assertTranslated(key)
         for locale in LOCALES:
             cat = self.catalogs[locale]
-            core = (STATIC / 'js' / 'app-core.js').read_text(encoding='utf-8')
+            core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
             helpers = core[core.index('function escapeHtml('):core.index('// Parse a numeric input')]
             scripts = (STATIC / 'js' / 'app-scripts.js').read_text(encoding='utf-8')
             result = self.run_node(

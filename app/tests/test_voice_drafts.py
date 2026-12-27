@@ -9,8 +9,9 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 HARNESS = r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');

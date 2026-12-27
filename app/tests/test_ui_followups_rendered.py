@@ -24,6 +24,7 @@ from subprocess_ownership import (
     get_owned_exit_result, start_owned_subprocess, stop_owned_subprocess)
 from tests.test_dropdown_layers import find_browser
 from tests.test_table_themes import extract_function
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parents[1] / 'static'
 _COMPLETION_GRACE_SECONDS = 0.5
@@ -35,7 +36,7 @@ def get_rendered_cases(width):
     source = re.sub(r'<link\b[^>]*>', '', source, flags=re.I)
     css = (STATIC / 'vendor/bootstrap-5.3.0/bootstrap.min.css').read_text(encoding='utf-8')
     source = source.replace('<style>', '<style>' + css + '</style><style>', 1)
-    core = (STATIC / 'js/app-core.js').read_text(encoding='utf-8')
+    core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
     review = (STATIC / 'js/app-editor-review.js').read_text(encoding='utf-8')
     functions = re.search(r'const THEMES = \[[\s\S]*?\];', core).group(0)
     functions += '\n' + extract_function(core, 'applyTheme')

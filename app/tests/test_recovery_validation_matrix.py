@@ -33,6 +33,8 @@ from routers import script
 from three_pass_generate import (three_pass_checkpoint_path, three_pass_manifest_path,
                                  validate_three_pass_checkpoint)
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 MATRIX_ARTIFACT = os.environ.get(
     'AA2_RECOVERY_MATRIX_ARTIFACT', '/tmp/opencode/recovery_validation_matrix.json')
@@ -221,22 +223,22 @@ class _Harness:
 
         self.patches = [
             patch.object(core, 'DATA_DIR', str(self.root)),
-            patch.object(script, 'DATA_DIR', str(self.root)),
-            patch.object(script, 'SCRIPT_PATH', str(self.script_path)),
-            patch.object(script, 'CONFIG_PATH', str(self.root / 'config.json')),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(self.root)),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(self.script_path)),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(self.root / 'config.json')),
             patch.object(script, 'check_global_gpu_lock'),
-            patch.object(script, 'get_active_reasoning_effort', return_value=None),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None),
             patch.object(script, 'reserve_background_task', side_effect=reserve),
             patch.object(script, 'register_claimed_background_task', side_effect=register),
             patch.object(core, 'process_state', self.states),
-            patch.object(script, 'process_state', self.states),
+            patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', self.states),
             patch.object(core, '_task_claims', {}),
             patch.object(core, '_gpu_leases', {}),
             patch.object(core, 'acquire_gpu_lock', return_value=None),
             patch.object(worker, 'get_runtime_data_dir', return_value=str(self.root)),
         ]
         for item in self.patches:
-            item.start()
+            item.__enter__()
         self.case['inputs'] = {
             'source_text': SOURCE, 'cast': bool(cast),
             'config': self.config,
@@ -246,7 +248,7 @@ class _Harness:
 
     def close(self):
         for item in reversed(self.patches):
-            item.stop()
+            item.__exit__(None, None, None)
         self.tmp.cleanup()
 
     def admit(self):
@@ -1065,7 +1067,7 @@ class SpecIdentityAndGuardMatrix(unittest.TestCase):
                             'options': state.get('script_generation_options'),
                             'config_sha256': hashlib.sha256(
                                 (harness.root / 'config.json').read_bytes()).hexdigest()}
-                with patch.object(script, 'apply_book_state_locked', side_effect=racing):
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=racing):
                     with self.assertRaises(HTTPException) as raised:
                         script.apply_manual_recovery([
                             {'n': index, 'speaker': 'MIRA'} for index in detail['batch_indices']],
@@ -1369,8 +1371,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 raise Interrupted
             return result
 
-        with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
-                patch.object(script, 'SCRIPTS_DIR', str(harness.root)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(harness.root)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(harness.root)):
             self.assertEqual(200, harness.api('post', api + '/preflight', request.model_dump()).status_code)
             prepared, = script.get_prepared_batch_script_jobs(request)
             self.assertEqual(str(output), prepared['output_path'])
@@ -1451,8 +1453,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 self.assertEqual([], calls)
                 self.assertFalse(list(harness.root.glob('book.json.preflight_first*')))
                 request = {'tasks': [{'filename': 'book.txt'}]}
-                with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
-                        patch.object(script, 'SCRIPTS_DIR', str(harness.root)), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(harness.root)), \
+                        patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(harness.root)), \
                         patch.object(script, 'schedule_claimed_background_task') as schedule:
                     for route in ('preflight', 'start'):
                         response = harness.api('post', '/api/generate_script/batch/' + route, request)
@@ -1471,8 +1473,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 self.addCleanup(harness.close)
                 output = harness.root / 'book.json'
                 request = script.BatchScriptRequest(tasks=[{'filename': 'book.txt'}])
-                with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
-                        patch.object(script, 'SCRIPTS_DIR', str(harness.root)):
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(harness.root)), \
+                        patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(harness.root)):
                     job, = script.get_prepared_batch_script_jobs(request)
                 state = {'workers': 1, 'tasks': [{}], 'logs': []}
                 size = script.ensure_batch_dispatch_sizing
@@ -1613,14 +1615,14 @@ class AdmittedSegmentCutTests(unittest.TestCase):
 
         request = {'tasks': [{'filename': 'book.txt'}, {'filename': 'neighbor.txt'}]}
         route = '/api/generate_script/batch/'
-        with (patch.object(script, 'UPLOADS_DIR', str(harness.root)),
-              patch.object(script, 'SCRIPTS_DIR', str(harness.root)),
+        with (patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(harness.root)),
+              patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(harness.root)),
               patch.object(core, 'RUN_HISTORY_DIR', str(harness.root / 'runs')),
               patch.object(script, '_init_task_log', return_value=str(harness.root / 'batch.log')),
               patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')),
-              patch.object(script, 'get_planned_request_context', return_value=capacity),
-              patch.object(script, '_get_batch_script_workers', select_workers),
-              patch.object(script, 'get_batch_script_source_preflight', size),
+              patch_family(SCRIPT_ROUTER_FAMILY, 'get_planned_request_context', return_value=capacity),
+              patch_family(SCRIPT_ROUTER_FAMILY, '_get_batch_script_workers', select_workers),
+              patch_family(SCRIPT_ROUTER_FAMILY, 'get_batch_script_source_preflight', size),
               patch.object(script, 'schedule_claimed_background_task') as schedule,
               patch.object(script, '_stream_subprocess_to_logs', run)):
             preview = harness.api('post', route + 'preflight', request)
@@ -1650,12 +1652,12 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         request = {'tasks': [{'filename': name} for name in ('skipped.txt', 'book.txt')]}
         harness.states['batch_script'] = {'running': False, 'logs': [], 'cancel': False}
         capture = script._capture_and_validate_batch_script_source
-        with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
-                patch.object(script, 'SCRIPTS_DIR', str(harness.root)), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(harness.root)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(harness.root)), \
                 patch.object(core, 'RUN_HISTORY_DIR', str(harness.root / 'runs')), \
                 patch.object(script, '_init_task_log', return_value=str(harness.root / 'batch.log')), \
                 patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')), \
-                patch.object(script, '_capture_and_validate_batch_script_source', wraps=capture) as reads, \
+                patch_family(SCRIPT_ROUTER_FAMILY, '_capture_and_validate_batch_script_source', wraps=capture) as reads, \
                 patch.object(script, 'schedule_claimed_background_task') as schedule, \
                 patch.object(script, '_stream_subprocess_to_logs',
                              side_effect=lambda cmd, *a, **kw: (harness.worker(cmd, _factory(_payloads())), [])):
@@ -1679,8 +1681,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         checkpoint = Path(three_pass_checkpoint_path(str(output)))
         request = {'tasks': [{'filename': 'book.txt'}], 'collision_policy': 'replace'}
         route = '/api/generate_script/batch/preflight'
-        with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
-                patch.object(script, 'SCRIPTS_DIR', str(harness.root)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(harness.root)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(harness.root)):
             original = harness.source.read_bytes()
             output.symlink_to(harness.source)
             response = harness.api('post', route, request)
@@ -2032,7 +2034,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         old_plan = worker.EXECUTION_SPLIT_CUT_PLAN
         settings = script.get_script_sizing_settings(config)
         canonical = script.three_pass_run_spec.canonical_spec
-        with patch.object(script, 'get_script_sizing_settings', return_value=dict(settings, relocate_source_cuts=old_plan)), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_script_sizing_settings', return_value=dict(settings, relocate_source_cuts=old_plan)), \
                 patch.object(script.three_pass_run_spec, 'canonical_spec',
                              side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=old_plan))):
             command, _, _, receipt = harness.admit()
@@ -3143,12 +3145,12 @@ class ReviewRegressionTests(unittest.TestCase):
                 h.states['batch_script'] = {'running': False, 'logs': [], 'cancel': False}
                 request = {'tasks': [{'filename': 'book.txt', 'first_person_narrator': narrator}]}
                 calls = []
-                with (patch.object(script, 'UPLOADS_DIR', str(h.root)),
-                      patch.object(script, 'SCRIPTS_DIR', str(h.root)),
+                with (patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(h.root)),
+                      patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(h.root)),
                       patch.object(core, 'RUN_HISTORY_DIR', str(h.root / 'runs')),
                       patch.object(script, '_init_task_log', return_value=str(h.root / 'batch.log')),
                       patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')),
-                      patch.object(script, 'get_planned_request_context',
+                      patch_family(SCRIPT_ROUTER_FAMILY, 'get_planned_request_context',
                                    return_value={'known': True, 'context': 32768, 'parallel': 1}),
                       patch.object(script, 'schedule_claimed_background_task') as schedule,
                       patch.object(script, '_stream_subprocess_to_logs', side_effect=lambda cmd, *a, **kw: (
@@ -3190,12 +3192,12 @@ class ReviewRegressionTests(unittest.TestCase):
                 harness.states['batch_script'] = {'running': False, 'logs': [], 'cancel': False}
                 calls = []
                 request = {'tasks': [{'filename': 'book.txt'}]}
-                with (patch.object(script, 'UPLOADS_DIR', str(harness.root)),
-                      patch.object(script, 'SCRIPTS_DIR', str(harness.root)),
+                with (patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(harness.root)),
+                      patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(harness.root)),
                       patch.object(core, 'RUN_HISTORY_DIR', str(harness.root / 'runs')),
                       patch.object(script, '_init_task_log', return_value=str(harness.root / 'batch.log')),
                       patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')),
-                      patch.object(script, 'get_planned_request_context',
+                      patch_family(SCRIPT_ROUTER_FAMILY, 'get_planned_request_context',
                                    return_value={'known': True, 'context': 32768, 'parallel': 1}),
                       patch.object(script, 'schedule_claimed_background_task') as schedule,
                       patch.object(script, '_stream_subprocess_to_logs', side_effect=lambda command, *a, **k: (

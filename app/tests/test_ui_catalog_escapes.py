@@ -19,10 +19,11 @@ import unittest
 from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile
+from tests.frontend_source import build_frontend_js_dir
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 I18N_ENGLISH = ROOT / "app" / "static" / "i18n" / "ui.en.json"
-APP_CORE_JS = ROOT / "app" / "static" / "js" / "app-core.js"
+APP_CORE_JS = build_frontend_js_dir() / "app-core.js"
 
 
 def _load_extractor():

@@ -4,7 +4,8 @@ import os
 import subprocess
 import unittest
 
-SOURCE = Path(os.environ.get('INSPECT_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-voicelab.js'))
+from tests.frontend_source import build_frontend_js_dir
+SOURCE = Path(os.environ.get('INSPECT_SOURCE', build_frontend_js_dir() / 'app-voicelab.js'))
 SETUP = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv[1],'utf8');
 const fields={},requests=[];const el=id=>fields[id]||(fields[id]={value:'',innerHTML:'',replaceChildren(){}});

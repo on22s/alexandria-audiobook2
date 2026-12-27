@@ -5,8 +5,9 @@ import subprocess
 import unittest
 from pydantic import ValidationError
 from config_settings import GenerationConfig, TTSConfig
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-core.js"
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 FIELDS = (("top-k", "generation", "top_k", "1e1", 10),
           ("tp-chunk-size", "generation", "three_pass_chunk_size", "1e3", 1000),
           ("tp-attribute-batch-size", "generation", "three_pass_attribute_batch_size", "1e1", 10),

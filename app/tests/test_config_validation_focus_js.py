@@ -2,10 +2,11 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 class ConfigValidationFocusTests(unittest.TestCase):
     def test_rejected_values_reveal_field_without_changing_it(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         script = r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm'),s=fs.readFileSync(process.argv[1],'utf8');
 let focused=0,scrolled=0,shown,toast,opened;

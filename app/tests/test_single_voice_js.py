@@ -8,8 +8,9 @@ and the DOM are mocked -- never the queue/helper contract.
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 VOICE = Path(__file__).resolve().parent.parent / 'static/js/app-single-voice.js'
 
 
@@ -438,7 +439,7 @@ assert.strictEqual(context.isSingleVoiceSourceConfirmed(),false,'reload must cle
         import pathlib as _p
         js = (_p.Path(__file__).resolve().parent.parent / 'static/js/app-single-voice.js').read_text(encoding='utf-8')
         html = (_p.Path(__file__).resolve().parent.parent / 'static/index.html').read_text(encoding='utf-8')
-        core = (_p.Path(__file__).resolve().parent.parent / 'static/js/app-core.js').read_text(encoding='utf-8')
+        core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         self.assertNotIn('markSingleVoiceReady', js)
         self.assertNotIn('singleVoiceAllMatchSingleAsset', js)
         self.assertNotIn('markSingleVoiceReady', html)

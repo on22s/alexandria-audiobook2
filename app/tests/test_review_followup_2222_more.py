@@ -10,6 +10,7 @@ import core
 import review_script as review
 from completed_review_receipt import get_review_entries_fingerprint
 from tests import test_review_partial_retention as partial_retention
+from tests.frontend_source import build_frontend_js_dir
 
 INCOMPLETE = ['Review incomplete: 1 -> 1 entries', 'Total changes: 0']
 
@@ -106,7 +107,7 @@ c.getTaskLabel=()=> 'Review';
 '''
 
     def test_incomplete_has_distinct_notification_outcome(self):
-        source = Path(__file__).resolve().parents[1] / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = self.SETUP + r'''
 vm.runInContext(`assert.strictEqual(notifyJobDone('review','', 'finished',{status:'incomplete',logs:[]}),undefined);
 assert.match(notices.at(-1).title,/review incomplete/i);

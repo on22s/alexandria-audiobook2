@@ -26,11 +26,14 @@ from json_depth import (CHECKPOINT_MAX_JSON_DEPTH, CONFIG_MAX_JSON_DEPTH, SCRIPT
 from json_metadata import extract_bounded_json_object, safe_load_json
 from project_scope_exports import read_book_state_bounded
 import review_script
+import cliff_review_source_order
 from routers import (casting, editor, preparer, pronunciation_panel, script, scripts_library, system,
                      voice_library, voices)
 from script_selection_binding import MalformedSelectionState, _output_proof_values, _read_selection_state
 import sound_design_context
 from voice_config_store import InvalidVoiceConfigError, read_voice_config
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _nested(depth):
@@ -328,7 +331,7 @@ class SavedDepthTests(unittest.TestCase):
             active = self.root / "annotated_script.json"
             raw = ('[{"text":"Hello.","extra":' + _nested(63) + '}]').encode()
             active.write_bytes(raw)
-            with patch.object(script, "DATA_DIR", str(self.root)), patch.object(script, "SCRIPT_PATH", str(active)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)), patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(active)):
                 with _forbid_decode(raw):
                     response = client.get("/api/annotated_script")
                     self.assertEqual(409, response.status_code, response.text)
@@ -346,7 +349,7 @@ class SavedDepthTests(unittest.TestCase):
             for rows in ([], [row], [row, row]):
                 writer.save_checkpoint({"all_corrected": rows, "batch": len(rows)})
             with self.subTest(depth=depth):
-                self.assertEqual([row, row], review_script._load_bounded_checkpoint_document(str(path))["all_corrected"])
+                self.assertEqual([row, row], cliff_review_source_order._load_bounded_checkpoint_document(str(path))["all_corrected"])
 
     def test_a_deep_book_file_answers_409_and_keeps_non_depth_damage_separate(self):
         import app as app_module

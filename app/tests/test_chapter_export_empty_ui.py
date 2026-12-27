@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from routers import editor
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+from tests.frontend_source import build_frontend_js_dir
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class ChapterExportEmptyUiTests(unittest.TestCase):

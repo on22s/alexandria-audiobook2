@@ -8,7 +8,7 @@ const start = html.indexOf('<div id="casting-tab"'); assert(start > 0);
 const end = html.indexOf('<!-- Preparer Tab -->', start); assert(end > start);
 const source = fs.readFileSync(path.join(root, 'app/static/js/app-casting.js'), 'utf8');
 const progressComponent = (fs, path, root) => {
-    const core = fs.readFileSync(path.join(root, 'app/static/js/app-core.js'), 'utf8');
+    const core = require(path.join(root, 'app/tests/frontend_source.cjs')).readCoreSource(path.join(root, 'app/static'));
     const start = core.indexOf('// --- Textured progress bars (#2042) ---');
     const end = core.indexOf('// --- End textured progress bars ---');
     assert(start > 0 && end > start, 'textured progress component missing');

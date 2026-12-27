@@ -4,6 +4,7 @@ from html.parser import HTMLParser
 import subprocess
 import unittest
 
+from tests.frontend_source import build_frontend_js_dir
 from tests.test_editor_review_js import DOM_FIXTURE, SETUP
 
 
@@ -67,7 +68,7 @@ assert(node('status').textContent.includes('Applied once'));assert.deepEqual(loa
         result = subprocess.run(
             ['node', '-e', DOM_FIXTURE + SETUP + MARKUP_SETUP + script
              + "\ncompleted=true;})().catch(error=>{console.error(error);process.exitCode=1;});",
-             str(STATIC / 'js/app-editor-review.js'), str(STATIC / 'index.html')],
+             str(build_frontend_js_dir(STATIC) / 'app-editor-review.js'), str(STATIC / 'index.html')],
             capture_output=True, text=True, encoding='utf-8', timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

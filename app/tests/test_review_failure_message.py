@@ -19,8 +19,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import core
+import cliff_review_checkpoint
 import review_script
+import cliff_review_source_order
+import cliff_speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 from routers import script
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 APP = Path(__file__).resolve().parent.parent
 
@@ -115,7 +121,7 @@ class ReviewFailureMarkerTests(unittest.TestCase):
         self.assertTrue(message.endswith('\u2026'), 'a truncated message must say so')
 
     def test_js_start_over_decision_uses_the_kind_literal_from_python(self):
-        source = (APP / 'static/js/app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         self.assertIn("status?.failure_kind === '" + review_script.RESUME_MISALIGNED_KIND + "'", source)
         self.assertNotIn('/start the review over/i', source)
 
@@ -144,7 +150,7 @@ class ReviewFailureStatusTests(unittest.TestCase):
         state = {'review': {'running': False, 'status': 'failed', 'logs': [],
                             'failure_message': _resume_refusal_message(),
                             'failure_kind': review_script.RESUME_MISALIGNED_KIND}}
-        with patch.object(script, 'process_state', state), TestClient(api) as client:
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), TestClient(api) as client:
             response = client.get('/api/status/review')
         self.assertEqual(200, response.status_code)
         self.assertEqual(_resume_refusal_message(), response.json()['failure_message'])
@@ -166,10 +172,11 @@ class ReviewFailureStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output = str(Path(tmp) / 'book.json')
             with ExitStack() as stack:
-                stack.enter_context(patch.object(
-                    review_script, 'atomic_json_write',
+                stack.enter_context(patch_family(
+                    (cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write',
                     side_effect=OSError(errno.EXDEV, 'cross-device staged JSON publish')))
-                stack.enter_context(patch.object(review_script, 'record_failure'))
+                stack.enter_context(patch_family(
+                    (review_script, cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'record_failure'))
                 with self.assertRaises(OSError) as refused:
                     review_script.save_checkpoint(
                         output, 1, 2, 10, 5, [{'text': 'synthetic progress'}],
@@ -210,8 +217,8 @@ class ReviewFailureStatusTests(unittest.TestCase):
                  for name, row in core.process_state.items()}
         api = FastAPI()
         api.include_router(script.router)
-        for module in (core, script):
-            stack.enter_context(patch.object(module, 'process_state', state))
+        stack.enter_context(patch.object(core, 'process_state', state))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state))
         stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
         stack.enter_context(patch.object(core, '_gpu_leases', {}))
         stack.enter_context(patch.object(core, '_task_claims', {}))
@@ -225,11 +232,11 @@ class ReviewFailureStatusTests(unittest.TestCase):
             return code, lines
 
         stack.enter_context(patch.object(core, '_stream_subprocess_to_logs', side_effect=stream))
-        stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(source)))
-        stack.enter_context(patch.object(script, 'CONFIG_PATH', str(config)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(source)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(config)))
         stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
-        stack.enter_context(patch.object(script, 'DATA_DIR', tmp))
-        stack.enter_context(patch.object(script, 'SCRIPTS_DIR', str(scripts_dir)))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts_dir)))
         stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))
         stack.enter_context(patch.object(script, '_init_task_log', return_value=None))
         return stack.enter_context(TestClient(api))

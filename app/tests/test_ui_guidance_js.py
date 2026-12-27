@@ -4,8 +4,10 @@ import subprocess
 import unittest
 
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+STATIC = Path(__file__).resolve().parent.parent / 'static'
+SOURCE=(build_frontend_js_dir() / 'app-core.js')
 
 # The Setup header button exactly as index.html authors it (#2016): an icon and
 # a data-i18n span inside the button, plus the eight fields Auto-Configure reads,
@@ -171,7 +173,7 @@ const stale=c.autoConfigureSettings(),staleRequest=requests.at(-1);const current
                 if tag == 'summary': self.summary = False
             def handle_data(self, data):
                 if self.summary: self.summaries[-1] += data
-        section = Section(); section.feed((SOURCE.parent.parent / 'index.html').read_text())
+        section = Section(); section.feed((STATIC / 'index.html').read_text())
         heading = next(h for h in section.summaries if h.startswith('Provider request options'))
         for setting in ['transport', 'GPU sharing', 'reasoning']:
             self.assertIn(setting, heading)
@@ -185,7 +187,7 @@ const stale=c.autoConfigureSettings(),staleRequest=requests.at(-1);const current
                 attrs = dict(attrs)
                 if attrs.get('id') == 'banned-tokens':
                     self.placeholder = attrs.get('placeholder', '')
-        html = (SOURCE.parent.parent / 'index.html').read_text()
+        html = (STATIC / 'index.html').read_text()
         field = Field(); field.feed(html)
         self.assertIsNotNone(field.placeholder)
         self.assertNotIn('<think>', field.placeholder)
@@ -206,7 +208,7 @@ const stale=c.autoConfigureSettings(),staleRequest=requests.at(-1);const current
                 attrs = dict(attrs)
                 if 'id' in attrs: self.by_id[attrs['id']] = attrs
         elements = Elements()
-        elements.feed((SOURCE.parent.parent / 'index.html').read_text())
+        elements.feed((STATIC / 'index.html').read_text())
         with self.subTest(confirmation='multiline'):
             self.assertIn('white-space: pre-line', elements.by_id['confirmModalBody'].get('style', ''))
         for key in ['suggest-status', 'persona-status', 'cast-status', 'narrator-preview-status', 'voice-save-status']:
@@ -229,7 +231,7 @@ const stale=c.autoConfigureSettings(),staleRequest=requests.at(-1);const current
                 if self.action: self.actions[self.action] += data
             def handle_endtag(self, tag):
                 if tag == 'button': self.action = None
-        html = (SOURCE.parent.parent / 'index.html').read_text()
+        html = (STATIC / 'index.html').read_text()
         buttons = Buttons(); buttons.feed(html)
         for action in ['deletePromptPreset()', "deletePassPromptPreset('pass1')", "deletePassPromptPreset('pass3')"]:
             self.assertEqual(buttons.actions[action], 'Delete preset and save Setup')

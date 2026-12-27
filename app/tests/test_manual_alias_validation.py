@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 import core
 from routers import script
 import speaker_identity
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ManualAliasValidationTests(unittest.TestCase):
@@ -31,7 +33,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             path.write_bytes(b'{"existing":"ROOT"}\n')
             before = path.read_bytes()
             with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
-                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
                 for payload, detail in cases:
@@ -54,7 +56,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             path.write_bytes(b'{"existing":"ROOT"}\n')
             before = path.read_bytes()
             with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
-                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
                 for payload in ({'KILIÇ': 'Kılıç', 'kiliç': 'Mara'},
@@ -76,7 +78,7 @@ class ManualAliasValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'aliases.json'
             with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
-                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
                 response = client.post('/api/character_aliases', json=payload)
@@ -98,7 +100,7 @@ class ManualAliasValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'aliases.json'
             with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
-                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
                 response = client.post('/api/character_aliases', json=payload)
@@ -116,7 +118,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             path.write_text(json.dumps(legacy), encoding='utf-8')
             before = path.read_bytes()
             with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
-                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
                 for payload in ({'UNKNOWN': 'MARA'}, {'MARA': 'UNKNOWN'}, {'NARRATOR': 'MARA'}):
@@ -143,7 +145,7 @@ class ManualAliasValidationTests(unittest.TestCase):
             stored = {" 众人 ": " 老张 ", "老张": "张三", "胡安": "村民们"}
             path.write_text(json.dumps(stored), encoding='utf-8')
             with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
-                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
                  TestClient(app) as client:
                 edited = legacy | {"BOB": "ROBERT", "阿张": "张三"}

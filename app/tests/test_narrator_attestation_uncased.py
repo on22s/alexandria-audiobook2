@@ -19,6 +19,9 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           NAME_ATTESTATION_UNVERIFIABLE,
                           UNCASED_MIN_NAME_ATTESTATIONS,
                           get_name_attestation_verdict, get_uncased_name_attestation_verdict)
+import ruijerd_batch_script_jobs
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 LONG_FILLER = "The road went on through the quiet valley. " * 150
 
@@ -198,11 +201,11 @@ class BatchScriptNarratorAdmissionTest(unittest.TestCase):
             request = script_router.BatchScriptRequest(tasks=[
                 script_router.BatchScriptTask(
                     filename="book.txt", first_person_narrator="太郎")])
-            with patch.object(script_router, "UPLOADS_DIR", tmp), \
-                 patch.object(script_router, "load_app_config", return_value={}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}):
                 jobs = script_router.get_prepared_batch_script_jobs(request)
                 self.assertEqual("太郎", jobs[0]["first_person_narrator"])
-                text, _normalizations = script_router.get_validated_batch_script_source(
+                text, _normalizations = ruijerd_batch_script_jobs.get_validated_batch_script_source(
                     jobs[0])
                 self.assertIn("太郎", text)
 
@@ -227,10 +230,10 @@ class BatchScriptNarratorAdmissionTest(unittest.TestCase):
                     (Path(tmp) / "book.txt").write_text(text, encoding="utf-8")
                     request = script_router.BatchScriptRequest(tasks=[
                         script_router.BatchScriptTask(filename="book.txt", first_person_narrator=name)])
-                    with patch.object(script_router, "UPLOADS_DIR", tmp), \
-                         patch.object(script_router, "load_app_config", return_value={}):
+                    with patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", tmp), \
+                         patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}):
                         jobs = script_router.get_prepared_batch_script_jobs(request)
-                        script_router.get_validated_batch_script_source(jobs[0])
+                        ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0])
                     self.assertEqual(name, jobs[0]["first_person_narrator"])
 
 

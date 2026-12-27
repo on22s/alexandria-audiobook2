@@ -8,6 +8,7 @@ import config_settings
 import three_pass_generate as tp
 from attribution_prompt_variants import (GROUP_RULE_7, MICHEL2_SYSTEM, UNKNOWN_RULE_7,
                                          _texts_for, get_group_rule_system)
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -42,7 +43,7 @@ class GroupRuleSettingTest(unittest.TestCase):
 
     def test_page_switch_is_off_by_default_and_saved(self):
         html = (STATIC / "index.html").read_text(encoding="utf-8")
-        js = (STATIC / "js" / "app-core.js").read_text(encoding="utf-8")
+        js = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
         tag = re.search(r'<input\b[^>]*id="tp-group-rule"[^>]*>', html)
         self.assertIsNotNone(tag)
         self.assertNotIn("checked", tag.group(0))

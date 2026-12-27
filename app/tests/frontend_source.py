@@ -4,6 +4,7 @@ import atexit
 from html.parser import HTMLParser
 from inspect import signature
 import json
+import os
 from pathlib import Path
 import posixpath
 import shutil
@@ -231,14 +232,40 @@ def read_core_source(static=STATIC, *, expected_order=None):
     return ''.join(parts)
 
 
+_DIR_CACHE = {}
+
+
+def _cleanup_dir(path, owner_pid):
+    if os.getpid() == owner_pid:
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def build_frontend_js_dir(static=STATIC, *, expected_order=None):
     """Give path-based tests a private joined app-core.js and its real siblings."""
-    source = read_core_source(static, expected_order=expected_order)
-    folder = tempfile.TemporaryDirectory(prefix='frontend-')
-    atexit.register(folder.cleanup)
-    target = Path(folder.name) / 'static' / 'js'
-    shutil.copytree(static / 'js', target)
-    (target / 'app-core.js').write_bytes(source.encode('utf-8'))
+    order = None if expected_order is None else tuple(expected_order)
+    js_dir = static / 'js'
+    index_path = static / 'index.html'
+    index_stat = index_path.stat()
+    js_stats = tuple(sorted(
+        (p.name, st.st_mtime_ns, st.st_size)
+        for p in js_dir.iterdir()
+        if p.is_file() and (st := p.stat())
+    ))
+    cache_key = (static.resolve(), order, index_stat.st_mtime_ns, index_stat.st_size, js_stats)
+    cached = _DIR_CACHE.get(cache_key)
+    if cached is not None and (cached / 'app-core.js').is_file():
+        return cached
+    source = read_core_source(static, expected_order=order)
+    root = Path(tempfile.mkdtemp(prefix='frontend-'))
+    target = root / 'static' / 'js'
+    try:
+        shutil.copytree(js_dir, target)
+        (target / 'app-core.js').write_bytes(source.encode('utf-8'))
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+    atexit.register(_cleanup_dir, root, os.getpid())
+    _DIR_CACHE[cache_key] = target
     return target
 
 

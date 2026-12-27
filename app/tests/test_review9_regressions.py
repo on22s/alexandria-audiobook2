@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import ruijerd_script_recovery_admission
 import three_pass_generate as worker
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_delta_checkpoint
 from pass_quality import get_checkpoint_source_words
@@ -187,7 +188,7 @@ class Review9Regressions(unittest.TestCase):
                 manifest = json.loads(mp.read_bytes())
                 self.assertGreater(admitted['chunk_count'], 1)
                 self.assertEqual(admitted['chunk_count'], saved['chunks_done'])
-                chunks = script._admitted_chunk_texts(h.source.read_text(), admitted['spec'])
+                chunks = ruijerd_script_recovery_admission._admitted_chunk_texts(h.source.read_text(), admitted['spec'])
                 words = len(get_checkpoint_source_words(chunks[0]))
                 row_count = 0
                 while len(get_checkpoint_source_words(' '.join(
@@ -196,7 +197,7 @@ class Review9Regressions(unittest.TestCase):
                     self.assertLess(row_count, len(saved['segmented']))
                 saved.update(chunks_done=1, segmented=saved['segmented'][:row_count],
                              named=saved['named'][:row_count], resolutions=saved['resolutions'][:1])
-                self.assertTrue(script._completed_prefix_matches(saved['segmented'], chunks, 1))
+                self.assertTrue(ruijerd_script_recovery_admission._completed_prefix_matches(saved['segmented'], chunks, 1))
                 indices = [index for index in saved['failed']['indices'] if index < row_count]
                 self.assertTrue(indices)
                 saved['failed'].update(indices=indices, entries=[saved['segmented'][i] for i in indices])

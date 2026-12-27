@@ -40,11 +40,11 @@ sys.path.insert(0, APP)
 
 def measure(path):
     """-> per-book counts, by instrumenting the extractor rather than copying it."""
-    from routers import script as script_module
+    import ruijerd_epub_text_import
 
     seen = {"resolved": 0, "unresolved": 0, "inserted": 0, "duplicated": 0,
             "insertions": []}
-    original = script_module._insert_epub_toc_titles
+    original = ruijerd_epub_text_import._insert_epub_toc_titles
 
     def spy(text, anchor_positions, toc_targets):
         for fragment, label in toc_targets:
@@ -55,24 +55,24 @@ def measure(path):
             seen["resolved"] += 1
             window = text[position:position + 500]
             # The shipped judgement, not a second one written here.
-            if script_module._toc_title_already_present(label, window):
+            if ruijerd_epub_text_import._toc_title_already_present(label, window):
                 continue
             seen["inserted"] += 1
             # Already present but the extractor disagreed? That is the defect.
             # Compare on readings-of-the-page rather than exact characters, the
             # same normalisation the extractor uses, so this reports what a
             # listener would hear rather than what a diff would show.
-            loose = script_module._normalize_toc_label(label)
-            if loose and loose in script_module._normalize_toc_label(window):
+            loose = ruijerd_epub_text_import._normalize_toc_label(label)
+            if loose and loose in ruijerd_epub_text_import._normalize_toc_label(window):
                 seen["duplicated"] += 1
             seen["insertions"].append(label)
         return original(text, anchor_positions, toc_targets)
 
-    script_module._insert_epub_toc_titles = spy
+    ruijerd_epub_text_import._insert_epub_toc_titles = spy
     try:
-        characters = len(script_module.extract_epub_text(path))
+        characters = len(ruijerd_epub_text_import.extract_epub_text(path))
     finally:
-        script_module._insert_epub_toc_titles = original
+        ruijerd_epub_text_import._insert_epub_toc_titles = original
     seen["characters"] = characters
     return seen
 

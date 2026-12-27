@@ -2,9 +2,11 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+STATIC = Path(__file__).resolve().parent.parent / 'static'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class ScriptRecoveryReadFeedbackJsTests(unittest.TestCase):
@@ -119,7 +121,7 @@ let finished=false,sentinelChecks=0;process.on('beforeExit',()=>{if(!finished&&s
 ''' + scenario + r'''
 finished=true;
 })().catch(error => { console.error(error); process.exitCode = 1; });
-''', str(SOURCE)], capture_output=True, text=True, timeout=15)
+''', str(SOURCE), str(STATIC / 'index.html')], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_failed_read_shows_explicit_unknown_state_without_offering_retry(self):
@@ -1436,7 +1438,7 @@ for (const order of ['apply-first', 'retry-first']) {
 
     def test_production_handler_schedule_matrix(self):
         self.run_scenario(r'''
-const html = fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), '../index.html'), 'utf8');
+const html = fs.readFileSync(process.argv[2], 'utf8');
 const toolbar = () => run(html.match(/<button[^>]*id="btn-retry-script"[^>]*onclick="([^"]+)"/)[1]);
 const retry = () => element('btn-retry-script');
 const panel = () => element('script-recovery-panel');

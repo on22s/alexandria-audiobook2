@@ -19,6 +19,7 @@ import core
 import review_startup
 from project import ProjectManager
 from routers import lora, system
+from tests.frontend_source import build_frontend_js_dir
 
 
 PRIVATE = 'SECRET_TOKEN_968314 SYNTHETIC_PRIVATE_BOOK_TEXT'
@@ -438,7 +439,7 @@ process.on('beforeExit', () => assert(finished, 'asynchronous assertions must fi
     finished = true;
 })().catch(error => {console.error(error); process.exitCode = 1;});
 '''
-        result = subprocess.run(['node', '-e', code, str(Path(core.STATIC_DIR, 'js', 'app-core.js'))], capture_output=True, text=True, timeout=30)
+        result = subprocess.run(['node', '-e', code, str((build_frontend_js_dir() / 'app-core.js'))], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 

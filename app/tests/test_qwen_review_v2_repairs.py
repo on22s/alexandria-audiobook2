@@ -16,6 +16,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+from tests.frontend_source import build_frontend_js_dir
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -2589,7 +2590,7 @@ class NvmlProbeTests(unittest.TestCase):
 
 class JsHarnessTests(unittest.TestCase):
     def test_retained_failure_keeps_controls_and_diagnostic_until_shutdown(self):
-        core_source = (Path(__file__).resolve().parent.parent / 'static/js/app-core.js').read_text(encoding='utf-8')
+        core_source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         helper = core_source[core_source.index('function getTaskOwnershipMessage('):core_source.index('function renderActivity(')]
         self._run_js(r"""
 (async function() {
@@ -2830,7 +2831,7 @@ var getIntlUiLocale = function () { return 'en'; };
 """
         shared_api = ""
         if actual_api:
-            core = js_path.with_name('app-core.js').read_text(encoding='utf-8')
+            core = (build_frontend_js_dir() / 'app-core.js').read_text(encoding='utf-8')
             start = core.index('        const API = {')
             end = core.index('\n        };', start) + len('\n        };')
             shared_api = core[start:end].replace('const API =', 'API =', 1)

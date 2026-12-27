@@ -11,8 +11,11 @@ import unittest
 from unittest.mock import patch
 
 import core
+import cliff_review_checkpoint
 import review_script as review
+from tests.refactor_patch_helpers import patch_family
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
+from tests.frontend_source import build_frontend_js_dir
 
 
 def get_stats(**values):
@@ -40,9 +43,11 @@ class ReviewAccountingTests(unittest.TestCase):
             for name, value in [('get_runtime_data_dir', directory), ('load_app_config', config),
                                 ('get_active_llm_config', config['llm_remote']),
                                 ('ensure_ideal_settings', (True, {}, 'fixture')),
-                                ('make_run_client', client), ('get_completed_review_fingerprint', 'fixture'),
+                                ('make_run_client', client),
                                 ('get_current_status', {'loaded': False}), ('is_llm_on_this_gpu', False)]:
                 stack.enter_context(patch.object(review, name, return_value=value))
+            stack.enter_context(patch_family((review, cliff_review_checkpoint),
+                                             'get_completed_review_fingerprint', return_value='fixture'))
             stack.enter_context(patch.object(review, 'ensure_cached_or_benchmarked_concurrency',
                 side_effect=benchmark if benchmark else lambda *a, **kw: concurrency))
             stack.enter_context(patch.object(review, 'review_batch', side_effect=respond))
@@ -340,7 +345,7 @@ class ReviewAccountingTests(unittest.TestCase):
                 self.assertEqual(core.get_review_accounting_warning(stats), stats['accounting_warning'])
 
     def test_actual_frontend_displays_supplied_warning_and_escapes_live_totals(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         stats = core._combine_pass_stats({'total_changes': 3, 'text_changed': 1,
             'speaker_changed': 2, 'accounting_unverified': True})
         stats['books_done'] = 1

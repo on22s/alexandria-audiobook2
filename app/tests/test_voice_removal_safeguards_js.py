@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 class VoiceRemovalSafeguardsJsTests(unittest.TestCase):
     def test_native_removal_guards(self):
@@ -16,7 +17,7 @@ c.showConfirm=()=>new Promise(done=>resolve=done);const pending=action(b);assert
 c.currentBookFilename='A';c.showConfirm=async()=>true;await action(b);assert.strictEqual(deletes.length,1);assert(deletes[0].includes(encodeURIComponent('VOICE # 日本語')));assert.strictEqual(refreshes,1);assert(!b.disabled);
 fail=true;await action(b);assert(!b.disabled);assert.strictEqual(refreshes,1);fail=false;}finished=true;})().catch(e=>{console.error(e);process.exitCode=1;});
 '''
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         result=subprocess.run(['node','-e',script,str(source)],capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)
 
@@ -45,6 +46,6 @@ for(const failure of [true,false]){refused=failure;pending=c.window.deleteDesign
 ''')
 
     def run_js(self,script):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         result=subprocess.run(['node','-e',script,str(source)],capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)

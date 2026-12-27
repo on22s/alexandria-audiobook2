@@ -390,7 +390,7 @@ def get_saved_profile_for_endpoint(base_url, existing=None, *, section=None, llm
     Setup form knows which section it is restoring, so `section` disambiguates
     a tie by that role; for the `llm` mirror the active role (`llm_mode`) owns
     the credential. Requests that carry no section (Test / Load-models post a
-    single profile-shaped object, static/js/app-core.js `getEditedLlmProfile`)
+    single profile-shaped object, static/js/app-eris-setup.js `getEditedLlmProfile`)
     keep the conservative refusal on a real tie rather than guess.
     """
     existing = existing if existing is not None else load_app_config(CONFIG_PATH)

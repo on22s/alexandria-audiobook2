@@ -32,6 +32,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from routers import script
 from utils import atomic_json_write
+import ruijerd_script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 SOURCE = '"Where is he?" said Holmes. "Gone," said Watson. Then the door closed.'
 CHANGED_SOURCE = '"Where is he?" said Holmes. "Left," said Watson. Then the door closed.'
@@ -106,7 +109,7 @@ class RecoveryCase(unittest.TestCase):
                 (core, 'API_LOG_DIR', str(self.root)),
                 (core, 'process_state', self.states), (script, 'process_state', self.states),
                 (core, '_task_claims', {}), (core, '_gpu_leases', {})):
-            stack.enter_context(patch.object(target, name, value))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if target is script else patch.object(target, name, value))
         for target, name, options in (
                 (script, 'check_global_gpu_lock', {}),
                 (script, 'get_active_reasoning_effort', {'return_value': None}),
@@ -115,7 +118,7 @@ class RecoveryCase(unittest.TestCase):
                  {'side_effect': lambda *args, **kwargs: self.scheduled.append(args)}),
                 (core, 'acquire_gpu_lock', {'return_value': None}),
                 (worker, 'get_runtime_data_dir', {'return_value': str(self.root)})):
-            stack.enter_context(patch.object(target, name, **options))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, **options) if target is script else patch.object(target, name, **options))
         stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(self.root)}))
         app = FastAPI()
         app.add_exception_handler(core.AppError, core.handle_app_error)
@@ -490,7 +493,7 @@ class SettingNameTests(unittest.TestCase):
         return {'model_name': 'model-one', 'settings': dict(base, **settings)}
 
     def test_each_changed_setting_is_named_by_its_setup_label_saved_value_first(self):
-        self.assertEqual([], script.get_changed_setup_settings(self.spec(), self.spec()))
+        self.assertEqual([], ruijerd_script_recovery_admission.get_changed_setup_settings(self.spec(), self.spec()))
         for changes, wanted in (
                 ({'chunk_size': 50000}, 'Step 1: text per request (was 3000, now 50000)'),
                 ({'segmentation': 'quotes'}, 'Step 1: dialogue detection (was auto, now quotes)'),
@@ -498,18 +501,18 @@ class SettingNameTests(unittest.TestCase):
                 ({'max_tokens': 2000}, 'max_tokens (was 10000, now 2000)'),
                 ({'model_profile': {'chunk_size': 6000}}, 'model_profile')):
             with self.subTest(wanted):
-                self.assertEqual([wanted], script.get_changed_setup_settings(
+                self.assertEqual([wanted], ruijerd_script_recovery_admission.get_changed_setup_settings(
                     self.spec(), self.spec(**changes)))
 
     def test_a_model_change_is_named_without_its_value(self):
         current = dict(self.spec(), model_name='/models/private/model-two.gguf')
-        self.assertEqual(['Model Name'], script.get_changed_setup_settings(self.spec(), current))
+        self.assertEqual(['Model Name'], ruijerd_script_recovery_admission.get_changed_setup_settings(self.spec(), current))
 
     def test_a_setting_only_one_side_has_is_named(self):
         saved = self.spec()
         current = self.spec(new_setting=1)
         self.assertEqual(['new_setting (was blank, now 1)'],
-                         script.get_changed_setup_settings(saved, current))
+                         ruijerd_script_recovery_admission.get_changed_setup_settings(saved, current))
 
 
 class ReceiptMismatchTests(unittest.TestCase):
@@ -540,7 +543,7 @@ class ReceiptMismatchTests(unittest.TestCase):
         for field, key in (('spec', SETUP_KEY), ('fingerprint', IDENTITY_KEY),
                            ('book_token', IDENTITY_KEY)):
             with self.subTest(field):
-                with patch.object(script, 'record_recovery_refusal') as recorded, \
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'record_recovery_refusal') as recorded, \
                         self.assertRaises(HTTPException) as raised:
                     script._refuse_recovery_receipt_mismatch(
                         {'field': field, 'expected': {'chunk_size': 1}, 'found': {'chunk_size': 2}})
@@ -552,17 +555,17 @@ class SelectionUnchangedLogTests(unittest.TestCase):
     def test_the_recovery_write_check_names_the_member(self):
         saved = dict(RECORDED)
         admitted = dict(RECORDED, source_sha256='b' * 64)
-        with patch.object(script, 'get_recovery_state', return_value={
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_recovery_state', return_value={
                 'script_generation_selection': saved}), \
-                patch.object(script, 'record_recovery_refusal') as recorded, \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'record_recovery_refusal') as recorded, \
                 self.assertRaises(HTTPException) as raised:
-            script.ensure_recovery_selection_unchanged(admitted)
+            ruijerd_script_recovery_admission.ensure_recovery_selection_unchanged(admitted)
         self.assertEqual('safety.generation.recovery_selection_changed', raised.exception.message_key)
         recorded.assert_called_once_with('selection', 'selection', saved, admitted)
-        with patch.object(script, 'get_recovery_state', return_value={
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_recovery_state', return_value={
                 'script_generation_selection': saved}), \
-                patch.object(script, 'record_recovery_refusal') as recorded:
-            script.ensure_recovery_selection_unchanged(dict(saved))
+                patch_family(SCRIPT_ROUTER_FAMILY, 'record_recovery_refusal') as recorded:
+            ruijerd_script_recovery_admission.ensure_recovery_selection_unchanged(dict(saved))
         recorded.assert_not_called()
 
 

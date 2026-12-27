@@ -3,9 +3,10 @@ from pathlib import Path
 import json
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 RESULTS = []
-CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+CORE = (build_frontend_js_dir() / 'app-core.js')
 WORKBENCH = Path(__file__).resolve().parent.parent / 'static/js/app-workbench.js'
 RECOVERY = CORE.with_name('app-script-recovery.js')
 
@@ -285,7 +286,7 @@ if (testCase === 'verified-reselected') {
         for locale, instruction in (('en', 'Reselect'), ('es-419', 'Vuelve a seleccionar'),
                                     ('ja', '選び直'), ('zh-CN', '重新选择')):
             with self.subTest(locale=locale):
-                path = CORE.parent.parent / 'i18n' / f'ui.{locale}.json'
+                path = Path(__file__).resolve().parent.parent / 'static' / 'i18n' / f'ui.{locale}.json'
                 catalog = json.loads(path.read_bytes())
                 guidance = catalog.get('script.start.reselect-recovery', '')
                 self.assertIn(instruction, guidance)

@@ -12,6 +12,8 @@ import httpx
 from fastapi import FastAPI
 import core
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ScriptDispatchResponsivenessTests(unittest.TestCase):
@@ -26,14 +28,14 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
                                      (script,'SCRIPT_PATH',str(root/'annotated_script.json')),
                                      (script,'process_state',states),(core,'process_state',states),
                                      (core,'_task_claims',{}),(core,'_gpu_leases',{})):
-                stack.enter_context(patch.object(owner,name,value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
             stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
-            stack.enter_context(patch.object(script,'get_active_reasoning_effort',return_value=None))
-            stack.enter_context(patch.object(script,'load_app_config',return_value={}))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'get_active_reasoning_effort',return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}))
             stack.enter_context(patch.object(script,'run_process',return_value=None))
             stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))
             stack.enter_context(patch.object(script,'ensure_ideal_settings',return_value=(True,{},'CPU stand-in')))
-            stack.enter_context(patch.object(script,'_get_batch_script_workers',return_value=(1,10,32768)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_get_batch_script_workers',return_value=(1,10,32768)))
             stack.enter_context(patch.object(script,'_stream_subprocess_to_logs',return_value=(1,[])))
             app=FastAPI();app.add_middleware(core.TaskClaimMiddleware);app.include_router(script.router)
             @app.get('/ping')
@@ -75,7 +77,7 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
                         finally:release.set();response=await request
                         self.assertEqual(200,response.status_code,response.text)
                 target='_read_and_validate_batch_script_source' if route.endswith('/retry') else 'three_pass_refusal'
-                with patch.object(script,target,side_effect=slow):asyncio.run(run())
+                with patch_family(SCRIPT_ROUTER_FAMILY,target,side_effect=slow):asyncio.run(run())
                 self.assertFalse(core.is_task_running('script'));self.assertFalse(core.is_task_running('batch_script'))
                 self.assertEqual({},core._task_claims)
 
@@ -99,8 +101,8 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
         from fastapi import BackgroundTasks, HTTPException
         from routers import script
         request = script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='missing.txt')])
-        with patch.object(script, 'UPLOADS_DIR', '/nonexistent-1724'), \
-             patch.object(script, 'load_app_config', return_value={}):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', '/nonexistent-1724'), \
+             patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}):
             with self.assertRaises(HTTPException) as caught:
                 asyncio.run(script.generate_script_batch_preflight(request))
         self.assertEqual(400, caught.exception.status_code)
@@ -112,7 +114,7 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt'),
                                                      script.BatchScriptTask(filename='second.txt')])
             before=request.dict();read=script._capture_and_validate_batch_script_source
-            with patch.object(script,'_capture_and_validate_batch_script_source',wraps=read) as observed:
+            with patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',wraps=read) as observed:
                 self.assertEqual([None,None],script.get_validated_batch_script_narrators(request))
             self.assertEqual([str(root/'book.txt'),str(root/'second.txt')],
                              [call.args[0]['input_path'] for call in observed.call_args_list])
@@ -146,7 +148,7 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
                             self.assertIn('no longer active',errors[0].detail)
                         self.assertFalse(core.is_task_running('script'));self.assertFalse(core.is_task_running('batch_script'))
                         self.assertEqual({},core._task_claims)
-                with patch.object(script,'three_pass_refusal',side_effect=slow), \
+                with patch_family(SCRIPT_ROUTER_FAMILY,'three_pass_refusal',side_effect=slow), \
                      patch.object(core,'reserve_background_task',side_effect=observed), \
                      patch.object(script,'reserve_background_task',side_effect=observed):
                     asyncio.run(run())

@@ -22,6 +22,9 @@ from routers import script
 from tests.test_issue_3250_3098_step1_recovery import (_CancelRun, _exact_regions, _Step1CancelHarness,
                                                        worker)
 from utils import atomic_json_write
+import ruijerd_script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 _SENTENCES = ("小林推开木门，看见院子里堆满了刚劈好的柴火。", "“你今天怎么回来得这么早？”母亲在厨房里问。",
               "他放下书包，走到井边打了一桶凉水。", "“老师说下午不上课，让我们回家帮忙。”小林答道。",
@@ -43,7 +46,7 @@ def _planned_before_3433():
     with patch.object(worker, "resolve_completion_ceiling", old_ceiling), \
             patch.object(worker, "get_output_estimate_fields", return_value={}), \
             patch.object(three_pass_run_spec, "get_output_estimate_fields", return_value={}), \
-            patch.object(script, "get_output_estimate_fields", return_value={}):
+            patch.object(ruijerd_script_recovery_admission, "get_output_estimate_fields", return_value={}):
         yield
 
 
@@ -383,7 +386,7 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         settings = script.get_script_sizing_settings(self.set_chunk_size(chunk_size))
         job = {"filename": "book.txt", "input_path": str(self.source),
                **({"output_path": str(self.output)} if with_output else {})}
-        with patch.object(script, "DATA_DIR", str(self.root)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)):
             report, _ = script.get_batch_script_sizing(job, self.text, settings, 32768, None, None)
         return {key: report[key] for key in ("exceeds_output_ceiling", "largest_predicted_completion",
                                              "suggested_chunk_size", "chunk_count")}

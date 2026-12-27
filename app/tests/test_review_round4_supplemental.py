@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from tests import test_review_round4_independent as h
+import cliff_review_checkpoint
 import review_script as rev
 from tests import test_review_save_as_source as save_as
 from tests.test_review_checkpoint_disposition import run_review, SOURCE
@@ -118,7 +119,7 @@ class Supplemental(unittest.TestCase):
             with file_lock(str(self.out)):
                 self.out.write_bytes(editor)
             return answer
-        with patch.object(rev,'read_validated_completed_review',side_effect=observe):
+        with patch.object(cliff_review_checkpoint,'read_validated_completed_review',side_effect=observe):
             count,error,success=self.invoke([],'reuse')
         self.assertEqual(0,count)
         self.assertEqual(editor,self.out.read_bytes(),'flat matcher authenticated a different output version than the one rewritten')

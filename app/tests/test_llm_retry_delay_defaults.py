@@ -19,9 +19,11 @@ import generate_personas
 import generate_script
 import llm_provider
 import review_script
+import cliff_speaker_dedupe
 import three_pass_generate
+import ruijerd_script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
 from config_settings import LLMConfig, get_llm_retry_delay_settings
-from routers import script as script_routes
 from tests.test_support import app_python_files
 
 APP = Path(__file__).resolve().parent.parent
@@ -33,7 +35,7 @@ SITES = (("three_pass_generate.py", "get_three_pass_run_params", "llm"),
          ("review_script.py", "main", "llm_config"),
          ("find_nicknames.py", "main", "llm"),
          ("generate_personas.py", "_persona_params", "llm_config"),
-         ("routers/script.py", "build_recovery_detail", "llm"))
+         ("ruijerd_script_recovery_admission.py", "build_recovery_detail", "llm"))
 # Configured values that differ from every LLMConfig default and from each other.
 CONFIGURED = {"retry_initial_delay_seconds": 7, "retry_multiplier": 3,
               "retry_max_delay_seconds": 40, "retry_jitter": 0.5, "api_retry_limit": 5}
@@ -126,8 +128,8 @@ class RetryDelaySitesTest(unittest.TestCase):
                    **values}
             config = {"llm_mode": "local", "llm": {**llm, **STALE}, "llm_local": llm}
             with self.subTest(values=values), \
-                    patch.object(script_routes, "load_app_config", return_value=config):
-                profile = script_routes.build_recovery_detail(checkpoint)["retry_profile"]
+                    patch.object(ruijerd_script_recovery_admission, "load_app_config", return_value=config):
+                profile = ruijerd_script_recovery_admission.build_recovery_detail(checkpoint)["retry_profile"]
                 self.assertEqual(values, {name: profile[name] for name in values})
 
     def test_configured_secondary_values_reach_the_failover_policy(self):
@@ -321,7 +323,10 @@ def _get_main_params(module, config):
         stack.enter_context(patch.object(module, "ensure_ideal_settings",
                                          return_value=(False, {}, "fixture")))
         stack.enter_context(patch.object(module, "make_run_client", return_value=None))
-        stack.enter_context(patch.object(module, "LLMGenParams", RecordedParams))
+        if module is review_script:
+            stack.enter_context(patch_family((module, cliff_speaker_dedupe), "LLMGenParams", RecordedParams))
+        else:
+            stack.enter_context(patch.object(module, "LLMGenParams", RecordedParams))
         if module is find_nicknames:
             stack.enter_context(patch.object(module, "ensure_cached_or_benchmarked_concurrency",
                                              return_value=1))

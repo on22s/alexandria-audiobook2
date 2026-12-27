@@ -5,7 +5,8 @@ from tests.test_ui_help_js import DOM_FIXTURE
 VALIDATION_SOURCE = Path(__file__).resolve().parents[1]/'static/js/app-publication-validation.js'
 VALIDATION_LOADER = "vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context);\n"
 
-SOURCE = Path(__file__).resolve().parents[1] / 'static/js/app-publication.js'
+from tests.frontend_source import build_frontend_js_dir
+SOURCE = build_frontend_js_dir() / 'app-publication.js'
 SETUP = r'''
 Object.defineProperty(Element.prototype,'disabled',{get(){return this.hasAttribute('disabled');},set(v){if(v){this.setAttribute('disabled','');}else{this.removeAttribute('disabled');}}});
 Element.prototype.replaceChildren=function(...nodes){for(const c of [...this.children]){c.remove();}for(const n of nodes){this.appendChild(n);}};

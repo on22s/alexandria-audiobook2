@@ -10,9 +10,10 @@ import re
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
-CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
-STATIC = CORE.parent.parent
+CORE = (build_frontend_js_dir() / 'app-core.js')
+STATIC = Path(__file__).resolve().parent.parent / 'static'
 
 HARNESS = r"""
 const assert = require('assert'), fs = require('fs'), vm = require('vm');

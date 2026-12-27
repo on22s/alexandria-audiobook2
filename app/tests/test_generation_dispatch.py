@@ -4,6 +4,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+
 from routers.script import (build_generate_script_command, get_script_recovery_manifest,
                             ensure_script_recovery_response)
 from three_pass_generate import get_output_paths, three_pass_manifest_path
@@ -96,8 +99,8 @@ class GenerationDispatchTests(unittest.TestCase):
             with open(state_path, "w", encoding="utf-8") as handle:
                 handle.write('{"input_file_path":"book.txt",'
                              '"script_generation_input_file":"book.txt"}')
-            with patch("routers.script.SCRIPT_PATH", output), \
-                 patch("routers.script.DATA_DIR", directory):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", output), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", directory):
                 with open(manifest_path, "w", encoding="utf-8") as handle:
                     handle.write('{"status":"complete"}')
                 self.assertIsNone(get_script_recovery_manifest())
@@ -117,9 +120,9 @@ class GenerationDispatchTests(unittest.TestCase):
                     'passes': {'attribute': {'unchecked_entries': 2},
                                'instruct': {'unchecked_entries': 0}}}
         with tempfile.TemporaryDirectory() as directory:
-            with patch("routers.script.SCRIPT_PATH", os.path.join(directory, "annotated_script.json")), \
-                 patch("routers.script.DATA_DIR", directory), \
-                 patch("routers.script.get_script_recovery_manifest", return_value=manifest):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", os.path.join(directory, "annotated_script.json")), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", directory), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "get_script_recovery_manifest", return_value=manifest):
                 response = ensure_script_recovery_response()
         self.assertTrue(response['recoverable'])
         self.assertEqual(2, response['unchecked_count'])

@@ -34,9 +34,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.test_support import create_test_api_server
+from tests.frontend_source import build_frontend_js_dir
 
 _HERE = Path(__file__).resolve().parent.parent
-_DEFAULT_CORE = _HERE / 'static/js/app-core.js'
+_DEFAULT_CORE = (build_frontend_js_dir() / 'app-core.js')
 _DEFAULT_VOICE = _HERE / 'static/js/app-single-voice.js'
 CORE = Path(os.environ.get('AA2_1724_CORE_PATH') or _DEFAULT_CORE)
 VOICE = Path(os.environ.get('AA2_1724_SINGLE_VOICE_PATH') or _DEFAULT_VOICE)

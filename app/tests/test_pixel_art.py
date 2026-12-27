@@ -22,12 +22,13 @@ from PIL import Image
 
 from tests import hypothesis_profile  # noqa: F401 - register the bounded CI profile
 from tests.test_dropdown_layers import find_browser
+from tests.frontend_source import build_frontend_js_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / 'app/static'
 CSS = (STATIC / 'css/pixel-art.css').read_text(encoding='utf-8')
 INDEX = (STATIC / 'index.html').read_text(encoding='utf-8')
-CORE_JS = (STATIC / 'js/app-core.js').read_text(encoding='utf-8')
+CORE_JS = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
 RULES = re.sub(r'/\*.*?\*/', '', CSS, flags=re.S)
 SHEET = re.compile(r'--(?:scene-)?sheet: url\("/static/(vendor/pixel-grove-0e55412/([a-z_]+)\.png)"\);\s+--(?:scene-)?frames: (\d+);')
 FOLDER = STATIC / 'vendor/pixel-grove-0e55412'
@@ -597,7 +598,11 @@ def render_preferences():
     # Run the real Setup script without the unrelated locale selector's network preload.
     scripts = ["document.getElementById('setup-ui-locale').remove();"]
     for file, name in [('core', 'setLocalStorageValue'), ('core', 'openConfigField'), ('workbench', 'applySystemStatusText')]:
-        source = (STATIC / f'js/app-{file}.js').read_text(encoding='utf-8')
+        if file == 'core':
+            from tests.frontend_source import read_core_source
+            source = read_core_source(STATIC)
+        else:
+            source = (STATIC / f'js/app-{file}.js').read_text(encoding='utf-8')
         start = source.index(f'function {name}(')
         scripts.append(source[start:source.index('\n        }', start) + 10])
     scripts.extend((STATIC / f'js/app-{name}.js').read_text(encoding='utf-8')

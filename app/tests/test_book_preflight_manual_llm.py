@@ -22,6 +22,8 @@ from unittest.mock import patch
 
 import llm_provider
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 APP = Path(__file__).resolve().parent.parent
 CHILD = (
@@ -58,7 +60,7 @@ class BookPreflightManualLlmTests(unittest.TestCase):
                 pending = Path(llm_provider.manual_llm_dir(parent), 'pending.json')
                 self.assertTrue(wait_for(pending), child.stderr.read() if child.poll() is not None else 'no request')
                 state = {'running': True, 'logs': ['Step 1: sample first - asking the model']}
-                with patch.object(script, 'DATA_DIR', parent), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', parent), \
                         patch.dict(script.process_state, {'script': state}):
                     status = asyncio.run(script.get_status('script'))
                     self.assertEqual(1, status['manual_request']['sequence'])
@@ -78,7 +80,7 @@ class BookPreflightManualLlmTests(unittest.TestCase):
             child = start_child(private)
             try:
                 self.assertTrue(wait_for(Path(llm_provider.manual_llm_dir(private), 'pending.json')))
-                with patch.object(script, 'DATA_DIR', parent):
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', parent):
                     self.assertIsNone(asyncio.run(script.manual_llm_pending())['pending'])
             finally:
                 child.kill(); child.communicate()

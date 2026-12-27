@@ -18,6 +18,8 @@ import llm_provider
 from llm_provider import ManualClient, make_llm_client
 from routers import script
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _answer_when_pending(client, content, mismatch_first=False, previous_id=None, seen=None):
@@ -110,7 +112,7 @@ class ManualClientTests(unittest.TestCase):
                 self.assertEqual('error.manual_llm.pending_read_failed', raised.exception.message_key)
                 self.assertEqual(original, Path(first.pending_path).read_bytes())
                 self.assertTrue(llm_provider.is_manual_request_owner_alive(pending))
-                with patch.object(script, 'DATA_DIR', directory):
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', directory):
                     accepted = asyncio.run(script.manual_llm_response(
                         script.ManualReply(id=pending['id'], content='Still answerable')))
                 self.assertTrue(accepted['accepted'])
@@ -277,10 +279,10 @@ class ManualClientTests(unittest.TestCase):
 
             reader = threading.Thread(target=read)
             writer = threading.Thread(target=create)
-            with patch.object(script, "DATA_DIR", tmp), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch("builtins.open", side_effect=hold_reader), \
                  patch("utils.file_lock", side_effect=observe_lock), \
-                 patch.object(script, "file_lock", side_effect=observe_lock), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", side_effect=observe_lock), \
                  patch("os.remove", side_effect=remove), \
                  patch("os.replace", side_effect=replace):
                 reader.start()
@@ -746,7 +748,7 @@ class ManualEndpointTests(unittest.TestCase):
                     "Step 2 (speakers): window 2 of 4 - asking the model",
                     "Warning: ATTRIBUTE failed quality validation (attempt 1): expected 4 entries, got 2",
                     "Retrying... (attempt 2 of 4)"]})
-                with patch.object(script, "DATA_DIR", tmp):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                     self.assertIsNone(asyncio.run(script.manual_llm_pending())["pending"])
                     with self.assertRaises(core.AppError) as ctx:
                         asyncio.run(script.manual_llm_response(script.ManualReply(id="x", content="y")))
@@ -800,7 +802,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
                     if os.fspath(filename) == str(path):
                         raise failure
                     return original_open(filename, *args, **kwargs)
-                with patch.object(script, 'DATA_DIR', directory), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', directory), \
                      patch('builtins.open', side_effect=fail_pending_read):
                     with TestClient(api) as client:
                         response = client.request(method, route, **(
@@ -836,8 +838,8 @@ class ManualPendingOwnershipTests(unittest.TestCase):
                     atomic_json_write({"id": "replacement", "sequence": 2}, path)
                     yield
 
-            with patch.object(script, "DATA_DIR", tmp), \
-                 patch.object(script, "file_lock", side_effect=replace_before_admission) as admission, \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", side_effect=replace_before_admission) as admission, \
                  patch.object(script, "is_manual_request_owner_alive", return_value=True):
                 with self.assertRaises(script.HTTPException) as raised:
                     asyncio.run(script.manual_llm_response(
@@ -862,7 +864,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
                 path = self.write_pending(tmp)
                 original = path.read_bytes()
                 states = {"persona": {"running": True, "logs": [f"Designing voice 1/{count}"]}}
-                with patch.object(script, "DATA_DIR", tmp), patch.object(script, "process_state", states):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states):
                     status = asyncio.run(script.get_status("persona"))
                 self.assertTrue(status["running"])
                 self.assertIsNone(status["manual_request"])
@@ -874,7 +876,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
             with self.subTest(owner=owner), tempfile.TemporaryDirectory() as tmp:
                 path = self.write_pending(tmp, **owner)
                 original = path.read_bytes()
-                with patch.object(script, "DATA_DIR", tmp):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                     self.assertIsNone(asyncio.run(script.manual_llm_pending())["pending"])
                 self.assertEqual(original, path.read_bytes())
 
@@ -888,7 +890,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = self.write_pending(tmp)
             original = path.read_bytes()
-            with patch.object(script, "DATA_DIR", tmp):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                 with TestClient(api) as client:
                     refused = client.post("/api/manual_llm/response",
                                           json={"id": "old-casting", "content": "Stale answer"})
@@ -901,14 +903,14 @@ class ManualPendingOwnershipTests(unittest.TestCase):
     def test_reused_process_number_cannot_revive_a_prompt(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.write_pending(tmp, owner_pid=98765, owner_process_identity="previous-birth")
-            with patch.object(script, "DATA_DIR", tmp), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(llm_provider, "get_manual_process_identity", return_value="new-birth"):
                 self.assertIsNone(script.read_manual_pending())
 
     def test_abandoned_same_process_request_cannot_borrow_a_live_thread(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.write_pending(tmp, owner_pid=os.getpid(), owner_thread=threading.get_ident())
-            with patch.object(script, "DATA_DIR", tmp):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                 self.assertIsNone(script.read_manual_pending())
 
     def test_live_persona_manual_request_remains_answerable(self):
@@ -926,7 +928,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
                     time.sleep(.01)
                 self.assertTrue(os.path.exists(client.pending_path))
                 states = {"persona": {"running": True, "logs": ["Step 1 (persona): waiting"]}}
-                with patch.object(script, "DATA_DIR", tmp), patch.object(script, "process_state", states):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states):
                     pending = asyncio.run(script.manual_llm_pending())["pending"]
                     self.assertEqual("persona", pending["task"])
                     status = asyncio.run(script.get_status("persona"))
@@ -958,7 +960,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
             path = self.write_pending(tmp, owner_pid=98765, owner_process_identity="birth")
             original = path.read_bytes()
             states = {"persona": {"running": True, "logs": []}}
-            with patch.object(script, "DATA_DIR", tmp), patch.object(script, "process_state", states), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                  patch.object(llm_provider, "get_manual_process_identity", side_effect=fail_probe):
                 for call in (lambda: script.get_status("persona"), script.manual_llm_pending,
                              lambda: script.manual_llm_response(script.ManualReply(id="old-casting", content="Answer"))):
@@ -1016,7 +1018,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 self.assertEqual(payload, pending_file.read_bytes())
                 self.assertFalse(os.path.exists(client.response_path))
 
-                with patch.object(script, "DATA_DIR", directory), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", directory), \
                      patch.object(script, "is_manual_request_owner_alive", return_value=True), \
                      TestClient(api) as http_client:
                     for method, route, extra in (

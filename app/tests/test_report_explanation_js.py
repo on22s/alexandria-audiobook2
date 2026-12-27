@@ -3,7 +3,8 @@ from pathlib import Path
 import subprocess
 import unittest
 
-SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-reports.js'
+from tests.frontend_source import build_frontend_js_dir
+SOURCE=build_frontend_js_dir()/'app-reports.js'
 SETUP=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8'),elements={},posts=[],gets=[],toasts=[];let poll;

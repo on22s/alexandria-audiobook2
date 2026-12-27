@@ -24,12 +24,14 @@ for(const width of [767,768,800,991,992,1200]){
 }
 assert.strictEqual(voiceLoads,2);nav.classList.remove('show');ctx.window.innerWidth=600;const before=hidden;links[0].click({currentTarget:links[0],preventDefault(){}});assert.strictEqual(hidden,before);
 """
-        static = Path(__file__).resolve().parent.parent / 'static/js'
+        from tests.frontend_source import build_frontend_js_dir
+        static = build_frontend_js_dir()
         result = subprocess.run(['node', '-e', code, str(static / 'app-core.js')], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_foreground_poll_wiring_retains_immediate_and_explicit_refreshes(self):
-        static = Path(__file__).resolve().parent.parent / 'static/js'
+        from tests.frontend_source import build_frontend_js_dir
+        static = build_frontend_js_dir()
         code = r"""
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const work=fs.readFileSync(process.argv[1],'utf8'),core=fs.readFileSync(process.argv[2],'utf8');

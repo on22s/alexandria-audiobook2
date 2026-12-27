@@ -345,7 +345,7 @@ class DifferentialResolutionTests(unittest.TestCase):
             registry_path = Path(directory) / "aliases.json"
             registry_path.write_text(json.dumps(aliases), encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()), \
-                    patch("review_script.call_llm_for_object", return_value={}):
+                    patch("cliff_speaker_dedupe.call_llm_for_object", return_value={}):
                 head, _renamed, _changes = dedupe_speakers(
                     None, "synthetic",
                     [{"speaker": name, "text": "One line."}

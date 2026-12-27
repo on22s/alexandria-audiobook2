@@ -68,7 +68,9 @@ const datePosts=posts.length;await context.saveDateOrder();assert.equal(posts.le
 
     def test_a_refused_audition_is_shown_in_the_users_language(self):
         # #3413: generation and the audition refuse a person with two saved voices with one message.
-        core, spanish = (json.dumps(str(STATIC/path)) for path in ('js/app-core.js', 'i18n/ui.es-419.json'))
+        from tests.frontend_source import build_frontend_js_dir
+        core = json.dumps(str(build_frontend_js_dir(STATIC) / 'app-core.js'))
+        spanish = json.dumps(str(STATIC / 'i18n/ui.es-419.json'))
         self.run_js(r'''
 const core=fs.readFileSync(__CORE__,'utf8');vm.runInContext(core.slice(core.indexOf('function showActionError('),core.indexOf('function showConfirm(')),context);
 const messages=JSON.parse(fs.readFileSync(__SPANISH__,'utf8')),refuse=body=>{context.fetch=async()=>({ok:false,status:409,json:async()=>body});return context.auditionPronunciation('original').then(()=>toasts.at(-1)[0]);};

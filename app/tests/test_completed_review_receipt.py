@@ -11,6 +11,8 @@ from unittest.mock import patch
 from tests import hypothesis_profile as _hypothesis_profile
 from hypothesis import example, given, strategies as st
 from tests import test_llm_review_regressions as fixtures
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class CompletedReviewReceiptTests(unittest.TestCase):
     def test_otherwise_valid_receipt_rejects_unsupported_or_noninteger_version(self):
@@ -77,7 +79,7 @@ class CompletedReviewReceiptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'book.json'; path.write_text('[{"text":"Hello."}]')
             app = FastAPI(); app.include_router(script.router)
-            with patch.object(script, 'SCRIPT_PATH', str(path)), patch.object(script, 'check_global_gpu_lock'), patch.object(script, 'reserve_background_task', return_value='claim'), patch.object(script, 'register_claimed_background_task') as schedule, patch.object(script, 'load_app_config', return_value={}), TestClient(app) as client:
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(path)), patch.object(script, 'check_global_gpu_lock'), patch.object(script, 'reserve_background_task', return_value='claim'), patch.object(script, 'register_claimed_background_task') as schedule, patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}), TestClient(app) as client:
                 for endpoint in ('/api/review_script', '/api/review_script_contextual'):
                     for force in (False, True):
                         response = client.post(endpoint, json={'force_review': force, 'dedupe_speakers': False})
@@ -158,6 +160,7 @@ class CompletedReviewReceiptTests(unittest.TestCase):
         from dataclasses import replace
         from types import SimpleNamespace
         from unittest.mock import patch
+        import cliff_review_checkpoint
         import review_script as review
         from generate_script import LLMGenParams
         with tempfile.TemporaryDirectory() as tmp:
@@ -170,7 +173,7 @@ class CompletedReviewReceiptTests(unittest.TestCase):
             def key(cfg=config, llm=profile, par=params, options=args, model='model'):
                 return review.get_completed_review_fingerprint(cfg, llm, par, options, object(), model)
             for previous_version in (7, 8, 9):
-                with patch.object(review, 'REVIEW_ALGORITHM_VERSION', previous_version):
+                with patch.object(cliff_review_checkpoint, 'REVIEW_ALGORITHM_VERSION', previous_version):
                     old_review_contract = key()
                 self.assertNotEqual(old_review_contract, key())
             with patch.dict('os.environ', RECEIPT_TEST_KEY='first-secret'):
@@ -189,9 +192,9 @@ class CompletedReviewReceiptTests(unittest.TestCase):
                 self.assertEqual(baseline, key(llm={**profile,'concurrency':4,'concurrency_for':'cache','concurrency_environment':{'gpu':'cache'}}))
                 for revision in ('1' * 32, '2' * 32):
                     self.assertEqual(baseline, key(llm={**profile, 'concurrency_revision': revision}))
-                    with patch.object(review, 'get_failover_llm_config', return_value=profile):
+                    with patch.object(cliff_review_checkpoint, 'get_failover_llm_config', return_value=profile):
                         failover_baseline = key()
-                    with patch.object(review, 'get_failover_llm_config',
+                    with patch.object(cliff_review_checkpoint, 'get_failover_llm_config',
                                       return_value={**profile, 'concurrency_revision': revision}):
                         self.assertEqual(failover_baseline, key())
                 aliases.write_text('{"ANN":"ANNE"}'); self.assertNotEqual(baseline, key()); aliases.write_text('{}')
@@ -203,6 +206,7 @@ class CompletedReviewReceiptTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         import completed_review_receipt as receipts
+        import cliff_review_checkpoint
         import review_script as review
         from generate_script import LLMGenParams
         with tempfile.TemporaryDirectory() as tmp:
@@ -241,7 +245,7 @@ class CompletedReviewReceiptTests(unittest.TestCase):
 
             http = {'base_url': 'https://hosted.invalid/v1', 'model_name': 'fixture', 'api_key': 'local'}
             secondary = {'base_url': 'http://secondary/v1', 'model_name': 's', 'api_key': 'local'}
-            with patch.object(review, 'get_failover_llm_config', return_value=secondary):
+            with patch.object(cliff_review_checkpoint, 'get_failover_llm_config', return_value=secondary):
                 http_legacy = review.get_legacy_review_fingerprint(
                     config, http, params, args, object(), 'fixture')
                 self.assertEqual(review.get_completed_review_fingerprint(
@@ -269,13 +273,14 @@ class LegacyReceiptContextTests(unittest.TestCase):
         return review, config, primary, params, args
 
     def test_manual_blank_hosted_key_matches_historical_ambient_digest_only_locally(self):
+        import cliff_review_checkpoint
         review, config, primary, params, args = self._case()
         with patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-synthetic'}, clear=False):
             canonical = review.get_completed_review_fingerprint(
                 config, primary, params, args, object(), 'fixture')
             legacy = review.get_legacy_review_fingerprint(
                 config, primary, params, args, object(), 'fixture')
-            with patch.object(review, 'resolve_historical_api_key',
+            with patch.object(cliff_review_checkpoint, 'resolve_historical_api_key',
                               return_value='sk-different-fixture'):
                 altered = review.get_legacy_review_fingerprint(
                     config, primary, params, args, object(), 'fixture')
@@ -289,11 +294,13 @@ class LegacyReceiptContextTests(unittest.TestCase):
             self.assertNotIn('sk-different-fixture', digest)
 
     def test_changed_secondary_refuses_regardless_of_current_failover_flag(self):
+        import cliff_review_checkpoint
+        from tests.refactor_patch_helpers import patch_family
         review, config, primary, params, args = self._case(failover=True)
         for used in (True, False):
             with self.subTest(failover_used=used), \
                     patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-synthetic'}, clear=False), \
-                    patch.object(review, 'get_run_model_binding',
+                    patch_family((review, cliff_review_checkpoint), 'get_run_model_binding',
                                  return_value={'primary_model': 'fixture',
                                                'failover_model': 'secondary',
                                                'failover_used': used}):
@@ -437,7 +444,6 @@ class LegacyReceiptContextTests(unittest.TestCase):
             'a raw env reference cannot prove historical wire equivalence')
 
     def test_pre_pr_manual_checkpoint_with_offset_resumes_only_with_legacy_digest(self):
-        import review_script as review
         review, config, primary, params, args = self._case()
         with patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-synthetic'}, clear=False):
             legacy = review.get_legacy_review_fingerprint(

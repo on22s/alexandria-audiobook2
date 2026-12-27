@@ -13,6 +13,8 @@ import zipfile
 from fastapi import FastAPI
 import httpx
 from routers import lora, script, voice_design
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def archive_bytes(members):
@@ -96,9 +98,9 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
                 return extract(path, **kwargs)
 
             with patch('core.DATA_DIR', str(root)), \
-                 patch.object(script,'UPLOADS_DIR',str(uploads)), \
-                 patch.object(script,'DATA_DIR',str(root)), \
-                 patch.object(script,'extract_epub_text',side_effect=paused_extract):
+                 patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',str(uploads)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'DATA_DIR',str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'extract_epub_text',side_effect=paused_extract):
                 original = epub_bytes()
                 result = await self._upload_while_paused(script.router,'/api/upload','book.epub',original,attempted,release,worker_ids)
             self.assertEqual('book.txt',result['stored_filename'])
@@ -154,13 +156,13 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
             (root/'state.json').write_bytes(before)
             app = FastAPI()
             app.include_router(script.router)
-            with patch('core.DATA_DIR', str(root)), patch.object(script,'UPLOADS_DIR',str(uploads)), patch.object(script,'DATA_DIR',str(root)):
+            with patch('core.DATA_DIR', str(root)), patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',str(uploads)), patch_family(SCRIPT_ROUTER_FAMILY,'DATA_DIR',str(root)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                     response = await client.post('/api/upload',files={'file':('bad.epub',b'not a ZIP')})
                     # The reason survives, but not the owner's home path inside it.
                     # A synthetic home path, assembled so it is not a machine-path literal.
                     leak = OSError(2,'No such file','/'.join(('','home','fixtureuser','books','x.epub')))
-                    with patch.object(script,'extract_epub_text',side_effect=leak):
+                    with patch_family(SCRIPT_ROUTER_FAMILY,'extract_epub_text',side_effect=leak):
                         leaked = await client.post('/api/upload',files={'file':('ok.epub',b'PK fixture')})
             self.assertEqual(400,response.status_code,response.text)
             self.assertIn('Failed to process EPUB',response.json()['detail'])

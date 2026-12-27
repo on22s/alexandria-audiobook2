@@ -4,8 +4,9 @@ from pathlib import Path
 import subprocess
 import unittest
 from tests import test_training_ui_contract as ui
+from tests.frontend_source import build_frontend_js_dir
 
-SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+SOURCE=(build_frontend_js_dir() / 'app-core.js')
 SETUP=r'''
 const fields={'llm-url':'http://localhost:1234/v1','llm-key':'fixture','llm-model':'chosen','llm-request-timeout':'500','llm-connect-timeout':'3','llm-request-interval':'0','llm-api-retry-limit':'2','llm-on-api-exhaustion':'pause','llm-retry-initial-delay':'1','llm-retry-multiplier':'2','llm-retry-max-delay':'15','llm-retry-jitter':'0.2','llm-provider-headers':'{"X-Route":"blue"}','llm-provider-extra-body':'{"routing":{"group":"blue"}}','llm-reasoning-effort':'low','llm-on-this-gpu':'false','llm-transport':'http'};
 for(const [id,value] of Object.entries(fields)){element(id).value=value;}

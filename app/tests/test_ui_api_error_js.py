@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 
@@ -38,7 +39,7 @@ class ApiErrorTranslationJsTests(unittest.TestCase):
         result = subprocess.run(
             ['node', '-e', DOM_FIXTURE + SETUP + "\n(async()=>{\n" + code
              + "\n})().catch(error=>{console.error(error);process.exitCode=1;});",
-             str(STATIC / 'js' / 'app-i18n.js'), str(STATIC / 'js' / 'app-core.js')],
+             str(STATIC / 'js' / 'app-i18n.js'), str((build_frontend_js_dir() / 'app-core.js'))],
             capture_output=True, text=True, encoding='utf-8', timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         return result

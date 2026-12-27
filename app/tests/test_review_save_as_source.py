@@ -12,12 +12,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import core
+import cliff_review_source_order
 from book_state_transaction import get_book_operation_token
 from completed_review_receipt import get_review_receipt_path
 from routers import script as routes, scripts_library as library
 from script_selection_binding import _read_source_snapshot, make_script_selection_binding, updated_saved_binding
 from tests import test_review_source_spans as spans
 from tests import test_review_scoped_source_span as scoped
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 RAW = 'Rain fell.\n\nOpen the gate!'
@@ -41,21 +44,22 @@ class ReviewSaveAsSourceTests(unittest.TestCase):
         for module in (library, routes):
             for name, value in {'DATA_DIR': data, 'SCRIPTS_DIR': data / 'scripts',
                                 'SCRIPT_PATH': script, 'VOICE_CONFIG_PATH': data / 'voices.json'}.items():
-                stack.enter_context(patch.object(module, name, str(value)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, str(value)) if module is routes else patch.object(module, name, str(value)))
         for name, value in {'CHUNKS_PATH': data / 'chunks.json', 'AUDIOBOOK_PATH': data / 'book.mp3',
                             'M4B_PATH': data / 'book.m4b'}.items():
             stack.enter_context(patch.object(library, name, str(value)))
         for name, value in {'REPORTS_DIR': data / 'reports', 'ROOT_DIR': root,
                             'CONFIG_PATH': data / 'config.json'}.items():
-            stack.enter_context(patch.object(routes, name, str(value)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, str(value)))
         state = {name: {'running': False, 'cancel': False, 'logs': []}
                  for name in ('review', 'batch_review')}
-        for module in (core, routes, library):
+        for module in (core, library):
             stack.enter_context(patch.object(module, 'process_state', state))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state))
         for name in ('_task_claims', '_gpu_leases', '_saved_book_publications'):
             stack.enter_context(patch.object(core, name, {}))
         stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=False))
-        stack.enter_context(patch.object(routes, '_task_log_path', return_value=str(data / 'task.log')))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_task_log_path', return_value=str(data / 'task.log')))
         stack.enter_context(patch.object(routes, '_init_task_log', return_value=str(data / 'task.log')))
         stack.enter_context(patch('review_startup.get_failure_log_path', return_value=data / 'diagnostics.jsonl'))
         stack.enter_context(patch('review_startup.emit_diagnostic_log'))
@@ -193,7 +197,7 @@ class ReviewSaveAsSourceTests(unittest.TestCase):
                     self.bind(root, path, parent)
                 if cycle:
                     self.bind(root, chain[2], chain[1])
-                diagnostics = stack.enter_context(patch.object(spans.review, 'record_failure'))
+                diagnostics = stack.enter_context(patch.object(cliff_review_source_order, 'record_failure'))
                 reads = stack.enter_context(patch('script_selection_binding._read_source_snapshot',
                                                  wraps=_read_source_snapshot))
                 self.assertIsNone(spans.review.get_review_source_snapshot(
@@ -220,7 +224,7 @@ class ReviewSaveAsSourceTests(unittest.TestCase):
             self.bind(root, child, copy)
             with patch('generate_script.get_preprocessed_source', return_value=(raw, {})), \
                  patch('three_pass_generate.prepare_source_text', return_value=(variant, {})), \
-                 patch.object(spans.review, 'record_failure'):
+                 patch.object(cliff_review_source_order, 'record_failure'):
                 snapshot = spans.review.get_review_source_snapshot(str(root), str(copy),
                     copy.read_bytes(), parent_rows)
                 self.assertIsNotNone(snapshot)

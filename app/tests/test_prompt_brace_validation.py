@@ -25,6 +25,8 @@ from experimental_prompts import (
 )
 from routers import script as script_router
 from routers import system
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 I18N_DIR = Path(__file__).resolve().parent.parent / "static" / "i18n"
 
@@ -272,10 +274,10 @@ class PromptBraceValidationTests(unittest.TestCase):
                     (lambda c, s: (_ for _ in ()).throw(AssertionError("should refuse before admission")))
                     if fail_before_admission else (lambda c, s: (32768, None))
                 )
-                with patch.object(script_router, "DATA_DIR", str(root)), \
-                     patch.object(script_router, "CONFIG_PATH", str(cfg_path)), \
-                     patch.object(script_router, "SCRIPT_PATH", str(root / "script.json")), \
-                     patch.object(script_router, "get_three_pass_admission_context", admission_stub), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(cfg_path)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(root / "script.json")), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "get_three_pass_admission_context", admission_stub), \
                      patch.object(script_router, "check_global_gpu_lock"), \
                      patch.object(script_router, "build_generate_script_command", side_effect=HTTPException(299, "reached")):
                     try:
@@ -315,16 +317,16 @@ class PromptBraceValidationTests(unittest.TestCase):
                     (lambda r, c: (_ for _ in ()).throw(AssertionError("should refuse before job prep")))
                     if fail_before_jobs else (lambda r, c: [dict(fake_job)])
                 )
-                with patch.object(script_router, "DATA_DIR", str(root)), \
-                     patch.object(script_router, "CONFIG_PATH", str(cfg_path)), \
-                     patch.object(script_router, "get_batch_script_request_jobs", jobs_stub), \
-                     patch.object(script_router, "get_three_pass_admission_context", lambda c, s: (32768, None)):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(cfg_path)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "get_batch_script_request_jobs", jobs_stub), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "get_three_pass_admission_context", lambda c, s: (32768, None)):
                     return script_router.get_prepared_batch_script_jobs(req)
 
             # An unrelated problem keeps its own message in both quotes and auto modes,
             # even when the unused Step 1 preset itself raises ValueError in str.format().
             bad1_fmt_val = {"name": "old1v", "system_prompt": "S", "user_prompt": "Give {chunk:d}"}
-            with patch.object(script_router, "three_pass_refusal", side_effect=ValueError("no such narrator")):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", side_effect=ValueError("no such narrator")):
                 for preset in (bad1, bad1_fmt_val):
                     for seg_mode in ("quotes", "auto"):
                         for run in (run_single, run_batch):
@@ -332,7 +334,7 @@ class PromptBraceValidationTests(unittest.TestCase):
                                 result = run(seg_mode, clear_file, {"pass1_preset": preset["name"], "pass1_prompt_presets": [preset]})
                                 raise result
                             self.assertEqual("no such narrator", raised.exception.detail)
-            with patch.object(script_router, "get_batch_script_source_identity", side_effect=ValueError("not a file")):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "get_batch_script_source_identity", side_effect=ValueError("not a file")):
                 for seg_mode in ("quotes", "auto"):
                     with self.assertRaises(HTTPException) as raised:
                         run_batch(seg_mode, clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]})
@@ -465,7 +467,7 @@ const ctx = {console, document: {documentElement: {setAttribute(){}}, getElement
 vm.createContext(ctx);
 const run = c => vm.runInContext(c, ctx);
 run(fs.readFileSync(path.join(jsRoot, 'app-i18n.js'), 'utf8'));
-const core = fs.readFileSync(path.join(jsRoot, 'app-core.js'), 'utf8');
+const core = require(path.join(jsRoot, '../../tests/frontend_source.cjs')).readCoreSource(path.join(jsRoot, '..'));
 run(core.slice(core.indexOf('function formatServerValues('), core.indexOf('function setFieldFeedback(')));
 for (const loc of ['es-419', 'ja', 'zh-CN']) {
   const raw = JSON.parse(fs.readFileSync(path.join(i18nDir, `ui.${loc}.json`), 'utf8'));
@@ -590,18 +592,18 @@ process.stdout.write(JSON.stringify(out));
                     "first_person_narrator": None,
                 }
                 patchers = [
-                    patch.object(script_router, "DATA_DIR", str(root)),
-                    patch.object(script_router, "CONFIG_PATH", str(cfg_path)),
-                    patch.object(script_router, "get_batch_script_request_jobs", lambda r, c: [dict(fake_job)]),
-                    patch.object(script_router, "get_planned_request_context",
+                    patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)),
+                    patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(cfg_path)),
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_batch_script_request_jobs", lambda r, c: [dict(fake_job)]),
+                    patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context",
                                  lambda c: {"parallel": 1, "context": 32768, "known": True}),
                 ]
                 if preflight_side_effect is not None:
-                    patchers.append(patch.object(script_router, "build_batch_script_preflight",
+                    patchers.append(patch_family(SCRIPT_ROUTER_FAMILY, "build_batch_script_preflight",
                                                  side_effect=preflight_side_effect))
                 with TestClient(app, raise_server_exceptions=False) as client:
                     for p in patchers:
-                        p.start()
+                        p.__enter__()
                     try:
                         return client.post(
                             "/api/generate_script/batch/preflight",
@@ -609,7 +611,7 @@ process.stdout.write(JSON.stringify(out));
                         )
                     finally:
                         for p in reversed(patchers):
-                            p.stop()
+                            p.__exit__(None, None, None)
 
             refusal_cases = (
                 ("step3_json_key_error", "quotes", clear_file,

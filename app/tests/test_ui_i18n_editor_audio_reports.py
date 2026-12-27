@@ -270,7 +270,12 @@ class EditorAudioKeyingTests(unittest.TestCase):
         )
         for name, needle in expectations:
             with self.subTest(file=name, needle=needle):
-                self.assertIn(needle, (STATIC / 'js' / name).read_text(encoding='utf-8'))
+                if name == 'app-core.js':
+                    from tests.frontend_source import read_core_source
+                    content = read_core_source(STATIC)
+                else:
+                    content = (STATIC / 'js' / name).read_text(encoding='utf-8')
+                self.assertIn(needle, content)
 
 
 if __name__ == '__main__':

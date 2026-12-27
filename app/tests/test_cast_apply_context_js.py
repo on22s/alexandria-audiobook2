@@ -3,13 +3,15 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+from tests.frontend_source import build_frontend_js_dir
+STATIC = Path(__file__).resolve().parent.parent / 'static'
+SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class CastApplyContextJsTests(unittest.TestCase):
     def test_both_dialogs_say_that_saved_voices_stay(self):
         source = SOURCE.read_text(encoding='utf-8')
-        catalog = json.loads((SOURCE.parent.parent / 'i18n/ui.en.json').read_text(encoding='utf-8'))
+        catalog = json.loads((STATIC / 'i18n/ui.en.json').read_text(encoding='utf-8'))
         for key in ('safety.voice.cast_apply_note2', 'safety.voice.cast_bulk_note2'):
             with self.subTest(key):
                 self.assertIn('Their saved candidates are kept', catalog[key])

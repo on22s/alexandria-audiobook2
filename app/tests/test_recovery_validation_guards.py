@@ -26,6 +26,8 @@ from utils import atomic_json_write
 
 from tests.test_recovery_validation_matrix import (
     SOURCE, _ARTIFACT, _Harness, _config, _digest, _factory, _payloads, _write_artifact)
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class AdmissionGapRaces(unittest.TestCase):
@@ -154,12 +156,10 @@ root, boundary, appdir = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 sys.path.insert(0, appdir)
 from routers import script
 import core
-script.DATA_DIR = str(root)
-script.SCRIPT_PATH = str(root / 'annotated_script.json')
-script.CONFIG_PATH = str(root / 'config.json')
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 states = {'script': {'running': False, 'logs': [], 'cancel': False}}
 core.process_state = states
-script.process_state = states
 core._task_claims = {}
 core._gpu_leases = {}
 original = script.apply_book_state_locked
@@ -171,19 +171,22 @@ def publisher(*args, **kwargs):
         os._exit(92)
     return result
 patches = [
-    patch.object(script, 'apply_book_state_locked', side_effect=publisher),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=publisher),
     patch.object(script, 'check_global_gpu_lock'),
-    patch.object(script, 'get_active_reasoning_effort', return_value=None),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None),
     patch.object(script, 'reserve_background_task', return_value='a' * 32),
     patch.object(script, 'register_claimed_background_task', lambda *a, **kw: None),
     patch.object(core, 'process_state', states),
-    patch.object(script, 'process_state', states),
+    patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states),
     patch.object(core, '_task_claims', {'script': {'id': 'a' * 32, 'phase': 'pending'}}),
     patch.object(core, '_gpu_leases', {}),
     patch.object(core, 'acquire_gpu_lock', return_value=None),
 ]
 for item in patches:
-    item.start()
+    item.__enter__()
 script.start_script_generation(script.BackgroundTasks(), str(root / 'book.txt'), None)
 raise AssertionError('publication boundary was never reached')
 '''
@@ -196,12 +199,10 @@ root, boundary, appdir, entries = Path(sys.argv[1]), sys.argv[2], sys.argv[3], j
 sys.path.insert(0, appdir)
 from routers import script
 import core
-script.DATA_DIR = str(root)
-script.SCRIPT_PATH = str(root / 'annotated_script.json')
-script.CONFIG_PATH = str(root / 'config.json')
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 states = {'script': {'running': False, 'logs': [], 'cancel': False}}
 core.process_state = states
-script.process_state = states
 receipt = script.run_spec_receipt.load_receipt(str(root))
 state = json.loads((root / 'state.json').read_text())
 snapshot = {'receipt_sha256': receipt['sha256'],
@@ -218,7 +219,11 @@ def publisher(*args, **kwargs):
     if boundary == 'recovery-after':
         os._exit(94)
     return result
-with patch.object(script, 'apply_book_state_locked', side_effect=publisher):
+with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
+     patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+     patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')), \
+     patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states), \
+     patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=publisher):
     script.apply_manual_recovery(entries, 'manual',
                                  admission_selection=state.get('script_generation_selection'),
                                  admission_snapshot=snapshot)
@@ -316,11 +321,11 @@ class ProcessDeathMatrix(unittest.TestCase):
                     self.assertNotEqual(before[0], after[0])
                     app = FastAPI()
                     app.include_router(script.router)
-                    with patch.object(script, 'SCRIPT_PATH', str(harness.script_path)), \
-                            patch.object(script, 'DATA_DIR', str(harness.root)), \
-                            patch.object(script, 'CONFIG_PATH',
+                    with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(harness.script_path)), \
+                            patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(harness.root)), \
+                            patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH',
                                          str(harness.root / 'config.json')), \
-                            patch.object(script, 'process_state', harness.states):
+                            patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', harness.states):
                         with TestClient(app) as client:
                             detail = client.get('/api/generate_script/recovery/detail')
                     self.assertEqual(200, detail.status_code)

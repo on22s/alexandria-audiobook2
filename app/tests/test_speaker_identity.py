@@ -26,6 +26,7 @@ from speaker_identity import (build_speaker_consistency_report,
                               _main_identity_key,
                               _is_extended_person_name, _is_identity_mark,
                               _uncertain_candidates)
+import ruijerd_script_recovery_admission
 
 
 def _entry(speaker):
@@ -1707,6 +1708,7 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
     def test_review_dedupe_merges_a_fold_pair_in_both_directions(self):
         from unittest import mock
         import review_script
+        import cliff_speaker_dedupe
         for index, alias, canonical in (
                 (0, "JOSÉ", "JOSE"), (1, "JOSE", "JOSÉ")):
             with self.subTest(alias=alias, canonical=canonical):
@@ -1714,7 +1716,7 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
                            {"speaker": "JOSE", "text": "Good morning to you."},
                            {"speaker": "ALICE", "text": "Hi."}]
                 with contextlib.redirect_stdout(io.StringIO()), \
-                        mock.patch.object(review_script, "call_llm_for_object",
+                        mock.patch.object(cliff_speaker_dedupe, "call_llm_for_object",
                                           return_value={alias: canonical}):
                     mapping, renamed, changes = review_script.dedupe_speakers(
                         None, "CPU stand-in", entries)
@@ -1895,10 +1897,11 @@ class SilentLabelSiteBranchTests(unittest.TestCase):
     def test_review_dedupe_drops_a_silent_only_alias_target(self):
         from unittest import mock
         import review_script
+        import cliff_speaker_dedupe
         entries = [{"speaker": "ALICE", "text": "Hello."},
                    {"speaker": "BOB", "text": "Hi."}]
         with contextlib.redirect_stdout(io.StringIO()), \
-                mock.patch.object(review_script, "call_llm_for_object",
+                mock.patch.object(cliff_speaker_dedupe, "call_llm_for_object",
                                   return_value={"ALICE": "\u200b"}):
             mapping, renamed, changes = review_script.dedupe_speakers(
                 None, "CPU stand-in", entries)
@@ -1907,8 +1910,8 @@ class SilentLabelSiteBranchTests(unittest.TestCase):
         self.assertEqual([], changes)
 
     def test_speaker_samples_drop_a_silent_only_speaker(self):
-        import review_script
-        samples = review_script._collect_speaker_samples([
+        import cliff_speaker_dedupe
+        samples = cliff_speaker_dedupe._collect_speaker_samples([
             {"speaker": "\u200b", "text": "Hidden."},
             {"speaker": "ALICE", "text": "Hello."},
         ])
@@ -2084,7 +2087,8 @@ class UnifiedSpeakerEmptinessTests(unittest.TestCase):
                 self.assertFalse(field_report["passed"])
                 self.assertIn("invalid_field",
                               [f["code"] for f in field_report["findings"]])
-                samples = review_script._collect_speaker_samples([
+                import cliff_speaker_dedupe
+                samples = cliff_speaker_dedupe._collect_speaker_samples([
                     {"speaker": label, "text": "Hidden."},
                     {"speaker": "ALICE", "text": "Hello."},
                 ])
@@ -2145,7 +2149,7 @@ class UnifiedSpeakerEmptinessTests(unittest.TestCase):
                 from fastapi import HTTPException
                 from routers import script as script_router
                 with self.assertRaises(HTTPException):
-                    script_router._ensure_failed_unit_shape({
+                    ruijerd_script_recovery_admission._ensure_failed_unit_shape({
                         "failed": {
                             "pass": "attribute",
                             "entries": [{"type": "SPOKEN", "text": "Hello."}],

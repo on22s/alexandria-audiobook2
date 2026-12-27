@@ -2,10 +2,11 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 class VoiceStateLoadFeedbackJsTests(unittest.TestCase):
     def test_busy_retry_edits_and_book_ownership(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
+        source=(build_frontend_js_dir() / 'app-core.js')
         script=r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');let resolve,reject,calls=0;const messages=[];const choice={value:'main'};const target={innerHTML:'',isConnected:true,querySelectorAll:()=>[choice]};const card={dataset:{voice:'Alice /'},isConnected:true,querySelector:()=>target};const button={disabled:false,attrs:{},closest:()=>card,setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];}};
 const c={currentBookFilename:'A',window:{},console:{debug(){}},escapeHtml:value=>String(value),showToast:m=>messages.push(m),renderVoiceStateRows:data=>'rendered '+data.marker,API:{get:url=>{assert.strictEqual(url,'/api/voices/Alice%20%2F/state_timeline');calls++;return new Promise((r,j)=>{resolve=r;reject=j;});}}};vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]]));const a=s.indexOf('const pendingVoiceStateLoads =');vm.runInContext(s.slice(a,s.indexOf('async function applyVoiceStates(',a)),c);

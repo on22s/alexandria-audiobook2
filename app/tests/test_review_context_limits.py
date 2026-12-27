@@ -11,13 +11,14 @@ from pathlib import Path
 import unittest
 
 import review_script
+from tests.frontend_source import build_frontend_js_dir
 
 APP = Path(__file__).resolve().parent.parent
 
 
 class ReviewContextLimitTests(unittest.TestCase):
     def test_js_context_table_matches_the_python_constants(self):
-        source = (APP / 'static/js/app-core.js').read_text(encoding='utf-8')
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         match = re.search(r'const REVIEW_CONTEXT_MODES = \{(.*?)\n        \};', source, re.S)
         self.assertIsNotNone(match, 'a single JS limit/default table must exist')
         body = match.group(1)

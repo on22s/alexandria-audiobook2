@@ -26,6 +26,9 @@ from three_pass_generate import (get_prepared_source, get_segment_chunk_records,
                                  three_pass_checkpoint_path, three_pass_fingerprint,
                                  three_pass_manifest_path, validate_three_pass_checkpoint)
 from utils import atomic_json_write
+import ruijerd_script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 SOURCE = ('"Where is he?" asked Holmes. "Gone," said I. Sherlock Holmes frowned and '
           'looked at the door for a long moment before he spoke again.')
@@ -60,7 +63,7 @@ def _write_run_receipt(tmp, source_text, options=None, *, with_receipt=True):
         return
     prepared, _ = get_prepared_source(
         book, state['script_generation_options'].get('strip_front_matter'), owning_root=tmp)
-    with patch.object(script_module, 'CONFIG_PATH', os.path.join(tmp, 'config.json')):
+    with patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', os.path.join(tmp, 'config.json')):
         receipt = script_module.resolve_authoritative_run_spec(
             prepared, book, state['script_generation_options'], selection,
             state.get('script_generation_run_id'))
@@ -118,7 +121,7 @@ def _write_fingerprinted_attribute_run(tmp, source_text, entries, roster=('HOLME
     chunk_texts = [row['text'] for row in script_module._get_admitted_chunk_records(prepared, receipt['spec'])]
     resolutions = [
         label or 'clean' for label in get_step1_quote_resolutions(
-            chunk_texts, script_module.get_spec_segment_controls(receipt['spec']), done)
+            chunk_texts, ruijerd_script_recovery_admission.get_spec_segment_controls(receipt['spec']), done)
     ]
     atomic_json_write({
         'fingerprint': fingerprint, 'run_id': receipt['run_id'],
@@ -220,7 +223,7 @@ def _write_fingerprinted_pass_run(tmp, pass_name):
         chunk_texts = [row['text'] for row in script_module._get_admitted_chunk_records(prepared, receipt['spec'])]
         resolutions = [
             label or 'clean' for label in get_step1_quote_resolutions(
-                chunk_texts, script_module.get_spec_segment_controls(receipt['spec']), 1)
+                chunk_texts, ruijerd_script_recovery_admission.get_spec_segment_controls(receipt['spec']), 1)
         ]
     atomic_json_write({'fingerprint': fingerprint, 'run_id': receipt['run_id'],
                        'run_spec_sha256': receipt['sha256'], 'status': 'failed',
@@ -362,15 +365,15 @@ class RecoveryTests(unittest.TestCase):
             state=copy.deepcopy(core.process_state)
             for value in state.values():value['running']=False
 
-            with patch.object(script_module, "SCRIPT_PATH", script_path), \
-                 patch.object(script_module, "DATA_DIR", tmp), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(core, "DATA_DIR", tmp), \
-                 patch.object(script_module, "three_pass_refusal", return_value=None), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None), \
                  patch.object(script_module, "check_global_gpu_lock"), \
-                 patch.object(script_module, "get_active_reasoning_effort", return_value=None), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
                  patch.object(script_module, "build_generate_script_command", return_value=["run"]), \
-                 patch.object(script_module, "file_lock", side_effect=tracking_lock), \
-                 patch.object(core, "claim_gpu_task", side_effect=claim) as claimed,                  patch.object(core, "process_state", state),                  patch.object(script_module, "process_state", state),                  patch.object(core, "_task_claims", {}),                  patch.object(core, "_gpu_leases", {}),                  patch.object(core, "acquire_gpu_lock", return_value=None):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", side_effect=tracking_lock), \
+                 patch.object(core, "claim_gpu_task", side_effect=claim) as claimed,                  patch.object(core, "process_state", state),                  patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state),                  patch.object(core, "_task_claims", {}),                  patch.object(core, "_gpu_leases", {}),                  patch.object(core, "acquire_gpu_lock", return_value=None):
                 try:
                     script_module.start_script_generation(
                         script_module.BackgroundTasks(), os.path.join(tmp, "book.txt"), None)
@@ -399,9 +402,9 @@ class RecoveryTests(unittest.TestCase):
 
             try:
                 state["running"] = False
-                with patch.object(script_module, "SCRIPT_PATH", script_path), \
-                     patch.object(script_module, "DATA_DIR", tmp), \
-                     patch.object(script_module, "file_lock",
+                with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "file_lock",
                                   side_effect=generation_claimed_while_waiting):
                     with self.assertRaises(HTTPException) as raised:
                         script_module.apply_manual_recovery([], "manual")
@@ -414,10 +417,10 @@ class RecoveryTests(unittest.TestCase):
     def _run(self, fn, *args, writer=_write_failed_run):
         with tempfile.TemporaryDirectory() as tmp:
             script_path = writer(tmp)
-            with patch.object(script_module, "SCRIPT_PATH", script_path), \
-                 patch.object(script_module, "DATA_DIR", tmp), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(core, "DATA_DIR", tmp), \
-                 patch.object(script_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", os.path.join(tmp, "config.json")):
                 script_module.process_state["script"]["running"] = False
                 try:
                     result = asyncio.run(fn(*args))
@@ -556,9 +559,9 @@ class RecoveryTests(unittest.TestCase):
             previous = script_module.process_state["script"]["running"]
             script_module.process_state["script"]["running"] = False
             try:
-                with patch.object(script_module, "SCRIPT_PATH", script_path), \
-                     patch.object(script_module, "DATA_DIR", tmp), \
-                     patch.object(script_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", os.path.join(tmp, "config.json")):
                     with TestClient(app) as client:
                         url = "/api/generate_script/" + route
                         if method == 'get':
@@ -1034,9 +1037,9 @@ class RecoveryTests(unittest.TestCase):
             checkpoint_path = three_pass_checkpoint_path(path)
             before = open(checkpoint_path, 'rb').read()
             script_module.process_state['script']['running'] = False
-            with patch.object(script_module, 'SCRIPT_PATH', path), \
-                 patch.object(script_module, 'DATA_DIR', tmp), \
-                 patch.object(script_module, 'CONFIG_PATH', os.path.join(tmp, 'config.json')):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', path), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', os.path.join(tmp, 'config.json')):
                 with self.assertRaises(HTTPException) as raised:
                     script_module.apply_manual_recovery(
                         [{'n': 0, 'speaker': 'HOLMES'},
@@ -1269,7 +1272,7 @@ class RecoveryTests(unittest.TestCase):
         substituted = json.dumps([{"name": "HOLMES", "aliases": ["FUTURE_ME"]}]).encode('utf-8')
         def setup(tmp):
             Path(os.path.join(tmp, 'script_run_cast.json')).write_bytes(substituted)
-        with patch.object(script_module, 'get_file_sha256',
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_file_sha256',
                           return_value=hashlib.sha256(cast).hexdigest()):
             response, checkpoint_before, checkpoint_after, manifest_before, manifest_after = self._inject_http([
                 {"n": 0, "speaker": "SHERLOCK"},
@@ -1704,7 +1707,7 @@ class RecoveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "instruct LLM unavailable"):
                     three_pass.run_three_pass(
                         client, "m", source,
-                        script_module.LLMGenParams(max_tokens=500, delivery_direction="gaps"),
+                        ruijerd_script_recovery_admission.LLMGenParams(max_tokens=500, delivery_direction="gaps"),
                         chunk_size=6000,
                         cast=_load_orchestration_fixture_cast(("ANNA",)),
                         output_path=output)
@@ -1717,8 +1720,8 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(409, exc.status_code)
         with tempfile.TemporaryDirectory() as tmp:
             script_path = _write_failed_run(tmp)
-            with patch.object(script_module, "SCRIPT_PATH", script_path), \
-                 patch.object(script_module, "DATA_DIR", tmp):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp):
                 script_module.process_state["script"]["running"] = True
                 try:
                     with self.assertRaises(HTTPException) as ctx:
@@ -1867,7 +1870,7 @@ class GenerateScriptStateTests(unittest.TestCase):
         cases = (b'{"input_file_path":', b'[]', b'["book.txt"]', b'null', b'true',
                  b'7', b'"book.txt"', b'{}', b'{"input_file_path": ""}')
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(script_module, 'DATA_DIR', tmp), \
+             patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
              patch.object(script_module, 'start_script_generation') as dispatch, \
              TestClient(api, raise_server_exceptions=False) as client:
             state = Path(tmp)/'state.json'
@@ -1887,7 +1890,7 @@ class GenerateScriptStateTests(unittest.TestCase):
         api = FastAPI()
         api.include_router(script_module.router)
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(script_module, 'DATA_DIR', tmp), \
+             patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
              patch.object(script_module, 'start_script_generation',
                           return_value={'status': 'started', 'task_claim_id': 'a' * 32}) as dispatch, \
              TestClient(api) as client:

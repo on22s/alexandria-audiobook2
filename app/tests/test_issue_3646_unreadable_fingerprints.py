@@ -21,6 +21,8 @@ from routers import script
 from tests.test_issue_3645_3646_checkpoint_markers import (GATES, HARBOR, NATIVE, SavedRunTestCase, _get_marked,
                                                            _get_model, _get_params, _Stop)
 from tests.test_recovery_validation_matrix import _config, _Harness
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 HASH = "a" * 64
 ABSENT = object()
@@ -266,8 +268,8 @@ class UnreadableFingerprintTests(SavedRunTestCase):
         run_worker()
         saved = self.get_saved(output)
         self.assertEqual(1, saved["chunks_done"])
-        with patch.object(script, "UPLOADS_DIR", str(harness.root)), \
-                patch.object(script, "SCRIPTS_DIR", str(harness.root)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(harness.root)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", str(harness.root)):
             for label in ONE_OF_EACH:
                 with self.subTest(fingerprint=label):
                     self.save_changed(saved, DAMAGED[label], output)

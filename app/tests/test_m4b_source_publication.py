@@ -21,6 +21,8 @@ from routers import editor, script
 import core
 from tests.test_m4b_cover_admission import get_cover_tool_timeout, image_bytes
 from tests.test_upload_publication_source import epub, TEXT
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class M4bSourcePublicationTests(unittest.TestCase):
@@ -220,7 +222,7 @@ class M4bSourcePublicationTests(unittest.TestCase):
     def test_http_source_choice_uses_real_task_admission_result_and_clears_claims(self):
         with self.fixture() as (root, manager, _), task_fixture.ExportTaskResultTests().fixture() as (_, states, client):
             choice = self.selection(root)
-            with patch.object(core, 'DATA_DIR', str(root)), patch.object(script, 'DATA_DIR', str(root)), \
+            with patch.object(core, 'DATA_DIR', str(root)), patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
                     patch.object(editor, 'DATA_DIR', str(root)), patch.object(editor, 'project_manager', manager):
                 started = time.monotonic()
                 response = client.post('/api/merge_m4b', json={'title': 'HTTP entered title', 'author': '',

@@ -27,6 +27,8 @@ import core
 from generate_script import LLMGenParams
 import review_script
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 # Pin both spellings of the default (entries, 4) to the same response contract.
@@ -191,18 +193,18 @@ class ContextRouteTests(unittest.TestCase):
             api.include_router(script.router)
             with ExitStack() as stack:
                 stack.enter_context(redirect_stdout(io.StringIO()))
-                for module in (core, script):
-                    stack.enter_context(patch.object(module, 'process_state', state))
+                stack.enter_context(patch.object(core, 'process_state', state))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state))
                 stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
                 stack.enter_context(patch.object(core, '_gpu_leases', {}))
                 stack.enter_context(patch.object(core, '_task_claims', {}))
                 stack.enter_context(patch.object(core, '_saved_book_publications', {}))
                 stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=False))
-                stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(source)))
-                stack.enter_context(patch.object(script, 'CONFIG_PATH', str(config)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(source)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(config)))
                 stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
-                stack.enter_context(patch.object(script, 'DATA_DIR', tmp))
-                stack.enter_context(patch.object(script, 'SCRIPTS_DIR', str(scripts_dir)))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts_dir)))
                 stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))
                 stack.enter_context(patch.object(script, '_init_task_log', return_value=None))
                 stack.enter_context(patch.object(script, '_write_batch_review_report', return_value=None))

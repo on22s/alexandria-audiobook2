@@ -16,8 +16,8 @@ REVIEWED_READERS = {
         routers/editor.py:_get_current_readalong_identity routers/editor.py:_validated_epub_bytes*2
         routers/script.py:_snapshot_script_sync
         routers/script.py:_is_completed_other_selection_checkpoint routers/script.py:start_script_generation*3
-        routers/script.py:generate_script routers/script.py:ensure_script_recovery_response
-        routers/script.py:_read_failure_admission routers/script.py:_read_script_retry_state
+        routers/script.py:generate_script ruijerd_script_recovery_admission.py:ensure_script_recovery_response
+        ruijerd_script_recovery_admission.py:_read_failure_admission routers/script.py:_read_script_retry_state
         routers/script.py:_cancel_admitted_script routers/script.py:get_current_cast_list_target
         routers/script.py:start_book_preflight routers/voices.py:get_validated_voice_changes
         script_recovery_facts.py:is_checkpoint_from_different_source
@@ -28,7 +28,7 @@ REVIEWED_READERS = {
         alias_registry_apply.py:get_alias_reasons
         """,
     "the caller handled RecursionError with the same answer before": """
-        review_script.py:_remap_voice_config routers/script.py:_read_annotated_script_comparison
+        cliff_speaker_dedupe.py:_remap_voice_config routers/script.py:_read_annotated_script_comparison
         routers/voice_library.py:_read_saved_book_voices routers/voice_library.py:_get_saved_script_counts
         script_recovery_facts.py:get_saved_script_recovery_manifest
         """,

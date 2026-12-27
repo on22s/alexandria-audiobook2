@@ -10,6 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import core
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class BatchPathIdentityTests(unittest.TestCase):
@@ -20,9 +22,9 @@ class BatchPathIdentityTests(unittest.TestCase):
                     (Path(tmp) / name).write_text('Receipt is not source text.')
                     app = FastAPI()
                     app.include_router(script.router)
-                    with patch.object(script, 'UPLOADS_DIR', tmp), \
-                         patch.object(script, 'three_pass_refusal', return_value=None), \
-                         patch.object(script, 'build_batch_script_preflight', return_value={'workers': 1}), \
+                    with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', tmp), \
+                         patch_family(SCRIPT_ROUTER_FAMILY, 'three_pass_refusal', return_value=None), \
+                         patch_family(SCRIPT_ROUTER_FAMILY, 'build_batch_script_preflight', return_value={'workers': 1}), \
                          patch.object(script, 'schedule_claimed_background_task') as claim, \
                          TestClient(app, raise_server_exceptions=False) as client:
                         response = client.post('/api/generate_script/batch/' + route,
@@ -40,16 +42,16 @@ class BatchPathIdentityTests(unittest.TestCase):
                     (root/'folder_book.txt').write_text('Wrong transformed source.')
                     (root/'book.txt').mkdir()
                     app=FastAPI();app.include_router(script.router)
-                    with patch.object(script,'UPLOADS_DIR',tmp), \
-                         patch.object(script,'three_pass_refusal',return_value=None), \
-                         patch.object(script,'build_batch_script_preflight',return_value={'workers':1}), \
+                    with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp), \
+                         patch_family(SCRIPT_ROUTER_FAMILY,'three_pass_refusal',return_value=None), \
+                         patch_family(SCRIPT_ROUTER_FAMILY,'build_batch_script_preflight',return_value={'workers':1}), \
                          patch.object(script,'schedule_claimed_background_task') as claim, \
                          TestClient(app,raise_server_exceptions=False) as client:
                         response=client.post('/api/generate_script/batch/'+route,json={'tasks':[{'filename':name}]})
                     self.assertEqual(400,response.status_code,response.text);claim.assert_not_called()
 
     def test_existing_regular_unicode_and_space_names_and_epub_fallback_resolve_exactly(self):
-        with tempfile.TemporaryDirectory() as tmp,patch.object(script,'UPLOADS_DIR',tmp):
+        with tempfile.TemporaryDirectory() as tmp,patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp):
             root=Path(tmp)
             for name in ('book.txt','日本語 book.md','converted.txt'):(root/name).write_text('Source text.')
             for name in ('book.txt','日本語 book.md'):
@@ -75,7 +77,7 @@ class BatchPathIdentityTests(unittest.TestCase):
                                          (core,'_task_claims',{}),(core,'_gpu_leases',{}),
                                          (script,'SCRIPTS_DIR',str(library)),(script,'REPORTS_DIR',str(reports)),
                                          (script,'ROOT_DIR',tmp),(script,'CHARACTER_ALIASES_PATH',str(root/'aliases.json'))):
-                    stack.enter_context(patch.object(owner,name,value))
+                    stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
                 stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
                 stack.enter_context(patch.object(core,'llm_is_on_this_gpu',return_value=True))
                 stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))

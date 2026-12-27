@@ -21,9 +21,10 @@ from routers import voices
 from tests.test_voice_candidate_page_save import DESIGNED, LINES, VoicesPageCase
 from tests.test_voice_design_text_range import state_book
 from tests.test_voice_page_unedited_save import FinishedBookCase, PRESET
+from tests.frontend_source import build_frontend_js_dir
 
 APP_DIR = Path(__file__).resolve().parent.parent
-CORE_JS = APP_DIR / "static" / "js" / "app-core.js"
+CORE_JS = (build_frontend_js_dir() / 'app-core.js')
 I18N_DIR = APP_DIR / "static" / "i18n"
 PAGE_FIXTURE = Path(__file__).resolve().with_name("voice_card_page_save_fixture.js")
 

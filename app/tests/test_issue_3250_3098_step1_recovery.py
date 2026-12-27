@@ -22,6 +22,10 @@ from generation_completion import get_generation_completion_error
 from pass_quality import split_outer_quote_regions
 from routers import script
 from utils import atomic_json_write
+import ruijerd_script_recovery_admission
+import ruijerd_skip_source_check
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 PARA_A = (
@@ -271,26 +275,26 @@ class _Step1CancelHarness:
                 claim["phase"] = "done"
 
         self.patches = [
-            patch.object(script, "DATA_DIR", str(self.root)),
-            patch.object(script, "SCRIPT_PATH", str(self.script_path)),
-            patch.object(script, "CONFIG_PATH", str(self.root / "config.json")),
+            patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(self.script_path)),
+            patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(self.root / "config.json")),
             patch.object(script, "check_global_gpu_lock"),
-            patch.object(script, "get_active_reasoning_effort", return_value=None),
+            patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None),
             patch.object(script, "reserve_background_task", side_effect=reserve),
             patch.object(script, "register_claimed_background_task", side_effect=register),
             patch.object(core, "process_state", self.states),
-            patch.object(script, "process_state", self.states),
+            patch_family(SCRIPT_ROUTER_FAMILY, "process_state", self.states),
             patch.object(core, "_task_claims", {}),
             patch.object(core, "_gpu_leases", {}),
             patch.object(core, "acquire_gpu_lock", return_value=None),
             patch.object(worker, "get_runtime_data_dir", return_value=str(self.root)),
         ]
         for item in self.patches:
-            item.start()
+            item.__enter__()
 
     def close(self):
         for item in reversed(self.patches):
-            item.stop()
+            item.__exit__(None, None, None)
         self.tmp.cleanup()
 
     def run_and_cancel(self, responder, *, cancel_after_chunks=1):
@@ -356,7 +360,7 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
                 self.addCleanup(harness.close)
                 receipt, checkpoint, cancelled = harness.run_and_cancel(responder, cancel_after_chunks=1)
                 self.assertEqual(2, receipt["chunk_count"])
-                self.assertFalse(script.get_spec_auto_quote_policy(receipt["spec"]))
+                self.assertFalse(ruijerd_script_recovery_admission.get_spec_auto_quote_policy(receipt["spec"]))
                 self.assertTrue(cancelled)
                 self.assertEqual(1, checkpoint["chunks_done"])
                 self.assertEqual([expected_res], checkpoint["resolutions"])
@@ -468,11 +472,11 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
             refusals = []
             real_record = script.record_recovery_refusal
 
-            def spy(kind, field, expected=script._NOT_COMPARED, found=script._NOT_COMPARED):
+            def spy(kind, field, expected=ruijerd_skip_source_check._NOT_COMPARED, found=ruijerd_skip_source_check._NOT_COMPARED):
                 refusals.append((kind, field))
                 return real_record(kind, field, expected, found)
 
-            with patch.object(script, "record_recovery_refusal", side_effect=spy):
+            with patch_family(SCRIPT_ROUTER_FAMILY, "record_recovery_refusal", side_effect=spy):
                 with self.assertRaises(HTTPException) as caught:
                     script.ensure_script_recovery_response()
             self.assertEqual(409, caught.exception.status_code)
@@ -572,11 +576,11 @@ def _refusal_fields(harness, checkpoint):
     refusals = []
     real_record = script.record_recovery_refusal
 
-    def spy(kind, field, expected=script._NOT_COMPARED, found=script._NOT_COMPARED):
+    def spy(kind, field, expected=ruijerd_skip_source_check._NOT_COMPARED, found=ruijerd_skip_source_check._NOT_COMPARED):
         refusals.append(field)
         return real_record(kind, field, expected, found)
 
-    with patch.object(script, "record_recovery_refusal", side_effect=spy):
+    with patch_family(SCRIPT_ROUTER_FAMILY, "record_recovery_refusal", side_effect=spy):
         try:
             response = script.ensure_script_recovery_response()
         except HTTPException as error:
@@ -691,9 +695,9 @@ class Step1RecoveryEvidenceTests(unittest.TestCase):
         prepared, _ = script.get_prepared_source(
             str(harness.source), (state.get("script_generation_options") or {}).get("strip_front_matter"),
             owning_root=str(harness.root))
-        chunk_texts = script._admitted_chunk_texts(prepared, receipt["spec"])
+        chunk_texts = ruijerd_script_recovery_admission._admitted_chunk_texts(prepared, receipt["spec"])
         expected = worker.get_step1_quote_resolutions(
-            chunk_texts, script.get_spec_segment_controls(receipt["spec"]), checkpoint["chunks_done"])
+            chunk_texts, ruijerd_script_recovery_admission.get_spec_segment_controls(receipt["spec"]), checkpoint["chunks_done"])
         self.assertEqual([None, "quote_presegmented", None], expected)
         self.assertEqual([], _refusal_fields(harness, checkpoint))
 
@@ -767,7 +771,7 @@ class Step1RecoveryEvidenceTests(unittest.TestCase):
         dropped["segmented"][-1]["text"] = _drop_words(dropped["segmented"][-1]["text"], 5, 6)
         self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, dropped))
         self.assertEqual({"literal_source_preserving": True},
-                         {key: value for key, value in script.get_spec_segment_controls(receipt["spec"]).items()
+                         {key: value for key, value in ruijerd_script_recovery_admission.get_spec_segment_controls(receipt["spec"]).items()
                           if key == "literal_source_preserving"})
         # The run's options decide, as they do for the resumed worker, even
         # where the spec's params record the other value.
@@ -777,7 +781,7 @@ class Step1RecoveryEvidenceTests(unittest.TestCase):
                 spec["params"]["literal_source_preserving"] = in_params
                 spec["options"]["literal_source_preserving"] = in_options
                 self.assertIs(in_options, worker.is_spec_literal_source_preserving(spec))
-                self.assertIs(in_options, script.get_spec_segment_controls(spec)["literal_source_preserving"])
+                self.assertIs(in_options, ruijerd_script_recovery_admission.get_spec_segment_controls(spec)["literal_source_preserving"])
 
     def test_without_a_recomputed_quote_decision_only_exact_rows_match(self):
         # Proves: the gate path needs the caller's per-chunk quote decision. A
@@ -1014,11 +1018,11 @@ class Step1SystemBracketHolderGateTests(unittest.TestCase):
         refusals = []
         real_record = script.record_recovery_refusal
 
-        def spy(kind, field, expected=script._NOT_COMPARED, found=script._NOT_COMPARED):
+        def spy(kind, field, expected=ruijerd_skip_source_check._NOT_COMPARED, found=ruijerd_skip_source_check._NOT_COMPARED):
             refusals.append(field)
             return real_record(kind, field, expected, found)
 
-        with patch.object(script, "record_recovery_refusal", side_effect=spy):
+        with patch_family(SCRIPT_ROUTER_FAMILY, "record_recovery_refusal", side_effect=spy):
             with self.assertRaises(HTTPException) as caught:
                 script.ensure_script_recovery_response()
         self.assertEqual(409, caught.exception.status_code)
@@ -1334,8 +1338,8 @@ class ManualRecoveryAgreementTests(unittest.TestCase):
         rows = [{"type": "NARRATOR", "text": original["failed"]["source"]}]
         token = script.get_script_recovery_token(collected)
         real_pair = script.ensure_recovery_identity_pair
-        with patch.object(script, "_load_failed_checkpoint", return_value=collected), \
-                patch.object(script, "ensure_recovery_identity_pair",
+        with patch_family(SCRIPT_ROUTER_FAMILY, "_load_failed_checkpoint", return_value=collected), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "ensure_recovery_identity_pair",
                              side_effect=lambda *_args, **kwargs: real_pair(
                                  original, *(_args[1:]), **kwargs)):
             result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
@@ -1554,7 +1558,7 @@ class ManualRecoveryAgreementTests(unittest.TestCase):
             command = harness.scheduled[-1][4]
             receipt = script.run_spec_receipt.load_receipt_file(
                 command[command.index("--run-spec-receipt") + 1])
-            controls = script.get_spec_segment_controls(receipt["spec"])
+            controls = ruijerd_script_recovery_admission.get_spec_segment_controls(receipt["spec"])
             chunk = checkpoint["failed"]["source"]
             self.assertEqual([None], worker.get_step1_quote_resolutions([chunk], controls))
             analysis = pass_quality.classify_lexical_quote_regions(
@@ -1601,17 +1605,17 @@ class ManualRecoveryLegacyGateTests(unittest.TestCase):
         return root, script_path
 
     def _apply(self, root, script_path, rows, *, extra_patches=()):
-        with patch.object(script, "SCRIPT_PATH", script_path), \
-                patch.object(script, "DATA_DIR", str(root)), \
-                patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", script_path), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                 patch.dict(script.process_state["script"], {"running": False}):
             for item in extra_patches:
-                item.start()
+                item.__enter__()
             try:
                 return script.apply_manual_recovery(rows, "manual")
             finally:
                 for item in reversed(extra_patches):
-                    item.stop()
+                    item.__exit__(None, None, None)
 
     def test_older_lexical_checkpoint_uses_lexical_classification(self):
         # Proves: an older checkpoint failed on chunk 1 in lexical mode is
@@ -1647,7 +1651,7 @@ class ManualRecoveryLegacyGateTests(unittest.TestCase):
         ]
         root, script_path = self._legacy(source)
         result = self._apply(root, script_path, rows, extra_patches=[
-            patch.object(script, "get_spec_auto_quote_policy", return_value=True)])
+            patch.object(ruijerd_script_recovery_admission, "get_spec_auto_quote_policy", return_value=True)])
         self.assertTrue(result["accepted"], result)
 
     def test_receiptless_failed_unit_unquoted_control_is_used(self):

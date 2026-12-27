@@ -28,6 +28,8 @@ from project import ProjectManager, group_into_chunks
 from pronunciation import get_occurrence_pronunciation_candidates
 import publication_chunks
 import review_script
+import cliff_speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 from timeline_anchors import resolve_timeline_anchors
 from routers.editor import _refuse_unusable_voices
 from routers import script as script_routes
@@ -40,6 +42,8 @@ from tests.test_generation_model_binding import config as gen_config
 from tests.test_support import intercept_book_publications
 from tts import (get_chunk_render_voice_selection, get_ensemble_member_names, get_voice_alias,
                  get_voice_config_for_version, resolve_flat_ensemble_members)
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 PRESET = {"type": "custom", "voice": "Ryan", "seed": 42}
@@ -1041,7 +1045,7 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
                 after = [{**row, "speaker": root if row["speaker"] == "Al" else row["speaker"]} for row in before]
                 book = self.seed_book(before, {"Carol": CLONE, root: {}, "Bob": PRESET, "Al": SERENA})
                 remap = partial(review_script._remapped_voice_config, remaining_speakers={"carol", "Bob", root})
-                with patch.object(review_script, "_remapped_voice_config", remap):
+                with patch_family((review_script, cliff_speaker_dedupe), "_remapped_voice_config", remap):
                     rows = self.publish_review(book, after, {"Al": root})
                 saved = json.loads(book.voices_path.read_bytes())
                 _refuse_unusable_voices(rows, [0, 1, 2], voices=saved)
@@ -1642,16 +1646,16 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         app = FastAPI()
         app.include_router(script_routes.router)
         with patch.object(core, "DATA_DIR", str(book.root)), \
-             patch.object(script_routes, "DATA_DIR", str(book.root)), \
-             patch.object(script_routes, "SCRIPT_PATH", str(book.script_path)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(book.root)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(book.script_path)), \
              patch.object(script_routes, "VOICE_CONFIG_PATH", str(book.voices_path)), \
              patch.object(script_routes, "CHARACTER_ALIASES_PATH", str(aliases_path)), \
-             patch.object(script_routes, "process_state", state), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
              patch.object(script_routes, "check_global_gpu_lock"), \
              patch.object(script_routes, "run_process", side_effect=run_inprocess), \
              patch.object(core, "process_state", state), \
              patch.object(core, "_task_claims", {}), \
-             patch.object(script_routes, "_task_log_path",
+             patch_family(SCRIPT_ROUTER_FAMILY, "_task_log_path",
                           return_value=str(book.root / "logs" / "api" / "review.log")), \
              TestClient(app) as client:
             response = client.post("/api/review_script", json={"dedupe_speakers": True})

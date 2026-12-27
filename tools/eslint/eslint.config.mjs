@@ -562,12 +562,22 @@ function createNoDuplicateGlobalDeclRule(rootDir, classicIndex) {
   };
 }
 
+// Temporary Stage 1 (#4261 Eris) cross-file `let` writers preserved verbatim
+// from the byte-identical app-core.js split. Delete each entry as Stage 2
+// moves the writer back into its declaring file.
+const STAGE1_TEMP_GLOBAL_WRITERS = new Map([
+  ["app/static/js/app-eris-script-source.js", new Set(["scriptBatchUploads"])],
+  ["app/static/js/app-eris-setup.js", new Set(["legacyChunkSize"])],
+  ["app/static/js/app-eris-voice-cards.js", new Set(["_voiceSaveSnapshot"])],
+]);
+
 function buildGlobalsMap(classicIndex, ownRelPath) {
   const globals = Object.fromEntries(BROWSER_GLOBALS.map(name => [name, "readonly"]));
   const ownDecls = ownRelPath ? classicIndex.declsByFile.get(ownRelPath) : null;
+  const tempWriters = ownRelPath ? STAGE1_TEMP_GLOBAL_WRITERS.get(ownRelPath) : null;
   for (const name of classicIndex.declsByName.keys()) {
     if (!ownDecls || !ownDecls.has(name)) {
-      globals[name] = "readonly";
+      globals[name] = tempWriters?.has(name) ? "writable" : "readonly";
     }
   }
   for (const prop of classicIndex.windowProps) {

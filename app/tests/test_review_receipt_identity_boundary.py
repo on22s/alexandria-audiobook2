@@ -14,7 +14,11 @@ from unittest.mock import patch
 import completed_review_receipt as receipts
 from core import _extract_review_stats
 import generation_checkpoint_deltas as gd
+import cliff_review_checkpoint
 import review_script as review
+import cliff_review_source_order
+import cliff_speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 import script_selection_binding as binding
 from routers import script as script_router
 
@@ -57,12 +61,13 @@ class Harness(unittest.TestCase):
                 ('ensure_ideal_settings', (False, {}, 'fixture')),
                 ('make_run_client', self.client()), ('get_current_status', {'loaded': False}),
                 ('ensure_cached_or_benchmarked_concurrency', 1),
-                ('is_llm_on_this_gpu', True),
-                ('ensure_review_not_cancelled', None)]
+                ('is_llm_on_this_gpu', True)]
             if not use_real_dedupe:
                 patches.append(('dedupe_speakers', ({}, 0, [])))
             for name, value in patches:
                 stack.enter_context(patch.object(review, name, return_value=value))
+            stack.enter_context(patch_family((review, cliff_review_source_order),
+                                             'ensure_review_not_cancelled', return_value=None))
             if gates is None:
                 stack.enter_context(patch.object(review, 'wait_for_vram_headroom',
                                                  return_value=True))
@@ -259,7 +264,7 @@ class FlatIdentityTests(Harness):
             result = real(*args, **kwargs)
             out.write_bytes(external)
             return result
-        with patch.object(review, 'read_validated_completed_review', side_effect=swap):
+        with patch.object(cliff_review_checkpoint, 'read_validated_completed_review', side_effect=swap):
             self.cli(path=saved, out=out)
         self.assertEqual(receipts.get_review_entries_fingerprint(json.loads(original)),
                          self.fact('forward', out)['output_sha256'])
@@ -445,7 +450,7 @@ class NewIntegrityTests(Harness):
         voice.write_text('{}')
         extra = ('--dedupe-speakers', '--alias-registry', str(alias),
                  '--remap-voice-config', str(voice))
-        with patch.object(review, 'call_llm_for_object', return_value={'JANE': 'BOB'}):
+        with patch.object(cliff_speaker_dedupe, 'call_llm_for_object', return_value={'JANE': 'BOB'}):
             self.cli(path=target, extra=extra, use_real_dedupe=True)
         self.assertEqual({'JANE': 'BOB'}, json.loads(alias.read_text()))
         self.assertEqual('{}', voice.read_text(), 'no voice key required a move')
@@ -684,7 +689,7 @@ class CoherentEvidenceTests(Harness):
                     return original(*args, **kwargs)
 
                 self.calls.clear()
-                with patch.object(review, 'get_coherent_output_snapshot', side_effect=swap):
+                with patch_family((review, cliff_review_checkpoint), 'get_coherent_output_snapshot', side_effect=swap):
                     with self.assertRaisesRegex(ValueError, 'review input changed'):
                         self.cli(path=target)
                 self.assertEqual([], self.calls)
@@ -731,8 +736,8 @@ class CoherentEvidenceTests(Harness):
                     if failure == 'lock' and path == str(voice):
                         raise TimeoutError('fixture')
                     return original_lock(path, *args, **kwargs)
-                with patch.object(review, 'atomic_json_write', side_effect=write), \
-                        patch.object(review, 'file_lock', side_effect=lock):
+                with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=write), \
+                        patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'file_lock', side_effect=lock):
                     with self.assertRaises(OSError):
                         self.cli(path=target, extra=extra, use_real_dedupe=True)
                 self.assertEqual(original_bytes, voice.read_bytes())
@@ -926,7 +931,7 @@ class EvidenceBoundaryTests(Harness):
                     target.write_bytes(replacement)
                     return original(*args, **kwargs)
                 self.calls.clear()
-                with patch.object(review, 'get_coherent_output_snapshot', side_effect=swap):
+                with patch_family((review, cliff_review_checkpoint), 'get_coherent_output_snapshot', side_effect=swap):
                     with self.assertRaisesRegex(ValueError, 'review input changed'):
                         self.cli(path=target)
                 self.assertEqual([], self.calls)
@@ -948,7 +953,7 @@ class PublicationTransactionTests(Harness):
                     started.set()
                     release.wait(10)
                 return original(data, path, *args, **kwargs)
-            with patch.object(review, 'atomic_json_write', side_effect=barrier):
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=barrier):
                 try:
                     review.publish_standalone_review(str(target), str(target), self.rows, {})
                     results.append('first')
@@ -987,7 +992,7 @@ class PublicationTransactionTests(Harness):
             if str(path) == str(target):
                 raise OSError(errno.ENOSPC, 'fixture')
             return real_write(data, path, *args, **kwargs)
-        with patch.object(review, 'atomic_json_write', side_effect=fail_script):
+        with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=fail_script):
             with self.assertRaises(OSError):
                 self.cli(path=target, extra=('--alias-registry', str(alias),
                     '--remap-voice-config', str(voice), '--dedupe-speakers'),
@@ -1086,7 +1091,7 @@ class TrustBoundaryTests(Harness):
             with review.file_lock(str(alias)):
                 alias.write_text('{"EXTERNAL":"KEEP"}')
             return real_publish(*args, **kwargs)
-        with patch.object(review, 'call_llm_for_object', return_value={'JANE': 'BOB'}), \
+        with patch.object(cliff_speaker_dedupe, 'call_llm_for_object', return_value={'JANE': 'BOB'}), \
                 patch.object(review, 'publish_standalone_review', side_effect=interleave):
             with self.assertRaisesRegex(ValueError, 'created during review'):
                 self.cli(path=target, extra=('--alias-registry', str(alias),
@@ -1106,7 +1111,7 @@ class TrustBoundaryTests(Harness):
         voice.write_text('{"JANE":{"voice":"one"}}')
         wanted = [path.read_bytes() for path in (target, voice, alias)]
         real_write = review.atomic_json_write
-        real_backup = review._atomic_write_bytes
+        real_backup = cliff_review_source_order._atomic_write_bytes
         failed = False
 
         def fail_publication(data, path, *args, **kwargs):
@@ -1124,9 +1129,9 @@ class TrustBoundaryTests(Harness):
                 raise OSError(errno.ENOSPC, 'persistent backup failure')
             return real_backup(path, payload)
 
-        with patch.object(review, 'call_llm_for_object', return_value={'JANE': 'BOB'}), \
-                patch.object(review, 'atomic_json_write', side_effect=fail_publication), \
-                patch.object(review, '_atomic_write_bytes', side_effect=fail_backup_after_publication):
+        with patch.object(cliff_speaker_dedupe, 'call_llm_for_object', return_value={'JANE': 'BOB'}), \
+                patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=fail_publication), \
+                patch_family((cliff_review_source_order, cliff_review_checkpoint), '_atomic_write_bytes', side_effect=fail_backup_after_publication):
             with self.assertRaisesRegex(OSError, 'persistent alias failure'):
                 self.cli(path=target, extra=('--alias-registry', str(alias),
                     '--remap-voice-config', str(voice), '--dedupe-speakers'),
@@ -1187,7 +1192,7 @@ class FinalBlockerTests(Harness):
             return result
         extra = ('--alias-registry', str(alias), '--remap-voice-config', str(voice),
                  '--dedupe-speakers')
-        with patch.object(review, 'call_llm_for_object', return_value={'JANE': 'BOB'}), \
+        with patch.object(cliff_speaker_dedupe, 'call_llm_for_object', return_value={'JANE': 'BOB'}), \
                 patch.object(review, 'dedupe_speakers', side_effect=interleave):
             with self.assertRaisesRegex(ValueError, 'created during review'):
                 self.cli(path=target, extra=extra, use_real_dedupe=True)

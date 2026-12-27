@@ -8,6 +8,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import script
 import core
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 
 class TaskDiscoveryTests(unittest.TestCase):
@@ -28,7 +31,7 @@ class TaskDiscoveryTests(unittest.TestCase):
                                 'logs':['private failure'],'process':object()}}
         before={name:dict(state) for name,state in states.items()}
         app=FastAPI();app.include_router(script.router)
-        with patch.object(script,'process_state',states),TestClient(app) as client:
+        with patch_family(SCRIPT_ROUTER_FAMILY,'process_state',states),TestClient(app) as client:
             res=client.get('/api/status')
             self.assertEqual(200,res.status_code,res.text)
             self.assertEqual({'review':{'running':True,'ownership_unconfirmed':False,'status':'running'},
@@ -45,7 +48,7 @@ class TaskDiscoveryTests(unittest.TestCase):
                 'persona':{'running':False,'logs':['private persona log']},
                 'future_task':{'running':False}}
         app=FastAPI();app.include_router(script.router)
-        with patch.object(script,'process_state',states),TestClient(app) as client:
+        with patch_family(SCRIPT_ROUTER_FAMILY,'process_state',states),TestClient(app) as client:
             res=client.get('/api/status')
             self.assertEqual(200,res.status_code,res.text)
             body=res.json()
@@ -132,7 +135,7 @@ assert.equal(attached.book_token,book);assert(requests.includes('/api/status/out
 """)
 
     def run_js(self,code):
-        result=subprocess.run(['node','-e',HARNESS+code+'\n})().catch(e=>{console.error(e);process.exitCode=1;});',str(SOURCE),str(SOURCE.with_name('app-core.js'))],capture_output=True,text=True)
+        result=subprocess.run(['node','-e',HARNESS+code+'\n})().catch(e=>{console.error(e);process.exitCode=1;});',str(SOURCE),str((build_frontend_js_dir() / 'app-core.js'))],capture_output=True,text=True)
         self.assertEqual(0,result.returncode,result.stderr)
 
     def test_remote_persona_and_local_voicelab_both_restore(self):

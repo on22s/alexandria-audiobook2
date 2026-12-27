@@ -16,6 +16,7 @@ from unittest.mock import patch
 from generate_script import LLMGenParams
 from literal_policy import bind_literal_policy
 import review_script as review
+import cliff_review_source_order
 from tests import test_review_receipt_identity_boundary as receipt_tests
 from tests.test_pass_boundary_retry_regressions import client_for
 
@@ -169,7 +170,7 @@ class ReviewContractReceiptTests(receipt_tests.Harness):
                 script.write_text(json.dumps(entries))
                 self.calls.clear()
                 old_contract = review.REVIEW_CLASSIC_RESPONSE_RULE + ' Previous contract.'
-                with patch.object(review, 'REVIEW_CLASSIC_RESPONSE_RULE', old_contract):
+                with patch.object(cliff_review_source_order, 'REVIEW_CLASSIC_RESPONSE_RULE', old_contract):
                     self.cli(path=script)
                     self.assertEqual(len(entries), len(self.calls))
                     previous = self.receipt(script)['fingerprint']

@@ -32,6 +32,8 @@ from routers import editor
 from routers import script as script_router
 from routers import scripts_library
 from tests.test_readalong_r4 import _make_source_epub_nested
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 CHAPTER_TEXTS = ["Chapter One", "Hello synthetic world.", "Second paragraph here.",
                  "Quoted line here.", "First list item."]
@@ -1581,7 +1583,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             api = FastAPI()
             api.include_router(script_router.router)
             api.include_router(scripts_library.router)
-            for module in (script_router, scripts_library, core):
+            for module in (*SCRIPT_ROUTER_FAMILY, scripts_library, core):
                 for key, value in (("DATA_DIR", root), ("UPLOADS_DIR", uploads),
                                    ("SCRIPTS_DIR", scripts), ("SCRIPT_PATH", active),
                                    ("VOICE_CONFIG_PATH", voice)):

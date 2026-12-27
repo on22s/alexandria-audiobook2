@@ -15,7 +15,7 @@ document.querySelector=selector=>body.querySelectorAll(selector)[0]||null;
 Element.prototype.append=function(...nodes){for(const node of nodes){this.appendChild(node);}};
 Element.prototype.replaceChildren=function(...nodes){for(const child of [...this.children]){child.remove();}this.textContent='';this.append(...nodes);};
 function add(id,tag='div'){return body.appendChild(new Element(tag,{id}));}
-function source(name){return fs.readFileSync(require('path').join(process.argv[1],name),'utf8');}
+function source(name){return name==='app-core.js'?require(require('path').join(process.argv[1],'../../tests/frontend_source.cjs')).readCoreSource(require('path').join(process.argv[1],'..')):fs.readFileSync(require('path').join(process.argv[1],name),'utf8');}
 function run(code){return vm.runInContext(code,context);}
 function section(name,start,end){const text=source(name);const offset=text.indexOf(start);assert(offset>=0,start);return text.slice(offset,text.indexOf(end,offset));}
 context.currentBookFilename='';context._selectedUploadIdentity=null;

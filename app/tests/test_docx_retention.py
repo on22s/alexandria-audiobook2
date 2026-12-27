@@ -6,6 +6,9 @@ from unittest.mock import patch
 
 from docx_retention import get_retained_docx_inventory
 from tests.test_ui_help_js import DOM_FIXTURE
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.frontend_source import build_frontend_js_dir
 
 
 class RetentionTests(unittest.TestCase):
@@ -44,13 +47,13 @@ class RetentionTests(unittest.TestCase):
 
     def test_configured_endpoint(self):
         from routers import script
-        with tempfile.TemporaryDirectory() as directory, patch.object(script, 'UPLOADS_DIR', directory):
+        with tempfile.TemporaryDirectory() as directory, patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', directory):
             result = script.get_docx_retained_uploads()
             self.assertEqual(str(Path(directory).absolute()), result['location'])
             self.assertEqual(script.MAX_UPLOAD_STORAGE_BYTES, result['quota_limit_bytes'])
 
     def test_ui_plain_text_only(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        source = (build_frontend_js_dir() / 'app-core.js')
         code = DOM_FIXTURE + r'''
 const source=fs.readFileSync(process.argv[1],'utf8');
 const details=new Element('pre',{id:'docx-retained-details'});body.appendChild(details);

@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 from text_diff import get_comparison_words, word_diff
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class LargeBookDiffTests(unittest.TestCase):
@@ -76,7 +78,7 @@ class LargeBookDiffTests(unittest.TestCase):
             (root/'state.json').write_text(json.dumps({'input_file_path':str(source)}))
             before=(source.read_bytes(),active.read_bytes())
             app=FastAPI();app.include_router(script.router)
-            with patch.object(script,'SCRIPT_PATH',str(active)),patch.object(script,'DATA_DIR',str(root)),TestClient(app) as client:
+            with patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPT_PATH',str(active)),patch_family(SCRIPT_ROUTER_FAMILY,'DATA_DIR',str(root)),TestClient(app) as client:
                 response=client.get('/api/annotated_script/diff')
             self.assertEqual(200,response.status_code,response.text)
             result=response.json();self.assertEqual(1,len(result['hunks']))

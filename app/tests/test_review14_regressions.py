@@ -11,6 +11,7 @@ from tests.test_recovery_validation_matrix import core
 from tests.test_review7_regressions import MULTI_SOURCE
 from tests.test_review13_regressions import _ASSERT_PANEL, _PANEL_HARNESS, fixtures, prior, script
 from utils import atomic_json_write
+from tests.frontend_source import build_frontend_js_dir
 
 
 _WORKER = """
@@ -91,7 +92,7 @@ class Review14Regressions(unittest.TestCase):
     def _panel(self, response, expected):
         payload = response.text if response.status_code == 200 else '{"rejected": true}'
         run = subprocess.run(
-            ['node', '-e', _READ_PANEL, str(prior.APP_DIR / 'static/js/app-core.js'), payload, '{}'],
+            ['node', '-e', _READ_PANEL, str((build_frontend_js_dir() / 'app-core.js')), payload, '{}'],
             capture_output=True, text=True, timeout=10)
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertEqual(expected, json.loads(run.stdout))
@@ -124,7 +125,7 @@ class Review14Regressions(unittest.TestCase):
         summary = fixtures._get(self.h, 'recovery')
         self.assertTrue(summary.json()['recoverable'])
         run = subprocess.run(
-            ['node', '-e', _ASSERT_PANEL, str(prior.APP_DIR / 'static/js/app-core.js'),
+            ['node', '-e', _ASSERT_PANEL, str((build_frontend_js_dir() / 'app-core.js')),
              combined.text, summary.text], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertEqual(before, self._snapshot())

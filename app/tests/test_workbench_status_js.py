@@ -136,7 +136,9 @@ for (const mode of ['running','idle','unavailable']) {
 finished = true;
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
-        result = subprocess.run(['node','-e',code,str(static / 'js/app-workbench.js'),
-                                 str(static / 'js/app-voicelab.js')],
+        from tests.frontend_source import build_frontend_js_dir
+        js_dir = build_frontend_js_dir(static)
+        result = subprocess.run(['node','-e',code,str(js_dir / 'app-workbench.js'),
+                                 str(js_dir / 'app-voicelab.js')],
                                 capture_output=True,text=True,timeout=10)
         self.assertEqual(0,result.returncode,result.stdout + result.stderr)

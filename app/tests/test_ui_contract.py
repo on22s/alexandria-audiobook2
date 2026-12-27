@@ -5,6 +5,7 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 from tests.test_support import HANG_SECONDS
+from tests.frontend_source import build_frontend_js_dir
 
 
 STATIC = Path(__file__).parent.parent / "static"
@@ -3443,7 +3444,7 @@ for(const pass of families){
 """)
 
     def test_error_toasts_are_assertive_but_other_toasts_are_polite(self):
-        script = (STATIC / "js" / "app-core.js").read_text(encoding="utf-8")
+        script = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding="utf-8")
         self.assertIn("const liveRole = type === 'error' ? 'alert' : 'status';", script)
         self.assertIn("const livePriority = type === 'error' ? 'assertive' : 'polite';", script)
 

@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import project_scope, script
 from tests import test_project_scope_failures as fixtures
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class ScopeAPITests(unittest.TestCase):
@@ -17,7 +19,7 @@ class ScopeAPITests(unittest.TestCase):
         stack=ExitStack();self.addCleanup(stack.close)
         for module,name,value in [(project_scope,'DATA_DIR',str(self.root)),
                 (script,'DATA_DIR',str(self.root)),(script,'SCRIPT_PATH',str(self.root/'annotated_script.json'))]:
-            stack.enter_context(patch.object(module,name,value))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if module is script else patch.object(module, name, value))
         stack.enter_context(patch('core.DATA_DIR',str(self.root)))
         stack.enter_context(patch('core.process_state',{}))
         app=FastAPI();app.include_router(project_scope.router);app.include_router(script.router)

@@ -8,6 +8,8 @@ from contextlib import redirect_stdout
 
 from core import get_script_line_counts
 import find_nicknames
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 SPEAKERS = ["NARRATOR", "BEATRICE", "VUNARO"]
@@ -130,10 +132,10 @@ class ConcurrentAliasPublicationTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(script.router)
             with patch.object(script, "CHARACTER_ALIASES_PATH", str(path)), \
-                 patch.object(script, "DATA_DIR", tmp), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(core, "process_state", {}), patch.object(core, "_task_claims", {}), \
                  patch.object(core, "_gpu_leases", {}), \
-                 patch.object(script, "atomic_json_write", side_effect=pause_manual_publication), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "atomic_json_write", side_effect=pause_manual_publication), \
                  patch.object(find_nicknames, "file_lock", side_effect=observe_discovery_lock), \
                  TestClient(app) as client:
                 def manual_worker():

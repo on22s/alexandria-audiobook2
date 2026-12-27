@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+from tests.frontend_source import build_frontend_js_dir
 
 SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-scripts.js'
 SETUP=r'''const assert=require('assert');const fs=require('fs');const vm=require('vm');
@@ -27,7 +28,7 @@ function state(s){return JSON.stringify({fields:Object.fromEntries(Object.entrie
 
 class DesignerResponseIdentityJsTests(unittest.TestCase):
     def run_js(self,script):
-        result=subprocess.run(['node','-e',SETUP+script,str(SOURCE),str(SOURCE.with_name('app-core.js'))],capture_output=True,text=True,timeout=20)
+        result=subprocess.run(['node','-e',SETUP+script,str(SOURCE),str((build_frontend_js_dir() / 'app-core.js'))],capture_output=True,text=True,timeout=20)
         self.assertEqual(0,result.returncode,result.stderr)
 
     def test_preview_success_requires_explicit_save_in_new_and_edit_modes(self):

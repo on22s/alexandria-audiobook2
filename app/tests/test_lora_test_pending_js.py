@@ -5,7 +5,8 @@ import unittest
 
 class LoraTestPendingJsTests(unittest.TestCase):
     def test_pending_failure_retry_and_success(self):
-        source=Path(__file__).resolve().parent.parent/'static/js/app-training.js'
+        from tests.frontend_source import build_frontend_js_dir
+        source = build_frontend_js_dir() / 'app-training.js'
         script=r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),s=fs.readFileSync(process.argv[1],'utf8');const fields={};const el=id=>fields[id]||(fields[id]={value:'',disabled:false,innerHTML:'',textContent:'',style:{},focus(){}});let finish,fail,calls=0;const c={window:null,t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),document:{getElementById:el},API:{post:(path,body)=>{assert.strictEqual(path,'/api/lora/test');assert.strictEqual(body.adapter_id,'A');calls++;return new Promise((r,j)=>{finish=r;fail=j;});}},showToast(){},escapeHtml:x=>String(x).replaceAll('<','&lt;'),Date};c.window=c;vm.createContext(c);{const guidanceCore=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-core.js'),'utf8');vm.runInContext(guidanceCore.slice(guidanceCore.indexOf('function showActionError('),guidanceCore.indexOf('function showConfirm(')),c);}const a=s.indexOf('let loraTestPending =');vm.runInContext(s.slice(a,s.indexOf('window.deleteLoraModel',a)),c);
 el('lora-test-adapter').value='A';el('lora-test-text').value='Words';el('lora-test-instruct').value='Calm';el('btn-lora-test-generate').innerHTML='<i></i>Generate';el('lora-test-instruct').disabled=true;el('lora-test-audio').innerHTML='old audio';let done=false;process.on('beforeExit',()=>assert(done));(async()=>{

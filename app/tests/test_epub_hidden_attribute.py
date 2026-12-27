@@ -41,15 +41,11 @@ from epub_readaloud import (
     validate_epub_readaloud,
 )
 from routers import script
-from routers.script import (
-    _HTMLTextExtractor,
-    _HIDDEN_MARKUP_HINT,
-    _get_anchor_id,
-    _omit_xml_ignored_subtrees,
-    extract_epub_text,
-)
+from routers.script import extract_epub_text
+from ruijerd_epub_text_import import _HTMLTextExtractor, _HIDDEN_MARKUP_HINT, _get_anchor_id, _omit_xml_ignored_subtrees
 from tests.test_readaloud_extraction_followups import _clips, _script, _tokens
 from tests.test_support import keep_html5_helper
+import ruijerd_epub_text_import
 
 setUpModule = keep_html5_helper  # hundreds of books
 
@@ -2034,7 +2030,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
     def test_a_supported_declared_encoding_is_decoded_and_kept(self):
         data = (b'<?xml version="1.0" encoding="windows-1252"?>'
                 b'<html><body><p>Caf\xe9.</p></body></html>')
-        text = script.get_epub_xhtml_text(data)
+        text = ruijerd_epub_text_import.get_epub_xhtml_text(data)
         self.assertIn('Café.', text)
         # The declaration is still true for these bytes, so it is not rewritten.
         self.assertIn('encoding="windows-1252"', text)
@@ -2425,7 +2421,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         }
         for name, raw in rows.items():
             with self.subTest(case=name):
-                text = script.get_epub_xhtml_text(raw)
+                text = ruijerd_epub_text_import.get_epub_xhtml_text(raw)
                 self.assertIn('Café.', text)
                 self.assertNotIn('\ufffd', text)
                 # The declaration was honoured, not rewritten by the fallback.
@@ -2546,13 +2542,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     # the UTF-8 misreading (never UTF-32).
                     self.assertIn('contains U+0000', message)
                     with self.assertRaisesRegex(ValueError, r'contains U\+0000'):
-                        script.get_epub_xhtml_text(doc)
+                        ruijerd_epub_text_import.get_epub_xhtml_text(doc)
                 elif 'no-bom' in name:
                     self.assertIsNone(alignment.get_epub_markup_refusal(
                         doc, 'OEBPS/ch1.xhtml'))
-                    self.assertIn('Caf\u00e9.', script.get_epub_xhtml_text(doc))
+                    self.assertIn('Caf\u00e9.', ruijerd_epub_text_import.get_epub_xhtml_text(doc))
                 else:
-                    self.assertIsInstance(script.get_epub_xhtml_text(doc), str)
+                    self.assertIsInstance(ruijerd_epub_text_import.get_epub_xhtml_text(doc), str)
 
     def test_a_leading_form_feed_in_bomless_utf16_is_still_refused_as_utf32(self):
         # Review 4 N3: U+000C is tolerated *inside* UTF-16 text (HTML
@@ -2568,7 +2564,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             leading_ff, 'OEBPS/ch1.xhtml')))
         self.assertIsNone(alignment.get_epub_markup_refusal(
             leading_space, 'OEBPS/ch1.xhtml'))
-        self.assertIn('<p>ab</p>', script.get_epub_xhtml_text(leading_space))
+        self.assertIn('<p>ab</p>', ruijerd_epub_text_import.get_epub_xhtml_text(leading_space))
         # The text rule itself accepts a form feed inside the document.
         self.assertTrue(nanahoshi_epub_text_decode._is_utf16_text_character('\x0c'))
 
@@ -2627,7 +2623,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 doc = (lead + template).encode(codec)
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     doc, 'OEBPS/ch1.xhtml'))
-                self.assertIn('Café.', script.get_epub_xhtml_text(doc))
+                self.assertIn('Café.', ruijerd_epub_text_import.get_epub_xhtml_text(doc))
         # Real UTF-32 stays UTF-32, whatever leads it. Bytes whose forbidden
         # character lies inside the four code units the stride read keep the
         # UTF-32 name too, although real UTF-32 markup read as UTF-16 shows
@@ -2826,7 +2822,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         doc, 'OEBPS/ch1.xhtml')), kind + r".*'OEBPS/ch1\.xhtml'$")
                 with self.subTest(case=name, codec=codec, site='extraction'):
                     with self.assertRaisesRegex(ValueError, kind):
-                        script.get_epub_xhtml_text(doc, resource='OEBPS/ch1.xhtml')
+                        ruijerd_epub_text_import.get_epub_xhtml_text(doc, resource='OEBPS/ch1.xhtml')
 
     def test_a_bomless_utf16_member_with_leading_whitespace_reads(self):
         # Review 5 B1 (blocker rev5): a BOM-less UTF-16 chapter with leading
@@ -3075,7 +3071,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     chapter, 'OEBPS/ch1'))
-                self.assertNotIn('\x00', script.get_epub_xhtml_text(
+                self.assertNotIn('\x00', ruijerd_epub_text_import.get_epub_xhtml_text(
                     chapter, resource='OEBPS/ch1'))
 
     def test_an_all_supplementary_utf32_document_is_read_as_utf16(self):
@@ -4461,7 +4457,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         parser = Comments()
         parser.feed('A<!-- a')
         self.assertEqual([('data', 'A')], parser.events)
-        self.assertTrue(issubclass(script._HTMLTextExtractor, alignment.Html5CommentMixin))
+        self.assertTrue(issubclass(ruijerd_epub_text_import._HTMLTextExtractor, alignment.Html5CommentMixin))
         self.assertTrue(issubclass(nanahoshi_epub_html_flow._ExtractionDamageScan,
                                    alignment.Html5CommentMixin))
         # The readers, text/html items (XHTML is read by Expat and lxml).
@@ -4926,11 +4922,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # Rule 15). The root module cannot import ruby_text, so the ruby
         # names are held twice; this pins them.
         self.assertIs(alignment.HTML_SKIPPED_TAGS,
-                      script._HTMLTextExtractor.SKIP_TAGS)
+                      ruijerd_epub_text_import._HTMLTextExtractor.SKIP_TAGS)
         self.assertIs(alignment.HTML_RCDATA_TAGS,
-                      script._HTMLTextExtractor.RCDATA_TAGS)
-        self.assertIs(alignment.HTML_SKIP_OPEN_RE, script.HTML_SKIP_OPEN_RE)
-        self.assertIs(alignment.XHTML_HEAD_OPEN_RE, script.XHTML_HEAD_OPEN_RE)
+                      ruijerd_epub_text_import._HTMLTextExtractor.RCDATA_TAGS)
+        self.assertIs(alignment.HTML_SKIP_OPEN_RE, ruijerd_epub_text_import.HTML_SKIP_OPEN_RE)
+        self.assertIs(alignment.XHTML_HEAD_OPEN_RE, ruijerd_epub_text_import.XHTML_HEAD_OPEN_RE)
         with patch_family((nanahoshi_epub_html_flow, nanahoshi_epub_markup_cleanup, alignment),
                           "is_extraction_doctype_hazard",
                           wraps=alignment.is_extraction_doctype_hazard) as hazard:
@@ -6085,7 +6081,7 @@ class FuzzRefusalContractTests(unittest.TestCase):
             self.assertFalse(common.is_expected_epub_extract_value_error(wrapper))
         else:
             self.fail('expected a malformed spine resource')
-        with mock.patch.object(script, 'get_epub_xhtml_text',
+        with mock.patch.object(ruijerd_epub_text_import, 'get_epub_xhtml_text',
                                side_effect=planted('invalid XML: unrelated failure')):
             try:
                 extract_epub_text('s.epub', archive_bytes=raw)

@@ -22,8 +22,8 @@ OWNERS = {
     'book_state_transaction.py': {'_held_books', '_book_reader', '_warn_missing_saved_binding'},
     'core.py': {'_gpu_lock', '_gpu_leases', '_task_claims', '_saved_book_publications',
                 '_request_task_claims', '_script_launch_guard', '_llm_client_cache'},
-    'routers/script.py': {'_upload_hash_cache', '_upload_hash_lock', '_upload_dedupe_lock',
-                          '_calibre_services', '_calibre_services_lock', '_batch_destination_lock'},
+    'ruijerd_upload_store.py': {'_upload_hash_cache', '_upload_hash_lock', '_upload_dedupe_lock'},
+    'routers/script.py': {'_calibre_services', '_calibre_services_lock', '_batch_destination_lock'},
     'routers/editor.py': {'_deleted_chunk_receipts', '_deleted_chunk_receipts_lock'},
     'project.py': {'_chunks_lock', '_config_lock', '_engine_lock', '_literal_policy_lock'},
 }
@@ -36,12 +36,14 @@ SWITCH = 'ensure_book_switch_allowed'
 # shared data, including writes to those tables after initialization.
 EXCEPTIONS = {
     'three_pass_generate.py': {'PassExhausted', 'UnreadableCutPlanError', 'SourceCutError'},
-    'review_script.py': {'ReviewResumeMisaligned', 'ReviewSourceContradiction'},
+    'review_script.py': set(),
+    'cliff_review_source_order.py': {'ReviewSourceContradiction'},
 }
 TABLES = {
     'three_pass_generate.py': {'GENERATION_SETUP_FIELDS', 'MODEL_PROFILE_SETTINGS', 'GAP_PAUSE_MS',
                                'ATTRIBUTION_RESPONSE_SCHEMA', 'STEP_NAMES', '_RANK_BOUNDARY_POLICIES'},
     'review_script.py': {'REVIEW_ANNOTATION_SCHEMA', 'REVIEW_LABEL_SCHEMA'},
+    'cliff_review_source_order.py': {'REVIEW_ANNOTATION_SCHEMA'},
 }
 
 
@@ -158,6 +160,12 @@ class TableWrites(WriteVisitor):
         for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
             if arg:
                 self.aliases[arg.arg] = f'<local mapping>{id(arg)}'
+
+    def visit_ImportFrom(self, node):
+        # A split can move a table to another module and import it back.
+        super().visit_ImportFrom(node)
+        self.aliases.update({item.asname or item.name: '<table>' for item in node.names
+                             if item.name in TABLES[self.path]})
 
     def visit_Module(self, node):
         # Track each literal slot that this script can read separately, even
@@ -516,7 +524,7 @@ class TableWrites(WriteVisitor):
     def get_dotted(self, node):
         local = f'<local mapping>{id(node)}'
         if isinstance(node, ast.Attribute):
-            if node.attr == 'UNITS':
+            if node.attr == 'UNITS' or node.attr in TABLES[self.path]:
                 return '<table>'
             return self._get_choice({f'{owner}.{node.attr}'
                                      for owner in self._get_sources(self.get_dotted(node.value))})
@@ -1201,6 +1209,21 @@ class RefactorConcurrencyTests(unittest.TestCase):
                          'def run():\n    TABLE = {}\n    def inner(): TABLE.clear()'):
                 with self.subTest(path=path, code=code):
                     check_entry_script(path, ast.parse(code.replace('TABLE', table)))
+
+    def test_a_table_moved_to_another_module_stays_protected(self):
+        for path in TABLES:
+            table = min(TABLES[path])
+            for load, name in ((f'from split import {table}', table), (f'from split import {table} as rules', 'rules'),
+                               ('import split', f'split.{table}')):
+                for edit, refused in (('NAME["a"] = 1', True), ('row = NAME["a"]\n    row.append(1)', True),
+                                      ('row = copy.deepcopy(NAME)\n    row["a"] = 1', False), ('return NAME["a"]', False)):
+                    source = f'import copy\n{load}\ndef run():\n    ' + edit.replace('NAME', name)
+                    with self.subTest(source=source):
+                        if refused:
+                            with self.assertRaisesRegex(AssertionError, 'mutation'):
+                                check_entry_script(path, ast.parse(source))
+                        else:
+                            check_entry_script(path, ast.parse(source))
 
     def test_bound_methods_follow_table_aliases_and_rebinding(self):
         def check(path, body):

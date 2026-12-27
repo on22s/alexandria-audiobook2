@@ -18,7 +18,9 @@ from unittest.mock import MagicMock, patch
 import core
 import generate_script
 import review_script
+import cliff_speaker_dedupe
 from routers import script
+from tests.frontend_source import build_frontend_js_dir
 
 
 def _entries(*speakers):
@@ -59,7 +61,7 @@ class DedupeStageLoggingTests(unittest.TestCase):
     def _run_raising(self, error):
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed), \
-             patch.object(review_script, "call_llm_for_object", side_effect=error):
+             patch.object(cliff_speaker_dedupe, "call_llm_for_object", side_effect=error):
             print("\nReviewing batch 5/5 (3 entries)...")
             result = review_script.dedupe_speakers(_client("{}"), "model",
                                                   _entries("ALICE", "BETTY"))
@@ -154,7 +156,7 @@ class DedupeStageLoggingTests(unittest.TestCase):
             return {}
 
         with contextlib.redirect_stdout(io.StringIO()), \
-                patch.object(review_script, "call_llm_for_object",
+                patch.object(cliff_speaker_dedupe, "call_llm_for_object",
                              side_effect=fake_call):
             review_script.dedupe_speakers(
                 None, "model", _entries("AL", "JOSÉ", "JOSE", "BOB"),
@@ -176,7 +178,7 @@ class DedupeStageLoggingTests(unittest.TestCase):
             return {}
 
         with contextlib.redirect_stdout(io.StringIO()), \
-                patch.object(review_script, "call_llm_for_object",
+                patch.object(cliff_speaker_dedupe, "call_llm_for_object",
                              side_effect=fake_call):
             review_script.dedupe_speakers(
                 None, "model", _entries("JOSE", "JOSÉ", "BOB"),
@@ -294,7 +296,7 @@ class FrontendActivityMarkerParityTests(unittest.TestCase):
     it has to be repeated, so pin it to the Python constant (Rule 15)."""
 
     def test_activity_marker_literal_carries_the_python_marker(self):
-        source = (Path(__file__).resolve().parent.parent / "static/js/app-core.js").read_text(
+        source = ((build_frontend_js_dir() / 'app-core.js')).read_text(
             encoding="utf-8")
         line = next(line for line in source.splitlines() if "const ACTIVITY_MARKER" in line)
         self.assertIn(core.SPEAKER_MERGE_MARKER + " ", line)

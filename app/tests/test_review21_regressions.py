@@ -12,6 +12,8 @@ import book_state_transaction as books
 
 from tests import test_review20_regressions as prior
 from tests._review_worker_helper import make_fast_review15_case, run_worker
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from utils import atomic_json_write
 
 gap = prior.gap
@@ -56,7 +58,7 @@ class Review21Regressions(unittest.TestCase):
         for route in ('control', '', 'retry'):
             with self.subTest(route=route or 'generate'):
                 case = start_context_case()
-                with patch.object(gap.script, 'get_planned_request_context',
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'get_planned_request_context',
                                   return_value={'known': True, 'context': 4096, 'parallel': 1}) as planned:
                     command = case._start()
                     mounted = gap.script.run_spec_receipt.load_receipt(case.h.root)

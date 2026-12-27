@@ -12,6 +12,7 @@ from unittest.mock import patch
 import core
 import generate_script as gs
 from config_settings import LLMConfig
+from tests.frontend_source import build_frontend_js_dir
 
 
 def _params(mode, limit=0):
@@ -159,7 +160,7 @@ class ReaderMirrorsTheMarkerTests(unittest.TestCase):
 
 class FrontendAutoPauseTests(unittest.TestCase):
     def test_batch_pollers_sync_pause_button_and_prefixed_markers_notify(self):
-        source_path = os.path.join(os.path.dirname(__file__), "..", "static", "js", "app-core.js")
+        source_path = str(build_frontend_js_dir() / 'app-core.js')
         with open(source_path, encoding="utf-8") as handle:
             source = handle.read()
         self.assertIn("syncPauseButton('batch_script', state);", source)
