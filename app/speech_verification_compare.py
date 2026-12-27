@@ -56,6 +56,8 @@ _DOLLAR_QUALIFIERS['united states'] = _SPOKEN_CURRENCIES['US'].casefold()
 # Tab and Unicode space separators can occur inside an amount. A line break ends it.
 _AMOUNT_SPACES = '\t \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000'
 _AMOUNT_SPACE = f'[{_AMOUNT_SPACES}]'
+_AMOUNT_SEPARATORS = '.,/٫٬·⁄'
+_MINOR_CURRENCY_UNITS = {'cent': 'cent', 'cents': 'cent', 'penny': 'penny', 'pence': 'penny'}
 _CURRENCY_SIGNS = ('$', '£', '€')
 _NEGATIVE_AMOUNT_SIGNS = '-−－﹣'
 _AMOUNT_SIGNS = _NEGATIVE_AMOUNT_SIGNS + '+＋﹢'
@@ -68,7 +70,9 @@ _DOLLAR_PREFIX = re.compile(rf'(?<![\w.])((?:(?:[^\W_]\.)+|(?:[^\W_]\.{_AMOUNT_S
                             rf'[^\W_]\.?{_AMOUNT_SPACE}*|[^\W_]{{2,3}}{_AMOUNT_SPACE}+|[^\W_]+)'
                             rf'(?:[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]{_AMOUNT_SPACE}*)?\$')
 _DOLLAR_CODE_SUFFIX = re.compile(
-    rf'\${_AMOUNT_SPACE}*[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?{_AMOUNT_SPACE}*(\d+)(?:[.,]\d+)*'
+    rf'\${_AMOUNT_SPACE}*[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?{_AMOUNT_SPACE}*(\d+)'
+    rf'(?:[{_AMOUNT_SEPARATORS}]\d+|{_AMOUNT_SPACE}+\d{{2,3}}(?!\d))*'
+    rf'[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?'
     rf'(?:{_AMOUNT_SPACE}+(?ai:{"|".join(sorted(_AMOUNT_SCALES))}))?{_AMOUNT_SPACE}+'
     rf'([a-zA-Z]{{2,3}}|(?:[a-zA-Z]\.{_AMOUNT_SPACE}*){{1,2}}[a-zA-Z]\.?)(?!\w)')
 # A doubled dash can be a clause break. Only excuse it in a unit reading
@@ -581,8 +585,9 @@ def _get_amount_qualifier(side, index):
 
 
 def _get_adjacent_amount_parts(side, index, step):
-    """Keep the full numeric continuation, including groups and minor units."""
+    """Keep the numeric continuation and its minor unit, if any."""
     parts = []
+    unit = None
     pos = index + step
     while 0 <= pos < len(side.rows):
         word = side.rows[pos][0]
@@ -591,8 +596,8 @@ def _get_adjacent_amount_parts(side, index, step):
             pos += step
             continue
         if not _is_amount_start(side.rows, pos):
-            if parts and step == 1 and word in ('cent', 'cents', 'penny', 'pence'):
-                parts.append('minor_unit')
+            if parts and step == 1:
+                unit = _MINOR_CURRENCY_UNITS.get(word)
             break
         first, last = sorted((index, pos))
         end, start = side.rows[first][2], side.rows[last][1]
@@ -601,10 +606,11 @@ def _get_adjacent_amount_parts(side, index, step):
             break
         signs = _get_signed_range_signs(side.text[end - 1:start + 1])
         qualifier = _get_amount_qualifier(side, pos)
-        parts.append((word, gap if gap in ('.', ',', '/', '٫', '٬', '·', '⁄') else '', signs, qualifier))
+        separator = gap if len(gap) == 1 and gap in _AMOUNT_SEPARATORS else ''
+        parts.append((word, separator, signs, qualifier))
         index = pos
         pos += step
-    return parts
+    return parts, unit
 
 
 def _get_currency_symbol_conflicts(expected, heard, left, right, start):
@@ -1130,9 +1136,14 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                 ensure_block_capacity()
                 written_amount, heard_amount = written + wanted[i], spoken_sign + observed[j]
                 reasons = []
+                wanted_parts, wanted_unit = _get_adjacent_amount_parts(authored, i, 1)
+                heard_parts, heard_unit = _get_adjacent_amount_parts(heard, j, 1)
+                # A full currency swap can change the minor unit. Compare the
+                # units from the two recognizers when confirming that swap.
                 if (written[0] in _INEXACT_AMOUNT_SIGNS or spoken_sign[0] in _INEXACT_AMOUNT_SIGNS
-                        or any(_get_adjacent_amount_parts(authored, i, step)
-                               != _get_adjacent_amount_parts(heard, j, step) for step in (-1, 1))):
+                        or wanted_parts != heard_parts or bool(wanted_unit) != bool(heard_unit)
+                        or _get_adjacent_amount_parts(authored, i, -1)
+                        != _get_adjacent_amount_parts(heard, j, -1)):
                     reasons.append('numeric_normalization')
                 stop = i + 1
                 while stop < len(wanted) and (authored.notes[stop] or _is_amount_start(authored.rows, stop)):
@@ -1144,6 +1155,8 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                     observed=heard_amount[:MAX_SNIPPET], expected_tokens=[written_amount],
                     observed_tokens=[heard_amount], transcript_repetition=False,
                     ambiguity=reasons, internal_defect='currency_symbol_mismatch')
+                if heard_unit:
+                    block['observed_currency_minor_unit'] = heard_unit
                 blocks.append(block)
                 matched -= 1
             continue
@@ -1286,11 +1299,19 @@ def get_corroborated_regions(primary, confirmation):
     """Compare regions only; provider distinctness/qualification is mandatory upstream."""
     if primary['expected_sha256'] != confirmation['expected_sha256']:
         raise ValueError('Confirmation expected speech changed')
+    def get_observed_minor_units(comparison):
+        return {block['expected_from']: block['observed_currency_minor_unit']
+                for block in comparison['differences'] if 'observed_currency_minor_unit' in block}
+
+    primary_units = get_observed_minor_units(primary)
+    confirmation_units = get_observed_minor_units(confirmation)
     other = get_material_regions(confirmation)
     corroborated = []
     for region in get_material_regions(primary):
         if region in other:
-            corroborated.append(region)
+            first = region['expected_from']
+            if region['kind'] != 'replace' or primary_units.get(first) == confirmation_units.get(first):
+                corroborated.append(region)
             continue
         if region['kind'] != 'insert':
             continue

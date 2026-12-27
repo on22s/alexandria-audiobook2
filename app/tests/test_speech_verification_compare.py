@@ -1175,6 +1175,23 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             for primary, confirmation in (reports, reports[::-1]):
                 self.assertEqual(count, len(get_corroborated_regions(primary, confirmation)))
 
+    def test_trailing_dollar_code_keeps_complete_localized_amount(self):
+        for amount in ('5 000', '5\u202f000', '5٫25', '5٬000', '5/8', '5\u202f000٫25'):
+            source = '£' + amount
+            cad, aud = '$' + amount + ' CAD', '$' + amount + ' AUD'
+            self._assert_currency_agreement(source, cad, aud, 0)
+            self._assert_currency_agreement(source, cad, 'CAD $' + amount, 1)
+        self._assert_currency_agreement('£5', '$5+ CAD', '$5+ AUD', 0)
+        self._assert_currency_agreement('£5', '$5–$6 CAD', '$5–$6 AUD', 0)
+
+    def test_symbol_swaps_keep_recognizers_minor_unit_evidence(self):
+        self._assert_currency_agreement('£5 and 25 pence',
+                                        '€5 and 25 cents', '€5 and 25 pence', 0)
+        self._assert_currency_agreement('£5 and 1 penny',
+                                        '€5 and 1 cent', '€5 and 1 cents', 1)
+        self._assert_currency_agreement('€5 and 1 cent',
+                                        '£5 and 1 penny', '£5 and 1 pence', 1)
+
     def test_currency_swaps_preserve_codes_signs_and_complete_amounts(self):
         for first, second in (
             ('CAD +$5', 'AUD +$5'),
