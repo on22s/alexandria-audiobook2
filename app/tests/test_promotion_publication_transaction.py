@@ -14,6 +14,11 @@ import promote_adapters as promotion
 from adapter_publication import CLI_PUBLICATION_JOURNAL
 from fastapi import HTTPException
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import (write_test_adapter, use_private_cpu_fixture_lock, start_adapter_fixture_process,
                                 ensure_adapter_fixture_context)
 from utils import file_lock
@@ -358,7 +363,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                     promotion.promote(["a", "b"], "next", True)
                 self.assertEqual(before, _files(models))
                 promotion.recover_publication()
-                (models / "a" / lora.CHECKPOINT_SWAP_JOURNAL).write_text('{broken')
+                (models / "a" / pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL).write_text('{broken')
                 before = _files(models)
                 with self.assertRaisesRegex(ValueError, "checkpoint recovery"):
                     promotion.promote(["a", "b"], "next", False)
@@ -471,9 +476,9 @@ class HttpPublicationAdmissionTests(unittest.TestCase):
             with patch.object(core, "DATA_DIR", data_tmp), \
                  patch.object(core, "process_state", state), \
                  patch.object(lora, "process_state", state), \
-                 patch.object(lora, "LORA_MODELS_DIR", str(models)), \
-                 patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest)), \
-                 patch.object(lora, "_load_builtin_lora_manifest", return_value=[]), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models)), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest)), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_serving), "_load_builtin_lora_manifest", return_value=[]), \
                  patch.object(lora.project_manager, "engine", engine), TestClient(app) as client:
                 for method, suffix in operations:
                     with self.subTest(method=method, suffix=suffix):

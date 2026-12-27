@@ -14,6 +14,11 @@ import soundfile as sf
 from fastapi import HTTPException
 import core
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 
 class LoraWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -32,9 +37,9 @@ class LoraWorkerTests(unittest.IsolatedAsyncioTestCase):
             def builtin():observed.append(threading.get_ident());time.sleep(.05);return []
             for name,value in (('LORA_DATASETS_DIR',str(root/'datasets')),('LORA_MODELS_DIR',str(models)),
                                ('LORA_MODELS_MANIFEST',str(manifest)),('EVALUATION_REVIEWS_DIR',str(root/'reviews'))):
-                stack.enter_context(patch.object(lora,name,value))
-            stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',side_effect=builtin))
-            stack.enter_context(patch.object(lora,'_load_voice_library',return_value={'favorites':['voice']}))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',side_effect=builtin))
+            stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={'favorites':['voice']}))
             stack.enter_context(patch('builtins.open',side_effect=open_file))
             tick=asyncio.Event()
             async def heartbeat():await asyncio.sleep(.01);tick.set()
@@ -69,11 +74,16 @@ class LoraWorkerTests(unittest.IsolatedAsyncioTestCase):
                 for target,name,value in ((core,'DATA_DIR',tmp),(core,'process_state',state),(lora,'process_state',state),
                     (lora,'LORA_MODELS_DIR',str(models)),(lora,'LORA_MODELS_MANIFEST',str(manifest)),
                     (lora,'project_manager',SimpleNamespace(get_engine=lambda:SimpleNamespace(generate_voice=generate)))):
-                    stack.enter_context(patch.object(target,name,value))
+                    if target is lora:
+                        stack.enter_context(patch_family(
+                            (lora,pursena_lora_catalog,pursena_lora_promotion,
+                             pursena_lora_review,pursena_lora_serving),name,value))
+                    else:
+                        stack.enter_context(patch.object(target,name,value))
                 # Real per-task kernel lease; physical GPU acquisition is excluded from this CPU fixture.
                 stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
-                stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[]))
-                stack.enter_context(patch.object(lora,'apply_lora_audio_publication',side_effect=publish))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[]))
+                stack.enter_context(patch.object(pursena_lora_serving,'apply_lora_audio_publication',side_effect=publish))
                 request=asyncio.create_task(lora.lora_preview('voice') if preview else
                         lora.lora_test_model(lora.LoraTestRequest(adapter_id='voice',text='Hello there.')))
                 try:

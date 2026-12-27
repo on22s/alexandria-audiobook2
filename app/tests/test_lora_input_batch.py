@@ -7,6 +7,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 import httpx
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests.test_upload_event_loop import archive_bytes,wav_bytes
 from tests.test_support import skip_unless_symlink
 
@@ -20,7 +24,7 @@ class LoraAudioInputTests(unittest.IsolatedAsyncioTestCase):
                 members={'metadata.jsonl':'\n'.join(map(json.dumps,rows))+'\n','good.wav':wav_bytes()}
                 if audio is not None:members[filename]=audio
                 app=FastAPI();app.include_router(lora.router)
-                with patch.object(lora,'LORA_DATASETS_DIR',tmp):
+                with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                         result=await client.post('/api/lora/upload_dataset',files={'file':('voice.zip',archive_bytes(members))})
                 self.assertEqual(400,result.status_code,result.text)
@@ -43,7 +47,7 @@ class LoraAudioInputTests(unittest.IsolatedAsyncioTestCase):
                 document=archive_bytes({'metadata.jsonl':json.dumps({'audio':'voice.wav','text':'Good sample.'})+'\n',
                                         'voice.wav':audio})
                 app=FastAPI();app.include_router(lora.router)
-                with patch.object(lora,'LORA_DATASETS_DIR',tmp):
+                with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                         result=await client.post('/api/lora/upload_dataset',files={'file':('voice.zip',document)})
                 self.assertEqual(400,result.status_code,result.text)
@@ -54,7 +58,7 @@ class LoraAudioInputTests(unittest.IsolatedAsyncioTestCase):
             raw=json.dumps({'audio_filepath':'clips/voice.WAV','text':'Good sample.'})+'\n';audio=wav_bytes()
             document=archive_bytes({'metadata.jsonl':raw,'clips/voice.WAV':audio})
             app=FastAPI();app.include_router(lora.router)
-            with patch.object(lora,'LORA_DATASETS_DIR',tmp):
+            with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                     result=await client.post('/api/lora/upload_dataset',files={'file':('voice.zip',document)})
             self.assertEqual(200,result.status_code,result.text)
@@ -92,7 +96,7 @@ class LoraRecoveryPathTests(unittest.TestCase):
             manifest=root/'manifest.json';manifest.write_text('[{"id":"voice"}]')
             journal=other/'.checkpoint_swap.json';journal.write_text('{"operation":"external sentinel"}')
             before=journal.read_bytes();(root/'voice').symlink_to(other,target_is_directory=True)
-            with patch.object(lora,'_get_checkpoint_swap_journal',wraps=lora._get_checkpoint_swap_journal) as read:
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving),'_get_checkpoint_swap_journal',wraps=lora._get_checkpoint_swap_journal) as read:
                 with self.assertRaises(HTTPException) as raised:lora.list_adapters_needing_recovery(tmp,str(manifest))
                 self.assertEqual(400,raised.exception.status_code);read.assert_not_called()
             self.assertEqual(before,journal.read_bytes())

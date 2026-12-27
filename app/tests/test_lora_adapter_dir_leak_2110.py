@@ -19,6 +19,11 @@ from fastapi import BackgroundTasks, HTTPException
 import core
 import review_startup
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 
 class LoraAdapterDirLeak2110Tests(unittest.TestCase):
@@ -34,8 +39,8 @@ class LoraAdapterDirLeak2110Tests(unittest.TestCase):
                             ('LORA_MODELS_DIR', str(models)),
                             ('LORA_MODELS_MANIFEST', str(manifest)),
                             ('project_manager', SimpleNamespace(engine=None))):
-            stack.enter_context(patch.object(lora, name, value))
-        stack.enter_context(patch.object(lora, 'check_global_gpu_lock'))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving), name, value))
+        stack.enter_context(patch_family((lora, pursena_lora_serving), 'check_global_gpu_lock'))
         stack.enter_context(patch.object(lora, 'get_unique_id',
                                          return_value='new_adapter'))
         state = copy.deepcopy(core.process_state)

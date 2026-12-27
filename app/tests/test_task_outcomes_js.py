@@ -20,7 +20,7 @@ load('const TASK_LABELS =', '// --- Navigation ---');
 load('function _showReviewControls(', "document.getElementById('btn-review-script').addEventListener");
 load('function _showTaskRecoveryPanel(', 'function pollReviewBatch()');
 load('let personaVoiceRefreshRequest =', 'async function pollPersonaStatus()');
-load('async function pollPersonaStatus()', '// --- Voices Tab ---');
+load('async function pollPersonaStatus()', '// Voice roster dropdowns:');
 load('const PAUSE_BUTTON_FOR_TASK =', '// What a run is waiting on');
 '''
 

@@ -10,6 +10,10 @@ from unittest.mock import patch
 
 import hf_utils
 from tests.test_support import get_deep_json_array
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 
 class BuiltinAdapterDownloadTests(unittest.TestCase):
@@ -194,8 +198,8 @@ class BuiltinManifestConsumerTests(unittest.TestCase):
                 for attr, value in (('_manifest_cache', None), ('_manifest_cache_key', None), ('_manifest_cache_time', 0)):
                     stack.enter_context(patch.object(hf_utils, attr, value))
                 stack.enter_context(patch.object(core, 'BUILTIN_LORA_DIR', str(directory)))
-                stack.enter_context(patch.object(lora, '_load_manifest', return_value=[]))
-                stack.enter_context(patch.object(lora, '_load_voice_library', return_value={}))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_serving), '_load_manifest', return_value=[]))
+                stack.enter_context(patch.object(pursena_lora_serving, '_load_voice_library', return_value={}))
                 first = asyncio.run(lora.lora_list_models())
                 cached = copy.deepcopy(hf_utils._manifest_cache)
                 second = asyncio.run(lora.lora_list_models())

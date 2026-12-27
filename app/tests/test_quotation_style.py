@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 
+import dialogue_spans
+import lazy_regex
 import pass_quality as pq
 import quotation_style as qs
 import three_pass_generate as worker
@@ -640,6 +642,9 @@ class SameReadingTests(unittest.TestCase):
 
 class SpeedTests(unittest.TestCase):
     def test_twice_the_book_takes_twice_the_steps(self):
+        # Warm lazy regexes first so a cold compile never inflates the short count.
+        lazy_regex.compile_all(pq)
+        lazy_regex.compile_all(dialogue_spans)
         for name, unit in {"a story": write(STORY, "‘’", "“”") + "\n\n", "only marks": "‘’" * 60, "openers": "‘a " * 60,
                            "closers": "a’ " * 60, "paragraphs of marks": "‘\n\n" * 60, "one-mark style": write(STORY, "””", "’’") + "\n\n"}.items():
             with self.subTest(name=name):

@@ -43,13 +43,16 @@ class FrontendSourceTests(unittest.TestCase):
 
     def test_current_page_is_byte_identical(self):
         expected = (
-            'app-core.js', 'app-eris-setup.js', 'app-eris-script-source.js',
-            'app-eris-script-generate.js', 'app-eris-script-runs.js', 'app-eris-review.js',
-            'app-eris-cast-list.js', 'app-eris-review-progress.js', 'app-eris-personas.js',
+            'app-core.js', 'app-eris-setup.js', 'app-eris-book-state.js',
+            'app-eris-script-source.js', 'app-eris-script-pickers.js',
+            'app-eris-script-generate.js', 'app-eris-script-runs.js',
+            'app-eris-script-batch.js', 'app-eris-review.js', 'app-eris-cast-list.js',
+            'app-eris-personas.js', 'app-eris-voice-roster.js',
             'app-eris-voice-cards.js', 'app-eris-voice-actions.js',
             'app-eris-voice-suggestions.js', 'app-eris-cast-series.js',
             'app-eris-voice-states.js', 'app-eris-voice-save.js',
-            'app-eris-editor-integrity.js', 'app-eris-editor.js', 'app-eris-export.js',
+            'app-eris-progress-bars.js', 'app-eris-editor-integrity.js',
+            'app-eris-editor.js', 'app-eris-playback.js', 'app-eris-export.js',
             'app-eris-task-polling.js',
         )
         original = b''.join((STATIC / 'js' / name).read_bytes() for name in expected)
@@ -63,13 +66,16 @@ class FrontendSourceTests(unittest.TestCase):
             const path = require('node:path');
             const jsDir = path.join(path.dirname(process.argv[1]), '../static/js');
             const names = [
-                'app-core.js', 'app-eris-setup.js', 'app-eris-script-source.js',
-                'app-eris-script-generate.js', 'app-eris-script-runs.js', 'app-eris-review.js',
-                'app-eris-cast-list.js', 'app-eris-review-progress.js', 'app-eris-personas.js',
+                'app-core.js', 'app-eris-setup.js', 'app-eris-book-state.js',
+                'app-eris-script-source.js', 'app-eris-script-pickers.js',
+                'app-eris-script-generate.js', 'app-eris-script-runs.js',
+                'app-eris-script-batch.js', 'app-eris-review.js', 'app-eris-cast-list.js',
+                'app-eris-personas.js', 'app-eris-voice-roster.js',
                 'app-eris-voice-cards.js', 'app-eris-voice-actions.js',
                 'app-eris-voice-suggestions.js', 'app-eris-cast-series.js',
                 'app-eris-voice-states.js', 'app-eris-voice-save.js',
-                'app-eris-editor-integrity.js', 'app-eris-editor.js', 'app-eris-export.js',
+                'app-eris-progress-bars.js', 'app-eris-editor-integrity.js',
+                'app-eris-editor.js', 'app-eris-playback.js', 'app-eris-export.js',
                 'app-eris-task-polling.js',
             ];
             const original = Buffer.concat(names.map(name => fs.readFileSync(path.join(jsDir, name))));

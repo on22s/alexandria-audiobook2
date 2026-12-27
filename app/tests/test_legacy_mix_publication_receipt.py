@@ -2,7 +2,6 @@
 import hashlib
 import json
 import unittest
-from unittest.mock import patch
 
 import core
 from book_state_transaction import get_book_operation_token
@@ -16,6 +15,7 @@ from sound_design_delivery import save_sound_delivery_mp3
 from sound_design_download import open_sound_delivery
 from sound_design_render import save_sound_design_candidate
 from tests import test_sound_design_approval as fixtures
+from tests.refactor_patch_helpers import patch_family
 from tests.test_export_pcm_plan import clip
 
 
@@ -39,8 +39,10 @@ class LegacyMixedPublicationTests(unittest.TestCase):
             for index, entry in enumerate(grouped)]))
 
     def _scope_with_self_hold(self, keys):
+        import geese_export_ledger
+        import geese_export_publish
         import project_scope_exports as exports
-        with patch.object(exports, 'EXPORTS', keys):
+        with patch_family((geese_export_ledger, geese_export_publish, exports), 'EXPORTS', keys):
             plan = get_scope_preview(self.root, 1)
             apply_source_scope(self.root, 1, plan['revision'])
         (self.root / UNDO).unlink(missing_ok=True)

@@ -14,6 +14,10 @@ import wave
 
 import evaluation_reviews as er
 from tests.test_evaluation_reviews import _fp, _mk
+import pursena_lora_catalog
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 
 class ReviewDecisionRecoveryTests(unittest.TestCase):
@@ -398,8 +402,8 @@ class ReviewSessionAgeTests(unittest.TestCase):
                 app = FastAPI()
                 app.include_router(lora.router)
                 base = f"/api/lora/models/voice_x/review/session/{opened['session_id']}"
-                with self._clock(now), patch.object(lora, "EVALUATION_REVIEWS_DIR", reviews), \
-                     patch.object(lora, "LORA_MODELS_DIR", str(model_dir)), \
+                with self._clock(now), patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", reviews), \
+                     patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(model_dir)), \
                      patch.object(lora, "_current_evidence_fingerprint", return_value=_fp()), TestClient(app) as client:
                     playback = client.get(base + "/audio/A/p1")
                     response = client.post(base, json={"choice": "A"})

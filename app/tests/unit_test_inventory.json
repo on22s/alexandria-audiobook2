@@ -14034,8 +14034,10 @@
     , "tests.test_lazy_regex.LazyRegexTests.test_concurrent_first_compile_runs_once_per_pattern"
     , "tests.test_lazy_regex.LazyRegexTests.test_fresh_no_site_import_stays_lazy_and_reloads_cleanly"
     , "tests.test_lazy_regex.LazyRegexTests.test_g1_compile_all_verifies_deferred_modules_and_metadata"
+    , "tests.test_lazy_regex.LazyRegexTests.test_g3_fresh_app_import_keeps_deferred_modules_lazy"
     , "tests.test_lazy_regex.LazyRegexTests.test_hypothesis_matches_re_compile_and_compiles_once"
     , "tests.test_lazy_regex.LazyRegexTests.test_metadata_unknown_attrs_repr_pickle_and_copy_stay_lazy"
+    , "tests.test_lazy_regex.LazyRegexTests.test_printed_label_contrast_recognizes_lazy_pattern_match"
   ]
   , "test_legacy_attribution_audit": [
     "tests.test_legacy_attribution_audit.LegacyAttributionAuditTests.test_ambiguous_or_unanswerable_index_is_refused"

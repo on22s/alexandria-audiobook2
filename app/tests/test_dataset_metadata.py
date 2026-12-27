@@ -15,6 +15,8 @@ import numpy as np
 import soundfile as sf
 import torch
 from routers import lora
+import pursena_lora_catalog
+from tests.refactor_patch_helpers import patch_family
 import train_lora
 from tests.test_upload_event_loop import archive_bytes,wav_bytes
 
@@ -39,7 +41,7 @@ class DatasetMetadataUploadTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(malformed=malformed),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);app=FastAPI();app.include_router(lora.router)
                 document=archive_bytes({'metadata.jsonl':valid+'\n'+malformed+'\n','sample.wav':wav_bytes()})
-                with patch.object(lora,'LORA_DATASETS_DIR',tmp):
+                with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                         result=await client.post('/api/lora/upload_dataset',files={'file':('dataset.zip',document,'application/zip')})
                 self.assertEqual(400,result.status_code,result.text)
@@ -51,7 +53,7 @@ class DatasetMetadataUploadTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(raw=raw),tempfile.TemporaryDirectory() as tmp:
                 app=FastAPI();app.include_router(lora.router)
                 document=archive_bytes({'metadata.jsonl':raw,'sample.wav':wav_bytes()})
-                with patch.object(lora,'LORA_DATASETS_DIR',tmp):
+                with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                         result=await client.post('/api/lora/upload_dataset',files={'file':('dataset.zip',document,'application/zip')})
                 self.assertEqual(400,result.status_code,result.text)
@@ -66,7 +68,7 @@ class DatasetMetadataUploadTests(unittest.IsolatedAsyncioTestCase):
                 if not all_missing:rows.insert(0,{field:'sample.wav','text':'Hello.'})
                 raw='\n'.join(json.dumps(row) for row in rows)+'\n';audio=wav_bytes()
                 document=archive_bytes({'metadata.jsonl':raw,'sample.wav':audio})
-                with patch.object(lora,'LORA_DATASETS_DIR',tmp):
+                with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                         result=await client.post('/api/lora/upload_dataset',files={'file':('dataset.zip',document,'application/zip')})
                 if all_missing:

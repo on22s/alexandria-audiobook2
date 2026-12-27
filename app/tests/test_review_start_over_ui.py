@@ -185,7 +185,7 @@ assert(panel.innerHTML.includes('Task review failed with return code 1.'), 'the 
         """Per-book fatal messages are plain text in that book's status row."""
         source = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf-8')
         body = source[source.index('        function pollReviewBatch() {'):
-                      source.index('        // --- Persona Generation ---')]
+                      source.index('        // --- Nickname discovery + alias editor ---')]
         harness = r'''
 const assert = require('assert');
 let tick;

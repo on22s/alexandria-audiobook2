@@ -20,7 +20,7 @@ class SingleVoiceJsTests(unittest.TestCase):
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const core=fs.readFileSync(process.argv[1],'utf8'),voice=fs.readFileSync(process.argv[2],'utf8');
 const helper=core.slice(core.indexOf('function createSerializedSaveQueue('),core.indexOf('// --- API Helpers ---'));
-const saves=core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
+const saves='let _voiceSaveSnapshot = null;\n'+core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
 const refresh=core.slice(core.indexOf('async function refreshVoiceMetadata()'),core.indexOf('let _voiceResourcesRefreshedAt'));
 const literalStart=core.indexOf('function _isLiteralSourcePreservingChecked()');
 assert.notStrictEqual(literalStart,-1,'canonical literal accessor must exist in app-core.js');

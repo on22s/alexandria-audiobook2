@@ -14,7 +14,7 @@ const tabs=Object.fromEntries(links.map(l=>[l.dataset.tab+'-tab',{style:{display
 const nav={classList:classes()};let hidden=0,voiceLoads=0;
 const ctx={window:{innerWidth:800},rememberTab:()=>{},loadVoices:()=>voiceLoads++,bootstrap:{Collapse:{getOrCreateInstance:()=>({hide:()=>{hidden++;nav.classList.remove('show');}})}},document:{querySelectorAll:selector=>selector==='.nav-link'?links:Object.values(tabs),getElementById:id=>id==='navbarNav'?nav:tabs[id]}};
 ctx.window=ctx.window||{};ctx.window.location={hash:'#setup'};ctx.window.history={pushState:(_s,_t,hash)=>ctx.window.location.hash=hash};ctx.window.addEventListener=()=>{};
-vm.createContext(ctx);vm.runInContext(core.slice(core.indexOf('const TAB_STORAGE_KEY ='),core.indexOf('// --- LLM model picker')),ctx);ctx.bindTabNavigationListeners();
+vm.createContext(ctx);vm.runInContext(core.slice(core.indexOf('const TAB_STORAGE_KEY ='),core.indexOf('// --- Theme ---')),ctx);ctx.bindTabNavigationListeners();
 for(const width of [767,768,800,991,992,1200]){
  ctx.window.innerWidth=width;nav.classList.add('show');const before=hidden;
  links[0].click({currentTarget:links[0],preventDefault(){}});
@@ -51,7 +51,7 @@ ctx.window=ctx.window||{};ctx.window.location={hash:'#setup'};ctx.window.history
 vm.createContext(ctx);vm.runInContext(core.slice(core.indexOf('function showActionError('),core.indexOf('function showConfirm(')),ctx);
 let a=work.indexOf('function pollLmStudioStatus()'),b=work.indexOf('function reattachTaskActivity(',a);assert(a>=0&&b>a);vm.runInContext(work.slice(a,b),ctx);
 a=work.indexOf('// Init');b=work.indexOf('// ── Preparer',a);assert(a>=0&&b>a);vm.runInContext(work.slice(a,b),ctx);
-a=core.indexOf('const TAB_STORAGE_KEY =');b=core.indexOf('// --- LLM model picker',a);assert(a>=0&&b>a);vm.runInContext(core.slice(a,b),ctx);ctx.bindTabNavigationListeners();
+a=core.indexOf('const TAB_STORAGE_KEY =');b=core.indexOf('// --- Theme ---',a);assert(a>=0&&b>a);vm.runInContext(core.slice(a,b),ctx);ctx.bindTabNavigationListeners();
 let finished=false;process.on('beforeExit',()=>assert(finished,'All async assertions must execute'));
 (async()=>{
  await Promise.resolve();assert.equal(calls.length,1,'visible Setup initializes immediately');

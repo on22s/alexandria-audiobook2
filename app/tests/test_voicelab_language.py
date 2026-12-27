@@ -20,6 +20,8 @@ from pydantic import ValidationError
 import lora_evidence
 from routers import lora as lora_router
 from routers import voicelab as voicelab_router
+import pursena_lora_catalog
+from tests.refactor_patch_helpers import patch_family
 from voice_dataset_merge import merge_voice_datasets
 import voicelab_language as vl
 from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis profile
@@ -547,7 +549,7 @@ class VoiceLabAndTrainingRouteAndPageTests(unittest.TestCase):
                 [{"audio_filepath": "c.wav", "text": "静かな朝の光が道を照らしていた。", "language": "ja"}],
                 wav,
             )
-            with patch.object(lora_router, "LORA_DATASETS_DIR", str(datasets_dir)):
+            with patch_family((lora_router, pursena_lora_catalog), "LORA_DATASETS_DIR", str(datasets_dir)):
                 up = client.post(
                     "/api/lora/upload_dataset",
                     files={"file": ("ja_set.zip", ja_zip.read_bytes(), "application/zip")},

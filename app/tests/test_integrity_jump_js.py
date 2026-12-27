@@ -34,7 +34,7 @@ const ctx = {
     t: (key, english, values) => english.replace('{number}', String(values.number))
 };
 vm.createContext(ctx);
-vm.runInContext(source.slice(source.indexOf('function scrollToChunkRow('), source.indexOf('let isPlayingSequence =')), ctx);
+vm.runInContext(source.slice(source.indexOf('function scrollToChunkRow('), source.indexOf('window._chunkPlayerObserver =')), ctx);
 vm.runInContext(source.slice(source.indexOf('function applyDriftFilter('), source.indexOf('async function runDriftCheck(')), ctx);
 
 ctx.scrollToChunkRow(0);

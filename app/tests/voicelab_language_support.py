@@ -27,6 +27,11 @@ from dataset_metadata import get_training_metadata
 import lora_evidence
 from routers import lora as lora_router
 from routers import voicelab as voicelab_router
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 import train_lora
 from tests import test_voice_dedup_source_cache as dedup_fixture
 from tests.test_support import write_test_serving_adapter
@@ -128,7 +133,12 @@ class LanguageLab:
                            "project_manager": SimpleNamespace(engine=None, get_engine=self._build_engine)}),
         ):
             for name, value in values.items():
-                stack.enter_context(patch.object(module, name, value))
+                if module is lora_router:
+                    stack.enter_context(patch_family(
+                        (lora_router, pursena_lora_catalog, pursena_lora_promotion,
+                         pursena_lora_review, pursena_lora_serving), name, value))
+                else:
+                    stack.enter_context(patch.object(module, name, value))
         stack.enter_context(patch.object(
             voicelab_router.shutil, "disk_usage", return_value=SimpleNamespace(free=100 * 1024**3)))
         app = FastAPI()

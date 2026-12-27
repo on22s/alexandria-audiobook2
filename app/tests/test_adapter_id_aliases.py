@@ -4,6 +4,11 @@ import os
 import unittest
 from voice_manifest import get_adapter_id_alias_map,get_resolved_adapter_id
 from tests.test_support import skip_unless_symlink
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 
 class AdapterIdAliasTests(unittest.TestCase):
@@ -509,11 +514,11 @@ class AdapterIdAliasTests(unittest.TestCase):
                     sf.write(output_path,np.full(2400,.2),24000)
                     return True
                 for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(models/'manifest.json')),('project_manager',SimpleNamespace(get_engine=lambda:SimpleNamespace(generate_voice=generate)))):
-                    stack.enter_context(patch.object(lora,name,value))
-                stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[]))
-                check=stack.enter_context(patch.object(lora,'check_global_gpu_lock'))
-                claim=stack.enter_context(patch.object(lora,'claim_gpu_task',return_value='fixture-claim'))
-                release=stack.enter_context(patch.object(lora,'release_gpu_task_claim'))
+                    stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[]))
+                check=stack.enter_context(patch_family((lora, pursena_lora_serving),'check_global_gpu_lock'))
+                claim=stack.enter_context(patch_family((lora, pursena_lora_serving),'claim_gpu_task',return_value='fixture-claim'))
+                release=stack.enter_context(patch_family((lora, pursena_lora_serving),'release_gpu_task_claim'))
                 app=FastAPI();app.include_router(lora.router)
                 with TestClient(app) as client:
                     response=(client.post('/api/lora/test',json={'adapter_id':'raw_a','text':'known line'}) if route=='test'
@@ -624,7 +629,7 @@ class AdapterIdAliasTests(unittest.TestCase):
                 rows[0]['voice_profile']='Warm baritone in his 30s; best for fantasy.'
                 manifest.write_text(json.dumps(rows));self.assertEqual(0,_invoke(models,'--apply'))
                 current=Path(get_resolved_adapter_path(str(adapter)))
-                with patch.object(lora, "_require_current_candidate_evidence"):
+                with patch.object(pursena_lora_promotion, "_require_current_candidate_evidence"):
                     result=lora._promote_lora_candidate('voice',str(models),str(manifest))
                 self.assertEqual('promoted',result['status'])
                 self.assertEqual(promoted,(current/'adapter_model.safetensors').read_bytes())
@@ -681,7 +686,7 @@ class AdapterIdAliasTests(unittest.TestCase):
             root=Path(tmp);models=root/'models';models.mkdir();reviews=root/'reviews'
             adapter,candidate,manifest=_build_evaluated_adapter(str(models))
             for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',manifest),('EVALUATION_REVIEWS_DIR',str(reviews))):
-                stack.enter_context(patch.object(lora,name,value))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
             session=lora._open_review_session('voice')
             payload=json.dumps(session);self.assertNotIn('/candidates/',payload);self.assertNotIn(str(models),payload)
             import evaluation_reviews
@@ -714,7 +719,7 @@ class AdapterIdAliasTests(unittest.TestCase):
         from routers import lora
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'probe.wav';path.write_bytes(b'owned probe bytes')
-            response=lora._ReviewAudioSnapshotResponse(str(path),media_type='audio/wav')
+            response=pursena_lora_review._ReviewAudioSnapshotResponse(str(path),media_type='audio/wav')
             async def send(message):
                 raise RuntimeError('client disconnected')
             async def receive():
@@ -775,10 +780,10 @@ class AdapterIdAliasTests(unittest.TestCase):
             root=Path(tmp);models=root/'models';models.mkdir();reviews=root/'reviews'
             adapter,candidate,manifest=_build_evaluated_adapter(str(models))
             for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',manifest),('EVALUATION_REVIEWS_DIR',str(reviews))):
-                stack.enter_context(patch.object(lora,name,value))
-            stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[]))
-            stack.enter_context(patch.object(lora,'_load_voice_library',return_value={}))
-            comparison,production,candidate_result=lora._load_candidate_comparison_full('voice',str(models),manifest)
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={}))
+            comparison,production,candidate_result=pursena_lora_promotion._load_candidate_comparison_full('voice',str(models),manifest)
             fingerprint=reviews_module.evidence_fingerprint(production,candidate_result)
             def record(identity,choice):
                 session=reviews_module.create_session(str(reviews),identity,'cand1',fingerprint,comparison['probe_pairs'],{},blind=False)
@@ -859,13 +864,13 @@ class AdapterIdAliasTests(unittest.TestCase):
             library=root/'library.json';library.write_text(json.dumps({'shared':{},'casts':{},'favorites':['raw_a','builtin_keep','untouched']}))
             original=library.read_bytes();self.assertEqual(0,_invoke(models,'--apply'))
             current=Path(get_resolved_adapter_path(str(models/'raw_a'))).name
-            for module in (lora,voice_library):
+            for module in (lora,pursena_lora_catalog,pursena_lora_review,pursena_lora_serving,voice_library):
                 stack.enter_context(patch.object(module,'LORA_MODELS_DIR',str(models)))
-            stack.enter_context(patch.object(lora,'LORA_MODELS_MANIFEST',str(models/'manifest.json')))
-            stack.enter_context(patch.object(lora,'EVALUATION_REVIEWS_DIR',str(root/'reviews')))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving),'LORA_MODELS_MANIFEST',str(models/'manifest.json')))
+            stack.enter_context(patch_family((lora, pursena_lora_review),'EVALUATION_REVIEWS_DIR',str(root/'reviews')))
             for module in (core,voice_library):
                 stack.enter_context(patch.object(module,'VOICE_LIBRARY_PATH',str(library)))
-            stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[]))
             self.assertEqual({current,'builtin_keep','untouched'},get_resolved_adapter_ids(str(models),['raw_a','builtin_keep','untouched']))
             self.assertEqual(original,library.read_bytes(),'reading favorites rewrote user data')
             app=FastAPI();app.include_router(lora.router);app.include_router(voice_library.router)
@@ -950,8 +955,8 @@ class AdapterIdAliasTests(unittest.TestCase):
                 apply_adapter_deletion_locked(str(models),str(models/'manifest.json'),remaining,current)
             sentinel=object();manager=SimpleNamespace(engine=sentinel)
             for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(models/'manifest.json')),('LORA_DATASETS_DIR',str(datasets)),('project_manager',manager)):
-                stack.enter_context(patch.object(lora,name,value))
-            stack.enter_context(patch.object(lora,'check_global_gpu_lock'))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+            stack.enter_context(patch_family((lora, pursena_lora_serving),'check_global_gpu_lock'))
             scheduled=stack.enter_context(patch.object(lora,'schedule_claimed_background_task'))
             worker=stack.enter_context(patch.object(lora,'run_process'))
             before=_files(models)
@@ -977,8 +982,8 @@ class AdapterIdAliasTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,ExitStack() as stack:
             root=Path(tmp);models,rows=NamingTransactionTests().fixture(root);datasets=root/'datasets';(datasets/'book').mkdir(parents=True)
             for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(models/'manifest.json')),('LORA_DATASETS_DIR',str(datasets)),('project_manager',SimpleNamespace(engine=None))):
-                stack.enter_context(patch.object(lora,name,value))
-            stack.enter_context(patch.object(lora,'check_global_gpu_lock'));stack.enter_context(patch.object(lora,'get_unique_id',return_value='reserved_new'))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+            stack.enter_context(patch_family((lora, pursena_lora_serving),'check_global_gpu_lock'));stack.enter_context(patch.object(lora,'get_unique_id',return_value='reserved_new'))
             callbacks=[]
             stack.enter_context(patch.object(lora,'schedule_claimed_background_task',side_effect=lambda background,task,callback:callbacks.append(callback)))
             state=copy.deepcopy(lora.process_state);state['lora_training']['cancel']=False
@@ -1078,16 +1083,20 @@ class AdapterIdAliasTests(unittest.TestCase):
             self.assertEqual(before,rows);self.assertEqual(current,normalized[0]['id'])
             self.assertEqual(original,default.read_bytes());self.assertNotEqual('raw_a',current)
             for module in (lora,voices):
-                stack.enter_context(patch.object(module,'LORA_MODELS_DIR',str(models)))
-                stack.enter_context(patch.object(module,'LORA_MODELS_MANIFEST',str(default)))
-                stack.enter_context(patch.object(module,'_load_builtin_lora_manifest',return_value=[]))
-            stack.enter_context(patch.object(lora,'EVALUATION_REVIEWS_DIR',str(root/'reviews')))
-            stack.enter_context(patch.object(lora,'_load_voice_library',return_value={}))
+                if module is lora:
+                    for fam_name,fam_val in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(default)),('_load_builtin_lora_manifest',lambda: [])):
+                        stack.enter_context(patch_family((lora,pursena_lora_catalog,pursena_lora_promotion,pursena_lora_review,pursena_lora_serving),fam_name,fam_val))
+                else:
+                    stack.enter_context(patch.object(module,'LORA_MODELS_DIR',str(models)))
+                    stack.enter_context(patch.object(module,'LORA_MODELS_MANIFEST',str(default)))
+                    stack.enter_context(patch.object(module,'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch_family((lora, pursena_lora_review),'EVALUATION_REVIEWS_DIR',str(root/'reviews')))
+            stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={}))
             engine=tts.TTSEngine({'tts':{'mode':'local'}});loads=[];prompts=[]
             stack.enter_context(LoraGenerationCacheTests().providers(engine,loads,prompts))
-            stack.enter_context(patch.object(lora,'project_manager',SimpleNamespace(get_engine=lambda:engine)))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving),'project_manager',SimpleNamespace(get_engine=lambda:engine)))
             for name in ('check_global_gpu_lock','claim_gpu_task','release_gpu_task_claim'):
-                stack.enter_context(patch.object(lora,name))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name))
             app=FastAPI();app.include_router(lora.router)
             with TestClient(app) as client:
                 result=client.post('/api/lora/test',json={'adapter_id':'raw_a','text':'known line'})
@@ -1116,9 +1125,9 @@ class AdapterIdAliasTests(unittest.TestCase):
             root=Path(tmp);models,rows=NamingTransactionTests().fixture(root)
             marker=get_adapter_checkpoint_journal(models/'raw_a');marker.write_text(json.dumps({'adapter':'raw_a'}));original=marker.read_bytes()
             for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(models/'manifest.json')),('EVALUATION_REVIEWS_DIR',str(root/'reviews'))):
-                stack.enter_context(patch.object(lora,name,value))
-            stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[]))
-            stack.enter_context(patch.object(lora,'_load_voice_library',return_value={}))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={}))
             app=FastAPI();app.include_router(lora.router)
             with TestClient(app) as client:
                 result=client.get('/api/lora/models');self.assertEqual(200,result.status_code,result.text)
@@ -1140,13 +1149,13 @@ class AdapterIdAliasTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,ExitStack() as stack:
             root=Path(tmp);models,rows=NamingTransactionTests().fixture(root)
             for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(models/'manifest.json')),('EVALUATION_REVIEWS_DIR',str(root/'reviews'))):
-                stack.enter_context(patch.object(lora,name,value))
-            stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[]))
-            stack.enter_context(patch.object(lora,'_load_voice_library',return_value={}))
-            waiting=threading.Event();native=lora.get_adapter_manifest_rows
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={}))
+            waiting=threading.Event();native=pursena_lora_serving.get_adapter_manifest_rows
             def admitted(*args):
                 waiting.set();return native(*args)
-            stack.enter_context(patch.object(lora,'get_adapter_manifest_rows',side_effect=admitted))
+            stack.enter_context(patch_family((pursena_lora_promotion, pursena_lora_serving),'get_adapter_manifest_rows',side_effect=admitted))
             async def exercise():
                 with lock_adapter_naming(str(models),str(models/'manifest.json')):
                     task=asyncio.create_task(lora.lora_list_models())

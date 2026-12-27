@@ -11,7 +11,7 @@ coreSlice('let _scriptStartOver = false;', 'let bookPreflightJob = null;');
 coreSlice('function getTaskLogUpdate(', 'const SCRIPT_LLM_ERROR_MESSAGES =');
 coreSlice('function syncSnapshotButton(', '// Manual transport');
 coreSlice('function applyCurrentBookFilename(', 'function enqueueBookSelection(');
-coreSlice('async function pollPersonaStatus()', '// --- Voices Tab ---');
+coreSlice('async function pollPersonaStatus()', '// Voice roster dropdowns:');
 Object.assign(context,{currentTabName:'setup',describeApiError:e=>e.message,showConfirm:async()=>true,
  isTaskFailed:()=>false,refreshPersonaVoiceResources:async()=>true});
 context.document.createTextNode=t=>({text:t});

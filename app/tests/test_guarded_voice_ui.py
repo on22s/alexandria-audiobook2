@@ -36,7 +36,7 @@ const context={currentBookFilename:'same.txt',_voiceSaveSnapshot:{book_identity_
         code=r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');const source=fs.readFileSync(process.argv[1],'utf8');
 const helper=source.slice(source.indexOf('function createSerializedSaveQueue('),source.indexOf('// --- API Helpers ---'));
-const saves=source.slice(source.indexOf('let _voiceStatusClearTimer ='),source.indexOf('// Auto-save on any change inside the voices list'));
+const saves='let _voiceSaveSnapshot = null;\n'+source.slice(source.indexOf('let _voiceStatusClearTimer ='),source.indexOf('// Auto-save on any change inside the voices list'));
 const seedSync=source.slice(source.indexOf('let _voiceCardsRevision ='),source.indexOf('window.applyStableVoiceSeeds ='));
 const refresh=source.slice(source.indexOf('async function refreshVoiceMetadata()'),source.indexOf('let _voiceResourcesRefreshedAt'));
 const revision=n=>String(n).padStart(64,'0'),book='b'.repeat(64);let serverRevision=0,value={ALICE:{description:'first'}},reads=0,holdRead=null,confirm=false;const writes=[],errors=[],status={innerHTML:''};
@@ -67,7 +67,7 @@ holdRead={};const before=context.window._voicesByName.ALICE.config.description;c
         code=r'''const assert=require('assert'),fs=require('fs'),vm=require('vm');const source=fs.readFileSync(process.argv[1],'utf8'),base=process.argv[2],artifact=process.argv[3];
 const helper=source.slice(source.indexOf('function createSerializedSaveQueue('),source.indexOf('// --- API Helpers ---'));
 const api=source.slice(source.indexOf('const API = {'),source.indexOf('// --- Setup Tab ---'));
-const saves=source.slice(source.indexOf('let _voiceStatusClearTimer ='),source.indexOf('// Auto-save on any change inside the voices list'));
+const saves='let _voiceSaveSnapshot = null;\n'+source.slice(source.indexOf('let _voiceStatusClearTimer ='),source.indexOf('// Auto-save on any change inside the voices list'));
 const seedSync=source.slice(source.indexOf('let _voiceCardsRevision ='),source.indexOf('window.applyStableVoiceSeeds ='));
 const refresh=source.slice(source.indexOf('async function refreshVoiceMetadata()'),source.indexOf('let _voiceResourcesRefreshedAt'));
 let value={ALICE:{type:'design',description:'first actual HTTP edit',seed:'0'}};const status={innerHTML:''};

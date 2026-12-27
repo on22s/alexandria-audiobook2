@@ -14,6 +14,9 @@ from fastapi.testclient import TestClient
 
 import core
 from routers import lora, sound_design
+import pursena_lora_catalog
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 
 def _make_app():
@@ -60,7 +63,7 @@ class AppError409PreservationTests(unittest.TestCase):
             with self.subTest(case=label):
                 states = copy.deepcopy(self.states)
                 states[busy_task]["running"] = True
-                with patch.object(lora, "LORA_DATASETS_DIR", str(self.datasets_dir)), \
+                with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(self.datasets_dir)), \
                         patch.object(core, "DATA_DIR", str(self.root)), \
                         patch.object(core, "process_state", states), \
                         patch.object(lora, "process_state", states), \
@@ -85,8 +88,8 @@ class AppError409PreservationTests(unittest.TestCase):
             headers={"X-Test-Busy": "yes"},
             data={"blocking": ["audio"], "nested": {"count": 2}},
         )
-        with patch.object(lora, "LORA_DATASETS_DIR", str(self.datasets_dir)), \
-                patch.object(lora, "claim_gpu_task", side_effect=source_error), \
+        with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(self.datasets_dir)), \
+                patch_family((lora, pursena_lora_serving), "claim_gpu_task", side_effect=source_error), \
                 TestClient(self.app) as client:
             response = client.delete("/api/lora/datasets/ds_one")
         self.assertEqual(409, response.status_code, response.text)
@@ -105,8 +108,8 @@ class AppError409PreservationTests(unittest.TestCase):
 
         # Plain HTTPException(400) keeps plain 409 behavior without message_key.
         plain_error = HTTPException(status_code=400, detail="Plain busy detail.")
-        with patch.object(lora, "LORA_DATASETS_DIR", str(self.datasets_dir)), \
-                patch.object(lora, "claim_gpu_task", side_effect=plain_error), \
+        with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(self.datasets_dir)), \
+                patch_family((lora, pursena_lora_serving), "claim_gpu_task", side_effect=plain_error), \
                 TestClient(self.app) as client:
             plain_resp = client.delete("/api/lora/datasets/ds_one")
         self.assertEqual(409, plain_resp.status_code, plain_resp.text)
@@ -118,8 +121,8 @@ class AppError409PreservationTests(unittest.TestCase):
             "Admission busy.",
             key="error.task.admission_busy",
         )
-        with patch.object(lora, "LORA_DATASETS_DIR", str(self.datasets_dir)), \
-                patch.object(lora, "claim_gpu_task", side_effect=admission_error), \
+        with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(self.datasets_dir)), \
+                patch_family((lora, pursena_lora_serving), "claim_gpu_task", side_effect=admission_error), \
                 TestClient(self.app) as client:
             adm_resp = client.delete("/api/lora/datasets/ds_one")
         self.assertEqual(409, adm_resp.status_code, adm_resp.text)

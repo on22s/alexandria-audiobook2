@@ -39,6 +39,7 @@ from delivery_clips import get_delivery_clip_problems
 from routers import lora as lora_routes
 from routers import voice_design
 from routers import voices as voice_routes
+import pursena_lora_catalog
 from speaker_traits import CHILD_AGE_GROUPS, UNANCHORED_AGES
 from tests.test_delivery_clips import delivery_book
 from tests.test_support import can_symlink, create_test_symlink_or_skip
@@ -120,9 +121,9 @@ class DesignBook:
                 (core, "SCRIPTS_DIR", str(self.root / "scripts")),
                 (core, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")),
                 # The clip-file sweep reads through the LoRA delete's reference snapshot.
-                (lora_routes, "VOICE_CONFIG_PATH", str(self.config)),
-                (lora_routes, "SCRIPTS_DIR", str(self.root / "scripts")),
-                (lora_routes, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")),
+                (pursena_lora_catalog, "VOICE_CONFIG_PATH", str(self.config)),
+                (pursena_lora_catalog, "SCRIPTS_DIR", str(self.root / "scripts")),
+                (pursena_lora_catalog, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")),
                 (voice_design, "DESIGNED_VOICES_DIR", str(self.designed)),
                 (voice_design, "DESIGNED_VOICES_MANIFEST", str(self.manifest)),
                 (voice_routes, "DESIGNED_VOICES_DIR", str(self.designed))):
@@ -1953,7 +1954,7 @@ class LockOrderTests(unittest.TestCase):
             preview = book.preview_file("shout")
             f_in_book, d_waiting, has_sound = threading.Event(), threading.Event(), []
             real_require, real_ensure, paused, results = voice_routes._require_script_speaker, \
-                lora_routes.ensure_book_state, [], {}
+                pursena_lora_catalog.ensure_book_state, [], {}
 
             def require(*a, **k):
                 if not paused:
@@ -1975,7 +1976,7 @@ class LockOrderTests(unittest.TestCase):
                 results["D"] = book.client.delete("/api/voice_design/ada_1")
 
             with patch.object(voice_routes, "_require_script_speaker", side_effect=require), \
-                    patch.object(lora_routes, "ensure_book_state", ensure), \
+                    patch.object(pursena_lora_catalog, "ensure_book_state", ensure), \
                     self.assertNoLogs("AlexandriaUI", logging.WARNING):
                 threads = [threading.Thread(target=lambda: results.setdefault("F", book.freeze(preview, "shout"))),
                            threading.Thread(target=delete)]

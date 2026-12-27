@@ -367,6 +367,9 @@ app/external_tts_capabilities.py	B904	9996532c85c9cd48	Preserve exception chains
 app/external_tts_capabilities.py	B905	d0bbcfea83089937 5ab84af6ef00fe88	Preserve zip truncation until input lengths are checked.
 app/external_tts_client.py	BLE001	83fcc7631208b018	run_client_worker - Boundary reports failure or records an unavailable result.
 app/external_tts_executor.py	BLE001	90616ef105413968	_run - Boundary reports failure or records an unavailable result.
+app/geese_export_journals.py	B023	da27f295d5f34ef6	Keep loop closure binding pending a lifetime review.
+app/geese_export_journals.py	B904	d3cd3b508ff30ba9	Preserve exception chains and existing error reporting.
+app/geese_export_publish.py	BLE001	daaa6f3b0f718c87	publish_export_with_receipt - Recovery failure leaves publication unconfirmed.
 app/generate_personas.py	B023	7799b4b0a5b6d607	Keep loop closure binding pending a lifetime review.
 app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
@@ -421,14 +424,12 @@ app/project.py	BLE001	d33719ee91f7de5b	get_chunk_audio_segment - Boundary report
 app/project.py	BLE001	693bc88a312e6199	get_engine - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	bf9695538cd97dde	merge_audio - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	5611cfd6aa26ed2f	merge_m4b - Boundary reports failure or records an unavailable result.
-app/project_scope_exports.py	B023	da27f295d5f34ef6	Keep loop closure binding pending a lifetime review.
-app/project_scope_exports.py	B904	d3cd3b508ff30ba9	Preserve exception chains and existing error reporting.
-app/project_scope_exports.py	BLE001	daaa6f3b0f718c87	publish_export_with_receipt - Recovery failure leaves publication unconfirmed.
 app/project_scope_literal.py	B905	c932df46a45df1b0	Preserve zip truncation until input lengths are checked.
 app/project_scope_partition.py	B905	518ac0bad9c3ca00 d890907a9ac83efd 8217b24dcb9869ea	Preserve zip truncation until input lengths are checked.
 app/prompt_loader.py	B904	c0db55e8926c0d6d c99d886a9963a30b	Preserve exception chains and existing error reporting.
 app/prompt_loader.py	BLE001	d58b1c56a82ca0e8	load_prompts_file - Boundary reports failure or records an unavailable result.
 app/pronunciation.py	BLE001	4b18f5adaadc2206	ensure_pronunciation_snapshot - Boundary reports failure or records an unavailable result.
+app/pursena_lora_promotion.py	BLE001	4c12f35b2130f7df	_get_promotion_serving_identity - Lookup returns unavailable. Preserve caller policy.
 app/quote_role_parser.py	BLE001	ac0aeaa69ba9ed02	_ensure_parser - Boundary reports failure or records an unavailable result.
 app/quote_role_parser.py	BLE001	0c6c9c6dd91beaa5	_get_lexicon - Missing parser evidence blocks the positive classification.
 app/quote_role_parser.py	BLE001	1df520c48ecb9842	is_quoted_noun_modifier - Missing parser evidence blocks the positive classification.
@@ -462,7 +463,6 @@ app/routers/editor.py	BLE001	0b8e788f21496b6c	get_chunk_audio_durations - Unread
 app/routers/editor.py	BLE001	30616ad1f79b0dc5	run - Boundary reports failure or records an unavailable result.
 app/routers/editor.py	BLE001	53a5a595a002bb0c ea9fbccecd029222 e53c7964a84de64b 389c651b2bc941f9 138ed049fcfaa897 2e2a0ec2a792a87b 2e2a0ec2a792a87b	task - Boundary reports failure or records an unavailable result.
 app/routers/lora.py	B008	318bad1856e97728	Preserve definition-time initialization.
-app/routers/lora.py	BLE001	4c12f35b2130f7df	_get_promotion_serving_identity - Lookup returns unavailable. Preserve caller policy.
 app/routers/lora.py	BLE001	f827a6526d6ec2bf	on_training_complete - Boundary reports failure or records an unavailable result.
 app/routers/preparer.py	B008	0b6cf3e2ffa9758b ca21fe10151829bd 1689d3f742f49de5	Preserve definition-time initialization.
 app/routers/pronunciation_panel.py	B904	9ade6848eccf99d8	Preserve exception chains and existing error reporting.
@@ -826,7 +826,7 @@ app/tests/test_local_unit_shards.py	B905	01c7160481b3bb76 bd7d1907fe7c86b9	Prese
 app/tests/test_log_privacy_followups.py	B023	6e60c80d6c641a7a afecaa8ff9d88dcd	Keep loop closure binding pending a lifetime review.
 app/tests/test_log_privacy_followups.py	B905	c58a9cc355305e82	Preserve zip truncation until input lengths are checked.
 app/tests/test_lora_backup_scan.py	B023	1e261f53c7f32746 d2f4cdf3c679147e	Keep loop closure binding pending a lifetime review.
-app/tests/test_lora_candidate_promotion.py	B023	e17b6d02cb5a2c93 e17b6d02cb5a2c93 52cfed7fc93a6a4e 3d25824639290c83 a672dd26aa98d75b 6cc5ba6c0ff1cfe4 497291341d56dd9a c475544335bb1337 e2558eb1bfacaef5 f2849a7932b01df2 d56b6c370ed19d07 9bfccebafb5bb8c5 100f7a17b71619a5 59549951b8f100d7 e9af14deafbb7046 41dd52ec9fa7ed86 24836a5c40abcac5 d2aee74e41b364b3 81dc7e852993b194 89b02f92779b4434 6f696eea1b11544b	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_candidate_promotion.py	B023	e17b6d02cb5a2c93 e17b6d02cb5a2c93 52cfed7fc93a6a4e 3d25824639290c83 a672dd26aa98d75b 6cc5ba6c0ff1cfe4 497291341d56dd9a c475544335bb1337 e2558eb1bfacaef5 f2849a7932b01df2 d56b6c370ed19d07 9bfccebafb5bb8c5 100f7a17b71619a5 59549951b8f100d7 3a93e4f16c9ac3ff 41dd52ec9fa7ed86 24836a5c40abcac5 d2aee74e41b364b3 81dc7e852993b194 89b02f92779b4434 6f696eea1b11544b	Keep loop closure binding pending a lifetime review.
 app/tests/test_lora_deletion_references.py	B023	3d478c4c4975b2d6 8c001d0d13e67338 ed33b75f3f4a0e13 c353391ac1eb2061 88aeb5e597d13f65 9c8802ef0d74f5f6 4e94fa009e488b54	Keep loop closure binding pending a lifetime review.
 app/tests/test_lora_evaluation.py	B023	2a8cd4c29a504c2c e89cdb6509aeb6a4 d8824507627da0b9 e89cdb6509aeb6a4	Keep loop closure binding pending a lifetime review.
 app/tests/test_lora_generation_cache.py	B023	dd630d4e67c63246 ee9ab6fed5acb4f7	Keep loop closure binding pending a lifetime review.

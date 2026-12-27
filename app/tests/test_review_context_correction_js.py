@@ -32,7 +32,7 @@ const c={document:{getElementById:el,querySelectorAll:()=>[{dataset:{name:'book.
 vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]]));
 c.syncReviewRestartButtons=()=>{};c.refreshReviewRestart=()=>{};
 let a=s.indexOf('const REVIEW_CONTEXT_STORAGE_KEY =');vm.runInContext(s.slice(a,s.indexOf('const _reviewPauseResume',a)),c);
-a=s.indexOf('async function startBatchReview(');vm.runInContext(s.slice(a,s.indexOf('// --- Nickname discovery',a)),c);
+a=s.indexOf('async function startBatchReview(');vm.runInContext(s.slice(a,s.indexOf('// One-line "N changes:',a)),c);
 let finished=false;process.on('beforeExit',()=>assert(finished));
 const run=async()=>{await handler();};
 (async()=>{

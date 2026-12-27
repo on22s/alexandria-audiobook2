@@ -13,6 +13,9 @@ from hypothesis import example, given, strategies as st
 import core
 import lmstudio_settings as settings
 from routers import dataset_builder, lora, sound_design, voice_design as vd
+import pursena_lora_catalog
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 from tests.junction_support import JunctionMaker, get_files
 
@@ -237,10 +240,10 @@ class DatasetJunctionPropertyTests(unittest.TestCase):
             lora_before = get_files(lora_target)
             builder_before = get_files(builder_target)
 
-            with patch.object(lora, "LORA_DATASETS_DIR", str(lora_dir)), \
+            with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(lora_dir)), \
                     patch.object(dataset_builder, "DATASET_BUILDER_DIR", str(builder_dir)), \
-                    patch.object(lora, "claim_gpu_task", return_value="owner"), \
-                    patch.object(lora, "release_gpu_task_claim"):
+                    patch_family((lora, pursena_lora_serving), "claim_gpu_task", return_value="owner"), \
+                    patch_family((lora, pursena_lora_serving), "release_gpu_task_claim"):
                 with self.assertRaises(HTTPException) as lora_exc:
                     asyncio.run(lora.lora_delete_dataset(link_name))
                 self.assertEqual(400, lora_exc.exception.status_code)

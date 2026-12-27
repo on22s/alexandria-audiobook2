@@ -20,6 +20,9 @@ from fastapi import HTTPException
 import evaluation_reviews as reviews
 import lora_evidence as evidence
 from routers import lora
+import pursena_lora_promotion
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests import test_lora_evaluation as fixture
 from tests.test_support import SyntheticEvaluationEngine, get_speechbrain_fetching_modules, write_test_serving_adapter
 
@@ -289,13 +292,13 @@ class ServingEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp);adapter, candidate, manifest, prod, cand = self.make_pair(root)
             config = root / 'config.json';config.write_text('{}')
-            with patch.object(lora, 'CONFIG_PATH', str(config)), patch('tts.TTSEngine.__init__', side_effect=AssertionError('no engine')) as init:
-                self.assertEqual(2, len(lora._load_candidate_comparison_full('voice', str(root), str(manifest))[0]['probe_pairs']))
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), 'CONFIG_PATH', str(config)), patch('tts.TTSEngine.__init__', side_effect=AssertionError('no engine')) as init:
+                self.assertEqual(2, len(pursena_lora_promotion._load_candidate_comparison_full('voice', str(root), str(manifest))[0]['probe_pairs']))
                 config.write_text('{"tts":{"language":"Japanese"}}')
-                self.assertEqual(2, len(lora._load_candidate_comparison_full('voice', str(root), str(manifest))[0]['probe_pairs']))
+                self.assertEqual(2, len(pursena_lora_promotion._load_candidate_comparison_full('voice', str(root), str(manifest))[0]['probe_pairs']))
                 config.write_text('{"tts":{"language":"Auto"}}')
                 with self.assertRaisesRegex(HTTPException, 'synthesis settings'):
-                    lora._load_candidate_comparison_full('voice', str(root), str(manifest))
+                    pursena_lora_promotion._load_candidate_comparison_full('voice', str(root), str(manifest))
                 config.write_text('{}')
                 cand['thresholds'] = {**cand['thresholds'], 'speaker_similarity_min': .8}
                 cand['evidence']['evaluation_spec_sha256'] = evidence.get_evaluation_spec_sha256(
@@ -303,7 +306,7 @@ class ServingEvidenceTests(unittest.TestCase):
                     serving_identity=SyntheticEvaluationEngine().get_lora_serving_identity())
                 (candidate / 'evaluation.json').write_text(json.dumps(cand))
                 with self.assertRaisesRegex(HTTPException, 'specifications'):
-                    lora._load_candidate_comparison_full('voice', str(root), str(manifest))
+                    pursena_lora_promotion._load_candidate_comparison_full('voice', str(root), str(manifest))
                 init.assert_not_called()
 
     def test_rerun_config_only_changes_review_fingerprint_and_refuses_prior_session(self):

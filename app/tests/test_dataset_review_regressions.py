@@ -17,6 +17,7 @@ from benchmark_runner import _validate_lora_training_fixture
 from dataset_metadata import get_training_dataset_preflight
 from lora_training_benchmark import execute_fixture
 from routers import dataset_builder as builder, lora
+import pursena_lora_promotion
 from voice_clustering import cluster_voices
 from voice_dataset_merge import merge_voice_datasets
 from voice_manifest import is_adapter_named
@@ -82,7 +83,7 @@ class DatasetReviewRegressions(unittest.TestCase):
             preview = adapter / 'preview_sample.wav'
             preview.write_bytes(b'old audition')
             original = (adapter / 'adapter_model.safetensors').read_bytes()
-            with patch.object(lora, "_require_current_candidate_evidence"):
+            with patch.object(pursena_lora_promotion, "_require_current_candidate_evidence"):
                 lora._promote_lora_candidate('voice', folder, str(manifest))
             self.assertFalse(preview.exists())
             self.assertNotEqual(original, (adapter / 'adapter_model.safetensors').read_bytes())

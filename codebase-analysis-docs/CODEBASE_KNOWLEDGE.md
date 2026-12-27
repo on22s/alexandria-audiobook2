@@ -1160,7 +1160,7 @@ When docs and code disagree, treat code + committed contract/inventory + tests a
 | `app/sound_design_*.py` | Cue/asset/rendition/candidate/mix/delivery logic. |
 | `app/run_history.py` | Run records/artifacts. |
 | `app/benchmark_*.py` | Benchmark manifests, workers, validation, remote execution. |
-| `app/static/js/app-*.js` | Frontend features; `app-core.js` and `app-eris-*.js` (19 classic scripts) hold shared state/API/polling/tab logic. |
+| `app/static/js/app-*.js` | Frontend features; `app-core.js` and `app-eris-*.js` (24 classic scripts) hold shared state/API/polling/tab logic. |
 | `alexandria_preparer_rocm_compatible.py` | Three-phase audiobook→dataset preparer. |
 | `alexandria_alignment.py` | Shared source/ASR alignment primitives. |
 | `alexandria_batch_processor.py` | Sequential multi-book preparer. |

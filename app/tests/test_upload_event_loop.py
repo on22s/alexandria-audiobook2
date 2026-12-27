@@ -13,6 +13,7 @@ import zipfile
 from fastapi import FastAPI
 import httpx
 from routers import lora, script, voice_design
+import pursena_lora_catalog
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -130,7 +131,7 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
                         raise AssertionError('Metadata fixture was never released')
                 return loads(value,*args,**kwargs)
 
-            with patch.object(lora,'LORA_DATASETS_DIR',str(root)), \
+            with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(root)), \
                  patch.object(json,'loads',side_effect=paused_loads):
                 result = await self._upload_while_paused(lora.router,'/api/lora/upload_dataset','dataset.zip',document,attempted,release,worker_ids)
             self.assertEqual(
@@ -179,7 +180,7 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
             app = FastAPI()
             app.include_router(lora.router)
             document = archive_bytes({'metadata.jsonl':json.dumps({'audio_filepath':'missing.wav','text':'fixture'})})
-            with patch.object(lora,'LORA_DATASETS_DIR',str(root)):
+            with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(root)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                     response = await client.post('/api/lora/upload_dataset',files={'file':('dataset.zip',document)})
             self.assertEqual(400,response.status_code,response.text)
@@ -282,7 +283,7 @@ class ZipUploadCaseTests(unittest.IsolatedAsyncioTestCase):
                 audio = wav_bytes()
                 metadata = json.dumps({'audio':'sample.wav','text':'Fixture spoken line.'})+'\n'
                 document = archive_bytes({'metadata.jsonl':metadata,'sample.wav':audio})
-                with patch.object(lora,'LORA_DATASETS_DIR',str(root)):
+                with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(root)):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                         response = await client.post('/api/lora/upload_dataset',files={'file':(filename,document,'application/zip')})
                         self.assertEqual(200,response.status_code,response.text)
@@ -305,12 +306,12 @@ class ZipUploadCaseTests(unittest.IsolatedAsyncioTestCase):
         for filename in ('dataset.zip.exe','dataset.tar','datasetzip'):
             with self.subTest(filename=filename),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);app=FastAPI();app.include_router(lora.router)
-                with patch.object(lora,'LORA_DATASETS_DIR',str(root)):
+                with patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(root)):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                         response=await client.post('/api/lora/upload_dataset',files={'file':(filename,b'invalid')})
                         self.assertEqual(400,response.status_code,response.text)
                 self.assertEqual([],list(root.iterdir()))
-        with tempfile.TemporaryDirectory() as tmp,patch.object(lora,'LORA_DATASETS_DIR',tmp):
+        with tempfile.TemporaryDirectory() as tmp,patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
             upload=UploadFile(file=io.BytesIO(b'not an archive'),filename=None)
             with self.assertRaises(HTTPException) as raised:
                 await lora.lora_upload_dataset(upload)

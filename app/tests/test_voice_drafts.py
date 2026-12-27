@@ -18,7 +18,7 @@ const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8');
 const helper=source.slice(source.indexOf('function createSerializedSaveQueue('),source.indexOf('// --- API Helpers ---'));
 const api=source.slice(source.indexOf('const API = {'),source.indexOf('// --- Setup Tab ---'));
-const saves=source.slice(source.indexOf('let _voiceStatusClearTimer ='),source.indexOf('// Auto-save on any change inside the voices list'));
+const saves='let _voiceSaveSnapshot = null;\n'+source.slice(source.indexOf('let _voiceStatusClearTimer ='),source.indexOf('// Auto-save on any change inside the voices list'));
 const seedSync=source.slice(source.indexOf('let _voiceCardsRevision ='),source.indexOf('window.applyStableVoiceSeeds ='));
 const refresh=source.slice(source.indexOf('async function refreshVoiceMetadata()'),source.indexOf('let _voiceResourcesRefreshedAt'));
 const revision=n=>String(n).padStart(64,'0'),book='b'.repeat(64);

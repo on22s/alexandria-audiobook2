@@ -702,7 +702,7 @@ console.log('ok');
         body += r"""
 const coreSource=fs.readFileSync(path.join(path.dirname(process.argv[1]),'app-core.js'),'utf8');
 const renderStart=coreSource.indexOf('function renderEpubExtractionReport');
-vm.runInContext("let scriptBatchUploads=[];function renderScriptBatchUploads(){};function escapeHtml(s){return String(s);};"+coreSource.slice(coreSource.indexOf('let existingUploadsLoadRequest'),coreSource.indexOf('window.selectExistingScriptUpload'))+coreSource.slice(renderStart,coreSource.indexOf('window.renderEpubExtractionReport =',renderStart)+66),context);
+vm.runInContext("let scriptBatchUploads=[];function renderScriptBatchUploads(){};function escapeHtml(s){return String(s);};"+coreSource.slice(coreSource.indexOf('let existingUploadsLoadRequest'),coreSource.indexOf('// --- Script Batch Mode ---'))+coreSource.slice(renderStart,coreSource.indexOf('window.renderEpubExtractionReport =',renderStart)+66),context);
 """
         body += 'await readyPreview(' + json.dumps(PAGE) + ',' + json.dumps(PREVIEW) + ');\n'
         body += r"""

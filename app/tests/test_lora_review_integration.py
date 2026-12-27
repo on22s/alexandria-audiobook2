@@ -15,6 +15,11 @@ import evaluation_reviews as er
 from lora_evidence import (EVALUATION_EVIDENCE_VERSION, get_adapter_generation_sha256,
                           get_file_sha256, get_evaluation_spec_sha256, get_tts_model_settings)
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import write_test_serving_adapter
 
 
@@ -74,12 +79,12 @@ class ReviewIntegrationTests(unittest.TestCase):
             with open(manifest_path, encoding="utf-8") as handle:
                 manifest_before = handle.read()
 
-            comparison, prod, cand = lora._load_candidate_comparison_full(
+            comparison, prod, cand = pursena_lora_promotion._load_candidate_comparison_full(
                 "voice", models, manifest_path)
             fingerprint = er.evidence_fingerprint(prod, cand)
             audio_by_role = {
-                "production": lora._role_audio_paths(prod, os.path.join(models, "voice")),
-                "candidate": lora._role_audio_paths(
+                "production": pursena_lora_review._role_audio_paths(prod, os.path.join(models, "voice")),
+                "candidate": pursena_lora_review._role_audio_paths(
                     cand, os.path.join(models, "voice", "candidates", "cand1")),
             }
 
@@ -108,12 +113,12 @@ class ReviewIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as models, tempfile.TemporaryDirectory() as reviews:
             adapter_dir, _candidate, manifest_path = _build_evaluated_adapter(models)
 
-            comparison, prod, cand = lora._load_candidate_comparison_full(
+            comparison, prod, cand = pursena_lora_promotion._load_candidate_comparison_full(
                 "voice", models, manifest_path)
             opened_fingerprint = er.evidence_fingerprint(prod, cand)
             audio_by_role = {
-                "production": lora._role_audio_paths(prod, os.path.join(models, "voice")),
-                "candidate": lora._role_audio_paths(
+                "production": pursena_lora_review._role_audio_paths(prod, os.path.join(models, "voice")),
+                "candidate": pursena_lora_review._role_audio_paths(
                     cand, os.path.join(models, "voice", "candidates", "cand1")),
             }
             session = er.create_session(reviews, "voice", comparison["candidate_id"],
@@ -126,7 +131,7 @@ class ReviewIntegrationTests(unittest.TestCase):
             _write(os.path.join(adapter_dir, "adapter_model.safetensors"), b"RETRAINED")
             from fastapi import HTTPException
             with self.assertRaises(HTTPException):
-                lora._load_candidate_comparison_full("voice", models, manifest_path)
+                pursena_lora_promotion._load_candidate_comparison_full("voice", models, manifest_path)
 
             # Even if it had loaded, the fresh fingerprint differs from the one
             # captured at session open, so the module rejects the submission and
@@ -147,8 +152,8 @@ class ReviewAudioProxyTests(unittest.TestCase):
             paths = {role: {"probe_0": recording} for role in ("production", "candidate")}
             session = er.create_session(reviews, "voice", "cand1", "a" * 64,
                                         [{"id": "probe_0", "text": "Test.", "seed": 1}], paths)
-            with mock.patch.object(lora, "EVALUATION_REVIEWS_DIR", reviews), \
-                    mock.patch.object(lora, "LORA_MODELS_DIR", models):
+            with patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", reviews), \
+                    patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", models):
                 with mock.patch("voice_manifest.MAX_VOICE_ASSET_BYTES", 3), self.assertRaises(HTTPException) as error:
                     lora._serve_review_audio("voice", session["session_id"], "A", "probe_0")
                 self.assertEqual(404, error.exception.status_code)
@@ -163,15 +168,15 @@ class ReviewAudioProxyTests(unittest.TestCase):
         from fastapi import HTTPException
         with tempfile.TemporaryDirectory() as models, tempfile.TemporaryDirectory() as reviews:
             _build_evaluated_adapter(models)
-            comparison, prod, cand = lora._load_candidate_comparison_full(
+            comparison, prod, cand = pursena_lora_promotion._load_candidate_comparison_full(
                 "voice", models, manifest_path=os.path.join(models, "manifest.json"))
             audio_by_role = {
-                "production": lora._role_audio_paths(prod, os.path.join(models, "voice")),
-                "candidate": lora._role_audio_paths(
+                "production": pursena_lora_review._role_audio_paths(prod, os.path.join(models, "voice")),
+                "candidate": pursena_lora_review._role_audio_paths(
                     cand, os.path.join(models, "voice", "candidates", "cand1")),
             }
-            with mock.patch.object(lora, "EVALUATION_REVIEWS_DIR", reviews), \
-                 mock.patch.object(lora, "LORA_MODELS_DIR", models):
+            with patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", reviews), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", models):
                 sess = er.create_session(reviews, "voice", "cand1",
                                          er.evidence_fingerprint(prod, cand),
                                          comparison["probe_pairs"], audio_by_role)
@@ -206,8 +211,8 @@ class ReviewAudioProxyTests(unittest.TestCase):
                 comparison["probe_pairs"],
                 {"production": {"probe_0": outside}, "candidate": {"probe_0": outside}},
                 blind=False)
-            with mock.patch.object(lora, "EVALUATION_REVIEWS_DIR", reviews), \
-                 mock.patch.object(lora, "LORA_MODELS_DIR", models):
+            with patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", reviews), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", models):
                 with self.assertRaises(HTTPException):
                     lora._serve_review_audio("voice", evil["session_id"], "A", "probe_0")
 
@@ -217,15 +222,15 @@ class ReviewAudioProxyTests(unittest.TestCase):
         import app as app_module
         with tempfile.TemporaryDirectory() as models, tempfile.TemporaryDirectory() as reviews:
             _build_evaluated_adapter(models)
-            comparison, prod, cand = lora._load_candidate_comparison_full(
+            comparison, prod, cand = pursena_lora_promotion._load_candidate_comparison_full(
                 "voice", models, manifest_path=os.path.join(models, "manifest.json"))
             audio_by_role = {
-                "production": lora._role_audio_paths(prod, os.path.join(models, "voice")),
-                "candidate": lora._role_audio_paths(
+                "production": pursena_lora_review._role_audio_paths(prod, os.path.join(models, "voice")),
+                "candidate": pursena_lora_review._role_audio_paths(
                     cand, os.path.join(models, "voice", "candidates", "cand1")),
             }
-            with mock.patch.object(lora, "EVALUATION_REVIEWS_DIR", reviews), \
-                 mock.patch.object(lora, "LORA_MODELS_DIR", models):
+            with patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", reviews), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", models):
                 sess = er.create_session(reviews, "voice", "cand1",
                                          er.evidence_fingerprint(prod, cand),
                                          comparison["probe_pairs"], audio_by_role)

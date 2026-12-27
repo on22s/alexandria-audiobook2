@@ -30,7 +30,7 @@ const core=fs.readFileSync(process.argv[1],'utf8');
 const base=process.argv[2],artifact=process.argv[3];
 const helper=core.slice(core.indexOf('function createSerializedSaveQueue('),core.indexOf('// --- API Helpers ---'));
 const api=core.slice(core.indexOf('const API = {'),core.indexOf('// --- Setup Tab ---'));
-const saves=core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
+const saves='let _voiceSaveSnapshot = null;\n'+core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
 const refresh=core.slice(core.indexOf('async function refreshVoiceMetadata()'),core.indexOf('let _voiceResourcesRefreshedAt'));
 const literalStart=core.indexOf('function _isLiteralSourcePreservingChecked()');
 const literalEnd=core.indexOf('\n        function ',literalStart+10);

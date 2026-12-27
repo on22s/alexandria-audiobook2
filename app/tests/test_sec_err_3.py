@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 import book_state_transaction as books
 import core
 from routers import editor
+from tests.refactor_patch_helpers import patch_family
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
 from tests.test_readalong_r2 import _FixtureMixin
 
@@ -137,6 +138,7 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
 
     def test_3554_serve_bound_audio_oserror_logs_without_leaking_for_epub_and_sidecar(self):
         import epub_readaloud
+        import geese_export_publish
         import project_scope_exports as exports
         import publication_source
         import readalong_export
@@ -166,7 +168,8 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                     patch.object(readalong_sidecar, "get_validated_sidecar", return_value=doc), \
                     patch.object(readalong_sidecar, "get_audio_file_sha256",
                                  return_value=(audio_sha, mp3_len)), \
-                    patch.object(exports, "require_scope_export_current", side_effect=fail_on_mp3), \
+                    patch_family((geese_export_publish, exports),
+                                 "require_scope_export_current", side_effect=fail_on_mp3), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 with self.subTest(route="/api/readaloud_epub/audio"), \
                         self.assertLogs("AlexandriaUI", level="WARNING") as captured:

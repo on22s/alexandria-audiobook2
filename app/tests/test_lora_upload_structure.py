@@ -8,6 +8,9 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests.test_upload_event_loop import archive_bytes, wav_bytes
 
 
@@ -15,7 +18,7 @@ class LoraUploadStructureTests(unittest.TestCase):
     def upload(self, members, root):
         app = FastAPI()
         app.include_router(lora.router)
-        with patch.object(lora, 'LORA_DATASETS_DIR', root), TestClient(app, raise_server_exceptions=False) as client:
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', root), TestClient(app, raise_server_exceptions=False) as client:
             return client.post('/api/lora/upload_dataset', files={'file': ('fixture.zip', archive_bytes(members))})
 
     def assert_unpublished(self, root):
@@ -82,7 +85,7 @@ class LoraAudioRetentionPublicationTests(unittest.TestCase):
                     if locked and str(path) == str(oldest):
                         raise PermissionError('Synthetic old audition locked')
                     return remove(path, *args, **kwargs)
-                with patch.object(lora, 'BUILTIN_LORA_DIR', tmp), \
+                with patch_family((lora, pursena_lora_catalog, pursena_lora_serving), 'BUILTIN_LORA_DIR', tmp), \
                      patch.object(lora.os, 'remove', side_effect=remove_old), \
                      patch.object(lora.logger, 'warning') as warning:
                     url = lora.apply_lora_audio_publication('fixture', True, str(staged), 'test_fixture_999.wav')

@@ -29,8 +29,8 @@ import project
 from audio_generation_owner import AudioGenerationCancelled
 from project import ProjectManager
 from routers import editor
-from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
 from tests.refactor_patch_helpers import patch_family
+from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
@@ -698,9 +698,13 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 self.assertEqual(200, reply.status_code)
                 cancel_check()
                 raise AssertionError('expected cancellation was not recognized')
+            import geese_export_journals
+            import geese_export_ledger
+            import geese_export_publish
             with patch.object(editor, 'project_manager', manager), \
                  patch.object(project, 'replace_export_output', cancel_then_refuse), \
-                 patch.object(scope_exports, 'write_publication_ledger', failing_write):
+                 patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, scope_exports),
+                              'write_publication_ledger', failing_write):
                 self.assertEqual(200, client.post('/api/merge_m4b', json={}).status_code)
             result = states['m4b_export']['result']
             self.assertTrue(failures)
@@ -827,8 +831,10 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 worker.start()
                 observed['ack_before_io'] = answered.wait(HANG_SECONDS)
                 return real(*args, **kwargs)
+            import geese_export_publish
             worker = threading.Thread(target=cancel)
-            with patch.object(project_scope_exports, 'publish_export_with_receipt', gate):
+            with patch_family((geese_export_publish, project_scope_exports),
+                              'publish_export_with_receipt', gate):
                 self.assertEqual(200, case.merge(client, {}).status_code)
             self.assertIn('ack_before_io', observed, 'the merge never reached its receipt write')
             worker.join(HANG_SECONDS)
@@ -1299,7 +1305,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
         from audio_generation_owner import (AudioGenerationOwner,
                                             AudioGenerationCancelled,
                                             ensure_audio_generation_owner)
-        import project_scope_exports as ex
+        import geese_export_journals as ex
         with self.fixture() as (root, manager, _before, states):
             member, report, target, source, backup = self._seed_set_member(root)
             claims = {'audio': {'id': 'a' * 32, 'phase': 'started'}}
