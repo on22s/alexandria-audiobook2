@@ -593,6 +593,34 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             self._assert_auto_variants("off", text)
 
+    def test_surnames_and_catalan_motion_clauses(self):
+        self._assert_auto_variants("es", "El padre de Amb vive en el valle. El abuelo de Els vuelve en el tren.")
+        self._assert_auto_variants(
+            "it", "Il gatto di Amb dormiva. Il gatto di Els vegliava. Il cane di Pel era sotto il tavolo.",
+        )
+        self._assert_auto_variants(
+            "off", "Ella va a comprar un pa amb el gat i amb el gos. Muñoz va a passar el dia al jardí amb ella.",
+        )
+        self._assert_auto_variants(
+            "off", "Ella va a comprar un pa amb el nen al mercat. Ella va a menjar al parc amb el nen.",
+        )
+        # Amb is both a name and a preposition here. The surname with ñ
+        # cannot turn the shared motion phrase into a second Spanish cue.
+        self._assert_auto_variants(
+            "off", "El gat de Amb va a comprar un pastís amb el gos i amb el llop. Muñoz va a cantar al parc.",
+        )
+        self._assert_auto_variants(
+            "es", "El técnico va a revisar el reloj. El cartel en el salón indica el tiempo de la visita.",
+        )
+
+    def test_historical_portuguese_contractions_are_shared_with_galician(self):
+        self._assert_auto_variants("pt", "O barco da companhia partiu ás onze da manhã e voltou á vila ao cair da noite.")
+        # Only two stopwords in one copy. Repetition clears the three-hit minimum.
+        lean = "Na sala do palácio, ás nove, o menino voltou á janela para olhar o mar."
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", lean))
+        self._assert_auto_variants("pt", (lean + "\n") * 2)
+        self._assert_auto_variants("off", "Os rapaces da vila saen á praza ás cinco e volven pola beira do río.")
+
     def test_portuguese_plural_loans_and_hausa_consonants(self):
         for text in (
             "O sushi da barraca fica na mesa ao lado dos kits de sashimi, mas ninguém toca na comida.",
@@ -915,6 +943,71 @@ class AutoDetectorTests(unittest.TestCase):
             "Она мирна, она тиха, она сталожена.",
         ):
             self._assert_auto_variants("off", text)
+
+    def test_russian_predicates_after_modifiers_and_prepositions(self):
+        for text in (
+            "Она после урока дома готовит обед.",
+            "Она после болезни слаба и худа.",
+            "Она после болезни бледна и слаба.",
+            "Они после прогулки шли к реке.",
+            "Они после обеда спешат в школу.",
+            "Она после дождя сидела у гуру.",
+            "Она не колет и не мелет зерно дома после обеда.",
+            "Она колет дрова во дворе.",
+            "Он колет дрова, она мелет зерно.",
+            "Она мелет и колет на кухне.",
+            "Она после обеда платит кредит.",
+            "Она кредит не платит до обеда.",
+            "Она колет дрова одна до ночи.",
+        ):
+            self._assert_auto_variants("ru", text)
+        for text in (
+            "Она после болести гладна и слаба.",
+            "Она после болести слаба и мршава.",
+            "Она после концерта причала о ручку.",
+            "Она после часа сама носи кревет и депозит у салу.",
+            "Она после болести мила и блага.",
+            "Она после наставе певала у новом парку.",
+            "Она после наставе седела у старом дому.",
+        ):
+            self._assert_auto_variants("off", text)
+
+    def test_serbian_fronted_objects_and_finite_verbs(self):
+        for text in (
+            "Она интернет не користи у школи.",
+            "Она кредит троши на поклоне.",
+            "Она кредит и депозит чува у банци.",
+            "Она цео кредит и депозит чува у банци.",
+            "Она кредит врати банци после подне.",
+            "Она после чува кредит у банци.",
+            "Она после носи интернет и кредит.",
+            "Она не користи интернет.",
+            "Она после интернета чува пакет.",
+            "Она кредит и депозит држи за децу.",
+            "Она после радила у банци.",
+            "Она портрет не користи за рекламу.",
+            "Она портрет чува на зиду.",
+            "Она портрет врати после часа.",
+            "Она пакет и билет носи на посао.",
+            "Она кларинет не носи на пробу.",
+            "Она портрет и кларинет носи у школу.",
+            "Она после часа седела у школи.",
+            "Она после паузе носила пакет у торби.",
+            "Она после подне читала писмо.",
+            "Она и он после радили у башти.",
+            "Она и он радили у башти после подне.",
+        ):
+            self._assert_auto_variants("off", text)
+        # No known Serbian predicate or locative to rule these objects out.
+        for noun in ("интернет", "билет", "пакет", "кабинет", "букет", "комитет", "лимит", "магнит", "депозит"):
+            self._assert_auto_variants("off", f"Она {noun} не жели да види.")
+        self._assert_auto_variants("off", "Они плакат не желе да виде.")
+
+    def test_soft_sign_distinguishes_russian_from_bulgarian_only(self):
+        self._assert_auto_variants("ru", "Как горько в пустом доме, как тихо и тускло за окном.")
+        self._assert_auto_variants("ru", "Как тихо за окном, как светла ночь.")
+        self._assert_auto_variants("off", "Как там нощем пеят, Доньо? Как там по тихите улици се прибираш?")
+        self._assert_auto_variants("off", "Там малий хлопчик спить у саду.")
 
     def test_russian_instrumentals_and_indeclinable_nouns(self):
         for text in (
@@ -1533,6 +1626,18 @@ class LanguagePackPropertyTests(unittest.TestCase):
     def test_serbian_objects_cannot_supply_russian_predicates(self, subject_and_verb, nouns, upper):
         text = f"{subject_and_verb} {nouns[0]} и {nouns[1]} у торби."
         self.assertEqual("", lpp.detect_book_language(text.upper() if upper else text))
+
+    @given(st.sampled_from((
+        "кредит", "депозит", "интернет", "билет", "пакет", "кабинет", "бюджет", "букет", "секрет",
+        "сюжет", "комитет", "университет", "факультет", "визит", "лимит", "транзит", "магнит", "бандит", "аудит",
+    )), st.sampled_from(("чува у банци", "не користи у школи", "троши на поклоне", "врати после подне")),
+           st.booleans())
+    @hyp_example("интернет", "не користи у школи", True)
+    @hyp_example("кредит", "троши на поклоне", False)
+    def test_fronted_objects_do_not_imply_russian_present_tense(self, noun, predicate, upper):
+        for obj in (noun, f"{noun} и депозит"):
+            text = f"Она {obj} {predicate}."
+            self.assertEqual("", lpp.detect_book_language(text.upper() if upper else text))
 
     @given(st.sampled_from(_NAMES_IN_PROSE), st.integers(min_value=1, max_value=12))
     @hyp_example(_NAMES_IN_PROSE[0], 1)
