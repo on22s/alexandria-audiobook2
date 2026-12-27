@@ -174,12 +174,18 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             self.assertEqual(["Saved line."], engine.texts)
 
     def test_preview_keeps_the_sentence_when_the_cap_splits_terminal_punctuation(self):
-        passage = "Wait. The keeper asked, “Did you bring both lanterns to the gate?"
-        script = [{"speaker": "ALICE", "text": passage + "!” She looked outside."}]
-        config = {"tts": {"design_text_max_chars": len(passage)}}
-        for advanced in (False, True):
-            with self.subTest(advanced=advanced):
-                self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+        cases = (
+            ("Wait. The keeper asked, “Did you bring both lanterns to the gate?", "!” She looked outside."),
+            ("等一下。你刚才说要把两盏灯都带到门口?", "……我没听清。"),
+            ("等一下。你刚才说要把两盏灯都带到门口!", "我没听清。"),
+            ("等一下。他刚才说“已经到了”?…", "…我没听清。"),
+        )
+        for passage, following in cases:
+            script = [{"speaker": "ALICE", "text": passage + following}]
+            config = {"tts": {"design_text_max_chars": len(passage)}}
+            for advanced in (False, True):
+                with self.subTest(passage=passage, advanced=advanced):
+                    self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
 
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
@@ -598,7 +604,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_stacked_endings_keep_the_next_opener_and_scan_each_run_once(self):
         cut = validation.get_bounded_sample
-        for ending in ("！？", "？！", "。。", "…", "……", "…」", "!？", "！…", "！？！」"):
+        for ending in ("！？", "？！", "。。", "…", "……", "…」", "!？", "！…", "!?…", "?……", "！？！」"):
             passage = "先看" + ending
             for cap in range(3, len(passage) + 2):
                 for latest in (False, True):
@@ -608,6 +614,35 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         with patch.object(unicodedata, "category", wraps=unicodedata.category) as category:
             self.assertEqual(passage, cut(passage + " Next.", len(passage) + 1))
         self.assertLess(category.call_count, 2 * len(passage))
+
+    def test_unspaced_endings_after_closing_quotes(self):
+        cut = validation.get_bounded_sample
+        lead = "等一下。"
+        for stem in ("到了", "「到了」", "“到了”", '「到了」")', "着いた", "「123」", "“OK”"):
+            for ending in ("?", "!", ".", "…", "……", "?……", "!…", "!?」", "…!", "…】?", "…”!", "!”…", "!”"):
+                passage = stem + ending
+                for tail in ("我没听清。", "「再来！」", "“再来！”"):
+                    for cap in range(len(stem) + 1, len(passage) + 2):
+                        self.assertEqual(passage[:cap], cut(passage + tail, cap))
+                        self.assertEqual(lead + passage[:cap], cut(lead + passage + tail, len(lead) + cap, True))
+        for stem in ("到了", "「到了」", "“到了”", '「到了」")'):
+            for ending in ("…", "?……"):
+                passage = lead + stem + ending
+                self.assertEqual(passage, cut(passage + "OK?", len(passage), True))
+        self.assertEqual("先…", cut("先…OK?", 3))
+        self.assertEqual("先”…", cut("先”…OK?", 4))
+        self.assertEqual("先看!", cut("先看!「“再来！”」", 5))
+        for opener in "「“":
+            self.assertEqual("先看。", cut("先看。" + opener + "OK?", 4))
+        for ending in ("。", "!？", "！？！」"):
+            self.assertEqual("先看" + ending, cut("先看" + ending + "OK?", 3 + len(ending)))
+        for passage in ("Wait. Go」?…", "Wait. Go”!", "Wait. Go”…"):
+            self.assertEqual("Wait.", cut(passage + "again", len(passage), True))
+        for mark in "?!.":
+            passage = lead + "到了" + mark
+            self.assertEqual(lead, cut(passage + "again", len(passage), True))
+        self.assertEqual(lead, cut(lead + "价格3.１４", len(lead) + 4, True))
+        self.assertEqual(lead, cut(lead + "到了!，然后", len(lead) + 3, True))
 
     def test_target_and_short_groups_fill_in_book_order(self):
         target, short = "灯" * 65, "灯" * 64 + "。。。"

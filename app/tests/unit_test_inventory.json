@@ -17096,6 +17096,7 @@
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_stacked_endings_keep_the_next_opener_and_scan_each_run_once"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_target_and_short_groups_fill_in_book_order"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_target_length_tier_is_not_diluted_by_many_short_lines"
+    , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_unspaced_endings_after_closing_quotes"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_cap_inside_a_sentence_ending_preserves_the_fitting_prefix"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_closing_quote_at_cap_preserves_the_sentence"
     , "tests.test_persona_ref_selection.PersonaRefCandidateRules.test_every_candidate_is_whole_source_lines_in_source_order"

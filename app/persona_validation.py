@@ -116,13 +116,22 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
         if start < scanned_through or mark not in terminals:
             continue
         end = start + 1
-        # A CJK ending may touch the opening bracket of the next sentence.
-        cjk = mark in cjk_marks or (mark == "…" and start > 0 and is_unspaced_char(text[start - 1]))
+        # Look through closing quotes for the script of the preceding word.
+        before = start - 1
+        while before >= 0 and (text[before] in closing or unicodedata.category(text[before]) in ("Pe", "Pf")):
+            before -= 1
+        follows_unspaced = before >= 0 and is_unspaced_char(text[before])
+        cjk = mark in cjk_marks or (mark == "…" and follows_unspaced)
         while end < len(text) and (text[end] in closing or unicodedata.category(text[end]) in
                                    (("Pe", "Pf") if cjk else ("Pe", "Pf", "Pi", "Ps"))):
-            cjk = cjk or text[end] in cjk_marks
+            cjk = cjk or text[end] in cjk_marks or (text[end] == "…" and follows_unspaced)
             end += 1
         scanned_through = end
+        # An unspaced word can follow ASCII punctuation. Leave its opening quotes with it.
+        if end < len(text) and text[end].isalpha() and is_unspaced_char(text[end]):
+            while unicodedata.category(text[end - 1]) in ("Pi", "Ps"):
+                end -= 1
+            cjk = True
         if cjk or end == len(text) or text[end].isspace():
             ends.append(min(end, max_chars))
     if ends:
