@@ -11,12 +11,13 @@ the analysis for an adopted single-quoted span before it skips.
 import json
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from dialogue_spans import detect_convention
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from routers import script
 from three_pass_generate import three_pass_checkpoint_path
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_recovery_validation_matrix import (
     _Harness, _config, _factory, _payloads)
 
@@ -90,8 +91,8 @@ class AnalysisFreeQuoteGateTests(unittest.TestCase):
                 self.assertEqual(backed["findings"], free["findings"])
 
     def test_analysis_error_is_reported_without_details(self):
-        with patch("pass_quality.analyze_outer_quote_regions",
-                   side_effect=ValueError("private detail")):
+        with patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions",
+                          side_effect=ValueError("private detail")):
             report = validate_segment_quality(CHUNK, TRUTHFUL, unquoted_must_be_narrator=False)
         self.assertTrue(report["passed"], report["findings"])
         self.assertEqual("skipped:error:ValueError", report["quote_gate"])

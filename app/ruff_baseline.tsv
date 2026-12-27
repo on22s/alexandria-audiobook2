@@ -406,9 +406,7 @@ app/norn_epub_structure.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a8
 app/norn_readaloud_alignment.py	B905	e2a77637f409908e 823717b656b86007	Preserve zip truncation until input lengths are checked.
 app/norn_readaloud_markup.py	B905	4330db4be7ff8141 09840b6cb04533a3	Preserve zip truncation until input lengths are checked.
 app/norn_readaloud_navigation.py	B007	884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719	Retain the existing loop unpacking.
-app/pass_quality.py	B007	c3e05204644d8b9f 55b0d674d3464348	Retain the existing loop unpacking.
-app/pass_quality.py	B905	3af0365bdbf5549c e4cc6028a4809bd4 1487bdd6744d0360 8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1 eb5ae7a33a08fe40 66bde38c26b80f6f	Preserve zip truncation until input lengths are checked.
-app/pass_quality.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.
+app/pass_quality.py	B905	eb5ae7a33a08fe40 66bde38c26b80f6f	Preserve zip truncation until input lengths are checked.
 app/pcm_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
 app/pcm_mux_worker.py	BLE001	187d48be8e377559	drain - Boundary reports failure or records an unavailable result.
 app/pcm_mux_worker.py	BLE001	4adf4d12c4045377	module - Boundary reports failure or records an unavailable result.
@@ -514,6 +512,12 @@ app/routers/voices.py	B904	48df764f5376bdb1 787eb6ba30a763c6	Preserve exception 
 app/routers/voices.py	B905	701ced25509c75e0 5de46770540a48a8 684ac796f06e5b1f 64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
 app/routers/voices.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
 app/routers/voices.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
+app/roxy_auto_quote_roles.py	B007	55b0d674d3464348	Retain the existing loop unpacking.
+app/roxy_auto_quote_roles.py	B905	8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1	Preserve zip truncation until input lengths are checked.
+app/roxy_checkpoint_prefix.py	B905	e4cc6028a4809bd4 1487bdd6744d0360	Preserve zip truncation until input lengths are checked.
+app/roxy_quote_region_match.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.
+app/roxy_quote_regions.py	B905	3af0365bdbf5549c	Preserve zip truncation until input lengths are checked.
+app/roxy_single_quote_spans.py	B007	c3e05204644d8b9f	Retain the existing loop unpacking.
 app/ruijerd_batch_script_jobs.py	BLE001	398d87d494131e3f	get_three_pass_admission_context - Admission has a context-size fallback. Review a zero estimate.
 app/ruijerd_script_recovery_admission.py	B905	e9ccb47910e7ad42 5ddd381e3070cd57 5c40deca104e9e63	Preserve zip truncation until input lengths are checked.
 app/ruijerd_skip_source_check.py	B905	00f225449d26e0e5	Preserve zip truncation until input lengths are checked.
@@ -1199,10 +1203,10 @@ app/upload_operation.py	BLE001	69950ea7d8e63507	await_upload_operation - Cancell
 app/utils.py	BLE001	121069d1d58f334a	check_basic_auth - Failure denies a match or access.
 app/verify_release.py	BLE001	e41b3e02ac646e9f	main - Boundary reports failure or records an unavailable result.
 app/verify_release.py	BLE001	00b290cb640a8a78	read_output - Boundary reports failure or records an unavailable result.
+app/voice_analysis_cache.py	BLE001	b9062c3aed11aeb3	_load_voice_analysis_pickle_file - A damaged pickle can raise any type; the file is kept as .corrupt.
 app/voice_clustering.py	B905	5c286cd03d677bd3	Preserve zip truncation until input lengths are checked.
 app/voice_drift.py	B905	fd34771d11cd6ee7	Preserve zip truncation until input lengths are checked.
 app/voice_reference.py	B905	bc45a60d9c74895f	Preserve zip truncation until input lengths are checked.
-app/voice_analysis_cache.py	BLE001	b9062c3aed11aeb3	_load_voice_analysis_pickle_file - A damaged pickle can raise any type; the file is kept as .corrupt.
 app/voice_reference_import.py	BLE001	c926af48e052764d	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.

@@ -14,6 +14,8 @@ from compact_pass1 import segment_chunk_compact, split_units
 from generate_script import LLMGenParams
 from llm_provider import ConfiguredOpenAI, FailoverClient
 from lmstudio_settings import TokenBudgetError
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 class SegmentOutputBudgetTests(unittest.TestCase):
@@ -420,9 +422,9 @@ class SegmentOutputBudgetTests(unittest.TestCase):
                 comparisons += 1
                 return super().__gt__(other)
 
-        with patch.object(pass_quality, '_single_quote_span_limit',
+        with patch_family(PASS_QUALITY_FAMILY, '_single_quote_span_limit',
                           side_effect=lambda *args: CountedEnd(limit(*args))), \
-             patch.object(pass_quality, 'get_single_quoted_speech_spans',
+             patch_family(PASS_QUALITY_FAMILY, 'get_single_quoted_speech_spans',
                           wraps=pass_quality.get_single_quoted_speech_spans) as scan:
             records = tp.get_segment_chunk_records(prepared, len(left), self.params, relocate_source_cuts=True)
         scan.assert_called_once_with(prepared, mixed_siblings=True)

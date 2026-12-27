@@ -23,7 +23,7 @@ from collections import Counter
 from hypothesis import given, strategies as st
 
 from tests import hypothesis_profile
-import pass_quality
+import roxy_quote_regions
 from pass_quality import analyze_outer_quote_regions
 
 # (new line(s) in the function, old line(s) restored in the oracle). The old
@@ -52,13 +52,13 @@ REPLACEMENTS = (
 
 def build_oracle():
     """-> (pre-#2787 analyze_outer_quote_regions, its decision Counter)."""
-    source = inspect.getsource(pass_quality.analyze_outer_quote_regions)
+    source = inspect.getsource(roxy_quote_regions.analyze_outer_quote_regions)
     for new, old in REPLACEMENTS:
         if source.count(new) != 1:
             raise AssertionError(
                 "the #2787 lookup lines changed; update REPLACEMENTS: " + new)
         source = source.replace(new, old)
-    namespace = dict(vars(pass_quality))
+    namespace = dict(vars(roxy_quote_regions))
     namespace["_TAIL_DECISIONS"] = decisions = Counter()
     exec(compile(source, "<pre-#2787 analyze_outer_quote_regions>", "exec"), namespace)
     return namespace["analyze_outer_quote_regions"], decisions

@@ -3,11 +3,13 @@ import json
 import re
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 TAG = "“Wait here,” Mara said."
 TAIL = [{"type": "SPOKEN", "text": "Wait here,"}, {"type": "NARRATOR", "text": "Mara said."}]
@@ -293,7 +295,7 @@ class CommaQuotesTests(unittest.TestCase):
         source = "\n\n".join(["Over the door ran the old motto, “We never close” in blue. " + FILLER * 3, TAG] * 60)
         params = LLMGenParams(segmentation="auto", max_tokens=2048, hard_max_tokens=2048, context_length=8192)
         records = worker.get_segment_chunk_records(source, 24000, params, relocate_source_cuts=True)
-        with patch.object(pq, "_AUTO_HINT_LEAD_COMMAS", ""):
+        with patch_family(PASS_QUALITY_FAMILY, "_AUTO_HINT_LEAD_COMMAS", ""):
             before = worker.get_segment_chunk_records(source, 24000, params, relocate_source_cuts=True)
         self.assertEqual(before, records)
         self.assertLess(len(records), 4)
@@ -348,7 +350,7 @@ class CommaQuotesTests(unittest.TestCase):
         for options in ({"auto_quote_roles": pq.GROUNDED_AUTO_QUOTE_ROLES}, {"auto_quote_roles": False},
                         {"auto_quote_roles": True, "segmentation": "llm"}):
             controls = {"segmentation": "auto", **options}
-            with self.subTest(options=options), patch.object(pq, "_get_earlier_analyses", side_effect=AssertionError):
+            with self.subTest(options=options), patch_family(PASS_QUALITY_FAMILY, "_get_earlier_analyses", side_effect=AssertionError):
                 for label, matches in (("clean", True), (pq.QUOTE_PRESEGMENTED, False)):
                     self.assertEqual(matches, pq.is_completed_prefix_matching(
                         rows, [plain], 1, auto_quote_roles=options["auto_quote_roles"], segment_controls=controls,

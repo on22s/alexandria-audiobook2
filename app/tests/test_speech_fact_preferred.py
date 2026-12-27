@@ -276,6 +276,8 @@ class InventoryTest(unittest.TestCase):
         # The quote-region gate reads the SOURCE, not model output, and now
         # reports when it declines. Pinned in test_quote_gate_telemetry.py.
         "pass_quality.py",
+        # Split from pass_quality.py (#4261); reads SOURCE quote regions only.
+        "roxy_quote_regions.py",
         # Pre-segments raw SOURCE quote regions before entries (and therefore
         # before a dialogue-map `spoken` fact) exist.
         "three_pass_generate.py",

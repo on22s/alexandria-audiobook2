@@ -8,6 +8,8 @@ import lazy_regex
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_issue_2928_comma_quotes import get_client, get_part_client
 from tests.test_quote_role_parse_gate import CARD, HEARD, UNPARSED
 from tests.test_text_check_growth import count_calls
@@ -187,7 +189,8 @@ class LongSingleQuotesTests(Step1TestCase):
     def test_a_long_chunk_of_open_speeches_takes_no_square_of_steps(self):
         # Counted, because a slow computer once failed the same test with a time limit.
         # Warm lazy regexes first so a cold compile never inflates the short count.
-        lazy_regex.compile_all(pq)
+        for mod in PASS_QUALITY_FAMILY:
+            lazy_regex.compile_all(mod)
         lazy_regex.compile_all(dialogue_spans)
         for piece in ("‘ab ", "‘The boys’ boats\n\n", "‘" + WALK, "'tis ‘so ", "‘a “b” c\n\n", "‘a “…” b\n\n", "‘…’ ‘x ",
                       "‘heaps’ of ", "‘The boys’ boats, ‘so.’\n\n"):
@@ -696,7 +699,7 @@ class UndecidedEndTests(Step1TestCase):
              [("-Mara nodded. She sang ‘ ‘Rock’n’ Roll’ all day.",)],
              [("+Mara nodded.", "-She sang ‘ ‘Rock’n’ Roll’ all day."), ("+Mara nodded. She sang ‘ ‘Rock’n’ Roll’ all day.",)]),
         ]
-        with mock.patch.object(pq, "_SINGLE_QUOTE_MAX_SPAN", 60):
+        with patch_family(PASS_QUALITY_FAMILY, "_SINGLE_QUOTE_MAX_SPAN", 60):
             for chunks, right, wrong in cases:
                 number = len(chunks) // 2
                 analysis = list(pq.iter_chunk_quote_analyses(chunks))[number]

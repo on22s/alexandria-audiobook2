@@ -4,6 +4,8 @@ import unittest
 import dialogue_spans as ds
 import pass_quality as pq
 import three_pass_generate as tp
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 def rows(*parts):
@@ -251,7 +253,6 @@ class OpenQuoteTests(unittest.TestCase):
             self.assertFalse(tp.is_marks_split_unvouched(analysis))
 
     def test_unmarked_cut_cannot_vouch_for_the_next_paragraph(self):
-        from unittest.mock import patch
 
         for left, right in (("He spoke. “Go home.", "Rain fell."), ("“Go home.", "Rain fell. “Yes,” he said."),
                             ("“We walked", "home together.”")):
@@ -269,7 +270,7 @@ class OpenQuoteTests(unittest.TestCase):
             with self.subTest(left=left):
                 _, second = pq.iter_chunk_quote_analyses([left, right])
                 self.assertFalse(tp.is_marks_split_unvouched(second))
-        with self.subTest(defer=False), patch.object(pq, "_DEFER_UNMARKED_QUOTE_PARAGRAPHS", False):
+        with self.subTest(defer=False), patch_family(PASS_QUALITY_FAMILY, "_DEFER_UNMARKED_QUOTE_PARAGRAPHS", False):
             _, second = pq.iter_chunk_quote_analyses(["“Go home.", "Rain fell."])
             self.assertEqual(1, second["initial_depth"])
             self.assertFalse(tp.is_marks_split_unvouched(second))

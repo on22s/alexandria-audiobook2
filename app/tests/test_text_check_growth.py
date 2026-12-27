@@ -14,13 +14,15 @@ import re
 import sys
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from hypothesis import example, given, strategies as st
 
 import generate_script
 import pass_quality as pq
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 SPACE_RUNS = (' ', '\n', ' \n', '\u3000')
 
@@ -169,9 +171,13 @@ class CountedText(str):
 
 def clear_caches():
     """Forget the texts that the reader has seen, because it reads a text less often when it has an answer to it (#3996)."""
-    for found in list(vars(pq).values()):
-        if hasattr(found, 'cache_clear'):
-            found.cache_clear()
+    seen = set()
+    for mod in PASS_QUALITY_FAMILY:
+        for found in list(vars(mod).values()):
+            obj_id = id(found)
+            if obj_id not in seen and hasattr(found, 'cache_clear'):
+                seen.add(obj_id)
+                found.cache_clear()
 
 
 def count_calls(call):
@@ -244,7 +250,7 @@ class QuoteWalkTests(unittest.TestCase):
             pairs = pq._paired_quote_intervals(text, begin, len(text), continued, unpaired, keep_open_turn=keep)
             return ([row for row in pairs if row[0] >= rest_from], [row for row in unpaired if row[0] >= rest_from],
                     [mark for mark in continued or [] if mark >= rest_from])
-        with patch.object(pq, '_get_guillemet_direction', return_value=('«', '»')):
+        with patch_family(PASS_QUALITY_FAMILY, '_get_guillemet_direction', return_value=('«', '»')):
             for _, stop in walk(0, 0)[1]:
                 self.assertEqual(walk(stop, stop), walk(0, stop), (text, stop))
 
@@ -261,7 +267,7 @@ class QuoteWalkTests(unittest.TestCase):
         def count(size):
             read, blank_line = [], Mock(wraps=pq._BLANK_LINE)
             blank_line.finditer.side_effect = lambda *args, find=pq._BLANK_LINE.finditer: [read.append(1) or match for match in find(*args)]
-            with patch.object(pq, '_BLANK_LINE', blank_line):
+            with patch_family(PASS_QUALITY_FAMILY, '_BLANK_LINE', blank_line):
                 self.WALKS['cut pause']('“a\n\n“b\n\nc\n\n' * size)
             return len(read)
         self.assertLess(count(80), 3 * count(40))
@@ -273,7 +279,7 @@ class QuoteWalkTests(unittest.TestCase):
 
     def test_single_marks_share_what_they_looked_up(self):
         def count(length):
-            with patch.object(pq, '_walk_single_quote_closer', wraps=pq._walk_single_quote_closer) as walk:
+            with patch_family(PASS_QUALITY_FAMILY, '_walk_single_quote_closer', wraps=pq._walk_single_quote_closer) as walk:
                 pq._split_nested_quote_segments('‘' + ('‘s’ “b”' * length)[:length])
             return walk.call_count
         self.assertLess(count(120), 6 * count(60))
@@ -293,7 +299,7 @@ class QuoteWalkTests(unittest.TestCase):
         def count(size):
             lists = iter([[Stretch((10 * i, 10 * i + 4)) for i in range(size)], [Stretch((10 * i + 2, 10 * i + 8)) for i in range(size)]])
             Stretch.looked_at = 0
-            with patch.object(pq, '_paired_quote_intervals', side_effect=lambda *a, unpaired=None, **k:
+            with patch_family(PASS_QUALITY_FAMILY, '_paired_quote_intervals', side_effect=lambda *a, unpaired=None, **k:
                               (a[4] if unpaired is None else unpaired).extend(next(lists))):
                 self.assertEqual([(10 * i + 2, 10 * i + 4) for i in range(size)], pq._get_unpaired_quote_stretches('a'))
             return Stretch.looked_at
@@ -308,7 +314,7 @@ class ListedQuoteTests(GrowthCase):
         def count(size):
             source = ' '.join(f'“word {i}”' for i in range(size))
             regions = [{'type': 'SPOKEN', 'text': f'dash line {i}'} for i in range(size)]
-            with patch.object(pq, 'normalize_text', wraps=pq.normalize_text) as normalize:
+            with patch_family(PASS_QUALITY_FAMILY, 'normalize_text', wraps=pq.normalize_text) as normalize:
                 pq.classify_lexical_quote_regions(source, {'regions': regions})
             return normalize.call_count
         self.assertLess(count(80), 3 * count(40))

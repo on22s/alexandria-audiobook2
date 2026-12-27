@@ -17,6 +17,7 @@ import three_pass_generate as worker
 from generate_script import LLMGenParams
 from routers import script
 from tests import hypothesis_profile  # noqa: F401
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_issue_3250_3098_step1_recovery import _Step1CancelHarness
 from tests.test_issue_3784_long_single_quotes import read_rows
@@ -643,7 +644,8 @@ class SameReadingTests(unittest.TestCase):
 class SpeedTests(unittest.TestCase):
     def test_twice_the_book_takes_twice_the_steps(self):
         # Warm lazy regexes first so a cold compile never inflates the short count.
-        lazy_regex.compile_all(pq)
+        for mod in PASS_QUALITY_FAMILY:
+            lazy_regex.compile_all(mod)
         lazy_regex.compile_all(dialogue_spans)
         for name, unit in {"a story": write(STORY, "‘’", "“”") + "\n\n", "only marks": "‘’" * 60, "openers": "‘a " * 60,
                            "closers": "a’ " * 60, "paragraphs of marks": "‘\n\n" * 60, "one-mark style": write(STORY, "””", "’’") + "\n\n"}.items():

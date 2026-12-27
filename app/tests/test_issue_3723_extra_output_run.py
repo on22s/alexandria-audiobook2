@@ -19,6 +19,8 @@ import pass_quality as pq
 import three_pass_generate as worker
 from recall_core import tokens
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests import test_generation_model_binding as binding
 from tests import test_issue_3250_3098_step1_recovery as recovery
 from tests.test_two_step import _ScriptedClient
@@ -383,7 +385,7 @@ class SavedWorkTests(unittest.TestCase):
                     config_overrides={"three_pass_segmentation": segmentation})
                 self.addCleanup(harness.close)
                 # A release before #3723 had no finding for the added row.
-                with patch.object(pq, "get_output_length_findings",
+                with patch_family(PASS_QUALITY_FAMILY, "get_output_length_findings",
                                   side_effect=lambda count, ratio, extra: cq.get_output_length_findings(count, ratio, [])):
                     _, checkpoint, _ = harness.run_and_cancel(reply, cancel_after_chunks=3)
                 self.assertEqual(["clean"] * 3, checkpoint["resolutions"])

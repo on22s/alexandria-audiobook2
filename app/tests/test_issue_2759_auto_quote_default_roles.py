@@ -10,6 +10,8 @@ import pass_quality as pq
 import quote_role_parser
 import three_pass_generate as tp
 from generate_script import LLMGenParams
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from validation_reporting import format_validation_findings
 
 
@@ -561,7 +563,7 @@ class DisputedQuoteFindingTests(unittest.TestCase):
         # The evidence walk runs once for a rejected Auto chunk.
         entries = [{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]},
                    {"type": "NARRATOR", "text": "“Not again,” Mara said."}]
-        with patch.object(pq, "_get_first_role_divergence", wraps=pq._get_first_role_divergence) as walk:
+        with patch_family(PASS_QUALITY_FAMILY, "_get_first_role_divergence", wraps=pq._get_first_role_divergence) as walk:
             report = validate(REPRO, entries)
         self.assertEqual(1, walk.call_count)
         self.assertEqual(2, report["rejection_evidence"][0]["entry_number"])

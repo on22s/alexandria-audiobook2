@@ -12,6 +12,8 @@ import bracket_roles
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 MOTTO = "He kept the old motto in mind, “We never close.”"
@@ -256,13 +258,16 @@ def read_marked_turns(row, opener=None):
     return text.split("|"), want
 
 
+_FAMILY_FILES = frozenset(mod.__file__ for mod in PASS_QUALITY_FAMILY)
+
+
 def count_lines(call, *args, **kwargs):
     """Count the lines of `pass_quality` that a call runs, a cost that the load of the machine does not change."""
     ran = 0
 
     def trace(frame, event, _):
         nonlocal ran
-        if frame.f_code.co_filename != pq.__file__:
+        if frame.f_code.co_filename not in _FAMILY_FILES:
             return None
         ran += event == "line"
         return trace
@@ -1850,7 +1855,6 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assertEqual(self.assert_worker_prefix(chunks, spoken, system=False), spoken)
 
     def test_worded_ellipsis_tokenizer_calls_stay_flat(self):
-        from unittest.mock import patch
 
         self.params.model_system = True
         for leading, trailing in ((False, False), (True, False), (False, True), (True, True)):
@@ -1866,7 +1870,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                     rows.append({"type": "SPOKEN", "text": "‘?"})
                 chunks = (["‘…"] if leading else []) + [source] + (["…’"] if trailing else [])
                 analysis = list(pq.iter_chunk_quote_analyses(chunks))[int(leading)]
-                with patch.object(pq, "tokens", wraps=pq.tokens) as calls:
+                with patch_family(PASS_QUALITY_FAMILY, "tokens", wraps=pq.tokens) as calls:
                     report = worker.validate_segment_for_params(source, rows, self.params, analysis)
                 self.assertTrue(report["passed"], report["findings"])
                 counts.append(calls.call_count)
@@ -1984,11 +1988,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assertEqual(report["passed"], change is None, report["findings"])
 
     def test_ordinary_chunk_boundaries_skip_the_pause_walk(self):
-        from unittest.mock import patch
 
         chunks = ["A gate swung.", "“Move now!” she said.", "Rain fell."]
         rows = [*narrated(chunks[0]), {"type": "SPOKEN", "text": "Move now!"}, *narrated("she said.")]
-        with patch.object(pq, "_get_split_pause_reading", wraps=pq._get_split_pause_reading) as split:
+        with patch_family(PASS_QUALITY_FAMILY, "_get_split_pause_reading", wraps=pq._get_split_pause_reading) as split:
             analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
             self.assertTrue(worker.validate_segment_for_params(chunks[1], rows[1:], self.params, analysis)["passed"])
             self.assert_resume(chunks, [1, 2], rows, True)
@@ -2297,7 +2300,6 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assertFalse(result["passed"])
 
     def test_successive_possessives_and_cut_closer_boundaries(self):
-        from unittest.mock import patch
         from tests.test_issue_3250_3098_step1_recovery import (
             PARA_A, PARA_B, PARA_C, PARA_D, _Step1CancelHarness, _refusal_fields,
         )
@@ -2381,7 +2383,7 @@ class AutoQuoteGateTests(unittest.TestCase):
 
         # Each possessive asks for a reporting tag at most twice, over any number of them.
         stress = ["‘Listen.", "Tess’ hands " * 50 + "held the coat.", *tail]
-        with patch.object(pq, "_is_mixed_sibling_reporting_tag", wraps=pq._is_mixed_sibling_reporting_tag) as tag_spy:
+        with patch_family(PASS_QUALITY_FAMILY, "_is_mixed_sibling_reporting_tag", wraps=pq._is_mixed_sibling_reporting_tag) as tag_spy:
             stress_analyses = list(pq.iter_chunk_quote_analyses(stress))
         self.assertTrue(stress_analyses[3]["chunk_quote_context"]["enclosing_speech"])
         self.assertLessEqual(tag_spy.call_count, 105)
@@ -2476,7 +2478,6 @@ class AutoQuoteGateTests(unittest.TestCase):
             [spoken("?!» My lamp went out.")], word_regions=[spoken("?!» My lamp went out.")]))
 
     def test_phase2_survivor_boundaries(self):
-        from unittest.mock import patch
 
         # The turn is found once, whichever chunk holds its opener and its possessives.
         tail = ["«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
@@ -2485,7 +2486,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             ["‘First.", "Done.’ ‘Second. " + "Tess’ hands " * 50 + "held the coat.", *tail],
             ["Intro.", "‘Listen. " + "Tess’ hands " * 50 + "«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."],
         ):
-            with patch.object(pq, "_is_mixed_sibling_reporting_tag", wraps=pq._is_mixed_sibling_reporting_tag) as tag_spy:
+            with patch_family(PASS_QUALITY_FAMILY, "_is_mixed_sibling_reporting_tag", wraps=pq._is_mixed_sibling_reporting_tag) as tag_spy:
                 analyses = list(pq.iter_chunk_quote_analyses(chunks))
             self.assertTrue(analyses[-2]["chunk_quote_context"]["enclosing_speech"], chunks[0][:25])
             self.assertLessEqual(tag_spy.call_count, 160)
@@ -2623,10 +2624,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assert_worker_recovery(chunks, rows, resolutions, exact=False, counted=False)
 
     def test_cut_scan_stops_before_the_turn_and_keeps_initial_depth(self):
-        from unittest.mock import patch
 
         chunks = ["«...", "—»‘?…’ Then “Come\n\n“Right", "inside.” Ada whispered."]
-        with patch.object(pq, "get_single_quoted_speech_spans", wraps=pq.get_single_quoted_speech_spans) as scan:
+        with patch_family(PASS_QUALITY_FAMILY, "get_single_quoted_speech_spans", wraps=pq.get_single_quoted_speech_spans) as scan:
             analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
         self.assertEqual([(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")], analysis.get("auto_quote_pauses"))
         self.assertIn("«...—»‘?…’ Then ", [call.args[0] for call in scan.call_args_list])
@@ -3701,11 +3701,10 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.params.model_system = False
 
     def test_the_joined_text_settles_where_each_single_quoted_turn_ends(self):
-        from unittest.mock import patch
 
         join = pq._get_single_turn_source
         # A walk that does not move on runs out of its budget.
-        with patch.object(pq, "_get_single_turn_source", lambda *args: BoundedText(join(*args), [6000])):
+        with patch_family(PASS_QUALITY_FAMILY, "_get_single_turn_source", lambda *args: BoundedText(join(*args), [6000])):
             for opener, rows in SINGLE_TURNS.items():
                 for row in rows:
                     with self.subTest(opener=opener, row=row):
@@ -4062,7 +4061,6 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assertIs(after_pause, split.call_args_list[0].kwargs["after_pause"])
 
     def test_system_marks_that_no_search_settles_cost_one_search_for_each_check(self):
-        from unittest.mock import patch
 
         notice = "Skill " + '„Mill"Mill"„“» ' * 4 + "done"
         for before, rows in (("", ()), ("at the gate!” ", ("+at the gate!",))):
@@ -4073,8 +4071,8 @@ class AutoQuoteGateTests(unittest.TestCase):
             analysis = list(pq.iter_chunk_quote_analyses(chunks))[2]
             saved = bracket_roles.get_model_system_rows(sum(good, []))
             for live in (True, False):
-                with self.subTest(before=before, live=live), patch.object(
-                        pq, "get_system_stray_marks", wraps=pq.get_system_stray_marks) as search:
+                with self.subTest(before=before, live=live), patch_family(
+                        PASS_QUALITY_FAMILY, "get_system_stray_marks", wraps=pq.get_system_stray_marks) as search:
                     self.assertFalse(
                         worker.validate_segment_for_params(chunks[2], good[2], self.params, analysis)["passed"] if live
                         else pq.is_completed_prefix_matching(saved, chunks, 3, auto_quote_roles=True, model_system=True))
@@ -4739,7 +4737,6 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assertEqual(spans, analyses[1].get("auto_quote_spans"))
 
     def test_dense_pauses_index_the_reply_once(self):
-        from unittest.mock import patch
 
         for turns in (4, 240):
             source = " ".join(["The mast creaked. “–...”"] * turns)
@@ -4747,7 +4744,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                     (*narrated("The mast creaked."), {"type": "SPOKEN", "text": "–..."})]
             analysis = next(pq.iter_chunk_quote_analyses([source]))
             self.params.model_system = True
-            with patch.object(pq, "tokens", wraps=pq.tokens) as calls:
+            with patch_family(PASS_QUALITY_FAMILY, "tokens", wraps=pq.tokens) as calls:
                 report = worker.validate_segment_for_params(source, rows, self.params, analysis)
             self.assertTrue(report["passed"], report["findings"])
             with self.subTest(turns=turns):

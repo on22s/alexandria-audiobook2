@@ -22,6 +22,8 @@ from unittest.mock import patch
 from hypothesis import example, given, settings as hypothesis_settings, strategies as st
 
 import dialogue_spans
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from dialogue_spans import (apply_dialogue_map, apply_source_narration, apply_source_speakers,
                             detect_convention, get_other_speech_spans, mark_entries,
                             speaker_labels, spoken_spans, uses_speaker_labels,
@@ -3272,7 +3274,7 @@ class MarkEntriesTest(_ScannerTestCase):
         self.assertIs(mark_entries(rows, source, "paired_quotes")[-1].get("spoken"), False)
         # Even a speech reading cannot reverse the book's established direction.
         reading = analyze_outer_quote_regions(source.replace("»Listen.", "«Listen.")[:-1] + "»")
-        with patch("pass_quality.analyze_outer_quote_regions", return_value=reading):
+        with patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", return_value=reading):
             self.assertIs(mark_entries(rows, source, "paired_quotes")[-1].get("spoken"), False)
         for source in ('“\n\nStay here.”', '“Listen.\n\nStay here.\n\n  ”',
                        'She began: “Listen.\n\nStay here.”', '“Listen.\n\nStay here.」',
@@ -3388,8 +3390,8 @@ class MarkEntriesTest(_ScannerTestCase):
                 ([regions[0], regions[2]], "NARRATOR"),
                 ([regions[0], dict(regions[1], text="Bring the map."), regions[2]], "NARRATOR"),
                 (regions[:-1], "NARRATOR")):
-            with self.subTest(reading=reading), patch(
-                    "pass_quality.analyze_outer_quote_regions", return_value={"regions": reading}):
+            with self.subTest(reading=reading), patch_family(
+                    PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", return_value={"regions": reading}):
                 after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual(["ELI", expected, expected], [r["speaker"] for r in after])
 
@@ -10061,7 +10063,6 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
 
     def test_saved_books_keep_the_earlier_reading_and_worker_certifies_later_reading(self):
         """Half-finished books keep their earlier reading and cuts; fresh Step 1 certifies (#3052)."""
-        import pass_quality
         from pass_quality import iter_chunk_quote_analyses
         from tests.test_issue_3250_3098_step1_recovery import (
             _exact_regions, _refusal_fields, _Step1CancelHarness, script,
@@ -10083,10 +10084,11 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
                      '"你把钥匙放在哪里了？"林芳轻声问道，一边把旧地图折好放进口袋。'
                      '"在地窖门旁边。"王明回答她，然后提起灯笼沿着港口旁边的小路往前走。')
         text = "\n\n".join([paragraph] * 12)
-        before = patch.object(pass_quality, "_is_glued_cjk_closer", return_value=False)
+        def before():
+            return patch_family(PASS_QUALITY_FAMILY, "_is_glued_cjk_closer", return_value=False)
         saved = _Step1CancelHarness(text, chunk_size=500)
         self.addCleanup(saved.close)
-        with before:
+        with before():
             _, checkpoint, _ = saved.run_and_cancel(drop_comma, cancel_after_chunks=1)
         self.assertEqual(["clean"], checkpoint["resolutions"])
         self.assertEqual([], _refusal_fields(saved, checkpoint))
@@ -10095,7 +10097,7 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
         self.addCleanup(small.close)
         small.config["llm"].update(context_length=3000, max_output_tokens=1500)
         script.atomic_json_write(small.config, small.root / "config.json")
-        with before:
+        with before():
             earlier = get_digests(small)
         self.assertEqual(earlier, get_digests(small))
 
