@@ -499,7 +499,7 @@ class NicknameLineTests(unittest.TestCase):
             self.assertNotIn('discovered_aliases', asyncio.run(script.get_status('nicknames')))
             state.update(running=False, discovered_aliases=old)
             refusal = script.HTTPException(status_code=409, detail='No published script')
-            with patch.object(script, '_require_published_script', side_effect=refusal):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script', side_effect=refusal):
                 self.assertEqual(1, script._run_published_script_process(['find_nicknames.py'], 'nicknames'))
             status = asyncio.run(script.get_status('nicknames'))
             self.assertEqual('failed', status['status'])
@@ -537,7 +537,7 @@ class NicknameLineTests(unittest.TestCase):
                 stack.enter_context(patch.object(scripts_library, name, str(root / Path(getattr(scripts_library, name)).name)))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(book)))
-            stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(aliases)))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(aliases)))
             api.include_router(script.router)
             client = stack.enter_context(TestClient(api))
             editor = '/api/character_aliases?include_reasons=true'

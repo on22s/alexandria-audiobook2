@@ -41,8 +41,8 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
             stack.enter_context(patch.object(core, '_saved_book_publications', {}))
             stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=False))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
-            stack.enter_context(patch.object(script, '_init_task_log', return_value=None))
-            stack.enter_context(patch.object(script, '_write_batch_review_report', return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log', return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_write_batch_review_report', return_value=None))
             with TestClient(api) as client:
                 try:
                     yield root, client, states, helper
@@ -100,7 +100,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                     except BaseException as error:
                         errors.append(error)
                 background = self.start()
-                with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
+                with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream):
                     worker = threading.Thread(target=run)
                     worker.start()
                     try:
@@ -132,7 +132,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                 attempts.append((states['batch_review']['current_pass'], response.status_code))
                 self.assertEqual(409, response.status_code, response.text)
                 return 0, [] if any(str(arg).endswith('find_nicknames.py') for arg in command) else CLEAN
-            with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream):
                 asyncio.run(background())
             self.assertEqual(8, len(attempts))
             self.assertEqual({'fwd', 'bwd'}, {phase for phase, _ in attempts})
@@ -153,7 +153,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                 calls.append(command)
                 self.assertNotIn(str(loaded), command)
                 return 0, [] if any(str(arg).endswith('find_nicknames.py') for arg in command) else CLEAN
-            with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream):
                 asyncio.run(background())
             self.assertEqual('failed', states['batch_review']['tasks'][0]['status'])
             self.assertEqual('done', states['batch_review']['tasks'][1]['status'])
@@ -299,7 +299,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
                 self.assertEqual(before, {name: value for name, value in helper.artifacts(root).items()
                                           if not name.startswith('distinct.')})
                 return 0, CLEAN
-            with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream):
                 asyncio.run(background())
             self.assertEqual([409, 200], observed)
 
@@ -335,7 +335,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
                     errors.append(error)
             with patch.object(core, 'get_gpu_task_environment', side_effect=environment), \
                     patch.object(library, 'ensure_saved_book_destination_available', side_effect=guard), \
-                    patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
+                    patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream):
                 worker, saver = threading.Thread(target=generate), threading.Thread(target=save)
                 worker.start()
                 try:

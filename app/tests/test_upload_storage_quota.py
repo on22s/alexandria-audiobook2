@@ -258,7 +258,7 @@ class UploadStorageQuotaTests(unittest.TestCase):
                                   ['owned.txt', 'survivor.txt'],
                                   {'owned.txt': 'explode'},
                                   self.uploads)
-        with patch.object(script, 'get_upload_stage_accounting',
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_upload_stage_accounting',
                           return_value=({'owned.txt'}, 7)), \
                 patch.object(os, 'scandir', fake):
             result = script.get_upload_storage_bytes()
@@ -464,7 +464,7 @@ class UploadStorageQuotaHandlerTests(unittest.IsolatedAsyncioTestCase):
             # Survivors alone fill the quota (available <= 0). A return-0
             # implementation would wrongly admit this upload with 200.
             with patch.object(os, 'scandir', fake), \
-                    patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', len(survivor)):
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_UPLOAD_STORAGE_BYTES', len(survivor)):
                 response = await client.post('/api/upload',
                                              params={'select_active': 'false'},
                                              files={'file': ('new.txt', payload)})

@@ -16,8 +16,8 @@ class BookPreflightApiTests(unittest.TestCase):
     def _assert_source_refused(self, tmp, detail):
         app = FastAPI(); app.include_router(script.router)
         with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(Path(tmp, 'config.json'))), \
-                patch.object(script, 'get_active_book_id', return_value='fixture'), \
-                patch.object(script, 'schedule_claimed_background_task', return_value='owned-claim') as schedule:
+                patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_book_id', return_value='fixture'), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'schedule_claimed_background_task', return_value='owned-claim') as schedule:
             response = TestClient(app).post('/api/generate_script/preflight', json={})
         self.assertEqual(400, response.status_code, response.text)
         self.assertIn(detail, response.text)
@@ -83,7 +83,7 @@ class BookPreflightApiTests(unittest.TestCase):
                                               'samples': [sample], 'planned_calls': {}}, output + '.preflight_manifest.json')
                     captured['private'] = Path(env['ALEXANDRIA_DATA_DIR'])
                     return 0, []
-                with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream), \
                         patch.dict(script.process_state, {'script': {'logs': [], 'cancel': False}}):
                     captured['worker']()
                 final = client.get('/api/generate_script/preflight/' + started.json()['job_id']).json()
@@ -111,7 +111,7 @@ class BookPreflightApiTests(unittest.TestCase):
             self.assertEqual(200, started.status_code, started.text)
             state = {'logs': [], 'cancel': False}
             failure = PermissionError(13, 'Permission denied', '/srv/PrivateShelf/python')
-            with patch.object(script, '_stream_subprocess_to_logs', side_effect=failure), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=failure), \
                     patch.dict(script.process_state, {'script': state}):
                 captured['worker']()
             final = client.get('/api/generate_script/preflight/' + started.json()['job_id']).json()
@@ -160,7 +160,7 @@ class BookPreflightApiTests(unittest.TestCase):
                 script.atomic_json_write({'status': 'complete', 'samples': [sample], 'planned_calls': plan}, output + '.preflight_manifest.json')
                 captured['private'] = private
                 return 0, []
-            with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream), patch.dict(script.process_state, {'script': {'logs': [], 'cancel': False}}):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream), patch.dict(script.process_state, {'script': {'logs': [], 'cancel': False}}):
                 captured['worker']()
             final = client.get('/api/generate_script/preflight/' + receipt['job_id'])
             self.assertEqual('complete', final.json()['status'])

@@ -17,6 +17,8 @@ from tests.test_review7_regressions import MULTI_SOURCE
 from tests.test_recovery_validation_matrix import (
     SOURCE, _Harness, _config, _digest, _factory, _payloads, core, script)
 from tests.test_support import capture_script_worker_starts
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 def _routes(h):
@@ -103,8 +105,8 @@ class Review9Regressions(unittest.TestCase):
                 core.release_gpu_task_claim('script', claim['id'], pending_only=True)
             return result
 
-        with patch.object(script, 'apply_book_state_locked', side_effect=publish), \
-                patch.object(script, 'register_claimed_background_task', side_effect=register), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=publish), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task', side_effect=register), \
                 patch.object(core, 'register_claimed_background_task', side_effect=register):
             response = _post(h, '')
         self.assertEqual(409, response.status_code, response.text)
@@ -132,9 +134,9 @@ class Review9Regressions(unittest.TestCase):
                     return start(name, claim_id, *args)
 
                 with patch.object(core, 'DATA_DIR', str(h.root)), \
-                        patch.object(script, 'reserve_background_task', side_effect=reserve), \
+                        patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=reserve), \
                         patch.object(core, 'start_claimed_task_thread', side_effect=adopt), \
-                        patch.object(script, 'run_process') as run:
+                        patch_family(SCRIPT_ROUTER_FAMILY, 'run_process') as run:
                     response = _post(h, '', {'start_over': True})
                 self.assertEqual(409, response.status_code, response.text)
                 run.assert_not_called()
@@ -159,8 +161,8 @@ class Review9Regressions(unittest.TestCase):
             return apply(*args, **kwargs)
 
         with patch.object(core, 'DATA_DIR', str(h.root)), \
-                patch.object(script, 'reserve_background_task', side_effect=core.reserve_background_task), \
-                patch.object(script, 'apply_book_state_locked', side_effect=revoke_before_publication), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=core.reserve_background_task), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=revoke_before_publication), \
                 capture_script_worker_starts() as run:
             response = _post(h, '', {'start_over': True})
         self.assertEqual(409, response.status_code, response.text)

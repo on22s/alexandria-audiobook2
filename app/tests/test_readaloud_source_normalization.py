@@ -1937,8 +1937,12 @@ class ReadaloudNormalizationPersistenceTests(unittest.TestCase):
                           "segmented": [{"text": "x"}], "chunks_done": 1, "stage": "instruct"}
 
             def use(stack, target, name, value=None, *, new=None):
-                return stack.enter_context(
-                    patch.object(target, name, new if value is None else value))
+                from tests.refactor_patch_helpers import patch_family
+                from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+                replacement = new if value is None else value
+                if target is script_router:
+                    return stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, replacement))
+                return stack.enter_context(patch.object(target, name, replacement))
 
             nullcontext = contextlib.nullcontext
 

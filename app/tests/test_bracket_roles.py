@@ -954,8 +954,8 @@ class StorageApiTests(unittest.TestCase):
                                        (script, "CONFIG_PATH", str(self.root / "config.json"))):
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
-            stack.enter_context(patch.object(script, "get_active_book_id", return_value="book"))
-            stack.enter_context(patch.object(script, "build_generate_script_command", side_effect=build))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_book_id", return_value="book"))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "build_generate_script_command", side_effect=build))
             with self.assertRaisesRegex(ValueError, "stop after"):
                 script.start_book_preflight(BackgroundTasks(), None)
         self.assertEqual([br.get_bracket_roles({"square": "speech"})], seen)
@@ -1045,9 +1045,9 @@ class BatchTests(unittest.TestCase):
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_get_batch_script_workers", return_value=(1, 100, 4096)))
-            stack.enter_context(patch.object(script, "ensure_ideal_settings",
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings",
                                              return_value=(True, {}, "CPU test provider")))
-            stack.enter_context(patch.object(script, "_stream_subprocess_to_logs", side_effect=stream))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream))
             background = BackgroundTasks()
             try:
                 response = asyncio.run(script.generate_script_batch_start(
@@ -1123,12 +1123,12 @@ def barrier_ensure(data_dir, scripts_dir):
     with original_ensure(data_dir, scripts_dir) as value:
         yield value
 
-module.script.ensure_saved_book_state = barrier_ensure
 suite = unittest.defaultTestLoader.loadTestsFromName(
     'tests.test_bracket_roles.BatchTests.test_each_book_runs_with_its_own_choice'
 )
 try:
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    with module.patch_family(module.SCRIPT_ROUTER_FAMILY, 'ensure_saved_book_state', barrier_ensure):
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
 except BaseException:
     failed.touch()
     raise
@@ -1222,9 +1222,9 @@ class BatchOutputTests(unittest.TestCase):
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value=config()))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_get_batch_script_workers", return_value=(1, 100, 4096)))
-            stack.enter_context(patch.object(script, "ensure_ideal_settings",
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings",
                                              return_value=(True, {}, "CPU test provider")))
-            stack.enter_context(patch.object(script, "_stream_subprocess_to_logs", side_effect=stream))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream))
             api = FastAPI()
             api.include_router(script.router)
             api.include_router(scripts_library.router)

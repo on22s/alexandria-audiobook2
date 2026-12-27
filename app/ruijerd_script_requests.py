@@ -1,0 +1,215 @@
+"""Shared request models, constants, and leaf helpers for the script router (#4261)."""
+
+import errno
+import copy
+import json
+import math
+import os
+import re
+from json_depth import SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded, loads_bounded
+from book_state_transaction import ensure_book_state
+from typing import List, Literal, Optional
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, create_model
+from bracket_roles import BRACKET_ROLES, BRACKET_SHAPES
+from merge_integrity import get_source_integrity
+from json_metadata import safe_load_json
+from project_scope_files import MAX_SCRIPT_BYTES
+from core import AppError, DATA_DIR, SCRIPT_PATH, _combine_pass_stats, _task_log_path
+from voice_storage import raise_book_record_fault
+
+MAX_SCRIPT_BATCH_ITEMS = 1000
+
+
+MAX_MANUAL_REPLY_CHARACTERS = 2 * 1024 * 1024
+
+
+MAX_UPLOAD_STORAGE_BYTES = 8 * 1024**3
+
+
+# Held-file publication failure (issue #1784): the native rename did not commit
+# and nothing was published. Wording stays honest about the cause: the file
+# "appears" to be held and "may" be held by scanning or sync software.
+_HELD_UPLOAD_DETAIL = (
+    'The upload could not be completed because the file appears to be held by '
+    'another program; nothing was published. The file may be held by antivirus '
+    'scanning, backup or sync software. Try again shortly, and check that '
+    'software if it keeps failing.')
+
+
+class ReviewRequest(BaseModel):
+    dedupe_speakers: bool = True
+    force_review: bool = False
+    start_over: bool = False
+    book_token: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+
+
+class ContextualReviewRequest(ReviewRequest):
+    window_size: int = 4
+    context_mode: Literal['entries', 'chars'] = 'entries'
+    dedupe_speakers: bool = True
+    force_review: bool = False
+
+
+class BatchReviewRequest(ReviewRequest):
+    script_names: List[str] = Field(max_length=MAX_SCRIPT_BATCH_ITEMS)  # library names without .json
+    context_window: int = 0            # >0 enables contextual review
+    dedupe_speakers: bool = True       # merge same-character aliases, consistent across the batch
+    force_review: bool = False
+    find_nicknames: bool = True        # run nickname discovery per book first, into the shared series alias file
+    bidirectional: bool = False        # after the forward pass, re-scan in reverse so early books get
+                                       # discovery seeded with full-series hindsight (requires find_nicknames)
+
+
+def get_batch_review_task_snapshot(task, bidirectional):
+    """Derive display fields from pass results without changing live task state."""
+    snapshot = copy.deepcopy(task)
+    passes = ("fwd", "bwd") if bidirectional else ("fwd",)
+    if not any(f"{field}_{key}" in snapshot
+               for key in ("fwd", "bwd") for field in ("stats", "diffs", "failures")):
+        return snapshot  # Retain generic-only historical status records.
+    for field in ("stats", "diffs", "failures"):
+        snapshot.pop(field, None)
+    if any(snapshot.get(f"stats_{key}") for key in passes):
+        snapshot["stats"] = _combine_pass_stats(
+            *(snapshot.get(f"stats_{key}") for key in passes))
+    diffs = [snapshot[f"diffs_{key}"] for key in passes if snapshot.get(f"diffs_{key}")]
+    if diffs:
+        snapshot["diffs"] = {
+            field: [item for diff in diffs for item in diff.get(field, [])]
+            for field in ("text_rewrites", "speaker_changes")}
+    for key in passes:
+        failures = snapshot.get(f"failures_{key}")
+        if failures and failures.get("sections"):
+            snapshot["failures"] = failures
+    return snapshot
+
+
+# A book's choice for whole-bracket paragraphs (#2808): one field per
+# bracket_roles.BRACKET_SHAPES shape, each one of BRACKET_ROLES, so the model
+# cannot drift from the module that applies it (Rule 15).
+BracketRolesChoice = create_model(
+    "BracketRolesChoice", __config__=ConfigDict(extra="forbid"),
+    **{shape: (Literal[BRACKET_ROLES], "narration") for shape in BRACKET_SHAPES})
+
+
+def _get_review_startup_path(task_name):
+    return os.path.join(os.path.dirname(_task_log_path(task_name)), task_name + '-startup.log')
+
+
+def _require_published_selection():
+    from script_selection_binding import require_published_selection
+    try:
+        require_published_selection(DATA_DIR)
+    except (OSError, ValueError, RecursionError) as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+class CastListBuildRequest(BaseModel):
+    strip_front_matter: bool = True
+    incremental: Optional[StrictBool] = None
+    source_chars: Optional[int] = Field(default=None, ge=1, le=1200000, strict=True)
+    max_tokens: Optional[int] = Field(default=None, gt=0, strict=True)
+
+
+_MAX_ANNOTATED_SCRIPT_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
+
+
+_JSON_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
+
+def _reject_json_constant(token):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _parse_finite_json_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON float: {token}")
+    return value
+
+
+def _exceeds_json_depth(value, max_depth=_MAX_ANNOTATED_SCRIPT_JSON_DEPTH, *, reject_surrogates=False):
+    """Iteratively reject deeply nested JSON (and optionally lone surrogates) (#4080, #4081)."""
+    if is_json_depth_exceeded(value, max_depth):
+        return True
+    if not reject_surrogates:
+        return False
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str) and _JSON_SURROGATE_RE.search(item):
+            return True
+    return False
+
+
+def _raise_unreadable_annotated_script(exc=None):
+    raise AppError(
+        409,
+        "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.",
+        key="error.book.chunk_snapshot_unreadable",
+    ) from exc
+
+
+def _is_valid_annotated_script_entries(entries):
+    return isinstance(entries, list) and all(
+        isinstance(row, dict) and isinstance(row.get("text", ""), str) for row in entries
+    )
+
+
+def _read_annotated_script_document():
+    """Read and explicitly UTF-8 decode annotated_script.json, or return (None, None) if missing (#4081)."""
+    try:
+        with open(SCRIPT_PATH, "rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if size > MAX_SCRIPT_BYTES:
+                _raise_unreadable_annotated_script()
+            script_bytes = stream.read(size + 1)
+        if len(script_bytes) != size:
+            _raise_unreadable_annotated_script()
+    except FileNotFoundError:
+        return None, None
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC:
+            raise
+        _raise_unreadable_annotated_script(exc)
+    try:
+        entries = loads_bounded(
+            script_bytes, encoding="utf-8", max_depth=SCRIPT_MAX_JSON_DEPTH,
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_json_float,
+        )
+        if _exceeds_json_depth(entries, reject_surrogates=True):
+            raise ValueError("Annotated script nesting or Unicode structure invalid")
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        _raise_unreadable_annotated_script(exc)
+    return script_bytes, entries
+
+
+def _read_annotated_script_comparison(*, expected_source_sha256=None):
+    with ensure_book_state(DATA_DIR):
+        _require_published_selection()
+        script_bytes, entries = _read_annotated_script_document()
+        if script_bytes is None:
+            return {'status': 'not_built'}
+        try:
+            state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
+        except RecursionError:
+            state = {}
+        if not isinstance(entries, list):
+            raise HTTPException(status_code=400, detail="Script is not a list of entries")
+        if not _is_valid_annotated_script_entries(entries):
+            _raise_unreadable_annotated_script()
+        binding = {} if expected_source_sha256 is None else {'expected_source_sha256': expected_source_sha256}
+        try:
+            result = get_source_integrity(state, script_bytes, entries, comparison="annotated script",
+                                          data_dir=DATA_DIR, **binding)
+        except (ValueError, RecursionError) as exc:
+            raise_book_record_fault(exc)
+            _raise_unreadable_annotated_script(exc)
+        return result

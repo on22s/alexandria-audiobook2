@@ -1213,8 +1213,8 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                                      return_value={"context": planned_context, "known": True, "parallel": 1}):
                     preview = asyncio.run(script.generate_script_batch_preflight(request))
                     bg = script.BackgroundTasks()
-                    with patch.object(script, "check_global_gpu_lock"), \
-                            patch.object(script, "schedule_claimed_background_task") as scheduled:
+                    with patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
+                            patch_family(SCRIPT_ROUTER_FAMILY, "schedule_claimed_background_task") as scheduled:
                         started = asyncio.run(script.generate_script_batch_start(request, bg))
                     return preview, started, scheduled.call_count
 

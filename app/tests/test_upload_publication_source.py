@@ -74,8 +74,8 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
         async with self.environment() as (_, _, client):
             self.assertEqual(200, (await self.upload(client, epub())).status_code)
             original = script.HTTPException(status_code=418, detail='controlled request failure')
-            with patch.object(script, 'apply_publication_source_update', side_effect=original), \
-                    patch.object(script, 'restore_publication_source_update',
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_publication_source_update', side_effect=original), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'restore_publication_source_update',
                                  side_effect=ValueError('controlled rollback failure')):
                 response = await self.upload(client, epub())
             self.assertEqual(418, response.status_code, response.text)
@@ -83,7 +83,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_epub_fallback_warning_redacts_credentials(self):
         async with self.environment() as (_, _, client):
-            with patch.object(script, 'get_epub_publication_candidate',
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'get_epub_publication_candidate',
                               side_effect=ValueError('api_key=supersecret')):
                 response = await self.upload(client, epub())
             self.assertEqual(200, response.status_code, response.text)
@@ -111,7 +111,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
                 result = capture(*args, **options)
                 result['fields']['title'] = ['x' * 30000]
                 return result
-            with patch.object(script, 'get_epub_publication_candidate', side_effect=malformed):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'get_epub_publication_candidate', side_effect=malformed):
                 response = await self.upload(client, epub('New origin'))
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual(before, {path.name: path.read_bytes() for path in uploads.iterdir()})
@@ -240,7 +240,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
         raw = epub(cover=image.getvalue())
         async with self.environment() as (_, uploads, client):
             existing = uploads / 'existing.txt'; existing.write_bytes(TEXT)
-            with patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', len(raw) + len(TEXT) * 2 + 10):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_UPLOAD_STORAGE_BYTES', len(raw) + len(TEXT) * 2 + 10):
                 response = await self.upload(client, raw)
             self.assertEqual(413, response.status_code, response.text)
             self.assertEqual([existing], list(uploads.iterdir()))
@@ -261,7 +261,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
                 apply(update)
                 visible.update({p.name: p.read_bytes() for p in uploads.iterdir()})
                 raise OSError('fixture after publication')
-            with patch.object(script, 'apply_publication_source_update', side_effect=fail_after_replace):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_publication_source_update', side_effect=fail_after_replace):
                 self.assertEqual(500, (await self.upload(client, raw, 'book.epub')).status_code)
             self.assertEqual(visible, {p.name: p.read_bytes() for p in uploads.iterdir()})
             with patch.object(ruijerd_upload_store, 'ensure_book_switch_allowed', return_value=nullcontext()), \
@@ -289,7 +289,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
                 if not release.wait(3):
                     raise TimeoutError('fixture publication worker not released')
             upload = UploadFile(filename='cancelled.epub', file=io.BytesIO(raw))
-            with patch.object(script, 'apply_publication_source_update', side_effect=paused):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_publication_source_update', side_effect=paused):
                 task = asyncio.create_task(script.upload_file(upload, select_active=False))
                 try:
                     self.assertTrue(await asyncio.to_thread(entered.wait, 2))
@@ -313,7 +313,7 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
             raw = epub()
             self.assertEqual(200, (await self.upload(client, raw, 'book.epub')).status_code)
             before = {p.name: p.read_bytes() for p in uploads.iterdir()}
-            with patch.object(script, 'apply_publication_source_update', side_effect=OSError('before write')):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_publication_source_update', side_effect=OSError('before write')):
                 response = await self.upload(client, raw, 'book.epub')
             self.assertEqual(500, response.status_code)
             self.assertEqual(before, {p.name: p.read_bytes() for p in uploads.iterdir()})

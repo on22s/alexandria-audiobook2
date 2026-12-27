@@ -179,5 +179,5 @@ class SnapshotPublicationSourceTests(unittest.TestCase):
                         release.set()
                         response = await asyncio.wait_for(task, 10)
                     self.assertEqual(200, response.status_code, response.text)
-            with patch.object(script, 'get_saved_publication_source_bytes', side_effect=paused):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'get_saved_publication_source_bytes', side_effect=paused):
                 asyncio.run(run())

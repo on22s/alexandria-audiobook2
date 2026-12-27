@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 import calibre_catalog as cat
 import calibre_opds as opds
 import calibre_import as importer
+import routers.ruijerd_script_calibre as calibre_router
 import routers.script as script
 from tests.test_calibre_opds import feed_xml, start_server, stop_server
 from tests.test_calibre_catalog import FakeKeyring
@@ -54,7 +55,7 @@ class RouteMixin(unittest.TestCase):
         self._patch = [
             patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.data_dir),
             patch_family(SCRIPT_ROUTER_FAMILY, "UPLOADS_DIR", str(self.uploads)),
-            mock.patch.dict(script._calibre_services,
+            mock.patch.dict(calibre_router._calibre_services,
                             {self.data_dir: (self.catalog, self.service)}),
         ]
         for patcher in self._patch:

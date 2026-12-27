@@ -15,6 +15,8 @@ from source_upload_stage import OwnedSourceUploadStage
 from tests import test_upload_publication_source as fixtures
 from tests.test_docx_preview import archive
 import ruijerd_upload_store
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
@@ -55,7 +57,7 @@ class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
             state = root / 'state.json'
             state.write_text('{"active_book_id":"prior"}')
             prior = state.read_bytes()
-            with patch.object(script, 'start_script_generation', side_effect=AssertionError('inference')):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'start_script_generation', side_effect=AssertionError('inference')):
                 response = await self.upload(client, archive(), docx_preview='true')
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual([], list(uploads.iterdir()))
@@ -77,7 +79,7 @@ class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
             selected = await client.post('/api/uploads/select', json={'filename': 'prior.txt'})
             self.assertEqual(200, selected.status_code, selected.text)
             prior = (root / 'state.json').read_bytes()
-            with patch.object(script, 'start_script_generation', side_effect=AssertionError('inference')) as start:
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'start_script_generation', side_effect=AssertionError('inference')) as start:
                 accepted = await self.accept(client, archive())
                 self.assertEqual(200, accepted.status_code, accepted.text)
                 start.assert_not_called()
@@ -111,7 +113,7 @@ class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
             preview = (await self.upload(client, raw, docx_preview='true')).json()
             result = await self.upload(client, archive(comment=b'changed'), docx_confirmed='true', docx_preview_digest=preview['preview_digest'])
             self.assertEqual(409, result.status_code)
-            with patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', len(raw) + 1):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_UPLOAD_STORAGE_BYTES', len(raw) + 1):
                 result = await self.upload(client, raw, docx_confirmed='true', docx_preview_digest=preview['preview_digest'])
             self.assertEqual(413, result.status_code, result.text)
             self.assertEqual([], list(uploads.iterdir()))
@@ -156,7 +158,7 @@ class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
                     raise AssertionError('worker was not released')
                 return original(raw)
             upload = UploadFile(filename='book.docx', file=io.BytesIO(archive()))
-            with patch.object(script, 'extract_docx_preview', delayed):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'extract_docx_preview', delayed):
                 task = asyncio.create_task(script.upload_file(upload, select_active=False, docx_preview=True))
                 self.assertTrue(await asyncio.to_thread(entered.wait, 5))
                 task.cancel(); release.set()
@@ -209,7 +211,7 @@ class DocxUploadTests(unittest.IsolatedAsyncioTestCase):
             def bad_close(stage):
                 close(stage)
                 raise OSError('secondary cleanup failure')
-            with patch.object(script, '_save_upload_limited', side_effect=script.HTTPException(status_code=418, detail='capture failure')), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_save_upload_limited', side_effect=script.HTTPException(status_code=418, detail='capture failure')), \
                     patch.object(OwnedSourceUploadStage, 'close', bad_close):
                 response = await self.upload(client, archive(), docx_preview='true')
             self.assertEqual(418, response.status_code)

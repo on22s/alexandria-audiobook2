@@ -162,11 +162,11 @@ class NicknameRegressionTests(unittest.TestCase):
                  patch.object(core, "_task_claims", {}), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", tmp), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
-                 patch.object(routes, "check_global_gpu_lock"), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                  patch.object(routes, "claim_gpu_task"), \
-                 patch.object(routes, "_init_task_log", return_value=str(Path(tmp, "task.log"))), \
-                 patch.object(routes, "_write_batch_review_report", return_value=None), \
-                 patch.object(routes, "_stream_subprocess_to_logs", return_value=(1, ["Nickname discovery failed"])) as stream:
+                 patch_family(SCRIPT_ROUTER_FAMILY, "_init_task_log", return_value=str(Path(tmp, "task.log"))), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "_write_batch_review_report", return_value=None), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", return_value=(1, ["Nickname discovery failed"])) as stream:
                 asyncio.run(routes.review_script_batch_start(routes.BatchReviewRequest(
                     script_names=["book"], dedupe_speakers=True, find_nicknames=True,
                     bidirectional=False), background))

@@ -31,7 +31,7 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
             app.include_router(script.router)
             patches = [
                 patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp),
-                patch.object(script, 'CHARACTER_ALIASES_PATH', str(aliases)),
+                patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(aliases)),
                 patch.object(core, 'DATA_DIR', tmp),
                 patch.object(core, 'process_state', {}),
                 patch.object(core, '_task_claims', {}),
@@ -103,7 +103,7 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
             companion = aliases.with_suffix('.reasons.json')
             atomic_json_write({'EXISTING': {'book': 'book', 'canonical': 'ROOT',
                                             'evidence': 'Old clue'}}, companion)
-            with patch.object(script, 'save_alias_reasons', side_effect=OSError('read only')):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'save_alias_reasons', side_effect=OSError('read only')):
                 response = client.post('/api/character_aliases', json={'EXISTING': 'OTHER'})
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual({'EXISTING': 'OTHER'}, json.loads(aliases.read_text()))

@@ -283,7 +283,7 @@ class SoundDesignSavedBookTests(unittest.TestCase):
             with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
                     patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(root / 'scripts')), \
                     patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                    patch.object(script, 'VOICE_CONFIG_PATH', str(root / 'voice_config.json')), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'VOICE_CONFIG_PATH', str(root / 'voice_config.json')), \
                     patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', {'script': {'running': True}}), \
                     patch.dict(core._task_claims, {'script': {'id': 'a' * 32, 'phase': 'started'}}), \
                     TestClient(api) as client:

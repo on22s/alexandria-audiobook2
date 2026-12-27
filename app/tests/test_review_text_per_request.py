@@ -226,7 +226,7 @@ class ReviewEstimateParityTests(unittest.TestCase):
                 stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(source)))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(config_path)))
-                stack.enter_context(patch.object(script, "run_process", side_effect=dispatch))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "run_process", side_effect=dispatch))
                 stack.enter_context(patch.object(review_script, "get_runtime_data_dir", return_value=tmp))
                 stack.enter_context(patch.object(review_script, "get_app_config_path", return_value=str(config_path)))
                 stack.enter_context(patch.object(review_script, "ensure_ideal_settings",

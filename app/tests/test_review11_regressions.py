@@ -15,6 +15,8 @@ from tests import test_review9_regressions as fixtures
 from tests.test_profile_failover import SERVER_ERROR
 from tests.test_support import capture_script_worker_starts
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 core = fixtures.core
 script = fixtures.script
@@ -43,8 +45,8 @@ class Review11Regressions(unittest.TestCase):
         app.add_middleware(core.TaskClaimMiddleware)
         app.include_router(script.router)
         with patch.object(core, 'DATA_DIR', str(h.root)), \
-                patch.object(script, 'reserve_background_task', side_effect=core.reserve_background_task), \
-                patch.object(script, 'register_claimed_background_task',
+                patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=core.reserve_background_task), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task',
                              side_effect=core.register_claimed_background_task), \
                 TestClient(app, raise_server_exceptions=False) as client:
             return client.post('/api/generate_script', json={'start_over': True})
@@ -69,7 +71,7 @@ class Review11Regressions(unittest.TestCase):
                     return apply(root, replacements, removals, **kwargs)
             return apply(root, replacements, removals, **kwargs)
 
-        with patch.object(script, 'apply_book_state_locked', side_effect=publish), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=publish), \
                 capture_script_worker_starts() as run:
             response = self._start_over(h)
         self.assertEqual(507, response.status_code, response.text)
@@ -113,7 +115,7 @@ class Review11Regressions(unittest.TestCase):
                 json.loads(manifest.read_bytes())['status'], not shards.exists()))
             worker_results.append(h.worker(command, fixtures._factory(fixtures._payloads())))
 
-        with patch.object(script, 'apply_book_state_locked', side_effect=publish), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=publish), \
                 patch.object(worker, 'ensure_ideal_settings', return_value=(None, {}, 'offline')), \
                 capture_script_worker_starts(run) as start:
             response = self._start_over(h)
@@ -141,7 +143,7 @@ class Review11Regressions(unittest.TestCase):
             return adopt(name, claim_id, *args)
 
         with patch.object(core, 'start_claimed_task_thread', side_effect=lose_pending), \
-                patch.object(script, 'run_process') as run:
+                patch_family(SCRIPT_ROUTER_FAMILY, 'run_process') as run:
             refused = self._start_over(h)
         self.assertEqual(409, refused.status_code, refused.text)
         run.assert_not_called()

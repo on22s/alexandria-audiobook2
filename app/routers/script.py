@@ -1,27 +1,9 @@
-from json_depth import SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded, load_bounded, loads_bounded
-from book_state_transaction import ensure_saved_book_state, reuse_book_state
-from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
-from review_report import save_review_report
-from file_access import get_task_failure_text
-from book_state_transaction import (
-    ensure_book_state,
-    raise_if_saved_book_journal_invalid,
-    apply_book_state_locked,
-    get_book_operation_token,
-    book_operator_locked,
-    cancel_book_worker_handoff_locked,
-    finish_book_worker_handoff,
-    get_script_startup_cancel_locked,
-    recover_book_state_locked,
-    save_script_restart_launch,
-    SCRIPT_LAST_ADMITTED_RUN_ID,
-)
+"""Public facade for the script router; routes live in six ScriptJSONRoute sub-routers (#4261)."""
 
 import asyncio
 import contextlib
 import errno
 import copy
-from functools import partial
 import hashlib
 import json
 import math
@@ -36,90 +18,36 @@ import time
 import unicodedata
 import zipfile
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
-from pathlib import Path
 import xml.etree.ElementTree as ET
-from math import ceil
-from typing import Any, Dict, List, Literal, Optional
-
-from core import ScriptJSONRoute
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
-from review_startup import (
-    ReviewStartupTrace,
-    CURRENT as REVIEW_STARTUP,
-    read_trace,
-    get_failure_log_path,
-    get_path_free_text,
-)
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, create_model
-
-from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
-from alias_registry_apply import (alias_registry_admission, get_alias_reasons,
-                                  get_nickname_book_key, save_alias_reasons)
-from diagnostics import redact_text
-from llm_provider import (
-    MANUAL_DATA_DIR_ENV,
-    manual_llm_dir,
-    is_manual_request_owner_alive,
-    get_effective_authorization,
-    read_manual_pending_locked,
-)
-from generation_checkpoint_deltas import load_generation_delta_checkpoint
-from generation_checkpoint_shards import (get_generation_checkpoint_artifacts,
-                                           remove_generation_shard_checkpoint)
-from config_settings import load_app_config
-from generate_script import validate_generation_output_path
-from lmstudio_settings import (
-    ensure_ideal_settings,
-    get_active_llm_config,
-    get_planned_request_context,
-)
-from llm_provider import get_run_fingerprint_identity
-from narrator_prompt import get_valid_narrator_name
-from bracket_roles import (
-    BRACKET_ROLES,
-    BRACKET_ROLES_KEY,
-    BRACKET_SHAPES,
-    MODEL_SYSTEM_KEY,
-    get_book_bracket_roles,
-    get_bracket_roles,
-    is_model_system_allowed,
-    is_segment_type_allowed,
-)
-from three_pass_generate import (
-    get_batch_config_digest,
-    get_initial_three_pass_artifacts,
-    get_three_pass_manifest_snapshot,
-    get_receipt_checkpoint_fingerprint,
-    get_prepared_source,
-    validate_instruct_context_chars,
-    default_instruct,
-    read_source_text,
-    resolve_three_pass_generation_settings,
-    three_pass_checkpoint_path,
-    three_pass_manifest_path,
-)
-from merge_integrity import get_source_integrity
-from script_selection_binding import _read_selection_state, capture_generation_selection
 import run_spec_receipt
 import three_pass_run_spec
-from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
-from json_metadata import safe_load_json
-from utils import file_lock, is_path_inside
-from alexandria_alignment import EPUB_CORRUPT_ARCHIVE_ERRORS
-from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
-from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
-from source_upload_publication import (create_source_upload_stage, publish_completed_upload,
-                                     publish_retained_epub_upload, get_retained_epub_name)
-from source_upload_stage import UploadPublicationHeldError, get_upload_stage_accounting
-from docx_preview import extract_docx_preview, MAX_ARCHIVE as MAX_DOCX_ARCHIVE
-from docx_publication import DocxStorageLimit, publish_docx_upload
-from publication_source import (PublicationSourceLimit, get_upload_publication_update,
-    apply_publication_source_update, restore_publication_source_update,
-    get_saved_publication_source_bytes, get_publication_source_path,
-    get_new_upload_publication_bytes)
+import ruijerd_upload_store
+from json_depth import SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded, load_bounded, loads_bounded
+from book_state_transaction import (
+    ensure_saved_book_state,
+    reuse_book_state,
+    ensure_book_state,
+    raise_if_saved_book_journal_invalid,
+    apply_book_state_locked,
+    get_book_operation_token,
+    book_operator_locked,
+    cancel_book_worker_handoff_locked,
+    finish_book_worker_handoff,
+    get_script_startup_cancel_locked,
+    recover_book_state_locked,
+    save_script_restart_launch,
+    SCRIPT_LAST_ADMITTED_RUN_ID,
+)
+from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
+from review_report import save_review_report
+from file_access import get_task_failure_text
+from functools import partial
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+from math import ceil
+from typing import Any, Dict, List, Literal, Optional
 from core import (
+    ScriptJSONRoute,
     AppError,
     mark_expected_probe_response,
     _saved_book_meta_path,
@@ -181,24 +109,118 @@ from core import (
     process_state,
     run_process,
 )
-from review_script import (get_review_batching, get_review_entry_windows,
-                           get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
-                           DEFAULT_CONTEXT_ENTRIES)
-from utils import atomic_json_write, secure_filename
-from voice_storage import (raise_book_fault as _raise_script_book_fault, raise_book_record_fault,
-                           translate_book_storage_errors, translate_voice_storage_errors)
-
-
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    HTTPException,
+    UploadFile,
+    Query as _CalibreQuery,
+)
+from fastapi.responses import FileResponse, StreamingResponse
+from review_startup import (
+    ReviewStartupTrace,
+    CURRENT as REVIEW_STARTUP,
+    read_trace,
+    get_failure_log_path,
+    get_path_free_text,
+)
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, create_model
+from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
+from alias_registry_apply import (
+    alias_registry_admission,
+    get_alias_reasons,
+    get_nickname_book_key,
+    save_alias_reasons,
+)
+from diagnostics import redact_text
+from llm_provider import (
+    MANUAL_DATA_DIR_ENV,
+    manual_llm_dir,
+    is_manual_request_owner_alive,
+    get_effective_authorization,
+    read_manual_pending_locked,
+    get_run_fingerprint_identity,
+)
+from generation_checkpoint_deltas import load_generation_delta_checkpoint
+from generation_checkpoint_shards import (
+    get_generation_checkpoint_artifacts,
+    remove_generation_shard_checkpoint,
+)
+from config_settings import load_app_config
+from generate_script import validate_generation_output_path
+from lmstudio_settings import (
+    ensure_ideal_settings,
+    get_active_llm_config,
+    get_planned_request_context,
+)
+from narrator_prompt import get_valid_narrator_name
+from bracket_roles import (
+    BRACKET_ROLES,
+    BRACKET_ROLES_KEY,
+    BRACKET_SHAPES,
+    MODEL_SYSTEM_KEY,
+    get_book_bracket_roles,
+    get_bracket_roles,
+    is_model_system_allowed,
+    is_segment_type_allowed,
+)
+from three_pass_generate import (
+    get_batch_config_digest,
+    get_initial_three_pass_artifacts,
+    get_three_pass_manifest_snapshot,
+    get_receipt_checkpoint_fingerprint,
+    get_prepared_source,
+    validate_instruct_context_chars,
+    default_instruct,
+    read_source_text,
+    resolve_three_pass_generation_settings,
+    three_pass_checkpoint_path,
+    three_pass_manifest_path,
+)
+from merge_integrity import get_source_integrity
+from script_selection_binding import _read_selection_state, capture_generation_selection
+from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
+from json_metadata import safe_load_json
+from utils import file_lock, is_path_inside, atomic_json_write, secure_filename
+from alexandria_alignment import EPUB_CORRUPT_ARCHIVE_ERRORS
+from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
+from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+from source_upload_publication import (
+    create_source_upload_stage,
+    publish_completed_upload,
+    publish_retained_epub_upload,
+    get_retained_epub_name,
+)
+from source_upload_stage import UploadPublicationHeldError, get_upload_stage_accounting
+from docx_preview import extract_docx_preview, MAX_ARCHIVE as MAX_DOCX_ARCHIVE
+from docx_publication import DocxStorageLimit, publish_docx_upload
+from publication_source import (
+    PublicationSourceLimit,
+    get_upload_publication_update,
+    apply_publication_source_update,
+    restore_publication_source_update,
+    get_saved_publication_source_bytes,
+    get_publication_source_path,
+    get_new_upload_publication_bytes,
+)
+from review_script import (
+    get_review_batching,
+    get_review_entry_windows,
+    get_validated_context_setting,
+    CONTEXT_MODE_CHARS,
+    CONTEXT_MODE_ENTRIES,
+    DEFAULT_CONTEXT_ENTRIES,
+)
+from voice_storage import (
+    raise_book_fault as _raise_script_book_fault,
+    raise_book_record_fault,
+    translate_book_storage_errors,
+    translate_voice_storage_errors,
+)
 from upload_operation import await_upload_operation
-
-# --- Calibre OPDS import (thin wrapper; service lazy-singleton keyed by DATA_DIR,
-# injectable in tests via ``_calibre_services``; no networking in construction) ---
-
 from calibre_catalog import CatalogError as _CalibreCatalogError
 from calibre_import import ImportRefused as _CalibreImportRefused
-from fastapi import Query as _CalibreQuery
-
-import ruijerd_upload_store
 from ruijerd_epub_text_import import (
     MAX_SCRIPT_UPLOAD_BYTES,
     _get_epub_toc_title_decisions,
@@ -274,4582 +296,692 @@ from ruijerd_batch_script_jobs import (
     three_pass_refusal,
     unquoted_book_refusal,
 )
+from ruijerd_script_requests import (
+    BatchReviewRequest,
+    BracketRolesChoice,
+    CastListBuildRequest,
+    ContextualReviewRequest,
+    MAX_MANUAL_REPLY_CHARACTERS,
+    MAX_SCRIPT_BATCH_ITEMS,
+    MAX_UPLOAD_STORAGE_BYTES,
+    ReviewRequest,
+    _HELD_UPLOAD_DETAIL,
+    _JSON_SURROGATE_RE,
+    _MAX_ANNOTATED_SCRIPT_JSON_DEPTH,
+    _exceeds_json_depth,
+    _get_review_startup_path,
+    _is_valid_annotated_script_entries,
+    _parse_finite_json_float,
+    _raise_unreadable_annotated_script,
+    _read_annotated_script_comparison,
+    _read_annotated_script_document,
+    _reject_json_constant,
+    _require_published_selection,
+    get_batch_review_task_snapshot,
+)
+from routers.ruijerd_script_uploads import (
+    ExistingUploadRequest,
+    SINGLE_NARRATOR_PREVIEW_CHARS,
+    _get_script_ingest_status,
+    _get_single_narrator_source_preview,
+    get_docx_retained_uploads,
+    get_epub_retained_uploads,
+    get_script_ingest_status,
+    get_single_narrator_source_preview,
+    get_upload_storage_bytes,
+    list_reusable_uploads,
+    select_existing_upload,
+    upload_file,
+    router as _uploads_router,
+)
+from routers.ruijerd_script_calibre import (
+    CalibreConfigRequest,
+    CalibreImportRequest,
+    CalibreTokenRequest,
+    _calibre_error,
+    _calibre_upload_through_authority,
+    _get_calibre_pair,
+    calibre_browse_next,
+    calibre_browse_root,
+    calibre_capture,
+    calibre_capture_cancel,
+    calibre_capture_discard,
+    calibre_capture_status,
+    calibre_import,
+    calibre_preview,
+    calibre_review_approve,
+    get_calibre_config,
+    save_calibre_config,
+    router as _calibre_router,
+)
+from routers.ruijerd_script_generation import (
+    BracketRolesRequest,
+    CancelScriptRequest,
+    GenerateScriptRequest,
+    InjectSegmentationRequest,
+    ScriptGenerationAdmission,
+    SkipChunkRequest,
+    SnapshotRequest,
+    _SCRIPT_RESTART_GRANT,
+    _cancel_admitted_script,
+    _cancel_script_generation_sync,
+    _get_bracket_roles_view_locked,
+    _get_discard_confirmation,
+    _is_completed_other_selection_checkpoint,
+    _raise_saved_prompt_brace_error,
+    _read_bracket_roles_state,
+    _read_script_retry_state,
+    _refuse_script_cancel_owner_changed,
+    _refuse_script_restart,
+    _require_failed_unit,
+    _require_script_sizing,
+    _snapshot_script_sync,
+    _start_script_generation_for_route,
+    _validate_saved_script_prompts,
+    _validate_saved_script_prompts_for_format_error,
+    book_preflight,
+    book_preflight_cancel,
+    book_preflight_status,
+    build_generate_script_command,
+    completed_script_prefix,
+    discard_script_progress,
+    generate_script,
+    generate_script_cancel,
+    generate_script_inject,
+    generate_script_pause,
+    generate_script_recovery,
+    generate_script_recovery_detail,
+    generate_script_resume,
+    generate_script_skip,
+    get_book_preflight_result,
+    get_bracket_roles_endpoint,
+    get_bracket_roles_view,
+    get_completed_book_preflight_summary,
+    get_existing_cast_list,
+    get_recovery_admission,
+    require_whole_source_generation,
+    retry_generate_script,
+    save_bracket_roles,
+    save_bracket_roles_endpoint,
+    snapshot_script,
+    start_book_preflight,
+    start_script_generation,
+    router as _generation_router,
+)
+from routers.ruijerd_script_review import (
+    CastListUpdate,
+    _get_alias_editor,
+    _get_visible_aliases,
+    _require_published_script,
+    _require_review_restart_book,
+    _resolve_batch_review_options,
+    _run_published_script_process,
+    _run_review_worker,
+    _schedule_review_start,
+    _start_batch_review,
+    _start_contextual_review,
+    _start_find_nicknames,
+    _start_review_script,
+    _with_published_script,
+    _with_review_admission,
+    _with_review_startup,
+    _write_batch_review_report,
+    build_cast_list_command,
+    build_cast_list_endpoint,
+    cast_list_cancel,
+    delete_cast_list,
+    delete_current_cast_list,
+    discard_review_progress,
+    find_nicknames_cancel,
+    find_nicknames_endpoint,
+    find_nicknames_pause,
+    find_nicknames_resume,
+    get_batch_review_highlights,
+    get_cast_list,
+    get_character_aliases,
+    get_current_cast_list,
+    get_current_cast_list_target,
+    get_review_force_args,
+    get_saved_cast_identity_collisions,
+    get_unique_batch_script_names,
+    review_script,
+    review_script_batch_cancel,
+    review_script_batch_pause,
+    review_script_batch_resume,
+    review_script_batch_start,
+    review_script_cancel,
+    review_script_contextual,
+    review_script_pause,
+    review_script_resume,
+    save_cast_list_endpoint,
+    save_character_aliases,
+    save_current_cast_list,
+    router as _review_router,
+)
+from routers.ruijerd_script_batch import (
+    BatchScriptRequest,
+    BatchScriptTask,
+    _run_batch_script_from_snapshot,
+    _run_batch_script_job,
+    _run_claimed_batch_script_job,
+    ensure_batch_dispatch_sizing,
+    ensure_batch_dispatch_source,
+    ensure_batch_script_output,
+    generate_script_batch_cancel,
+    generate_script_batch_pause,
+    generate_script_batch_preflight,
+    generate_script_batch_resume,
+    generate_script_batch_start,
+    get_prepared_batch_script_jobs,
+    get_validated_batch_script_narrators,
+    save_batch_bracket_choice,
+    router as _batch_router,
+)
+from routers.ruijerd_script_status import (
+    DeliveryRetryCancelRequest,
+    DeliveryRetryRequest,
+    ManualReply,
+    _BATCH_LOG_PREFIX_RE,
+    _STAGE_HINT_RE,
+    _ensure_annotated_script_diff,
+    _get_annotated_script_sync,
+    _read_manual_pending_locked,
+    _stage_hint,
+    cancel_delivery_review,
+    ensure_delivery_review_response,
+    get_annotated_script,
+    get_annotated_script_diff,
+    get_delivery_retry_instruct_context,
+    get_delivery_retry_status,
+    get_delivery_review,
+    get_status,
+    get_task_log,
+    get_task_statuses,
+    manual_llm_pending,
+    manual_llm_response,
+    read_manual_pending,
+    retry_delivery_review,
+    start_delivery_retry,
+    router as _status_router,
+)
+
 
 __all__ = [
+    "Any",
+    "AppError",
+    "BASE_DIR",
+    "BATCH_SOURCE_EXTENSIONS",
+    "BRACKET_ROLES",
+    "BRACKET_ROLES_KEY",
+    "BRACKET_SHAPES",
+    "BackgroundTasks",
+    "BaseModel",
+    "BatchReviewRequest",
+    "BatchScriptRequest",
+    "BatchScriptTask",
+    "BracketRolesChoice",
+    "BracketRolesRequest",
+    "CHARACTER_ALIASES_PATH",
+    "CONFIG_PATH",
+    "CONTEXT_MODE_CHARS",
+    "CONTEXT_MODE_ENTRIES",
+    "CalibreConfigRequest",
+    "CalibreImportRequest",
+    "CalibreTokenRequest",
+    "CancelScriptRequest",
+    "CastListBuildRequest",
+    "CastListUpdate",
+    "ConfigDict",
+    "ContextualReviewRequest",
+    "DATA_DIR",
+    "DEFAULT_CONTEXT_ENTRIES",
+    "DeliveryRetryCancelRequest",
+    "DeliveryRetryRequest",
+    "Dict",
+    "DocxStorageLimit",
+    "EPUB_CORRUPT_ARCHIVE_ERRORS",
+    "ET",
+    "ExistingUploadRequest",
+    "Field",
+    "File",
+    "FileResponse",
+    "Future",
+    "GenerateScriptRequest",
+    "HTTPException",
+    "InjectSegmentationRequest",
+    "List",
+    "Literal",
+    "MANUAL_DATA_DIR_ENV",
+    "MAX_DOCX_ARCHIVE",
+    "MAX_MANUAL_REPLY_CHARACTERS",
+    "MAX_SCRIPT_BATCH_ITEMS",
+    "MAX_SCRIPT_BYTES",
+    "MAX_SCRIPT_UPLOAD_BYTES",
+    "MAX_UPLOAD_STORAGE_BYTES",
+    "MODEL_SYSTEM_KEY",
+    "ManualReply",
+    "Optional",
+    "Path",
+    "PublicationSourceLimit",
+    "RECOVERY_CAST_INVALIDATED",
+    "REPORTS_DIR",
+    "REVIEW_STARTUP",
+    "ROOT_DIR",
+    "ReviewRequest",
+    "ReviewStartupTrace",
+    "SCRIPTS_DIR",
+    "SCRIPT_LAST_ADMITTED_RUN_ID",
+    "SCRIPT_MAX_JSON_DEPTH",
+    "SCRIPT_PATH",
+    "SELECTABLE_SOURCE_EXTENSIONS",
+    "SINGLE_NARRATOR_PREVIEW_CHARS",
+    "SPEAKER_MERGE_MARKER",
+    "ScriptGenerationAdmission",
+    "SkipChunkRequest",
+    "SnapshotRequest",
+    "StreamingResponse",
+    "StrictBool",
+    "ThreadPoolExecutor",
+    "UPLOADS_DIR",
+    "UploadFile",
+    "UploadPublicationHeldError",
+    "VOICE_CONFIG_PATH",
+    "_BATCH_LOG_PREFIX_RE",
+    "_CalibreCatalogError",
+    "_CalibreImportRefused",
+    "_CalibreQuery",
+    "_ExcessiveFormatWidthError",
+    "_HELD_UPLOAD_DETAIL",
+    "_JSON_SURROGATE_RE",
+    "_MAX_ANNOTATED_SCRIPT_JSON_DEPTH",
+    "_SCRIPT_RESTART_GRANT",
+    "_STAGE_HINT_RE",
+    "_apply_upload_selection",
+    "_batch_cancel_helper",
+    "_calibre_error",
+    "_calibre_upload_through_authority",
+    "_can_retry_pending_checkpoint",
+    "_can_upgrade_failed_legacy",
+    "_cancel_admitted_script",
+    "_cancel_script_generation_sync",
+    "_cancel_task",
+    "_capture_and_validate_batch_script_source",
+    "_combine_pass_stats",
+    "_combine_pass_totals",
+    "_compute_eta",
+    "_encode_epub_text",
+    "_ensure_annotated_script_diff",
+    "_exceeds_json_depth",
+    "_extract_diff_highlights",
+    "_extract_failed_sections",
+    "_extract_new_aliases",
+    "_extract_review_failure",
+    "_extract_review_stats",
+    "_format_book_summary",
+    "_format_pass_summary",
+    "_get_admitted_chunk_records",
+    "_get_alias_editor",
+    "_get_annotated_script_sync",
+    "_get_batch_script_workers",
+    "_get_bracket_roles_view_locked",
+    "_get_calibre_pair",
+    "_get_deterministic_review_summary",
+    "_get_discard_confirmation",
     "_get_epub_toc_title_decisions",
+    "_get_interrupted_legacy_cut",
+    "_get_recovery_attempt_id",
+    "_get_recovery_provenance",
+    "_get_regular_file_sha256",
+    "_get_reusable_uploads",
+    "_get_review_startup_path",
+    "_get_script_ingest_status",
+    "_get_single_narrator_source_preview",
+    "_get_validated_batch_source_capture",
+    "_get_verified_checkpoint_cut",
+    "_get_visible_aliases",
+    "_has_excessive_format_width",
+    "_has_saved_receipt_identity",
+    "_init_batch_state",
+    "_init_task_log",
+    "_insert_llm_summary",
+    "_is_candidate_upload_hash_match",
+    "_is_completed_other_selection_checkpoint",
+    "_is_valid_annotated_script_entries",
+    "_load_failed_checkpoint",
+    "_load_recovery_receipt",
+    "_markdown_aliases_lines",
+    "_markdown_book_pass_lines",
+    "_markdown_diff_highlights_lines",
+    "_markdown_heads_up_lines",
+    "_markdown_stats_table",
+    "_new_review_totals",
+    "_parse_finite_json_float",
+    "_pause_task",
+    "_raise_saved_prompt_brace_error",
+    "_raise_script_book_fault",
+    "_raise_unreadable_annotated_script",
+    "_read_and_validate_batch_script_source",
+    "_read_annotated_script_comparison",
+    "_read_annotated_script_document",
+    "_read_bracket_roles_state",
+    "_read_manual_pending_locked",
+    "_read_script_retry_state",
+    "_read_selection_state",
+    "_refuse_cast_invalidated_recovery",
+    "_refuse_recovery_evidence",
+    "_refuse_recovery_identity",
+    "_refuse_recovery_receipt_mismatch",
+    "_refuse_script_cancel_owner_changed",
+    "_refuse_script_restart",
+    "_refuse_source_cut",
+    "_reject_json_constant",
+    "_require_failed_unit",
+    "_require_published_script",
+    "_require_published_selection",
+    "_require_review_restart_book",
+    "_require_safe_filename",
+    "_require_script_sizing",
+    "_resolve_batch_output_path",
+    "_resolve_batch_review_options",
+    "_resolve_batch_script_input",
+    "_resume_task",
+    "_reuse_duplicate_upload",
+    "_review_is_incomplete",
+    "_run_batch_script_from_snapshot",
+    "_run_batch_script_job",
+    "_run_claimed_background_task",
+    "_run_claimed_batch_script_job",
+    "_run_published_script_process",
+    "_run_review_worker",
+    "_save_upload_limited",
+    "_saved_book_meta_path",
+    "_schedule_review_start",
+    "_select_upload",
+    "_snapshot_script_sync",
+    "_stage_hint",
+    "_start_batch_review",
+    "_start_contextual_review",
+    "_start_find_nicknames",
+    "_start_review_script",
+    "_start_script_generation_for_route",
+    "_stream_subprocess_to_logs",
+    "_strict_artifact",
+    "_task_log_path",
+    "_validate_saved_script_prompts",
+    "_validate_saved_script_prompts_for_format_error",
+    "_warn_corrupted_json",
+    "_with_published_script",
+    "_with_review_admission",
+    "_with_review_startup",
+    "_write_batch_review_report",
+    "alias_registry_admission",
+    "apply_book_state_locked",
+    "apply_manual_recovery",
+    "apply_publication_source_update",
+    "asyncio",
+    "atomic_json_write",
+    "await_upload_operation",
+    "book_operator_locked",
+    "book_preflight",
+    "book_preflight_cancel",
+    "book_preflight_status",
+    "build_batch_script_preflight",
+    "build_cast_list_command",
+    "build_cast_list_endpoint",
+    "build_generate_script_command",
+    "calibre_browse_next",
+    "calibre_browse_root",
+    "calibre_capture",
+    "calibre_capture_cancel",
+    "calibre_capture_discard",
+    "calibre_capture_status",
+    "calibre_import",
+    "calibre_preview",
+    "calibre_review_approve",
+    "cancel_book_worker_handoff_locked",
+    "cancel_delivery_review",
+    "capture_generation_selection",
+    "capture_scope_file",
+    "cast_list_cancel",
+    "ceil",
+    "check_global_gpu_lock",
+    "completed_script_prefix",
+    "contextlib",
+    "copy",
+    "create_model",
+    "create_source_upload_stage",
+    "default_instruct",
+    "delete_cast_list",
+    "delete_current_cast_list",
+    "discard_review_progress",
+    "discard_script_progress",
+    "ensure_active_book_usable",
+    "ensure_batch_dispatch_sizing",
+    "ensure_batch_dispatch_source",
+    "ensure_batch_script_output",
+    "ensure_book_state",
+    "ensure_delivery_review_response",
+    "ensure_ideal_settings",
+    "ensure_recovery_identity_pair",
+    "ensure_saved_book_destination_available",
+    "ensure_saved_book_state",
+    "ensure_script_recovery_response",
+    "errno",
+    "extract_docx_preview",
+    "extract_epub_text",
+    "file_lock",
+    "find_nicknames_cancel",
+    "find_nicknames_endpoint",
+    "find_nicknames_pause",
+    "find_nicknames_resume",
+    "finish_book_worker_handoff",
+    "generate_script",
+    "generate_script_batch_cancel",
+    "generate_script_batch_pause",
+    "generate_script_batch_preflight",
+    "generate_script_batch_resume",
+    "generate_script_batch_start",
+    "generate_script_cancel",
+    "generate_script_inject",
+    "generate_script_pause",
+    "generate_script_recovery",
+    "generate_script_recovery_detail",
+    "generate_script_resume",
+    "generate_script_skip",
+    "get_active_book_id",
+    "get_active_llm_config",
+    "get_active_reasoning_effort",
+    "get_alias_reasons",
+    "get_annotated_script",
+    "get_annotated_script_diff",
+    "get_batch_config_digest",
+    "get_batch_review_highlights",
+    "get_batch_review_task_snapshot",
+    "get_batch_script_output",
+    "get_batch_script_request_jobs",
+    "get_batch_script_sizing",
+    "get_batch_script_source_identity",
+    "get_batch_script_source_preflight",
+    "get_book_bracket_roles",
+    "get_book_operation_token",
+    "get_book_preflight_result",
+    "get_bracket_roles",
+    "get_bracket_roles_endpoint",
+    "get_bracket_roles_view",
+    "get_calibre_config",
+    "get_cast_list",
+    "get_cast_list_path",
+    "get_cast_list_path_for_digest",
+    "get_character_aliases",
+    "get_completed_book_preflight_summary",
+    "get_current_cast_list",
+    "get_current_cast_list_target",
+    "get_current_generation_checkpoint",
+    "get_delivery_retry_instruct_context",
+    "get_delivery_retry_status",
+    "get_delivery_review",
+    "get_docx_retained_uploads",
+    "get_effective_authorization",
+    "get_epub_publication_candidate",
+    "get_epub_publication_origin",
     "get_epub_resource_text_with_anchors",
+    "get_epub_retained_uploads",
+    "get_existing_cast_list",
+    "get_failure_log_path",
+    "get_fenced_recovery_status",
+    "get_file_sha256",
+    "get_generation_checkpoint_artifacts",
+    "get_initial_three_pass_artifacts",
+    "get_native_checkpoint_plan",
+    "get_new_upload_publication_bytes",
+    "get_nickname_book_key",
+    "get_normalized_speaker_label",
+    "get_path_free_text",
+    "get_planned_request_context",
+    "get_prepared_batch_script_jobs",
+    "get_prepared_source",
+    "get_publication_source_path",
+    "get_receipt_checkpoint_fingerprint",
+    "get_recovery_admission",
+    "get_recovery_state",
+    "get_resume_sizing_settings",
+    "get_retained_epub_name",
+    "get_review_batching",
+    "get_review_entry_windows",
+    "get_review_force_args",
+    "get_run_cast_path",
+    "get_run_fingerprint_identity",
+    "get_saveable_alias_graph",
+    "get_saved_book_destination_path",
+    "get_saved_cast_identity_collisions",
+    "get_saved_publication_source_bytes",
+    "get_script_ingest_status",
+    "get_script_recovery_manifest",
+    "get_script_recovery_token",
+    "get_script_sizing_settings",
+    "get_script_startup_cancel_locked",
+    "get_single_narrator_source_preview",
+    "get_source_integrity",
+    "get_status",
+    "get_task_failure_text",
+    "get_task_lifecycle",
+    "get_task_log",
+    "get_task_statuses",
+    "get_three_pass_admission_context",
+    "get_three_pass_manifest_snapshot",
+    "get_unique_batch_script_names",
+    "get_upload_publication_update",
+    "get_upload_stage_accounting",
+    "get_upload_storage_bytes",
+    "get_valid_narrator_name",
+    "get_validated_batch_script_narrators",
+    "get_validated_context_setting",
+    "guard_script_worker_launch",
+    "hashlib",
+    "is_json_depth_exceeded",
+    "is_manual_request_owner_alive",
+    "is_model_system_allowed",
+    "is_path_inside",
+    "is_segment_type_allowed",
+    "is_task_running",
+    "json",
+    "list_reusable_uploads",
+    "load_app_config",
+    "load_bounded",
+    "load_generation_delta_checkpoint",
+    "loads_bounded",
+    "logger",
+    "manual_llm_dir",
+    "manual_llm_pending",
+    "manual_llm_response",
+    "mark_expected_probe_response",
+    "math",
     "normalize_extracted_text",
+    "os",
+    "output_ceiling_refusal",
+    "partial",
+    "process_state",
+    "publish_completed_upload",
+    "publish_docx_upload",
+    "publish_retained_epub_upload",
+    "raise_book_record_fault",
+    "raise_if_saved_book_journal_invalid",
+    "re",
+    "read_manual_pending",
+    "read_manual_pending_locked",
+    "read_trace",
+    "record_recovery_refusal",
+    "recover_book_state_locked",
+    "redact_text",
+    "register_claimed_background_task",
+    "release_gpu_task_claim",
+    "remove_generation_shard_checkpoint",
+    "require_whole_source_generation",
+    "reserve_background_task",
+    "resolve_authoritative_run_spec",
+    "resolve_cast_build_settings",
+    "resolve_three_pass_generation_settings",
+    "restore_publication_source_update",
+    "retry_delivery_review",
+    "retry_generate_script",
+    "reuse_book_state",
+    "review_script",
+    "review_script_batch_cancel",
+    "review_script_batch_pause",
+    "review_script_batch_resume",
+    "review_script_batch_start",
+    "review_script_cancel",
+    "review_script_contextual",
+    "review_script_pause",
+    "review_script_resume",
+    "ruijerd_upload_store",
+    "run_process",
+    "run_spec_receipt",
+    "safe_load_json",
+    "save_alias_reasons",
+    "save_batch_bracket_choice",
+    "save_bracket_roles",
+    "save_bracket_roles_endpoint",
+    "save_calibre_config",
+    "save_cast_list",
+    "save_cast_list_endpoint",
+    "save_character_aliases",
+    "save_current_cast_list",
+    "save_review_report",
+    "save_script_restart_launch",
+    "schedule_claimed_background_task",
+    "secure_filename",
+    "select_existing_upload",
+    "shutil",
+    "snapshot_script",
+    "start_book_preflight",
+    "start_delivery_retry",
+    "start_script_generation",
+    "stat",
+    "sys",
+    "tempfile",
+    "threading",
+    "three_pass_checkpoint_path",
+    "three_pass_manifest_path",
+    "three_pass_refusal",
+    "three_pass_run_spec",
+    "time",
+    "translate_book_storage_errors",
+    "translate_voice_storage_errors",
+    "unicodedata",
+    "unquoted_book_refusal",
+    "upload_file",
+    "uuid",
+    "validate_generation_output_path",
+    "validate_instruct_context_chars",
+    "zipfile",
 ]
 
 
 router = APIRouter(route_class=ScriptJSONRoute)
-MAX_SCRIPT_BATCH_ITEMS = 1000
-MAX_MANUAL_REPLY_CHARACTERS = 2 * 1024 * 1024
-MAX_UPLOAD_STORAGE_BYTES = 8 * 1024**3
-
-# Held-file publication failure (issue #1784): the native rename did not commit
-# and nothing was published. Wording stays honest about the cause: the file
-# "appears" to be held and "may" be held by scanning or sync software.
-_HELD_UPLOAD_DETAIL = (
-    'The upload could not be completed because the file appears to be held by '
-    'another program; nothing was published. The file may be held by antivirus '
-    'scanning, backup or sync software. Try again shortly, and check that '
-    'software if it keeps failing.')
-
-
-class ReviewRequest(BaseModel):
-    dedupe_speakers: bool = True
-    force_review: bool = False
-    start_over: bool = False
-    book_token: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{64}$')
-
-class ContextualReviewRequest(ReviewRequest):
-    window_size: int = 4
-    context_mode: Literal['entries', 'chars'] = 'entries'
-    dedupe_speakers: bool = True
-    force_review: bool = False
-
-class BatchReviewRequest(ReviewRequest):
-    script_names: List[str] = Field(max_length=MAX_SCRIPT_BATCH_ITEMS)  # library names without .json
-    context_window: int = 0            # >0 enables contextual review
-    dedupe_speakers: bool = True       # merge same-character aliases, consistent across the batch
-    force_review: bool = False
-    find_nicknames: bool = True        # run nickname discovery per book first, into the shared series alias file
-    bidirectional: bool = False        # after the forward pass, re-scan in reverse so early books get
-                                       # discovery seeded with full-series hindsight (requires find_nicknames)
-
-
-def _resolve_batch_review_options(request):
-    """Resolve effective batch flags, refusing only explicitly contradictory input.
-
-    Omitted fields keep their legacy defaults and their legacy reduction: with
-    ``dedupe_speakers=False`` and discovery omitted, discovery stays off rather
-    than becoming a contradiction the caller never asked for.
-    """
-    sent = getattr(request, 'model_fields_set', set())
-    dedupe = bool(request.dedupe_speakers)
-    find = bool(request.find_nicknames)
-    two_pass = bool(request.bidirectional)
-    if find and not dedupe and 'find_nicknames' in sent and 'dedupe_speakers' in sent:
-        raise AppError(422,
-            'Nickname discovery requires character-name merging. Enable merging or turn off discovery.',
-            key='error.review.batch.discover_requires_dedupe')
-    discover = find and dedupe
-    if two_pass and not discover:
-        raise AppError(422,
-            'Two-pass review requires nickname discovery and character-name merging. '
-            'Enable both or turn off the two-pass option.',
-            key='error.review.batch.two_pass_requires_discover')
-    return dedupe, discover, two_pass and discover
-
-
-def get_review_force_args(force_review, backward=False):
-    """Build the review-child flags.
-
-    Direction is part of the child's execution identity, so a backward pass has
-    its own completion proof. It is not forced unconditionally: an ordinary
-    retry of the same batch must be able to honour a verified backward receipt
-    for a book that already finished. An explicit force or Start over still
-    reruns both directions.
-    """
-    args = ["--force-review"] if force_review else []
-    if backward:
-        args += ["--review-pass", "backward"]
-    return args
-
-
-def get_batch_review_highlights(pool: dict) -> dict:
-    """Select stable top-five rewrites and first-five speaker changes."""
-    return {
-        "text": sorted(pool["text"], key=lambda h: h["magnitude"], reverse=True)[:5],
-        "speaker": pool["speaker"][:5],
-    }
-
-
-def get_batch_review_task_snapshot(task, bidirectional):
-    """Derive display fields from pass results without changing live task state."""
-    snapshot = copy.deepcopy(task)
-    passes = ("fwd", "bwd") if bidirectional else ("fwd",)
-    if not any(f"{field}_{key}" in snapshot
-               for key in ("fwd", "bwd") for field in ("stats", "diffs", "failures")):
-        return snapshot  # Retain generic-only historical status records.
-    for field in ("stats", "diffs", "failures"):
-        snapshot.pop(field, None)
-    if any(snapshot.get(f"stats_{key}") for key in passes):
-        snapshot["stats"] = _combine_pass_stats(
-            *(snapshot.get(f"stats_{key}") for key in passes))
-    diffs = [snapshot[f"diffs_{key}"] for key in passes if snapshot.get(f"diffs_{key}")]
-    if diffs:
-        snapshot["diffs"] = {
-            field: [item for diff in diffs for item in diff.get(field, [])]
-            for field in ("text_rewrites", "speaker_changes")}
-    for key in passes:
-        failures = snapshot.get(f"failures_{key}")
-        if failures and failures.get("sections"):
-            snapshot["failures"] = failures
-    return snapshot
-
-
-def _write_batch_review_report(state: dict, names: List[str], bidirectional: bool, discover: bool) -> Optional[str]:
-    """Write one plain-language Markdown summary covering an entire batch review run
-    (whether it was 1 book or many).
-
-    Returns the path to the written file, or None if it couldn't be written.
-    """
-    os.makedirs(REPORTS_DIR, exist_ok=True)
-    timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-    path = os.path.join(REPORTS_DIR, f"batch_review_{timestamp}_{uuid.uuid4().hex}.md")
-
-    tasks = [get_batch_review_task_snapshot(task, bidirectional)
-             for task in state.get("tasks", [])]
-    total_books = len(names)
-    if bidirectional:
-        # Require both passes' stats and a "done" status; a forward-only
-        # result cannot establish completion of the backward pass.
-        done = [t for t in tasks if t.get("stats_fwd") and t.get("stats_bwd") and t.get("status") == "done"]
-    else:
-        done = [t for t in tasks if t.get("stats_fwd") and t.get("status") == "done"]
-    incomplete = [t for t in tasks if t.get("status") == "incomplete"]
-    failed = [t for t in tasks if t.get("status") == "failed"]
-    cancelled = [t for t in tasks if t.get("status") == "cancelled"]
-
-    book_word = "book" if total_books == 1 else "books"
-    intro = [
-        "# Batch Review Report",
-        "",
-        f"*Generated {time.strftime('%Y-%m-%d %H:%M:%S')}*",
-        "",
-        f"The AI reviewer checked **{total_books} {book_word}** for possible mistakes — like "
-        "the wrong character speaking a line, awkward wording, or repeated narration — and "
-        "recorded its changes.",
-    ]
-
-    if bidirectional:
-        intro += [
-            "",
-            "It went through the books twice: once in reading order, then a second "
-            '"hindsight" pass from the last book back to the first, so things learned about '
-            "characters later in the series could also be applied to earlier books.",
-        ]
-
-    if cancelled or state.get("cancel"):
-        intro += ["", f"**Note:** this run was stopped early — {len(done)} of {total_books} "
-                       f"{book_word} finished before it was cancelled."]
-    if failed:
-        names_list = ", ".join(f"*{t['name']}*" for t in failed)
-        intro += ["", f"**Note:** {len(failed)} {'book' if len(failed) == 1 else 'books'} "
-                       f"could not be reviewed (an error occurred): {names_list}"]
-    if incomplete:
-        names_list = ", ".join(f"*{t['name']}*" for t in incomplete)
-        intro += ["", f"**Note:** {len(incomplete)} {'book' if len(incomplete) == 1 else 'books'} "
-                       f"{'was' if len(incomplete) == 1 else 'were'} only partially reviewed: "
-                       f"{names_list}. See the warnings below for the recorded reason and retry guidance."]
-
-    if bidirectional:
-        overall = _combine_pass_totals(state)
-    else:
-        overall = state["totals_fwd"]
-
-    lines = list(intro)
-    lines += ["", "## Overall totals", ""]
-    lines += _markdown_stats_table(overall)
-
-    if bidirectional:
-        lines += ["", "### First pass (reading order)", ""]
-        lines += _markdown_stats_table(state["totals_fwd"])
-        lines += ["", "### Second pass (hindsight)", ""]
-        lines += _markdown_stats_table(state["totals_bwd"])
-
-    diff_pool = get_batch_review_highlights(state.get("diff_pool", {"text": [], "speaker": []}))
-    overall_highlights = {
-        "text_rewrites": diff_pool["text"],
-        "speaker_changes": diff_pool["speaker"],
-    }
-    hl_lines = _markdown_diff_highlights_lines(overall_highlights, max_each=5)
-    if hl_lines:
-        lines += ["", "## Highlights", ""]
-        lines += hl_lines
-
-    heads_up = _markdown_heads_up_lines(overall)
-    if heads_up:
-        lines += ["", "## Things to check", ""]
-        lines += heads_up
-
-    if discover:
-        aliases_fwd = state.get("aliases_fwd", [])
-        aliases_bwd = state.get("aliases_bwd", [])
-        lines += ["", "## New character names discovered", ""]
-        if not aliases_fwd and not aliases_bwd:
-            lines.append("- No new character names were found.")
-        elif bidirectional:
-            if aliases_fwd:
-                lines += _markdown_aliases_lines(aliases_fwd, pass_label=" — first pass")
-            if aliases_bwd:
-                lines += _markdown_aliases_lines(aliases_bwd, pass_label=" — second/hindsight pass")
-        else:
-            lines += _markdown_aliases_lines(aliases_fwd)
-
-    # Publish the deterministic summary before the book-by-book breakdown.
-    partial = bool(cancelled or failed or incomplete or state.get("cancel") or len(done) < total_books)
-    lines = _insert_llm_summary(lines, len(intro), overall, incomplete=partial)
-
-    if total_books > 1:
-        lines += ["", "## Book-by-book breakdown", ""]
-        for t in tasks:
-            name = t.get("name", "?")
-            status = t.get("status")
-            lines += [f"### {name}", ""]
-            if bidirectional:
-                stats_fwd = t.get("stats_fwd")
-                stats_bwd = t.get("stats_bwd")
-                if stats_fwd or stats_bwd:
-                    if stats_fwd:
-                        lines += ["#### First pass (reading order)", ""]
-                        lines += _markdown_book_pass_lines(
-                            stats_fwd, t.get("diffs_fwd"), t.get("failures_fwd"), heading="#####")
-                    if stats_bwd:
-                        if stats_fwd:
-                            lines.append("")
-                        lines += ["#### Second pass (hindsight)", ""]
-                        lines += _markdown_book_pass_lines(
-                            stats_bwd, t.get("diffs_bwd"), t.get("failures_bwd"), heading="#####")
-                elif status == "cancelled":
-                    lines.append("- Not reviewed — the run was cancelled before reaching this book.")
-                elif status == "failed":
-                    lines.append("- Not reviewed — an error occurred for this book.")
-                else:
-                    lines.append("- Not reviewed.")
-            else:
-                stats = t.get("stats_fwd") or t.get("stats")
-                if stats:
-                    lines += _markdown_book_pass_lines(stats, t.get("diffs"), t.get("failures"))
-                elif status == "cancelled":
-                    lines.append("- Not reviewed — the run was cancelled before reaching this book.")
-                elif status == "failed":
-                    lines.append("- Not reviewed — an error occurred for this book.")
-                else:
-                    lines.append("- Not reviewed.")
-            lines.append("")
-
-    try:
-        save_review_report(path, "\n".join(lines) + "\n",
-                           _get_deterministic_review_summary(overall, partial), partial)
-    except OSError:
-        return None
-    return path
-
-
-@router.get("/api/uploads")
-async def list_reusable_uploads():
-    return await asyncio.to_thread(_get_reusable_uploads)
-
-
-class ExistingUploadRequest(BaseModel):
-    filename: str
-
-
-@router.post("/api/uploads/select")
-async def select_existing_upload(request: ExistingUploadRequest):
-    path, token = await asyncio.to_thread(_select_upload, request.filename, include_identity=True)
-    return {"status": "selected", "stored_filename": os.path.basename(path), "path": path,
-            "book_identity_token": token}
-
-
-SINGLE_NARRATOR_PREVIEW_CHARS = 4000
-
-
-def _get_single_narrator_source_preview(*, include_metrics=False, probe=False):
-    """Bounded, book-bound source preview for the single-narrator guide (#1724).
-
-    Read-only: takes no path input, reads only the active book's recorded
-    source (state.json input_file_path), applies the existing ownership/size
-    controls, and never writes. Returns a truncated excerpt plus the source
-    digest and book token so the client can bind inspection to this source.
-
-    The read is descriptor-confined via project_scope_files.capture_scope_file
-    (both for DOCX groups and for plain TXT/MD sources): a realpath/lstat
-    check followed by open() is not sufficient here because a swapped source
-    parent (e.g. a junction substituted after the check) would otherwise
-    feed outside bytes under the trusted pathname. capture_scope_file opens
-    via os.open and freezes the file version before/after the read, so any
-    swap mid-read fails instead of returning outside bytes.
-    """
-    from docx_publication import capture_docx_group
-    from project_scope_files import capture_scope_file
-    from source_encoding import get_decoded_source_text
-    from script_selection_binding import is_script_selection_pending
-
-    def load_book_state():
-        # Bounded strict selection-state reader shared with script
-        # generation (duplicate keys, nonfinite numbers, size and
-        # descriptor confinement). Missing is distinct from corrupt or
-        # unreadable: safe_load_json would fold both into {} and
-        # misreport a corrupt book as "No input file selected".
-        from script_selection_binding import _read_selection_state
-        try:
-            return _read_selection_state(DATA_DIR, required=False)
-        except ValueError:
-            raise HTTPException(status_code=409, detail=(
-                "Active book state is corrupt; restore it before previewing the source."))
-        except OSError:
-            raise HTTPException(status_code=409, detail=(
-                "Active book state is unreadable; restore it before previewing the source."))
-
-    with ensure_book_state(DATA_DIR):
-        state = load_book_state()
-        source_path = state.get("input_file_path")
-        if not isinstance(source_path, str) or not source_path:
-            with mark_expected_probe_response(expected=probe and (source_path is None or source_path == '')):
-                raise AppError(400, 'No input file selected for the active book.', key='error.upload.no_input_active')
-        # Resolve exactly like the shared generation/source capture
-        # resolver (_capture_raw_source): relative spellings resolve
-        # against the process CWD, never silently against DATA_DIR, so
-        # preview shows the exact source generation reads. Confine to
-        # DATA_DIR by spelling (no trust yet); the descriptor capture
-        # below re-checks containment and freezes file identity.
-        root_abs = Path(os.path.abspath(DATA_DIR))
-        source_abs = Path(os.path.abspath(source_path))
-        try:
-            relative = source_abs.relative_to(root_abs)
-        except ValueError:
-            raise HTTPException(status_code=403, detail="Active source is outside the book data directory.")
-        if not relative.parts:
-            raise HTTPException(status_code=403, detail="Active source is outside the book data directory.")
-        # No dot-part check: both operands are abspath-normalized, so a
-        # successful relative_to() can never yield '.'/'..'/'' parts (#1724 C082).
-        resolved = os.path.realpath(source_abs)
-        if not is_path_inside(resolved, os.path.realpath(DATA_DIR)):
-            raise HTTPException(status_code=403, detail="Active source is outside the book data directory.")
-        try:
-            group = capture_docx_group(source_abs, owning_root=DATA_DIR)
-        except ValueError:
-            raise HTTPException(status_code=409, detail=(
-                "Active source could not be verified; inspect it in Script instead."))
-        except OSError:
-            # A member deleted/made unreadable mid-capture is a clear refusal,
-            # never an unhandled 500 (#1724 C028).
-            raise HTTPException(status_code=409, detail=(
-                "Active source could not be verified; inspect it in Script instead."))
-        imported_source_name = None
-        if group is not None:
-            raw = group["text_bytes"]
-            if not isinstance(raw, bytes):
-                raise HTTPException(status_code=409, detail=(
-                    "Active source could not be verified; inspect it in Script instead."))
-            # Reuse the capture proof digest instead of re-hashing (#1724 C065).
-            source_sha256 = group["proofs"]["text"]["sha256"]
-            # Verified imported identity from the DOCX receipt (DS3007):
-            # the selected/imported document is distinct from the
-            # retained extracted-text file the excerpt actually shows.
-            imported_source_name = group.get("uploaded_filename")
-        else:
-            extension = os.path.splitext(str(source_abs))[1].lower()
-            if extension in (".docx", ".epub"):
-                # Raw zip bytes are never source text: only the retained
-                # DOCX group's text or an EPUB-derived extracted file previews.
-                raise HTTPException(status_code=409, detail=(
-                    "Source preview is unavailable for this file format; inspect the "
-                    "extracted text in Script instead."))
-            # JSON is a retained annotated script, not original source
-            # prose: refuse honestly with saved-script guidance instead of
-            # relabelling JSON as the extracted source.
-            if extension == ".json":
-                # Saved-library books stay honestly unavailable: no
-                # verified prose link survives as readable original text,
-                # and the annotated JSON is not original prose. No
-                # provenance read is attempted here (DS3077).
-                with mark_expected_probe_response(expected=probe):
-                    raise HTTPException(status_code=409, detail=(
-                        "Source preview is unavailable for this saved book: no retained "
-                        "original prose is linked to its saved script, and the annotated "
-                        "JSON is not original prose. Inspect the saved script in Script "
-                        "instead."))
-            if extension not in SELECTABLE_SOURCE_EXTENSIONS:
-                raise HTTPException(status_code=409, detail=(
-                    "Source preview is unavailable for this file format; inspect the "
-                    "extracted text in Script instead."))
-            try:
-                proof, raw = capture_scope_file(DATA_DIR, relative.as_posix(),
-                    limit=MAX_SCRIPT_UPLOAD_BYTES + 1, include_bytes=True)
-            except ValueError:
-                # The shared capture helper conflates size/hardlink/type in
-                # untyped messages: use a conservative integrity refusal
-                # instead of fragile English-substring classification.
-                raise HTTPException(status_code=409, detail=(
-                    "Active source could not be verified; inspect it in Script instead."))
-            except FileNotFoundError:
-                raise HTTPException(status_code=404, detail="Active source file not found.")
-            except OSError:
-                raise HTTPException(status_code=409, detail=(
-                    "Active source could not be verified; inspect it in Script instead."))
-            if not proof.get('exists'):
-                raise HTTPException(status_code=404, detail="Active source file not found.")
-            if not isinstance(raw, bytes):
-                raise HTTPException(status_code=404, detail="Active source file not found.")
-            source_sha256 = proof["sha256"]
-        # One size/empty/source_name policy for both branches (#1724 C062).
-        if len(raw) > MAX_SCRIPT_UPLOAD_BYTES:
-            raise AppError(400, 'Source exceeds the upload storage limit.', key='error.upload.source_too_large')
-        if not raw:
-            raise AppError(400, 'Active source is empty; import a non-empty book first.', key='error.upload.source_empty')
-        source_name = Path(source_abs).name
-        # Reuse the shared decoder policy; programmer errors (e.g. a
-        # non-bytes raw from an internal defect) propagate instead of being
-        # swallowed as a 409. Only UTF-16/32 BOM and NUL refuse; a UTF-8
-        # BOM that the canonical decoder represents is ordinary text.
-        if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
-            raise HTTPException(status_code=409, detail=(
-                "Active source text could not be decoded; inspect it in Script instead."))
-        text, encoding = get_decoded_source_text(raw)
-        if encoding == "utf-8/replace":
-            # The decoder's last-resort replacement would show garbled text as
-            # a confirmable excerpt; fail loud instead (#1724 C034).
-            raise HTTPException(status_code=409, detail=(
-                "Active source text could not be decoded; inspect it in Script instead."))
-        if '\x00' in text:
-            raise HTTPException(status_code=409, detail=(
-                "Active source text could not be decoded; inspect it in Script instead."))
-        # Zero-length check only (CR2068): do not strip-scan the whole
-        # book. The bounded excerpt check below refuses empty, whitespace-
-        # leading and whitespace-only previews honestly without certifying
-        # whole-book emptiness; decoder/BOM/NUL/counts above are unchanged.
-        if not text:
-            raise AppError(400, 'Active source is empty; import a non-empty book first.', key='error.upload.source_empty')
-        _excerpt = text[:SINGLE_NARRATOR_PREVIEW_CHARS]
-        if not _excerpt.strip():
-            raise HTTPException(status_code=400, detail=(
-                "Source excerpt is empty or blank in the displayed excerpt; import a book whose beginning is readable before confirming."))
-        # Zero-width/format-only excerpts (U+200B/U+2060/BOM-only) render
-        # as nothing: refuse when the bounded excerpt has no readable,
-        # non-format content. BOM followed by text stays valid; this
-        # scans only the bounded excerpt, never the whole source.
-        if not ''.join(char for char in _excerpt
-                       if not char.isspace()
-                       and unicodedata.category(char) not in ('Cf', 'Cc')):
-            raise HTTPException(status_code=400, detail=(
-                "Source excerpt is empty or blank in the displayed excerpt; import a book whose beginning is readable before confirming."))
-        # Derive the operation token from the already-loaded state instead
-        # of re-reading state.json for every token use. Token derivation
-        # can raise ValueError (filesystem admission/alias race): map it
-        # to an honest 409, never an unhandled 500. Narrow try only.
-        try:
-            book_token = get_book_operation_token(DATA_DIR, state=state)
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=(
-                "Active book could not be verified while reading the preview.")) from exc
-        # Re-read state identity after the read so a concurrent selection cannot
-        # bind this excerpt to a different book than the one returned.
-        state_after = load_book_state()
-        if state_after.get("input_file_path") != source_path:
-            raise AppError(409, 'Active book changed while reading the preview.', key='safety.book.changed_while_preview')
-        try:
-            token_after = get_book_operation_token(DATA_DIR, state=state_after)
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=(
-                "Active book could not be verified while reading the preview.")) from exc
-        if token_after != book_token:
-            raise AppError(409, 'Active book changed while reading the preview.', key='safety.book.changed_while_preview')
-        result = {"book_token": book_token, "source_name": source_name,
-                "imported_source_name": imported_source_name,
-                "source_sha256": source_sha256, "encoding": encoding,
-                "total_chars": len(text), "truncated": len(text) > SINGLE_NARRATOR_PREVIEW_CHARS,
-                "text_start": text[:SINGLE_NARRATOR_PREVIEW_CHARS]}
-        if include_metrics:
-            from project import get_chapter_heading_offsets
-            words = sum(1 for _ in re.finditer(r'\S+', text))
-            result.update(word_count=words, chapter_count=len(get_chapter_heading_offsets(text)),
-                          estimated_minutes=round(words / 150, 1))
-            result['selection_pending'] = is_script_selection_pending(state)
-        return result
-
-
-def _get_script_ingest_status(expected_book_token=None):
-    """Saved facts only, bounded by the existing descriptor-confined source read.
-
-    No completed stage is inferred from a filename. A matching script is a
-    source comparison, not proof that any particular model task ran.
-    """
-    from three_pass_generate import get_cast_from_data
-    source = _get_single_narrator_source_preview(include_metrics=True, probe=True)
-    if expected_book_token is not None and source['book_token'] != expected_book_token:
-        raise HTTPException(409, 'Selected book changed; refresh ingest status.')
-    cast = {'status': 'not_built', 'count': 0}
-    relative = f'cast_lists/{source["source_sha256"]}.json'
-    try:
-        proof, raw = capture_scope_file(DATA_DIR, relative, limit=4 * 1024 * 1024, include_bytes=True)
-        if proof.get('exists'):
-            document = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
-            get_cast_from_data(document['cast'])
-            cast = {'status': 'available', 'count': len(document['cast'])}
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError, KeyError, TypeError):
-        cast = {'status': 'unavailable', 'count': 0}
-    # Accepted source is usable for discovery before script publication. Never
-    # inspect the previous book's saved script while this selection is pending.
-    diff = {'status': 'not_built'} if source['selection_pending'] else _read_annotated_script_comparison(
-        expected_source_sha256=source['source_sha256'])
-    script = {'status': diff['status']}
-    if diff.get('reason'):
-        script['reason'] = diff['reason']
-    # Include the source hash as well as selection identity: editing bytes
-    # in place need not change the book operation token.
-    after = _get_single_narrator_source_preview()
-    if any(source[key] != after[key] for key in ('book_token', 'source_sha256')):
-        raise HTTPException(409, 'Source changed while reading ingest facts; refresh.')
-    return {'book_token': source['book_token'],
-            'source': {key: value for key, value in source.items() if key not in {'text_start', 'selection_pending'}},
-            'cast': cast, 'script': script}
-
-
-@router.get('/api/script/ingest-status')
-async def get_script_ingest_status(expected_book_token: Optional[str] = None):
-    try:
-        return await asyncio.to_thread(_get_script_ingest_status, expected_book_token)
-    except TimeoutError:
-        raise HTTPException(503, 'Book state is busy; retry ingest status.') from None
-    except (ValueError, OSError) as error:
-        raise HTTPException(409, 'Saved ingest facts could not be verified; refresh.') from error
-
-
-@router.get("/api/single-narrator/source-preview")
-async def get_single_narrator_source_preview():
-    try:
-        return await asyncio.to_thread(_get_single_narrator_source_preview)
-    except TimeoutError:
-        raise AppError(503, 'Book state is busy; retry the preview shortly.', key='error.book.busy_preview') from None
-    except (ValueError, OSError) as exc:
-        # Admission/recovery failures (root swap, invalid/legacy journal,
-        # lock-file OSError) from ensure_book_state and token derivation
-        # are honest 409 refusals, never unhandled 500. HTTPException is
-        # not a ValueError/OSError, so inner 400/403/404 refusals pass through.
-        raise HTTPException(status_code=409, detail=(
-            "Active book could not be verified while reading the preview.")) from exc
-
-
-
-
-
-
-
-
-
-
-def get_upload_storage_bytes():
-    """Count named files and request-owned anonymous extents under the lease."""
-    active_names, active_bytes = get_upload_stage_accounting(UPLOADS_DIR)
-    named = 0
-    with os.scandir(UPLOADS_DIR) as entries:
-        for entry in entries:
-            if entry.name in active_names:
-                continue
-            try:
-                if not entry.is_file(follow_symlinks=False):
-                    continue
-                named += entry.stat(follow_symlinks=False).st_size
-            except FileNotFoundError:
-                # Skip only a single vanished entry.  A missing,
-                # inaccessible, or non-directory root after a successful
-                # scandir open is a root failure, not free capacity:
-                # re-open the root (O(1), failure-only) and let any
-                # error propagate; success proves the root is present.
-                with os.scandir(UPLOADS_DIR):
-                    pass
-                continue
-    return named + active_bytes
-
-@router.get("/api/uploads/docx-retained")
-def get_docx_retained_uploads():
-    from docx_retention import get_retained_docx_inventory
-    return get_retained_docx_inventory(UPLOADS_DIR, MAX_UPLOAD_STORAGE_BYTES)
-
-@router.get("/api/uploads/epub-retained")
-def get_epub_retained_uploads():
-    from source_upload_publication import get_retained_epub_inventory
-    return get_retained_epub_inventory(UPLOADS_DIR, MAX_UPLOAD_STORAGE_BYTES)
-
-@router.post("/api/upload")
-async def upload_file(file: UploadFile = File(...), select_active: bool = True, include_extraction_report: bool = False,
-                      docx_preview: bool = False, docx_confirmed: bool = False,
-                      docx_preview_digest: Optional[str] = None):
-    safe_name = _require_safe_filename(file.filename or "", "Invalid or empty filename")
-    is_docx = safe_name.lower().endswith('.docx')
-    if os.path.splitext(safe_name)[1].lower() not in BATCH_SOURCE_EXTENSIONS | {'.docx'}:
-        raise AppError(400, 'Supported source formats are TXT, Markdown, EPUB and confirmed single-book DOCX.', key='error.upload.unsupported_format')
-    if is_docx:
-        if select_active or (not docx_preview and (not docx_confirmed
-                or not re.fullmatch('[0-9a-f]{64}', docx_preview_digest or ''))):
-            raise HTTPException(status_code=400, detail='DOCX requires preview, explicit confirmation and select_active=false before separate selection.')
-        if docx_preview and (docx_confirmed or docx_preview_digest is not None):
-            raise HTTPException(status_code=400, detail='DOCX preview cannot also confirm an upload.')
-    elif docx_preview or docx_confirmed or docx_preview_digest is not None:
-        raise HTTPException(status_code=400, detail='DOCX confirmation options require a DOCX file.')
-    if select_active:
-        await asyncio.to_thread(ensure_active_book_usable)  # Before the file is stored, not after.
-    await asyncio.to_thread(os.makedirs, UPLOADS_DIR, exist_ok=True)
-    # The lease is outside uploads so it is neither listed nor quota-counted.
-    # Acquire in a worker; waiting for another upload must not block the loop.
-    storage_lock = file_lock(UPLOADS_DIR + ".quota")
-    try:
-        _, cancelled = await await_upload_operation(asyncio.to_thread(storage_lock.__enter__))
-    except TimeoutError as error:
-        raise AppError(503, 'Upload storage is busy; retry shortly.', key='error.upload.storage_busy') from error
-    if cancelled is not None:
-        storage_lock.__exit__(None, None, None)
-        raise cancelled
-    owned_stages = []
-    stage_cleanup = contextlib.ExitStack()
-    selection = {'publication_started': False}
-    def retain_selected_source(path=None):
-        # Worker handoff: after publication starts its outcome may be unknown.
-        # Preserve valid uploaded files/provenance even if cancellation or an I/O
-        # error arrives after a book-state rename. They remain quota-accounted.
-        selection['publication_started'] = True
-    publication = publication_update = publication_bytes = None
-    extraction_report = None
-    epub_retained_bytes = None
-    retained_stage = None
-    retained_epub_path = None
-    retained_unknown_error = None
-    pending_retained_attach = False
-    request_error = None
-    try:
-        available = MAX_UPLOAD_STORAGE_BYTES - await asyncio.to_thread(get_upload_storage_bytes)
-        if available <= 0:
-            raise AppError(413, 'Source upload storage limit reached.', key='error.upload.storage_limit')
-        capture_limit = min(MAX_SCRIPT_UPLOAD_BYTES, available, MAX_DOCX_ARCHIVE if is_docx else MAX_SCRIPT_UPLOAD_BYTES)
-        file_path, cancelled = await await_upload_operation(
-            asyncio.to_thread(create_source_upload_stage, UPLOADS_DIR,
-                              limit=capture_limit))
-        owned_stages.append(file_path)
-        stage_cleanup.callback(file_path.close)
-        if cancelled is not None:
-            raise cancelled
-        _, cancelled = await await_upload_operation(
-            _save_upload_limited(file, file_path, capture_limit))
-        if cancelled is not None:
-            raise cancelled
-        if is_docx:
-            try:
-                raw, cancelled = await await_upload_operation(asyncio.to_thread(file_path.read_bytes))
-                if cancelled is not None:
-                    raise cancelled
-                preview, cancelled = await await_upload_operation(asyncio.to_thread(extract_docx_preview, raw))
-                if cancelled is not None:
-                    raise cancelled
-            except ValueError as error:
-                raise HTTPException(status_code=400, detail=redact_text(str(error))) from error
-            except (OSError, MemoryError) as error:
-                raise HTTPException(status_code=503, detail='DOCX processing is temporarily unavailable.') from error
-            if len(preview['text'].encode('utf-8')) > MAX_SCRIPT_UPLOAD_BYTES:
-                raise AppError(413, 'Extracted DOCX text exceeds source upload limits.', key='error.upload.docx_text_too_large')
-            if docx_preview:
-                return {'status': 'preview', **preview}
-            if preview['preview_digest'] != docx_preview_digest:
-                raise AppError(409, 'DOCX preview changed; preview and accept this exact file again.', key='safety.upload.docx_preview_changed')
-            remaining = MAX_UPLOAD_STORAGE_BYTES - await asyncio.to_thread(get_upload_storage_bytes)
-            try:
-                result, cancelled = await await_upload_operation(asyncio.to_thread(
-                    publish_docx_upload, file_path, preview, safe_name, remaining=remaining))
-            except DocxStorageLimit as error:
-                raise HTTPException(status_code=413, detail=str(error)) from error
-            except UploadPublicationHeldError as error:
-                raise HTTPException(status_code=503, detail=(
-                    'DOCX upload could not be completed because the file appears '
-                    'to be held by another program; the file may be held by '
-                    'antivirus scanning or a sync tool. Try again shortly; any '
-                    'already published recovery material remains retained. Check '
-                    'existing uploads before retrying.')) from error
-            except ValueError as error:
-                raise HTTPException(status_code=409, detail=str(error)) from error
-            except (OSError, MemoryError) as error:
-                raise HTTPException(status_code=503, detail='DOCX publication was not confirmed; any already published recovery material remains retained. Check existing uploads before retrying.') from error
-            if cancelled is not None:
-                raise cancelled
-            path, names = result
-            return {'filename': file.filename, 'stored_filename': os.path.basename(path),
-                    'path': path, 'reused': False, 'book_identity_token': None,
-                    'docx_source': names, 'preview_digest': preview['preview_digest']}
-        if safe_name.lower().endswith('.epub'):
-            try:
-                archive_bytes, cancelled = await await_upload_operation(
-                    asyncio.to_thread(file_path.read_bytes))
-                if cancelled is not None:
-                    raise cancelled
-                extracted, cancelled = await await_upload_operation(asyncio.to_thread(
-                    extract_epub_text, safe_name, archive_bytes=archive_bytes,
-                    include_navigation_only=True, include_report=include_extraction_report))
-                if cancelled is not None:
-                    raise cancelled
-                # The extractor's own spine classification: no second pass over
-                # the same bytes on the refusal path.
-                text, extraction_report, navigation_only = extracted
-            except (*EPUB_CORRUPT_ARCHIVE_ERRORS, ET.ParseError) as error:
-                raise AppError(400, 'Failed to process EPUB: the archive is corrupt.',
-                               key='error.upload.epub_corrupt') from error
-            except FileNotFoundError as error:
-                # Captured archive bytes are the parser's only input. A
-                # missing-path error here describes a malformed internal EPUB
-                # reference, not unavailable server storage.
-                raise HTTPException(status_code=400, detail=(
-                    'Failed to process EPUB: ' + redact_text(str(error)))) from error
-            except (MemoryError, OSError) as error:
-                raise HTTPException(status_code=503, detail=(
-                    'EPUB processing is temporarily unavailable: ' +
-                    redact_text(str(error)))) from error
-            except Exception as error:
-                raise HTTPException(status_code=400, detail=f"Failed to process EPUB: {redact_text(str(error))}") from error
-            try:
-                text_bytes, cancelled = await await_upload_operation(
-                    asyncio.to_thread(_encode_epub_text, text))
-            except (MemoryError, OSError) as error:
-                raise HTTPException(status_code=503, detail=(
-                    'EPUB processing is temporarily unavailable: ' +
-                    redact_text(str(error)))) from error
-            if cancelled is not None:
-                raise cancelled
-            if text_bytes is None:
-                if navigation_only:
-                    raise AppError(400, 'The only text document in this EPUB is the navigation document (contents page), which was skipped because a table of contents is not story text.', key='error.upload.epub_navigation_only')
-                raise AppError(400, 'No readable text content found in EPUB.', key='error.upload.epub_empty')
-            # Archive bytes are retained for read-aloud (#1779). Windows admits
-            # one rename guard per directory, so the capture stage is closed
-            # here and a fresh retained stage is published later from memory
-            # (already bounded by the capture limit) once the TXT is new.
-            epub_retained_bytes = archive_bytes
-            _, cancelled = await await_upload_operation(asyncio.to_thread(file_path.close))
-            if cancelled is not None:
-                raise cancelled
-            file_path = None
-            available = MAX_UPLOAD_STORAGE_BYTES - await asyncio.to_thread(get_upload_storage_bytes)
-            if len(text_bytes) > min(MAX_SCRIPT_UPLOAD_BYTES, available):
-                raise AppError(413, 'Extracted EPUB text exceeds source upload storage limits.', key='error.upload.epub_text_too_large')
-            def capture_publication():
-                options = dict(filename=file.filename or safe_name,
-                               text_sha256=hashlib.sha256(text_bytes).hexdigest())
-                try:
-                    return get_epub_publication_candidate(archive_bytes, **options)
-                except (ValueError, KeyError, ET.ParseError, zipfile.BadZipFile, RuntimeError, ImportError) as error:
-                    result = get_epub_publication_origin(archive_bytes, **options)
-                    result['warnings'] = [
-                        'Publication suggestions unavailable: ' + redact_text(str(error))[:2000]]
-                    return result
-            try:
-                publication, cancelled = await await_upload_operation(
-                    asyncio.to_thread(capture_publication))
-            except ValueError as error:
-                raise HTTPException(status_code=400, detail=(
-                    'Invalid EPUB publication metadata: ' + redact_text(str(error)))) from error
-            if cancelled is not None:
-                raise cancelled
-            safe_name = os.path.splitext(safe_name)[0] + '.txt'
-            text_sha256 = hashlib.sha256(text_bytes).hexdigest()
-            def find_duplicate_text():
-                with ruijerd_upload_store._upload_dedupe_lock:
-                    for entry in sorted(os.scandir(UPLOADS_DIR), key=lambda item: item.name):
-                        try:
-                            facts = os.lstat(entry.path)
-                            if (not entry.is_file(follow_symlinks=False)
-                                    or facts.st_nlink != 1
-                                    or os.path.splitext(entry.name)[1].lower() not in SELECTABLE_SOURCE_EXTENSIONS
-                                    or facts.st_size != len(text_bytes)):
-                                continue
-                            # Advisory cache pre-filter only: the retained
-                            # EPUB fence checks original bytes, not this
-                            # canonical TXT, so confirm its current bytes
-                            # before selecting it.
-                            if _is_candidate_upload_hash_match(entry.path, text_sha256):
-                                return entry.path
-                        except FileNotFoundError:
-                            continue
-                    return None
-            canonical, cancelled = await await_upload_operation(asyncio.to_thread(find_duplicate_text))
-            if cancelled is not None:
-                raise cancelled
-            if canonical is not None:
-                file_path = canonical
-                # Original-bytes authority (R5): a canonical TXT may only be
-                # reused when an existing retained EPUB holds the identical
-                # original bytes. A present retained file that differs
-                # (different edition or tampered bytes) refuses before any
-                # companion update; an untrusted/symlink/hardlink collision
-                # also refuses without overwriting. A genuinely missing
-                # retained file is attached below after quota reservation.
-                from source_upload_publication import get_retained_epub_path
-                canonical_retained = get_retained_epub_path(canonical)
-                try:
-                    retained_facts = os.lstat(canonical_retained)
-                except FileNotFoundError:
-                    pending_retained_attach = True
-                except OSError as error:
-                    raise HTTPException(status_code=409, detail=(
-                        'Retained EPUB is unavailable; refusing to reuse the '
-                        'canonical source. Inspect uploads via '
-                        'GET /api/uploads/epub-retained before retrying.')) from error
-                else:
-                    if not stat.S_ISREG(retained_facts.st_mode) or retained_facts.st_nlink != 1:
-                        raise HTTPException(status_code=409, detail=(
-                            f"Retained EPUB '{os.path.basename(canonical_retained)}' "
-                            'is not a regular single-link file; refusing to reuse foreign '
-                            'or linked bytes. Remove the conflicting file manually via '
-                            'GET /api/uploads/epub-retained before re-uploading.'))
-                    if retained_facts.st_size > MAX_SCRIPT_UPLOAD_BYTES:
-                        raise HTTPException(status_code=409, detail=(
-                            f"Retained EPUB '{os.path.basename(canonical_retained)}' "
-                            'exceeds the retained EPUB limit; refusing to reuse it. '
-                            'Inspect uploads via GET /api/uploads/epub-retained.'))
-                    try:
-                        # Original-byte authority requires a fresh descriptor
-                        # read with before/after identity checks. The dedupe
-                        # cache's size/mtime key cannot prove retained bytes
-                        # after a timestamp-preserving restore.
-                        captured_retained, hash_cancelled = await await_upload_operation(
-                            asyncio.to_thread(capture_scope_file, UPLOADS_DIR,
-                                              os.path.basename(canonical_retained),
-                                              limit=MAX_SCRIPT_UPLOAD_BYTES))
-                        retained_identity, _raw = captured_retained
-                        if not retained_identity['exists']:
-                            raise ValueError('Retained EPUB disappeared during verification')
-                        retained_sha = retained_identity['sha256']
-                    except OSError as error:
-                        raise HTTPException(status_code=409, detail=(
-                            'Retained EPUB could not be verified; refusing to reuse '
-                            'the canonical source.')) from error
-                    except ValueError as error:
-                        raise HTTPException(status_code=409, detail=(
-                            'Retained EPUB identity changed during verification; '
-                            'refusing to reuse the canonical source.')) from error
-                    if hash_cancelled is not None:
-                        raise hash_cancelled
-                    new_sha = hashlib.sha256(epub_retained_bytes).hexdigest()
-                    if retained_sha != new_sha:
-                        raise HTTPException(status_code=409, detail=(
-                            'Uploaded EPUB original differs from the retained EPUB '
-                            'for this text; refusing to reuse the canonical source '
-                            'or overwrite its provenance. Re-upload the exact '
-                            'retained bytes, or remove the existing TXT / retained / '
-                            'companion group via GET /api/uploads/epub-retained and '
-                            'import this edition as a new book.'))
-                    retained_epub_path = canonical_retained
-            else:
-                # One Windows guard at a time: publish retention first, then TXT.
-                # Jointly select one stem for TXT + companion + retained so
-                # collision numbering can never split the group (for example
-                # retained book_2.source.epub alongside TXT book.txt).
-                base, ext = os.path.splitext(safe_name)
-                chosen_txt = chosen_retained = None
-                for number in range(1, 1002):
-                    candidate_txt = safe_name if number == 1 else f"{base}_{number}{ext}"
-                    candidate_retained = get_retained_epub_name(candidate_txt)
-                    if (os.path.lexists(os.path.join(UPLOADS_DIR, candidate_txt))
-                            or os.path.lexists(os.path.join(UPLOADS_DIR, candidate_txt + '.publication.json'))
-                            or os.path.lexists(os.path.join(UPLOADS_DIR, candidate_retained))):
-                        continue
-                    chosen_txt, chosen_retained = candidate_txt, candidate_retained
-                    break
-                if chosen_txt is None:
-                    raise HTTPException(status_code=409, detail="Too many source upload filename collisions")
-                safe_name, retained_name = chosen_txt, chosen_retained
-                remaining = MAX_UPLOAD_STORAGE_BYTES - await asyncio.to_thread(get_upload_storage_bytes)
-                if len(epub_retained_bytes) > min(MAX_SCRIPT_UPLOAD_BYTES, remaining):
-                    raise HTTPException(status_code=413, detail="Retained EPUB exceeds source upload storage limits.")
-                # Reserve retained + TXT + companion together before any
-                # publish so a companion-quota 413 leaves no orphan retained.
-                companion_room = remaining - len(epub_retained_bytes) - len(text_bytes)
-                if companion_room < 0:
-                    raise HTTPException(status_code=413, detail="Retained EPUB and extracted text exceed source upload storage limits.")
-                try:
-                    _early_companion, early_cancelled = await await_upload_operation(asyncio.to_thread(
-                        get_new_upload_publication_bytes, text_sha256, publication, companion_room))
-                except PublicationSourceLimit as error:
-                    raise HTTPException(status_code=413, detail=str(error)) from error
-                except ValueError as error:
-                    raise HTTPException(status_code=409, detail=str(error)) from error
-                if early_cancelled is not None:
-                    raise early_cancelled
-                try:
-                    retained_stage, cancelled = await await_upload_operation(asyncio.to_thread(
-                        create_source_upload_stage, UPLOADS_DIR, limit=len(epub_retained_bytes)))
-                    if cancelled is not None:
-                        raise cancelled
-                    owned_stages.append(retained_stage)
-                    stage_cleanup.callback(retained_stage.close)
-                    _, cancelled = await await_upload_operation(asyncio.to_thread(
-                        retained_stage.write, epub_retained_bytes))
-                    if cancelled is not None:
-                        raise cancelled
-                    retained_epub_path, cancelled = await await_upload_operation(asyncio.to_thread(
-                        publish_retained_epub_upload, retained_stage, retained_name,
-                        limit=MAX_SCRIPT_UPLOAD_BYTES,
-                        on_visible=retain_selected_source, exact=True))
-                except UploadPublicationHeldError as error:
-                    raise HTTPException(status_code=503, detail=_HELD_UPLOAD_DETAIL) from error
-                except ValueError as error:
-                    raise HTTPException(status_code=409, detail=redact_text(str(error))) from error
-                except OSError as error:
-                    # Unknown commit outcome (writer-close / rename alias
-                    # check): the retained file is already visible. Do not
-                    # discard it or abort before the TXT publish so the
-                    # source+provenance the caller must review still exists;
-                    # the stored error is re-raised after the TXT publish.
-                    stage = retained_stage
-                    published = getattr(stage, 'published_path', None) if stage is not None else None
-                    if stage is not None and getattr(stage, 'publication_started', False) and published is not None:
-                        retained_unknown_error = error
-                        retained_epub_path = published
-                        # Release the Windows rename guard so the TXT stage
-                        # can be created; the file stays published.
-                        try:
-                            stage.close()
-                        except BaseException:
-                            pass
-                    else:
-                        raise
-                if cancelled is not None:
-                    raise cancelled
-                txt_path, cancelled = await await_upload_operation(
-                    asyncio.to_thread(create_source_upload_stage, UPLOADS_DIR, limit=len(text_bytes)))
-                owned_stages.append(txt_path)
-                stage_cleanup.callback(txt_path.close)
-                if cancelled is not None:
-                    raise cancelled
-                _, cancelled = await await_upload_operation(asyncio.to_thread(txt_path.write, text_bytes))
-                if cancelled is not None:
-                    raise cancelled
-                file_path = txt_path
-        if epub_retained_bytes is not None:
-            # EPUB dedupe already decided above; skip the generic scan.
-            reused = isinstance(file_path, str) and not hasattr(file_path, 'size')
-        else:
-            try:
-                result, cancelled = await await_upload_operation(
-                    asyncio.to_thread(_reuse_duplicate_upload, file_path))
-            except ValueError as error:
-                raise HTTPException(status_code=409, detail=redact_text(str(error))) from error
-            file_path, reused = result
-            if cancelled is not None:
-                raise cancelled
-        if publication is not None:
-            try:
-                remaining = MAX_UPLOAD_STORAGE_BYTES - await asyncio.to_thread(get_upload_storage_bytes)
-                if reused:
-                    # Reserve quota for the deferred retained attach so a
-                    # companion+archive 413 leaves no new retained file.
-                    _reserve = len(epub_retained_bytes) if pending_retained_attach else 0
-                    publication_update, cancelled = await await_upload_operation(asyncio.to_thread(
-                        get_upload_publication_update, file_path, publication,
-                        remaining - _reserve, source_limit=MAX_SCRIPT_UPLOAD_BYTES))
-                    if cancelled is not None:
-                        raise cancelled
-                    if pending_retained_attach:
-                        # A missing retained file may only be attached for an
-                        # edition already present in provenance (or when no
-                        # provenance exists yet). Attaching a different
-                        # edition while old origins have no retained bytes
-                        # would leave partial provenance, so refuse before any
-                        # retained publish.
-                        if publication_update['old_bytes'] is not None:
-                            from publication_source import get_publication_source_document
-                            try:
-                                old_doc = get_publication_source_document(publication_update['old_bytes'])
-                            except ValueError as error:
-                                raise HTTPException(status_code=409, detail=str(error)) from error
-                            old_ids = {row['id'] for row in old_doc.get('candidates', [])}
-                            if old_ids and publication['id'] not in old_ids:
-                                raise HTTPException(status_code=409, detail=(
-                                    'Retained EPUB is missing and this upload is a '
-                                    'different edition than the stored provenance; '
-                                    'refusing to attach it. Re-upload the exact '
-                                    'retained edition, or remove the existing group via '
-                                    'GET /api/uploads/epub-retained and import this edition '
-                                    'as a new book.'))
-                        # Exact retained name: a collision steps would split the
-                        # TXT/retained group, so a foreign file here refuses
-                        # instead of stepping to a numbered name.
-                        from source_upload_publication import get_retained_epub_path
-                        _att_name = os.path.basename(get_retained_epub_path(file_path))
-                        remaining2 = MAX_UPLOAD_STORAGE_BYTES - await asyncio.to_thread(get_upload_storage_bytes)
-                        if len(epub_retained_bytes) > min(MAX_SCRIPT_UPLOAD_BYTES, remaining2):
-                            raise HTTPException(status_code=413, detail="Retained EPUB exceeds source upload storage limits.")
-                        try:
-                            retained_stage, cancelled = await await_upload_operation(asyncio.to_thread(
-                                create_source_upload_stage, UPLOADS_DIR, limit=len(epub_retained_bytes)))
-                            if cancelled is not None:
-                                raise cancelled
-                            owned_stages.append(retained_stage)
-                            stage_cleanup.callback(retained_stage.close)
-                            _, cancelled = await await_upload_operation(asyncio.to_thread(
-                                retained_stage.write, epub_retained_bytes))
-                            if cancelled is not None:
-                                raise cancelled
-                            retained_epub_path, cancelled = await await_upload_operation(asyncio.to_thread(
-                                publish_retained_epub_upload, retained_stage, _att_name,
-                                limit=MAX_SCRIPT_UPLOAD_BYTES,
-                                on_visible=retain_selected_source, exact=True))
-                        except UploadPublicationHeldError as error:
-                            raise HTTPException(status_code=503, detail=_HELD_UPLOAD_DETAIL) from error
-                        except ValueError as error:
-                            raise HTTPException(status_code=409, detail=redact_text(str(error))) from error
-                        if cancelled is not None:
-                            raise cancelled
-                        pending_retained_attach = False
-                    # This source is already library-owned. A reader may observe
-                    # the atomic provenance update before this request returns.
-                    retain_selected_source()
-                    _, cancelled = await await_upload_operation(asyncio.to_thread(
-                        apply_publication_source_update, publication_update))
-                    if cancelled is not None:
-                        raise cancelled
-                else:
-                    text_digest, cancelled = await await_upload_operation(asyncio.to_thread(file_path.sha256))
-                    if cancelled is not None:
-                        raise cancelled
-                    publication_bytes, cancelled = await await_upload_operation(asyncio.to_thread(
-                        get_new_upload_publication_bytes, text_digest, publication, remaining))
-                    if cancelled is not None:
-                        raise cancelled
-            except PublicationSourceLimit as error:
-                if retained_epub_path is not None:
-                    raise HTTPException(status_code=413, detail=(
-                        f"{error}; retained EPUB '{os.path.basename(retained_epub_path)}' "
-                        'remains as recovery material via GET /api/uploads/epub-retained.')) from error
-                raise HTTPException(status_code=413, detail=str(error)) from error
-            except ValueError as error:
-                if retained_epub_path is not None:
-                    raise HTTPException(status_code=409, detail=(
-                        f"{error}; retained EPUB '{os.path.basename(retained_epub_path)}' "
-                        'remains as recovery material via GET /api/uploads/epub-retained.')) from error
-                raise HTTPException(status_code=409, detail=str(error)) from error
-            except OSError as error:
-                if retained_epub_path is not None:
-                    raise HTTPException(status_code=500, detail=(
-                        f"EPUB publication is temporarily unavailable; retained EPUB "
-                        f"'{os.path.basename(retained_epub_path)}' remains as recovery material.")) from error
-                raise
-        if pending_retained_attach:
-            # No companion to reserve (unreachable for EPUB uploads with
-            # publication); publish the deferred attach now.
-            from source_upload_publication import get_retained_epub_path
-            _att_name = os.path.basename(get_retained_epub_path(file_path))
-            remaining = MAX_UPLOAD_STORAGE_BYTES - await asyncio.to_thread(get_upload_storage_bytes)
-            if len(epub_retained_bytes) > min(MAX_SCRIPT_UPLOAD_BYTES, remaining):
-                raise HTTPException(status_code=413, detail="Retained EPUB exceeds source upload storage limits.")
-            try:
-                retained_stage, cancelled = await await_upload_operation(asyncio.to_thread(
-                    create_source_upload_stage, UPLOADS_DIR, limit=len(epub_retained_bytes)))
-                if cancelled is not None:
-                    raise cancelled
-                owned_stages.append(retained_stage)
-                stage_cleanup.callback(retained_stage.close)
-                _, cancelled = await await_upload_operation(asyncio.to_thread(
-                    retained_stage.write, epub_retained_bytes))
-                if cancelled is not None:
-                    raise cancelled
-                retained_epub_path, cancelled = await await_upload_operation(asyncio.to_thread(
-                    publish_retained_epub_upload, retained_stage, _att_name,
-                    limit=MAX_SCRIPT_UPLOAD_BYTES,
-                    on_visible=retain_selected_source, exact=True))
-            except UploadPublicationHeldError as error:
-                raise HTTPException(status_code=503, detail=_HELD_UPLOAD_DETAIL) from error
-            except ValueError as error:
-                raise HTTPException(status_code=409, detail=redact_text(str(error))) from error
-            if cancelled is not None:
-                raise cancelled
-            pending_retained_attach = False
-        if not reused:
-            try:
-                file_path, cancelled = await await_upload_operation(asyncio.to_thread(
-                    publish_completed_upload, file_path, safe_name, retain_selected_source,
-                    limit=MAX_SCRIPT_UPLOAD_BYTES,
-                    companion_bytes=publication_bytes))
-            except UploadPublicationHeldError as error:
-                # Known non-commit: the native rename exhausted its bounded
-                # sharing-violation retry and did not publish. Files already
-                # published (e.g. a retained EPUB) stay as recovery material
-                # and are named in the message; nothing else was published.
-                if retained_epub_path is not None:
-                    name = os.path.basename(retained_epub_path)
-                    raise HTTPException(status_code=503, detail=(
-                        'The upload could not be completed because the file '
-                        'appears to be held by another program; retained EPUB '
-                        f"'{name}' remains as recovery material and counts "
-                        'toward quota. Inspect it with '
-                        'GET /api/uploads/epub-retained, then remove it '
-                        'manually before retrying; no existing group was '
-                        'overwritten. The file may be held by antivirus '
-                        'scanning or a sync tool.')) from error
-                raise HTTPException(status_code=503, detail=_HELD_UPLOAD_DETAIL) from error
-            except ValueError as error:
-                # A confirmed retained EPUB is never unlinked after it became
-                # visible (``on_visible`` fired). ``publication_started`` is
-                # intentionally unknown-protecting: a failed TXT publish
-                # cannot prove the retained file unobserved, so it stays as
-                # quota-accounted recovery, visible via the inventory.
-                if retained_epub_path is not None:
-                    name = os.path.basename(retained_epub_path)
-                    raise HTTPException(status_code=409, detail=(
-                        f"TXT publication failed ({redact_text(str(error))}); "
-                        f"retained EPUB '{name}' remains as recovery material "
-                        'and counts toward quota. Remove it manually via '
-                        'GET /api/uploads/epub-retained inventory before retrying; '
-                        'no existing group was overwritten.')) from error
-                raise HTTPException(status_code=409, detail=redact_text(str(error))) from error
-            except OSError:
-                # Preserve the unknown-commit type: plain-TXT and EPUB
-                # writer-close failures must stay OSError for direct callers
-                # (frozen visibility contract). Files already published stay
-                # retained and quota-accounted; the HTTP 500 is the failure
-                # signal and the inventory shows the recovery group.
-                raise
-            if cancelled is not None:
-                raise cancelled
-            if retained_unknown_error is not None:
-                raise retained_unknown_error
-        # Identical-bytes duplicate: the canonical retained EPUB already holds
-        # these exact original bytes (verified above); no second file is
-        # created and no duplicate quota is charged.
-        selection_token = None
-        if select_active:
-            selection_token, cancelled = await await_upload_operation(asyncio.to_thread(
-                _apply_upload_selection, file_path, retain_selected_source))
-            if cancelled is not None:
-                raise cancelled
-        return {"filename": file.filename, "stored_filename": os.path.basename(file_path),
-                "path": file_path, "reused": reused,
-                "retained_epub": (os.path.basename(retained_epub_path)
-                                 if retained_epub_path is not None else None),
-                "book_identity_token": selection_token,
-                "publication_status": publication['metadata_status'] if publication is not None else 'not_captured',
-                "publication_warnings": publication['warnings'] if publication is not None else [],
-                **{key: extraction_report[key] for key in (
-                    'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values',
-                    'ambiguous_navigation_encoding', 'html_reader_warning')
-                    if extraction_report and key in extraction_report},
-                **({'extraction_report': extraction_report} if include_extraction_report else {})}
-    except BaseException as error:
-        request_error = error
-        if any(stage.publication_started for stage in owned_stages):
-            retain_selected_source()
-        if publication_update is not None and not selection['publication_started']:
-            try:
-                await await_upload_operation(asyncio.to_thread(
-                    restore_publication_source_update, publication_update))
-            except BaseException as rollback_error:
-                logger.warning('Publication rollback also failed: %s',
-                               type(rollback_error).__name__)
-        raise
-    finally:
-        try:
-            try:
-                _, cleanup_cancelled = await await_upload_operation(asyncio.to_thread(stage_cleanup.close))
-            except Exception as error:
-                if request_error is None:
-                    raise
-                logger.warning('Upload stage cleanup also failed: %s', type(error).__name__)
-                cleanup_cancelled = None
-            if cleanup_cancelled is not None and request_error is None:
-                raise cleanup_cancelled
-        finally:
-            storage_lock.__exit__(None, None, None)
-
-_calibre_services = {}
-_calibre_services_lock = threading.Lock()
-
-
-def _get_calibre_pair():
-    with _calibre_services_lock:
-        pair = _calibre_services.get(DATA_DIR)
-        if pair is None:
-            from calibre_catalog import CalibreCatalogService
-            from calibre_import import CalibreImportService
-            catalog = CalibreCatalogService(DATA_DIR)
-            service = CalibreImportService(DATA_DIR, catalog=catalog,
-                                           max_upload_bytes=MAX_SCRIPT_UPLOAD_BYTES)
-            pair = (catalog, service)
-            _calibre_services[DATA_DIR] = pair
-        return pair
-
-
-def _calibre_error(exc):
-    raise HTTPException(status_code=exc.status, detail=str(exc)) from None
-
-
-class CalibreConfigRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    root_url: Optional[str] = Field(default=None, max_length=2048)
-    username: Optional[str] = Field(default=None, max_length=200)
-    password: Optional[Any] = Field(default=None)
-
-
-class CalibreTokenRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    token: str = Field(pattern=r'^[0-9a-f]{32}$')
-
-
-class CalibreImportRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    confirmation_token: str = Field(pattern=r'^[0-9a-f]{32}$')
-    sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
-
-
-@router.get("/api/calibre/config")
-async def get_calibre_config():
-    catalog, _service = _get_calibre_pair()
-    return await asyncio.to_thread(catalog.get_config)
-
-
-@router.post("/api/calibre/config")
-async def save_calibre_config(request: CalibreConfigRequest):
-    catalog, service = _get_calibre_pair()
-    if request.password is not None and not isinstance(request.password, str):
-        raise HTTPException(status_code=400, detail='Password must be a string.')
-    try:
-        result = await asyncio.to_thread(
-            catalog.save_config, request.root_url, request.username, request.password)
-    except _CalibreCatalogError as exc:
-        _calibre_error(exc)
-    service.on_config_changed()
-    return result
-
-
-@router.post("/api/calibre/browse-root")
-async def calibre_browse_root():
-    catalog, _service = _get_calibre_pair()
-    try:
-        return await asyncio.to_thread(catalog.browse_root_page)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-@router.post("/api/calibre/browse-next")
-async def calibre_browse_next(request: CalibreTokenRequest):
-    catalog, _service = _get_calibre_pair()
-    try:
-        return await asyncio.to_thread(catalog.browse_next_page, request.token)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-@router.get("/api/calibre/preview")
-async def calibre_preview(preview_token: str = _CalibreQuery(pattern=r'^[0-9a-f]{32}$')):
-    catalog, _service = _get_calibre_pair()
-    try:
-        # Pure server-held metadata only; explicit capture is the sole EPUB action.
-        return await asyncio.to_thread(catalog.get_metadata_preview, preview_token)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-@router.post("/api/calibre/review/approve")
-async def calibre_review_approve(request: CalibreTokenRequest):
-    catalog, _service = _get_calibre_pair()
-    try:
-        return await asyncio.to_thread(catalog.approve_review, request.token)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-@router.post("/api/calibre/capture")
-async def calibre_capture(request: CalibreTokenRequest):
-    catalog, service = _get_calibre_pair()
-    try:
-        review = await asyncio.to_thread(catalog.request_capture_review, request.token)
-        if review.get("review_required"):
-            return review
-        job_token = await asyncio.to_thread(service.start_capture, request.token)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-    return {"job_token": job_token, "status": "capturing"}
-
-
-@router.get("/api/calibre/capture/status")
-async def calibre_capture_status(job_token: str = _CalibreQuery(pattern=r'^[0-9a-f]{32}$')):
-    _catalog, service = _get_calibre_pair()
-    try:
-        await asyncio.to_thread(service.purge_expired)
-        return await asyncio.to_thread(service.get_capture_status, job_token)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-@router.post("/api/calibre/capture/cancel")
-async def calibre_capture_cancel(request: CalibreTokenRequest):
-    _catalog, service = _get_calibre_pair()
-    try:
-        return await asyncio.to_thread(service.cancel_capture, request.token)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-@router.post("/api/calibre/capture/discard")
-async def calibre_capture_discard(request: CalibreTokenRequest):
-    _catalog, service = _get_calibre_pair()
-    try:
-        return await asyncio.to_thread(service.discard_capture, request.token)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-async def _calibre_upload_through_authority(raw_bytes, synthetic_name):
-    """Handoff the verified immutable snapshot to the upload authority."""
-    import io as _io
-    handle = _io.BytesIO(raw_bytes)
-    try:
-        upload = UploadFile(file=handle, filename=synthetic_name)
-        return await upload_file(file=upload, select_active=False,
-                                 include_extraction_report=True,
-                                 docx_preview=False, docx_confirmed=False,
-                                 docx_preview_digest=None)
-    finally:
-        try:
-            handle.close()
-        except Exception:
-            pass
-
-
-@router.post("/api/calibre/import")
-async def calibre_import(request: CalibreImportRequest):
-    _catalog, service = _get_calibre_pair()
-    def uploader(raw_bytes, synthetic_name):
-        return asyncio.run(_calibre_upload_through_authority(raw_bytes, synthetic_name))
-    try:
-        return await asyncio.to_thread(service.import_confirmed, request.confirmation_token,
-                                       request.sha256, uploader)
-    except (_CalibreCatalogError, _CalibreImportRefused) as exc:
-        _calibre_error(exc)
-
-
-# A book's choice for whole-bracket paragraphs (#2808): one field per
-# bracket_roles.BRACKET_SHAPES shape, each one of BRACKET_ROLES, so the model
-# cannot drift from the module that applies it (Rule 15).
-BracketRolesChoice = create_model(
-    "BracketRolesChoice", __config__=ConfigDict(extra="forbid"),
-    **{shape: (Literal[BRACKET_ROLES], "narration") for shape in BRACKET_SHAPES})
-
-
-class BracketRolesRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    bracket_roles: BracketRolesChoice
-    model_system: StrictBool = False
-    expected_book_token: str = Field(pattern=r'^[0-9a-f]{64}$')
-
-
-def _read_bracket_roles_state(data_dir):
-    """-> (state, token) of the active book; caller holds ensure_book_state."""
-    try:
-        state = _read_selection_state(data_dir, required=False)
-        return state, get_book_operation_token(data_dir, state=state)
-    except (OSError, ValueError) as error:
-        raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
-
-
-def _get_bracket_roles_view_locked(data_dir):
-    state, token = _read_bracket_roles_state(data_dir)
-    try:
-        roles = get_book_bracket_roles(state)
-        model_system = is_model_system_allowed(state)
-    except ValueError as error:
-        raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
-    return {"bracket_roles": roles or dict.fromkeys(BRACKET_SHAPES, "narration"),
-            **({MODEL_SYSTEM_KEY: True} if model_system else {}),
-            "shapes": list(BRACKET_SHAPES), "roles": list(BRACKET_ROLES), "book_token": token}
-
-
-def get_bracket_roles_view():
-    """The active book's choice for whole-bracket paragraphs, with its book token (#2808)."""
-    with ensure_book_state(DATA_DIR):
-        return _get_bracket_roles_view_locked(DATA_DIR)
-
-
-def save_bracket_roles(request):
-    """Record the choice with the active book; the next run of that book uses it.
-
-    The value travels with the book: Save As writes it to the saved book's
-    .meta.json, loading a saved book restores it, and a new book starts at
-    narration. All narration removes the key, so the default book state is
-    the same as before the choice existed. A run already admitted keeps the
-    value it started with, and so does its Retry.
-    """
-    state_path = os.path.join(DATA_DIR, 'state.json')
-    with ensure_book_state(DATA_DIR), file_lock(state_path):
-        state, token = _read_bracket_roles_state(DATA_DIR)
-        if token != request.expected_book_token:
-            raise AppError(409, 'Active book changed; reload Setup before choosing how bracketed paragraphs are read.',
-                           key='safety.generation.bracket_roles_book_changed')
-        if not get_active_book_id(state=state):
-            raise AppError(400, 'No input file selected', key='error.generation.no_input')
-        updated = {key: value for key, value in state.items() if key != BRACKET_ROLES_KEY}
-        if MODEL_SYSTEM_KEY in request.model_fields_set:
-            updated.pop(MODEL_SYSTEM_KEY, None)
-            if request.model_system:
-                updated[MODEL_SYSTEM_KEY] = True
-        if roles := get_bracket_roles(request.bracket_roles.model_dump()):
-            updated[BRACKET_ROLES_KEY] = roles
-        atomic_json_write(updated, state_path, allow_nonatomic_fallback=False)
-        return _get_bracket_roles_view_locked(DATA_DIR)
-
-
-@router.get("/api/generate_script/bracket_roles")
-async def get_bracket_roles_endpoint():
-    try:
-        return await asyncio.to_thread(get_bracket_roles_view)
-    except (OSError, ValueError, RecursionError) as error:
-        _raise_script_book_fault(error)
-        raise
-
-
-@router.post("/api/generate_script/bracket_roles")
-async def save_bracket_roles_endpoint(request: BracketRolesRequest):
-    try:
-        return await asyncio.to_thread(save_bracket_roles, request)
-    except (OSError, ValueError, RecursionError) as error:
-        _raise_script_book_fault(error)
-        raise
-
-
-class GenerateScriptRequest(BaseModel):
-    strip_front_matter: bool = True
-    literal_source_preserving: StrictBool = False
-    first_person_narrator: Optional[str] = None
-    # Discard the saved progress for this book and begin at chunk 1. Without
-    # it a run on the same text with the same settings resumes where it
-    # stopped - by design (a crash or Cancel loses nothing), but there was no
-    # way to ask for a fresh run short of changing a setting (#597).
-    start_over: bool = False
-    # Automatic replacement after a scoped Cancel. An explicit idle Start
-    # Over keeps the existing request shape.
-    expected_restart_claim_id: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{32}$')
-    # Confirmation for legacy Retry or a Generate conflict. A prompted Start
-    # over also binds the checkpoint token to the destination source and run.
-    legacy_checkpoint_token: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{64}$')
-    legacy_book_token: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{64}$')
-
-
-class ScriptGenerationAdmission(BaseModel):
-    status: Literal["started", "resuming"]
-    task_claim_id: str = Field(pattern=r'^[0-9a-f]{32}$')
-
-
-def get_book_preflight_result(job_id):
-    """Read only the latest bounded preflight receipt, bound to its exact job."""
-    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
-        raise HTTPException(status_code=400, detail="Invalid preflight job.")
-    receipt = safe_load_json(os.path.join(DATA_DIR, "script_preflight.json"), {}, max_depth=SCRIPT_MAX_JSON_DEPTH)
-    if not isinstance(receipt, dict) or receipt.get("job_id") != job_id:
-        raise HTTPException(status_code=409, detail="This preflight result is no longer current.")
-    response = dict(receipt)
-    state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
-    try:
-        stat = os.stat(receipt.get("_source_path", ""))
-        signature = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
-        response["source_is_current"] = (state.get("input_file_path") == receipt.get("_source_path")
-                                         and signature == receipt.get("_source_signature"))
-    except OSError:
-        response["source_is_current"] = False
-    response.pop("_source_path", None)
-    response.pop("_source_signature", None)
-    return response
-
-
-def get_completed_book_preflight_summary(output_path):
-    """Refuse missing or malformed native sample receipts rather than report success."""
-    summary = safe_load_json(output_path + ".preflight_manifest.json", None)
-    if (isinstance(summary, dict) and summary.get("status") == "failed"
-            and summary.get("samples") == [] and isinstance(summary.get("error"), str)):
-        raise ValueError(summary["error"])
-    if (not isinstance(summary, dict) or summary.get("status") not in {"complete", "failed"}
-            or not isinstance(summary.get("samples"), list) or not summary["samples"]
-            or not isinstance(summary.get("planned_calls"), dict)):
-        raise ValueError("Missing or malformed preflight receipt.")
-    for sample in summary["samples"]:
-        if (not isinstance(sample, dict) or sample.get("label") not in {"first", "middle", "dialogue"}
-                or type(sample.get("chunk_index")) is not int
-                or sample["chunk_index"] < 0
-                or sample.get("status") not in {"complete", "failed"}
-                or not isinstance(sample.get("failure_codes"), dict)
-                or not isinstance(sample.get("planned_calls"), dict)):
-            raise ValueError("Malformed preflight sample receipt.")
-        native = safe_load_json(three_pass_manifest_path(
-            f"{output_path}.preflight_{sample['label']}.json"), None)
-        if not isinstance(native, dict) or native.get("status") != sample["status"]:
-            # Diagnostic incomplete is represented as a failed preflight sample.
-            if not (isinstance(native, dict) and native.get("status") == "incomplete"
-                    and sample["status"] == "failed"):
-                raise ValueError("Sample receipt does not match its native run manifest.")
-    if summary["status"] == "complete" and any(
-            sample["status"] != "complete" for sample in summary["samples"]):
-        raise ValueError("An unsuccessful sample cannot complete preflight.")
-    return summary
-
-
-def start_book_preflight(background_tasks, request):
-    """Freeze source/settings and queue the existing isolated sample CLI."""
-    # Count under one cross-process lock, including interrupted workspaces.
-    # Never delete an unknown or potentially live child's directory to make room.
-    with file_lock(os.path.join(DATA_DIR, ".script_preflight_storage")):
-        existing = [name for name in os.listdir(DATA_DIR)
-                    if name.startswith("script_preflight_")
-                    and os.path.isdir(os.path.join(DATA_DIR, name))]
-        if len(existing) >= 4:
-            raise HTTPException(status_code=409, detail=(
-                "Preflight workspace limit reached (4). Inspect interrupted "
-                "script_preflight_ directories before starting another run."))
-        private = tempfile.TemporaryDirectory(prefix="script_preflight_", dir=DATA_DIR)
-    claim = None
-    try:
-        with ensure_book_state(DATA_DIR):
-            book_state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
-            source_path = book_state.get("input_file_path")
-            if not source_path:
-                raise HTTPException(status_code=400, detail="No input file selected.")
-            with open(source_path, "rb") as source:
-                before = os.fstat(source.fileno())
-                source_bytes = source.read(MAX_SCRIPT_UPLOAD_BYTES + 1)
-                stat = os.fstat(source.fileno())
-                if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
-                        stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns):
-                    raise ValueError("Source changed while preparing preflight.")
-                signature = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
-            if len(source_bytes) > MAX_SCRIPT_UPLOAD_BYTES:
-                raise AppError(400, 'Source exceeds the upload storage limit.', key='error.upload.source_too_large')
-            source_copy = os.path.join(private.name, "source" + Path(source_path).suffix)
-            Path(source_copy).write_bytes(source_bytes)
-            config = load_app_config(CONFIG_PATH)
-            atomic_json_write(config, os.path.join(private.name, "config.json"), allow_nonatomic_fallback=False)
-            source_book = get_active_book_id()
-        output = os.path.join(private.name, "sample.json")
-        command = build_generate_script_command(
-            source_copy, output_path=output,
-            strip_front_matter=request is None or request.strip_front_matter,
-            first_person_narrator=request.first_person_narrator if request else None,
-            reasoning_effort=get_active_llm_config(config).get("reasoning_effort"),
-            cast_file=get_existing_cast_list(source_path),
-            bracket_roles=get_book_bracket_roles(book_state),
-            model_system=is_model_system_allowed(book_state))
-        command.append("--preflight")
-        job_id = uuid.uuid4().hex
-        receipt = {"job_id": job_id, "status": "running", "book_id": source_book,
-                   "source_filename": os.path.basename(source_path),
-                   "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
-                   "_source_path": source_path, "_source_signature": signature}
-        receipt_path = os.path.join(DATA_DIR, "script_preflight.json")
-
-        def run():
-            state = process_state["script"]
-            result = dict(receipt)
-            try:
-                if state.get("cancel"):
-                    result["status"] = "cancelled"
-                    return
-                # Private data for the samples, but a Manual LLM's requests go
-                # where the Script tab shows and answers them (#1920).
-                child_env = dict(os.environ, ALEXANDRIA_DATA_DIR=private.name,
-                                 **{MANUAL_DATA_DIR_ENV: DATA_DIR})
-                code, _ = _stream_subprocess_to_logs(command, BASE_DIR, state, env=child_env)
-                if state.get("cancel"):
-                    result["status"] = "cancelled"
-                else:
-                    summary = get_completed_book_preflight_summary(output)
-                    result["summary"] = summary
-                    result["status"] = "complete" if code == 0 and summary["status"] == "complete" else "failed"
-            except Exception as exc:
-                result.update(status="failed", error=redact_text(get_task_failure_text(exc)))
-                state["logs"].append(f"Preflight failed: {result['error']}")
-            finally:
-                state["status"] = result["status"]
-                try:
-                    atomic_json_write(result, receipt_path, allow_nonatomic_fallback=False)
-                finally:
-                    private.cleanup()
-
-        claim = schedule_claimed_background_task(background_tasks, "script",
-                                                 _run_claimed_background_task, "script", run)
-        receipt["claim_id"] = claim
-        atomic_json_write(receipt, receipt_path, allow_nonatomic_fallback=False)
-        return {key: value for key, value in receipt.items() if not key.startswith("_")}
-    except BaseException:
-        if claim is not None:
-            import core
-            core.release_gpu_task_claim("script", claim, pending_only=True)
-        private.cleanup()
-        raise
-
-
-@router.post("/api/generate_script/preflight")
-async def book_preflight(background_tasks: BackgroundTasks,
-                         request: Optional[GenerateScriptRequest] = None):
-    try:
-        return await asyncio.to_thread(start_book_preflight, background_tasks, request)
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.get("/api/generate_script/preflight/{job_id}")
-async def book_preflight_status(job_id: str):
-    return await asyncio.to_thread(get_book_preflight_result, job_id)
-
-
-@router.post("/api/generate_script/preflight/{job_id}/cancel")
-async def book_preflight_cancel(job_id: str):
-    import core
-    receipt = get_book_preflight_result(job_id)
-    with core._gpu_lock:
-        owner = core._task_claims.get("script")
-        if owner is None or owner["id"] != receipt.get("claim_id"):
-            raise HTTPException(status_code=409, detail="This preflight no longer owns the Script task.")
-        process_state["script"]["cancel"] = True
-    return {"status": "cancelling"}
-
-
-def get_existing_cast_list(input_file: str) -> Optional[str]:
-    """The cast list built for this source's bytes, if there is one (#653).
-
-    A source that is not there has no list; generation reports the missing
-    file itself, in its own words, rather than failing here first."""
-    try:
-        path = get_cast_list_path(input_file, DATA_DIR)
-    except FileNotFoundError:
-        return None
-    return path if os.path.isfile(path) else None
-
-
-def build_generate_script_command(input_file: str, output_path: Optional[str] = None,
-                                  strip_front_matter: bool = True,
-                                  first_person_narrator: Optional[str] = None,
-                                  reasoning_effort: Optional[str] = None,
-                                  cast_file: Optional[str] = None,
-                                  literal_source_preserving: bool = False,
-                                  selection_binding: Optional[dict] = None,
-                                  cast_aliases: Optional[bool] = None,
-                                  bracket_roles: Optional[dict] = None,
-                                  model_system: bool = False) -> List[str]:
-    """Build the one production command used by single and batch generation.
-
-    `reasoning_effort` is passed explicitly so three_pass_generate records it
-    as `thinking_mode` in the run manifest; the request itself would carry it
-    anyway through the profile's request body."""
-    command = [sys.executable, "-u", os.path.join(BASE_DIR, "three_pass_generate.py"),
-               input_file, "--pass2-on-exhaustion", "keep"]
-    if output_path is not None:
-        command.extend(["--output", output_path, "--relocate-source-cuts"])
-    if reasoning_effort:
-        command.extend(["--reasoning-effort", reasoning_effort])
-    if not strip_front_matter:
-        command.append("--no-strip-front-matter")
-    narrator = get_valid_narrator_name(first_person_narrator)
-    if narrator:
-        command.extend(["--first-person-narrator", narrator])
-    if cast_file:
-        command.extend(["--cast-file", cast_file])
-    if cast_aliases is not None:
-        command.append("--cast-aliases" if cast_aliases else "--no-cast-aliases")
-    if type(literal_source_preserving) is not bool:
-        raise ValueError("literal_source_preserving must be a boolean")
-    if literal_source_preserving:
-        command.append("--literal-source-preserving")
-    if is_model_system_allowed({MODEL_SYSTEM_KEY: model_system}):
-        command.append("--model-system")
-    if bracket_roles := get_bracket_roles(bracket_roles):
-        # The book's own choice (#2808); absent at the default.
-        command.extend(["--bracket-roles", json.dumps(bracket_roles, sort_keys=True)])
-    if selection_binding is not None:
-        from script_selection_binding import _digest
-        if (not isinstance(selection_binding, dict)
-                or set(selection_binding) != {'book_token', 'source_path', 'source_sha256', 'run_id'}
-                or selection_binding['source_path'] != input_file or output_path is not None):
-            raise ValueError('Invalid active generation selection')
-        if not isinstance(selection_binding['run_id'], str) or not re.fullmatch(r'[0-9a-f]{32}', selection_binding['run_id']):
-            raise ValueError('Invalid generation attempt')
-        command.extend(['--active-book-token', _digest(selection_binding['book_token']),
-                        '--active-source-sha256', _digest(selection_binding['source_sha256']),
-                        '--active-run-id', selection_binding['run_id']])
-    return command
-
-
-def get_recovery_admission():
-    """The one book+checkpoint-locked admission decision for recovery readers.
-
-    Use outside an existing critical section so every surface decides from the
-    same snapshot, whether or not a manifest exists.
-    """
-    with ensure_book_state(DATA_DIR), file_lock(three_pass_checkpoint_path(SCRIPT_PATH)):
-        fenced = get_fenced_recovery_status(DATA_DIR)
-        return fenced, None if fenced is not None else _load_failed_checkpoint(locked=True)
-
-
-def completed_script_prefix(checkpoint):
-    """The entries a running three-pass has fully finished (all three passes),
-    in order, stopping at the first one that has not - the snapshot #600
-    asks for. Pass 3 fills `annotated` window by window in source order, so
-    the finished part is a prefix; narration filled deterministically ahead
-    of its window is skipped past rather than counted, so the snapshot never
-    contains a line whose neighbours are still unwritten."""
-    annotated = checkpoint.get("annotated") or []
-    named = checkpoint.get("named") or []
-    prefix = []
-    for index, entry in enumerate(annotated):
-        if not isinstance(entry, dict) or index >= len(named) or named[index] is None:
-            break
-        prefix.append({key: value for key, value in entry.items()})
-    return prefix
-
-
-class SnapshotRequest(BaseModel):
-    name: str
-
-
-@router.post("/api/generate_script/snapshot")
-async def snapshot_script(request: SnapshotRequest):
-    """Save the finished part of the running generation to the library
-    without stopping it (#600). Reads the run's checkpoint - the pipeline
-    writes it atomically after every unit - and stores the completed prefix
-    as a saved script, with the current voice config as its companion, the
-    same shape /api/scripts/save produces. The run keeps going; when it
-    finishes it becomes the active script as usual, and the snapshot stays
-    in the library."""
-    with translate_voice_storage_errors(book=True):
-        return await asyncio.to_thread(_snapshot_script_sync, request)
-
-
-def _snapshot_script_sync(request):
-    from routers.scripts_library import (_require_saved_book_name, _get_saved_book_companions,
-                                         validate_book_json_bytes, _capture_sound_companions)
-    from sound_design_registry import ACTIVE_CUES, get_saved_sound_design_path
-    from sound_design_renditions import ACTIVE_RENDITIONS, get_saved_sound_renditions_path
-    safe_name = _require_saved_book_name(request.name)
-    dest = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-    os.makedirs(SCRIPTS_DIR, exist_ok=True)
-    companion = os.path.join(SCRIPTS_DIR, f"{safe_name}.voice_config.json")
-    metadata = _saved_book_meta_path(safe_name)
-    with ensure_saved_book_destination_available(dest), ensure_book_state(DATA_DIR), \
-            ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR), contextlib.ExitStack() as locks:
-        for path in (dest, VOICE_CONFIG_PATH, *_get_saved_book_companions(dest)):
-            locks.enter_context(file_lock(path))
-        if not process_state['script'].get('running'):
-            raise HTTPException(status_code=409, detail='No script generation is running; use Save script instead.')
-        # A live process alone does not establish which source owns its
-        # checkpoint. Fence the snapshot to the durable run identity and the
-        # currently owned task before attaching any publication provenance.
-        import core
-        from script_selection_binding import capture_generation_selection
-        source_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), default={})
-        try:
-            options = source_state.get('script_generation_options', {})
-            if not isinstance(options, dict):
-                raise ValueError('Generation options are unreadable')
-            bracket_roles = get_bracket_roles(options.get('bracket_roles'))
-            model_system = is_model_system_allowed(options)
-            expected = source_state.get('script_generation_selection')
-            captured = capture_generation_selection(DATA_DIR, source_state.get('input_file_path'))
-            if not isinstance(expected, dict) or expected != captured:
-                raise ValueError('Generation source identity is missing or changed')
-            with core._gpu_lock:
-                owner = core._task_claims.get('script')
-                if (not owner or owner.get('phase') != 'started'
-                        or owner.get('id') != source_state.get('script_generation_run_id')
-                        or process_state['script'].get('cancel')):
-                    raise ValueError('Generation attempt is no longer current')
-        except (OSError, ValueError, TypeError, RecursionError) as error:
-            raise HTTPException(status_code=409, detail=f'Cannot snapshot this generation: {error}') from error
-        checkpoint = get_current_generation_checkpoint()
-        if not isinstance(checkpoint, dict):
-            raise HTTPException(status_code=409, detail="The run has not written a checkpoint yet.")
-        entries = completed_script_prefix(checkpoint)
-        if _exceeds_json_depth(entries):
-            _raise_unreadable_annotated_script()
-        if not entries:
-            raise HTTPException(status_code=409, detail='Nothing is fully finished yet - Step 3 has not completed a window.')
-        if any(os.path.lexists(path) for path in (dest, *_get_saved_book_companions(dest))):
-            raise HTTPException(status_code=409,
-                                detail="A saved script already uses that snapshot name.")
-        book_id = get_active_book_id() or safe_name
-        cue_bytes, rendition_bytes = _capture_sound_companions(DATA_DIR, ACTIVE_CUES, ACTIVE_RENDITIONS, book_id)
-        script_bytes = json.dumps(entries, ensure_ascii=False, indent=2).encode('utf-8')
-        replacements = {os.path.basename(dest): script_bytes}
-        if cue_bytes is not None:
-            replacements[os.path.basename(get_saved_sound_design_path(dest))] = cue_bytes
-        if rendition_bytes is not None:
-            replacements[os.path.basename(get_saved_sound_renditions_path(dest))] = rendition_bytes
-        if os.path.exists(VOICE_CONFIG_PATH):
-            voice_bytes = Path(VOICE_CONFIG_PATH).read_bytes()
-            validate_book_json_bytes(voice_bytes, dict, 409, 'Active snapshot voices')
-            replacements[os.path.basename(companion)] = voice_bytes
-        try:
-            publication = get_saved_publication_source_bytes(source_state.get('input_file_path'), script_bytes)
-        except (OSError, ValueError) as error:
-            raise HTTPException(status_code=409, detail=f'Publication provenance cannot be snapshotted: {error}') from error
-        if publication is not None:
-            replacements[os.path.basename(get_publication_source_path(dest))] = publication
-        from readalong_export import (get_running_generation_source_normalizations,
-                                      get_saved_script_normalization_metadata)
-        snapshot_meta = {"book_id": book_id,
-                         "snapshot": {"entries": len(entries),
-                                      "segmented": len(checkpoint.get("segmented") or []),
-                                      "chunks_done": checkpoint.get("chunks_done"),
-                                      "stage": checkpoint.get("stage"), "taken": time.time()}}
-        try:
-            recorded_normalizations = get_running_generation_source_normalizations(
-                source_state.get('input_file_path'),
-                expected_source_sha256=captured.get('source_sha256'))
-        except (OSError, ValueError) as error:
-            logger.warning("Snapshot cannot read recorded source normalizations: %s", error)
-            recorded_normalizations = []
-        if bracket_roles:
-            snapshot_meta[BRACKET_ROLES_KEY] = bracket_roles
-        if model_system:
-            snapshot_meta[MODEL_SYSTEM_KEY] = True
-        snapshot_meta.update(get_saved_script_normalization_metadata(
-            recorded_normalizations, script_bytes))
-        replacements[os.path.basename(metadata)] = json.dumps(
-            snapshot_meta, ensure_ascii=False, indent=2).encode('utf-8')
-        apply_book_state_locked(SCRIPTS_DIR, replacements, [])
-    return {"status": "saved", "name": safe_name, "entries": len(entries),
-            "segmented": len(checkpoint.get("segmented") or []),
-            "chunks_done": checkpoint.get("chunks_done")}
-
-
-def discard_script_progress(*, locked=False):
-    """Remove the single-book run's checkpoint and manifest so the next run
-    starts at chunk 1. -> the paths that existed."""
-    removed = []
-    checkpoint_path = three_pass_checkpoint_path(SCRIPT_PATH)
-    if os.path.exists(checkpoint_path):
-        removed.append(checkpoint_path)
-    remove_generation_shard_checkpoint(checkpoint_path, locked=locked)
-    for path in (three_pass_manifest_path(SCRIPT_PATH),):
-        try:
-            os.remove(path)
-            removed.append(path)
-        except FileNotFoundError:
-            pass
-    return removed
-
-
-def require_whole_source_generation(state):
-    if isinstance(state, dict) and '_source_scope' in state:
-        raise HTTPException(status_code=409, detail=(
-            'A shortened source scope is active. Undo it or select the full source again before whole-book generation or recovery.'))
-
-
-_SCRIPT_RESTART_GRANT = 'script_generation_restart_after_cancel'
-def _refuse_script_restart(error=None):
-    raise AppError(409, 'The cancelled script run or its selected source changed before automatic restart. '
-                   'Saved progress was preserved. Review the Script task and selected source before starting over.',
-                   key='safety.generation.restart_selection_changed') from error
-
-
-def _require_script_sizing(refusal):
-    if refusal:
-        raise HTTPException(status_code=400, detail=refusal)
-
-
-def _is_completed_other_selection_checkpoint(current_state, input_file):
-    """Return True when the on-disk checkpoint is a completed run for a different
-    verified selection (no unfinished work to preserve)."""
-    if not isinstance(current_state, dict):
-        return False
-    saved_selection = current_state.get('script_generation_selection')
-    if not isinstance(saved_selection, dict):
-        return False
-    from script_selection_binding import capture_generation_selection
-    try:
-        captured = capture_generation_selection(DATA_DIR, input_file)
-    except (OSError, ValueError):
-        return False
-    if saved_selection == captured:
-        return False
-    manifest = safe_load_json(three_pass_manifest_path(SCRIPT_PATH), None)
-    if (not isinstance(manifest, dict) or manifest.get('status') != 'complete'
-            or manifest.get('diagnostic_failures')):
-        return False
-    if get_script_recovery_manifest() is not None:
-        return False
-    try:
-        checkpoint = load_generation_delta_checkpoint(
-            three_pass_checkpoint_path(SCRIPT_PATH), locked=True)
-    except (OSError, ValueError, UnicodeError):
-        return False
-    return (isinstance(checkpoint, dict)
-            and checkpoint.get('stage') == 'done'
-            and checkpoint.get('failed') is None)
-
-
-def _get_discard_confirmation(captured, state):
-    """Bind the prompt to the interrupted run and new upload under both locks."""
-    return {
-        'book_token': captured['book_token'],
-        'checkpoint_token': get_script_recovery_token({
-            'selection': captured,
-            'attempt': _get_recovery_attempt_id(state),
-            'checkpoint': get_current_generation_checkpoint(locked=True),
-        }),
-    }
-
-
-def _raise_saved_prompt_brace_error(step, preset, allowed, *, cause=None):
-    raise AppError(
-        400,
-        f'Saved {step} prompt preset "{preset}" has single curly braces ({{ and }}) '
-        f"that are not a supported placeholder ({allowed}). Open Setup, double any JSON "
-        f"example braces like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
-        key="error.prompts.saved_unescaped_braces",
-        values={"step": step, "preset": preset, "allowed": allowed},
-    ) from cause
-
-
-def _validate_saved_script_prompts(config, *, step1_uses_model=None):
-    """Refuse an already-saved custom prompt with unescaped braces before generation starts (#3925)."""
-    from experimental_prompts import (
-        PromptTemplateBraceError, get_prompt_templates_to_check, validate_active_saved_script_prompts,
-    )
-    for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=step1_uses_model):
-        if _has_excessive_format_width(check.text):
-            allowed = ", ".join(f"{{{field}}}" for field in check.allowed_fields)
-            _raise_saved_prompt_brace_error(check.step, check.preset, allowed)
-    try:
-        validate_active_saved_script_prompts(config, step1_uses_model=step1_uses_model)
-    except PromptTemplateBraceError as error:
-        _raise_saved_prompt_brace_error(error.step, error.preset, error.allowed, cause=error)
-
-
-def _validate_saved_script_prompts_for_format_error(config, exc):
-    """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
-    generation = config.get("generation") if isinstance(config, dict) else None
-    mode = generation.get("three_pass_segmentation") if isinstance(generation, dict) else None
-    if mode == "quotes":
-        return
-    if isinstance(exc, _ExcessiveFormatWidthError):
-        _validate_saved_script_prompts(config, step1_uses_model=True)
-        return
-    from experimental_prompts import get_prompt_templates_to_check, is_active_step1_format_error
-    step1_checks = [
-        check for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True)
-        if check.step == "Step 1"
-    ]
-    if isinstance(exc, (KeyError, IndexError, AttributeError, TypeError)):
-        for check in step1_checks:
-            if _has_excessive_format_width(check.text):
-                continue
-            try:
-                check.text.format(**{field: "SAMPLE" for field in check.allowed_fields})
-            except (KeyError, IndexError, ValueError, AttributeError, TypeError) as probe_error:
-                if type(probe_error) is type(exc) and probe_error.args == exc.args:
-                    _validate_saved_script_prompts(config, step1_uses_model=True)
-        return
-    if any(_has_excessive_format_width(check.text) for check in step1_checks):
-        return
-    if is_active_step1_format_error(config, exc):
-        _validate_saved_script_prompts(config, step1_uses_model=True)
-
-
-def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
-                            request: Optional[GenerateScriptRequest],
-                            require_recovery: bool = False, *, defer_start_over_cleanup=False):
-    """Queue the one production generation command, optionally from a checkpoint."""
-    require_whole_source_generation(safe_load_json(os.path.join(DATA_DIR, 'state.json'), {}))
-    check_global_gpu_lock("script")
-    try:
-        options = {
-            "strip_front_matter": request is None or request.strip_front_matter,
-            "first_person_narrator": get_valid_narrator_name(
-                request.first_person_narrator if request is not None else None),
-        }
-        if not require_recovery:
-            # The book's own bracket choice (#2808); Retry reads the run's below.
-            book_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {}, raise_on_recursion=True)
-            if is_model_system_allowed(book_state):
-                options[MODEL_SYSTEM_KEY] = True
-            if bracket_roles := get_book_bracket_roles(book_state):
-                options["bracket_roles"] = bracket_roles
-            config = load_app_config(CONFIG_PATH)
-            _validate_saved_script_prompts(config)
-            settings = get_script_sizing_settings(config)
-            capacity = get_three_pass_admission_context(config, settings)
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if require_recovery and options["first_person_narrator"]:
-        try:
-            _read_and_validate_batch_script_source({
-                "filename": os.path.basename(input_file), "input_path": input_file,
-                "first_person_narrator": options["first_person_narrator"]})
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if request is not None and getattr(request, "literal_source_preserving", False):
-        options["literal_source_preserving"] = True
-    if not require_recovery:
-        quotes_only = settings["segmentation"] == "quotes"
-        job = {"filename": os.path.basename(input_file), "input_path": input_file,
-               "first_person_narrator": options["first_person_narrator"],
-               **({MODEL_SYSTEM_KEY: True} if options.get(MODEL_SYSTEM_KEY) else {}),
-               **({"bracket_roles": options["bracket_roles"]} if "bracket_roles" in options else {})}
-        if quotes_only:
-            job.update(options)
-
-        def check_sizing(plan_settings):
-            try:
-                return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
-            except (KeyError, IndexError) as exc:
-                _validate_saved_script_prompts_for_format_error(config, exc)
-                raise
-            except OSError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except ValueError as exc:
-                _validate_saved_script_prompts_for_format_error(config, exc)
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        # Size a resumed run only after obtaining its saved plan: Auto can
-        # require a model under one issuing policy and skip it under another,
-        # and every mode replays its saved layout on its saved estimate (#3433).
-        sized_fresh = ((request and request.start_over)
-                       or not os.path.lexists(three_pass_checkpoint_path(SCRIPT_PATH)))
-        if sized_fresh:
-            _require_script_sizing(check_sizing(settings))
-    claim_id = None
-    start_over_admission = None
-    start_over_worker = None
-    try:
-        with ensure_book_state(DATA_DIR), file_lock(three_pass_checkpoint_path(SCRIPT_PATH)):
-            starts_over = request is not None and request.start_over
-            explicit_discard = starts_over and not require_recovery
-            if (not explicit_discard and not require_recovery
-                    and os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))):
-                initial_state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
-                if _is_completed_other_selection_checkpoint(initial_state, input_file):
-                    explicit_discard = True
-            resumes_checkpoint = os.path.lexists(three_pass_checkpoint_path(SCRIPT_PATH)) and not explicit_discard
-            # A fenced checkpoint must never be replayed by any launcher path
-            # that can reuse it, not just explicit Retry. Ordinary Generate
-            # with Start Over off resumes the same checkpoint the worker loads
-            # at three_pass_generate.py's _load_three_pass_checkpoint, so it is
-            # fenced here under the same book/checkpoint admission. An explicit
-            # Start Over discards progress and a truly new baseline has no
-            # checkpoint, so neither is blocked and both still clear the marker.
-            if (require_recovery or resumes_checkpoint) and get_fenced_recovery_status(DATA_DIR) is not None:
-                _refuse_cast_invalidated_recovery()
-            current_state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {}, raise_on_recursion=True)
-            has_active_recovery = (
-                not explicit_discard
-                and current_state.get("script_generation_input_file") == input_file
-                and (_get_recovery_attempt_id(current_state) or _has_saved_receipt_identity(current_state))
-                and (run_spec_receipt.STATE_DIGEST in current_state
-                     or os.path.lexists(run_spec_receipt.receipt_path(DATA_DIR))
-                     or os.path.lexists(three_pass_manifest_path(SCRIPT_PATH))))
-            reads_recovery = resumes_checkpoint or require_recovery or has_active_recovery
-            saved_receipt = _load_recovery_receipt(get_recovery_state()) if reads_recovery else None
-            if require_recovery:
-                stored = safe_load_json(os.path.join(DATA_DIR, "state.json"), {}, raise_on_recursion=True)
-                stored = (stored.get("script_generation_options") or {}) if isinstance(stored, dict) else {}
-                if stored.get("literal_source_preserving") is True:
-                    options["literal_source_preserving"] = True
-                try:
-                    if bracket_roles := get_bracket_roles(stored.get("bracket_roles")):
-                        options["bracket_roles"] = bracket_roles
-                except ValueError:
-                    _refuse_recovery_identity(field='options.bracket_roles')
-                try:
-                    if is_model_system_allowed(stored):
-                        options[MODEL_SYSTEM_KEY] = True
-                except ValueError:
-                    _refuse_recovery_identity(field='options.model_system')
-                options["cast_sha256"] = stored.get("cast_sha256")
-                if "cast_sha256" not in stored and saved_receipt is not None:
-                    admitted_options = saved_receipt.get("options")
-                    if not isinstance(admitted_options, dict):
-                        _refuse_recovery_identity(field='receipt.options')
-                    options["cast_sha256"] = admitted_options.get("cast_sha256")
-                if options["cast_sha256"] and get_file_sha256(get_run_cast_path()) != options["cast_sha256"]:
-                    raise HTTPException(status_code=409, detail=(
-                        "The cast list this run started with is missing or changed, so it cannot "
-                        "resume; start a new run."))
-                cast_source = None
-            else:
-                cast_source = get_existing_cast_list(input_file)
-            uses_cast = bool(options.get("cast_sha256") if require_recovery else cast_source)
-            try:
-                command = build_generate_script_command(
-                    input_file,
-                    strip_front_matter=options["strip_front_matter"],
-                    first_person_narrator=options["first_person_narrator"],
-                    reasoning_effort=get_active_reasoning_effort(),
-                    cast_file=get_run_cast_path() if uses_cast else None,
-                    **({"literal_source_preserving": True} if options.get("literal_source_preserving") else {}),
-                    bracket_roles=options.get("bracket_roles"),
-                    model_system=is_model_system_allowed(options),
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            current_state = (get_recovery_state() if reads_recovery
-                             else safe_load_json(os.path.join(DATA_DIR, "state.json"), {}))
-            require_whole_source_generation(current_state)
-            if current_state.get("input_file_path") != input_file:
-                raise AppError(409, 'Selected source changed before generation started.', key='safety.generation.source_changed_before_start')
-            saved_manifest = get_script_recovery_manifest() if reads_recovery else None
-            if saved_receipt is not None and not resumes_checkpoint:
-                _get_recovery_provenance(None, saved_manifest, current_state, saved_receipt)
-                if require_recovery:
-                    _refuse_recovery_identity(field='checkpoint.missing')
-                saved_receipt = None
-            saved_checkpoint = (get_current_generation_checkpoint(locked=True)
-                                if resumes_checkpoint and saved_receipt is None else None)
-            if not require_recovery:
-                if resumes_checkpoint:
-                    _require_script_sizing(check_sizing(get_resume_sizing_settings(
-                        {**settings, "saved_layout": True}, saved_receipt, saved_checkpoint)))
-                elif not sized_fresh:
-                    _require_script_sizing(check_sizing(settings))
-            if saved_receipt is None and reads_recovery:
-                _get_recovery_provenance(saved_checkpoint, saved_manifest, current_state, saved_receipt)
-                if saved_manifest is None and _get_interrupted_legacy_cut(saved_checkpoint, current_state):
-                    _refuse_source_cut()
-            if require_recovery and saved_manifest is None and saved_receipt is None:
-                raise AppError(409, 'No failed or incomplete three-pass generation is available to resume.',
-                               key='error.generation.no_recovery')
-            from script_selection_binding import capture_generation_selection, require_unchanged_source
-            try:
-                captured = capture_generation_selection(DATA_DIR, input_file)
-            except (OSError, ValueError) as error:
-                raise HTTPException(status_code=409, detail=(
-                    'The selected source or book could not be verified. '
-                    'Check the selection and try again; saved progress was preserved.')) from error
-            expected_restart = request.expected_restart_claim_id if request is not None else None
-            if expected_restart is not None:
-                if not starts_over or require_recovery:
-                    _refuse_script_restart()
-                startup_cancel = get_script_startup_cancel_locked(DATA_DIR, current_state, captured)
-                grant = current_state.get(_SCRIPT_RESTART_GRANT)
-                if startup_cancel is not None:
-                    grant = ({'claim_id': startup_cancel['claim_id'], 'selection': startup_cancel['selection']}
-                             if startup_cancel['allows_restart'] else None)
-                if grant != {'claim_id': expected_restart, 'selection': captured}:
-                    _refuse_script_restart()
-            if (not require_recovery and not explicit_discard
-                    and os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))
-                    and current_state.get('script_generation_selection') != captured):
-                raise AppError(409,
-                               'Saved progress could not be verified for resume; the checkpoint was preserved. '
-                               'Start over discards the saved progress and starts a new run.',
-                               key='safety.generation.recovery_evidence_refusal',
-                               data={'discard_confirmation': _get_discard_confirmation(captured, current_state)})
-            if starts_over and (request.legacy_checkpoint_token or request.legacy_book_token):
-                confirmation = _get_discard_confirmation(captured, current_state)
-                if (request.legacy_checkpoint_token != confirmation['checkpoint_token']
-                        or request.legacy_book_token != confirmation['book_token']):
-                    _refuse_script_restart()
-            original = current_state.get('script_generation_selection') if require_recovery else captured
-            if require_recovery and original is None:
-                checkpoint = get_current_generation_checkpoint(locked=True)
-                if (request is None or not isinstance(checkpoint, dict)
-                        or request.legacy_checkpoint_token != get_script_recovery_token(checkpoint)
-                        or request.legacy_book_token != captured['book_token']):
-                    raise HTTPException(status_code=409, detail=(
-                        'This older checkpoint has no book-selection identity. '
-                        'Review the recovery details and explicitly confirm the current selection; '
-                        'the checkpoint was preserved.'))
-                # This is an explicit user choice, not a claim that the old
-                # checkpoint carried book identity. The child still refuses
-                # to resume if the source/settings fingerprint does not match.
-                original = captured
-            if original is not None and original != captured:
-                record_recovery_refusal('selection', 'selection', original, captured)
-                raise HTTPException(status_code=409, detail=(
-                    'The source or book selection changed since this generation started; '
-                    'the checkpoint was preserved.'))
-            if original is not None:
-                with file_lock(SCRIPT_PATH):
-                    base, _ = capture_scope_file(DATA_DIR, os.path.relpath(SCRIPT_PATH, DATA_DIR),
-                                                 limit=512 * 1024**2)
-                if (os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))
-                        and not explicit_discard
-                        and 'script_generation_base_sha256' in current_state
-                        and current_state['script_generation_base_sha256'] != base['sha256']):
-                    raise HTTPException(status_code=409, detail=(
-                        'The script changed since this checkpoint was started. '
-                        'The edit and saved progress were preserved; use Start over in Generate to begin again.'))
-                if (os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))
-                        and not explicit_discard):
-                    from three_pass_generate import _refuse_checkpoint_replay_over_edited_publication
-                    try:
-                        _refuse_checkpoint_replay_over_edited_publication(SCRIPT_PATH)
-                    except RuntimeError as error:
-                        raise HTTPException(status_code=409, detail=str(error)) from error
-            def verify_restart_source():
-                try:
-                    require_unchanged_source(input_file, captured['source_sha256'], owning_root=DATA_DIR)
-                except (OSError, ValueError) as error:
-                    _refuse_script_restart(error)
-            claim_id = reserve_background_task("script", defer_process_state=True)
-            import core
-
-            def require_admission_claim():
-                if (core._task_claims.get('script') or {}).get('id') != claim_id:
-                    raise AppError(409, 'Task reservation is no longer active; no worker was started.',
-                                   key='safety.generation.reservation_expired')
-
-            require_admission_claim()
-            if expected_restart is not None:
-                verify_restart_source()
-            if original is not None:
-                command.extend(['--active-book-token', original['book_token'],
-                                '--active-source-sha256', original['source_sha256'],
-                                '--active-run-id', claim_id])
-                if require_recovery or resumes_checkpoint:
-                    command.append('--require-matching-checkpoint')
-                if require_recovery:
-                    # Retry continues a failed run; the run_info says recovered (#2729).
-                    command.extend(['--run-intent', 'retry'])
-            cast_publication = None
-            if not require_recovery:
-                if cast_source:
-                    cast_bytes = Path(cast_source).read_bytes()
-                    cast_publication = (get_run_cast_path(), cast_bytes)
-                    options["cast_sha256"] = hashlib.sha256(cast_bytes).hexdigest()
-                else:
-                    cast_publication = (get_run_cast_path(), None)
-                    options["cast_sha256"] = None
-            state_path = os.path.join(DATA_DIR, "state.json")
-            prior_state = Path(state_path).read_bytes() if Path(state_path).exists() else None
-            prior_receipt_path = Path(run_spec_receipt.receipt_path(DATA_DIR))
-            prior_receipt = prior_receipt_path.read_bytes() if prior_receipt_path.exists() else None
-            prior_cast_path = Path(get_run_cast_path())
-            prior_cast = prior_cast_path.read_bytes() if prior_cast_path.is_file() else None
-            manifest_path = three_pass_manifest_path(SCRIPT_PATH)
-            prior_admission_manifest = None
-
-            def rollback_admission():
-                restore = {}
-                drop = []
-                for name, value in (
-                        (os.path.relpath(state_path, DATA_DIR), prior_state),
-                        (run_spec_receipt.RECEIPT_NAME, prior_receipt),
-                        (os.path.relpath(get_run_cast_path(), DATA_DIR), prior_cast)):
-                    if value is None:
-                        drop.append(name)
-                    else:
-                        restore[name] = value
-                if prior_admission_manifest is not None:
-                    restore[os.path.relpath(manifest_path, DATA_DIR)] = prior_admission_manifest
-                apply_book_state_locked(DATA_DIR, restore, drop)
-
-            state = safe_load_json(state_path, {}, raise_on_recursion=True)
-            if isinstance(state, dict):
-                # Retry reads these instead of the current form. Otherwise a
-                # changed checkbox would invalidate the resume fingerprint.
-                # A fresh run establishes a new cast baseline, clearing any
-                # stale-recovery flag left by a roster approval.
-                if not require_recovery and (
-                        explicit_discard
-                        or not os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))):
-                    state.pop(RECOVERY_CAST_INVALIDATED, None)
-                state.pop(_SCRIPT_RESTART_GRANT, None)
-                state[SCRIPT_LAST_ADMITTED_RUN_ID] = claim_id
-                state["script_generation_options"] = options
-                state["script_generation_input_file"] = input_file
-                if original is not None:
-                    state['script_generation_selection'] = original
-                    state.pop('script_generation_cancel_requested_run_id', None)
-                    state['script_generation_run_id'] = claim_id
-                    state['script_generation_base_sha256'] = base['sha256']
-                try:
-                    prepared_text, _ = get_prepared_source(
-                        input_file, options['strip_front_matter'], owning_root=DATA_DIR,
-                        expected_source_sha256=(captured['source_sha256']
-                                                if saved_receipt is not None else None))
-                except (OSError, ValueError, UnicodeError):
-                    raise AppError(409, 'The source could not be prepared for this run; saved progress was preserved.',
-                                   key='safety.generation.recovery_source_preparation_failed')
-                prior_manifest_sha256 = None
-                legacy_checkpoint_sha256 = None
-                pending_manifest_recovery = False
-                absent_manifest = False
-                if (saved_receipt is not None
-                        and isinstance(state.get('script_generation_selection'), dict)):
-                    saved_checkpoint = get_current_generation_checkpoint(locked=True)
-                    if saved_checkpoint is None:
-                        raise AppError(409, 'Recovery checkpoint changed before start.',
-                                       key='safety.generation.recovery_changed')
-                    provenance = _get_recovery_provenance(
-                        saved_checkpoint, saved_manifest, current_state, saved_receipt)
-                    absent_manifest = provenance == 'pending' and saved_manifest is None
-                    if saved_manifest is not None and provenance == 'pending':
-                        prior_admission_manifest = Path(manifest_path).read_bytes()
-                    if isinstance(saved_checkpoint.get('failed'), dict):
-                        _, _, _, _, source_cut, _ = ensure_recovery_identity_pair(
-                            saved_checkpoint, saved_manifest, current_state, allow_retry_only=True)
-                        if source_cut is not None:
-                            _refuse_source_cut()
-                        pending_manifest_recovery = absent_manifest
-                    elif absent_manifest and _can_retry_pending_checkpoint(
-                            saved_checkpoint, current_state, saved_receipt):
-                        pending_manifest_recovery = True
-                    elif require_recovery and saved_manifest is None:
-                        raise AppError(409, 'No failed or incomplete three-pass generation is available to resume.',
-                                       key='error.generation.no_recovery')
-                    if saved_manifest is not None and provenance in ('current', 'predecessor'):
-                        prior_manifest_sha256 = three_pass_run_spec.spec_digest(saved_manifest)
-                        if run_spec_receipt.CHECKPOINT_DIGEST not in saved_checkpoint:
-                            legacy_checkpoint_sha256 = saved_receipt.get('legacy_checkpoint_sha256')
-                    saved_segments = saved_checkpoint.get('segmented')
-                    if (saved_checkpoint.get('failed') is None
-                            and isinstance(saved_checkpoint.get('fingerprint'), dict)):
-                        try:
-                            spec = saved_receipt['spec']
-                            records = _get_admitted_chunk_records(prepared_text, spec)
-                            if _get_verified_checkpoint_cut(saved_checkpoint, records, spec):
-                                _refuse_source_cut()
-                        except HTTPException:
-                            raise
-                        except (OSError, ValueError, TypeError, KeyError):
-                            raise AppError(409, 'Saved progress could not be verified against the source.',
-                                           key='safety.generation.recovery_source_mismatch')
-                    progress = (saved_manifest or {}).get('progress')
-                    if (provenance != 'predecessor' and isinstance(progress, dict)
-                            and isinstance(saved_segments, list)):
-                        if progress.get('segmented_entries') != len(saved_segments):
-                            raise AppError(409, 'Saved progress and its manifest disagree; the checkpoint was preserved.',
-                                           key='safety.generation.recovery_manifest_mismatch')
-                upgrade_legacy = saved_receipt is None and _can_upgrade_failed_legacy(
-                    saved_checkpoint, saved_manifest, current_state)
-                if upgrade_legacy:
-                    _, _, _, _, source_cut, _ = ensure_recovery_identity_pair(
-                        saved_checkpoint, saved_manifest, current_state)
-                    if source_cut is not None:
-                        _refuse_source_cut()
-                    legacy_checkpoint_sha256 = three_pass_run_spec.spec_digest(saved_checkpoint)
-                    prior_manifest_sha256 = three_pass_run_spec.spec_digest(saved_manifest)
-                legacy_resume = ((require_recovery or resumes_checkpoint) and saved_receipt is None
-                                 and not upgrade_legacy)
-                config_sha256 = (_get_regular_file_sha256(CONFIG_PATH)
-                                 if saved_receipt is not None or upgrade_legacy else None)
-                legacy_runtime = (upgrade_legacy or (
-                    saved_receipt is not None and saved_receipt['spec'].get('legacy_runtime')))
-                try:
-                    receipt = None if legacy_resume else resolve_authoritative_run_spec(
-                        prepared_text, input_file, options, captured,
-                        saved_receipt.get('run_id') if saved_receipt is not None else claim_id,
-                        legacy_runtime=legacy_runtime, saved_receipt=saved_receipt, verify_runtime=True,
-                        native_plan=get_native_checkpoint_plan(saved_checkpoint) if upgrade_legacy else False,
-                        native_identity=saved_checkpoint.get('fingerprint') if upgrade_legacy else None)
-                except (OSError, ValueError) as error:
-                    if saved_receipt is not None or upgrade_legacy:
-                        _refuse_recovery_identity(error, field='run_spec')
-                    raise
-                if saved_receipt is not None:
-                    mismatch = run_spec_receipt.get_attempt_inputs_mismatch(saved_receipt, receipt)
-                    if mismatch is not None:
-                        # The book switch is in options, compared before the spec.
-                        # Only a fresh Generate can supply a changed Setup value.
-                        if not require_recovery and mismatch["field"] == "options":
-                            before, after = mismatch["expected"], mismatch["found"]
-                            try:
-                                changed = is_model_system_allowed(before) != is_model_system_allowed(after)
-                            except ValueError as error:
-                                _refuse_recovery_identity(error, field='receipt.options.model_system.type')
-                            if (changed and isinstance(before, dict) and isinstance(after, dict)
-                                    and {**before, MODEL_SYSTEM_KEY: False} == {**after, MODEL_SYSTEM_KEY: False}):
-                                mismatch = {"field": "spec", "expected": saved_receipt["spec"], "found": receipt["spec"]}
-                        _refuse_recovery_receipt_mismatch(mismatch)
-                    attempt_id = _get_recovery_attempt_id(current_state, saved_receipt)
-                    if saved_receipt.get('run_id') != attempt_id:
-                        _refuse_recovery_identity(field='run_id', expected=saved_receipt.get('run_id'),
-                                                  found=attempt_id)
-                    receipt = saved_receipt
-                if upgrade_legacy:
-                    legacy_identity = get_run_fingerprint_identity(saved_checkpoint['fingerprint'])
-                    upgraded_identity = get_run_fingerprint_identity(
-                        get_receipt_checkpoint_fingerprint(receipt))
-                    if legacy_identity != upgraded_identity:
-                        _refuse_recovery_identity(field='checkpoint.fingerprint.upgrade',
-                                                  expected=legacy_identity, found=upgraded_identity)
-                    if '--require-matching-checkpoint' not in command:
-                        command.append('--require-matching-checkpoint')
-                startup_manifest_digest = None
-                if receipt is not None:
-                    if not explicit_discard:
-                        try:
-                            startup_manifest_digest, _ = get_three_pass_manifest_snapshot(SCRIPT_PATH)
-                        except (OSError, ValueError) as error:
-                            _refuse_recovery_identity(error, field='manifest.read')
-                    receipt = run_spec_receipt.rebind_attempt(
-                        receipt, claim_id, prior_manifest_sha256=prior_manifest_sha256,
-                        legacy_checkpoint_sha256=legacy_checkpoint_sha256,
-                        pending_manifest_recovery=pending_manifest_recovery,
-                        start_over=explicit_discard,
-                        manifest_at_start=('marker' if explicit_discard or prior_admission_manifest is not None
-                                           else startup_manifest_digest))
-                    state[run_spec_receipt.STATE_DIGEST] = receipt['sha256']
-
-                def guard_admission_source():
-                    require_admission_claim()
-                    if _get_regular_file_sha256(input_file) != captured['source_sha256']:
-                        raise AppError(409, 'The selected source changed during admission; no worker was started.',
-                                       key='safety.generation.admission_source_changed')
-                    if saved_receipt is not None or upgrade_legacy:
-                        live_config_sha256 = _get_regular_file_sha256(CONFIG_PATH)
-                        if live_config_sha256 != config_sha256:
-                            _refuse_recovery_identity(field='config', expected=config_sha256,
-                                                      found=live_config_sha256)
-                    if (prior_manifest_sha256 is not None
-                            and _strict_artifact(manifest_path, 'manifest.read') != saved_manifest):
-                        _refuse_recovery_identity(field='manifest.changed')
-                    if receipt is not None and not explicit_discard:
-                        try:
-                            live_manifest_digest, _ = get_three_pass_manifest_snapshot(SCRIPT_PATH)
-                        except (OSError, ValueError) as error:
-                            _refuse_recovery_identity(error, field='manifest.read')
-                        if live_manifest_digest != startup_manifest_digest:
-                            published_marker = (prior_admission_manifest is not None
-                                                and live_manifest_digest == replacement_marker_digest
-                                                and _get_regular_file_sha256(prior_receipt_path)
-                                                == replacement_receipt_digest)
-                            if not published_marker:
-                                _refuse_recovery_identity(field='manifest.sha256', expected=startup_manifest_digest,
-                                                          found=live_manifest_digest)
-                        if absent_manifest and live_manifest_digest is not None:
-                            _refuse_recovery_identity(field='manifest.appeared', expected=None,
-                                                      found=live_manifest_digest)
-                    if legacy_checkpoint_sha256 is not None:
-                        current = get_current_generation_checkpoint(locked=True)
-                        current_sha256 = three_pass_run_spec.spec_digest(current)
-                        if current_sha256 != legacy_checkpoint_sha256:
-                            _refuse_recovery_identity(field='checkpoint.sha256', expected=legacy_checkpoint_sha256,
-                                                      found=current_sha256)
-                replacements = {
-                    os.path.relpath(state_path, DATA_DIR): json.dumps(
-                        state, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8'),
-                }
-                if receipt is not None:
-                    replacements[run_spec_receipt.RECEIPT_NAME] = run_spec_receipt.receipt_bytes(receipt)
-                removals = []
-                if prior_admission_manifest is not None:
-                    _, manifest = get_initial_three_pass_artifacts(receipt)
-                    marker_bytes = json.dumps(
-                        manifest, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
-                    replacement_marker_digest = hashlib.sha256(marker_bytes).hexdigest()
-                    replacement_receipt_digest = hashlib.sha256(
-                        replacements[run_spec_receipt.RECEIPT_NAME]).hexdigest()
-                    replacements[os.path.relpath(manifest_path, DATA_DIR)] = marker_bytes
-                if explicit_discard:
-                    checkpoint_path = three_pass_checkpoint_path(SCRIPT_PATH)
-                    checkpoint, manifest = get_initial_three_pass_artifacts(receipt)
-                    for path, document in ((checkpoint_path, checkpoint), (manifest_path, manifest)):
-                        replacements[os.path.relpath(path, DATA_DIR)] = json.dumps(
-                            document, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
-                    removals.extend(os.path.relpath(path, DATA_DIR) for path in
-                                    get_generation_checkpoint_artifacts(checkpoint_path)[1:])
-                if cast_publication is not None:
-                    cast_path, cast_value = cast_publication
-                    if cast_value is None:
-                        removals.append(os.path.relpath(cast_path, DATA_DIR))
-                    else:
-                        replacements[os.path.relpath(cast_path, DATA_DIR)] = cast_value
-                if receipt is not None:
-                    command.extend(['--run-spec-receipt',
-                                    run_spec_receipt.receipt_path(DATA_DIR),
-                                    '--run-spec-digest', receipt['sha256']])
-                if explicit_discard:
-                    # Pending request cleanup can revoke an ASGI callback.
-                    # Adopt the owner in a live thread before retiring any
-                    # recovery, and gate its subprocess on the book commit.
-                    start_over_admission = Future()
-                    dispatch_claim = claim_id if defer_start_over_cleanup else None
-
-                    def run_after_admission():
-                        if not start_over_admission.result():
-                            return
-                        if expected_restart is None or dispatch_claim is None:
-                            result = run_process(command, 'script')
-                        else:
-                            save_launch = partial(save_script_restart_launch, DATA_DIR,
-                                                  dispatch_claim, expected_restart)
-                            with guard_script_worker_launch(save_launch):
-                                result = run_process(command, 'script')
-                        if dispatch_claim is not None and result == 0 and not process_state['script'].get('cancel'):
-                            finish_book_worker_handoff(DATA_DIR, dispatch_claim)
-
-                    start_over_worker = core.start_claimed_task_thread(
-                        'script', claim_id, run_after_admission)
-
-                    def report_recovered_commit(error):
-                        guard_admission_source()
-                        with reuse_book_state(DATA_DIR, recover=False) as root:
-                            for name, value in replacements.items():
-                                path = root / name
-                                if path.is_symlink() or path.read_bytes() != value:
-                                    raise error
-                            if any(os.path.lexists(root / name) for name in removals):
-                                raise error
-                        logger.warning('Start Over committed and recovered after cleanup error (errno %s).',
-                                       error.errno)
-
-                    committed = False
-
-                    def mark_committed():
-                        nonlocal committed
-                        committed = True
-
-                    try:
-                        apply_book_state_locked(
-                            DATA_DIR, replacements, removals, before_replace=guard_admission_source,
-                            before_commit=verify_restart_source if expected_restart is not None else None,
-                            on_commit=mark_committed if dispatch_claim is not None else None,
-                            dispatch_claim=dispatch_claim,
-                            on_recovered_commit_error=report_recovered_commit)
-                    except (OSError, ValueError):
-                        if not committed:
-                            raise
-                        logger.exception('Script admission committed; book transaction cleanup failed')
-                    core.activate_background_task_claim('script', claim_id)
-                    start_over_admission.set_result(True)
-                    return {'status': 'started', 'task_claim_id': claim_id}
-                apply_book_state_locked(DATA_DIR, replacements, removals,
-                                        before_replace=guard_admission_source)
-            try:
-                require_admission_claim()
-                register_claimed_background_task(
-                    background_tasks, "script", claim_id, run_process, command, "script")
-                core.activate_background_task_claim('script', claim_id)
-            except BaseException:
-                if isinstance(state, dict):
-                    rollback_admission()
-                raise
-    except BaseException:
-        if start_over_admission is not None and not start_over_admission.done():
-            start_over_admission.set_result(False)
-            if start_over_worker is not None:
-                start_over_worker.join()
-        if claim_id is not None:
-            release_gpu_task_claim("script", claim_id, pending_only=True)
-        raise
-    return {"status": "resuming" if require_recovery else "started", "task_claim_id": claim_id}
-
-
-async def _start_script_generation_for_route(background_tasks, input_file, request,
-                                             require_recovery=False):
-    """Report every book recovery class like the Editor, without local paths."""
-    try:
-        if require_recovery:
-            return await asyncio.to_thread(
-                start_script_generation, background_tasks, input_file, request,
-                require_recovery=True)
-        return await asyncio.to_thread(
-            start_script_generation, background_tasks, input_file, request,
-            defer_start_over_cleanup=True)
-    except (OSError, ValueError, RecursionError) as error:
-        _raise_script_book_fault(error)
-        raise
-
-
-@router.post("/api/generate_script", response_model=ScriptGenerationAdmission)
-async def generate_script(background_tasks: BackgroundTasks,
-                           request: Optional[GenerateScriptRequest] = None):
-    # Get input file from state.json
-    state_path = os.path.join(DATA_DIR, "state.json")
-    if not os.path.exists(state_path):
-        raise AppError(400, 'No input file selected', key='error.generation.no_input')
-
-    state = safe_load_json(state_path, default={})
-    input_file = state.get("input_file_path")
-
-    if not input_file:
-         raise HTTPException(status_code=400, detail="No input file found in state")
-
-    return await _start_script_generation_for_route(background_tasks, input_file, request)
-
-
-@router.get("/api/generate_script/recovery")
-async def generate_script_recovery(include_detail: bool = False):
-    """Return metadata by default; opt in to the validated failed-unit detail."""
-    try:
-        return await asyncio.to_thread(ensure_script_recovery_response, include_detail)
-    except (OSError, ValueError, RecursionError) as error:
-        _raise_script_book_fault(error)
-        raise
-
-
-class InjectSegmentationRequest(BaseModel):
-    # pass 1: `chunk` + entries [{type, text}]; pass 2: entries [{n, speaker}]
-    chunk: Optional[int] = None
-    entries: List[Any]
-
-
-class SkipChunkRequest(BaseModel):
-    chunk: Optional[int] = None
-
-
-def _require_failed_unit(chunk):
-    """Capture checkpoint, manifest and live selection in one book-locked cut."""
-    fenced, checkpoint = get_recovery_admission()
-    if fenced is not None:
-        _refuse_cast_invalidated_recovery()
-    if checkpoint is None:
-        raise HTTPException(status_code=409,
-                            detail="No failed generation unit is waiting for recovery.")
-    failed = checkpoint["failed"]
-    if failed.get("pass") == "segment" and int(failed["chunk"]) != int(chunk or -1):
-        raise HTTPException(status_code=409,
-                            detail=f"The failed chunk is {failed['chunk']}, not {chunk}.")
-    state = get_recovery_state()
-    admission_selection = None
-    if "script_generation_selection" in state:
-        try:
-            admission_selection = capture_generation_selection(
-                DATA_DIR, state.get("input_file_path"))
-        except (OSError, ValueError):
-            _refuse_recovery_identity(field='selection.read')
-    receipt = _load_recovery_receipt(state)
-    try:
-        config_digest = hashlib.sha256(Path(CONFIG_PATH).read_bytes()).hexdigest()
-    except OSError:
-        config_digest = None
-    snapshot = {'receipt_sha256': receipt['sha256'] if receipt else None,
-                'book_generation': state.get('book_generation'),
-                'source_path': state.get('input_file_path'),
-                'selection': admission_selection,
-                'options': state.get('script_generation_options'),
-                'config_sha256': config_digest,
-                'source_sha256': _get_regular_file_sha256(state.get('input_file_path')),
-                'cast_sha256': _get_regular_file_sha256(get_run_cast_path()),
-                'task_running': is_task_running('script', process_state)}
-    return checkpoint, admission_selection, snapshot
-
-
-@router.get("/api/generate_script/recovery/detail")
-async def generate_script_recovery_detail():
-    """The failed chunk in full: attempts, source, prompt, retry profile."""
-    with translate_book_storage_errors():
-        return await asyncio.to_thread(ensure_script_recovery_response, detail_only=True)
-
-
-@router.post("/api/generate_script/inject")
-async def generate_script_inject(request: InjectSegmentationRequest):
-    """Manual output injection (#522 s4.4): a pasted [{type, text}]
-    segmentation for a failed pass-1 chunk, or [{n, speaker}] for a failed
-    pass-2 batch, validated by the pass's own gate."""
-    checkpoint, admission_selection, admission_snapshot = await asyncio.to_thread(_require_failed_unit, request.chunk)
-    entries = []
-    failed_pass = checkpoint["failed"].get("pass")
-    if failed_pass in ("attribute", "instruct"):
-        field = "speaker" if failed_pass == "attribute" else "instruct"
-        direction = (checkpoint["failed"].get("delivery_direction", "off")
-                     if failed_pass == "instruct" else "off")
-        needs_field = direction not in ("directed", "action_only")
-        for i, e in enumerate(request.entries):
-            if (not isinstance(e, dict) or type(e.get("n")) is not int
-                    or e.get(field) is not None and not isinstance(e.get(field), str)):
-                _refuse_recovery_evidence(field='entries.pass2')
-            value = (e.get(field) or "").strip()
-            if needs_field and not value:
-                raise HTTPException(status_code=422,
-                                    detail=f"Entry {i + 1}: needs an integer n and a non-empty {field}.")
-            entry = {"n": e["n"]}
-            if value or needs_field:
-                entry[field] = value
-            if failed_pass == "instruct":
-                entry.update({key: e[key] for key in ("gap", "action", "delivery", "answers")
-                              if key in e})
-            entries.append(entry)
-    else:
-        model_system = is_model_system_allowed(checkpoint["failed"])
-        for i, e in enumerate(request.entries):
-            if (not isinstance(e, dict) or not isinstance(e.get("type"), str)
-                    or not isinstance(e.get("text"), str)):
-                _refuse_recovery_evidence(field='entries.pass1')
-            kind = e["type"].strip().upper()
-            text = e["text"].strip()
-            if not is_segment_type_allowed(kind, model_system=model_system) or not text:
-                labels = "NARRATOR, SPOKEN or SYSTEM" if model_system else "NARRATOR or SPOKEN"
-                raise HTTPException(status_code=422,
-                                    detail=f"Entry {i + 1}: type must be {labels} and text non-empty.")
-            entries.append({"type": kind, "text": text})
-    if not entries:
-        raise HTTPException(status_code=422, detail="No entries supplied.")
-    result = await asyncio.to_thread(apply_manual_recovery, entries, "manual",
-                                     get_script_recovery_token(checkpoint), admission_selection=admission_selection,
-                                     admission_snapshot=admission_snapshot)
-    if not result["accepted"]:
-        raise HTTPException(status_code=422, detail={
-            "message": "The segmentation does not pass the fidelity gate.",
-            "findings": result["report"].get("findings", []),
-            "metrics": result["report"].get("metrics", {})})
-    return result
-
-
-@router.post("/api/generate_script/skip")
-async def generate_script_skip(request: SkipChunkRequest):
-    """'Skip' that loses nothing. Pass 1: the chunk goes in split only at its
-    outer quote marks (the deterministic splitter pass 1's gate itself uses),
-    so every word stays and quoted lines are still SPOKEN. A split the quote
-    decision cannot vouch for is refused instead (#2700). Pass 2: the batch's
-    spoken lines are labelled UNKNOWN - the fallback the run refused to apply
-    on its own because the LLM was unavailable, now applied by the user."""
-    with translate_book_storage_errors():
-        checkpoint, admission_selection, admission_snapshot = await asyncio.to_thread(
-            _require_failed_unit, request.chunk)
-    failed = checkpoint["failed"]
-    if failed.get("pass") == "attribute":
-        entries = [{"n": i, "speaker": "NARRATOR" if e.get("type") == "NARRATOR" else "UNKNOWN"}
-                   for i, e in enumerate(failed.get("entries") or [])]
-    elif failed.get("pass") == "instruct":
-        # The pass's own fallback: the neutral default direction per entry.
-        entries = [{"n": i, "instruct": default_instruct(e)}
-                   for i, e in enumerate(failed.get("entries") or [])]
-    else:
-        # Pass 1: apply_manual_recovery builds the rows under the book lock,
-        # from the same quote analysis it checks them against.
-        entries = None
-    with translate_book_storage_errors():
-        result = await asyncio.to_thread(
-            apply_manual_recovery, entries, "narrated_as_is",
-            get_script_recovery_token(checkpoint), pass_fallback=True,
-            admission_selection=admission_selection, admission_snapshot=admission_snapshot)
-    if not result["accepted"]:
-        findings = result["report"].get("findings", [])
-        # The unvouched check runs only after the gate passed (#2713).
-        unvouched = {finding.get("code") for finding in findings} == {"unvouched_quote_split"}
-        raise HTTPException(status_code=422, detail={
-            "message": ("The quote marks do not settle which text is speech; "
-                        "paste a segmentation by hand." if unvouched else
-                        "Even the deterministic split does not pass the fidelity gate; "
-                        "paste a segmentation by hand."),
-            "findings": findings})
-    return result
-
-
-def _read_script_retry_state():
-    with ensure_book_state(DATA_DIR):
-        return safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
-
-
-@router.post("/api/generate_script/retry", response_model=ScriptGenerationAdmission)
-async def retry_generate_script(background_tasks: BackgroundTasks,
-                                request: Optional[GenerateScriptRequest] = None):
-    """Resume the current failed three-pass run from its durable checkpoint."""
-    try:
-        state = await asyncio.to_thread(_read_script_retry_state)
-    except (OSError, ValueError, RecursionError) as error:
-        _raise_script_book_fault(error)
-        raise
-    input_file = state.get("input_file_path") if isinstance(state, dict) else None
-    if not input_file:
-        raise HTTPException(status_code=400, detail="No input file found for recovery")
-    stored_options = state.get("script_generation_options") if isinstance(state, dict) else None
-    if isinstance(stored_options, dict):
-        try:
-            options = dict(stored_options)
-            if request is not None:
-                options['legacy_checkpoint_token'] = request.legacy_checkpoint_token
-                options['legacy_book_token'] = request.legacy_book_token
-            request = GenerateScriptRequest(**options)
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=409,
-                                detail="Saved recovery settings are invalid; start a new run.") from exc
-    return await _start_script_generation_for_route(background_tasks, input_file, request,
-                                                    require_recovery=True)
-
-class CancelScriptRequest(BaseModel):
-    expected_claim_id: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{32}$')
-
-
-@router.post("/api/generate_script/cancel")
-async def generate_script_cancel(request: Optional[CancelScriptRequest] = None):
-    return await asyncio.to_thread(_cancel_script_generation_sync,
-                                   request.expected_claim_id if request else None)
-
-
-def _refuse_script_cancel_owner_changed():
-    raise AppError(409, 'This task is not the current script generation; check its activity before cancelling.',
-                   key='safety.generation.cancel_owner_changed')
-
-
-def _cancel_script_generation_sync(expected_claim_id=None):
-    """Revoke this generation before signalling its worker, or report commit."""
-    import core
-    state_path = os.path.join(DATA_DIR, 'state.json')
-    try:
-        with book_operator_locked(DATA_DIR) as (root, identity):
-            with core._gpu_lock:
-                owner = core._task_claims.get('script')
-                owner_id = owner['id'] if owner else None
-                if expected_claim_id is not None and expected_claim_id != owner_id:
-                    _refuse_script_cancel_owner_changed()
-                if owner_id and process_state['script'].get('running') and cancel_book_worker_handoff_locked(
-                        root, owner_id, for_restart=expected_claim_id is not None):
-                    return _cancel_task('script', 'No script generation is currently running.',
-                                        'Script generation process already exited.')
-            recover_book_state_locked(root, expected_root=root, expected_root_identity=identity)
-            with file_lock(state_path), core._gpu_lock:
-                return _cancel_admitted_script(expected_claim_id, state_path)
-    except (OSError, ValueError, TimeoutError) as error:
-        raise HTTPException(status_code=409, detail=(
-            'Cancellation could not be safely recorded; check the task state before trying again.')) from error
-
-
-def _cancel_admitted_script(expected_claim_id, state_path):
-    import core
-    task = process_state['script']
-    owner = core._task_claims.get('script')
-    owner_id = owner.get('id') if owner else None
-    if expected_claim_id is not None and expected_claim_id != owner_id:
-        _refuse_script_cancel_owner_changed()
-    if not task.get('running'):
-        raise HTTPException(status_code=400, detail='No script generation is currently running.')
-    state = safe_load_json(state_path, default={})
-    if not isinstance(state, dict):
-        raise ValueError('Book state is invalid')
-    # Bind consent to the admitted source, before or after publication.
-    # Legacy tasks without selection proof can still be cancelled.
-    selection = state.get('script_generation_selection')
-    restart_grant = {'claim_id': owner_id, 'selection': selection} if (
-        expected_claim_id is not None and isinstance(selection, dict)) else None
-    if owner is None and not state.get('script_generation_run_id'):
-        # Compatibility for a legacy in-memory task without a claim.
-        return _cancel_task('script', 'No script generation is currently running.',
-                            'Script generation process already exited.')
-    if owner_id and state.get('script_generation_published_run_id') == owner_id:
-        # Publication won, but the child or its descendants may still
-        # be running. Stop their cleanup without calling the committed
-        # script cancelled in the task's final status.
-        task['_script_published_cleanup_stop'] = True
-        try:
-            stopped = _cancel_task('script', 'No script generation is currently running.',
-                                   'Script generation process already exited.')
-        except HTTPException as error:
-            process = task.get('process')
-            if (error.status_code != 400 or error.detail != 'Script generation process already exited.'
-                    or sys.platform != 'win32' or process is None
-                    or getattr(process, '_alexandria_windows_owner', None) is None):
-                raise HTTPException(status_code=409, detail=(
-                    'The script was already published, but stopping its worker was not confirmed. '
-                    'Check task activity.')) from error
-            from windows_subprocess_job import WindowsJobClosedError
-            try:
-                core.terminate_windows_process_tree(process, force=True)
-            except WindowsJobClosedError:
-                # A published owner is exposed only after admission;
-                # its normal close waits for zero job membership.
-                stopped = {'status': 'published_cleanup_stop', 'worker': 'already stopped'}
-            except OSError as force_error:
-                raise HTTPException(status_code=409, detail=(
-                    'The script was already published, but stopping its worker was not confirmed. '
-                    'Check task activity.')) from force_error
-            else:
-                # The owner retains the job until the kernel confirms exit.
-                stopped = {'status': 'published_cleanup_stop_requested',
-                           'worker': 'force stop requested'}
-        else:
-            stopped = {'status': 'published_cleanup_stop', 'worker': stopped['status']}
-        if restart_grant is not None:
-            state[_SCRIPT_RESTART_GRANT] = restart_grant
-            atomic_json_write(state, state_path, allow_nonatomic_fallback=False)
-        return stopped
-    if not owner_id or state.get('script_generation_run_id') != owner_id:
-        _refuse_script_cancel_owner_changed()
-    state['script_generation_cancel_requested_run_id'] = owner_id
-    atomic_json_write(state, state_path, allow_nonatomic_fallback=False)
-    stopped = _cancel_task('script', 'No script generation is currently running.',
-                           'Script generation process already exited.')
-    state.pop('script_generation_run_id', None)
-    if restart_grant is not None:
-        state[_SCRIPT_RESTART_GRANT] = restart_grant
-    atomic_json_write(state, state_path, allow_nonatomic_fallback=False)
-    return stopped
-
-
-
-@router.post("/api/generate_script/pause")
-async def generate_script_pause():
-    return _pause_task("script", "No script generation is currently running.",
-                        "Script generation is starting up, retry in a moment.",
-                        "Script generation")
-
-@router.post("/api/generate_script/resume")
-async def generate_script_resume():
-    return _resume_task("script", "No script generation is currently running.",
-                         "Script generation")
-
-
-@router.post("/api/review_script")
-async def review_script(background_tasks: BackgroundTasks, request: Optional[ReviewRequest] = None):
-    """Review the current annotated script. Accepts empty POST or JSON body."""
-    return await asyncio.to_thread(_with_review_startup, "review", _with_review_admission, _start_review_script, background_tasks, request)
-
-
-def _get_review_startup_path(task_name):
-    return os.path.join(os.path.dirname(_task_log_path(task_name)), task_name + '-startup.log')
-
-
-def _with_review_startup(task_name, callback, *args):
-    path = _get_review_startup_path(task_name)
-    return ReviewStartupTrace(path).call('admission', callback, *args)
-
-
-def _with_review_admission(callback, *args):
-    check_global_gpu_lock('review')
-    claim_id = reserve_background_task('review')
-    try:
-        return _with_published_script(callback, *args, claim_id)
-    except BaseException:
-        release_gpu_task_claim('review', claim_id, pending_only=True)
-        raise
-
-
-def _with_published_script(callback, *args):
-    _require_published_script()
-    return callback(*args)
-
-
-def _require_published_script():
-    from book_state_transaction import reuse_book_state
-    with reuse_book_state(DATA_DIR):
-        _require_published_selection()
-        if not os.path.exists(SCRIPT_PATH):
-            raise HTTPException(status_code=400, detail="No annotated script found. Generate a script first.")
-
-
-def _require_published_selection():
-    from script_selection_binding import require_published_selection
-    try:
-        require_published_selection(DATA_DIR)
-    except (OSError, ValueError, RecursionError) as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-
-
-def _run_review_worker(command, task_name, trace):
-    if trace is None:
-        return _run_published_script_process(command, task_name)
-    return trace.call('worker', _run_published_script_process, command, task_name)
-
-
-def _run_published_script_process(command, task_name):
-    # Recheck after task ownership is claimed to close the admission race.
-    try:
-        _require_published_script()
-    except HTTPException as error:
-        state = process_state[task_name]
-        if task_name == 'nicknames':
-            state.pop('discovered_aliases', None)
-        state['status'] = 'failed'
-        state['return_code'] = 1
-        state['logs'] = [f"Task {task_name} could not start: {error.detail}"]
-        from review_startup import event
-        event('publication_recheck_failed', error=error)
-        return 1
-    return run_process(command, task_name)
-
-
-def _start_review_script(background_tasks, request, claim_id):
-    if request is None:
-        request = ReviewRequest()  # Use defaults
-
-    cmd = [sys.executable, "-u", "review_script.py"]
-    cmd += get_review_force_args(request.force_review or request.start_over)
-    if request.dedupe_speakers:
-        cmd += ["--dedupe-speakers", "--remap-voice-config", VOICE_CONFIG_PATH,
-                "--alias-registry", CHARACTER_ALIASES_PATH]
-    _schedule_review_start(background_tasks, request, cmd, claim_id)
-    return {"status": "started", "dedupe_speakers": request.dedupe_speakers}
-
-
-def _require_review_restart_book(request):
-    from book_state_transaction import get_book_operation_token
-    if not request.book_token or request.book_token != get_book_operation_token(DATA_DIR):
-        raise AppError(409, (
-            'The book changed or Start over was not confirmed. '
-            'Review the current book and confirm again; saved progress was preserved.'),
-            key='safety.review.restart_book_changed')
-
-
-def discard_review_progress(output_path):
-    """Retire review-owned progress only; never rewrite the current script."""
-    from completed_review_receipt import get_review_progress_paths, remove_completed_review_receipt
-    from review_startup import event
-    checkpoint_path = get_review_progress_paths(output_path)[0]
-    checkpoint_discarded = False
-    try:
-        with file_lock(checkpoint_path):
-            remove_generation_shard_checkpoint(checkpoint_path, locked=True)
-            checkpoint_discarded = True
-            remove_completed_review_receipt(output_path)
-    except Exception as error:
-        event('checkpoint_discard_failed', error=error)
-        if checkpoint_discarded:
-            raise AppError(409, (
-                "The review checkpoint was discarded, but the completed-review receipt was kept "
-                "because it could not be removed; the new review didn't start. The script and edits "
-                "were kept. Enable the option to review again even if nothing changed, then "
-                "Start Review to begin from batch 1."), key='error.review.restart_receipt_discard_failed') from error
-        raise AppError(409, (
-            "Review checkpoint cleanup failed; some progress may already have been discarded. "
-            "The completed-review receipt, script and edits were kept, and the new review didn't "
-            "start. Check the review log before retrying; progress may need further cleanup "
-            "before starting from batch 1."),
-            key='error.review.restart_discard_failed') from error
-    event('checkpoint_discarded')
-
-
-def _schedule_review_start(background_tasks, request, command, claim_id):
-    if not request.start_over:
-        return register_claimed_background_task(background_tasks, 'review', claim_id,
-            _run_review_worker, command, 'review', REVIEW_STARTUP.get())
-    progress_discarded = False
-    try:
-        with ensure_book_state(DATA_DIR):
-            _require_review_restart_book(request)
-            _require_published_script()
-            discard_review_progress(SCRIPT_PATH)
-            progress_discarded = True
-            return register_claimed_background_task(background_tasks, 'review', claim_id,
-                _run_review_worker, command, 'review', REVIEW_STARTUP.get())
-    except BaseException as error:
-        if progress_discarded and isinstance(error, Exception):
-            from review_startup import event
-            event('restart_registration_failed', error=error)
-            if isinstance(error, HTTPException) and error.detail == 'Task reservation is no longer active':
-                raise AppError(error.status_code, (
-                    "Review progress (checkpoint and completed-review receipt) was discarded, but "
-                    "the new review didn't start because its task reservation is no longer active. "
-                    "The script and edits were kept. Start Review to begin from batch 1."),
-                    key='error.review.restart_reservation_lost') from error
-            raise AppError(error.status_code if isinstance(error, HTTPException) else 500, (
-                "Review progress (checkpoint and completed-review receipt) was discarded, but the "
-                "new review didn't start because its background task could not be registered. "
-                "The script and edits were kept. Check the review log, then Start Review to begin "
-                "from batch 1."), key='error.review.restart_start_failed') from error
-        raise
-
-@router.post("/api/review_script_contextual")
-async def review_script_contextual(request: ContextualReviewRequest, background_tasks: BackgroundTasks):
-    return await asyncio.to_thread(_with_review_startup, "review", _with_review_admission, _start_contextual_review, request, background_tasks)
-
-
-def _start_contextual_review(request, background_tasks, claim_id):
-
-    context_mode, window_size = get_validated_context_setting(
-        request.context_mode, request.window_size, DEFAULT_CONTEXT_ENTRIES)
-    entries = []
-    total_entries = 0
-    try:
-        with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
-            loaded_entries = load_bounded(f, max_depth=SCRIPT_MAX_JSON_DEPTH)
-        if not isinstance(loaded_entries, list):
-            raise ValueError("Annotated script must be a bounded JSON list")
-        entries = loaded_entries
-        total_entries = len(loaded_entries)
-    except (json.JSONDecodeError, ValueError, OSError, RecursionError) as e:
-        _warn_corrupted_json("script", SCRIPT_PATH, "estimated_calls will read 0", e)
-        total_entries = 0
-
-    review_batch_size = 25
-    estimated_calls = ceil(total_entries / review_batch_size) if total_entries else 0
-    try:
-        cfg = load_app_config(CONFIG_PATH)
-        generation = cfg.get("generation") or {}
-        review_batch_size, _ = get_review_batching(generation)
-        if entries:
-            estimated_calls = len(get_review_entry_windows(entries, generation))
-    except (ValueError, TypeError, RecursionError) as e:
-        _warn_corrupted_json("config", CONFIG_PATH, "using default review batching", e)
-    cmd = [sys.executable, "-u", "review_script.py"]
-    if context_mode == CONTEXT_MODE_CHARS:
-        cmd += ["--context-chars", str(window_size)]
-    else:
-        cmd += ["--context-window", str(window_size)]
-    cmd += get_review_force_args(request.force_review or request.start_over)
-    if request.dedupe_speakers:
-        cmd += ["--dedupe-speakers", "--remap-voice-config", VOICE_CONFIG_PATH,
-                "--alias-registry", CHARACTER_ALIASES_PATH]
-    _schedule_review_start(background_tasks, request, cmd, claim_id)
-    return {
-        "status": "started",
-        "mode": "contextual",
-        "window_size": window_size,
-        "context_mode": context_mode,
-        "batch_size": review_batch_size,
-        "total_entries": total_entries,
-        "estimated_calls": estimated_calls,
-        "dedupe_speakers": request.dedupe_speakers,
-    }
-
-
-@router.post("/api/review_script/cancel")
-async def review_script_cancel():
-    return _cancel_task("review", "No script review is currently running.", "Script review process already exited.")
-
-
-@router.post("/api/review_script/pause")
-async def review_script_pause():
-    return _pause_task("review", "No script review is currently running.",
-                        "Script review is starting up, retry in a moment.",
-                        "Script review")
-
-
-@router.post("/api/review_script/resume")
-async def review_script_resume():
-    return _resume_task("review", "No script review is currently running.",
-                         "Script review")
-
-
-@router.post("/api/find_nicknames")
-async def find_nicknames_endpoint(background_tasks: BackgroundTasks):
-    """Scan the working script for character nicknames/aliases and write character_aliases.json."""
-    return await asyncio.to_thread(_with_published_script, _start_find_nicknames, background_tasks)
-
-
-def _start_find_nicknames(background_tasks):
-    # nicknames runs the LLM, so it must claim the GPU lock (this also guards
-    # against a duplicate start, replacing the old running-flag check).
-    cmd = [sys.executable, "-u", "find_nicknames.py",
-           "--aliases-file", CHARACTER_ALIASES_PATH, "--append"]
-    schedule_claimed_background_task(background_tasks, "nicknames", _run_published_script_process, cmd, "nicknames")
-    return {"status": "started"}
-
-
-@router.post("/api/find_nicknames/cancel")
-async def find_nicknames_cancel():
-    return _cancel_task("nicknames", "No nickname discovery is currently running.", "Nickname discovery already exited.")
-
-
-@router.post("/api/find_nicknames/pause")
-async def find_nicknames_pause():
-    return _pause_task("nicknames", "No nickname discovery is currently running.",
-                        "Nickname discovery is starting up, retry in a moment.",
-                        "Nickname discovery")
-
-
-@router.post("/api/find_nicknames/resume")
-async def find_nicknames_resume():
-    return _resume_task("nicknames", "No nickname discovery is currently running.",
-                         "Nickname discovery")
-
-
-@router.get("/api/character_aliases")
-async def get_character_aliases(include_reasons: bool = False):
-    """Return the current alias map { alias: canonical }."""
-    with translate_book_storage_errors():
-        if include_reasons:
-            try:
-                return await asyncio.to_thread(_get_alias_editor)
-            except (OSError, ValueError):
-                # A busy or unrecovered book cannot supply evidence. The flat
-                # registry is independent and still safe to read as usual.
-                return {'aliases': _get_visible_aliases(), 'discovered_aliases': []}
-        return _get_visible_aliases()
-
-
-def _get_visible_aliases():
-    # The page saves the whole map back, so an unreadable one must not look empty.
-    aliases = safe_load_json(CHARACTER_ALIASES_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
-    if not isinstance(aliases, dict):
-        return {}
-    # Hide identity rows (NAME -> NAME) — they're inert and only clutter the editor.
-    # Exact-match only, so a legitimate case-fix alias (kenji -> KENJI) stays visible.
-    return {k: v for k, v in aliases.items()
-            if isinstance(k, str) and isinstance(v, str) and k.strip() != v.strip()}
-
-
-def _get_alias_editor():
-    with ensure_book_state(DATA_DIR, timeout=0, recover=False), file_lock(CHARACTER_ALIASES_PATH, timeout=0):
-        aliases = _get_visible_aliases()
-        saved = get_alias_reasons(CHARACTER_ALIASES_PATH, aliases)
-        discoveries = []
-        if saved:
-            entries = safe_load_json(SCRIPT_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, default=[])
-            key = get_nickname_book_key(DATA_DIR, SCRIPT_PATH, entries) if entries else None
-            if key:
-                discoveries = [dict(variant=variant, canonical=row['canonical'], evidence=row['evidence'])
-                               for variant, row in saved.items() if row.get('book') == key]
-        return {'aliases': aliases, 'discovered_aliases': discoveries}
-
-
-@router.post("/api/character_aliases")
-async def save_character_aliases(aliases: Dict[str, str]):
-    """Overwrite the alias map (lets the user correct discovered nicknames before review)."""
-    with alias_registry_admission(DATA_DIR):
-        cleaned = {k: v for k, v in aliases.items()
-                   if get_normalized_speaker_label(k) and get_normalized_speaker_label(v)}
-        with file_lock(CHARACTER_ALIASES_PATH):
-            try:
-                previous = _get_visible_aliases()
-            except (OSError, ValueError, RecursionError) as error:
-                logger.warning('Could not prune nickname reasons (%s)', type(error).__name__)
-                previous = None
-            try:
-                cleaned = get_saveable_alias_graph(cleaned, previous=previous)
-            except ValueError as error:
-                raise HTTPException(status_code=400, detail=str(error)) from error
-            # Prune first so a crash cannot leave evidence for a removed pair.
-            # Check the old map too in case an earlier prune failed.
-            if previous is not None:
-                try:
-                    unchanged = {k: v for k, v in cleaned.items() if previous.get(k) == v}
-                    save_alias_reasons(CHARACTER_ALIASES_PATH, unchanged)
-                except (OSError, ValueError, RecursionError) as error:
-                    logger.warning('Could not prune nickname reasons (%s)', type(error).__name__)
-            atomic_json_write(cleaned, CHARACTER_ALIASES_PATH, allow_nonatomic_fallback=False)
-    return {"status": "saved", "count": len(cleaned)}
-
-
-class CastListBuildRequest(BaseModel):
-    strip_front_matter: bool = True
-    incremental: Optional[StrictBool] = None
-    source_chars: Optional[int] = Field(default=None, ge=1, le=1200000, strict=True)
-    max_tokens: Optional[int] = Field(default=None, gt=0, strict=True)
-
-
-def build_cast_list_command(input_file, path, settings, strip_front_matter=True):
-    from cast_list_settings import get_cast_list_cli_args
-    # path was keyed by captured source bytes; the child refuses a later edit.
-    command = [sys.executable, "-u", "cast_list.py", input_file, "--out", path,
-               "--source-sha256", Path(path).stem, *get_cast_list_cli_args(settings)]
-    if not strip_front_matter:
-        command.append("--no-strip-front-matter")
-    return command
-
-
-class CastListUpdate(BaseModel):
-    cast: List[Dict[str, Any]] = Field(max_length=2000)
-
-
-def get_current_cast_list_target():
-    """-> (input file, its cast-list path) for the book selected on the Script tab."""
-    state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
-    input_file = state.get("input_file_path") if isinstance(state, dict) else None
-    if not input_file or not os.path.isfile(input_file):
-        raise AppError(400, 'No input file selected', key='error.generation.no_input')
-    return input_file, get_cast_list_path(input_file, DATA_DIR)
-
-
-@router.post("/api/cast_list/build")
-async def build_cast_list_endpoint(background_tasks: BackgroundTasks,
-                                   request: Optional[CastListBuildRequest] = None):
-    """Ask the model for everyone who speaks in the selected book, unnamed people
-    included, and save it where generation will find it (#653)."""
-    input_file, path = await asyncio.to_thread(get_current_cast_list_target)
-    settings = await asyncio.to_thread(resolve_cast_build_settings, request)
-    cmd = build_cast_list_command(input_file, path, settings,
-                                  request.strip_front_matter if request is not None else True)
-    schedule_claimed_background_task(background_tasks, "cast_list", run_process, cmd, "cast_list")
-    return {"status": "started"}
-
-
-@router.post("/api/cast_list/cancel")
-async def cast_list_cancel():
-    return _cancel_task("cast_list", "No cast list is being built.", "Cast list build already exited.")
-
-
-def get_saved_cast_identity_collisions(document):
-    """Review rows for a saved cast, or [] when generation would refuse the file.
-
-    The editor still shows a saved file generation would refuse, so a refusal
-    here means only that there is no collision report to add (#2468)."""
-    from three_pass_generate import get_cast_from_data
-    try:
-        return get_cast_from_data(document)["identity_collisions"]
-    except (TypeError, ValueError):
-        return []
-
-
-def get_current_cast_list():
-    _, path = get_current_cast_list_target()
-    document = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default=None, raise_on_recursion=True)
-    if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
-        return {"cast": None}
-    provenance = document.get("provenance") or {}
-    result = {"cast": document["cast"], "count": len(document["cast"]),
-              "written": provenance.get("edited") or provenance.get("written"),
-              "edited": bool(provenance.get("edited"))}
-    collisions = get_saved_cast_identity_collisions(document)
-    if collisions:
-        result["identity_collisions"] = collisions
-    return result
-
-
-@router.get("/api/cast_list")
-async def get_cast_list():
-    """Return the selected book's cast list, or {"cast": null} if absent.
-
-    Includes identity_collisions when validation reports accent-fold conflicts.
-    """
-    with translate_book_storage_errors():
-        return await asyncio.to_thread(get_current_cast_list)
-
-
-def save_current_cast_list(update: CastListUpdate):
-    from three_pass_generate import get_cast_alias_pairs
-    _, path = get_current_cast_list_target()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    try:
-        # Read the provenance being carried forward under the same lock as the
-        # write, or a delete or build between them is overwritten by stale data.
-        with file_lock(path):
-            previous = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
-            provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
-            provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-            collisions = save_cast_list(path, update.cast, provenance, lock=False, kept=get_cast_alias_pairs(previous))
-    except (ValueError, RecursionError) as exc:
-        raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc
-    result = {"status": "saved", "count": len(update.cast)}
-    if collisions:
-        result["identity_collisions"] = collisions
-    return result
-
-
-@router.post("/api/cast_list")
-async def save_cast_list_endpoint(update: CastListUpdate):
-    """Save a hand-edited cast list that passes generation validation.
-
-    Includes identity_collisions when validation reports accent-fold conflicts.
-    """
-    return await asyncio.to_thread(save_current_cast_list, update)
-
-
-def delete_current_cast_list():
-    _, path = get_current_cast_list_target()
-    if not os.path.isfile(path):
-        return {"status": "deleted"}
-    with file_lock(path):
-        Path(path).unlink(missing_ok=True)
-    return {"status": "deleted"}
-
-
-@router.delete("/api/cast_list")
-async def delete_cast_list():
-    return await asyncio.to_thread(delete_current_cast_list)
-
-
-@router.post("/api/review_script/batch/start")
-async def review_script_batch_start(request: BatchReviewRequest, background_tasks: BackgroundTasks):
-    """Review multiple saved scripts from the Scripts library, in place.
-    A shared alias registry keeps merged character names consistent across the batch."""
-    return await asyncio.to_thread(_with_review_startup, "batch_review", _start_batch_review, request, background_tasks)
-
-
-def get_unique_batch_script_names(names):
-    """Deduplicate requested books by their canonical saved destination.
-
-    ``secure_filename`` and platform case/inode aliasing can map several names
-    onto one saved-book file. Counting them separately would review the same
-    file twice and double-count its changes. The first spelling is kept so
-    user-facing messages do not change.
-    """
-    unique = []
-    seen = set()
-    for name in dict.fromkeys(names):
-        safe_name = secure_filename(name)
-        destination = (get_saved_book_destination_path(os.path.join(SCRIPTS_DIR, f"{safe_name}.json"))
-                       if safe_name else None)
-        if destination is not None and destination in seen:
-            continue
-        if destination is not None:
-            seen.add(destination)
-        unique.append(name)
-    return unique
-
-
-def _start_batch_review(request, background_tasks):
-    dedupe, discover, bidirectional = _resolve_batch_review_options(request)
-    effective_options = {"bidirectional": bidirectional,
-                         "find_nicknames": discover, "dedupe_speakers": dedupe}
-    check_global_gpu_lock("batch_review")
-    if not request.script_names:
-        raise HTTPException(status_code=400, detail="No scripts selected.")
-    raise_if_saved_book_journal_invalid(SCRIPTS_DIR)
-
-    _, window = get_validated_context_setting(
-        CONTEXT_MODE_ENTRIES, request.context_window, 0, minimum=0)
-
-    names = get_unique_batch_script_names(request.script_names)
-    total = len(names)
-    pending = {
-        "tasks": [{"name": name, "status": "pending"} for name in names],
-        "current_task_idx": -1, "current_pass": None,
-        "totals_fwd": _new_review_totals(), "totals_bwd": _new_review_totals(),
-        "aliases_fwd": [], "aliases_bwd": [], "diff_pool": {"text": [], "speaker": []},
-        "logs": [], "artifacts": [], "start_time": None, "run_id": None,
-    }
-
-    def _run():
-        with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
-            pass
-        state = process_state["batch_review"]
-        prefix = "bidirectional " if bidirectional else ""
-        _init_batch_state(state,
-                          [f"Starting {prefix}batch review of {total} script(s)..."],
-                          pending["tasks"])
-
-        # One full on-disk log for the whole batch (in-memory list is a capped tail)
-        log_path = _init_task_log("batch_review")
-
-        # One shared registry for the whole batch so canonical names align across books
-        registry_path = CHARACTER_ALIASES_PATH if dedupe else None
-        source_paths = []
-
-        def _process_book_unlocked(i: int, name: str, tag: str = "") -> bool:
-            """Discover + review one book in place. Returns False to stop the batch (cancel)."""
-            state["current_task_idx"] = i
-            orig_status = state["tasks"][i].get("status")
-            state["tasks"][i]["status"] = "running"
-            state["tasks"][i].pop("failure_message", None)
-            state["tasks"][i].pop("failure_kind", None)
-
-            safe_name = secure_filename(name)
-            if not safe_name:
-                state["logs"].append(f"--- [{i+1}/{total}]{tag} Skipping — invalid name: {name} ---")
-                state["tasks"][i]["status"] = "failed"
-                return True
-            script_path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-            if not os.path.exists(script_path):
-                state["logs"].append(f"--- [{i+1}/{total}]{tag} Skipping — not found: {name} ---")
-                state["tasks"][i]["status"] = "failed"
-                return True
-
-            # Rewriting a saved script that is also the active source would
-            # invalidate the active book's identity and could discard edits.
-            # Refuse before discovery, checkpoints, or voice settings change;
-            # the child rechecks under the publication lock.
-            from script_selection_binding import saved_script_is_active_source
-            try:
-                with ensure_book_state(DATA_DIR):
-                    active_source = saved_script_is_active_source(DATA_DIR, script_path)
-            except (OSError, ValueError, TimeoutError):
-                state['logs'].append(f'[{i+1}]{tag} Cannot verify active book; {name} was not reviewed.')
-                state['tasks'][i]['status'] = 'failed'
-                return True
-            if active_source:
-                state['logs'].append(f'[{i+1}]{tag} {name} is currently loaded; switch books before reviewing it.')
-                state['tasks'][i]['status'] = 'failed'
-                return True
-
-            state["logs"].append(f"--- [{i+1}/{total}]{tag} Reviewing '{name}' ---")
-            if script_path not in source_paths:
-                source_paths.append(script_path)
-
-            # Optional nickname discovery first, accumulating into the shared series registry
-            if discover and registry_path:
-                state["logs"].append(f"[{i+1}]{tag} Discovering nicknames...")
-                nick_cmd = [
-                    sys.executable, "-u",
-                    os.path.join(BASE_DIR, "find_nicknames.py"),
-                    "--input", script_path,
-                    "--aliases-file", registry_path,
-                    "--append",
-                ]
-                nick_rc, nick_lines = _stream_subprocess_to_logs(nick_cmd, BASE_DIR, state, log_prefix=f"[{i+1}] ", log_file=log_path)
-                if state.get("cancel"):
-                    state["tasks"][i]["status"] = "cancelled"
-                    return False
-                if nick_rc != 0:
-                    state["tasks"][i]["status"] = "failed"
-                    state["logs"].append(f"[{i+1}]{tag} Nickname discovery failed (exit {nick_rc}): {name}")
-                    return True
-                new_aliases = _extract_new_aliases(nick_lines)
-                if new_aliases:
-                    state["tasks"][i]["aliases_found"] = new_aliases
-                    bucket = state["aliases_bwd"] if tag == " [bwd]" else state["aliases_fwd"]
-                    for a in new_aliases:
-                        bucket.append({**a, "book": name})
-                    state["logs"].append(
-                        f"[{i+1}]{tag} New alias(es): " +
-                        ", ".join(f"'{a['variant']}' -> '{a['canonical']}'" for a in new_aliases)
-                    )
-
-            # Ordinary retries keep their checkpoint: the child validates its
-            # execution and input identity (including --review-pass) before
-            # resuming, and discards a checkpoint it cannot bind. Only an
-            # explicit Start over retires progress before model work.
-            if request.start_over and tag != " [bwd]":
-                discard_review_progress(script_path)
-
-            cmd = [
-                sys.executable, "-u",
-                os.path.join(BASE_DIR, "review_script.py"),
-                "--input", script_path,
-                "--output", script_path,
-            ]
-            if window > 0:
-                cmd += ["--context-window", str(window)]
-            cmd += get_review_force_args(request.force_review or request.start_over, backward=tag == " [bwd]")
-            if dedupe:
-                cmd += ["--dedupe-speakers", "--alias-registry", registry_path]
-                companion = os.path.join(SCRIPTS_DIR, f"{safe_name}.voice_config.json")
-                if os.path.exists(companion):
-                    cmd += ["--remap-voice-config", companion]
-
-            rc, own_lines = _stream_subprocess_to_logs(cmd, BASE_DIR, state, log_prefix=f"[{i+1}] ", log_file=log_path)
-
-            if state.get("cancel"):
-                state["tasks"][i]["status"] = "cancelled"
-                return False
-            elif rc == 0:
-                # Bidirectional runs review each book twice (forward, then backward); keep
-                # each pass's stats/diffs separate so the per-book breakdown doesn't lose
-                # the first pass's results when the second pass overwrites them.
-                pass_key = "bwd" if tag == " [bwd]" else "fwd"
-                stats = _extract_review_stats(own_lines)
-                if stats is None:
-                    # rc == 0 but the summary line is missing/malformed - we
-                    # genuinely don't know whether this book finished cleanly
-                    # or hit a VRAM abort with no recorded summary. Treat as
-                    # incomplete rather than silently calling it "done".
-                    state["tasks"][i]["status"] = "incomplete"
-                elif _review_is_incomplete(stats):
-                    # The reviewer bailed out early to avoid an OOM; entries past the
-                    # abort point or failed batches were left unreviewed, and a checkpoint
-                    # may remain on disk for a future resume. Don't report this book as done.
-                    state["tasks"][i]["status"] = "incomplete"
-                elif tag == " [bwd]" and orig_status != "done":
-                    state["tasks"][i]["status"] = orig_status
-                else:
-                    state["tasks"][i]["status"] = "done"
-                if stats:
-                    state["tasks"][i][f"stats_{pass_key}"] = stats
-                    totals = state["totals_bwd"] if tag == " [bwd]" else state["totals_fwd"]
-                    combined = _combine_pass_stats(totals, stats)
-                    combined['books_done'] = totals['books_done'] + 1
-                    totals.update(combined)
-                    state["logs"].append(_format_book_summary(i, total, tag, name, stats))
-                else:
-                    # The subprocess exited 0 but its "Review complete: X -> Y
-                    # entries" summary line wasn't found - surface this rather
-                    # than silently recording no stats for an otherwise "done" book.
-                    state["logs"].append(
-                        f"[{i+1}]{tag} Warning: '{name}' finished but no summary "
-                        "stats were found in its output."
-                    )
-                highlights = _extract_diff_highlights(own_lines)
-                failures = _extract_failed_sections(own_lines)
-                if failures["sections"]:
-                    state["tasks"][i][f"failures_{pass_key}"] = failures
-                if highlights["text_rewrites"] or highlights["speaker_changes"]:
-                    state["tasks"][i][f"diffs_{pass_key}"] = highlights
-                    state["diff_pool"] = get_batch_review_highlights({
-                        "text": state["diff_pool"]["text"] + [
-                            {**item, "book": name} for item in highlights["text_rewrites"]],
-                        "speaker": state["diff_pool"]["speaker"] + [
-                            {**item, "book": name} for item in highlights["speaker_changes"]],
-                    })
-            else:
-                state["tasks"][i]["status"] = "failed"
-                failure = _extract_review_failure(own_lines)
-                if failure:
-                    state["tasks"][i]["failure_message"] = failure["message"]
-                    if failure["kind"]:
-                        state["tasks"][i]["failure_kind"] = failure["kind"]
-                state["logs"].append(f"[{i+1}]{tag} Failed (exit {rc}): {name}")
-            return True
-
-        def _process_book(i: int, name: str, tag: str = "") -> bool:
-            # The batch owns its destination for its entire lifetime. The
-            # child takes the short-lived saved-book and file locks at commit
-            # and refuses if its exact input changed during inference.
-            return _process_book_unlocked(i, name, tag)
-
-        # Forward pass (reading order)
-        state["current_pass"] = "fwd"
-        if bidirectional:
-            state["logs"].append("=== Forward pass (reading order) ===")
-        for i, name in enumerate(names):
-            if state["cancel"]:
-                state["logs"].append("Batch review cancelled.")
-                break
-            if not _process_book(i, name, tag=" [fwd]" if bidirectional else ""):
-                break
-
-        state["logs"].append(_format_pass_summary(
-            "Forward pass" if bidirectional else "Batch review",
-            state["totals_fwd"], state["aliases_fwd"], show_aliases=discover))
-
-        # Backward pass — re-scan from the end so early books get discovery seeded with the
-        # now-complete series registry (catches references that only resolve later in the series).
-        if bidirectional and not state["cancel"]:
-            state["logs"].append("=== Backward pass (hindsight: re-scanning from the end) ===")
-            state["current_pass"] = "bwd"
-            for i in range(total - 1, -1, -1):
-                if state["cancel"]:
-                    state["logs"].append("Batch review cancelled.")
-                    break
-                forward_task = state["tasks"][i]
-                if (forward_task.get("status") != "done" or not forward_task.get("stats_fwd")):
-                    state["logs"].append(
-                        f"[{i+1}/{total}] [bwd] Skipping hindsight pass: {names[i]} has no verified complete forward review.")
-                    continue
-                if not _process_book(i, names[i], tag=" [bwd]"):
-                    break
-
-            state["logs"].append(_format_pass_summary(
-                "Backward pass (hindsight)", state["totals_bwd"], state["aliases_bwd"], show_aliases=discover))
-
-            overall_totals = _combine_pass_totals(state)
-            overall_aliases = state["aliases_fwd"] + state["aliases_bwd"]
-            state["logs"].append(_format_pass_summary("Overall", overall_totals, overall_aliases, show_aliases=discover))
-
-        report_path = _write_batch_review_report(state, names, bidirectional, discover)
-        if report_path:
-            state["artifacts"].append({
-                "artifact_path": report_path,
-                "kind": "batch_review_report",
-                "source_paths": source_paths,
-                "config_path": CONFIG_PATH,
-            })
-            state["logs"].append(f"Wrote batch review report: {os.path.relpath(report_path, ROOT_DIR)}")
-
-        state["running"] = False
-        incomplete_count = sum(1 for task in state["tasks"] if task.get("status") == "incomplete")
-        if incomplete_count:
-            state["logs"].append(
-                f"Batch review finished with {incomplete_count} incomplete "
-                f"book(s); re-run those reviews to finish them.")
-        else:
-            state["logs"].append("Batch review finished.")
-
-    destinations = [os.path.join(SCRIPTS_DIR, f"{secure_filename(name)}.json")
-                    for name in names if secure_filename(name)]
-    trace = REVIEW_STARTUP.get()
-    def traced_run():
-        return trace.call('worker', _run) if trace else _run()
-    claim_id = reserve_background_task('batch_review', saved_destinations=destinations)
-    try:
-        with contextlib.ExitStack() as admission:
-            if request.start_over:
-                admission.enter_context(ensure_book_state(DATA_DIR))
-                _require_review_restart_book(request)
-            register_claimed_background_task(background_tasks, 'batch_review', claim_id,
-                                            _run_claimed_background_task, 'batch_review', traced_run)
-    except BaseException:
-        release_gpu_task_claim('batch_review', claim_id, pending_only=True)
-        raise
-    # BackgroundTasks starts after the response. Publish one coherent new-run
-    # view here so polling cannot pair new options with the previous tasks.
-    process_state["batch_review"].update(pending, **effective_options)
-    return {"status": "started", "task_count": total, **effective_options}
-
-
-
-
-@router.post("/api/review_script/batch/cancel")
-async def review_script_batch_cancel():
-    return _batch_cancel_helper("batch_review")
-
-
-@router.post("/api/review_script/batch/pause")
-async def review_script_batch_pause():
-    return _pause_task("batch_review", "No batch review is currently running.",
-                        "Batch review is starting up, retry in a moment.",
-                        "Batch review")
-
-
-@router.post("/api/review_script/batch/resume")
-async def review_script_batch_resume():
-    return _resume_task("batch_review", "No batch review is currently running.",
-                         "Batch review")
-
-
-class BatchScriptTask(BaseModel):
-    filename: str  # filename inside uploads/
-    first_person_narrator: Optional[str] = None
-    # This book's choice for whole-bracket paragraphs (#2808); absent is narration.
-    bracket_roles: Optional[BracketRolesChoice] = Field(default=None, exclude_if=lambda value: value is None)
-    model_system: StrictBool = Field(default=False, exclude_if=lambda value: not value)
-
-class BatchScriptRequest(BaseModel):
-    tasks: List[BatchScriptTask] = Field(max_length=MAX_SCRIPT_BATCH_ITEMS)
-    collision_policy: Literal["cancel", "version", "replace"] = "cancel"
-    strip_front_matter: bool = True
-    literal_source_preserving: StrictBool = False
-    # Build a whole-book cast list for each book that has none before
-    # generating it (#653). Off by default: one extra request per book.
-    build_cast_lists: bool = False
-    cast_list_settings: Optional[CastListBuildRequest] = None
-
-
-@router.post("/api/generate_script/batch/preflight")
-async def generate_script_batch_preflight(request: BatchScriptRequest):
-    if not request.tasks:
-        raise HTTPException(status_code=400, detail="No files provided.")
-    def preflight():
-        config = load_app_config(CONFIG_PATH)
-        jobs = get_batch_script_request_jobs(request, config)
-        active_jobs = [job for job in jobs if job["output_action"] != "skip"]
-        if active_jobs:
-            _validate_saved_script_prompts(config)
-        try:
-            return build_batch_script_preflight(active_jobs, config=config)
-        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
-            _validate_saved_script_prompts_for_format_error(config, exc)
-            raise
-    try:
-        return await asyncio.to_thread(preflight)
-    except (ValueError, OSError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-_batch_destination_lock = threading.Lock()
-
-
-@contextlib.contextmanager
-def ensure_batch_script_output(job, state):
-    """Recheck collision policy while holding the library writer's claim."""
-    candidate = job["output_path"]
-    while True:
-        # Save As takes the library journal before the output lock. Reserve
-        # this destination first so it cannot wait on us while the replacement
-        # child needs that journal to commit. Recheck the collision as usual.
-        with contextlib.ExitStack() as claim:
-            if job.get("collision_policy") == "replace":
-                # Serialize entry only, so sibling workers can still generate different books together.
-                with _batch_destination_lock:
-                    if state.get("cancel"):  # a sibling may have waited up to 10 seconds here (#3912)
-                        yield None
-                        return
-                    claim.enter_context(ensure_saved_book_destination_available(candidate))
-            # Recover any interrupted saved-book journal before resolving
-            # collisions or starting generation, then release the journal so
-            # sibling workers and library operations stay unblocked.
-            with ensure_saved_book_state(DATA_DIR, Path(candidate).parent):
-                pass
-            claim.enter_context(file_lock(candidate))
-            if state.get("cancel"):
-                yield None
-                return
-            resolved, action = _resolve_batch_output_path(
-                candidate, job.get("collision_policy", "cancel"),
-                job.get("other_outputs", ()))
-            if action == "skip":
-                state["logs"].append(
-                    f"[{job['index'] + 1}] Skipping — saved script "
-                    f"'{os.path.basename(candidate)}' now exists.")
-                # "skipped" tells the worker the policy skipped the book; None
-                # stays reserved for a cancellation, which the worker maps to
-                # its own status (#2201).
-                yield "skipped"
-                return
-            if resolved == candidate:
-                validate_generation_output_path(job["input_path"], candidate)
-                yield {**job, "output_path": candidate, "backup_output": action == "backup",
-                       "safe_stem": os.path.splitext(os.path.basename(candidate))[0]}
-                return
-        # Acquire the new name's own lock before trusting its availability.
-        candidate = resolved
-
-
-def _run_batch_script_job(job, state, log_path, total):
-    index = job["index"]
-    try:
-        with ensure_batch_script_output(job, state) as prepared:
-            if prepared is None:
-                state["tasks"][index]["status"] = (
-                    "cancelled" if state.get("cancel") else "failed")
-                return
-            if prepared == "skipped":
-                # The collision policy skipped this book before generation; it was
-                # never attempted, so it is not a failure (#2201).
-                state["tasks"][index]["status"] = "skipped"
-                return
-            _run_claimed_batch_script_job(prepared, state, log_path, total)
-    except Exception as error:
-        # A worker that raises (e.g. the subprocess could not be started) left
-        # its row "running" forever and only the first future's error reached
-        # the log, because the loop stops at the first future.result() raise
-        # (#2271). Terminal state and a per-book log line belong to the worker
-        # itself so every failure is reported and the book is never left live.
-        task = state["tasks"][index]
-        if task.get("status") == "done":
-            # The book was already generated and saved; a later cleanup failure
-            # must not deny that published success, but it must not vanish
-            # either. Keep the row and report the error for the run.
-            state["logs"].append(
-                f"[{index + 1}] Cleanup failed after "
-                f"'{task.get('saved_as', job['safe_stem'])}' was saved: {error}")
-        else:
-            # A real exception is a failure even while a cancel is in flight:
-            # the run history records the error as failed, so the row must
-            # agree, and the error is always logged (#2271).
-            task["status"] = "failed"
-            state["logs"].append(
-                f"[{index + 1}] Failed: {job['filename']} — {error}")
-        raise
-
-
-def ensure_batch_dispatch_sizing(job, state, directory):
-    # The output claim can move to a new version after pool sizing. Reopen
-    # that output's checkpoint and the source before starting this worker.
-    config = load_app_config(CONFIG_PATH)
-    config_digest = get_batch_config_digest(config)
-    if config_digest != job.get("dispatch_config_sha256", config_digest):
-        raise ValueError("Batch generation settings changed after pool sizing. Run preflight again.")
-    settings = get_script_sizing_settings(config)
-    text, _, identity = _get_validated_batch_source_capture(job)
-    # The library can replace a cast while its book is running. Size and
-    # launch with one private copy selected by the validated raw source digest.
-    library_cast = get_cast_list_path_for_digest(identity[0], DATA_DIR)
-    cast_snapshot = Path(directory, "cast.json")
-    if os.path.isfile(library_cast):
-        shutil.copyfile(library_cast, cast_snapshot)
-    context = job["dispatch_context"]
-    report = get_batch_script_source_preflight(
-        job, text, settings, context, (config.get("generation") or {}).get("context_rescue_windows"), cast_snapshot)
-    reports = [(job["filename"], report)]
-    refusal = output_ceiling_refusal(settings, reports) or unquoted_book_refusal(settings, reports)
-    if refusal:
-        raise ValueError(refusal)
-    if state["workers"] > 1 and report["worst_predicted_tokens"] * state["workers"] > context:
-        raise ValueError("The batch request no longer fits its selected context slot. Run preflight again.")
-    return identity[0], str(cast_snapshot) if cast_snapshot.is_file() else None, config_digest
-
-
-@contextlib.contextmanager
-def ensure_batch_dispatch_source(job, state):
-    """Give the child a private copy of the very bytes sized for this output."""
-    from script_selection_binding import _read_source_snapshot
-    with tempfile.TemporaryDirectory(prefix="batch-source-") as created:
-        # The temp root can be a user's alias. Hand the child the real path of
-        # the directory created here, which its plain-path checks accept.
-        directory = os.path.realpath(created)
-        expected, cast, config_digest = ensure_batch_dispatch_sizing(job, state, directory)
-        digest, raw = _read_source_snapshot(job["input_path"], include_bytes=True)
-        if digest != expected:
-            raise ValueError("Batch source changed after sizing. Run preflight again.")
-        path = Path(directory, "source.txt")
-        path.write_bytes(raw)
-        del raw
-        yield str(path), digest, cast, config_digest
-
-
-def _run_claimed_batch_script_job(job, state, log_path, total):
-    index = job["index"]
-    if state.get("cancel"):
-        state["tasks"][index]["status"] = "cancelled"
-        return
-    state["tasks"][index]["status"] = "running"
-    state["logs"].append(f"--- [{index + 1}/{total}] {job['filename']} ---")
-    env = os.environ.copy()
-    if state.get("run_id"):
-        env["ALEXANDRIA_RUN_ID"] = state["run_id"]
-    with ensure_batch_dispatch_source(job, state) as (source, digest, cast, config_digest):
-        _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest)
-
-
-def save_batch_bracket_choice(job):
-    """Record a published batch book's admitted bracket choice in its .meta.json (#2987).
-
-    Save As and the running snapshot write the same keys, and loading the book
-    restores them. Replacements publish their own metadata in the child. A default
-    choice on a book without metadata writes nothing. Damaged metadata raises
-    ValueError (or RecursionError when nested too deeply) and is left as found.
-    """
-    path = _saved_book_meta_path(job["safe_stem"])
-    roles = get_bracket_roles(job.get("bracket_roles"))
-    model_system = is_model_system_allowed(job)
-    with file_lock(path):
-        try:
-            meta = loads_bounded(Path(path).read_bytes(), max_depth=SCRIPT_MAX_JSON_DEPTH)
-        except FileNotFoundError:
-            meta = None
-        if meta is not None and not isinstance(meta, dict):
-            raise ValueError("Saved book metadata is not an object")
-        updated = {key: value for key, value in (meta or {}).items()
-                   if key not in (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY)}
-        if roles:
-            updated[BRACKET_ROLES_KEY] = roles
-        if model_system:
-            updated[MODEL_SYSTEM_KEY] = True
-        if updated != (meta if meta is not None else {}):
-            atomic_json_write(updated, path, allow_nonatomic_fallback=False)
-
-
-def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest):
-    from script_selection_binding import require_unchanged_source
-    index = job["index"]
-    if job.get("build_cast_list") and cast is None:
-        cast_command = build_cast_list_command(
-            source, get_cast_list_path_for_digest(digest, DATA_DIR),
-            job.get("cast_list_settings") or resolve_cast_build_settings(),
-            job.get("strip_front_matter", True))
-        cast_command.extend(["--source-name", job["filename"], "--batch-config-sha256", config_digest])
-        cast_rc, _ = _stream_subprocess_to_logs(
-            cast_command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
-            log_file=log_path, env=env)
-        if state.get("cancel"):
-            state["tasks"][index]["status"] = "cancelled"
-            return
-        if cast_rc != 0:
-            state["tasks"][index]["status"] = "failed"
-            state["logs"].append(f"[{index + 1}] Cast list failed (exit {cast_rc}); "
-                                 f"not generating {job['filename']} without it.")
-            return
-        # Discovery changed the roster. Recheck the selected checkpoint and
-        # reject a different upload before using this cast or backing up output.
-        current_digest, cast, config_digest = ensure_batch_dispatch_sizing(job, state, Path(source).parent)
-        if current_digest != digest:
-            raise ValueError("Batch source changed during cast discovery. Run preflight again.")
-        if cast is None:
-            raise ValueError("Cast discovery completed without a saved cast list.")
-        require_unchanged_source(job["input_path"], digest)
-    command = build_generate_script_command(
-        job["input_path"], output_path=job["output_path"],
-        strip_front_matter=job.get("strip_front_matter", True),
-        first_person_narrator=job.get("first_person_narrator"),
-        cast_file=cast,
-        cast_aliases=(job.get("cast_list_settings") or {}).get("incremental"),
-        **({"literal_source_preserving": True} if job.get("literal_source_preserving") else {}),
-        bracket_roles=job.get("bracket_roles"),
-        model_system=is_model_system_allowed(job),
-    )
-    command.extend(["--batch-source-snapshot", source, digest,
-                    "--batch-config-sha256", config_digest])
-    if job.get("backup_output"):
-        # The child backs up the saved script only when it publishes the
-        # replacement, so a refused or failed run leaves no extra copy.
-        command.append("--batch-backup-output")
-    rc, _ = _stream_subprocess_to_logs(
-        command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
-        log_file=log_path, env=env)
-    if rc == 0 and not job.get("backup_output"):
-        # A replacement already committed its admitted choice with the script.
-        try:
-            save_batch_bracket_choice(job)
-        except (OSError, ValueError, RecursionError) as error:
-            state["logs"].append(f"[{index + 1}] '{job['safe_stem']}' was saved, but its bracket choice "
-                                 f"was not recorded: {get_path_free_text(error)}")
-    if state.get("cancel"):
-        state["tasks"][index]["status"] = "cancelled"
-    elif rc == 0:
-        state["tasks"][index].update({"status": "done", "saved_as": job["safe_stem"]})
-        state["logs"].append(f"[{index + 1}] Saved as '{job['safe_stem']}' in Scripts library.")
-    else:
-        state["tasks"][index]["status"] = "failed"
-        state["logs"].append(f"[{index + 1}] Failed (exit {rc}): {job['filename']}")
-
-
-def get_prepared_batch_script_jobs(request):
-    """Validate source identities, narrator evidence and sizing off the event loop."""
-    if not request.tasks:
-        raise HTTPException(status_code=400, detail="No files provided.")
-    try:
-        config = load_app_config(CONFIG_PATH)
-        _validate_saved_script_prompts(config)
-        jobs = get_batch_script_request_jobs(request, config)
-        settings = get_script_sizing_settings(config)
-        if getattr(request, "literal_source_preserving", False):
-            settings["literal_source_preserving"] = True
-        context_windows = (config.get("generation") or {}).get("context_rescue_windows")
-        admission = get_three_pass_admission_context(config, settings)
-        context, refusal = admission
-        if refusal:
-            raise ValueError(refusal)
-        prepared = []
-        for job in jobs:
-            if job["output_action"] == "skip":
-                prepared.append(job)
-                continue
-            # The cached text and its identity come from the one
-            # captured record; the recheck below compares the CURRENT
-            # digest-only identity against THAT captured identity, so
-            # an A/B/A edit during preparation refuses before sizing
-            # and dispatch instead of binding B under A.
-            text, normalizations, identity = _capture_and_validate_batch_script_source(job)
-            if get_batch_script_source_identity(job["input_path"]) != identity:
-                raise ValueError(f"Source changed while preparing: {job['filename']}")
-            cached = {"identity": identity, "text": text, "normalizations": normalizations}
-            if not context and settings["chunk_size"] and len(text) > settings["chunk_size"]:
-                context = get_planned_request_context(config)["context"]
-            report, sizing_identity = get_batch_script_sizing(
-                job, text, settings, context, context_windows, get_cast_list_path_for_digest(identity[0], DATA_DIR))
-            cached["preflight"] = {
-                "identity": sizing_identity,
-                "report": {key: value for key, value in report.items() if key != "requests"}}
-            prepared.append({**job, "prepared_source": cached})
-        refusal = three_pass_refusal([job for job in prepared if job["output_action"] != "skip"],
-                                     config=config, settings=settings, admission=(context, None))
-    except (KeyError, IndexError) as exc:
-        _validate_saved_script_prompts_for_format_error(config, exc)
-        raise
-    except OSError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ValueError as exc:
-        _validate_saved_script_prompts_for_format_error(config, exc)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if refusal:
-        raise HTTPException(status_code=400, detail=refusal)
-    return prepared
-
-
-def get_validated_batch_script_narrators(request):
-    return [job["first_person_narrator"] for job in get_prepared_batch_script_jobs(request)]
-
-
-@router.post("/api/generate_script/batch/start")
-async def generate_script_batch_start(request: BatchScriptRequest, background_tasks: BackgroundTasks):
-    """Process multiple text/EPUB files through three_pass_generate.py - the
-    same command single-book generation runs (build_generate_script_command)."""
-    check_global_gpu_lock("batch_script")
-    prepared_jobs = await asyncio.to_thread(get_prepared_batch_script_jobs, request)
-    await asyncio.to_thread(raise_if_saved_book_journal_invalid, SCRIPTS_DIR)
-
-    def _run():
-        with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
-            pass
-        state = process_state["batch_script"]
-        _init_batch_state(state,
-                          [f"Starting batch of {len(request.tasks)} file(s)..."],
-                          [{"filename": t.filename, "status": "pending"} for t in request.tasks])
-
-        # One full on-disk log for the whole batch (in-memory list is a capped tail)
-        log_path = _init_task_log("batch_script")
-
-        jobs = []
-        reserved_outputs = set()
-        for i, task in enumerate(request.tasks):
-            if state["cancel"]:
-                state["logs"].append("Batch cancelled.")
-                break
-            try:
-                input_path = _resolve_batch_script_input(task.filename)
-                output = get_batch_script_output(input_path, i, request.collision_policy, reserved_outputs)
-            except (OSError, ValueError) as exc:
-                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — {exc}")
-                state["tasks"][i]["status"] = "failed"
-                continue
-
-            output_path, safe_stem, action = output["output_path"], output["safe_stem"], output["output_action"]
-            if action == "skip":
-                state["logs"].append(
-                    f"[{i+1}] Skipping — saved script '{safe_stem}' already exists. "
-                    "Choose version or replace explicitly.")
-                # A policy skip never attempted the book, so it is neither a
-                # failure nor a cancellation (#2201); reporting it as failed
-                # made a re-run of a finished batch read as N failures with
-                # checkpoints that do not exist.
-                state["tasks"][i]["status"] = "skipped"
-                continue
-            if action == "version" and request.collision_policy == "replace":
-                state["logs"].append(
-                    f"[{i+1}] '{task.filename}' shares an output with another book in this batch — "
-                    f"writing '{os.path.basename(output_path)}' instead of replacing.")
-
-            reserved_outputs.add(output_path)
-            jobs.append({"index": i, "filename": task.filename, "input_path": input_path,
-                         "output_path": output_path, "safe_stem": safe_stem,
-                         "strip_front_matter": request.strip_front_matter,
-                         "build_cast_list": request.build_cast_lists,
-                         "cast_list_settings": prepared_jobs[i]["cast_list_settings"],
-                         **({"literal_source_preserving": True} if getattr(request, "literal_source_preserving", False) else {}),
-                         "first_person_narrator": prepared_jobs[i]["first_person_narrator"],
-                         **({MODEL_SYSTEM_KEY: True} if prepared_jobs[i].get(MODEL_SYSTEM_KEY) else {}),
-                         **({"bracket_roles": prepared_jobs[i]["bracket_roles"]}
-                            if prepared_jobs[i].get("bracket_roles") else {}),
-                         "prepared_source": prepared_jobs[i].get("prepared_source"),
-                         "collision_policy": output["collision_policy"]})
-
-        jobs = [{**job, "other_outputs": tuple(
-                    path for path in reserved_outputs if path != job["output_path"])}
-                for job in jobs]
-        if jobs and not state.get("cancel"):
-            config = load_app_config(CONFIG_PATH)
-            llm = get_active_llm_config(config)
-            _, _, settings_message = ensure_ideal_settings(
-                config.get("llm_mode", "local"), llm.get("base_url", ""),
-                llm.get("model_name", ""), config.get("llm_remote_ssh"), api_key=llm.get("api_key"),
-                authorization=get_effective_authorization(llm), llm_config=llm)
-            state["logs"].append(f"Batch LM Studio preflight: {settings_message}")
-            workers, worst, context = _get_batch_script_workers(jobs, config=config)
-            config_digest = get_batch_config_digest(config)
-            state["workers"] = workers
-            state["logs"].append(
-                f"Batch preflight: workers={workers}, worst_request={worst}, context={context}")
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                dispatch = {"dispatch_context": context, "dispatch_config_sha256": config_digest}
-                futures = [executor.submit(_run_batch_script_job, {**job, **dispatch}, state, log_path,
-                                           len(request.tasks)) for job in jobs]
-                for future in futures:
-                    future.result()
-
-        state["running"] = False
-        state["logs"].append("Batch script generation finished.")
-
-    schedule_claimed_background_task(background_tasks, "batch_script", _run_claimed_background_task, "batch_script", _run)
-    return {"status": "started", "task_count": len(request.tasks)}
-
-
-@router.post("/api/generate_script/batch/cancel")
-async def generate_script_batch_cancel():
-    return _batch_cancel_helper("batch_script")
-
-
-@router.post("/api/generate_script/batch/pause")
-async def generate_script_batch_pause():
-    return _pause_task("batch_script", "No batch script generation is currently running.",
-                        "Batch script generation is starting up, retry in a moment.",
-                        "Batch script generation")
-
-
-@router.post("/api/generate_script/batch/resume")
-async def generate_script_batch_resume():
-    return _resume_task("batch_script", "No batch script generation is currently running.",
-                         "Batch script generation")
-
-
-_MAX_ANNOTATED_SCRIPT_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
-_JSON_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
-
-
-def _reject_json_constant(token):
-    raise ValueError(f"Invalid JSON constant: {token}")
-
-
-def _parse_finite_json_float(token):
-    value = float(token)
-    if not math.isfinite(value):
-        raise ValueError(f"Non-finite JSON float: {token}")
-    return value
-
-
-def _exceeds_json_depth(value, max_depth=_MAX_ANNOTATED_SCRIPT_JSON_DEPTH, *, reject_surrogates=False):
-    """Iteratively reject deeply nested JSON (and optionally lone surrogates) (#4080, #4081)."""
-    if is_json_depth_exceeded(value, max_depth):
-        return True
-    if not reject_surrogates:
-        return False
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, dict):
-            stack.extend(item.keys())
-            stack.extend(item.values())
-        elif isinstance(item, list):
-            stack.extend(item)
-        elif isinstance(item, str) and _JSON_SURROGATE_RE.search(item):
-            return True
-    return False
-
-
-def _raise_unreadable_annotated_script(exc=None):
-    raise AppError(
-        409,
-        "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.",
-        key="error.book.chunk_snapshot_unreadable",
-    ) from exc
-
-
-def _is_valid_annotated_script_entries(entries):
-    return isinstance(entries, list) and all(
-        isinstance(row, dict) and isinstance(row.get("text", ""), str) for row in entries
-    )
-
-
-def _read_annotated_script_document():
-    """Read and explicitly UTF-8 decode annotated_script.json, or return (None, None) if missing (#4081)."""
-    try:
-        with open(SCRIPT_PATH, "rb") as stream:
-            size = os.fstat(stream.fileno()).st_size
-            if size > MAX_SCRIPT_BYTES:
-                _raise_unreadable_annotated_script()
-            script_bytes = stream.read(size + 1)
-        if len(script_bytes) != size:
-            _raise_unreadable_annotated_script()
-    except FileNotFoundError:
-        return None, None
-    except OSError as exc:
-        if exc.errno == errno.ENOSPC:
-            raise
-        _raise_unreadable_annotated_script(exc)
-    try:
-        entries = loads_bounded(
-            script_bytes, encoding="utf-8", max_depth=SCRIPT_MAX_JSON_DEPTH,
-            parse_constant=_reject_json_constant,
-            parse_float=_parse_finite_json_float,
-        )
-        if _exceeds_json_depth(entries, reject_surrogates=True):
-            raise ValueError("Annotated script nesting or Unicode structure invalid")
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
-        _raise_unreadable_annotated_script(exc)
-    return script_bytes, entries
-
-
-@router.get("/api/annotated_script")
-async def get_annotated_script():
-    """Return the current working annotated_script.json.
-
-    No SPA caller - intentionally kept as a programmatic/curl-accessible
-    read endpoint (exercised by test_api.py's test_get_annotated_script).
-    """
-    with translate_book_storage_errors():
-        return await asyncio.to_thread(_get_annotated_script_sync)
-
-
-def _get_annotated_script_sync():
-    with ensure_book_state(DATA_DIR):
-        _require_published_selection()
-        script_bytes, entries = _read_annotated_script_document()
-        if script_bytes is None:
-            raise HTTPException(status_code=404, detail="No annotated script found")
-        if not _is_valid_annotated_script_entries(entries):
-            _raise_unreadable_annotated_script()
-        return entries
-
-@router.get("/api/annotated_script/diff")
-async def get_annotated_script_diff():
-    with translate_book_storage_errors():
-        return await asyncio.to_thread(_ensure_annotated_script_diff)
-
-
-def _ensure_annotated_script_diff(*, expected_source_sha256=None):
-    """Compare annotation with the same source policy as editor merge admission."""
-    result = _read_annotated_script_comparison(expected_source_sha256=expected_source_sha256)
-    if result['status'] == 'not_built':
-        raise HTTPException(status_code=404, detail="No annotated script found")
-    if result['status'] == 'unavailable':
-        raise HTTPException(status_code=404, detail=result['reason'])
-    return result
-
-
-def _read_annotated_script_comparison(*, expected_source_sha256=None):
-    with ensure_book_state(DATA_DIR):
-        _require_published_selection()
-        script_bytes, entries = _read_annotated_script_document()
-        if script_bytes is None:
-            return {'status': 'not_built'}
-        try:
-            state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
-        except RecursionError:
-            state = {}
-        if not isinstance(entries, list):
-            raise HTTPException(status_code=400, detail="Script is not a list of entries")
-        if not _is_valid_annotated_script_entries(entries):
-            _raise_unreadable_annotated_script()
-        binding = {} if expected_source_sha256 is None else {'expected_source_sha256': expected_source_sha256}
-        try:
-            result = get_source_integrity(state, script_bytes, entries, comparison="annotated script",
-                                          data_dir=DATA_DIR, **binding)
-        except (ValueError, RecursionError) as exc:
-            raise_book_record_fault(exc)
-            _raise_unreadable_annotated_script(exc)
-        return result
-
-
-@router.get("/api/status")
-async def get_task_statuses():
-    """Discover registered tasks without serializing logs or live process handles.
-
-    ``start_time`` is surfaced per task here, and only for tasks whose entry
-    actually carries the key, so a client can tell "no run started since boot"
-    (present null) apart from "unknown" (absent). It is deliberately not added
-    to ``get_task_lifecycle``, which other routes spread into richer payloads.
-    """
-    statuses = {}
-    for name in process_state:
-        lifecycle = get_task_lifecycle(name, states=process_state)
-        state = process_state.get(name) or {}
-        if 'start_time' in state:
-            lifecycle['start_time'] = state.get('start_time')
-        statuses[name] = lifecycle
-    return statuses
-
-
-@router.get("/api/status/{task_name}")
-async def get_status(task_name: str, include_health: bool = False):
-    if task_name not in process_state:
-        raise HTTPException(status_code=404, detail="Task not found")
-    def get_snapshot():
-        import core
-        with (core._gpu_lock if task_name == 'script' else contextlib.nullcontext()):
-            status = dict(process_state[task_name])
-            lifecycle = get_task_lifecycle(task_name, states={task_name: status})
-            if task_name == 'script':
-                owner = core._task_claims.get(task_name, {})
-                if lifecycle.get('worker_pending'):
-                    # A reservation is busy, but has no worker activity yet.
-                    cancelled = not owner.get('defer_process_state') and status.get('cancel', False)
-                    status = {'logs': [], 'start_time': None, 'cancel': cancelled,
-                              'paused': False, 'cpu_only': owner.get('cpu_only', False),
-                              'accepts_manual_requests': False}
-                status['task_claim_id'] = owner.get('id')
-            status.update(lifecycle)
-            return status
-
-    state = await asyncio.to_thread(get_snapshot) if task_name == 'script' else get_snapshot()
-    # Export evidence has its own book-token gate and bounded explicit view.
-    for key in ('export_quality_reports', 'export_quality_rejections', 'export_quality_attempt'):
-        state.pop(key, None)
-    state.pop('_windows_cleanup_failed', None)
-    state.pop("process", None)
-    state.pop("processes", None)
-    if task_name == "batch_review":
-        state["tasks"] = [get_batch_review_task_snapshot(task, bool(state.get("bidirectional")))
-                          for task in state.get("tasks", [])]
-    if include_health and task_name == "voicelab":
-        state = copy.deepcopy(state)
-    # the same estimate /api/status/eta serves, so the polling page needs no
-    # second request to show "about 4m left"
-    state["eta"] = _compute_eta(state) if state.get("running") else None
-    # a manual-transport run waiting on the user: id + where it is, so the
-    # page fetches the full prompt only when the request changes
-    pending = (await asyncio.to_thread(read_manual_pending)
-               if state.get("running") and state.get("accepts_manual_requests", True) else None)
-    state["manual_request"] = ({"id": pending["id"], "sequence": pending["sequence"],
-                                "stage_hint": _stage_hint(state.get("logs") or [])}
-                               if pending else None)
-    if include_health and task_name == "voicelab":
-        from routers.voicelab import _build_voicelab_health
-        state["health"] = await asyncio.to_thread(_build_voicelab_health, state=state)
-    return state
-
-
-_BATCH_LOG_PREFIX_RE = re.compile(r"^\[\d+\] ")
-_STAGE_HINT_RE = re.compile(r"^(Step \d \([a-z]+\): .*|Reviewing batch(?:es)? \d.*|"
-                            + re.escape(SPEAKER_MERGE_MARKER) +
-                            r" .*|Retrying\.\.\..*|Warning: .*)$")
-
-
-def _stage_hint(logs):
-    """The last log lines that say where the run is (#592's markers) and, if
-    the previous paste was rejected, why - so the manual panel can say
-    'Step 2 (speakers): window 2 of 4 · Retrying... (attempt 2 of 4)'."""
-    hints = []
-    for line in reversed(logs[-40:]):
-        # Batch review prefixes each book's output with "[2] "; strip it so a
-        # per-book stage (including the alias-merge stage, #2037) is still
-        # recognised in the batch task's log.
-        text = _BATCH_LOG_PREFIX_RE.sub("", line.strip())
-        if _STAGE_HINT_RE.match(text):
-            hints.append(text)
-            if text.startswith(("Step", "Reviewing batch", SPEAKER_MERGE_MARKER)):
-                break
-    return " · ".join(reversed(hints))
-
-
-def _read_manual_pending_locked(path):
-    data = read_manual_pending_locked(path)
-    return data if data is not None and is_manual_request_owner_alive(data) else None
-
-
-def read_manual_pending():
-    """The request a live manual-transport owner is waiting on, or None."""
-    path = os.path.join(manual_llm_dir(DATA_DIR), "pending.json")
-    if not os.path.isdir(os.path.dirname(path)):
-        return None
-    with file_lock(path):
-        return _read_manual_pending_locked(path)
-
-
-class ManualReply(BaseModel):
-    id: str
-    content: str = Field(max_length=MAX_MANUAL_REPLY_CHARACTERS)
-
-
-@router.get("/api/manual_llm/pending")
-async def manual_llm_pending():
-    """The prompt to copy for the request the run is waiting on (issue #593).
-    The messages are the exact request the model would have received."""
-    pending = await asyncio.to_thread(read_manual_pending)
-    if not pending:
-        return {"pending": None}
-    running = [name for name, state in process_state.items() if state.get("running")]
-    hint = _stage_hint(process_state[running[0]]["logs"]) if running else ""
-    return {"pending": {**pending, "stage_hint": hint, "task": running[0] if running else None}}
-
-
-@router.post("/api/manual_llm/response")
-async def manual_llm_response(reply: ManualReply):
-    """The user's (or their script's) answer to the pending request. Whether
-    the content is acceptable is the pipeline's call - a rejected paste comes
-    back as the next pending request, carrying the retry prompt."""
-    def save_reply():
-        directory = manual_llm_dir(DATA_DIR)
-        if os.path.isdir(directory):
-            with file_lock(os.path.join(directory, "pending.json")):
-                pending = _read_manual_pending_locked(os.path.join(directory, "pending.json"))
-                if pending:
-                    if reply.id != pending["id"]:
-                        raise HTTPException(status_code=409, detail="That request is no longer the one waiting; reload the prompt.")
-                    atomic_json_write({"id": reply.id, "content": reply.content, "received": time.time()},
-                                      os.path.join(directory, "response.json"), allow_nonatomic_fallback=False)
-                    return {"accepted": True, "sequence": pending["sequence"]}
-        raise AppError(409, "No request is waiting for a reply.", key="error.manual_llm.no_pending_request")
-    return await asyncio.to_thread(save_reply)
-
-
-@router.get("/api/logs/{task_name}")
-async def get_task_log(task_name: str, download: bool = False):
-    """Serve the complete on-disk log for a task (the in-memory status only keeps a
-    capped tail). Use ?download=true to download the file."""
-    if task_name == 'diagnostics':
-        trace = await asyncio.to_thread(read_trace, get_failure_log_path())
-        headers = {'Content-Disposition': 'attachment; filename="diagnostics.log"'} if download else None
-        return StreamingResponse(iter((trace or b'# No failure diagnostics recorded yet.\n',)),
-                                 media_type='text/plain', headers=headers)
-    if task_name not in process_state:
-        raise HTTPException(status_code=404, detail="Task not found")
-    log_path = _task_log_path(task_name)
-    trace_path = _get_review_startup_path(task_name)
-    trace = await asyncio.to_thread(read_trace, trace_path) if task_name in ('review', 'batch_review') else b''
-    if task_name in ('review', 'batch_review') and not trace and not os.path.exists(log_path):
-        trace = b'# No review startup events yet. Start a review, then download again.\n'
-    if trace:
-        def content():
-            yield b'# Review startup trace (correlate by id; worker log follows)\n'
-            yield trace
-            if os.path.exists(log_path):
-                yield b'\n# Worker log\n'
-                with open(log_path, 'rb') as stream:
-                    while chunk := stream.read(65536):
-                        yield chunk
-        headers = {'Content-Disposition': f'attachment; filename="{task_name}.log"'} if download else None
-        return StreamingResponse(content(), media_type='text/plain', headers=headers)
-    if not os.path.exists(log_path):
-        raise HTTPException(status_code=404, detail="No log file for this task yet.")
-    filename = f"{task_name}.log"
-    return FileResponse(
-        log_path,
-        media_type="text/plain",
-        filename=filename if download else None,
-    )
-
-
-class DeliveryRetryRequest(BaseModel):
-    snapshot: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class DeliveryRetryCancelRequest(BaseModel):
-    claim_id: str
-
-
-def ensure_delivery_review_response():
-    from delivery_review import ensure_delivery_review_snapshot, get_delivery_retry_chunks
-    from three_pass_generate import get_delivery_review_info
-    snapshot = ensure_delivery_review_snapshot(DATA_DIR)
-    info = get_delivery_review_info(snapshot["entries"])
-    reason = None
-    retry_available = False
-    if info["count"]:
-        try:
-            get_delivery_retry_chunks(snapshot["entries"], snapshot["entries"], snapshot["chunks"])
-            retry_available = True
-        except ValueError as exc:
-            reason = str(exc)
-    return {**info, "snapshot": snapshot["token"], "retry_available": retry_available,
-            "retry_refusal": reason, "rows": [
-                {"entry": index, "speaker": snapshot["entries"][index - 1]["speaker"],
-                 "text": snapshot["entries"][index - 1]["text"],
-                 "instruct": snapshot["entries"][index - 1].get("instruct", "")}
-                for index in info["entries"]]}
-
-
-@router.get("/api/annotated_script/delivery_review")
-async def get_delivery_review():
-    try:
-        return await asyncio.to_thread(ensure_delivery_review_response)
-    except (OSError, ValueError) as exc:
-        _raise_script_book_fault(exc)
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-def get_delivery_retry_instruct_context(snapshot):
-    """Use generation provenance, never today's optional prose setting."""
-    name = Path(three_pass_manifest_path("annotated_script.json")).as_posix()
-    raw = snapshot["artifacts"].get(name)
-    manifest = loads_bounded(raw) if raw is not None else {}
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("telemetry", {}), dict):
-        raise ValueError("Invalid generation context provenance; delivery retry was not started.")
-    # Legacy generations predate this optional control and have no surround.
-    chars = manifest.get("telemetry", {}).get("instruct_context_chars", 0)
-    validate_instruct_context_chars(chars)
-    return chars
-
-
-def start_delivery_retry(background_tasks, request):
-    from delivery_review import (ensure_delivery_review_snapshot, get_delivery_retry_chunks,
-                                 apply_delivery_retry)
-    from llm_provider import make_run_client, get_run_model_binding
-    from three_pass_generate import (get_delivery_review_info, get_three_pass_run_params,
-                                     retry_delivery_instructions)
-    from core import llm_timeout_seconds
-    snapshot = ensure_delivery_review_snapshot(DATA_DIR)
-    if snapshot["token"] != request.snapshot:
-        raise HTTPException(status_code=409, detail="Delivery review changed; reload before retrying.")
-    count = get_delivery_review_info(snapshot["entries"])["count"]
-    if not count:
-        raise HTTPException(status_code=409, detail="No fallback delivery instructions need retrying.")
-    get_delivery_retry_chunks(snapshot["entries"], snapshot["entries"], snapshot["chunks"])
-    instruct_context_chars = get_delivery_retry_instruct_context(snapshot)
-    config = copy.deepcopy(load_app_config(CONFIG_PATH))
-
-    def run():
-        state = process_state["script"]
-        state["logs"] = [f"Retrying delivery for {count} entries; segmentation and speakers retained."]
-        state["start_time"] = time.time()
-        client = None
-
-        def check_cancel():
-            if state.get("cancel"):
-                raise RuntimeError("Delivery retry cancelled; results were not published.")
-
-        try:
-            check_cancel()
-            llm = get_active_llm_config(config)
-            model = llm.get("model_name", "")
-            _, status, message = ensure_ideal_settings(
-                config.get("llm_mode", "local"), llm.get("base_url", "http://localhost:1234/v1"),
-                model, ssh_alias=config.get("llm_remote_ssh"), api_key=llm.get("api_key"),
-                authorization=get_effective_authorization(llm), llm_config=llm)
-            state["logs"].append(message)
-            check_cancel()
-            generation_settings = resolve_three_pass_generation_settings(config)
-            generation_settings["instruct_context_chars"] = instruct_context_chars
-            params = get_three_pass_run_params(config, status, llm.get("reasoning_effort"), generation_settings)
-            client = make_run_client(config, llm, llm_timeout_seconds())
-            after = retry_delivery_instructions(client, model, snapshot["entries"], params,
-                                               cancel_check=check_cancel,
-                                               instruct_context_chars=generation_settings["instruct_context_chars"])
-            prompt_digest = hashlib.sha256(json.dumps([
-                params.instruct_system_prompt, params.instruct_user_prompt_template],
-                ensure_ascii=False).encode("utf-8")).hexdigest()
-            info = apply_delivery_retry(DATA_DIR, snapshot, after, cancel_check=check_cancel,
-                retry_record={"model_binding": get_run_model_binding(client, model),
-                              "created_at": time.time(), "prompt_sha256": prompt_digest,
-                              "configured_params": {"max_tokens": params.max_tokens,
-                                  "context_length": params.context_length,
-                                  "instruct_temperature": params.instruct_temperature,
-                                  "instruct_context_chars": generation_settings["instruct_context_chars"]}})
-            state["logs"].append(f"Delivery retry saved; {info['count']} entries still need review.")
-        except RuntimeError:
-            if not state.get("cancel"):
-                raise
-            state["logs"].append("Delivery retry cancelled; prior artifacts retained.")
-        finally:
-            if client is not None and hasattr(client, "close"):
-                client.close()
-
-    claim_id = schedule_claimed_background_task(
-        background_tasks, "script", _run_claimed_background_task, "script", run)
-    return {"status": "started", "claim_id": claim_id, "total": count}
-
-
-@router.post("/api/annotated_script/delivery_review/retry")
-async def retry_delivery_review(request: DeliveryRetryRequest, background_tasks: BackgroundTasks):
-    try:
-        return await asyncio.to_thread(start_delivery_retry, background_tasks, request)
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=redact_text(str(exc))) from exc
-
-
-@router.post("/api/annotated_script/delivery_review/cancel")
-async def cancel_delivery_review(request: DeliveryRetryCancelRequest):
-    import core
-    with core._gpu_lock:
-        owner = core._task_claims.get("script")
-        if owner is None or owner["id"] != request.claim_id:
-            raise HTTPException(status_code=409, detail="This delivery retry is no longer running.")
-        process_state["script"]["cancel"] = True
-    return {"status": "cancel queued; ownership retained until the provider returns"}
-
-
-@router.get("/api/annotated_script/delivery_review/status/{claim_id}")
-async def get_delivery_retry_status(claim_id: str):
-    import core
-    with core._gpu_lock:
-        owner = core._task_claims.get("script")
-        matches = owner is not None and owner["id"] == claim_id
-        lifecycle = get_task_lifecycle('script', states=process_state) if matches else get_task_lifecycle('', states={})
-        return {**lifecycle,
-                "logs": list(process_state["script"].get("logs", []))[-20:] if matches else []}
+router.include_router(_uploads_router)
+router.include_router(_calibre_router)
+router.include_router(_generation_router)
+router.include_router(_review_router)
+router.include_router(_batch_router)
+router.include_router(_status_router)

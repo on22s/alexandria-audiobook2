@@ -255,7 +255,7 @@ class PublicationCancellationTests(unittest.TestCase):
     def test_failed_revoke_does_not_signal_or_change_run(self):
         with self.fixture() as (root, states, old, publish):
             with patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=OSError('disk failure')), \
-                    patch.object(script, '_cancel_task') as cancel:
+                    patch_family(SCRIPT_ROUTER_FAMILY, '_cancel_task') as cancel:
                 with self.assertRaises(HTTPException) as refused:
                     script._cancel_script_generation_sync()
                 self.assertEqual(409, refused.exception.status_code)
@@ -266,7 +266,7 @@ class PublicationCancellationTests(unittest.TestCase):
 
     def test_failed_signal_keeps_durable_cancel_intent_and_blocks_publication(self):
         with self.fixture() as (root, states, old, publish):
-            with patch.object(script, '_cancel_task', side_effect=HTTPException(
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_cancel_task', side_effect=HTTPException(
                     status_code=400, detail='worker exited')):
                 with self.assertRaises(HTTPException) as refused:
                     script._cancel_script_generation_sync()

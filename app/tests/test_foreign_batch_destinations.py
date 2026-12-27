@@ -11,6 +11,8 @@ from routers import script
 from review_script import _checkpoint_path
 from tests import test_saved_destination_ownership as fixtures
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 SAVE_IN_FOREIGN_SERVER = '''import json,sys
@@ -66,7 +68,7 @@ class ForeignBatchDestinationTests(unittest.TestCase):
                              if not name.startswith('distinct.')}
                     snapshots.append((before, after))
                 return 0, fixtures.CLEAN
-            with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream):
                 asyncio.run(background())
             self.assertEqual([('book', 'fwd'), ('second', 'fwd'),
                               ('second', 'bwd'), ('book', 'bwd')], passes)

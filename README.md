@@ -1344,7 +1344,7 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 <!-- api-reference-start -->
 ### Routes
 
-364 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+364 API operations across 24 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1372,7 +1372,7 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `POST` | `/api/config` | save config |
 | `POST` | `/api/tts/recovery/clear` | clear synthesis recovery |
 
-#### Script generation and review (`app/routers/script.py`)
+#### Script source uploads and previews (`app/routers/ruijerd_script_uploads.py`)
 
 | method | path | what it does |
 |---|---|---|
@@ -1383,6 +1383,11 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `GET` | `/api/uploads/docx-retained` | get docx retained uploads |
 | `GET` | `/api/uploads/epub-retained` | get epub retained uploads |
 | `POST` | `/api/upload` | upload file |
+
+#### Calibre OPDS import (`app/routers/ruijerd_script_calibre.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `GET` | `/api/calibre/config` | get calibre config |
 | `POST` | `/api/calibre/config` | save calibre config |
 | `POST` | `/api/calibre/browse-root` | calibre browse root |
@@ -1394,6 +1399,11 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `POST` | `/api/calibre/capture/cancel` | calibre capture cancel |
 | `POST` | `/api/calibre/capture/discard` | calibre capture discard |
 | `POST` | `/api/calibre/import` | calibre import |
+
+#### Script generation (`app/routers/ruijerd_script_generation.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `GET` | `/api/generate_script/bracket_roles` | get bracket roles endpoint |
 | `POST` | `/api/generate_script/bracket_roles` | save bracket roles endpoint |
 | `POST` | `/api/generate_script/preflight` | book preflight |
@@ -1409,6 +1419,11 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `POST` | `/api/generate_script/cancel` | generate script cancel |
 | `POST` | `/api/generate_script/pause` | generate script pause |
 | `POST` | `/api/generate_script/resume` | generate script resume |
+
+#### Script review, aliases and cast list (`app/routers/ruijerd_script_review.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `POST` | `/api/review_script` | Review the current annotated script. Accepts empty POST or JSON body. |
 | `POST` | `/api/review_script_contextual` | review script contextual |
 | `POST` | `/api/review_script/cancel` | review script cancel |
@@ -1429,11 +1444,21 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `POST` | `/api/review_script/batch/cancel` | review script batch cancel |
 | `POST` | `/api/review_script/batch/pause` | review script batch pause |
 | `POST` | `/api/review_script/batch/resume` | review script batch resume |
+
+#### Script generation batch (`app/routers/ruijerd_script_batch.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `POST` | `/api/generate_script/batch/preflight` | generate script batch preflight |
 | `POST` | `/api/generate_script/batch/start` | Process multiple text/EPUB files through three_pass_generate.py - the |
 | `POST` | `/api/generate_script/batch/cancel` | generate script batch cancel |
 | `POST` | `/api/generate_script/batch/pause` | generate script batch pause |
 | `POST` | `/api/generate_script/batch/resume` | generate script batch resume |
+
+#### Annotated script, status and delivery review (`app/routers/ruijerd_script_status.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `GET` | `/api/annotated_script` | Return the current working annotated_script.json. |
 | `GET` | `/api/annotated_script/diff` | get annotated script diff |
 | `GET` | `/api/status` | Discover registered tasks without serializing logs or live process handles. |

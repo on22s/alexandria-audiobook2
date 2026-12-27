@@ -17,6 +17,8 @@ from tests import test_script_cast_routes as generation
 from tests.test_character_roster import SOURCE1, A, entry, decision, proposal
 from tests.test_support import intercept_book_publications
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class RecoveryFenceRaceTests(generation.CastRoutesTest):
@@ -79,7 +81,7 @@ class RecoveryFenceRaceTests(generation.CastRoutesTest):
             return original_ensure(*args, **kwargs)
 
         self.scheduled.clear()
-        with patch.object(generation.script_module, 'ensure_book_state',
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'ensure_book_state',
                           side_effect=approve_before_admission):
             with self.assertRaises(HTTPException) as caught:
                 self.start(recovery=True)

@@ -46,7 +46,7 @@ class SavedBookPublicationTests(unittest.TestCase):
                         method = 'ensure_book_state' if status == 409 else 'apply_book_state_locked'
                         if module is script:
                             method = '_snapshot_script_sync'
-                        with self.subTest(url=url, key=key), patch.object(module, method, side_effect=error) as fault:
+                        with self.subTest(url=url, key=key), (patch_family(SCRIPT_ROUTER_FAMILY, method, side_effect=error) if module is script else patch.object(module, method, side_effect=error)) as fault:
                             response = client.post(url, json=body) if body else client.delete(url)
                             self.assertTrue(fault.called, response.text)
                             if url.endswith('/load') and status == 409:

@@ -612,7 +612,7 @@ class NativeWindowsPublicationCancellationTests(unittest.TestCase):
             publish()
             process = SimpleNamespace(pid=123, _alexandria_windows_owner=object())
             states['script'].update(process=process, pid=process.pid)
-            with patch.object(script, '_cancel_task', side_effect=HTTPException(400, 'Script generation process already exited.')), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_cancel_task', side_effect=HTTPException(400, 'Script generation process already exited.')), \
                  patch.object(core, 'terminate_windows_process_tree', side_effect=WindowsJobClosedError('closed')):
                 self.assertEqual({'status': 'published_cleanup_stop', 'worker': 'already stopped'},
                                  script._cancel_script_generation_sync())
@@ -624,7 +624,7 @@ class NativeWindowsPublicationCancellationTests(unittest.TestCase):
                 publish()
                 process = SimpleNamespace(pid=123, _alexandria_windows_owner=object())
                 states['script'].update(process=process, pid=process.pid)
-                with patch.object(script, '_cancel_task', side_effect=HTTPException(400, 'Script generation process already exited.')), \
+                with patch_family(SCRIPT_ROUTER_FAMILY, '_cancel_task', side_effect=HTTPException(400, 'Script generation process already exited.')), \
                      patch.object(core, 'terminate_windows_process_tree',
                                   side_effect=OSError('force failed') if force_fails else None) as force:
                     if force_fails:
@@ -644,7 +644,7 @@ class NativeWindowsPublicationCancellationTests(unittest.TestCase):
             states['script'].update(process=process, pid=process.pid)
             for refusal in (HTTPException(409, 'ownership changed'), HTTPException(400, 'different reason')):
                 with self.subTest(detail=refusal.detail), \
-                     patch.object(script, '_cancel_task', side_effect=refusal), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, '_cancel_task', side_effect=refusal), \
                      patch.object(core, 'terminate_windows_process_tree') as force:
                     with self.assertRaises(HTTPException) as raised:
                         script._cancel_script_generation_sync()

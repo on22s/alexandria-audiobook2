@@ -183,12 +183,12 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
             with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)), \
                  TestClient(app, raise_server_exceptions=False) as client:
-                with patch.object(script_router, "get_source_integrity",
+                with patch_family(SCRIPT_ROUTER_FAMILY, "get_source_integrity",
                                   side_effect=books.BookTransactionError("injected book fault")):
                     resp = client.get("/api/annotated_script/diff")
                     self.assertEqual(500, resp.status_code, resp.text)
                     self.assertEqual("safety.generation.book_recovery_detail", resp.json().get("message_key"))
-                with patch.object(script_router, "get_source_integrity",
+                with patch_family(SCRIPT_ROUTER_FAMILY, "get_source_integrity",
                                   side_effect=RecursionError("deep integrity")):
                     resp = client.get("/api/annotated_script/diff")
                     self.assertEqual(409, resp.status_code, resp.text)
@@ -258,7 +258,7 @@ class ContextualReviewCorruptScriptTests(unittest.TestCase):
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(config_path)))
-                stack.enter_context(patch.object(script_router, "_schedule_review_start", side_effect=fake_schedule))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_schedule_review_start", side_effect=fake_schedule))
                 client = stack.enter_context(TestClient(app, raise_server_exceptions=False))
                 resp = client.post("/api/review_script_contextual", json={"window_size": 4, "dedupe_speakers": False})
             return resp, scheduled

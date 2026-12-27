@@ -132,7 +132,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
     async def test_both_editors_accept_only_spelling_changes_to_a_group(self):
         registry = self.cast_path.with_name('aliases.json')
         atomic_json_write({}, str(registry))
-        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(registry)):
             for alias, name in (('LES ELEVES', 'LES ÉLÈVES'), ('LE CHŒUR', 'LE CHOEUR')):
                 for owner, status in ((name, 200), ('MARIE', 400), ('LES GARDES', 400)):
                     cast = [{'name': owner, 'aliases': [alias]}]
@@ -152,7 +152,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_both_editors_accept_a_title_that_looks_like_a_name(self):
         registry = self.cast_path.with_name('aliases.json')
-        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(registry)):
             for alias, name in (('上司・田中太郎', '田中太郎'), ('丈夫・王建国', '王建国'), ('程序员・李小明', '李小明'),
                                 ('妹・ゆり子', 'ゆり子'), ('隊長・隼人', '隼人'), ('长子・李小明', '李小明'), ('优雅、高贵的夫人', '王夫人')):
                 with self.subTest(alias=alias):
@@ -165,7 +165,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_unrelated_edit_keeps_a_saved_group_alias(self):
         registry = self.cast_path.with_name('aliases.json')
-        with patch.object(script, 'CHARACTER_ALIASES_PATH', str(registry)):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(registry)):
             original = {'众人': '张三', '渡辺・さくら': 'さくら'}
             atomic_json_write(original | {'CROWD': 'JOHN', 'UNKNOWN': 'PAUL'}, str(registry))
             for edit, status in (({'CROWD': 'JOHN'}, 400), ({'UNKNOWN': 'PAUL'}, 400),
@@ -318,7 +318,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_build_snapshots_shared_saved_controls_and_source_digest(self):
         config = {'generation': {'cast_list_incremental': True, 'cast_list_source_chars': 1234, 'cast_list_max_tokens': 12000}}
-        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value=config), patch.object(script, 'schedule_claimed_background_task') as schedule:
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value=config), patch_family(SCRIPT_ROUTER_FAMILY, 'schedule_claimed_background_task') as schedule:
             response = await self.client.post('/api/cast_list/build', json={'strip_front_matter': False})
         self.assertEqual(200, response.status_code, response.text)
         command = schedule.call_args.args[3]
@@ -327,7 +327,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('1234', command[command.index('--source-chars') + 1])
         self.assertEqual('12000', command[command.index('--max-tokens') + 1])
         self.assertEqual(self.cast_path.stem, command[command.index('--source-sha256') + 1])
-        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value=config), patch.object(script, 'schedule_claimed_background_task') as schedule:
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value=config), patch_family(SCRIPT_ROUTER_FAMILY, 'schedule_claimed_background_task') as schedule:
             response = await self.client.post('/api/cast_list/build', json={'incremental': False, 'max_tokens': 16000})
         self.assertEqual(200, response.status_code)
         self.assertIn('--no-incremental', schedule.call_args.args[3])
@@ -335,7 +335,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_build_rejects_invalid_controls_before_scheduling(self):
         for body in ({'incremental': 'true'}, {'source_chars': True}, {'source_chars': 0}, {'source_chars': 1200001}, {'max_tokens': 0}, {'max_tokens': 1.5}):
-            with self.subTest(body=body), patch.object(script, 'schedule_claimed_background_task') as schedule:
+            with self.subTest(body=body), patch_family(SCRIPT_ROUTER_FAMILY, 'schedule_claimed_background_task') as schedule:
                 response = await self.client.post('/api/cast_list/build', json=body)
                 self.assertEqual(422, response.status_code, response.text)
                 schedule.assert_not_called()
@@ -376,7 +376,7 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotEqual(self.cast_path, frozen)
                     self.assertEqual(self.cast_path.read_bytes(), frozen.read_bytes())
                     return 0, None
-                with patch.object(script, '_stream_subprocess_to_logs', side_effect=run), patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None):
+                with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=run), patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None):
                     script._run_claimed_batch_script_job(job, state, str(self.root / 'log'), 1)
                 self.assertIn('--incremental', commands[0])
                 self.assertIn('1234', commands[0])

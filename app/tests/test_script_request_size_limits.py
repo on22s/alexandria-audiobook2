@@ -21,7 +21,7 @@ class ScriptRequestSizeTests(unittest.TestCase):
                  ('/api/generate_script/batch/preflight', {'tasks': tasks})]
         app = FastAPI()
         app.include_router(script.router)
-        with patch.object(script, 'check_global_gpu_lock', side_effect=AssertionError('oversized batch reached GPU admission')), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock', side_effect=AssertionError('oversized batch reached GPU admission')), \
              patch_family(SCRIPT_ROUTER_FAMILY, '_resolve_batch_script_input', side_effect=AssertionError('oversized batch reached preflight')), \
              TestClient(app) as client:
             for url, payload in cases:
@@ -52,7 +52,7 @@ class ScriptRequestSizeTests(unittest.TestCase):
             response_file.write_bytes(b'original recovery bytes')
             # This fixture tests reply size; owner liveness has separate coverage.
             with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
-                 patch.object(script, 'is_manual_request_owner_alive', return_value=True), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'is_manual_request_owner_alive', return_value=True), \
                  TestClient(app) as client:
                 response = client.post('/api/manual_llm/response', json={'id': 'pending', 'content': 'x' * (count + 1)})
                 self.assertEqual(422, response.status_code, response.text[:200])

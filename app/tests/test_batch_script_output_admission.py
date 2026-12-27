@@ -51,7 +51,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
         with self.fixture() as (_,source,output,job,state,client):
             self.assertEqual(200,client.post('/api/scripts/save',json={'name':'book'}).status_code)
             before=output.read_bytes()
-            with patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate) as generate:
+            with patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=self.generate) as generate:
                 script._run_batch_script_job(job,state,None,1)
             self.assertEqual(before,output.read_bytes());generate.assert_not_called()
             self.assertEqual('skipped',state['tasks'][0]['status'])
@@ -62,7 +62,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
             occupied=root/'book_2.json';occupied.write_text('occupied-version', encoding='utf-8')
             reserved=root/'book_3.json';job={**job,'other_outputs':(str(reserved),)}
             before=output.read_bytes()
-            with patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=self.generate):
                 script._run_batch_script_job(job,state,None,1)
             self.assertEqual(before,output.read_bytes());self.assertEqual('occupied-version',occupied.read_text(encoding='utf-8'))
             self.assertFalse(reserved.exists());self.assertEqual('generated',__import__('json').loads((root/'book_4.json').read_text(encoding='utf-8'))[0]['text'])
@@ -71,7 +71,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
     def test_replace_backs_up_actual_saved_bytes_before_overwriting(self):
         with self.fixture('replace') as (root,source,output,job,state,client):
             client.post('/api/scripts/save',json={'name':'book'});before=output.read_bytes()
-            with patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=self.generate):
                 script._run_batch_script_job(job,state,None,1)
             self.assertEqual('[{"text":"generated"}]',output.read_text(encoding='utf-8'))
             backups=[p for p in root.iterdir() if p.name.startswith('book.json.bak')]
@@ -93,7 +93,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
                     saved.set()
                 except BaseException as error:errors.append(error)
             worker=threading.Thread(target=run);saver=threading.Thread(target=save)
-            with patch.object(script,'_stream_subprocess_to_logs',side_effect=generate):
+            with patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=generate):
                 worker.start()
                 try:
                     self.assertTrue(entered.wait(2));saver.start()
@@ -110,7 +110,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
                 def fail(*args,**kwargs):
                     state['cancel']=cancel
                     raise RuntimeError('provider failed')
-                with patch.object(script,'_stream_subprocess_to_logs',side_effect=fail),self.assertRaisesRegex(RuntimeError,'provider failed'):
+                with patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=fail),self.assertRaisesRegex(RuntimeError,'provider failed'):
                     script._run_batch_script_job(job,state,None,1)
                 with file_lock(output,timeout=.1):pass
                 self.assertEqual(200,client.post('/api/scripts/save',json={'name':'book'}).status_code)
@@ -142,7 +142,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
             stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'three_pass_refusal',return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}))
-            generated=stack.enter_context(patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate))
+            generated=stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=self.generate))
             tasks=BackgroundTasks()
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
             try:
@@ -182,8 +182,8 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
             def save_after_planning(*args,**kwargs):
                 self.assertEqual(200,client.post('/api/scripts/save',json={'name':'book'}).status_code)
                 return True,{},'CPU test provider'
-            stack.enter_context(patch.object(script,'ensure_ideal_settings',side_effect=save_after_planning))
-            generated=stack.enter_context(patch.object(script,'_stream_subprocess_to_logs',side_effect=self.generate))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'ensure_ideal_settings',side_effect=save_after_planning))
+            generated=stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=self.generate))
             tasks=BackgroundTasks()
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
             try:

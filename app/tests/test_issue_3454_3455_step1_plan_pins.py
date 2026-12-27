@@ -1146,12 +1146,12 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                     patch.object(core, "process_state", states), \
-                    patch.object(script, "check_global_gpu_lock"), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context",
                                  return_value={"known": True, "context": 4500}), \
-                    patch.object(script, "reserve_background_task", side_effect=reserve), \
-                    patch.object(script, "register_claimed_background_task", side_effect=register), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task", side_effect=register), \
                     patch.object(core, "_task_claims", {}), \
                     patch.object(core, "_gpu_leases", {}), \
                     patch.object(core, "acquire_gpu_lock", return_value=None), \
@@ -1272,12 +1272,12 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
                 patch.object(core, "process_state", states), \
-                patch.object(script, "check_global_gpu_lock"), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_planned_request_context",
                              return_value={"known": True, "context": context_length}), \
-                patch.object(script, "reserve_background_task", side_effect=reserve), \
-                patch.object(script, "register_claimed_background_task", side_effect=register), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve), \
+                patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task", side_effect=register), \
                 patch.object(core, "_task_claims", {}), \
                 patch.object(core, "_gpu_leases", {}), \
                 patch.object(core, "acquire_gpu_lock", return_value=None), \

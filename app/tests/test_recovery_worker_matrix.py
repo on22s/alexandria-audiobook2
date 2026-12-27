@@ -96,10 +96,10 @@ class AdmittedWorkerMatrix(unittest.TestCase):
         patches = [patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)),
                    patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
                    patch_family(SCRIPT_ROUTER_FAMILY, 'CONFIG_PATH', str(root / 'config.json')),
-                   patch.object(script, 'check_global_gpu_lock'),
+                   patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock'),
                    patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None),
-                   patch.object(script, 'reserve_background_task', side_effect=reserve),
-                   patch.object(script, 'register_claimed_background_task',
+                   patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=reserve),
+                   patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task',
                                 side_effect=lambda *a, **kw: scheduled.append(a)),
                    patch.object(core, 'process_state', states),
                    patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', states),
@@ -200,7 +200,7 @@ class AdmittedWorkerMatrix(unittest.TestCase):
                 if stage == 'segment_failed':
                     source.write_text('The quiet river moved past the old stone bridge. ' * 40,
                                       encoding='utf-8')
-                patches = ([patch.object(script, 'build_generate_script_command',
+                patches = ([patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command',
                                          side_effect=builder)] if builder else [])
                 for item in patches:
                     item.__enter__()

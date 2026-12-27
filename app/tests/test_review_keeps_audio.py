@@ -1648,11 +1648,11 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         with patch.object(core, "DATA_DIR", str(book.root)), \
              patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(book.root)), \
              patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(book.script_path)), \
-             patch.object(script_routes, "VOICE_CONFIG_PATH", str(book.voices_path)), \
-             patch.object(script_routes, "CHARACTER_ALIASES_PATH", str(aliases_path)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "VOICE_CONFIG_PATH", str(book.voices_path)), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "CHARACTER_ALIASES_PATH", str(aliases_path)), \
              patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
-             patch.object(script_routes, "check_global_gpu_lock"), \
-             patch.object(script_routes, "run_process", side_effect=run_inprocess), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "run_process", side_effect=run_inprocess), \
              patch.object(core, "process_state", state), \
              patch.object(core, "_task_claims", {}), \
              patch_family(SCRIPT_ROUTER_FAMILY, "_task_log_path",

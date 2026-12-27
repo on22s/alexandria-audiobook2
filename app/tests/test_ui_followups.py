@@ -63,7 +63,7 @@ assert.equal(el('script-ingest-metadata').textContent,'');finished=true;
                     return compare(*args, **kwargs)
                 finally:
                     source.write_text(text, encoding='utf-8')
-            stack.enter_context(patch.object(script, 'get_source_integrity', swapped))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'get_source_integrity', swapped))
             result = client.get('/api/script/ingest-status')
             self.assertEqual(200, result.status_code, result.text)
             self.assertNotEqual('verified', result.json()['script']['status'])
@@ -290,7 +290,7 @@ c.resetScriptIngestFacts();assert(!el('script-ingest-source-state').textContent.
                 if len(calls) == 2:
                     source.write_text('Replacement synthetic source.', encoding='utf-8')
                 return preview(**kwargs)
-            stack.enter_context(patch.object(script, '_get_single_narrator_source_preview', replaced))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_get_single_narrator_source_preview', replaced))
             result = client.get('/api/script/ingest-status')
             self.assertEqual(409, result.status_code, result.text)
             self.assertEqual('Replacement synthetic source.', source.read_text())

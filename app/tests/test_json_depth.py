@@ -337,7 +337,7 @@ class SavedDepthTests(unittest.TestCase):
                     response = client.get("/api/annotated_script")
                     self.assertEqual(409, response.status_code, response.text)
                 active.write_bytes(b'[{"text":"Hello."}]')
-                with patch.object(script, "MAX_SCRIPT_BYTES", 4):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "MAX_SCRIPT_BYTES", 4):
                     self.assertEqual(409, client.get("/api/annotated_script").status_code)
                 self.assertEqual(200, client.get("/api/annotated_script").status_code)
 
@@ -378,7 +378,12 @@ class SavedDepthTests(unittest.TestCase):
             for module in (core, scripts_library, voice_library, voices, script, casting, editor):
                 if module is not core:
                     api.include_router(module.router)
-                stack.enter_context(patch.multiple(module, **{k: v for k, v in paths.items() if hasattr(module, k)}))
+                if module is script:
+                    for key, value in paths.items():
+                        if hasattr(script, key):
+                            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, key, value))
+                else:
+                    stack.enter_context(patch.multiple(module, **{k: v for k, v in paths.items() if hasattr(module, k)}))
             client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
             for target, method, url, body in requests:
                 for depth in (101, 2000, 65000):

@@ -36,6 +36,8 @@ import routers.script as script_router
 from tests import hypothesis_profile
 from tests.property_rules_pools import stateful_settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 # A wait ends as soon as its state is there, so a long limit costs nothing on a slow or paused CI runner.
@@ -202,7 +204,7 @@ class JobsStateMachine(RuleBasedStateMachine):
         self._kill_live_script_subprocess()
         self._join_bg_threads()
         for p in reversed(self.patches):
-            p.stop()
+            p.__exit__(None, None, None)
         self.patches.clear()
         if self.session is not None:
             self.session.close()
@@ -210,7 +212,7 @@ class JobsStateMachine(RuleBasedStateMachine):
 
     def _install_job_hooks(self) -> None:
         for p in reversed(self.patches):
-            p.stop()
+            p.__exit__(None, None, None)
         self.patches.clear()
 
         def fake_build_command(*_args, **_kwargs):
@@ -279,13 +281,13 @@ class JobsStateMachine(RuleBasedStateMachine):
                 self.bg_threads.append(worker)
             return worker
 
-        p1 = patch.object(script_router, "build_generate_script_command", side_effect=fake_build_command)
-        p2 = patch.object(script_router, "register_claimed_background_task", side_effect=threaded_register)
+        p1 = patch_family(SCRIPT_ROUTER_FAMILY, "build_generate_script_command", side_effect=fake_build_command)
+        p2 = patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task", side_effect=threaded_register)
         p3 = patch.object(editor_router, "register_claimed_background_task", side_effect=threaded_register)
         p4 = patch.object(self.session.manager, "generate_chunks_parallel", side_effect=fake_generate_chunks_parallel)
         p5 = patch.object(core, "start_claimed_task_thread", side_effect=tracked_start_thread)
         for p in (p1, p2, p3, p4, p5):
-            p.start()
+            p.__enter__()
             self.patches.append(p)
 
     def _rebind_manager_hook(self) -> None:

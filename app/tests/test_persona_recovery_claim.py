@@ -57,7 +57,7 @@ class PersonaRecoveryClaimTests(unittest.TestCase):
             observed.append(asyncio.run(script.get_status('persona')))
         pending = {'id': 'live-recovery', 'sequence': 1}
         with patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', self.state), \
-             patch.object(script, 'read_manual_pending', return_value=pending), \
+             patch_family(SCRIPT_ROUTER_FAMILY, 'read_manual_pending', return_value=pending), \
              patch.object(voices, 'run_process', side_effect=observe):
             result = asyncio.run(voices.recover_persona(tasks, self.request()))
             self.assertEqual('resuming', result['status'])

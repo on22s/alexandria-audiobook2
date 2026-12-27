@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from routers import dataset_builder as db, script as reports, scripts_library as library, voices
 from review_report import get_review_report_info
 from tests import test_dataset_builder_regressions as builder_tests
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class PersistenceTests(unittest.TestCase):
     def test_explicit_bad_reference_refused_without_replacing_dataset(self):
@@ -37,7 +39,7 @@ class PersistenceTests(unittest.TestCase):
                 self.assertEqual((work/f'sample_{(index or 0):03d}.wav').read_bytes(),(output/'voice/ref.wav').read_bytes())
 
     def test_reports_with_identical_clock_keep_both_native_artifacts(self):
-        with tempfile.TemporaryDirectory() as tmp,patch.object(reports,'REPORTS_DIR',tmp),patch.object(reports.time,'strftime',return_value='same-second'):
+        with tempfile.TemporaryDirectory() as tmp,patch_family(SCRIPT_ROUTER_FAMILY,'REPORTS_DIR',tmp),patch.object(reports.time,'strftime',return_value='same-second'):
             paths=[]
             for name in ('first_book','second_book'):
                 state={'tasks':[{'name':name,'status':'done','stats_fwd':reports._new_review_totals()}],'totals_fwd':reports._new_review_totals(),'aliases_fwd':[],'diff_pool':{'text':[],'speaker':[]}}

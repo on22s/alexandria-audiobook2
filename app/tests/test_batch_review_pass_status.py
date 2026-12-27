@@ -61,20 +61,20 @@ class BatchReviewPassStatusTests(unittest.TestCase):
                 app = FastAPI()
                 app.include_router(script.router)
                 with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
-                     patch.object(script, 'CHARACTER_ALIASES_PATH', str(root/'aliases.json')), \
-                     patch.object(script, 'REPORTS_DIR', str(reports)), \
-                     patch.object(script, 'ROOT_DIR', str(root)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(root/'aliases.json')), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'REPORTS_DIR', str(reports)), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'ROOT_DIR', str(root)), \
                      patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
-                     patch.object(script,'check_global_gpu_lock') as check, \
+                     patch_family(SCRIPT_ROUTER_FAMILY,'check_global_gpu_lock') as check, \
                      patch.object(core,'claim_gpu_task',wraps=core.claim_gpu_task) as claim, \
                      patch.multiple(core, DATA_DIR=str(root), process_state=state,
                                     _task_claims={}, _gpu_leases={}), \
                      patch.object(core,'acquire_gpu_lock',return_value=None), \
                      patch.object(core,'llm_is_on_this_gpu',return_value=True), \
-                     patch.object(script,'_init_task_log',return_value=str(root/'task.log')), \
-                     patch.object(script,'_stream_subprocess_to_logs',side_effect=stream), \
-                     patch.object(script,'_insert_llm_summary',side_effect=summary), \
-                     patch.object(script,'_run_claimed_background_task',side_effect=lambda name,work:work()), \
+                     patch_family(SCRIPT_ROUTER_FAMILY,'_init_task_log',return_value=str(root/'task.log')), \
+                     patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',side_effect=stream), \
+                     patch_family(SCRIPT_ROUTER_FAMILY,'_insert_llm_summary',side_effect=summary), \
+                     patch_family(SCRIPT_ROUTER_FAMILY,'_run_claimed_background_task',side_effect=lambda name,work:work()), \
                      TestClient(app) as client:
                     response = client.post('/api/review_script/batch/start',json={
                         'script_names':['book'],'dedupe_speakers':True,
@@ -139,7 +139,7 @@ class BatchOptionAdmissionTests(unittest.TestCase):
                 with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
                      patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
                      patch.object(core, 'process_state', state), \
-                     patch.object(script, 'check_global_gpu_lock') as check, \
+                     patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock') as check, \
                      patch.object(core, 'claim_gpu_task') as claim, \
                      TestClient(app) as client:
                     response = client.post('/api/review_script/batch/start',
@@ -160,20 +160,20 @@ class BatchOptionAdmissionTests(unittest.TestCase):
             app = FastAPI(); app.include_router(script.router)
             with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(root)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts)), \
-                 patch.object(script, 'CHARACTER_ALIASES_PATH', str(root / 'aliases.json')), \
-                 patch.object(script, 'REPORTS_DIR', str(root / 'reports')), \
-                 patch.object(script, 'ROOT_DIR', str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(root / 'aliases.json')), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'REPORTS_DIR', str(root / 'reports')), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'ROOT_DIR', str(root)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', state), \
                  patch.multiple(core, DATA_DIR=str(root), process_state=state,
                                 _task_claims={}, _gpu_leases={}), \
                  patch.object(core, 'acquire_gpu_lock', return_value=None), \
                  patch.object(core, 'llm_is_on_this_gpu', return_value=True), \
-                 patch.object(script, 'check_global_gpu_lock') as check, \
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock') as check, \
                  patch.object(core, 'claim_gpu_task', wraps=core.claim_gpu_task) as claim, \
-                 patch.object(script, '_init_task_log', return_value=str(root / 'task.log')), \
-                 patch.object(script, '_stream_subprocess_to_logs', return_value=(0, CLEAN)), \
-                 patch.object(script, '_insert_llm_summary', side_effect=lambda lines, *_a, **_k: lines), \
-                 patch.object(script, '_run_claimed_background_task', side_effect=lambda name, work: work()), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log', return_value=str(root / 'task.log')), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', return_value=(0, CLEAN)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_insert_llm_summary', side_effect=lambda lines, *_a, **_k: lines), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_run_claimed_background_task', side_effect=lambda name, work: work()), \
                  TestClient(app) as client:
                 keys = ('dedupe_speakers', 'find_nicknames', 'bidirectional')
                 runs = (({}, (True, True, False)),
@@ -210,9 +210,9 @@ class BatchOptionAdmissionTests(unittest.TestCase):
         with patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
              patch.object(editor, "process_state", state), \
              patch.object(editor, "_get_review_checkpoint_snapshot", return_value=([], "fixture")), \
-             patch.object(script, "check_global_gpu_lock"), \
-             patch.object(script, "reserve_background_task", side_effect=reserve), \
-             patch.object(script, "register_claimed_background_task") as registered, \
+             patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve), \
+             patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task") as registered, \
              TestClient(app) as client:
             before = client.get("/api/status/batch_review").json()
             self.assertEqual(5, before["tasks"][0]["stats"]["total_changes"])

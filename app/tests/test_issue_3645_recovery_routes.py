@@ -21,6 +21,8 @@ from routers import script
 from tests.test_issue_3645_3646_checkpoint_markers import (HARBOR, _drop_word, _get_model, _get_without,
                                                            _replace_first, _split, _Stop)
 from tests.test_recovery_validation_matrix import _config, _factory, _Harness, _payloads
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 ROUTES = "/api/generate_script"
 # HARBOR's three chunks at half the length. A build of today cuts this book at the same places, but not HARBOR,
@@ -221,7 +223,7 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
                         core._task_claims["script"] = {"id": claim_id, "phase": "pending"}
                         return claim_id
 
-                    with patch.object(script, "reserve_background_task", side_effect=reserve):
+                    with patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve):
                         status, answer = self.call(second, {})
                     self.assertEqual(200, status, answer)
                     self.assertEqual([SETTLED, "resumed", ASKED],

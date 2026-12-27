@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import patch
 import core
 from routers import script
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 class ReportCreationTests(unittest.TestCase):
     def test_missing_optional_provider_dependency_keeps_best_effort_summary_contract(self):
@@ -44,7 +46,7 @@ class ReportCreationTests(unittest.TestCase):
         stats=core._new_review_totals();stats.update(entries_before=2,entries_after=2,total_changes=0)
         state={'tasks':[{'name':'book','status':'done','stats_fwd':stats}], 'totals_fwd':stats}
         with tempfile.TemporaryDirectory() as directory, \
-             patch.object(core,'REPORTS_DIR',directory), patch.object(script,'REPORTS_DIR',directory), \
+             patch.object(core,'REPORTS_DIR',directory), patch_family(SCRIPT_ROUTER_FAMILY,'REPORTS_DIR',directory), \
              patch.object(core,'_llm_summarize_report',return_value='Optional provider response') as llm:
             single=core._write_single_review_report(stats)
             batch=script._write_batch_review_report(state,['book'],False,False)
@@ -135,7 +137,7 @@ class ReportExplanationApiTests(unittest.TestCase):
         from review_report import get_review_report_info, save_review_report
         stats=core._new_review_totals();stats.update(entries_before=2,entries_after=2,total_changes=0)
         batch_state={'tasks':[{'name':'book','status':'done','stats_fwd':stats}], 'totals_fwd':stats}
-        with patch.object(core,'REPORTS_DIR',str(self.root)), patch.object(script,'REPORTS_DIR',str(self.root)), \
+        with patch.object(core,'REPORTS_DIR',str(self.root)), patch_family(SCRIPT_ROUTER_FAMILY,'REPORTS_DIR',str(self.root)), \
              patch.object(core,'_llm_summarize_report') as provider:
             single=Path(core._write_single_review_report(stats))
             batch=Path(script._write_batch_review_report(batch_state,['book'],False,False))

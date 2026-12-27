@@ -2978,8 +2978,8 @@ class ModelSystemTests(unittest.TestCase):
         self.assertEqual(200, harness.api("post", url, dict(body, model_system=True)).status_code)
         self.assertTrue(harness.api("get", url).json()["model_system"])
         self.assertTrue(harness.api("post", url, body).json()["model_system"])
-        with patch.object(script, "schedule_claimed_background_task", return_value="claim") as schedule, \
-                patch.object(script, "_stream_subprocess_to_logs", return_value=(1, [])) as launch:
+        with patch_family(SCRIPT_ROUTER_FAMILY, "schedule_claimed_background_task", return_value="claim") as schedule, \
+                patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", return_value=(1, [])) as launch:
             response = harness.api("post", "/api/generate_script/preflight", {})
             self.assertEqual(200, response.status_code, response.text)
             schedule.call_args.args[-1]()
@@ -3116,7 +3116,7 @@ class ModelSystemTests(unittest.TestCase):
                 (Path(tmp) / task.filename).write_text("Energy restored.")
             jobs = script.get_batch_script_request_jobs(request, _config())
             for job, enabled in zip(jobs, (True, False), strict=True):
-                with patch.object(script, "_stream_subprocess_to_logs", return_value=(0, [])) as launch:
+                with patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", return_value=(0, [])) as launch:
                     script._run_batch_script_from_snapshot(
                         dict(job, index=0, safe_stem="result"), {"logs": [], "tasks": [{}]},
                         None, {}, job["input_path"], "digest", None, "config")

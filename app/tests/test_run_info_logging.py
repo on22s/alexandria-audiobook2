@@ -1031,7 +1031,7 @@ class RetryIntentTests(unittest.TestCase):
             for task, claim in list(transactions.core._task_claims.items()):
                 transactions.core.release_gpu_task_claim(task, claim['id'])
             commands = []
-            with patch.object(script, 'run_process', side_effect=lambda command, task: commands.append(command)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=lambda command, task: commands.append(command)):
                 script.start_script_generation(BackgroundTasks(), str(source),
                                                script.GenerateScriptRequest(start_over=True))
                 for worker in case.start_over_workers.values():

@@ -17,6 +17,8 @@ from tests.test_review7_regressions import MULTI_SOURCE
 from tests.test_support import FramedHttpFixtureHandler, capture_script_worker_starts
 from utils import atomic_json_write
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 fixtures = prior.fixtures
 script = prior.script
@@ -271,7 +273,7 @@ class Review13Regressions(unittest.TestCase):
                 self.assertEqual(before, h.snapshot())
         manifest_path.write_bytes(seed_bytes)
         before = h.snapshot()
-        with patch.object(script, 'register_claimed_background_task',
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task',
                           side_effect=HTTPException(status_code=409, detail='synthetic claim lost')):
             refused = fixtures._post(h, 'retry')
         self.assertEqual(409, refused.status_code)

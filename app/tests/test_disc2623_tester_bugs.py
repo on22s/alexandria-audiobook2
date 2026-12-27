@@ -175,7 +175,7 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None),
             *extra_patches,
         ]
-        with patch.object(script_router, "run_process") as run_proc:
+        with patch_family(SCRIPT_ROUTER_FAMILY, "run_process") as run_proc:
             for p in patches:
                 p.__enter__()
             try:
@@ -294,9 +294,9 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                  patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None), \
-                 patch.object(script_router, "run_process") as run_proc, \
-                 patch.object(
-                     script_router,
+                 patch_family(SCRIPT_ROUTER_FAMILY, "run_process") as run_proc, \
+                 patch_family(
+                     SCRIPT_ROUTER_FAMILY,
                      "_is_completed_other_selection_checkpoint",
                      wraps=script_router._is_completed_other_selection_checkpoint,
                  ) as auto_discard_check:
@@ -347,7 +347,7 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
              patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={"llm_mode": "manual"}), \
              patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
              patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None), \
-             patch.object(script_router, "run_process", side_effect=fake_run_process) as run_proc:
+             patch_family(SCRIPT_ROUTER_FAMILY, "run_process", side_effect=fake_run_process) as run_proc:
             # Start over and auto-discard run their worker in a thread; a plain
             # start queues it on the request's background tasks, so run those
             # only when requested.
@@ -379,8 +379,8 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                 manifest={"status": "complete", "diagnostic_failures": []},
             )
             with self.subTest(case="worker_never_starts"):
-                with patch.object(
-                    script_router, "start_script_generation", return_value={"status": "started"}
+                with patch_family(
+                    SCRIPT_ROUTER_FAMILY, "start_script_generation", return_value={"status": "started"}
                 ):
                     with self.assertRaisesRegex(AssertionError, "did not invoke run_process"):
                         self._start_and_wait(
@@ -392,8 +392,8 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                     script_router.run_process(["noop"], "script")
                     return {"status": "started"}
 
-                with patch.object(
-                    script_router, "start_script_generation", side_effect=start_without_release
+                with patch_family(
+                    SCRIPT_ROUTER_FAMILY, "start_script_generation", side_effect=start_without_release
                 ), patch.object(core, "is_task_running", return_value=True):
                     with self.assertRaisesRegex(AssertionError, "did not finish and release its claim"):
                         self._start_and_wait(
