@@ -2807,7 +2807,7 @@ class ContextualDashResumeTests(unittest.TestCase):
 
     def test_an_inscription_after_a_reporting_clause_stays_narrated(self):
         for sentence in ('“Keep out!” was painted on the wall.', '“Look out!” is the book’s title.',
-                         '“Keep out.” hung above the gate.', '“Time’s up.” became the school motto.'):
+                         '“Time’s up.” became the school motto.'):
             for ending in ("", ' “Turn around!”'):
                 source = f'— “Halt!” Tom said. {sentence}{ending}'
                 quote, predicate = sentence.split("” ", 1)
@@ -2820,6 +2820,74 @@ class ContextualDashResumeTests(unittest.TestCase):
                         wrong = _rows(("S", first), ("N", "Tom said."), ("S", quote[1:]), ("N", predicate), *tail)
                         self.check_worker_and_resume(mode, source, truth, wrong)
 
+    def test_a_quotation_that_fits_a_sign_and_a_voice_is_left_to_the_reply(self):
+        for first, tag, quote, clause in (
+                ("“Go!”", "said Jo.", "“Never!”", "were the last words of the captain."),
+                ("“Go!”", "said Jo.", "“Never!”", "were his last words on earth."),
+                ("“Go!”", "said Jo.", "“Forward!”", "was the sign for the attack."),
+                ("“Go!”", "said Jo.", "“Never!”", "became the cry of the crowd."),
+                ("“Go!”", "said Jo.", "“Never!”", "hung on her lips."),
+                ("“Halt!”", "Tom said.", "“Come back!”", "had faded into the distance."),
+                ("“Halt!”", "Tom said.", "“Keep out.”", "hung above the gate."),
+                ("“Stop!”", "Ada said.", "“Keep clear!”", "was still visible above the gate."),
+                ("“Stop!”", "Ada said.", "“Keep clear!”", "was above the locked door."),
+                ("“Stop!”", "Ada said.", "“Keep clear!”", "was glowing red above the door."),
+                ("“Stop!”", "Ada said.", "“Keep clear!”", "was spelled out in red letters."),
+                ("“Stop!”", "Ada said.", "“Keep clear!”", "had been visible above the gate."),
+                ("« Partez ! »", "dit Paul.", "« Jamais ! »", "étaient les derniers mots du roi.")):
+            for ending in ("", f" {first}"):
+                source = f"— {first} {tag} {quote} {clause}{ending}"
+                tail = [("S", first)] if ending else []
+                voiced = _rows(("S", first), ("N", tag), ("S", quote), ("N", clause), *tail)
+                narrated = _rows(("S", first), ("N", f"{tag} {quote} {clause}"), *tail)
+                for mode in ("auto", "lexical", "llm"):
+                    with self.subTest(source=source, mode=mode):
+                        params = _auto_params() if mode == "auto" else _llm_params()
+                        params.segmentation = mode
+                        analysis = tp.get_segment_analysis(source, params)
+                        self.assertIsNone(tp.quote_regions_decision(mode, source, analysis)[0])
+                        kept = tp.segment_chunk_adaptively(_stub_client([voiced]), "stub", source, params)
+                        self.assertEqual([(row["type"], row["text"].strip("“”«» ")) for row in voiced],
+                                         [(row["type"], row["text"].strip("“”«» ")) for row in kept])
+                        for rows in (voiced, narrated):
+                            self.assertTrue(pq.is_completed_prefix_matching(
+                                rows, [source], 1, auto_quote_roles=tp.get_segment_auto_quote_policy(params), segment_controls=params,
+                                quote_resolutions=tp.get_step1_quote_resolutions([source], params), resolutions=["clean"],
+                                segment_chunk_counts=[len(rows)]))
+
+    def test_a_french_plural_nominal_title_defers_while_plural_speakers_certify(self):
+        for source in (
+                "— « Les Échos ! » ont murmuré les noms des témoins.",
+                "— « Les Messagers ! » ont crié les noms des disparus."):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    params = _auto_params() if mode == "auto" else _llm_params()
+                    params.segmentation = mode
+                    analysis = tp.get_segment_analysis(source, params)
+                    self.assertIsNone(tp.quote_regions_decision(mode, source, analysis)[0])
+        source = "— « Taisez-vous ! » ont crié les étudiants."
+        self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], _auto_params()))
+
+    def test_a_later_dash_behind_an_inscription_keeps_the_inscription_and_accepts_the_tail(self):
+        for source, truth, wrong in (
+                ("— “Stop!” Ada said. “Keep clear!” was painted on the gate — by my father.",
+                 _rows(("S", "“Stop!”"), ("N", "Ada said. “Keep clear!” was painted on the gate — by my father.")),
+                 _rows(("S", "“Stop!”"), ("N", "Ada said."), ("S", "“Keep clear!”"),
+                       ("N", "was painted on the gate — by my father."))),
+                ("— “Stop!” Ada said. “Keep clear!” was painted on the gate. — Run!",
+                 _rows(("S", "“Stop!”"), ("N", "Ada said. “Keep clear!” was painted on the gate."), ("S", "Run!")),
+                 _rows(("S", "“Stop!”"), ("N", "Ada said."), ("S", "“Keep clear!”"),
+                       ("N", "was painted on the gate."), ("S", "Run!")))):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    params = _auto_params() if mode == "auto" else _llm_params()
+                    params.segmentation = mode
+                    saved = tp.segment_chunk_adaptively(_stub_client([truth]), "stub", source, params)
+                    self.assertTrue(saved, (source, mode))
+                    self.assertEqual([r["type"] for r in truth], [r["type"] for r in saved])
+                    if mode == "llm":
+                        self.assertFalse(tp.segment_chunk_adaptively(_stub_client([wrong]), "stub", source, params))
+
     def test_a_reply_before_was_stays_spoken_after_a_reporting_clause(self):
         for first, tag, quote, clause, last in (
                 ("“Go!”", "said Jo.", "“Never!”", "was the reply.", None),
@@ -2827,6 +2895,10 @@ class ContextualDashResumeTests(unittest.TestCase):
                 ("“Go!”", "said Jo.", "“Never.”", "had been her last word.", None),
                 ("“Go!”", "said Jo.", "“Fire!”", "was shouted from the deck.", "“Run!”"),
                 ("“Go!”", "said Jo.", "“No!”", "was her written reply.", "“Run!”"),
+                ("“Go!”", "said Jo.", "“Never!”", "became the reply.", None),
+                ("“Go!”", "said Jo.", "“Never!”", "became her reply.", None),
+                ("“Go!”", "said Jo.", "“Yes!”", "became his answer.", None),
+                ("“Go!”", "said Jo.", "“Never!”", "became her answer.", None),
                 ("« Partez ! »", "dit Paul.", "« Jamais ! »", "était sa seule réponse.", None)):
             source = " ".join(("—", first, tag, quote, clause, *([last] if last else [])))
             tail = [("S", last)] if last else []

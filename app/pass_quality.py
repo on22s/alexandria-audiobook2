@@ -69,6 +69,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             _DASH_ATTRIBUTION_PARTICLES,
                             is_dash_attribution as _is_dash_attribution,
                             is_quote_reporting_tag as _is_quote_reporting_tag,
+                            is_stopped_reporting_quote as _is_stopped_reporting_quote,
                             is_glued_cjk_closer as _is_glued_cjk_closer,
                             is_inch_mark as _is_inch_mark,
                             is_measurement_continuation as _is_measurement_continuation,
@@ -2576,7 +2577,9 @@ def _is_quote_first_speech(text, start, end):
             or (text[at] not in _PAIRED_QUOTE_CHARS and text[at] not in _SINGLE_QUOTE_OPEN_CLOSE)):
         return False
     closer = _get_nested_quote_matcher(text[at:end], secondary=True)(0)
-    return bool(closer and closer > 0) and _get_inner_stop(text, at, at + closer + 1) in tuple(".,!?…")
+    return (bool(closer and closer > 0)
+            and _get_inner_stop(text, at, at + closer + 1) in tuple(".,!?…")
+            and _is_stopped_reporting_quote(text, at, at + closer + 1))
 
 
 def _get_older_quote_first_dash_parts(text, start, end, parts, nested):
@@ -2673,7 +2676,7 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
             if ((_has_stopped_dash_lead(text, at + 1, opener)
                  or _STANDALONE_NO.fullmatch(text, at + 1, opener))
                     and (_is_quote_reporting_tag(
-                            tail, quote_stopped=_get_inner_stop(text, opener, closer) in tuple(".,!?…"))
+                            tail, quote_stopped=_is_stopped_reporting_quote(text, opener, closer))
                          or _get_inner_stop(text, opener, closer) == "," and _is_dash_attribution(tail.strip(" .")))
                     and not any(role == "NARRATOR" and stop <= opener for role, _, stop in reading[0])
                     and not _is_wrapped_narration_dash(text, at, end)):
@@ -2686,7 +2689,7 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
                     and parts[1][1] >= nested[-1][1]
                     and _is_quote_reporting_tag(
                         text[parts[1][1]:end],
-                        quote_stopped=_get_inner_stop(text, *nested[-1]) in tuple(".,!?…"))):
+                        quote_stopped=_is_stopped_reporting_quote(text, *nested[-1]))):
                 # The lead can belong to quoted dialogue or the surrounding
                 # narration. A separate reporting tag belongs to neither reading's speech.
                 reporting_starts[at] = parts[1][1]
@@ -2697,7 +2700,7 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
                 # `—“Go!” Tom said.`: the clause must reach the end of the line. Behind a comma, speech can go on.
                 tag = _QUOTE_FIRST_TAG.fullmatch(text, nested[0][1], end)
                 if tag and _is_quote_reporting_tag(
-                        tag[1], quote_stopped=_get_inner_stop(text, *nested[0]) in tuple(".,!?…")):
+                        tag[1], quote_stopped=_is_stopped_reporting_quote(text, *nested[0])):
                     reporting_starts[at] = tag.start(1)
 
     def is_quote_alone(at):
@@ -3435,15 +3438,19 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 else:
                     broken_dash_quote = True
                 reply_ranges.append((index, end, True))
-            if nested and (auto_quote_roles is True or not ambiguous):
+            if nested:
                 # A credit, or a title in the narrator's clause (`— Go, — said Jo, reading “Emma.”`).
+                # A later ambiguous dash leaves earlier narrator marks intact.
+                credit_end = (line_end if auto_quote_roles is True or not ambiguous
+                              else min((start for start, _ in tails), default=index))
                 nested_idx = 0
                 nested_count = len(nested)
                 for role, p_start, p_end in parts:
                     while nested_idx < nested_count and nested[nested_idx][0] < p_start:
                         nested_idx += 1
-                    if role == "NARRATOR" and nested_idx < nested_count and nested[nested_idx][0] < p_end:
-                        dash_credit_ranges.append((p_start, p_end))
+                    stop = min(p_end, credit_end)
+                    if role == "NARRATOR" and nested_idx < nested_count and nested[nested_idx][1] <= stop:
+                        dash_credit_ranges.append((p_start, stop))
             if nested is None or nested:
                 dash_quote_marks.extend(at for at in range(index, line_end) if text[at] in _PAIRED_QUOTE_CHARS)
             # A new tag split must not certify a hard-wrapped speech as
