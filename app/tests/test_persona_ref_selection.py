@@ -187,6 +187,30 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 with self.subTest(passage=passage, advanced=advanced):
                     self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
 
+    def test_preview_keeps_paired_straight_quotes_with_their_own_sentence(self):
+        sentence = "等一下。你刚才说要把两盏灯都带到门口!"
+        for quote in ("'", '"'):
+            for passage, tail in (
+                (sentence, quote + "我没听清。" + quote),
+                ("等一下。" + quote + sentence[len("等一下。"):] + quote, "她没听清。"),
+            ):
+                script = [{"speaker": "ALICE", "text": passage + tail}]
+                config = {"tts": {"design_text_max_chars": len(passage) + 1}}
+                for advanced in (False, True):
+                    with self.subTest(quote=quote, passage=passage, advanced=advanced):
+                        self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
+    def test_preview_keeps_a_latin_title_with_its_name_at_a_script_boundary(self):
+        for passage, tail, cap in (
+            ("等一下。", "请找Mr.李帮忙。", 11),
+            ("Wait.", " Ask Mr.Ｓｍｉｔｈ for help.", 14),
+        ):
+            script = [{"speaker": "ALICE", "text": passage + tail}]
+            config = {"tts": {"design_text_max_chars": cap}}
+            for advanced in (False, True):
+                with self.subTest(tail=tail, advanced=advanced):
+                    self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."

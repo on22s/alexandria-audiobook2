@@ -95,6 +95,34 @@ def get_reference_samples(character_ref, max_chars=2000):
     return samples
 
 
+_STRAIGHT_QUOTES = re.compile(r"""["'＂＇]""")
+
+
+def _is_unspaced_letter(char):
+    # Fullwidth Latin runs still use Latin word and sentence boundaries.
+    return char.isalpha() and is_unspaced_char(char) and "LATIN" not in unicodedata.name(char, "")
+
+
+def _get_straight_quote_openers(text, limit):
+    if not _STRAIGHT_QUOTES.search(text, 0, limit):
+        return set()
+    pending = {}
+    openers = set()
+    for match in _STRAIGHT_QUOTES.finditer(text):
+        index, mark = match.start(), match[0]
+        if index >= limit and not pending:
+            break
+        if mark in "'＇" and 0 < index < len(text) - 1:
+            left, right = text[index - 1], text[index + 1]
+            if left.isalnum() and right.isalnum() and not (_is_unspaced_letter(left) or _is_unspaced_letter(right)):
+                continue
+        if mark in pending:
+            openers.add(pending.pop(mark))
+        elif index < limit:
+            pending[mark] = index
+    return openers
+
+
 def get_bounded_sample(text, max_chars, latest_boundary=False):
     """Cut at the first sentence end, or the last one that fits when requested."""
     if len(text) <= max_chars:
@@ -110,6 +138,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     # UAX #29 Close outside Python 3.10's bracket and quote categories, plus
     # fullwidth quotes, angle brackets, primes and the backtick.
     closing = terminals + "\"'＂＇>﹥＞′″\x60❛❜❝❞❟❠🙶🙷🙸⸀⸁⸆⸇⸈⸋⹕⹖⹗⹘⹙⹚⹛⹜"
+    straight_openers = _get_straight_quote_openers(text, max_chars)
     ends = []
     scanned_through = 0
     for start, mark in enumerate(prefix):
@@ -127,12 +156,15 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
             cjk = cjk or text[end] in cjk_marks or (text[end] == "…" and follows_unspaced)
             end += 1
         scanned_through = end
-        # An unspaced word can follow ASCII punctuation. Leave its opening quotes with it.
-        if end < len(text) and text[end].isalpha() and is_unspaced_char(text[end]):
-            while unicodedata.category(text[end - 1]) in ("Pi", "Ps"):
+        unspaced_boundary = end < len(text) and _is_unspaced_letter(text[end])
+        # A bare period in a Latin token can join a title to a name, as in Mr.李.
+        if (unspaced_boundary and mark == "." and end == start + 1 and start > 0
+                and text[start - 1].isalnum() and not _is_unspaced_letter(text[start - 1])):
+            continue
+        if cjk or unspaced_boundary or end == len(text) or text[end].isspace():
+            while (end - 1 in straight_openers
+                   or unspaced_boundary and unicodedata.category(text[end - 1]) in ("Pi", "Ps")):
                 end -= 1
-            cjk = True
-        if cjk or end == len(text) or text[end].isspace():
             ends.append(min(end, max_chars))
     if ends:
         return prefix[:ends[-1] if latest_boundary else ends[0]]
