@@ -19,7 +19,7 @@ REVIEWED_READERS = {
         routers/script.py:generate_script routers/script.py:ensure_script_recovery_response
         routers/script.py:_read_failure_admission routers/script.py:_read_script_retry_state
         routers/script.py:_cancel_admitted_script routers/script.py:get_current_cast_list_target
-        routers/script.py:start_book_preflight routers/voices.py:get_validated_voice_changes
+        routers/script.py:start_book_preflight rudeus_voice_mutations.py:get_validated_voice_changes
         script_recovery_facts.py:is_checkpoint_from_different_source
         script_recovery_facts.py:has_selected_source_checkpoint script_recovery_guard.py:_get_prepared_text_sha256
         sound_design_delivery.py:ensure_sound_delivery_stage three_pass_generate.py:_load_three_pass_checkpoint
