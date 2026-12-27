@@ -294,7 +294,7 @@ class JobsStateMachine(RuleBasedStateMachine):
         p4 = patch.object(self.session.manager, "generate_chunks_parallel", side_effect=fake_generate_chunks_parallel)
         p5 = patch.object(core, "start_claimed_task_thread", side_effect=tracked_start_thread)
         for p in (p1, p2, p4, p5):
-            p.start()
+            p.__enter__()
             self.patches.append(p)
 
     def _rebind_manager_hook(self) -> None:
