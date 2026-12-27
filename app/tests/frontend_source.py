@@ -13,17 +13,19 @@ HELPER = Path(__file__).with_suffix('.cjs')
 
 
 @lru_cache(maxsize=4)
-def _get_part_names(html):
+def _get_part_names(html, expected_order):
     # Cache the parse by content so a test can mutate a page in place.
-    result = subprocess.run(['node', str(HELPER)], input=html, encoding='utf-8',
+    result = subprocess.run(['node', str(HELPER), json.dumps(expected_order)], input=html, encoding='utf-8',
                             capture_output=True, timeout=30)
     if result.returncode:
         raise ValueError(result.stderr)
     return tuple(json.loads(result.stdout))
 
 
-def read_core_source(static=STATIC):
-    names = _get_part_names((static / 'index.html').read_text(encoding='utf-8'))
+def read_core_source(static=STATIC, *, expected_order=None):
+    """Use page order. A split fixture can also check it against its original cuts."""
+    order = None if expected_order is None else tuple(expected_order)
+    names = _get_part_names((static / 'index.html').read_text(encoding='utf-8'), order)
     parts = []
     for name in names:
         source = (static / 'js' / name).read_bytes().decode('utf-8')
@@ -33,9 +35,9 @@ def read_core_source(static=STATIC):
     return ''.join(parts)
 
 
-def build_frontend_js_dir(static=STATIC):
+def build_frontend_js_dir(static=STATIC, *, expected_order=None):
     """Give path-based tests a private joined app-core.js and its real siblings."""
-    source = read_core_source(static)
+    source = read_core_source(static, expected_order=expected_order)
     folder = tempfile.TemporaryDirectory(prefix='frontend-')
     atexit.register(folder.cleanup)
     target = Path(folder.name) / 'static' / 'js'
@@ -46,7 +48,11 @@ def build_frontend_js_dir(static=STATIC):
 
 def extract_section(source, start, end, offset=0):
     """Include the start marker, exclude the next end marker, never slice to -1."""
-    if not all(isinstance(marker, str) and marker for marker in (start, end)) or offset < 0:
+    if (not all(isinstance(marker, str) and marker for marker in (start, end))
+            or type(offset) is not int or offset < 0):
         raise ValueError('Invalid section markers or offset')
     first = source.index(start, offset)
-    return source[first:source.index(end, first + len(start))]
+    last = source.index(end, first + len(start))
+    if source.find(start, first + 1) >= 0 or source.find(end, last + 1) >= 0:
+        raise ValueError('Ambiguous section markers')
+    return source[first:last]

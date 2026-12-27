@@ -37,7 +37,7 @@ class FrontendSourceTests(unittest.TestCase):
 
     def test_current_page_is_byte_identical(self):
         original = (STATIC / 'js' / 'app-core.js').read_bytes()
-        self.assertEqual(original, read_core_source().encode('utf-8'))
+        self.assertEqual(original, read_core_source(expected_order=['app-core.js']).encode('utf-8'))
         joined = build_frontend_js_dir()
         self.assertEqual(original, (joined / 'app-core.js').read_bytes())
         self.assertEqual((STATIC / 'js' / 'app-ui-followups.js').read_bytes(),
@@ -80,8 +80,9 @@ class FrontendSourceTests(unittest.TestCase):
         last = 'window.answer = count; window.label = more;'
         for name, text in [('app-core', first), ('app-z', middle), ('app-a', last)]:
             (self.js / (name + '.js')).write_bytes(text.encode('utf-8'))
-        self.assertEqual(first + middle + last, read_core_source(self.static))
-        joined = build_frontend_js_dir(self.static)
+        order = ['app-core.js', 'app-z.js', 'app-a.js']
+        self.assertEqual(first + middle + last, read_core_source(self.static, expected_order=order))
+        joined = build_frontend_js_dir(self.static, expected_order=order)
         self.assertEqual((first + middle + last).encode('utf-8'), (joined / 'app-core.js').read_bytes())
         self.assertEqual(first.encode('utf-8'), (self.js / 'app-core.js').read_bytes())
         self.run_node(r"""
@@ -94,8 +95,17 @@ class FrontendSourceTests(unittest.TestCase):
             }
         """)
         self.write_page(tag('app-core'), tag('app-a'), tag('app-z'))
-        self.assertEqual(first + last + middle, read_core_source(self.static))
-        self.run_node("assert.throws(() => runCoreScripts(dir, {initial: 2}), /more is not defined/);")
+        with self.assertRaisesRegex(ValueError, 'order'):
+            read_core_source(self.static, expected_order=order)
+        with self.assertRaisesRegex(ValueError, 'order'):
+            build_frontend_js_dir(self.static, expected_order=order)
+        self.run_node("""
+            const order = ['app-core.js', 'app-z.js', 'app-a.js'];
+            assert.throws(() => readCoreSource(dir, order), /order/);
+            assert.throws(() => runCoreScripts(dir, {initial: 2}, order), /order/);
+            // Without a reference order the VM must still execute the served sequence.
+            assert.throws(() => runCoreScripts(dir, {initial: 2}), /more is not defined/);
+        """)
 
     def test_function_in_a_later_script_is_not_hoisted(self):
         self.write_page(tag('app-core'), tag('later'))
@@ -122,20 +132,62 @@ class FrontendSourceTests(unittest.TestCase):
                 self.write_page(*tags)
                 read_core_source(self.static)
         self.write_page(core, part)
+        page = (self.static / 'index.html').read_text(encoding='utf-8')
+        for html, reason in (
+            (page + core, 'Repeated core'),
+            (part.replace('src=', 'defer SRC=').replace('?v=__APP_BUILD__', '') + page, 'Repeated core'),
+            (page + "<script async src='./static/js/%61pp-core.js#copy'></script>", 'Repeated core'),
+            (page + '<script src=/static/js/part.js></script>', 'Repeated core'),
+            (page.replace(core, core.replace('core', 'co<!-- -->re')), 'Invalid core script'),
+            ('<template><template>' + page + '</template></template>', 'boundaries'),
+            ('<textarea>' + page + '</textarea>', 'boundaries'),
+            ('<script>' + page + '</script>', 'boundaries'),
+            ('<noscript>' + page + '</noscript>', 'boundaries'),
+            ('<div title=\'' + page + '\'></div>', 'boundaries'),
+            ('<!--' + page + '-->', 'boundaries'),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                (self.static / 'index.html').write_text(html, encoding='utf-8')
+                read_core_source(self.static)
+        self.write_page(core, part)
         (self.js / 'part.js').write_bytes(b' ')
         with self.assertRaisesRegex(ValueError, 'Empty core script'):
             read_core_source(self.static)
         self.run_node("assert.throws(() => readCoreSource(dir), /Empty core script/);")
 
+    def test_inert_duplicates_do_not_count_as_scripts(self):
+        (self.js / 'app-core.js').write_text('let x = 1;', encoding='utf-8')
+        core = tag('app-core')
+        self.write_page(core)
+        page = (self.static / 'index.html').read_text(encoding='utf-8')
+        inert = '<!--' + core + '--><template>' + core + '</template>'
+        inert += '<script data-src="/static/js/app-core.js" title="src=/static/js/app-core.js"></script>'
+        (self.static / 'index.html').write_text(inert + page, encoding='utf-8')
+        self.assertEqual('let x = 1;', read_core_source(self.static))
+        self.run_node("assert.equal(readCoreSource(dir), 'let x = 1;');")
+
     def test_missing_or_reversed_markers_are_never_offsets(self):
         source = 'a:b a:c'
         self.assertEqual('a:', extract_section(source, 'a', 'c', 2))
+        with self.assertRaises(ValueError):
+            extract_section('start only', 'start', 'end')
         for start, end in [('missing', 'b'), ('a', 'missing'), ('c', 'a'), ('a', -1), ('', 'c')]:
             with self.subTest(start=start, end=end), self.assertRaises(ValueError):
                 extract_section(source, start, end)
         self.run_node("""
             assert.equal(extractSection('a:b a:c', 'a', 'c', 2), 'a:');
+            assert.throws(() => extractSection('start only', 'start', 'end'), /Missing/);
             for (const [start, end] of [['missing', 'b'], ['a', 'missing'], ['c', 'a'], ['a', -1], ['', 'c']]) {
                 assert.throws(() => extractSection('a:b a:c', start, end));
+            }
+        """)
+
+    def test_ambiguous_markers_fail_in_both_readers(self):
+        for source in ('start start end', 'start end end', 'start end start end'):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'Ambiguous'):
+                extract_section(source, 'start', 'end')
+        self.run_node("""
+            for (const source of ['start start end', 'start end end', 'start end start end']) {
+                assert.throws(() => extractSection(source, 'start', 'end'), /Ambiguous/);
             }
         """)

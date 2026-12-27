@@ -6,7 +6,7 @@ import unittest
 from fastapi import APIRouter
 
 from api_routes import get_app_routes
-from tests.test_refactor_concurrency_guards import walk_module_scope
+from tests.test_refactor_concurrency_guards import get_binding, walk_module_scope
 from tests.test_take_code_identity import get_app_source, get_covered_modules
 
 
@@ -26,9 +26,7 @@ timeline_anchors tts tts_capabilities tts_diagnostics utils voice_manifest
 
 def check_module_attributes(module, source):
     for node in walk_module_scope(ast.parse(source, filename=module)):
-        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == '__getattr__'
-                or isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id == '__getattr__'
-                or isinstance(node, ast.alias) and (node.asname or node.name) == '__getattr__'):
+        if get_binding(node) == '__getattr__':
             raise AssertionError(f'{module}:{node.lineno} defines module __getattr__')
 
 
@@ -39,14 +37,19 @@ def get_operation(row):
 def check_script_routes(direct, registered):
     from core import ScriptJSONRoute
 
-    keys = {get_operation(row) for row in direct}
-    if len(direct) != 69 or len(keys) != 69:
+    keys = {(row['path'], method) for row in direct for method in row['methods']}
+    if len(direct) != 69 or len(keys) != 69 or any(len(row['methods']) != 1 for row in direct):
         raise AssertionError('Expected 69 distinct script routes')
-    included = [row for row in registered if get_operation(row) in keys]
+    # A plain route can shadow an operation even if it also serves other
+    # methods. Check extra registrations of a script handler at other paths.
+    handlers = {row['route'].endpoint for row in direct}
+    included = [row for row in registered if getattr(row['route'], 'endpoint', None) in handlers
+                or any((row['path'], method) in keys for method in row['methods'])]
     for source, rows in (('router', direct), ('app', included)):
         for row in rows:
             if not isinstance(row['route'], ScriptJSONRoute):
                 raise AssertionError(f'{source} {get_operation(row)} lost ScriptJSONRoute')
+
     def endpoints(rows):
         return [(get_operation(row), row['route'].endpoint) for row in rows]
 
@@ -70,6 +73,8 @@ class RefactorSafetyTests(unittest.TestCase):
             check_module_attributes(module, get_app_source(module))
         check_module_attributes('ok', 'class Proxy:\n    def __getattr__(self, key): pass')
         for source in ('def __getattr__(key): pass', 'if lazy:\n    __getattr__ = load',
+                       'globals()["__getattr__"] = load', 'async def __getattr__(key): pass',
+                       'match hooks:\n    case {"get": __getattr__}: pass',
                        'from helpers import get as __getattr__'):
             with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
                 check_module_attributes('split', source)
@@ -96,5 +101,17 @@ class RefactorSafetyTests(unittest.TestCase):
             check_script_routes(replace_first(direct), registered)
         with self.assertRaisesRegex(AssertionError, 'app .*lost ScriptJSONRoute'):
             check_script_routes(direct, replace_first(registered))
+        shadow = dict(direct[0], route=plain, methods=[*direct[0]['methods'], 'PATCH'])
+        with self.assertRaisesRegex(AssertionError, 'app .*lost ScriptJSONRoute'):
+            check_script_routes(direct, [shadow, *registered])
+        extra = dict(direct[0], path='/second-path')
+        with self.assertRaisesRegex(AssertionError, 'registration'):
+            check_script_routes(direct, [*registered, extra])
+        changed = [dict(row, route=direct[1]['route']) if get_operation(row) == get_operation(direct[0]) else row
+                   for row in registered]
+        with self.assertRaisesRegex(AssertionError, 'registration'):
+            check_script_routes(direct, changed)
+        with self.assertRaisesRegex(AssertionError, '69 distinct'):
+            check_script_routes([*direct[:-1], direct[0]], registered)
         with self.assertRaisesRegex(AssertionError, 'registration'):
             check_script_routes(direct, [row for row in registered if get_operation(row) != get_operation(direct[0])])

@@ -48,6 +48,70 @@ def _get_literal(node):
     return None
 
 
+def _get_argument(call, position, name):
+    if len(call.args) > position:
+        return call.args[position]
+    return next((kw.value for kw in call.keywords if kw.arg == name), None)
+
+
+class _PatchFinder(ast.NodeVisitor):
+    """Resolve literal patches in each test's own import scope."""
+
+    def __init__(self, module):
+        self.module = module.removeprefix('app.')
+        self.aliases = {}
+        self.sites = []
+
+    def visit_FunctionDef(self, node):
+        outer = self.aliases
+        self.aliases = outer.copy()
+        self.generic_visit(node)
+        self.aliases = outer
+
+    visit_AsyncFunctionDef = visit_ClassDef = visit_FunctionDef
+
+    def visit_Import(self, node):
+        for item in node.names:
+            root = item.name.partition('.')[0]
+            self.aliases[item.asname or root] = item.name if item.asname else root
+
+    def visit_ImportFrom(self, node):
+        for item in node.names:
+            self.aliases[item.asname or item.name] = f'{node.module}.{item.name}'
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        if isinstance(node.value, (ast.Name, ast.Attribute)):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    self.aliases[target.id] = self.get_dotted(node.value)
+
+    def get_dotted(self, node):
+        if isinstance(node, ast.Name):
+            return self.aliases.get(node.id, node.id)
+        if isinstance(node, ast.Attribute):
+            return f'{self.get_dotted(node.value)}.{node.attr}'
+        return ''
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        method = self.get_dotted(node.func).split('.')
+        if method[-1] != 'patch' and method[-2:] not in (['patch', 'object'], ['patch', 'multiple']):
+            return
+        argument = _get_argument(node, 0, 'target')
+        target = (_get_literal(argument) or self.get_dotted(argument)).removeprefix('app.')
+        if method[-1] == 'patch' and target.rpartition('.')[0] == self.module:
+            names = [target.rpartition('.')[2]]
+        elif target == self.module and method[-2:] == ['patch', 'object']:
+            names = [_get_literal(_get_argument(node, 1, 'attribute'))]
+        elif target == self.module and method[-2:] == ['patch', 'multiple']:
+            options = {'target', 'spec', 'create', 'spec_set', 'autospec', 'new_callable'}
+            names = [kw.arg for kw in node.keywords if kw.arg not in options]
+        else:
+            return
+        self.sites.extend((node.lineno, name) for name in names if name)
+
+
 def find_dead_patches(module, source, test_source):
     """Return (line, name) for literal patches with no runtime reader here.
 
@@ -55,39 +119,6 @@ def find_dead_patches(module, source, test_source):
     calls that import an attribute from the facade inside another module.
     """
     reads = set(_get_global_reads(symtable.symtable(source, module, 'exec')))
-    tree = ast.parse(test_source)
-    aliases = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for item in node.names:
-                if item.asname:
-                    aliases[item.asname] = item.name
-        elif isinstance(node, ast.ImportFrom):
-            for item in node.names:
-                aliases[item.asname or item.name] = f'{node.module}.{item.name}'
-
-    def dotted(node):
-        if isinstance(node, ast.Name):
-            return aliases.get(node.id, node.id)
-        if isinstance(node, ast.Attribute):
-            return f'{dotted(node.value)}.{node.attr}'
-        return ''
-
-    dead = []
-    for call in ast.walk(tree):
-        if not isinstance(call, ast.Call) or not call.args:
-            continue
-        method = dotted(call.func).split('.')
-        target = _get_literal(call.args[0]) or dotted(call.args[0])
-        target = target.removeprefix('app.')
-        if method[-1] == 'patch' and target.rpartition('.')[0] == module:
-            names = [target.rpartition('.')[2]]
-        elif target == module and method[-2:] == ['patch', 'object'] and len(call.args) >= 2:
-            names = [_get_literal(call.args[1])]
-        elif target == module and method[-2:] == ['patch', 'multiple']:
-            names = [kw.arg for kw in call.keywords
-                     if kw.arg not in {'spec', 'create', 'spec_set', 'autospec', 'new_callable'}]
-        else:
-            continue
-        dead.extend((call.lineno, name) for name in names if name and name not in reads)
-    return sorted(dead)
+    finder = _PatchFinder(module)
+    finder.visit(ast.parse(test_source))
+    return sorted((line, name) for line, name in finder.sites if name not in reads)

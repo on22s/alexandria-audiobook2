@@ -52,10 +52,14 @@ class PatchFamilyTests(unittest.TestCase):
                  'mock.patch("app.routers.script.helper")\n'
                  'replace.multiple("routers.script", helper=DEFAULT, autospec=True)\n'
                  'patch("routers.other.helper")\n'
-                 'patch.object(facade, dynamic)\n')
+                 'patch.object(facade, dynamic)\n'
+                 'replace.object(target=facade, attribute="helper")\n'
+                 'replace.multiple(target="routers.script", helper=DEFAULT)\n'
+                 'replace(target="routers.script.helper")\n')
         self.assertEqual([], find_dead_patches('routers.script', original, tests))
-        self.assertEqual([(3, 'helper'), (4, 'helper'), (5, 'helper')],
-                         find_dead_patches('routers.script', split, tests))
+        expected = [(3, 'helper'), (4, 'helper'), (5, 'helper'), (8, 'helper'), (9, 'helper'), (10, 'helper')]
+        self.assertEqual(expected, find_dead_patches('routers.script', split, tests))
+        self.assertEqual(expected, find_dead_patches('app.routers.script', split, tests))
 
     def test_module_alias_and_class_method_reader(self):
         tests = ('import routers.script as script\n'
@@ -63,3 +67,22 @@ class PatchFamilyTests(unittest.TestCase):
                  'patch.object(script, "save")\n')
         source = 'from helpers import fetch, save\nclass Reader:\n    def read(self): return fetch()'
         self.assertEqual([(3, 'save')], find_dead_patches('routers.script', source, tests))
+
+    def test_keyword_and_mixed_calls_respect_local_aliases(self):
+        source = 'from worker import helper, live\ndef call(): return live()'
+        tests = ('import unittest.mock as mock\n'
+                 'from app.routers import script as root\n'
+                 'replace = mock.patch.object\n'
+                 'replace(root, attribute="helper")\n'
+                 'def first():\n'
+                 '    import routers.script as local\n'
+                 '    alias = local\n'
+                 '    replace(attribute="helper", target=alias)\n'
+                 '    mock.patch.multiple(helper=DEFAULT, target=local, live=DEFAULT, create=True)\n'
+                 '    mock.patch(target="app.routers.script.helper")\n'
+                 'def second():\n'
+                 '    import unrelated as local\n'
+                 '    replace(local, "helper")\n'
+                 '    mock.patch.object(target=root, attribute="live")\n')
+        self.assertEqual([(4, 'helper'), (8, 'helper'), (9, 'helper'), (10, 'helper')],
+                         find_dead_patches('routers.script', source, tests))

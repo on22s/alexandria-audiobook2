@@ -212,7 +212,8 @@ class LockOrder(threading.local):
     """Opt in by wrapping the real context managers at their lookup sites.
 
     Check before __enter__ can block. A zero-timeout try cannot wait on a
-    holder, so it creates no dependency. Each thread has its own held locks.
+    holder. Keep successful tries on the held stack for later blocking waits.
+    Each thread has its own held locks.
     """
 
     def __init__(self, *outer_to_inner):
@@ -222,18 +223,24 @@ class LockOrder(threading.local):
 
     @contextlib.contextmanager
     def watch(self, name, lock, *, timeout=None):
-        if timeout == 0:
-            with lock as result:
-                yield result
-            return
         held = self._held
         rank = self.order.index(name)
-        if held and self.order.index(held[-1]) >= rank:
+        blocking = timeout != 0
+        if blocking and any(self.order.index(entry) >= rank for entry in held):
             raise AssertionError(f'Blocking lock order: {" -> ".join([*held, name])}')
-        with lock as result:
-            self.acquisitions.append((*held, name))
-            held.append(name)
-            try:
+        acquired = False
+        try:
+            with lock as result:
+                # App admission can return False instead of raising on a failed try.
+                if not blocking and result is False:
+                    yield result
+                    return
+                if blocking:
+                    self.acquisitions.append((*held, name))
+                held.append(name)
+                acquired = True
                 yield result
-            finally:
+        finally:
+            # Cleanup can acquire another lock before releasing this one.
+            if acquired:
                 held.pop()
