@@ -71,7 +71,7 @@ from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
 from narrator_prompt import (add_narrator_prior, get_valid_narrator_name,
                              is_narrator_attested, normalize_narrator_name)
-from pass_quality import (NAME_ATTESTATION_ATTESTED,
+from pass_quality import (NAME_ATTESTATION_ATTESTED, OpenSpeech,
                           get_checkpoint_segment_cut, is_completed_prefix_matching,
                           ParagraphCutEvidence, get_admitted_segment_cut,
                           get_name_attestation_verdict,
@@ -2402,7 +2402,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         reason = "no_quote_boundaries"
     if mode != "quotes":
         return None, None, reason
-    if regions:
+    if regions := regions or analysis.get("tagged_single_regions"):
         return regions, QUOTE_FORCED, reason
     return [{"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR",
              "text": chunk.strip()}], QUOTE_FORCED, reason
@@ -2593,6 +2593,54 @@ def _repair_split_join(parts, pieces, analysis, findings):
     return repaired
 
 
+def get_settled_marks_regions(chunk, analysis):
+    """-> the split that the quote marks give a chunk, with the roles that Auto settled after a carried speech (#3787, #3215).
+
+    There the gate refuses a voiced sign and a narrated `‘Stop!’ Bob said.`, so the marks' own regions can't stand when the
+    model fails or the user skips the chunk. An open role keeps the default of its marks.
+    """
+    regions = analysis.get("regions") or []
+    if "post_carry_start" not in analysis:
+        return regions
+    chunk = analysis["marks"].copy if "marks" in analysis else chunk
+    rows, at = [], 0
+    continuations = analysis.get("auto_quote_continuations", ())
+
+    def emit(spans):
+        nonlocal at
+        for start, end, role in spans:
+            if isinstance(role, OpenSpeech):
+                if role.may_narrate:
+                    emit(role.inner)
+                elif role.ends:
+                    rows.append(("NARRATOR", chunk[at:start]))
+                    reopened = [i for i in continuations if start < i < role.ends[0]]
+                    rows.extend(("SPOKEN", chunk[a + 1:b])
+                                for a, b in itertools.pairwise([start, *reopened, role.ends[0]]))
+                    at = role.ends[0] + 1
+                    emit(span for span in role.inner if span[0] >= at)
+                else:
+                    rows.append(("NARRATOR", chunk[at:start]))
+                    reopened = [i for i in continuations if start < i <= end]
+                    rows.extend(("SPOKEN", chunk[a + 1:b])
+                                for a, b in itertools.pairwise([start, *reopened, end + 1]))
+                    at = end + 1
+                continue
+            if role == "NARRATOR" or start >= 0 and role != "SPOKEN" and chunk[start] in "‘'":
+                continue
+            rows.append(("NARRATOR", chunk[at:max(start, 0)]))
+            if start < 0 and role is None:
+                rows.append(("SPOKEN", chunk[0:end + 1]))
+            else:
+                reopened = [i for i in continuations if start < i < end]
+                rows.extend(("SPOKEN", chunk[a + 1:b]) for a, b in itertools.pairwise([start, *reopened, end]))
+            at = end + 1
+
+    emit(get_auto_quote_reply_spans(chunk, analysis, True))
+    rows.append(("NARRATOR", chunk[at:]))
+    return [{"type": kind, "text": text.strip()} for kind, text in rows if text.strip()]
+
+
 def _get_marks_split(chunk, analysis, params):
     """-> the rows that the quote marks give a chunk without the model, or [] when they can't stand."""
     if is_speech_end_doubtful(analysis):
@@ -2602,7 +2650,7 @@ def _get_marks_split(chunk, analysis, params):
     elif analysis.get("auto_quote_marks_agree"):
         # The marks settled this chunk before #2928. The reply check would ask for the marks inside a speech, which this split drops.
         analysis = get_earlier_quote_analysis(chunk, analysis)
-    regions = analysis.get("regions") or []
+    regions = get_settled_marks_regions(chunk, analysis)
     if (regions and not is_marks_split_unvouched(analysis)
             and params.quoted_must_be_spoken and params.unquoted_must_be_narrator
             and validate_segment_for_params(chunk, regions, params, quote_analysis=analysis)["passed"]):
