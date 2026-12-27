@@ -12128,6 +12128,8 @@
 
         window.cancelRender = async (skipApi = false) => {
             isRenderingAll = false;
+            window._stopEditorBatchPoll?.();
+            window._stopEditorBatchPoll = null;
             document.getElementById('btn-batch-fast').style.display = 'inline-block';
             document.getElementById('btn-regen-all').style.display = 'inline-block';
             document.getElementById('btn-cancel-render').style.display = 'none';
@@ -12233,14 +12235,19 @@
                 // staleness guard and bounded-retry-then-toast behavior every
                 // other poller in this file already has, instead of a 9th
                 // bespoke setInterval loop with console-only error handling.
-                _startPolling('render_batch', async () => {
+                let stopPoll = null;
+                const ownsPoll = () => isRenderingAll && window._stopEditorBatchPoll === stopPoll;
+                stopPoll = _startPolling('render_batch', async () => {
                     try {
                         const audio = await API.get('/api/status/audio', {timeoutMs: 10000});
+                        if (!ownsPoll()) { return; }
                         if (typeof audio.running !== 'boolean') { throw new Error(t('core.audio.status-unavailable', 'Audio task status is unavailable.')); }
                         const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});
+                        if (!ownsPoll()) { return; }
                         window.refreshEditorReview?.({background: true});
                         return { audio, chunks };
                     } catch (error) {
+                        if (!ownsPoll()) { return; }
                         invalidateEditorIntegrity();
                         window.markEditorReviewStale?.();
                         throw error;
@@ -12271,6 +12278,7 @@
                         if (typeof window.refreshEditorChapterMap === 'function') { window.refreshEditorChapterMap(); }
                     },
                 });
+                window._stopEditorBatchPoll = stopPoll;
                 return dispatched;
 
             } catch (e) {

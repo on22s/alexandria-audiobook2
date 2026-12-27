@@ -104,7 +104,7 @@ assert.equal(get('line-speech').textContent, 'No current speech check');
 '''
 
 
-POLL_RETRY_SETUP = "context._bookSelectionEpoch = 0;\n" + POLL_SETUP + r'''
+TIMED_POLL_SETUP = "context._bookSelectionEpoch = 0;\n" + POLL_SETUP + r'''
 // Keep the real GET deadline and error handling. Drive only the network and clock.
 run(core.slice(core.indexOf('const API = {'), core.indexOf('function getTaskLogUpdate(')));
 const status = el('chunk-load-status'), timers = new Map();
@@ -125,6 +125,10 @@ function fire(delay) {
     return callback();
 }
 const reply = (data, status = 200) => ({ok:status === 200, status, json:async () => data});
+'''
+
+
+POLL_RETRY_SETUP = TIMED_POLL_SETUP + r'''
 context.fetch = async (url, options) => {
     if (url === '/api/editor/integrity') { return reply(integrity()); }
     if (url.startsWith('/api/chunks/quality?')) { return reply(savedFacts()); }
@@ -366,6 +370,49 @@ releaseSnapshot({book_token:context.chunkSnapshotBookToken, revision:context.chu
 await tick();
 assert.match(get('quality-binding').textContent, /^Saved/);
 assert.equal(get('line-outlier').textContent, 'Not rendered');
+''')
+
+    def test_batch_status_failure_invalidates_only_the_active_render(self):
+        for scenario in ('canceled', 'replaced', 'active'):
+            with self.subTest(scenario=scenario):
+                self.run_js(f"const scenario = {scenario!r};\n" + TIMED_POLL_SETUP + r'''
+run(core.slice(core.indexOf('const _pollGen ='), core.indexOf('const PAUSE_BUTTON_FOR_TASK =')));
+run(core.slice(core.indexOf('async function cancelTask('), core.indexOf('const scriptCancellationRequests')));
+run(core.slice(core.indexOf('window.cancelRender ='), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+line.status = 'pending';
+integrity = () => ({status:'verified'});
+const pending = [];
+context.fetch = async url => {
+    if (url === '/api/generate_batch_fast') { return reply({total_chunks:1}); }
+    if (url === '/api/cancel_audio') { return reply({success:true}); }
+    if (url === '/api/status/audio') { return new Promise(resolve => pending.push(resolve)); }
+    return reply(await context.API.get(url));
+};
+await context.loadChunks();
+await tick();
+assert(await context.renderBatchFast());
+assert.equal(pending.length, 1);
+if (scenario !== 'active') {
+    await context.cancelRender();
+    await tick();
+    if (scenario === 'replaced') { assert(await context.renderBatchFast()); }
+}
+assert.equal(badge.textContent, 'Saved text matches source');
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
+const before = display();
+pending[0](reply({detail:'Status unavailable'}, 500));
+await tick();
+if (scenario === 'active') {
+    assert.equal(badge.textContent, 'Source check pending');
+    assert.match(get('quality-binding').textContent, /^Stale/);
+    assert.equal(retries, 1);
+} else {
+    assert.deepEqual(display(), before);
+    assert.equal(retries, 0, 'the canceled batch must not poll again');
+    assert.equal(pending.length, scenario === 'replaced' ? 2 : 1);
+}
 ''')
 
     def test_batch_generation_polls_refresh_the_inspector_on_completion(self):
