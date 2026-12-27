@@ -10677,6 +10677,14 @@
     , "tests.test_frontend_regressions.VoiceCardScopeTests.test_style_timeline_is_given_this_cards_own_voice_name"
     , "tests.test_frontend_regressions.VoiceCardScopeTests.test_the_binding_check_would_catch_the_original_line"
   ]
+  , "test_frontend_source_helper": [
+    "tests.test_frontend_source_helper.FrontendSourceTests.test_bad_tags_and_empty_parts_fail"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_classic_scripts_restore_voice_review_visibility_at_startup"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_current_page_is_byte_identical"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_function_in_a_later_script_is_not_hoisted"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_missing_or_reversed_markers_are_never_offsets"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_split_preserves_bytes_scope_and_order"
+  ]
   , "test_full_sequence_scoring": [
     "tests.test_full_sequence_scoring.FullSequenceScoringTests.test_recover_logprob_inverts_single_token_bias"
     , "tests.test_full_sequence_scoring.FullSequenceScoringTests.test_recover_logprob_preserves_ranking"
@@ -20452,6 +20460,25 @@
     , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_admitted_instruct_failure_and_supported_cli_segment_failure_recover_natively"
     , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_unset_retry_delay_keeps_the_production_default"
     , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_worker_refuses_mismatched_receipt_digest"
+  ]
+  , "test_refactor_concurrency_guards": [
+    "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_audio_admission_never_blocks_on_the_book_under_gpu"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_blocking_book_wait_under_gpu_fails_before_entering_the_file_lock"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_entry_scripts_keep_only_constant_tables_and_known_exceptions"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_inverse_wait_does_not_touch_the_lock_or_leak_to_another_thread"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_state_owners_and_switch_calls"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_switch_requires_explicit_false"
+  ]
+  , "test_refactor_patch_helpers": [
+    "tests.test_refactor_patch_helpers.PatchFamilyTests.test_explicit_modules_and_absent_target"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_module_alias_and_class_method_reader"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_one_mock_reaches_all_loaded_readers_and_restores_on_error"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_reexport_does_not_keep_a_patch_alive"
+  ]
+  , "test_refactor_safety_guards": [
+    "tests.test_refactor_safety_guards.RefactorSafetyTests.test_exact_take_modules"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_no_dynamic_module_attributes_in_the_take_walk"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_script_json_route_survives_registration"
   ]
   , "test_reference_audio_boundary": [
     "tests.test_reference_audio_boundary.ReferenceAudioBoundaryTests.test_missing_and_directory_entries_preserve_original_indices_and_internal_links"

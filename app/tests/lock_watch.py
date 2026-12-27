@@ -20,6 +20,7 @@ import math
 import os
 import sys
 import tempfile
+import threading
 import traceback
 import unittest
 from time import monotonic   # a test that replaces time.monotonic must not count these calls
@@ -205,3 +206,34 @@ def install():
     with _open(_record, 'ab') as record:
         _read_to = record.tell()
     _watch_tests()
+
+
+class LockOrder(threading.local):
+    """Opt in by wrapping the real context managers at their lookup sites.
+
+    Check before __enter__ can block. A zero-timeout try cannot wait on a
+    holder, so it creates no dependency. Each thread has its own held locks.
+    """
+
+    def __init__(self, *outer_to_inner):
+        self.order = outer_to_inner
+        self.acquisitions = []
+        self._held = []
+
+    @contextlib.contextmanager
+    def watch(self, name, lock, *, timeout=None):
+        if timeout == 0:
+            with lock as result:
+                yield result
+            return
+        held = self._held
+        rank = self.order.index(name)
+        if held and self.order.index(held[-1]) >= rank:
+            raise AssertionError(f'Blocking lock order: {" -> ".join([*held, name])}')
+        with lock as result:
+            self.acquisitions.append((*held, name))
+            held.append(name)
+            try:
+                yield result
+            finally:
+                held.pop()

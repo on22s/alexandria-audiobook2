@@ -41,9 +41,10 @@ class RuffGateTests(unittest.TestCase):
 
     def test_clean_then_undefined_name_and_bare_except(self):
         self.check("print('hello')\n", 0)
-        # Only Pyflakes owns F findings. An undefined name alone must
-        # never become a second decision here.
-        self.check("print(missing)\n", 0)
+        self.assertIn("F821", self.check("print(missing)\n", 1))
+        # A route annotation must resolve when the handler is defined on 3.10-3.13.
+        source = "def handle(body: RequestBody): pass\nclass RequestBody: pass\n"
+        self.assertIn("F821", self.check(source, 1))
         output = self.check("try:\n    print(missing)\nexcept:  # noqa\n    pass\n", 1)
         self.assertIn("tools/new file.py:3:1: S110", output)
 
