@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import cast_list
+import paul_cast_parsing
 from three_pass_generate import get_prepared_source
 
 # Mojibake the shared source repair fixes ("Itâ€™s" -> "It’s"), so the prepared
@@ -356,7 +357,7 @@ class CastListTest(unittest.TestCase):
         cp_buf = io.BytesIO()
         cp_stdout = io.TextIOWrapper(cp_buf, encoding="cp1252", errors="strict")
         with contextlib.redirect_stdout(cp_stdout):
-            cast_list._print_safe("José and 太郎")
+            paul_cast_parsing._print_safe("José and 太郎")
             cp_stdout.flush()
         cp_text = cp_buf.getvalue().decode("cp1252")
         self.assertIn("José", cp_text)
@@ -364,9 +365,9 @@ class CastListTest(unittest.TestCase):
 
         no_enc = _NoEncodingAsciiStream()
         with contextlib.redirect_stdout(no_enc):
-            cast_list._print_safe("太郎", flush=True)
-            cast_list._print_safe("ok", flush=True)
-            cast_list._print_safe("noflush")
+            paul_cast_parsing._print_safe("太郎", flush=True)
+            paul_cast_parsing._print_safe("ok", flush=True)
+            paul_cast_parsing._print_safe("noflush")
         self.assertEqual("\\u592a\\u90ce\nok\nnoflush\n", "".join(no_enc.chunks))
         self.assertEqual(2, no_enc.flush_calls)
 

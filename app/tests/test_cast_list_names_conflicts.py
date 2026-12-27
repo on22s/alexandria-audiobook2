@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cast_list
+import paul_cast_parts
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
 
@@ -162,7 +163,7 @@ class CastAttestationTests(unittest.TestCase):
         kept, dropped, refused = cast_list.get_cast_attested_in_source(reply, source_text)
         self.assertEqual([{"name": "BRADDOCKS", "aliases": ["HENRY"]}], kept)
         self.assertCountEqual([["BRADDOCKS", "HENRY"], ["ELIZABETH"]],
-                              [[row["name"], *row["aliases"]] for row in cast_list._finalize_whole_book_cast(reply, source_text)[0]])
+                              [[row["name"], *row["aliases"]] for row in paul_cast_parts._finalize_whole_book_cast(reply, source_text)[0]])
         self.assertEqual([("MRS. BRADDLOCKS", "not attested in source text")], refused)
         self.assertEqual([("ELIZABETH", "ELIZABETH", "the reply had it next to a refused name"),
                           ("BRADDOCKS", "MRS. BRADDLOCKS", "its character's name is not attested")], dropped)

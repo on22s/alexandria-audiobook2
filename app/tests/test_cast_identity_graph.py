@@ -16,6 +16,11 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 import cast_list
+import paul_cast_identity
+import paul_cast_names
+import paul_cast_parsing
+import paul_cast_parts
+from tests.refactor_patch_helpers import patch_family
 from speaker_identity import get_speaker_identity_key as get_key
 from three_pass_generate import get_cast_from_data
 
@@ -71,7 +76,7 @@ def build_parts(windows, text, people=(), clear=True):
     """
     texts = [text] * len(windows) if isinstance(text, str) else text
     parts, model = [f"Window {number}. {part}\n\n" for number, part in enumerate(texts)], Model(windows, people, clear)
-    with patch.object(cast_list, "log_malformed_cast_reply"):
+    with patch_family((paul_cast_parts, cast_list), "log_malformed_cast_reply"):
         cast, report, dropped = cast_list.request_incremental_cast(model, "fixture", "".join(parts), len(parts[0]), 8000)
     if cast:
         get_cast_from_data(cast)
@@ -80,7 +85,7 @@ def build_parts(windows, text, people=(), clear=True):
 
 def build_whole(rows, text):
     """(cast, dropped) of a whole-book build after the reply ``rows``."""
-    cast, dropped, _, _ = cast_list._finalize_whole_book_cast([{"name": name, "aliases": aliases} for name, aliases in rows], text)
+    cast, dropped, _, _ = paul_cast_parts._finalize_whole_book_cast([{"name": name, "aliases": aliases} for name, aliases in rows], text)
     if cast:
         get_cast_from_data(cast)
     return cast, dropped
@@ -556,7 +561,7 @@ class RefusedNameTests(unittest.TestCase):
     def test_only_printable_characters_and_one_reason_for_a_name(self):
         self.assertEqual(["Left out COOK: the text that the model read has this word with a small letter, not as a name.",
                           "Left out [31MDORA B: the text that the model read does not have this name."],
-                         cast_list.get_refused_name_lines([("COOK", cast_list._ABSENT_NAME_REASON), ("\x1b[31MDORA\x00\u202eB", cast_list._ABSENT_NAME_REASON), ("COOK", cast_list._SMALL_LETTER_NAME_REASON)]))
+                         cast_list.get_refused_name_lines([("COOK", paul_cast_parsing._ABSENT_NAME_REASON), ("\x1b[31MDORA\x00\u202eB", paul_cast_parsing._ABSENT_NAME_REASON), ("COOK", paul_cast_parsing._SMALL_LETTER_NAME_REASON)]))
 
     def test_a_name_stays_readable_in_each_script_and_never_leaves_an_empty_entry(self):
         for name in ("\u0639\u0644\u06cc\u200c\u0632\u0627\u062f\u0647", "\u0930\u093e\u091c\u0915\u0928\u094d\u200d\u092f\u093e", "ZOE\u0308", "\u738b\u5c0f\u660e"):    # Persian and Hindi join letters with U+200C and U+200D.
@@ -650,7 +655,7 @@ class PartsTests(unittest.TestCase):
         """A later reply repeats what the prompt shows, and then it looks like a proof."""
         windows = [[(CROWD, ["MRS. HART", "THE OLD WOMAN"])], [(CROWD, ["THE OLD WOMAN", "HART"]), ("EDWARD BELL", ["BELL", CROWD])], []]
         prompts = []
-        with patch.object(cast_list, "build_incremental_prompt", side_effect=lambda text, cast, **_: prompts.append(cast) or text):
+        with patch.object(paul_cast_parts, "build_incremental_prompt", side_effect=lambda text, cast, **_: prompts.append(cast) or text):
             build_parts(windows, ENGLISH.replace("Mr. Hart", "Mrs. Hart"))
         self.assertFalse(is_one_row(prompts[2], "EDWARD BELL", "HART"), prompts[2])
 
@@ -659,7 +664,7 @@ class PartsTests(unittest.TestCase):
         names = [f"PERSON{chr(65 + number)}" for number in range(24)]
         windows = [[("THE DOCTOR", [name])] for name in names]
         text = write_text(", ".join([*(name.title() for name in names), "the Doctor"]))
-        with patch.object(cast_list, "_get_people", wraps=cast_list._get_people) as get_people:
+        with patch.object(paul_cast_parts, "_get_people", wraps=paul_cast_identity._get_people) as get_people:
             cast, _, model, _ = build_parts(windows, text, [[name] for name in names])
         self.assertEqual({frozenset({name}) for name in ["THE DOCTOR", *names]}, get_groups(cast))
         self.assertEqual(cast_list.MAX_NAME_QUESTIONS, len(model.questions))
@@ -682,15 +687,15 @@ class LabelKindTests(unittest.TestCase):
             text = write_text(labels, sentence) * 4
             for label in map(str.strip, labels.split(",")):
                 with self.subTest(label=label):
-                    self.assertEqual(kind, cast_list._get_label_kind(label.upper(), text))
+                    self.assertEqual(kind, paul_cast_names._get_label_kind(label.upper(), text))
 
     def test_a_man_in_the_crowd_is_never_a_name(self):
         """Also if the book gives him capitals. Two people can be that man."""
-        self.assertEqual("words", cast_list._get_label_kind(CROWD, write_text("A Man in the Crowd") * 4))
+        self.assertEqual("words", paul_cast_names._get_label_kind(CROWD, write_text("A Man in the Crowd") * 4))
 
     def test_a_rare_japanese_label_is_never_a_clear_name(self):
         text = "庭野は言った。門番は言った。"
-        self.assertEqual([None, None], [cast_list._get_label_kind(label, text) for label in ("庭野", "門番")])
+        self.assertEqual([None, None], [paul_cast_names._get_label_kind(label, text) for label in ("庭野", "門番")])
 
 
 NAMES = ["TOBY", "MILES", "EDWARD", "LIONEL", "HART", "TOBY HART"]
@@ -783,7 +788,7 @@ class CastPropertyTests(unittest.TestCase):
         """Each row for one person has a name in the cast, and a row for a group has all its names there. The exception is a name
         of somebody who has another name in the cast: KIT in KITTY HAMILTON [KIT] and THE COOK [KIT]."""
         labels = {label for row in cast for label in (row["name"], *row["aliases"])}
-        rows = [({label for label in (name, *aliases) if cast_list._get_label_kind(label, ENGLISH) == "name"}, name.startswith("THE GUARDS")) for name, aliases in rows]
+        rows = [({label for label in (name, *aliases) if paul_cast_names._get_label_kind(label, ENGLISH) == "name"}, name.startswith("THE GUARDS")) for name, aliases in rows]
         has_owner = {label for names, is_group in rows if not is_group for label in names
                      if any(other != label and other not in label.split() for other in names & labels)}
         for names, is_group in rows:
@@ -818,7 +823,7 @@ class CastPropertyTests(unittest.TestCase):
         """People with names, relatives, people without names, titles and groups. No answer is needed to keep two of them apart."""
         book, replies = replies
         text, family, people, _ = BOOKS[book]
-        with patch.object(cast_list, "MAX_NAME_QUESTIONS", limit):
+        with patch.object(paul_cast_parts, "MAX_NAME_QUESTIONS", limit):
             cast, dropped, _, report = build_parts([[(name, aliases) for name, *aliases in reply] for reply in replies], text, people, clear)
         groups, rows = get_groups(cast), [row for reply, window in zip(replies, report, strict=True) if window["status"] == "completed" for row in reply]
         labels = set().union(*groups)
@@ -930,12 +935,12 @@ class CastPropertyTests(unittest.TestCase):
             reply = [{"name": name, "aliases": aliases} for name, aliases in window]
             for label in (label for name, aliases in window for label in (name, *aliases)):
                 labels.setdefault(get_key(label), label)
-            named, described, _ = cast_list._get_reply_rows(reply, cast, cast, {}, ENGLISH)
+            named, described, _ = paul_cast_identity._get_reply_rows(reply, cast, cast, {}, ENGLISH)
             rows += [(number, row) for row in described]
             cast, _, _ = cast_list.merge_cast_window(cast, named)
-        people, doubts, names = cast_list._get_people(cast, rows, [], labels, ENGLISH)
+        people, doubts, names = paul_cast_identity._get_people(cast, rows, [], labels, ENGLISH)
         random.Random(seed).shuffle(rows)
-        again, doubts_again, names_again = cast_list._get_people(cast, rows, [], dict(random.Random(seed).sample([*labels.items()], len(labels))), ENGLISH)
+        again, doubts_again, names_again = paul_cast_identity._get_people(cast, rows, [], dict(random.Random(seed).sample([*labels.items()], len(labels))), ENGLISH)
         self.assertEqual(get_groups(people), get_groups(again))
         self.assertEqual(names, names_again)
         self.assertEqual(*({(label, frozenset(map(frozenset, sides))) for label, *sides in found} for found in (doubts, doubts_again)))
@@ -946,18 +951,18 @@ class CastPropertyTests(unittest.TestCase):
     @example(rows=[("THE OLD MAN", ["HART"]), (GUARD, ["HART"]), ("TOBY", ["HART"])])
     def test_a_whole_book_build_only_adds_lost_names(self, rows):
         reply = [{"name": name, "aliases": aliases} for name, aliases in rows]
-        with patch.object(cast_list, "_get_lost_names", return_value=[]):
+        with patch.object(paul_cast_identity, "_get_lost_names", return_value=[]):
             before, dropped_before = build_whole(rows, ENGLISH)
         cast, dropped = build_whole(rows, ENGLISH)
         self.assertEqual((before, dropped_before), (cast[:len(before)], dropped))
         for row in cast[len(before):]:
             self.assertEqual([], row["aliases"])
-            self.assertEqual("name", cast_list._get_label_kind(row["name"], ENGLISH))
+            self.assertEqual("name", paul_cast_names._get_label_kind(row["name"], ENGLISH))
             self.assertTrue(any(row["name"] in item["aliases"] for item in reply))
             for item in reply:      # Nobody who claims the name has another name in the cast. TOBY HART says more than HART.
                 if row["name"] in item["aliases"] and item["name"] != "THE GUARDS":
                     others = {item["name"], *item["aliases"]} & {label for group in get_groups(before) for label in group}
-                    self.assertEqual([], [label for label in others if cast_list._get_label_kind(label, ENGLISH) == "name" and label not in row["name"].split()])
+                    self.assertEqual([], [label for label in others if paul_cast_names._get_label_kind(label, ENGLISH) == "name" and label not in row["name"].split()])
         self.assert_each_row_keeps_a_name(rows, cast)
 
     @given(shared=st.sampled_from(OTHERS[:4]), names=st.lists(st.sampled_from(NAMES[:4]), min_size=2, max_size=2, unique=True),

@@ -15,6 +15,9 @@ import unittest
 from pathlib import Path
 
 import cast_list
+import paul_cast_identity
+import paul_cast_parsing
+import paul_cast_parts
 import speaker_identity
 import three_pass_generate
 
@@ -217,38 +220,38 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
         for label in CHINESE_GROUP_LABELS:
             with self.subTest(label=label):
                 self.assertIs(True, speaker_identity.is_group_speaker_label(label))
-                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+                self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(label))
 
     def test_japanese_group_labels_detected_by_both_helpers(self):
         for label in JAPANESE_GROUP_LABELS:
             with self.subTest(label=label):
                 self.assertIs(True, speaker_identity.is_group_speaker_label(label))
-                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+                self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(label))
 
     def test_european_group_labels_detected_by_both_helpers(self):
         for label in EUROPEAN_GROUP_LABELS:
             with self.subTest(label=label):
                 self.assertIs(True, speaker_identity.is_group_speaker_label(label))
-                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+                self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(label))
 
     def test_individual_non_english_and_control_labels_unblocked(self):
         for label in INDIVIDUAL_NON_ENGLISH_LABELS:
             with self.subTest(label=label):
                 self.assertIs(False, speaker_identity.is_group_speaker_label(label))
-                self.assertIs(False, cast_list._is_cast_group_or_plural_label(label))
+                self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(label))
 
     def test_all_faker_international_names_unblocked(self):
         for name in FAKER_NAMES:
             with self.subTest(name=name):
                 self.assertIs(False, speaker_identity.is_group_speaker_label(name))
-                self.assertIs(False, cast_list._is_cast_group_or_plural_label(name))
+                self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(name))
 
     def test_english_helper_parity_preserved(self):
         # English plural/collective nouns that only cast_list guarded must keep exact main parity.
         for label in ("THE GUARDS", "THE POLICE", "THE FAMILY", "THE JURY", "THE TEAM", "THE COUPLE"):
             with self.subTest(label=label):
                 self.assertIs(False, speaker_identity.is_group_speaker_label(label))
-                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+                self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(label))
 
     def test_normalization_invariance_case_nfd_and_silent_chars(self):
         for label in ("les gardes", "die Soldaten", "los soldados", "толпа", "村人たち", "村民们", "张三／李四"):
@@ -262,7 +265,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             for variant in variants:
                 with self.subTest(label=label, variant=variant):
                     self.assertIs(True, speaker_identity.is_group_speaker_label(variant))
-                    self.assertIs(True, cast_list._is_cast_group_or_plural_label(variant))
+                    self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(variant))
 
     def test_parse_and_merge_reject_multilingual_group_rows(self):
         cases = (
@@ -295,14 +298,14 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                 expected_aliases = [alias.upper() for alias in aliases]
 
                 # Admission refuses a group row trying to merge two individuals.
-                reason = cast_list._get_group_rows_refusal_reason(parsed, text, set())
-                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, reason)
+                reason = paul_cast_parts._get_group_rows_refusal_reason(parsed, text, set())
+                self.assertEqual(paul_cast_parsing._GROUP_TOO_MANY_ALIASES_REASON, reason)
 
                 # merge_cast_window drops every alias on the group row.
                 merged, dropped, _ = cast_list.merge_cast_window([], parsed)
                 self.assertEqual([{"name": expected_name, "aliases": []}], merged)
                 self.assertEqual(
-                    [(alias, expected_name, cast_list._SEPARATE_SPEAKER_REASON) for alias in expected_aliases],
+                    [(alias, expected_name, paul_cast_parsing._SEPARATE_SPEAKER_REASON) for alias in expected_aliases],
                     dropped,
                 )
 
@@ -312,7 +315,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                 self.assertEqual(len(expected_aliases), len(refused))
 
                 # _finalize_whole_book_cast keeps the individuals separate from the group.
-                final_cast, *_ = cast_list._finalize_whole_book_cast(parsed, text)
+                final_cast, *_ = paul_cast_parts._finalize_whole_book_cast(parsed, text)
                 by_name = {row["name"]: row["aliases"] for row in final_cast}
                 self.assertEqual([], by_name[expected_name])
                 for alias in expected_aliases:
@@ -370,7 +373,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                 expected_name = name.upper()
                 expected_aliases = [alias.upper() for alias in aliases]
 
-                self.assertIsNone(cast_list._get_group_rows_refusal_reason(parsed, text, set()))
+                self.assertIsNone(paul_cast_parts._get_group_rows_refusal_reason(parsed, text, set()))
                 merged, dropped, _ = cast_list.merge_cast_window([], parsed)
                 self.assertEqual([{"name": expected_name, "aliases": expected_aliases}], merged)
                 self.assertEqual([], dropped)
@@ -386,14 +389,14 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
 
     def test_incremental_reply_rows_keep_protected_groups_out_of_description_merges(self):
         text = "衛兵たちは言った。庭の男は言った。太郎は言った。"
-        named, described, dropped = cast_list._get_reply_rows(
+        named, described, dropped = paul_cast_identity._get_reply_rows(
             [{"name": "衛兵たち", "aliases": ["庭の男"]}], [], [], {}, text,
         )
         self.assertEqual([{"name": "衛兵たち", "aliases": ["庭の男"]}], named)
         self.assertEqual([], described)
         self.assertEqual([], dropped)
 
-        named2, described2, dropped2 = cast_list._get_reply_rows(
+        named2, described2, dropped2 = paul_cast_identity._get_reply_rows(
             [{"name": "庭の男", "aliases": ["衛兵たち"]}],
             [{"name": "衛兵たち", "aliases": []}],
             [{"name": "衛兵たち", "aliases": []}],
@@ -402,13 +405,13 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
         )
         self.assertEqual([], named2)
         self.assertEqual([[speaker_identity.get_speaker_identity_key("庭の男")]], described2)
-        self.assertEqual([("衛兵たち", "庭の男", cast_list._SEPARATE_SPEAKER_REASON)], dropped2)
+        self.assertEqual([("衛兵たち", "庭の男", paul_cast_parsing._SEPARATE_SPEAKER_REASON)], dropped2)
 
     def test_english_protected_labels_do_not_link_descriptions(self):
         for label in ("ALICE AND BOB", "NARRATOR", "UNKNOWN"):
             with self.subTest(label=label):
                 row = {"name": label, "aliases": ["THE GUARD"]}
-                named, described, _ = cast_list._get_reply_rows([row], [], [], {}, "The guard said.")
+                named, described, _ = paul_cast_identity._get_reply_rows([row], [], [], {}, "The guard said.")
                 self.assertEqual([row], named)
                 self.assertEqual([], described)
 
@@ -558,7 +561,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
         for label, is_group in cases.items():
             with self.subTest(label=label):
                 self.assertIs(is_group, speaker_identity.is_group_speaker_label(label))
-                self.assertIs(is_group, cast_list._is_cast_group_or_plural_label(label))
+                self.assertIs(is_group, paul_cast_parsing._is_cast_group_or_plural_label(label))
                 rows = cast_list.parse_cast_list(json.dumps(
                     [{"name": "FIXTURE PERSON", "aliases": [label]}], ensure_ascii=False,
                 ))
@@ -597,7 +600,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                     with self.subTest(title=title, name=name):
                         label = f"{title}・{name}"
                         self.assertFalse(speaker_identity.is_group_speaker_label(label))
-                        self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+                        self.assertFalse(paul_cast_parsing._is_cast_group_or_plural_label(label))
                         self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, name))
         for pair in ("花子・美智子", "和夫・健司", "次郎・健太郎", "王伟・李娜", "李夫人・王大人", "陈大夫・张队长", "陈太太・李太太",
                      "孙悟空・李小明", "周树人・李小明", "崔磊・贺宁", "程蝶衣・王小明", "徹子・総司", "和夫・信夫",
@@ -612,7 +615,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             for label in (f"{title}・{name}" for title in titles.split() for name in names.split()):
                 with self.subTest(label=label):
                     self.assertFalse(speaker_identity.is_group_speaker_label(label))
-                    self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+                    self.assertFalse(paul_cast_parsing._is_cast_group_or_plural_label(label))
                     self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, label.split("・")[1]))
         for label in ("作家・詩人", "俳優・歌手", "お母さん・花子さん", "お姉さん・ゆり子さん", "店長さん・佐藤さん", "佐治・太郎", "永里・花子", "許嫁・千夏"):
             self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
@@ -631,7 +634,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                       "Un juge intègre et sévère", "Le gros et jovial aubergiste", "Le brave et vaillant chevalier",
                       "Un homme nerveux et maladif", "Le sombre et mystérieux étranger", "Un soldat fatigué et blessé", "La douce et patiente nourrice"):
             self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
-            self.assertFalse(cast_list._is_cast_group_or_plural_label(label), label)
+            self.assertFalse(paul_cast_parsing._is_cast_group_or_plural_label(label), label)
         for label in ("张三、李四的妻子", "老师、学生的父亲", "老王、小李的朋友", "一个士兵、两个农民的孩子", "猎人、船长的女儿", "严肃的老师、认真的学生",
                       "两个年轻、勇敢的士兵", "两位清秀、文静的女学生", "若い男、老人", "弟、優しい姉", "あおい、綺麗な女", "太郎、背の高い男",
                       "Une actrice et danseuse célèbre", "Умный и глупый брат царя", "Дмитрий и Василий в длинных пальто",
@@ -644,14 +647,14 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                       "部長さん・課長さん", "王・王妃", "王・李", "村民甲・村民乙", "我的同桌、隔壁的邻居"):
             with self.subTest(label=label):
                 self.assertTrue(speaker_identity.is_group_speaker_label(label))
-                self.assertTrue(cast_list._is_cast_group_or_plural_label(label))
+                self.assertTrue(paul_cast_parsing._is_cast_group_or_plural_label(label))
                 self.assertFalse(speaker_identity.is_speaker_merge_allowed(label, "REI"))
         for titles, names in (("部長 課長 社長 医者 看護師 店長", "ゆり子 健司 花子 田中一郎 王"),
                               ("课长 部长 局长 处长", "李小明 王建国 张三 王 李")):
             for title in titles.split():
                 for name in names.split():
                     label = title + "・" + name
-                    self.assertFalse(cast_list._is_cast_group_or_plural_label(label), label)
+                    self.assertFalse(paul_cast_parsing._is_cast_group_or_plural_label(label), label)
                     self.assertTrue(speaker_identity.is_speaker_merge_allowed(label, name), label)
         for label in ("园丁・佐藤さん", "马丁・田中さん"):
             self.assertFalse(speaker_identity.is_group_speaker_label(label), label)
@@ -680,7 +683,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             for spelling in (label, label.upper()):
                 with self.subTest(label=spelling):
                     self.assertFalse(speaker_identity.is_group_speaker_label(spelling))
-                    self.assertFalse(cast_list._is_cast_group_or_plural_label(spelling))
+                    self.assertFalse(paul_cast_parsing._is_cast_group_or_plural_label(spelling))
         for label in (
                 "Der Mann mit Hut und die Frau", "Der Mann mit Hut und Frau Meyer", "L'homme au chapeau et la femme",
                 "Un homme en noir et une femme en blanc", "Мужчина в шляпе и женщина в очках", "Женщина в плаще и Иван",
@@ -699,7 +702,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             for spelling in (label, label.upper()):
                 with self.subTest(label=spelling):
                     self.assertTrue(speaker_identity.is_group_speaker_label(spelling))
-                    self.assertTrue(cast_list._is_cast_group_or_plural_label(spelling))
+                    self.assertTrue(paul_cast_parsing._is_cast_group_or_plural_label(spelling))
 
     def test_a_description_keeps_its_speaker_with_other_articles_and_nouns(self):
         for label in (
@@ -712,7 +715,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             for spelling in (label, label.upper()):
                 with self.subTest(label=spelling):
                     self.assertFalse(speaker_identity.is_group_speaker_label(spelling))
-                    self.assertFalse(cast_list._is_cast_group_or_plural_label(spelling))
+                    self.assertFalse(paul_cast_parsing._is_cast_group_or_plural_label(spelling))
         for label in (
                 "L'homme et la femme", "L'homme et sa femme", "L'homme et jeune femme", "L'oncle Paul et Pierre", "L'un et l'autre",
                 "Le marin Lucien et Odile dans la cour",
@@ -723,7 +726,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
             for spelling in (label, label.upper()):
                 with self.subTest(label=spelling):
                     self.assertTrue(speaker_identity.is_group_speaker_label(spelling))
-                    self.assertTrue(cast_list._is_cast_group_or_plural_label(spelling))
+                    self.assertTrue(paul_cast_parsing._is_cast_group_or_plural_label(spelling))
 
     def test_joined_adjectives_that_name_two_people_stay_a_group(self):
         for label in ("Старший и младший брат", "Старшая и младшая сестра", "Молодой и старый солдат", "Дмитрий и Василий Петровы", "Евгений и Аркадий Стругацкие", "Рая и Тая Ивановы",
@@ -741,7 +744,7 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
     def test_a_choir_spelling_does_not_count_as_another_person(self):
         row = {"name": "LE CHŒUR", "aliases": ["LE CHOEUR", "MARA", "LES GARDES"]}
         reply = cast_list.parse_cast_list(json.dumps([row], ensure_ascii=False))
-        named, described, _ = cast_list._get_reply_rows(reply, [], [], {}, "Le chœur et le choeur.")
+        named, described, _ = paul_cast_identity._get_reply_rows(reply, [], [], {}, "Le chœur et le choeur.")
         self.assertEqual([], described)
         merged, dropped, _ = cast_list.merge_cast_window([], named)
         self.assertEqual([{"name": "LE CHŒUR", "aliases": ["LE CHOEUR"]}], merged)
@@ -749,14 +752,14 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
         self.assertEqual((merged, dropped, frozenset()), cast_list.merge_cast_window(merged, named))
 
         other = {"name": "LE CHOEUR", "aliases": []}
-        conflict, dropped, contested, _, _ = cast_list._resolve_cast_window([other], named, frozenset())
+        conflict, dropped, contested, _, _ = paul_cast_parts._resolve_cast_window([other], named, frozenset())
         self.assertEqual([other, {"name": "LE CHŒUR", "aliases": []}], conflict)
         self.assertIn(("LE CHOEUR", "LE CHŒUR", "it is another character's name"), dropped)
         self.assertEqual((conflict, dropped, contested), cast_list.merge_cast_window([other], named))
 
         row["aliases"].append("LEO")
-        _, _, _, refusal, _ = cast_list._resolve_cast_window([], [row], frozenset())
-        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
+        _, _, _, refusal, _ = paul_cast_parts._resolve_cast_window([], [row], frozenset())
+        self.assertEqual(paul_cast_parsing._GROUP_TOO_MANY_ALIASES_REASON, refusal)
 
     def test_a_dot_needs_evidence_for_two_speakers(self):
         for dot in ("・", "･"):
@@ -765,14 +768,14 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
                     label = family + dot + given
                     with self.subTest(label=label):
                         self.assertFalse(speaker_identity.has_group_speaker_separator(label))
-                        self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+                        self.assertFalse(paul_cast_parsing._is_cast_group_or_plural_label(label))
             for pair in ("太郎・花子", "田中太郎・佐藤花子", "村人A・村人B", "勇者・魔王", "清水・三浦",
                          "张三・李四", "赵云・刘备", "花子・さくら", "田中さん・山田さん", "小林・藤原",
                          "春樹くん・美咲さん", "織田信長・豊臣秀吉", "男・女"):
                 label = pair.replace("・", dot)
                 with self.subTest(label=label):
                     self.assertTrue(speaker_identity.has_group_speaker_separator(label))
-                    self.assertTrue(cast_list._is_cast_group_or_plural_label(label))
+                    self.assertTrue(paul_cast_parsing._is_cast_group_or_plural_label(label))
 
     def test_long_multilingual_labels_finish_quickly(self):
         started = time.perf_counter()

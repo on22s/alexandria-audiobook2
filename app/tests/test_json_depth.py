@@ -15,6 +15,7 @@ from hypothesis import example, given, strategies as st
 
 import book_state_transaction as books
 import cast_list
+import paul_cast_parsing
 import casting_catalog
 import chunk_status_journal
 import config_settings
@@ -448,10 +449,10 @@ class SavedDepthTests(unittest.TestCase):
         for label in ("[" * 65 + "label", "Role " + "[" * 65, "[" * 65 + "0" + "]" * 64,
                       "[" * 65 + "0" + "]" * 65 + " note", "[" * 65 + "NaN" + "]" * 65):
             with self.subTest(label=label[:24]):
-                self.assertEqual({"name": label}, cast_list._get_cast_label(label))
+                self.assertEqual({"name": label}, paul_cast_parsing._get_cast_label(label))
         for encoded in ("[" * 65 + "0" + "]" * 65, " " + "[" * 120 + '{"a":1}' + "]" * 120):
             with self.subTest(encoded=encoded[:24]), self.assertRaisesRegex(ValueError, "encoded cast entry"):
-                cast_list._get_cast_label(encoded)
+                paul_cast_parsing._get_cast_label(encoded)
         self.assertEqual({"name": "A"}, extract_bounded_json_object("Note " + "[" * 65 + ' {"name":"A"}'))
         self.assertIsNone(extract_bounded_json_object("[" * 65 + '{"name":"A"}' + "]" * 65))
         self.assertIsNone(extract_bounded_json_object("{" * 65 + '{"name":"A"}' + "}" * 65))
