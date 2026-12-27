@@ -10,7 +10,7 @@ import unicodedata
 from bisect import bisect_right
 
 from audio_validation import _count_speech_units
-from qwen_align import (CLOSERS, _RANK_PRONOUN_CONTRACTION, _RANK_PRONOUNS, _get_sentence_starter,
+from qwen_align import (CLOSERS, _RANK_IS_CONTRACTION, _RANK_PRONOUN_CONTRACTION, _RANK_PRONOUNS, _get_sentence_starter,
                         _is_abbreviation, _is_confident_tts_sentence_start, _is_terminal_acronym)
 from utils import get_unsafe_text_controls
 
@@ -100,8 +100,30 @@ def get_reference_samples(character_ref, max_chars=2000):
 _REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<stop>[.!?…]+))[{re.escape(CLOSERS)}]*")
 _NEXT_NONSPACE = re.compile(r"\S")
 _DISCOURSE_STARTERS = {"Then", "However", "Meanwhile", "Later", "Now", "Still", "Yes", "No", "So"}
+_COMMA_STARTERS = _DISCOURSE_STARTERS | {"If", "When", "While"}
+_IS_OR_HAS_STARTERS = {"He", "She", "It", "That", "There", "Here", "What", "Who", "Where", "How", "When", "Why"}
+_IS_OR_HAS_CONTRACTION = re.compile(r"['’ʼ]s\b", re.IGNORECASE)
+_INVERTED_STOPS = "¿¡"
 _STRAIGHT_QUOTES = "\"'＂＇"
 _TOKEN_POINTS = ".．․﹒"
+_URL_BEFORE_STOP = re.compile(r"(?:://|www\.)\S*\Z", re.IGNORECASE)
+# Unicode 17 SentenceBreakProperty.txt, STerm except ! ? 。 ！ ？ (handled
+# directly above). Map each strong terminator to one stop at its source offset.
+_OTHER_SENTENCE_STOPS = frozenset(
+    "\u0589\u061D\u061E\u061F\u06D4\u0700\u0701\u0702\u07F9\u0837\u0839\u083D\u083E\u0964\u0965\u104A\u104B"
+    "\u1362\u1367\u1368\u166E\u1735\u1736\u17D4\u17D5\u1803\u1809\u1944\u1945\u1AA8\u1AA9\u1AAA\u1AAB\u1B4E"
+    "\u1B4F\u1B5A\u1B5B\u1B5E\u1B5F\u1B7D\u1B7E\u1B7F\u1C3B\u1C3C\u1C7E\u1C7F\u203C\u203D\u2047\u2048\u2049"
+    "\u2CF9\u2CFA\u2CFB\u2E2E\u2E3C\u2E53\u2E54\uA4FF\uA60E\uA60F\uA6F3\uA6F7\uA876\uA877\uA8CE\uA8CF\uA92F"
+    "\uA9C8\uA9C9\uAA5D\uAA5E\uAA5F\uAAF0\uAAF1\uABEB\uFE12\uFE15\uFE16\uFE56\uFE57\uFF61\U00010A56"
+    "\U00010A57\U00010F55\U00010F56\U00010F57\U00010F58\U00010F59\U00010F86\U00010F87\U00010F88\U00010F89"
+    "\U00011047\U00011048\U000110BE\U000110BF\U000110C0\U000110C1\U00011141\U00011142\U00011143\U000111C5"
+    "\U000111C6\U000111CD\U000111DE\U000111DF\U00011238\U00011239\U0001123B\U0001123C\U000112A9\U000113D4"
+    "\U000113D5\U0001144B\U0001144C\U000115C2\U000115C3\U000115C9\U000115CA\U000115CB\U000115CC\U000115CD"
+    "\U000115CE\U000115CF\U000115D0\U000115D1\U000115D2\U000115D3\U000115D4\U000115D5\U000115D6\U000115D7"
+    "\U00011641\U00011642\U0001173C\U0001173D\U0001173E\U00011944\U00011946\U00011A42\U00011A43\U00011A9B"
+    "\U00011A9C\U00011C41\U00011C42\U00011EF7\U00011EF8\U00011F43\U00011F44\U00016A6E\U00016A6F\U00016AF5"
+    "\U00016B37\U00016B38\U00016B44\U00016D6E\U00016D6F\U00016E98\U0001BC9F\U0001DA88"
+)
 _REFERENCE_SUFFIX = re.compile(r"(?<![\w.])(?:[^\W\d_]|(?i:jr|sr|ft|hr|min|sec))\Z")
 _APOSTROPHES = "'‘’ʼ＇"
 _NUMBER_POINTS = _TOKEN_POINTS + "٫"
@@ -267,6 +289,13 @@ def _get_reference_amount_spans(window):
         yield offsets[amount.start()], offsets[amount.end()]
 
 
+def _get_reference_base_end(text, end):
+    """Back over the marks after a base character, retaining its source offset."""
+    while end and _is_reference_extend(text[end - 1]):
+        end -= 1
+    return end
+
+
 def _is_reference_joiner(text, index):
     """Recognize internal punctuation and the point in a leading decimal like .59."""
     if index + 1 >= len(text):
@@ -279,9 +308,7 @@ def _is_reference_joiner(text, index):
                                      + _NUMBER_INFIX + _NUMBER_GROUP_SPACES):
         return False
     # WB4: inspect the bases around the punctuation, without changing source offsets.
-    before, after = index - 1, index + 1
-    while before >= 0 and _is_reference_extend(text[before]):
-        before -= 1
+    before, after = _get_reference_base_end(text, index) - 1, index + 1
     while after < len(text) and _is_reference_extend(text[after]):
         after += 1
     if after == len(text):
@@ -374,8 +401,14 @@ def _get_reference_word_cut(text, limit, cluster_ends):
 
 
 def _is_compact_reference_char(char):
-    """Include halfwidth kana and Hangul without changing their speech weights."""
-    return _count_speech_units(char) == 4 or (char.isalpha() and unicodedata.east_asian_width(char) == "H")
+    """Recognize scripts that can meet a stop without a space, independently of speech weights."""
+    return _count_speech_units(char) == 4 or (char.isalpha() and (
+        unicodedata.east_asian_width(char) == "H"
+        or unicodedata.name(char, "").startswith(("THAI ", "LAO ", "MYANMAR ", "KHMER ", "TAI THAM "))))
+
+
+def _is_reference_opening_mark(char):
+    return char in _STRAIGHT_QUOTES or unicodedata.category(char) in {"Ps", "Pi"}
 
 
 def _get_reference_sentence_window(window):
@@ -386,17 +419,24 @@ def _get_reference_sentence_window(window):
         previous = chars[-1] if chars else " "
         if char in _STRAIGHT_QUOTES and not _is_reference_joiner(window, i):
             # Close an existing quotation first. Otherwise a bare mark before a
-            # word opens it, except after a sentence end such as 'Come back!"'.
+            # word opens it. After a stop a later matching mark can distinguish
+            # an attached opening quote from a lone closer such as 'Come back!"'.
             following = window[i + 1:i + 2]
+            attached = following and (following.isalnum() or _is_reference_extend(following)
+                                      or _is_reference_opening_mark(following) or following in _INVERTED_STOPS)
             if char in quoted:
                 quoted.remove(char)
             elif (previous.isspace() or previous in "(,:;，：；—–" or _is_compact_reference_char(following)
-                  or (following and (following.isalnum() or _is_reference_extend(following))
-                      and previous not in CLOSERS + ".!?…。！？")):
+                  or (attached and (previous not in CLOSERS + ".!?…。！？" or window.find(char, i + 2) != -1))):
                 quoted.add(char)
                 char = "("
-        if unicodedata.category(char) in {"Ps", "Pi"} or (previous == "(" and _is_reference_extend(char)):
+        if (char in _INVERTED_STOPS or unicodedata.category(char) in {"Ps", "Pi"}
+                or (previous == "(" and _is_reference_extend(char))):
             char = "("
+        elif char in _OTHER_SENTENCE_STOPS and not _is_reference_joiner(window, i):
+            char = "。"
+        elif char in _TOKEN_POINTS:
+            char = "."
         elif char in "⋯︙‥":
             char = "…"
         elif (previous in CLOSERS + ".!?…。！？" and
@@ -406,32 +446,67 @@ def _get_reference_sentence_window(window):
     return "".join(chars)
 
 
-def _is_terminal_reference_stop(text, match, window):
-    """Check the source on both sides of a possible sentence end."""
-    dot, end = match.start("stop"), match.end()
-    while dot and _is_reference_extend(text[dot - 1]):
-        dot -= 1
-    if not text[end].isspace() and window[end] != "(":
-        return (match["stop"].endswith(("!", "?")) and dot > 0 and _is_compact_reference_char(text[dot - 1])
-                and _is_compact_reference_char(text[end]))
-    if match["stop"] != "." or not _is_abbreviation(text, dot, (), None):
-        return True
-    # A quoted starter can follow a long gap. Leave the abbreviation at its source offset.
-    start = end
-    while start < len(text) and (text[start].isspace() or text[start] in _STRAIGHT_QUOTES
-                                 or unicodedata.category(text[start]) in {"Ps", "Pi"}
-                                 or _is_reference_extend(text[start])):
-        start += 1
-    text = text[:end] + " " + text[start:start + _REFERENCE_LOOKAHEAD]
+def _is_reference_starter(text, end, quoted):
+    """Require a separate sentence starter, not another initial or a compound surname."""
     starter = _get_sentence_starter(text, end)
     if not starter or starter.end() == len(text):
         return False
-    adjacent = text[starter.end()]
-    if not (adjacent.isspace() or adjacent in "!?" or (adjacent in ",." and starter[1] in _DISCOURSE_STARTERS)
-            or (starter[1] in _RANK_PRONOUNS and _RANK_PRONOUN_CONTRACTION.match(text, starter.end()))):
-        return False  # Another initial or a compound surname, e.g. "I." or "He-Chen".
-    return (_REFERENCE_SUFFIX.search(text, max(0, dot - 3), dot) is not None
-            or _is_terminal_acronym(text, dot, end)
+    word, index = starter[1], starter.end()
+    adjacent = text[index]
+    if (adjacent.isspace() or adjacent in "!?" or (adjacent == "," and word in _COMMA_STARTERS)
+            or (adjacent == "." and word in _DISCOURSE_STARTERS)
+            or (word in _RANK_PRONOUNS and _RANK_PRONOUN_CONTRACTION.match(text, index))):
+        return True
+    # A bare possessive surname can begin with a pronoun, as in "He's deputy".
+    if word not in _IS_OR_HAS_STARTERS:
+        return False
+    if _RANK_IS_CONTRACTION.match(text, index):
+        return True
+    contraction = _IS_OR_HAS_CONTRACTION.match(text, index)
+    if not contraction or not (quoted or word == "It"):
+        return False
+    if contraction.end() == len(text):
+        return True
+    after = text[contraction.end()]
+    return after.isspace() or unicodedata.category(after) in {"Pe", "Pf", "Po"}
+
+
+def _is_terminal_reference_stop(text, match, window):
+    """Check the source on both sides of a possible sentence end."""
+    dot, end = _get_reference_base_end(text, match.start("stop")), match.end()
+    stop = match["stop"]
+    if not text[end].isspace() and window[end] != "(":
+        if not dot or not text[end].isalnum() or _URL_BEFORE_STOP.search(text, 0, dot):
+            return False
+        before, after = text[dot - 1], text[end]
+        # A fullwidth point can also introduce a fraction, as in ．５９.
+        if stop.endswith(("!", "?", "…", "..")) or (text[match.start()] == "．" and not after.isdecimal()):
+            return before.isalnum() and (_is_compact_reference_char(before) or _is_compact_reference_char(after))
+        # An attached Latin initial can complete a compact sentence. Keep
+        # periods before digits and inside dotted tokens out of this rule.
+        left = _get_reference_base_end(text, dot - 1)
+        return (stop == "." and before.isascii() and before.isupper() and left > 0
+                and _is_compact_reference_char(text[left - 1]) and _is_compact_reference_char(after))
+    if stop != "." or not _is_abbreviation(text, dot, (), None):
+        return True
+    # A quoted starter can follow a long gap. Leave the abbreviation at its source offset.
+    start, quoted = end, False
+    while start < len(text):
+        char = text[start]
+        if _is_reference_opening_mark(char):
+            quoted = True
+        elif not char.isspace() and not _is_reference_extend(char):
+            break
+        start += 1
+    terminal_suffix = _REFERENCE_SUFFIX.search(text, max(0, dot - 3), dot) is not None
+    if terminal_suffix and start < len(text) and (
+            text[start] in _INVERTED_STOPS or (text[end].isspace() and text[start].isdecimal())):
+        return True
+    # A modifier letter apostrophe otherwise hides the word boundary from the shared starter check.
+    text = text[:end] + " " + text[start:start + _REFERENCE_LOOKAHEAD].replace("ʼ", "’")
+    if not _is_reference_starter(text, end, quoted):
+        return False
+    return (terminal_suffix or _is_terminal_acronym(text, dot, end)
             or _is_confident_tts_sentence_start(text, dot, end, accept_terminal_abbreviations=True, explicit_stop=False))
 
 

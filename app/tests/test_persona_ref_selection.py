@@ -287,6 +287,27 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             ("I packed ink, etc.", " Then we left."),
         )
         limits = [(expected, tail, len(expected)) for expected, tail in cases]
+        for whole, tail in (
+            ("Wait. I spoke to Dr. A.", " “She’s the next speaker.”"),
+            ("Wait. I met Dr. J.", " „Heʼs ready.“"),
+            ("Wait. Press A.", " (It’s time to start.)"),
+            ("Wait. Press A.", " If, after the beep, it still blinks, call me."),
+            ("Wait. Press A.", " 2 seconds later, the light turns green."),
+            ("Wait. Press A.", '"Then wait."'),
+            ("Espera. Pulsa A.", " ¿Ya estás lista?"),
+            ("灯亮了。请按A.", "现在可以出发了。"),
+            ("灯亮了。走吧!", "3分钟后见。"),
+            ("灯亮了。就按3!", "我等你。"),
+            ("灯亮了。走吧!", "OK，我们出发。"),
+            ("灯亮了。走吧!”", "3分钟后见。"),
+            ("灯亮了。走吧…", "3分钟后见。"),
+            ("انتبه. هل أنت جاهز؟", " سنذهب الآن."),
+            ("रुको। चलो।", " हम तैयार हैं।"),
+        ):
+            count, extra = divmod(499 - validation.get_spoken_length(whole), 4)
+            padded = "灯" * count + "x" * extra + " " + whole
+            self.assertEqual(500, validation.get_spoken_length(padded))
+            limits.extend(((whole, tail, len(whole)), (padded, tail, 500)))
         limits.extend((
             ("灯" * 119 + "xWait. I spoke to Dr. A.", " Then, we left.", 500),
             ("灯" * 122 + "xx。走吧!", "我等你。", 500),
@@ -1421,7 +1442,8 @@ class PersonaRefCandidateRules(unittest.TestCase):
 
     @given(st.sampled_from(("I met Dr. A.", "I live in the U.S.", "We left at 5 p.m.")),
            st.text(alphabet=st.characters(categories=("Pi", "Ps")), min_size=1, max_size=5),
-           st.sampled_from(("Then, we left.", "He'll call back.", "Then?", "She walked away.")))
+           st.sampled_from(("Then, we left.", "He'll call back.", "Then?", "She walked away.", "Sheʼs here.")))
+    @example("I met Dr. A.", "「", "Sheʼs here.」")
     @example("I spoke to Dr. A.", "“", "Then we left.”")
     @example("I live in the U.S.", "[", "Then, we left.]")
     def test_openers_belong_to_the_following_words(self, sentence, marks, following):
@@ -1438,6 +1460,48 @@ class PersonaRefCandidateRules(unittest.TestCase):
             ("I met Dr. A.", ' ["He’ll call."]'),
             ("I met Dr. J.", "“We’ll see.”"),
             ("I met Dr. J.", " “\ufe0fThen, we left.”"),
+            ("I met Dr. J.", " “He’s already left.”"),
+            ("I met Dr. A.", " 「Sheʼs ready.」"),
+            ("I met Dr. A.", " (He's ready.)"),
+            ("I met Dr. A.", " „She’s ready.“"),
+            ("I met Dr. A.", " He's checking the lamp."),
+            ("I met Dr. A.", " Heʼs checking the lamp."),
+            ("I met Dr. A.", " When, if ever, will she arrive?"),
+            ("I met Dr. A.", "'Then go.'"),
+            ("I met Dr. A.", " ＂She’s ready.＂"),
+            ("Press A.", '"(She’s ready.)"'),
+            ("Press A.)", '"Then wait."'),
+            ("Pulsa A.", '"¿Ya estás lista?"'),
+            ("Press A.", " It's time to start."),
+            ("Press A.", " If, after the beep, it still blinks, call me."),
+            ("Press A.", " 2 seconds later, the light turns green."),
+            ("Press A.", '"Then wait."'),
+            ("Pulsa A.", " ¿Ya estás lista?"),
+            ("Pulsa A.", " ¡Ya está!"),
+            ("Press A.", " ٣ seconds later, it blinked."),
+            ("走吧!”", "3分钟后见。"),
+            ("走吧!)", "3分钟后见。"),
+            ("走吧…", "3分钟后见。"),
+            ("走吧...”", "3分钟后见。"),
+            ("走吧．", "明天见。"),
+            ("待って｡", "またね｡"),
+            ("가자!", "2분 후에 봐요."),
+            ("ไปเลย!", "3 นาที"),
+            ("กดA?", "ไปเลย!"),
+            ("いこか\u3099A.", "またね。"),
+            ("သွားစို့A.", "မနက်!"),
+            ("ទៅ!", "3 នាទី"),
+            ("ໄປ!", "2 ນາທີ"),
+            ("चलो।", "फिर आना।"),
+            ("चलो॥", " फिर आना।"),
+            ("چلو۔", " پھر آنا۔"),
+            ("هل أنت جاهز؟”", " سنذهب الآن."),
+            ("请按A.", "现在可以出发了。"),
+            ("走吧!", "3分钟后见。"),
+            ("就按3!", "我等你。"),
+            ("就按A?", "我等你。"),
+            ("走吧!", "OK，我们出发。"),
+            ("هل أنت جاهز؟", " سنذهب الآن."),
             ("I met Dr. J.", " Yes, I did."),
             ("I met Dr. J.", " Then."),
             ("We left the U.S.", " " * 300 + "«Then?»"),
@@ -1471,7 +1535,7 @@ class PersonaRefCandidateRules(unittest.TestCase):
 
     def test_no_cut_ends_at_an_opening_mark(self):
         openers = [chr(i) for i in range(sys.maxunicode + 1) if unicodedata.category(chr(i)) in ("Pi", "Ps")]
-        for mark in [*openers, '"', "'", "＂", "＇"]:
+        for mark in [*openers, '"', "'", "＂", "＇", "¿", "¡"]:
             for word, gap in (("", ""), ("Hold", " "), ("Hold", " [\t"), ("Say:", ""), ("灯", "")):
                 prefix = word + gap + mark + "\ufe0f"
                 line = prefix + "word closing."
@@ -1491,6 +1555,41 @@ class PersonaRefCandidateRules(unittest.TestCase):
             for prefix in ("灯亮了。", "灯亮了!", "Hold ", "Say:"):
                 self.assertEqual(prefix.rstrip(), validation.get_bounded_sample(
                     prefix + mark + "明天见。", len(prefix) + 1))
+
+    def test_contraction_and_possessive_boundaries_after_an_initial(self):
+        whole = "Wait. I met Dr. A."
+        for apostrophe in "'’ʼ":
+            for opener in ('"', "“", "„", "「", "(", "[", "«"):
+                for tail in (" ready.", ", in fact, here.", "!", "?", "…", "”", "'", "】", "۔", ""):
+                    line = whole + " " + opener + "She" + apostrophe + "s" + tail
+                    self.assertEqual(whole, validation._get_bounded_passage(line, 1, len(whole)), line)
+            for tail in (" deputy.", "-Huang arrived.", "mith arrived."):
+                line = whole + " He" + apostrophe + "s" + tail
+                self.assertEqual("Wait.", validation._get_bounded_passage(line, 1, len(whole)), line)
+            for tail in ("-Huang", "‐Huang", "mith", "\u0301mith"):
+                line = whole + " (He" + apostrophe + "s" + tail + ")"
+                self.assertEqual("Wait.", validation._get_bounded_passage(line, 1, len(whole)), line)
+
+    def test_mixed_stops_keep_internal_points_names_and_urls_intact(self):
+        for point in ".．․﹒":
+            self.assertEqual("灯", validation.get_bounded_sample("灯" + point + "５９", 2))
+        for word, tail in (
+            ("Dr.", " 2 seconds later."), ("Figure No.", " 2 is here."), ("Dr. A.", " He-Chen."),
+            ("Dr. A.", " He's deputy."), ("Dr. A.", " I. Smith."), ("Dr. A.", " Smith."),
+            ("3.", "5分钟"), ("3．", "5分钟"), ("a.", "b"), ("a．", "b"), ("v2.", "0.1"),
+            ("https://example.", "com"), ("https://a.net/p?", "q=1"), ("https://a.net/p?", "搜索=1"),
+            ("foo!", "bar"), ("foo?", "bar"), ("I think…", " we could go."), ("走吧!", "”3分钟后见。"),
+        ):
+            phrase = "Wait. " + word
+            self.assertEqual("Wait.", validation._get_bounded_passage(phrase + tail, 1, len(phrase)), (word, tail))
+
+    @given(st.sampled_from(tuple("؟۔।॥｡．։።။៕‼⁇")), st.sampled_from(("", "”", "】", "）", "\ufe0f」")))
+    @example("؟", "")
+    @example("।", "”")
+    @example("．", "\ufe0f」")
+    def test_multilingual_stops_keep_source_offsets(self, stop, closer):
+        prefix = "Wait. Read the sign" + stop + closer
+        self.assertEqual(prefix, validation._get_bounded_passage(prefix + " Then go.", 1, len(prefix)))
 
     def test_every_cut_keeps_fitting_words_numbers_and_graphemes_around_punctuation(self):
         for token in ("word", "O’Connor", "well-known", "cafe\u0301", "S:t", "Dr.King", "J", "3.1", "3.14", "1,234",
