@@ -324,10 +324,29 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             ("灯亮了。看https://example.test/O'康纳?", "中文。", "灯亮了。"),
             ("灯亮了。看https://example.test/O'康纳(book)/read?", "语言=中文。", "灯亮了。"),
             ("灯亮了。看https://example.test?q=O'康纳?", "language=ja。", "灯亮了。"),
+            ("Warte. Spiel „πάμε τώρα αμέσως“;", " dann gehen wir.", "Warte."),
+            ("Wait. Read «(έλα εδώ τώρα»;", " then leave.", "Wait."),
+            ("Περίμενε. Θέλεις „coffee with warm milk“;", " Πάμε τώρα.",
+             "Περίμενε. Θέλεις „coffee with warm milk“;"),
+            ("Περίμενε. Θέλεις ‘the dogs’ warm winter coats’;", " Πάμε τώρα.",
+             "Περίμενε. Θέλεις ‘the dogs’ warm winter coats’;"),
+            ("Περίμενε. Θέλεις (‘the dogs’ warm winter coats’);", " Πάμε τώρα.",
+             "Περίμενε. Θέλεις (‘the dogs’ warm winter coats’);"),
+            ("Περίμενε. Θα μιλήσεις στον κ. Smith;", " Πάμε τώρα.",
+             "Περίμενε. Θα μιλήσεις στον κ. Smith;"),
+            ("Стой. Спроси у доц.", " Иванова сегодня.", "Стой."),
+            ("Стой. Он давно уже проф.", " Потом поговорим.", "Стой. Он давно уже проф."),
+            ("灯亮了。看https://example.test/O'東京?", "2026 then wait。", "灯亮了。"),
+            ("灯亮了。看www.example.test?q=O'東京?", "2026。", "灯亮了。"),
+            ("灯亮了。看www.example.test?q=O'東京?", "2026&lang=ja。", "灯亮了。"),
             ("灯亮了。看https://example.test/path'再选A/B?", " 3分钟后见。",
              "灯亮了。看https://example.test/path'再选A/B?"),
             ("灯亮了。看'https://example.test/path'再选A/B?", " 3分钟后见。",
              "灯亮了。看'https://example.test/path'再选A/B?"),
+            ("灯亮了。看'https://example.test/read'再选(A)?", "3/4到达。",
+             "灯亮了。看'https://example.test/read'再选(A)?"),
+            ("灯亮了。看'https://example.test/read'再选「A」?", "3/4到达。",
+             "灯亮了。看'https://example.test/read'再选「A」?"),
             ("Wait. Press A.", " He's " + " " * 270 + "waiting for us.", "Wait. Press A."),
             ("Wait. I met Dr. A.", " He’s missing " + " " * 270 + "deputy.", "Wait."),
             ("灯亮了。先选A…", "3分钟后见。", "灯亮了。先选A…"),
@@ -1578,9 +1597,85 @@ class PersonaRefCandidateRules(unittest.TestCase):
                 self.assertEqual(prefix, validation.get_bounded_sample(
                     prefix + " Then we left.", len(prefix), latest_boundary=True), prefix)
 
-    @given(st.sampled_from((("«", "»"), ("(", ")"), ("[", "]"), ("“", "”"), ('"', '"'), ("（", "）"), ("'", "'"))),
+    def test_quoted_titles_keep_literal_brackets_and_plural_possessives_inside(self):
+        for title in ("«(coffee with warm milk»", "„coffee [with warm milk”", "‘the dogs’ warm winter coats’",
+                      "'the dogs' warm winter coats'", "„coffee ‚without sugar‘ today“", "‘the dog’s coat’",
+                      "‘the dogs’ coats (for winter)’", "‘the dogs’ coats’", "‘the dogs’ coats’ σήμερα",
+                      "‚the dogs’ coats‘", "‘the dogs’ (warm winter coats’", "'the dogs' owner's coat'"):
+            for left, right in (("", ""), ("(", ")"), ("[(", ")]")):
+                prefix = "Περίμενε. Θέλεις " + left + title + right + ";"
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + " Πάμε τώρα.", len(prefix), latest_boundary=True), prefix)
+        for title in ("«(έλα εδώ τώρα»", "‚[έλα εδώ τώρα’", "“[έλα εδώ τώρα”", "‘dogs’ and ‘cats’"):
+            prefix = "Wait. Read " + title + ";"
+            self.assertEqual("Wait.", validation.get_bounded_sample(
+                prefix + " then leave.", len(prefix), latest_boundary=True), prefix)
+        for quoted in ("„Θα έρθεις;“", "‚Θα έρθεις;‘", "(„Θα έρθεις;“)", "„Θα έρθεις;”",
+                       "«Θέλεις „coffee with warm milk“;»"):
+            prefix = "Wait. He asked " + quoted
+            self.assertEqual(prefix, validation.get_bounded_sample(
+                prefix + " Then we left.", len(prefix), latest_boundary=True), prefix)
+        for prefix in ("Περίμενε. ‘dogs’ ή ‘cats’;", "Περίμενε. 'dogs' ή 'cats';", "Περίμενε. ‘dogs’ ή μήπως dog’s;"):
+            self.assertEqual(prefix, validation.get_bounded_sample(
+                prefix + " Πάμε τώρα.", len(prefix), latest_boundary=True), prefix)
+
+    def test_abbreviated_titles_before_names_and_new_sentences(self):
+        for title in ("στον κ.", "στον Κ.", "στην κα.", "στην Κα."):
+            prefix = "Περίμενε. Θα μιλήσεις " + title
+            self.assertEqual("Περίμενε.", validation.get_bounded_sample(
+                prefix + " Smith αύριο;", len(prefix), latest_boundary=True))
+            question = prefix + " Smith;"
+            self.assertEqual(question, validation.get_bounded_sample(
+                question + " Πάμε τώρα.", len(question), latest_boundary=True))
+        for title in ("проф.", "доц.", "акад.", "ПРОФ."):
+            prefix = "Стой. Спроси у " + title
+            for name in ("Иванова", "Петрова", "И. П. Иванова", "Потомкина", "Онищенко", "Онегина"):
+                self.assertEqual("Стой.", validation.get_bounded_sample(
+                    prefix + " " + name + " сегодня.", len(prefix), latest_boundary=True), (title, name))
+            prefix = "Стой. Он давно уже " + title
+            for sentence in ("Потом поговорим.", "Затем он ушёл.", "После обеда вернусь.", "Теперь ясно.",
+                             "Сейчас узнаем.", "Тогда идём.", "Однако, пора.", "Он кивнул.", "Она ушла.",
+                             "Они пришли.", "Мы знаем.", "Вы правы.", "Это верно.", "Там тихо.", "Здесь тепло.",
+                             "Скоро начнём.", "«Потом поговорим»", "Он?"):
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + " " + sentence, len(prefix), latest_boundary=True), (title, sentence))
+
+    def test_numeric_query_values_end_at_url_delimiters(self):
+        for host in ("https://example.test", "www.example.test"):
+            for resource in ("/O'東京", "?q=O'東京", "#O'東京", "/O'東京(book)/read"):
+                prefix = "灯亮了。看" + host + resource + "?"
+                for query in ("2026", "2026 then wait。", "2026。", "2026#menu", "2026&lang=ja", "2026&more",
+                              "2026)然后走。", "_lang=ja", "~index", "１２３。"):
+                    self.assertEqual("灯亮了。", validation.get_bounded_sample(
+                        prefix + query, len(prefix), latest_boundary=True), (prefix, query))
+                for value in ("_lang=ja", "~index", "2026&lang=ja", "2026#menu"):
+                    url = prefix + value
+                    spans = validation._get_reference_url_spans(url, len(url))
+                    self.assertEqual([len(url)], [end for _, end in spans], url)
+            prefix = "灯亮了。看" + host + "/read'再选A?"
+            for prose in ("3/4到达。", "3分钟后见。"):
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + prose, len(prefix), latest_boundary=True))
+            prefix = "灯亮了。看'" + host + "/O'東京?"
+            self.assertEqual("灯亮了。", validation.get_bounded_sample(
+                prefix + "2026'再选A!", len(prefix), latest_boundary=True))
+
+    def test_compact_options_can_close_before_a_question_or_exclamation(self):
+        for option in ("(A)", "「A」", "“A”", "（A）", "‘A’", "«A»", "「(A)」", "„A“", '"A"', "(A\u0301)"):
+            for stop in "?!":
+                prefix = "灯亮了。看'https://example.test/read'再选" + option + stop
+                self.assertEqual(prefix, validation.get_bounded_sample(
+                    prefix + "3/4到达。", len(prefix), latest_boundary=True), prefix)
+                prefix = "Wait. Choose " + option + stop
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    prefix + "3/4 complete.", len(prefix), latest_boundary=True), prefix)
+
+    @given(st.sampled_from((("«", "»"), ("(", ")"), ("[", "]"), ("“", "”"), ('"', '"'), ("（", "）"),
+                            ("'", "'"), ("„", "“"), ("‚", "‘"), ("„", "”"), ("‚", "’"))),
            st.sampled_from(("πάμε τώρα αμέσως", "έλα γρήγορα εδώ", "πες μου πότε")), st.sampled_from(";;"))
     @example(("«", "»"), "πάμε τώρα αμέσως", ";")
+    @example(("„", "“"), "πάμε τώρα αμέσως", ";")
+    @example(("‚", "’"), "έλα γρήγορα εδώ", ";")
     def test_a_closed_foreign_title_does_not_determine_semicolon_meaning(self, marks, title, stop):
         opening, closing = marks
         english = f"Wait. Play {opening}{title}{closing}{stop}"
