@@ -19,6 +19,8 @@ import ghislaine_book_exchange
 import ghislaine_book_workspace_cleanup
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
+import elinalise_advanced_personas
+import time
 
 
 class BookStateTransactionTests(BookProtocolCases, unittest.TestCase):
@@ -1948,6 +1950,8 @@ import ghislaine_book_exchange
 import book_state_transaction as books
 import ghislaine_book_transaction_recovery
 import source_upload_publication as publication
+import elinalise_advanced_personas
+import time
 root,protocol=sys.argv[1],sys.argv[2];count=0
 if protocol=='v3':
  publication.probe_exchange_support=lambda _fd:False
@@ -2211,16 +2215,19 @@ class BookPersonaBindingTests(BookProtocolCases, unittest.TestCase):
                         books.apply_book_state_locked(tmp,{'annotated_script.json':b'[{"speaker":"ALICE","text":"Different book source."}]','voice_config.json':next_voices,'state.json':b'{"active_book_id":"different book","book_generation":"different"}'},[])
                     return str(source),None
                 with ExitStack() as stack:
-                    for name,value in (("get_runtime_data_dir",tmp),("load_app_config",{}),("get_active_llm_config",{"model_name":"fixture","base_url":"http://unused.invalid"}),("ensure_ideal_settings",(False,{"context_length":4096},"fixture")),("make_run_client",object()),("llm_timeout_seconds",30),("TTSEngine",SimpleNamespace(generate_voice_design=render)),("call_llm_for_object",{"description":"Warm natural voice.","ref_text":"Original book source."})):
+                    for name,value in (("get_runtime_data_dir",tmp),("load_app_config",{}),("get_active_llm_config",{"model_name":"fixture","base_url":"http://unused.invalid"}),("ensure_ideal_settings",(False,{"context_length":4096},"fixture")),("make_run_client",object()),("llm_timeout_seconds",30),("TTSEngine",SimpleNamespace(generate_voice_design=render))):
                         stack.enter_context(patch.object(personas,name,return_value=value))
-                    stack.enter_context(patch.object(personas.time,'sleep'))
+                    import elinalise_persona_llm
+                    from tests.refactor_patch_helpers import patch_family
+                    stack.enter_context(patch_family((elinalise_persona_llm,elinalise_advanced_personas),"call_llm_for_object",return_value={"description":"Warm natural voice.","ref_text":"Original book source."}))
+                    stack.enter_context(patch.object(time,'sleep'))
                     stack.enter_context(patch.object(sys,'argv',['generate_personas.py']+(['--advanced'] if advanced else [])))
                     with self.assertRaisesRegex(ValueError,'Active book changed'):personas.main()
                 self.assertEqual(next_voices,(root/'voice_config.json').read_bytes())
                 metas=list((root/'designed_voices/persona').rglob('meta.json'));self.assertEqual(1,len(metas))
                 self.assertEqual('original book',json.loads(metas[0].read_text())['book_id'])
                 if advanced:
-                    basename=Path(personas._character_ref_path('', 'ALICE')).name
+                    basename=Path(elinalise_advanced_personas._character_ref_path('', 'ALICE')).name
                     refs=list((root/'persona_refs').rglob(basename));self.assertEqual(1,len(refs));self.assertEqual(['Original book source.'],json.loads(refs[0].read_text())['sample_lines'])
 
     def test_same_book_reload_nonce_rejects_and_newer_human_fields_are_preserved(self):

@@ -27,6 +27,9 @@ import soundfile
 from audio_generation_owner import AudioGenerationCancelled
 import book_state_transaction
 import generate_personas
+import elinalise_advanced_personas
+import elinalise_voice_config
+import shutil
 import repair_voice_config
 import replaced_voice_lines
 from project import ProjectManager
@@ -163,7 +166,7 @@ class PersonaRunTests(FinishedBookCase):
             return external
         with patch.object(self.engine, "generate_voice_design", side_effect=RuntimeError("no preview")), \
                 patch("external_tts_design.is_external_design_engine", side_effect=is_external), \
-                patch.object(generate_personas, "_discover_batch_characters", return_value=[]), \
+                patch.object(elinalise_advanced_personas, "_discover_batch_characters", return_value=[]), \
                 self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
             run_main(str(self.root), ["--speaker", speaker, *arguments], engine=self.engine, reply=lambda *_, **__: NEW)
 
@@ -228,8 +231,8 @@ class PersonaRunTests(FinishedBookCase):
             with self.subTest(arguments=arguments):
                 self.open_finished_book({"Narrator": TRAINED})
                 (self.root / "voice_config.json").write_text(json.dumps({"NARRATOR": TRAINED}))
-                with patch.object(generate_personas.shutil, "copy2", side_effect=OSError(errno.ENOSPC, "full")), \
-                        patch.object(generate_personas, "_discover_batch_characters", return_value=[]), \
+                with patch.object(shutil, "copy2", side_effect=OSError(errno.ENOSPC, "full")), \
+                        patch.object(elinalise_advanced_personas, "_discover_batch_characters", return_value=[]), \
                         self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
                     run_main(str(self.root), ["--speaker", "Narrator", *arguments], engine=self.engine, reply=lambda *_, **__: NEW)
                 self.assertEqual({"NARRATOR": TRAINED}, json.loads((self.root / "voice_config.json").read_text()))
@@ -245,7 +248,7 @@ class PersonaRunTests(FinishedBookCase):
                 previews = [self.engine.generate_voice_design("a voice", "a line") for _ in range(2)]
                 previews[failing - 1] = RuntimeError("no preview")
                 with patch.object(self.engine, "generate_voice_design", side_effect=previews), \
-                        patch.object(generate_personas, "_discover_batch_characters", return_value=[]), \
+                        patch.object(elinalise_advanced_personas, "_discover_batch_characters", return_value=[]), \
                         self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
                     run_main(str(self.root), ["--advanced", "--speaker", "ARTHUR"], engine=self.engine,
                              reply=lambda *args, **_: {**NEW, "ref_text": json.loads(re.search(r'"reference_sample": ("[^"]*")', args[3](args[4]))[1])})
@@ -489,7 +492,7 @@ class PersonaSaveTests(FinishedBookCase):
     def test_an_interrupted_save_never_leaves_a_new_voice_with_old_lines(self):
         full = OSError(errno.ENOSPC, "No space left on device")
         for owner, name, reset in ((ProjectManager, "_save_chunks_locked", set()),
-                                   (generate_personas, "_atomic_json_write", {"ALICE"})):
+                                   (elinalise_voice_config, "_atomic_json_write", {"ALICE"})):
             with self.subTest(name=name):
                 with patch.object(owner, name, side_effect=full), self.assertRaises(OSError):
                     self.save_run()
@@ -535,7 +538,7 @@ class PersonaSaveTests(FinishedBookCase):
             return real_reset(*args, **options)
 
         with watch(book_state_transaction, "book_operator_locked", "book"), watch(replaced_voice_lines, "file_lock"), \
-                watch(generate_personas, "file_lock"), watch(voices, "file_lock"), watch(voice_config_store, "file_lock"), \
+                watch(elinalise_voice_config, "file_lock"), watch(voices, "file_lock"), watch(voice_config_store, "file_lock"), \
                 patch.object(ProjectManager, "_apply_voice_timeline_audio_invalidation_locked", reset):
             self.save_page({"BOB": {"voice-select": "Serena"}})
             page = taken[-4:]

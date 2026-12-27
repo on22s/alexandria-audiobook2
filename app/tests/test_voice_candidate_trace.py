@@ -19,6 +19,9 @@ from book_state_transaction import get_book_snapshot
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_voice_config
+from tests.refactor_patch_helpers import patch_family
 from routers import system, voices
 from tests import test_voice_candidates as fixtures
 from tests.test_voice_design_count import book
@@ -26,6 +29,7 @@ from tests.test_voice_design_text_range import FakeEngine, run_main
 import tts_diagnostics
 from utils import file_lock
 import voice_candidates as vc
+import generate_personas
 
 
 def token(value):
@@ -338,7 +342,7 @@ class TraceTests(unittest.TestCase):
                 self.assertEqual(2, len(self.design()))
             except OSError:
                 self.fail("Trace persistence must never interrupt preview generation")
-        with patch.object(personas, "describe_candidate_transition", side_effect=RuntimeError(SECRET)):
+        with patch_family((elinalise_voice_config, elinalise_advanced_personas), "describe_candidate_transition", side_effect=RuntimeError(SECRET)):
             try:
                 self.assertEqual([], self.design())
             except RuntimeError:
@@ -355,7 +359,7 @@ class TraceTests(unittest.TestCase):
         self.assertFalse(self.path.exists())
         failed_cb = Mock()
         seq_before = (self.root / vc._SEQ_FILE).read_bytes()
-        with patch.object(personas, "_save_generated_preview", return_value=False), \
+        with patch_family((generate_personas, elinalise_advanced_personas), "_save_generated_preview", return_value=False), \
              patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append, \
              patch("builtins.print"):
             with self.assertRaisesRegex(RuntimeError, f"^Voice design failed for {NAME}$"):
@@ -492,10 +496,10 @@ class RouteTraceTests(unittest.TestCase):
             flush_lock_held.append(check_lock())
             return orig_record(*args, **kwargs)
 
-        with patch.object(personas, "safe_load_json", read), \
-             patch.object(personas, "ensure_book_state", wraps=personas.ensure_book_state) as book_guard, \
-             patch.object(personas, "reserve_candidate_event_seqs", reserve), \
-             patch.object(personas, "record_candidate_transitions", record), \
+        with patch_family((generate_personas, elinalise_voice_config, elinalise_advanced_personas), "safe_load_json", read), \
+             patch_family((generate_personas, elinalise_voice_config), "ensure_book_state", wraps=personas.ensure_book_state) as book_guard, \
+             patch.object(elinalise_voice_config, "reserve_candidate_event_seqs", reserve), \
+             patch.object(elinalise_voice_config, "record_candidate_transitions", record), \
              patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append, \
              patch("builtins.print"), \
              file_lock(root / vc._EVENT_FILE), \
@@ -989,9 +993,9 @@ class TraceBoundaryTests(unittest.TestCase):
         path = self.root / "voice_config.json"
         existing = {NAME: {"active_candidate": NAME}}
         path.write_text(json.dumps(existing))
-        with patch.object(personas, "ensure_book_state", wraps=personas.ensure_book_state) as book_guard, \
-             patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
-             patch.object(personas, "record_candidate_transitions") as record:
+        with patch_family((generate_personas, elinalise_voice_config), "ensure_book_state", wraps=personas.ensure_book_state) as book_guard, \
+             patch.object(elinalise_voice_config, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(elinalise_voice_config, "record_candidate_transitions") as record:
             self.assertEqual(existing, personas.save_generated_voice_config(path, existing, existing, [NAME], {}))
         book_guard.assert_not_called()
         reserve.assert_not_called()
@@ -1004,7 +1008,7 @@ class TraceBoundaryTests(unittest.TestCase):
         generated = {NAME: {"candidates": [{"candidate_id": "auto"}]}}
         path.write_text(json.dumps(current))
         with file_lock(self.root / vc._SEQ_FILE), \
-             patch.object(personas, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as lock_reserve, \
+             patch.object(elinalise_voice_config, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as lock_reserve, \
              patch.object(vc, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as flush_reserve, \
              patch("builtins.print"):
             personas.save_generated_voice_config(path, generated, initial, [NAME], {})
@@ -1020,9 +1024,9 @@ class TraceBoundaryTests(unittest.TestCase):
         current = {NAME: {"candidates": [{"candidate_id": "human"}]}}
         generated = {NAME: {"candidates": [{"candidate_id": "auto"}], "description": "new"}}
         path.write_text(json.dumps(current))
-        with patch.object(personas, "_atomic_json_write", side_effect=OSError(SECRET)), \
-             patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
-             patch.object(personas, "record_candidate_transitions") as record:
+        with patch_family((elinalise_voice_config, elinalise_advanced_personas), "_atomic_json_write", side_effect=OSError(SECRET)), \
+             patch.object(elinalise_voice_config, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(elinalise_voice_config, "record_candidate_transitions") as record:
             with self.assertRaises(OSError):
                 personas.save_generated_voice_config(path, generated, initial, [NAME], {})
         reserve.assert_not_called()
@@ -1176,7 +1180,7 @@ class TraceBoundaryTests(unittest.TestCase):
         original_bytes = config.read_bytes()
         snapshot = get_book_snapshot(root, include_voices=False)
         # Direct design preview without on_transition neither describes nor writes events.
-        with patch.object(personas, "describe_candidate_transition",
+        with patch_family((elinalise_voice_config, elinalise_advanced_personas), "describe_candidate_transition",
                           wraps=vc.describe_candidate_transition) as describe, \
              patch("builtins.print"):
             designed = personas.design_from_chosen_line(
@@ -1201,15 +1205,15 @@ class TraceBoundaryTests(unittest.TestCase):
         self.assertEqual([], vc.get_candidate_events(root))
         self.assertFalse((root / vc._SEQ_FILE).exists())
         # Unchanged config write (written=False) does not emit pending_events.
-        with patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
-             patch.object(personas, "record_candidate_events") as record:
+        with patch.object(elinalise_voice_config, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(elinalise_voice_config, "record_candidate_events") as record:
             personas.save_generated_voice_config(str(config), initial, initial, [NAME], {}, pending_events=pending)
         reserve.assert_not_called()
         record.assert_not_called()
         # Write failure does not reserve sequences or emit pending_events.
-        with patch.object(personas, "_atomic_json_write", side_effect=OSError(SECRET)), \
-             patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
-             patch.object(personas, "record_candidate_events") as record:
+        with patch_family((elinalise_voice_config, elinalise_advanced_personas), "_atomic_json_write", side_effect=OSError(SECRET)), \
+             patch.object(elinalise_voice_config, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(elinalise_voice_config, "record_candidate_events") as record:
             with self.assertRaises(OSError):
                 personas.save_generated_voice_config(str(config), designed, initial, [NAME], {},
                                                      pending_events=pending)
@@ -1248,8 +1252,8 @@ class TraceBoundaryTests(unittest.TestCase):
             flush_held.append(check_lock())
             return orig_record(*args, **kwargs)
 
-        with patch.object(personas, "reserve_candidate_event_seqs", wrapped_reserve), \
-             patch.object(personas, "record_candidate_events", wrapped_record), \
+        with patch.object(elinalise_voice_config, "reserve_candidate_event_seqs", wrapped_reserve), \
+             patch.object(elinalise_voice_config, "record_candidate_events", wrapped_record), \
              patch("builtins.print"):
             personas.save_generated_voice_config(str(config), designed, initial, [NAME], {}, pending_events=pending)
         self.assertEqual([True], reserve_held)
@@ -1277,8 +1281,8 @@ class TraceBoundaryTests(unittest.TestCase):
         self.assertEqual([], vc.get_candidate_events(root))
         # Accepted write without pending_events (default ()) does not reserve sequences or emit.
         config.write_text(json.dumps(initial))
-        with patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
-             patch.object(personas, "record_candidate_events") as record:
+        with patch.object(elinalise_voice_config, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(elinalise_voice_config, "record_candidate_events") as record:
             personas.save_generated_voice_config(str(config), designed, initial, [NAME], {})
         reserve.assert_not_called()
         record.assert_not_called()
@@ -1724,7 +1728,7 @@ class TraceBoundaryTests(unittest.TestCase):
                     raise RuntimeError(SECRET)
                 return real_desc(stage, *args, **kwargs)
 
-            with patch.object(personas, "describe_candidate_transition", side_effect=flake_skip), \
+            with patch_family((elinalise_voice_config, elinalise_advanced_personas), "describe_candidate_transition", side_effect=flake_skip), \
                  patch("builtins.print"):
                 personas.save_generated_voice_config(
                     str(f_config), designed, initial, [NAME], {}, pending_events=pending)
@@ -2426,7 +2430,7 @@ class TraceBoundaryTests(unittest.TestCase):
             f_root = Path(fresh)
             f_config = f_root / "voice_config.json"
             f_config.write_text(json.dumps({NAME: starting}))
-            with patch("builtins.print"), patch.object(personas, "_atomic_json_write") as write_mock:
+            with patch("builtins.print"), patch_family((elinalise_voice_config, elinalise_advanced_personas), "_atomic_json_write") as write_mock:
                 personas.save_generated_voice_config(
                     str(f_config), copy.deepcopy({NAME: starting}), copy.deepcopy({NAME: starting}),
                     [NAME], {}, pending_events=save_batch)

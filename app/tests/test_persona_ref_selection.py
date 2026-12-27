@@ -12,6 +12,9 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 import persona_validation as validation
 from audio_validation import _count_speech_units
 from tests import hypothesis_profile  # noqa: F401 - activates the bounded profile
@@ -102,7 +105,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             with patch.multiple(voices, SCRIPT_PATH=str(book), VOICE_CONFIG_PATH=str(saved),
                                 schedule_claimed_background_task=schedule, check_global_gpu_lock=Mock(),
                                 process_state={"persona": {}}, project_manager=Mock(engine=None)), \
-                 patch.object(personas, "_discover_batch_characters", return_value=[]):
+                 patch.object(elinalise_advanced_personas, "_discover_batch_characters", return_value=[]):
                 response = client.post("/api/generate_personas", json={"speaker": speaker, "advanced": advanced})
             self.assertEqual(200, response.status_code, response.text)
             voice = json.loads(saved.read_text())[speaker]
@@ -219,7 +222,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         def reply(*args, **kwargs):
             return kwargs["validate_object"]({"description": "Calm voice.", "ref_choice": 2})
 
-        with patch.object(personas, "call_llm_for_object", side_effect=reply):
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=reply):
             result = personas.request_persona_with_evidence(
                 object(), "fixture", "System prompt.", build_prompt, [],
                 personas.LLMGenParams(), "PERSONA TEST")
@@ -244,7 +247,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             return kwargs["validate_object"](payload)
 
         params = personas._persona_params("System prompt.", context_length, {}, 400, 0.3)
-        with patch.object(personas, "call_llm_for_object", side_effect=transport):
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=transport):
             result = personas.request_basic_persona(
                 object(), "fixture", "System prompt.", template or personas.PERSONA_USER_PROMPT, "ALICE",
                 [("sample_lines", line) for line in lines],
@@ -328,7 +331,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 return kwargs["validate_object"]({"description": "Calm voice.", "ref_choice": 12})
 
             params = personas._persona_params("System prompt.", context_length, {}, 400, 0.3)
-            with patch.object(personas, "call_llm_for_object", side_effect=reply):
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=reply):
                 try:
                     personas.request_basic_persona(
                         object(), "fixture", "System prompt.", personas.PERSONA_USER_PROMPT,
@@ -412,7 +415,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         self.assertIn("{ref_candidates}", personas.PERSONA_USER_PROMPT)
         self.assertIn("ref_choice", personas.PERSONA_USER_PROMPT)
         self.assertIn("ref_choice", personas.PERSONA_ADVANCED_PROMPT)
-        self.assertIn("ref_choice", personas._compile_character_prompt({"name": "ALICE"}))
+        self.assertIn("ref_choice", elinalise_advanced_personas._compile_character_prompt({"name": "ALICE"}))
 
     def test_basic_generation_keeps_exact_joined_candidate_text(self):
         script = [{"speaker": "ALICE", "text": "Okay"},
@@ -433,10 +436,10 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             refs = Path(tmp) / "refs"
             refs.mkdir()
-            Path(personas._character_ref_path(str(refs), "ALICE")).write_text(json.dumps(
+            Path(elinalise_advanced_personas._character_ref_path(str(refs), "ALICE")).write_text(json.dumps(
                 {"name": "ALICE", "voice_clues": ["low"], "sample_lines": sample_lines}))
-            with patch.object(personas, "call_llm_for_object", side_effect=reply):
-                result = personas._compile_persona(
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=reply):
+                result = elinalise_advanced_personas._compile_persona(
                     object(), "fixture", object(), {}, tmp, str(refs), "ALICE", {},
                     None, None, context_length, preview_saver=preview,
                     narration_lines=narration_lines)
@@ -485,7 +488,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             refs = Path(tmp) / "refs"
             refs.mkdir()
-            Path(personas._character_ref_path(str(refs), "ALICE")).write_text(json.dumps(
+            Path(elinalise_advanced_personas._character_ref_path(str(refs), "ALICE")).write_text(json.dumps(
                 {"name": "ALICE", "voice_clues": ["low"], "sample_lines": lines}))
             preview = Mock(return_value=True)
 
@@ -498,8 +501,8 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                         shrunk.split("Character reference:\n")[-1])[0]["ref_candidates"])
                 return {"description": "Low, steady voice.", "ref_text": lines[0]}
 
-            with patch.object(personas, "request_persona_with_evidence", side_effect=fake_request):
-                personas._compile_persona(
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "request_persona_with_evidence", side_effect=fake_request):
+                elinalise_advanced_personas._compile_persona(
                     object(), "fixture", object(), {}, tmp, str(refs), "ALICE", {},
                     None, None, preview_saver=preview)
         self.assertGreater(seen["count"], 0)

@@ -27,7 +27,10 @@ import soundfile as sf
 import core
 from core import AppError, handle_app_error
 from delivery_clips import get_delivery_clip_problems, get_delivery_clip_views
+import elinalise_advanced_personas
+import elinalise_persona_llm
 import generate_personas as personas
+from tests.refactor_patch_helpers import patch_family
 from project import ProjectManager
 from routers import editor, pronunciation_panel, scripts_library, voice_library, voices as voice_routes
 from speaker_traits import get_persona_state_targets, get_state_version_identity
@@ -272,11 +275,12 @@ class PersonaScriptTests(unittest.TestCase):
                     ("make_run_client", start("LLM", object())), ("llm_timeout_seconds", lambda: 30),
                     ("TTSEngine", start("TTS", object())),
                     ("_resolve_aliases_batch", lambda *_args, **_kwargs: dict(llm_aliases or {})),
-                    ("request_persona_with_evidence",
-                     lambda *_args, **_kwargs: {"description": "A warm, steady voice.", "ref_text": "Yes, I know."}),
-                    ("_save_generated_preview", preview), ("design_from_chosen_line", chosen_line),
+                    ("design_from_chosen_line", chosen_line),
                     ("run_advanced_persona_generation", advanced)):
                 stack.enter_context(patch.object(personas, name, value))
+            stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), "request_persona_with_evidence",
+                side_effect=lambda *_args, **_kwargs: {"description": "A warm, steady voice.", "ref_text": "Yes, I know."}))
+            stack.enter_context(patch_family((personas, elinalise_advanced_personas), "_save_generated_preview", side_effect=preview))
             stack.enter_context(patch.object(sys, "argv", ["generate_personas.py", *argv]))
             stack.enter_context(contextlib.redirect_stdout(output))
             code = 0

@@ -38,10 +38,10 @@ LOOKUPS = {"get_voice_config_key", "get_voice_card_entry", "get_speaking_name", 
            "get_configured_narrator_spelling"}
 # (file, function): (how many lines ask for an exact name, why they may)
 KNOWN_PLACES = {
-    ("generate_personas.py", "has_old_link_to_a_voice"): (1, "only the card of the name itself can have an old link of the name"),
-    ("generate_personas.py", "publish"): (2, "a new card has no states from before this run"),
-    ("generate_personas.py", "run_advanced_persona_generation"): (1, "asks whether the card that the shared lookup found is that of the name"),
-    ("generate_personas.py", "save_generated_voice_config"): (1, "compares one card before, during and after the run"),
+    ("elinalise_speaker_aliases.py", "has_old_link_to_a_voice"): (1, "only the card of the name itself can have an old link of the name"),
+    ("elinalise_voice_config.py", "publish"): (2, "a new card has no states from before this run"),
+    ("elinalise_advanced_personas.py", "run_advanced_persona_generation"): (1, "asks whether the card that the shared lookup found is that of the name"),
+    ("elinalise_voice_config.py", "save_generated_voice_config"): (1, "compares one card before, during and after the run"),
     ("voice_library.py", "_require_undamaged_voices"): (1, "a damaged card of another spelling does not stop a cast"),
     ("voices.py", "build_single_voice_proposal"): (1, "refuses a damaged card that has the exact name"),
     ("voices.py", "apply_updates"): (1, "asks whether the card that the shared lookup found is that of the name"),

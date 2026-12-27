@@ -34,7 +34,7 @@ SITES = (("three_pass_generate.py", "get_three_pass_run_params", "llm"),
          ("generate_script.py", "main", "llm_config"),
          ("review_script.py", "main", "llm_config"),
          ("find_nicknames.py", "main", "llm"),
-         ("generate_personas.py", "_persona_params", "llm_config"),
+         ("elinalise_persona_llm.py", "_persona_params", "llm_config"),
          ("ruijerd_script_recovery_admission.py", "build_recovery_detail", "llm"))
 # Configured values that differ from every LLMConfig default and from each other.
 CONFIGURED = {"retry_initial_delay_seconds": 7, "retry_multiplier": 3,

@@ -11,7 +11,7 @@ APP = Path(__file__).parent.parent
 REVIEWED_READERS = {
     "a later check in the same operation refuses the default, or an unreadable file keeps its safe meaning": """
         benchmark_core.py:load_resumable_benchmark_report find_nicknames.py:get_existing_aliases
-        generate_personas.py:save_generated_voice_config
+        elinalise_voice_config.py:save_generated_voice_config
         routers/editor.py:_ensure_editor_integrity_locked routers/editor.py:_require_readaloud_timing_current
         routers/editor.py:_get_current_readalong_identity routers/editor.py:_validated_epub_bytes*2
         routers/script.py:_snapshot_script_sync
