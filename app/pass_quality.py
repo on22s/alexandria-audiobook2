@@ -3533,8 +3533,8 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
 # Keep the original offsets: two occurrences of a word can have different roles.
 _AUTO_ARTICLE = re.compile(r"\b(?:the|an?|this|that|these|those)\s+$", re.I)
 _AUTO_LABEL_RELATION = re.compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
-_AUTO_WRITTEN_SUFFIX = re.compile(
-    r"^\s+(?:was|is|had been)\s+(?:printed|painted|engraved|inscribed|written)\b", re.I)
+_AUTO_WRITTEN_PARTICIPLE = r"(?:printed|painted|engraved|inscribed|written)"
+_AUTO_WRITTEN_SUFFIX = re.compile(rf"^\s+(?:was|is|had been)\s+{_AUTO_WRITTEN_PARTICIPLE}\b", re.I)
 _AUTO_REFERENCE_LEAD = re.compile(r"\b(?:about|under|beside|beneath|on)\s+$", re.I)
 _AUTO_WORDS = re.compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
 _SYSTEM_WORDS = re.compile(r"\.{3}|" + _AUTO_WORDS.pattern)
@@ -3817,7 +3817,8 @@ def _has_auto_speech_structure(body):
     )
 
 
-def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False):
+def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False,
+                                  earlier_reading=False, quoted_lead=None):
     """Return a role only for a governing tag, a display, or a lexical use."""
     # A quotative particle supplies the speech tag even without punctuation.
     if policy is True:
@@ -3924,10 +3925,17 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     if (article and _AUTO_NOUN_HEAD.match(suffix)
             and not following_speech_lead
             and not (_AUTO_ARTICLE_CLAUSE_SUFFIX.match(suffix) and _has_auto_speech_structure(body))):
+        if policy is True and not earlier_reading:
+            if _is_auto_utterance_noun(prefix, body, suffix, article_start=article.start(), quoted_lead=quoted_lead):
+                return None
+            # The relative describes the object even when its verb falls outside
+            # the nominal grammar. Retain the old reading for saved rows.
+            if _AUTO_LABEL_RELATIVE.match(suffix):
+                return "NARRATOR"
         if not attached or _AUTO_MODIFIED_NOUN[policy].match(suffix):
             return "NARRATOR"
-        # In "she pressed the 'Urgent!' lever", the article already belongs
-        # to an object and the noun after the quoted modifier ends its phrase.
+        # A label can modify a whole object phrase, including a relative
+        # clause ("the 'stop' button that lit up").
         if (prefix[:article.start()].rstrip()[-1:].isalpha()
                 and _AUTO_OBJECT_END.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)):
             return "NARRATOR"
@@ -5386,7 +5394,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
                                       abstention_sink=abstention_sink, default_sink=defaults,
                                       label_hints=label_hints, continuations=continuations,
-                                      soft_hint_sink=soft_hints, keeps_defaults=is_copy, is_copy=is_copy, **single_options)
+                                      soft_hint_sink=soft_hints, keeps_defaults=is_copy, is_copy=is_copy,
+                                      earlier_reading=not soft_marks, **single_options)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans or soft_hints:
@@ -5407,7 +5416,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         return reading
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
-        default_sink=defaults, label_hints=label_hints, continuations=reopened_marks, **single_options)
+        default_sink=defaults, label_hints=label_hints, continuations=reopened_marks,
+        earlier_reading=not soft_marks, **single_options)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
             **({"auto_quote_continuations": tuple(reopened_marks)} if spans and reopened_marks else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
@@ -5457,9 +5467,25 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
     return outer
 
 
+def _get_auto_quoted_lead(text, spans):
+    """-> the text before the last span, with each earlier quotation cut to its closing punctuation.
+
+    `The sign said "Danger" in red, but he ignored the` names the sign. The words of the earlier quotation do not.
+    """
+    pos, parts = spans[-1][0], []
+    floor = pos - _AUTO_LEAD_WINDOW
+    for start, end in reversed(spans[:-1]):
+        if end < floor:
+            break
+        parts.append(text[end + 1:pos])
+        parts.append(text[end - 1:end] if text[end - 1:end] in _SENTENCE_END else " ")
+        pos = start
+    return (text[max(floor, 0):max(pos, 0)] + "".join(reversed(parts)))[-_AUTO_LEAD_WINDOW:]
+
+
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                           default_sink=None, label_hints=(), continuations=(), soft_hint_sink=None, open_ranges=(),
-                          spoken_openers=(), keeps_defaults=False, is_copy=False):
+                          spoken_openers=(), keeps_defaults=False, is_copy=False, earlier_reading=False):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     Each `(start, stop, role)` of `open_ranges` is one span too, with that role for its rows. A quotation that opens at
@@ -5518,7 +5544,9 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
             attached = auto_quote_roles != GROUNDED_AUTO_QUOTE_ROLES
             try:
                 role = _get_grounded_auto_quote_role(
-                    prefix, body, suffix, has_next, auto_quote_roles, suffix_truncated=suffix_truncated)
+                    prefix, body, suffix, has_next, auto_quote_roles, suffix_truncated=suffix_truncated,
+                    earlier_reading=earlier_reading,
+                    quoted_lead=_get_auto_quoted_lead(text, outer[:i + 1]) if i and auto_quote_roles is True else None)
             except AutoQuoteRoleAbstention as abstention:
                 # The rules and the parse chose different report verbs, or
                 # there is no parse to check. Auto does not decide this quote.
@@ -12842,6 +12870,1075 @@ _AUTO_GROUNDED_TAIL = re.compile(
 _AUTO_AUXILIARY = rf"(?:{_MODAL}|will|shall|can|must|is|are|was|were|had|has)"
 _AUTO_FINITE_VERB = rf"(?:{_HISTORY_PAST_VERB}|{_AUTO_AUXILIARY}|stuck|rang|broke|shut|hung|lay)"
 _AUTO_FINITE_PREDICATE = re.compile(rf"^\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_FINITE_VERB}\b", re.I)
+
+
+# Split utterance nouns by whether they can also name a written label or
+# displayed item. Dual-use nouns default to narration without positive spoken
+# evidence, so unseen inscription verbs and object compounds stay guarded.
+# "Came", "fell" and "was sent" fit a sign as well as a voice, so a written
+# medium or display predicate in the same clause keeps the narration rule.
+_AUTO_VOCAL_NOUNS = frozenset({
+    "bark", "bawl", "bellow", "challenge", "chant", "cheer", "croak", "cry", "curse", "exclamation", "gasp", "groan",
+    "growl", "grumble", "grunt", "hiss", "holler", "howl", "jeer", "laugh", "moan", "murmur", "mutter", "oath",
+    "outburst", "roar", "scream", "screech", "shout", "shriek", "sigh", "snarl", "sob", "squeak", "squeal",
+    "utterance", "wail", "whimper", "whisper", "whoop", "yell", "yelp",
+})
+_AUTO_MENTAL_NOUNS = frozenset({"fear", "feeling", "idea", "thought", "worry"})
+_AUTO_DUAL_USE_NOUNS = frozenset({
+    "accusation", "announcement", "answer", "apology", "appeal", "boast", "call", "command", "comment", "complaint",
+    "confession", "demand", "denial", "farewell", "greeting", "insult", "interjection", "objection", "order", "plea",
+    "prayer", "promise", "protest", "query", "question", "remark", "reply", "request", "response", "retort",
+    "suggestion", "taunt", "threat", "warning",
+})
+_AUTO_MEDIA_NOUNS = frozenset({"message", "sound", "voice"})
+_AUTO_UTTERANCE_NOUNS = _AUTO_VOCAL_NOUNS | _AUTO_MENTAL_NOUNS | _AUTO_DUAL_USE_NOUNS | _AUTO_MEDIA_NOUNS
+_AUTO_CLAUSE_INTRODUCER = frozenset({
+    "after", "although", "and", "as", "because", "before", "but", "even", "first", "if", "just", "maybe", "next",
+    "nor", "now", "once", "only", "or", "perhaps", "so", "soon", "still", "suddenly", "that", "then", "though",
+    "until", "when", "where", "while", "yet",
+})
+_AUTO_UTTERANCE_MODIFIER = r"(?:(?:battle|war|rallying|desperate|distress)[ \t]+)?"
+_AUTO_UTTERANCE_HEAD = re.compile(rf"^[ \t]+{_AUTO_UTTERANCE_MODIFIER}(?P<head>[a-z]+)(?![\w’'-])", re.I)
+# Older policies share _AUTO_WRITTEN_PARTICIPLE. Native Auto checks a wider
+# surface-marking set so even vocal nouns written on a surface stay narration.
+# An object pronoun or article after the verb ("pinned him") keeps it active.
+# "Handwritten", "rewrote", and "spray-painted" are writing verbs behind a prefix.
+_AUTO_WRITTEN_PREFIX = r"(?:hand|type|spray|screen|re|mis|over)-?"
+_AUTO_SURFACE_PARTICIPLE = (
+    rf"(?:{_AUTO_WRITTEN_PREFIX}(?:written|drawn|typed|printed|painted|lettered|posted|spelled|spelt|stitched|tweeted|"
+    rf"read|copied)|proofread|typeset|"
+    rf"{_AUTO_WRITTEN_PARTICIPLE}|blotted\s+out|bolded|bolted|burned|burnt|capitali[sz]ed|carved|chalked|"
+    r"chisell?ed|circled|copied|crossed\s+(?:out|off)|cut\s+in(?:to)?|daubed|deleted|displayed|drawn|edited|"
+    r"e-?mailed|embossed|embroidered|erased|etched|faxed|framed|glued|highlighted|inked|italici[sz]ed|"
+    r"jotted(?:\s+down)?|labelled|labeled|lettered|listed|marked|mounted|nailed|noted(?:\s+down)?|pasted|"
+    r"peeled\s+off|pencill?ed|photocopied|photographed|pinned|plastered|posted|published|read|redacted|"
+    r"ripped\s+(?:down|off)|rubbed\s+out|scanned|scratched|scraped\s+off|sewed|sewn|scrawled|scribbled|"
+    r"scrubbed\s+off|shown|signed|sketched|spelled|spelt|sprayed|stamped|stencill?ed|stitched|struck\s+out|"
+    r"tacked|taped|tattooed|texted|ticked|torn\s+(?:down|off|out|up)|traced|transcribed|tweeted|typed|"
+    r"underlined|uploaded|watermarked|wiped\s+off)"
+)
+_AUTO_COMPOUND_WRITTEN_VERB = (
+    rf"(?:{_AUTO_WRITTEN_PREFIX}(?:writ(?:es?|ing)|wrote|reads?|reading|cop(?:y|ies|ied|ying)|types?|typ(?:ed|ing)|"
+    r"draws?|drew|drawing|(?:print|paint|letter|post|spell|stitch|tweet)(?:s|es|ed|ing)?)|"
+    r"proofread(?:s|ing)?|pen(?:s|ned|ning)|draft(?:s|ed|ing)?|doodl(?:es?|ed|ing))"
+)
+_AUTO_WRITTEN_ACTIVE_VERB = (
+    rf"(?:{_AUTO_COMPOUND_WRITTEN_VERB}|chisel(?:s|l?ing)?|daub(?:s|ing)?|sew(?:s|ing)?|typesets?|typesetting|"
+    r"upload(?:s|ing)?|italici[sz](?:es?|ing)|capitali[sz](?:es?|ing)|bold(?:s|ing)|watermark(?:s|ing)?|"
+    r"reads?|reading|writes?|wrote|writing|types?|typing|prints?|printing|paints?|painting|"
+    r"carv(?:es?|ing)|cop(?:y|ies|ying)|delet(?:es?|ing)|eras(?:es?|ing)|scrawls?|scrawling|"
+    r"scribbl(?:es?|ing)|inscrib(?:es?|ing)|engrav(?:es?|ing)|etch(?:es|ing)?|stamps?|stamping|"
+    r"stencils?|stencill?ing|chalks?|chalking|posts?|posting|pins?|pinning|past(?:es?|ing)|nails?|nailing|"
+    r"stitch(?:es|ing)?|sprays?|spraying|underlin(?:es?|ing)|circl(?:es?|ing)|ticks?|ticking|"
+    r"highlights?|highlighting|sketch(?:es|ing)?|spells?|spelling|trac(?:es?|ing)|texts?|texting|"
+    r"e-?mails?|e-?mailing|tweets?|tweeting|fax(?:es|ing)?|transcrib(?:es?|ing)|publish(?:es|ing)?|"
+    r"edits?|editing|scans?|scanning|photocop(?:y|ies|ying)|photographs?|photographing|displays?|displaying|"
+    r"shows?|showing|draws?|drew|drawing|signs?|signing|fram(?:es?|ing)|jots?(?:\s+down)?|"
+    r"glu(?:es?|ing)|mounts?|mounting|plasters?|plastering|redacts?|redacting|tacks?|tacking|"
+    r"tattoos?|tattooing|emboss(?:es|ing)?|embroiders?|embroidering|pencils?|pencill?ing|"
+    r"inks?|inking|letters?|lettering|labell?(?:s|ing)?|bolts?|bolting|burns?|burning|"
+    r"scratch(?:es|ing)?|tap(?:es?|ing)|"
+    r"not(?:es?|ing)(?:\s+down)?|cross(?:es|ing)?\s+(?:out|off)|blots?(?:\s+out)?|rubs?(?:\s+out)?|"
+    r"(?:strik(?:es?|ing)|struck)\s+out|(?:tears?|tore|tearing|rips?|ripping)\s+(?:down|off|out|up)|"
+    r"(?:peels?|peeling|wip(?:es?|ing)|scrubs?|scrubbing|scrap(?:es?|ing))\s+off)"
+)
+_AUTO_WRITTEN_ADVERB = r"(?:\w+ly|(?i:still|just|already|once|half|not|never|later|first|last|then|even|yet|long|since|now|again|soon))"
+_AUTO_PASSIVE_AUXILIARY = (
+    rf"(?:(?i:which|that)\s+)?(?i:(?:was|is|were|are)(?:n[’']t)?|"
+    rf"(?:had|has|have)(?:n[’']t)?(?:\s+{_AUTO_WRITTEN_ADVERB}){{0,2}}\s+been|"
+    rf"(?:was|were|is|are)(?:n[’']t)?(?:\s+{_AUTO_WRITTEN_ADVERB}){{0,2}}\s+being|"
+    rf"being|(?:(?:will|would|could|might|should|can|may|must|shall)(?:n[’']t)?|won[’']t|can[’']t|shan[’']t)"
+    rf"(?:\s+(?:not|never))?\s+(?:have(?:\s+{_AUTO_WRITTEN_ADVERB})?\s+been|be)|"
+    rf"(?:used|had|has|have|need(?:s|ed)?|ought)\s+to\s+be|"
+    rf"get(?:s|ting)?|got|stayed|remained)\s+"
+    rf"(?:{_AUTO_WRITTEN_ADVERB}\s+){{0,2}}"
+)
+_AUTO_PASSIVE_WRITTEN_CORE = rf"{_AUTO_PASSIVE_AUXILIARY}(?i:{_AUTO_SURFACE_PARTICIPLE})\b"
+# Regular participles are an open class, and most of them mark a surface ("was
+# daubed", "was uploaded"). After a passive auxiliary, a cry or thought needs a
+# participle that fits a sound or an idea. An unlisted one keeps narration.
+_AUTO_VOICE_PARTICIPLE = (
+    r"(?:un|half-?|ill-?|well-?|high-?|low-?|long-?|over)?(?:accompanied|acknowledged|addressed|aimed|amplified|anguished|"
+    r"answered|anticipated|banished|barked|bellowed|blended|buried|called|carried|chased|choked|chorused|cracked|cried|croaked|"
+    r"crowded|delayed|delighted|delivered|directed|dismissed|distorted|dreaded|dropped|drowned|dulled|echoed|edged|ended|"
+    r"excited|expected|faked|feigned|filled|finished|followed|forced|frightened|garbled|gasped|greeted|growled|heeded|hissed|"
+    r"howled|hurled|hurried|hushed|ignored|imagined|indeed|intended|interrupted|issued|joined|laced|launched|led|lifted|"
+    r"magnified|masked|matched|mingled|mixed|mouthed|muffled|murmured|muted|muttered|needed|obeyed|overwhelmed|pained|panicked|"
+    r"picked|pitched|prolonged|prompted|provoked|punctuated|pushed|raised|recorded|relayed|released|repeated|replaced|"
+    r"repressed|returned|roared|rushed|screamed|screeched|shared|shouted|shrieked|silenced|slurred|smothered|snarled|snatched|"
+    r"sobbed|softened|squeezed|stammered|startled|stifled|stopped|strained|strangled|suppressed|surprised|swallowed|swamped|"
+    r"timed|tinged|tired|tortured|transmitted|twisted|uttered|voiced|wailed|warranted|wasted|welcomed|whispered|wrenched|yelled)"
+)
+_AUTO_PASSIVE_PP_MOD = (
+    rf"(?i:\s+(?:{_AUTO_LOCATION_PREP}|of|from|for|to|with)\s+"
+    rf"(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD})"
+)
+_AUTO_UNVOICED_PASSIVE = re.compile(
+    rf"^\s*(?:{_AUTO_PASSIVE_PP_MOD})?\s*{_AUTO_PASSIVE_AUXILIARY}"
+    rf"(?!(?i:{_AUTO_VOICE_PARTICIPLE})\b)(?:[a-z]+(?:-[a-z]+)?ed|[A-Z]{{2,}}(?:-[A-Z]{{2,}})?ED)\b(?!-)")
+# Match explicit written predicates at the clause head, including after a short modifier.
+_AUTO_LETTERING = rf"(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?:letters|lettering|text|words|wording)"
+_AUTO_WRITTEN_CLAUSE_HEAD = (
+    rf"(?:{_AUTO_PASSIVE_PP_MOD})?\s+(?:(?:which|that|whose\s+{_AUTO_LETTERING})\s+)?")
+# English has few irregular participles, so the ones that fix words to a surface are listed.
+_AUTO_FIXED_PASSIVE = re.compile(
+    rf"{_AUTO_WRITTEN_CLAUSE_HEAD}{_AUTO_PASSIVE_AUXILIARY}"
+    r"(?:built|carven|cast|cut|graven|hewn|hung|knit|laid|put(?!\s+to\s+(?:me|you|him|her|us|them)\b)|set|stuck|sunk|woven|writ|wrought)\b"
+    r"(?!\s+(?:apart|aside|away|back|by|dead|down(?!\s+in\b)|free|off|short|through|"
+    r"in\s+(?:my|your|his|her|our|their)\s+(?:chest|head|memory|mind|throat))\b)", re.I)
+# "The order, set in stone": a bare participle after a comma describes the words.
+_AUTO_FIXED_ASIDE = re.compile(
+    rf"\s+(?:with\s+(?:its|the|a\s+few|some|several|both)\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?:letters?|lettering|lines?|text|words?|wording)\s+"
+    rf"(?:{_AUTO_WRITTEN_ADVERB}\s+)?(?!drawn\s+out\b)(?:{_AUTO_SURFACE_PARTICIPLE}|"
+    r"(?:peeled|rubbed|scraped|scratched|worn)\s+off)\b|"
+    rf"(?:(?:with\s+)?(?:its|the)\s+{_AUTO_LETTERING}\s+)?"
+    r"(?:(?:built|carven|cast|graven|hewn|hung|sunk|woven|wrought)\s+(?:above|across|along|at|by|from|in|into|on|onto|over|to)|"
+    r"set\s+(?:above|down\s+in|in|into|over)|cut\s+(?:deep\s+)?in(?:to)?|hammered\s+into|picked\s+out\s+in|"
+    r"(?:left|stuck)\s+(?:up\s+)?there\s+by|(?:bleached|faded|worn)\s+by|"
+    r"(?:laid\s+(?:down|out)|put\s+(?:there|up))\s+(?:along|by|in|on))\b)", re.I)
+_AUTO_WRITTEN_PREDICATE = re.compile(
+    rf"{_AUTO_WRITTEN_CLAUSE_HEAD}(?:(?:was|is|were|are)(?:n[’']t)?|(?:look|seem)(?:s|ed))\s+(?:(?:{_AUTO_WRITTEN_ADVERB}|too|so|very|almost|quite)\s+){{0,2}}"
+    rf"(?:(?:il)?legible|(?:un)?readable|upside\s+down|picked\s+out\s+in|{_AUTO_SURFACE_PARTICIPLE}|(?:hard|harder|easy|easier|difficult|impossible)\s+to\s+read|"
+    r"in\s+(?:(?:a\s+)?(?:(?:very|quite)\s+)?(?:bright|dark|deep|light|pale)\s+)?"
+    r"(?:black|blue|braille|brown|copperplate|gold|gr[ae]y|green|orange|pink|purple|red|silver|white|yellow|"
+    r"(?:blu|blue|brown|gr[ae]y|green|pink|redd|yellow)ish\s+(?:black|blue|brown|gr[ae]y|green|orange|pink|purple|red|white|yellow)|"
+    r"(?:two|three|several|different)\s+colou?rs)|"
+    rf"in\s+(?:an?|his|her|their)\s+(?:{_AUTO_NP_WORD}\s+){{1,2}}(?:hand|handwriting|print|script)|"
+    rf"the\s+(?:{_AUTO_NP_WORD}\s+)?(?:caption|headline|inscription|slogan|title))\b", re.I)
+# In "too small to read" and "she struggled to read", the quote supplies the
+# object of "read". A bare reading complement does not cover "read aloud".
+_AUTO_QUOTE_READABILITY = re.compile(
+    rf"\s+(?:(?:which|that)\s+)?(?:"
+    rf"(?:is|was|were|are)\s+(?:{_AUTO_WRITTEN_ADVERB}\s+)?too\s+{_AUTO_NP_WORD}\s+to|"
+    rf"(?-i:{_REPORTING_SUBJECT})\s+(?:(?:had|have|has)\s+)?"
+    rf"(?:could(?:\s+(?:no\s+longer|{_AUTO_WRITTEN_ADVERB}))?|"
+    rf"(?:(?:been|{_AUTO_WRITTEN_ADVERB})\s+){{0,3}}(?:able|failed|managed|struggled)\s+to))"
+    r"\s+read\b", re.I)
+# Visibility and damage can describe the text directly or through its lines.
+_AUTO_VISIBLE_TEXT = r"(?:(?:il)?legible|(?:un)?readable|(?:in)?visible)"
+_AUTO_TEXT_LINES = rf"(?:{_AUTO_LETTERING}|(?:{_AUTO_NP_WORD}\s+){{0,2}}?lines?)"
+_AUTO_VISIBLE_WORDS = re.compile(
+    rf"\s+(?:(?:after|before|during)\s+[^,.;!?]+,\s*)?when\s+"
+    r"(?:(?i:he|i|she|they|we|you)|[A-Z][\w’'-]*)\s+"
+    r"(?i:(?:still\s+)?(?:(?:could|can)\s+)?(?:still\s+)?(?:reads?|sees?|saw|make\s+out)\s+)"
+    rf"(?i:(?:the|its)\s+{_AUTO_TEXT_LINES}\b)",
+)
+_AUTO_WORDS_IN_VIEW = re.compile(
+    rf"(?:\s*,\s*(?:with\s+)?(?:its|the)\s+{_AUTO_TEXT_LINES}\s+"
+    r"(?:(?:was|were|is|are|remained)\s+)?|"
+    r"(?:\s*,)?\s+(?:(?:which|that)\s+)?(?:was|were|is|are|remained)\s+)"
+    rf"(?:(?:{_AUTO_WRITTEN_ADVERB}|too|very)\s+){{0,2}}"
+    rf"(?:{_AUTO_VISIBLE_TEXT}|faded|ripped\s+away)\b", re.I,
+)
+_AUTO_PASSIVE_WRITTEN = re.compile(rf"\s{_AUTO_PASSIVE_WRITTEN_CORE}")
+_AUTO_UTTERANCE_WRITTEN_TAIL = re.compile(
+    rf"(?:,\s+|\s+)(?:"
+    rf"{_AUTO_PASSIVE_WRITTEN_CORE}|(?i:whose)\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?i:ink|lettering|letters|paint)\b|"
+    rf"(?:{_AUTO_WRITTEN_ADVERB}\s+)?(?i:{_AUTO_SURFACE_PARTICIPLE})\b"
+    rf"(?!\s+(?i:me|you|him|her|it|us|them|the|an?)\b)|"
+    rf"(?:(?i:which|that)\s+)?(?:{_REPORTING_SUBJECT}|"
+    rf"(?i:someone|somebody|anyone|anybody|nobody|(?:an?|my|your|his|her|its|our|their)\s+(?:[a-z]+\s+)?[a-z]+))\s+"
+    rf"(?:(?i:(?:had|has|have|was|were|is|are|did|does|do|will|would|could|might|should|can|may|must)(?:n[’']t)?|"
+    rf"won[’']t|can[’']t)(?:\s+(?i:not|never))?\s+)?(?:{_AUTO_WRITTEN_ADVERB}\s+)?"
+    rf"(?i:{_AUTO_SURFACE_PARTICIPLE}|{_AUTO_WRITTEN_ACTIVE_VERB})\b)"
+)
+_AUTO_TEXT_ACTION = re.compile(
+    rf"\b(?:{_AUTO_COMPOUND_WRITTEN_VERB}|chisel(?:s|l?ed|l?ing)?|daub(?:s|ed|ing)?|sew(?:s|ed|ing)?|"
+    r"typeset(?:s|ting)?|upload(?:s|ed|ing)?|italici[sz](?:es?|ed|ing)|capitali[sz](?:es?|ed|ing)|"
+    r"bold(?:s|ed|ing)|watermark(?:s|ed|ing)?|"
+    r"reads?|reading|writes?|wrote|writing|written|"
+    r"types?|typed|typing|prints?|printed|printing|"
+    r"cop(?:y|ies|ied|ying)|delet(?:es?|ed|ing)|eras(?:es?|ed|ing)|underlin(?:es?|ed|ing)|"
+    r"circl(?:es?|ed|ing)|ticks?|ticked|ticking|skips?|skipped|skipping|photographs?|photographed|photographing|"
+    r"paints?|painted|painting|scrawls?|scrawled|scrawling|carv(?:es?|ed|ing)|etch(?:es|ed|ing)?|"
+    r"stamps?|stamped|stamping|stencils?|stencill?ed|stencill?ing|"
+    r"chalks?|chalked|chalking|posts?|posted|posting|tap(?:es?|ed|ing)|taps?|tapped|tapping|"
+    r"pins?|pinned|pinning|past(?:es?|ed|ing)|nails?|nailed|nailing|"
+    r"stitch(?:es|ed|ing)?|scribbl(?:es?|ed|ing)|spray(?:s|ed|ing)?|jot(?:s|ted|ting)?|not(?:es?|ed|ing)|"
+    r"sign(?:s|ed|ing)?|texts?|texted|texting|tweet(?:s|ed|ing)?|e-?mail(?:s|ed|ing)?|highlight(?:s|ed|ing)?|"
+    rf"{_AUTO_DISPLAY_VERB}|bearing|display|displaying|"
+    r"(?<!\bthe )(?<!\ba )(?<!\bthis )(?<!\bthat )(?<!\bhis )(?<!\bher )(?<!\bour )show|showing|list|listing|"
+    r"inscrib(?:es?|ed|ing)|engrav(?:es?|ed|ing)|scratch(?:es|ed|ing)?|trac(?:es?|ed|ing)|"
+    r"draws?|drew|drawing|sketch(?:es|ed|ing)?|spells?|spelled|spelt|spelling|"
+    r"burns?|burned|burnt|burning|glu(?:es?|ed|ing)|mounts?|mounted|mounting|plasters?|plastered|plastering|"
+    r"redacts?|redacted|redacting|tacks?|tacked|tacking|tattoos?|tattooed|tattooing|"
+    r"emboss(?:es|ed|ing)?|embroider(?:s|ed|ing)?|pencils?|pencill?(?:ed|ing)|inks?|inked|inking|"
+    r"letters?|lettered|lettering|labell?(?:s|ed|ing)?|bolts?|bolted|bolting|enters?|entered|entering|"
+    r"clicks?|clicked|clicking|press(?:es|ed|ing)?|fram(?:es?|ed|ing)|"
+    r"fax(?:es|ed|ing)?|transcrib(?:es?|ed|ing)|publish(?:es|ed|ing)?|edit(?:s|ed|ing)?|"
+    r"scan(?:s|ned|ning)?|photocop(?:y|ies|ied|ying)|"
+    r"cross(?:es|ed|ing)?\s+(?:out|off)|pin(?:s|ned|ning)?\s+up|"
+    r"(?:strik(?:es?|ing)|struck|rub(?:s|bed|bing)?|blot(?:s|ted|ting)?)\s+out|"
+    r"(?:tears?|tore|tearing|rips?|ripped|ripping)\s+(?:down|off|out|up)|"
+    r"(?:peels?|peeled|peeling|wip(?:es?|ed|ing)|scrubs?|scrubbed|scrubbing|scrap(?:es?|ed|ing))\s+off)"
+    r"(?:\s+(?:out\s+loud|aloud|out|down|in|up|over|off))?"
+    r"(?:\s+(?:to\s+(?:me|you|him|her|us|them|(?:the|an?)\s+[\w’'-]+|(?-i:[A-Z])[\w’'-]*)|"
+    r"me|you|him|her|us|them|(?:the|an?)\s+[\w’'-]+|(?-i:[A-Z])[\w’'-]*))?"
+    rf"(?:\s+(?:only|just|even|all|both|half|merely|simply))?\s+{_AUTO_ARTICLE.pattern}",
+    re.I,
+)
+_AUTO_WRITTEN_MEDIUM = (
+    rf"(?:(?!walls?\b)(?:{_WRITTEN_MIMIC_SINGULAR_NOUN}|{_WRITTEN_MIMIC_PLURAL_NOUN})|pages?|papers?|forms?|"
+    r"questionnaires?|surveys?|margins?|columns?|envelopes?|inbox(?:es)?|e-?mails?|mail|print|writing|"
+    r"drawers?|ledgers?|notebooks?|guidebooks?|booklets?|ink|chalk|crayon|pencil|paint|markers?|pens?|fonts?|comics?|bubbles?|"
+    r"laptops?|computers?|phones?|monitors?|dashboards?|panels?|apps?|pop-?ups?|dialogs?|consoles?|terminals?|"
+    r"web(?:sites?|\s?pages?)|browsers?|doormats?|packets?|packages?|parcels?|videos?|"
+    r"folders?|binders?|clipboards?|sheets?|slips?|log(?:book)?s?|invoices?|receipts?|"
+    r"texts?|messages?|chats?|sms|fax(?:es)?|blog\s+posts?|blogs?|handwriting|footnotes?|paragraphs?|chapters?|"
+    r"mirrors?|flags?|canvas|notice\s+boards?|letterbox(?:es)?|printers?|pictures?|photos?|photographs?|"
+    r"subtitles?|scripts?|screenplays?|manuscripts?|transcripts?|contracts?|signposts?|tweets?|novels?|poems?|"
+    r"newsletters?|certificates?|cables?|cartoons?|adverts?|advertisements?|graffiti|lettering)"
+)
+# "The mail coach" and "a comic shop" name a place or a person, not a medium.
+_AUTO_MEDIUM_COMPOUND = (
+    r"(?!\s+(?:arcade|bag|booth|box|boy|cart|clerk|cliff|club|coach|counter|desk|door|factory|girl|hall|"
+    r"lab(?:oratorie|oratory)?|lad(?:ie|y)|librar(?:ie|y)|maker|man|men|mill|office|pit|quarr(?:ie|y)|reader|room|"
+    r"seller|shop|stall|stand|store|table|train|van|woman|women|writer)s?\b)"
+)
+# A wall, gate, desk, or bench can also locate a speaker ("came through the wall",
+# "challenge from the gate"). Only surface positions and display verbs mark text.
+_AUTO_PHYSICAL_SURFACE = (
+    r"(?:walls?|doors?|gates?|fences?|windows?|crates?|box(?:es)?|lids?|boards?|"
+    r"glass|stone|wood|brass|dust|tiles|cages?|(?:t-?)?shirts?)"
+)
+# Words directly "on" something are written there unless the phrase names a
+# channel, a time, or a place where people stand.
+_AUTO_VOICE_PLACE = (
+    r"(?:air(?:waves)?|breeze|bridge|day|deck|evening|hill(?:side|top)?|intercom|landing|left|line|loudspeaker|"
+    r"masthead|morning|night|other\s+(?:end|side)|platform|porch|quay|radio|recording|ridge|right|sea|shore|slope|"
+    r"speaker|stage|stair(?:case|s|way)?|steps|street|water|wind)"
+)
+_AUTO_SURFACE_PART = (
+    r"(?:(?:the|an?|his|her|its|their)\s+)?(?:back|bottom|cent(?:er|re)|corner|cover|edge|end|face|foot|front|"
+    r"head|margin|middle|side|surface|top)\s+of\s+"
+)
+_AUTO_MEDIUM_DETERMINER = (
+    rf"(?:half\s+)?(?:(?:{_AUTO_DISPLAY_DETERMINER}|every|each|all|these|those)\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?")
+_AUTO_WRITTEN_CONTEXT = re.compile(
+    rf"\s(?:(?:on|in|into|inside|off|by|via|from|across|through|onto|to|as|of|around|with|above|under|"
+    rf"below|beneath|fill(?:s|ed)|cover(?:s|ed)|reach(?:es|ed|ing)?)\s+"
+    rf"{_AUTO_MEDIUM_DETERMINER}{_AUTO_WRITTEN_MEDIUM}{_AUTO_MEDIUM_COMPOUND}"
+    rf"|(?:on|onto|off|across|above|cover(?:s|ed))\s+(?:{_AUTO_SURFACE_PART})?"
+    rf"{_AUTO_MEDIUM_DETERMINER}{_AUTO_PHYSICAL_SURFACE}(?!\s+seats?\b)"
+    rf"|(?<=^\s)over\s+(?:{_AUTO_SURFACE_PART})?{_AUTO_MEDIUM_DETERMINER}"
+    rf"(?:{_AUTO_WRITTEN_MEDIUM}{_AUTO_MEDIUM_COMPOUND}|{_AUTO_PHYSICAL_SURFACE}(?!\s+seats?\b))"
+    rf"|stuck\s+to\s+(?:{_AUTO_SURFACE_PART})?{_AUTO_MEDIUM_DETERMINER}"
+    rf"(?:{_AUTO_PHYSICAL_SURFACE}|desks?|bench(?:es)?|tables?)"
+    rf"|(?:in|on)\s+(?:the\s+)?(?:dust|sand|snow)\b"
+    rf"|(?:fell|came|peeled|slipped|dropped)\s+off\b(?!\s+{_AUTO_MEDIUM_DETERMINER}{_AUTO_VOICE_PLACE}\b)"
+    rf"|(?:was|were|is|are|(?:had|has|have)\s+been)\s+faded\b"
+    rf"|faded\s+in\s+(?:the\s+)?sun\b"
+    rf"|(?:blinked|flashed|glowed|gleamed|shone)\b"
+    rf"|(?:hung|sat|lay)\s+(?:on|from|above|over|in|at)\s+(?:{_AUTO_SURFACE_PART})?"
+    rf"{_AUTO_MEDIUM_DETERMINER}(?:{_AUTO_PHYSICAL_SURFACE}|desks?|bench(?:es)?|tables?)"
+    r"|(?:by\s+(?:return\s+of\s+)?|in\s+the\s+)post)(?![\w’'-])",
+    re.I,
+)
+_AUTO_ON_SURFACE = re.compile(
+    rf"\s+on\s+{_AUTO_DISPLAY_DETERMINER}\s+(?!(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_VOICE_PLACE}\b)", re.I)
+_AUTO_CLAUSE_END = re.compile(
+    r"[,.;:!?()—–]|\s(?:after|although|and|because|before|but|if|so|though|until|when|while)\b"
+    r"|\sas\b(?!\s+an?\s+(?:cables?|telegrams?|texts?|e-?mails?|sms|messages?|fax(?:es)?|letters?|notes?|memos?|postcards?|tweets?|"
+    r"pdfs?|files?|documents?)(?:\s*[,.;:!?]|$|\s+(?:at|by|from|in|on|to|with)\b))",
+    re.I,
+)
+_AUTO_AUDIBLE_VERB_CORE = (
+    r"barked|bellowed|called\s+(?:out|from|across|through|into|down|up|back|to|at)|chanted|cried|"
+    r"echo(?:ed|es)?|hissed|murmured|muttered|rang|resounded|reverberated|ring\s+out|"
+    r"roared|screamed|shouted|snarled|spoken?(?!\s+(?:of|about)\b)|sung|uttered|"
+    r"whispered(?!\s+about\b)|yelled"
+)
+_AUTO_PHONE_AUDIBLE_VERB = (
+    rf"(?:{_AUTO_AUDIBLE_VERB_CORE}|barks?|barking|bellows?|bellowing|calls?\s+out|calling\s+out|"
+    r"chants?|chanting|cries|crying|echoing|hiss(?:es|ing)?|murmurs?|murmuring|mutters?|muttering|"
+    r"rings?\s+out|ringing\s+out|roars?|roaring|screams?|screaming|shouts?|shouting|snarls?|snarling|"
+    r"speaks?|speaking|sings?|singing|utters?|uttering|whispers?|whispering|yells?|yelling)"
+)
+_AUTO_AUDIBLE_VERB = re.compile(rf"\b(?:{_AUTO_AUDIBLE_VERB_CORE})\b", re.I)
+# After "he read the letter", written words can ring in his ears or shout from the page.
+# Only a sound in the open, or a passive such as "was shouted", needs a voice there.
+_AUTO_VOICE_INTERRUPTS = re.compile(
+    r"\s+(?:(?:rang|ring)\s+out|(?:echoed|rang|resounded|reverberated)\s+(?:across|along|around|down|from|over|round|through)\s+the|"
+    r"(?:was|were)\s+(?:barked|bellowed|called\s+out|cried|roared|screamed|shouted|yelled))\b"
+    r"(?!.*\b(?:ages|brain|centuries|ears?|heads?|hearts?|memor(?:y|ies)|minds?|skull|souls?|thoughts|years)\b)", re.I | re.S)
+# "The sign gave the order", "On the banner, the cry was red": the clause that
+# holds the quote names its medium before the article. A phone can relay speech
+# with an audible verb, while a headline only metaphorically "screams".
+_AUTO_MEDIUM_LEAD_VERB = (
+    r"(?!(?:the|an?|this|that|these|those|and|but|or|if|when|while|as|for|of|in|on|at|to|from|by|with|"
+    r"into|onto|over|under|through|across|about|after|before|between|who|which|whose|whom)\b)[a-z]+"
+)
+# A capitalized word ending in -ly is a name ("Emily gave the order"), not an adverb.
+_AUTO_AUX_TOKEN = (
+    r"(?:(?:was|were|is|are|had|has|have|do|does|did|will|would|could|might|may|should|can|must|shall)(?:n[’']t)?|"
+    r"won[’']t|can[’']t|shan[’']t|be|been)"
+)
+_AUTO_LEAD_ADV = r"(?:(?-i:[a-z])[\w’'-]*ly|still|once|again|now|then|often|always|almost|also|just|even|never|not)"
+_AUTO_INDIRECT_OBJECT = r"(?:me|you|him|her|us|them|everyone|everybody|(?:the|an?)\s+[\w’'-]+|(?-i:[A-Z])[\w’'-]*)"
+_AUTO_DITRANSITIVE_IOBJ = (
+    r"(?:me|you|him|her|us|them|everyone|everybody|"
+    r"(?:the|an?|my|your|his|her|its|our|their|each|every)\s+(?:[\w’'-]+\s+)?[\w’'-]+|(?-i:[A-Z])[\w’'-]*)"
+)
+_AUTO_DITRANSITIVE_VERB = (
+    r"(?:gives?|gave|giving|flash(?:es|ed|ing)?|shows?|showed|showing|"
+    r"hands?|handed|handing|sends?|sent|sending|brings?|brought|bringing|offers?|offered|offering|tells?|told|telling)"
+)
+_AUTO_FRONTED_COPULA = r"(?:is|was|were|are|appeared|hung|ran|stood|sat|lay|blinked|flashed|glowed|gleamed|shone|read|reads)"
+_AUTO_FRONTED_COLOR = rf"\s*,\s+(?:in\s+(?:{_AUTO_NP_WORD}\s+)?{_AUTO_NP_WORD}\s*,\s+)?"
+_AUTO_MEDIUM_LEAD = re.compile(
+    rf"(?:^|[.!?;:,]\s*|\b(?:and|as|but|or|that|then|there|here|when|where|while|after|before|if|though|although|because|so|yet)\s+)"
+    rf"(?:(?P<subject_lead>(?:(?:{_AUTO_DISPLAY_DETERMINER}|every|each|all|these|those)\s+)?"
+    rf"(?:{_AUTO_SURFACE_PART}(?:{_AUTO_DISPLAY_DETERMINER}\s+)?)?"
+    rf"(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?:(?P<phone>phones?)|(?!phones?\b){_AUTO_WRITTEN_MEDIUM}|{_AUTO_PHYSICAL_SURFACE})"
+    rf"{_AUTO_MEDIUM_COMPOUND}"
+    rf"(?:\s+(?:{_AUTO_LOCATION_PREP}|of)\s+(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD})?"
+    rf"\s+(?:{_AUTO_AUX_TOKEN}\s+(?:(?:not|never)\s+)?){{0,3}}"
+    rf"(?:{_AUTO_LEAD_ADV}\s+){{0,2}}"
+    rf"(?(phone)(?!{_AUTO_PHONE_AUDIBLE_VERB}\b)){_AUTO_MEDIUM_LEAD_VERB}"
+    rf"(?:\s+(?:back|out|up|with|by|in|on|to|at)){{0,2}}"
+    rf"(?:\s+{_AUTO_DITRANSITIVE_IOBJ})?"
+    rf"(?:\s+(?:only|just|even|all|both|half|merely|simply))?)"
+    rf"|(?:(?:on|in|inside|across|under|beneath|below|above|beside|over|around|from|"
+    rf"at\s+the\s+(?:bottom|end|foot|head|top)\s+of)\s+(?:{_AUTO_SURFACE_PART})?{_AUTO_MEDIUM_DETERMINER}"
+    rf"(?!phones?\b){_AUTO_WRITTEN_MEDIUM}{_AUTO_MEDIUM_COMPOUND}"
+    rf"(?:\s+(?:about|by|for|from|of|to)\s+(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD})?"
+    rf"(?:\s*,\s+(?:he|she|they|i|we|you|someone|somebody|everyone|everybody|nobody|(?:the|an?)\s+[\w’'-]+|"
+    rf"(?-i:[A-Z])[\w’'-]*)\s+(?:{_AUTO_AUX_TOKEN}\s+(?:(?:not|never)\s+)?){{0,2}}(?:{_AUTO_LEAD_ADV}\s+)?"
+    rf"(?!(?:hears?|heard|hearing|overhears?|overheard|shouts?|shouted|yells?|yelled|screams?|screamed|"
+    rf"whispers?|whispered|cries|cried|bellows?|bellowed|hiss(?:es|ed)?|snaps?|snapped|growls?|growled|"
+    rf"sobs?|sobbed|roars?|roared|calls?|called)\b)[a-z]+(?:\s+(?:away|aside|off|out|down|up))?"
+    rf"|{_AUTO_FRONTED_COLOR}{_AUTO_FRONTED_COPULA}|\s*,|\s+(?:{_AUTO_FRONTED_COPULA}|came))?)"
+    rf"|(?:(?:on|in|inside|across|under|beneath|below|above|beside|over|around|"
+    rf"at\s+the\s+(?:bottom|end|foot|head|top)\s+of)\s+(?:{_AUTO_SURFACE_PART})?{_AUTO_MEDIUM_DETERMINER}"
+    rf"{_AUTO_PHYSICAL_SURFACE}(?:{_AUTO_FRONTED_COLOR}{_AUTO_FRONTED_COPULA}|\s*,|\s+{_AUTO_FRONTED_COPULA})?))\s+(?:the|an?|this|that|these|those)\s+$",
+    re.I,
+)
+# These patterns read only the end of a long lead, so their cost stays bounded.
+_AUTO_LEAD_WINDOW = 400
+# "A sign with the cry" and "the letter was full of the cry" hold the words. "He
+# shut the book with the cry" does not, so an object needs an indefinite article.
+_AUTO_MEDIUM_HOLDER = re.compile(
+    rf"(?:(?:(?:^|[.!?;:]\s*)(?:{_AUTO_DISPLAY_DETERMINER}\s+)?|\b(?:an?|another|each|every|no|one|some|two|three)\s+)"
+    rf"(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?:{_AUTO_WRITTEN_MEDIUM}|{_AUTO_PHYSICAL_SURFACE}){_AUTO_MEDIUM_COMPOUND}\s+with"
+    rf"|(?:{_AUTO_WRITTEN_MEDIUM}|{_AUTO_PHYSICAL_SURFACE}){_AUTO_MEDIUM_COMPOUND}\s+(?:is|are|was|were)\s+full\s+of)"
+    r"\s+(?:the|an?|this|that|these|those)\s+$",
+    re.I,
+)
+# "By email" and a comma phrase such as ", in a telegram" name the carrier even
+# after a clause break. A phone, a video, or a voice message can carry sound.
+_AUTO_SILENT_MEDIUM = (
+    rf"(?!(?:apps?|computers?|laptops?|messages?|monitors?|phones?|videos?)\b){_AUTO_WRITTEN_MEDIUM}{_AUTO_MEDIUM_COMPOUND}")
+_AUTO_SENT_CLAUSE_BREAK = re.compile(
+    r"[.!?;]|,\s*(?:and|but|or|so|yet|because|while|when|then)\b", re.I)
+_AUTO_SENT_AS_TEXT = re.compile(
+    r"(?:\s(?:by|via)\s+(?:e-?mail|text(?:\s+message)?|sms|telegram|telegraph|letter|postcard|fax|mail|cable|memo|tweet)"
+    rf"{_AUTO_MEDIUM_COMPOUND}(?![\w’'-])"
+    rf"|,\s+(?:in|on|via|as)\s+{_AUTO_MEDIUM_DETERMINER}{_AUTO_SILENT_MEDIUM}"
+    rf"(?:\s+(?:from|to|by|of|for|about|in|at)\s+(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD})?"
+    r"(?=\s*(?:[,.;!?]|$)))",
+    re.I,
+)
+_AUTO_TEXT_PREDICATE = re.compile(
+    rf"{_AUTO_WRITTEN_CLAUSE_HEAD}(?:(?:had|has|have)\s+)?(?:(?:{_AUTO_WRITTEN_ADVERB}|almost)\s+)?(?:(?:flaked|peeled|smeared|smudged|washed\s+(?:away|off))\b|"
+    rf"(?:adorned|began|begun|closed|covered|decorated|dominated|ended|filled|headed|opened|took\s+up|topped)\s+"
+    rf"{_AUTO_MEDIUM_DETERMINER}(?:{_AUTO_SILENT_MEDIUM}|walls?)(?![\w’'-]))", re.I)
+# In "the cry on the poster shouted at him", an audible verb is a metaphor.
+_AUTO_WORDS_IN_MEDIUM = re.compile(rf"\s+(?:in|on)\s+{_AUTO_MEDIUM_DETERMINER}{_AUTO_SILENT_MEDIUM}(?![\w’'-])", re.I)
+# "The order, a telegram" and "the cry was only graffiti" call the words a text.
+_AUTO_WORDS_ARE_MEDIUM = re.compile(
+    rf"(?:\s*[,(–—]\s*(?:(?:which|that)\s+(?:is|was|are|were)\s+)?|\s+(?:is|was|are|were)\s+)"
+    r"(?:(?:just|merely|only|simply)\s+)?"
+    rf"(?:an?\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?:cable|telegram|letter|e-?mail|text(?:\s+message)?|sms|fax|memo|postcard|"
+    r"tweet|caption|headline|inscription|poster|placard)|"
+    rf"(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?:cables|telegrams|letters|e-?mails|texts|text\s+messages|faxes|memos|postcards|"
+    r"tweets|captions|headlines|inscriptions|posters|placards)|graffiti|lettering)"
+    r"(?=\s*(?:[,.;:!?)–—]|$)|\s+(?:by|from|on|pinned|sent|signed|taped|written)\b)",
+    re.I,
+)
+# "Gave" fits a sign as well as a person. The next patterns find what governs the
+# verb before the quote. A dual-use noun needs a known speaker there, so a
+# subject missing from these lists keeps narration.
+_AUTO_GIVE_LEAD = re.compile(
+    rf"\b(?:gives?|gave|giving)(?:\s+(?:back|out))?(?:\s+{_AUTO_DITRANSITIVE_IOBJ})?"
+    r"(?:\s+(?:only|just|even|all|both|half|merely|simply))?\s+$",
+    re.I,
+)
+_AUTO_OBJECT_VERB_STOP = (
+    r"about|above|across|after|again|against|all|almost|along|already|also|although|always|among|an?|"
+    r"and|another|around|as|at|because|before|behind|below|beneath|beside|besides|between|beyond|both|"
+    r"but|by|during|each|even|every|first|for|from|her|here|him|his|how|however|if|in|inside|into|its|"
+    r"just|maybe|me|my|near|never|next|no|nor|not|now|of|off|on|once|only|onto|or|our|outside|over|past|"
+    r"perhaps|since|so|some|sometimes|soon|still|suddenly|than|that|the|their|them|then|there|these|this|"
+    r"though|through|thus|to|too|toward|towards|under|unless|until|up|us|very|when|where|whether|which|"
+    r"while|who|whom|whose|why|with|within|without|yet|you|your"
+)
+_AUTO_OBJECT_VERB_END = re.compile(
+    rf"\b(?:{_AUTO_DITRANSITIVE_VERB}(?:\s+(?:back|out|up))?(?:\s+{_AUTO_DITRANSITIVE_IOBJ})?|"
+    rf"(?!(?:{_AUTO_OBJECT_VERB_STOP})\b)[a-z]+(?:\s+(?:back|out|up))?(?:\s+{_AUTO_INDIRECT_OBJECT})?)"
+    r"(?:\s+(?:only|just|even|all|both|half|merely|simply))?\s+$",
+    re.I,
+)
+# A lowercase word, a number, a dash, or a dot goes on with the sentence: "he read the sign (it was old!) and
+# ignored", "dated Jan. 5". Three dots may end one or not, so they do not count as an end. One line break only wraps
+# the line. A blank line ends the paragraph.
+_AUTO_LEAD_SENTENCE = re.compile(r"(?:[!?]|(?<![.\s])\.)[\"”’')\]]*\s+(?![\s\da-z.)\]—–-])|\n[^\S\n]*\n")
+_AUTO_TITLE_DOT = re.compile(rf"(?<![\w’'-])({'|'.join(sorted(_TAG_ABBREVIATIONS))})\.(?=\s+[A-Z])", re.I)
+_AUTO_BRACKETED = re.compile(r"\([^()]*\)")
+_AUTO_LEAD_BREAK = re.compile(
+    r"\s*[,;:—–]\s*|\s+-\s+|\b(?:after|although|and|as|because|before|but|how|if|or|so|then|though|until|when|where|while|why)\b",
+    re.I)
+_AUTO_LEAD_AUXILIARY = re.compile(
+    rf"(?:(?<![\w’'-])(?:{_AUTO_AUX_TOKEN}|{_AUTO_LEAD_ADV}|began|kept|seemed|to)(?:\s+|$))+$", re.I)
+# Every sentence starts with a capital, so these openers are no name.
+_AUTO_SENTENCE_OPENERS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | frozenset(
+    "across all along another any anything around away back behind below beneath beside beyond both down downstairs "
+    "each either every everything few half here inside many more most much nearby neither none nothing off other "
+    "others out outside overhead past several some something such there today tomorrow tonight toward towards up "
+    "upstairs what which within words yesterday".split())
+_AUTO_AFTER_NAME = re.compile(
+    rf"^(?:{_HISTORY_PAST_VERB}|[a-z]+ing|{_AUTO_AUX_TOKEN}|who|whom|whose|that|"
+    r"herself|himself|bore|read|held|had|hit|let|spoke|shook|sat|felt|knew|heard|thought|"
+    r"brought|caught|wore|drew|flew|threw|drove|rode|broke|woke|sang|swam|hung|lit|cut|shut|"
+    r"fed|fled|crept|meant|swept|wept|bent|burst|hurt)$",
+    re.I,
+)
+_AUTO_LEAD_PREP = frozenset(
+    "about above across against along around at behind below beneath beside beyond by for from in inside into near of on onto "
+    "outside over past through to toward towards under with".split())
+_AUTO_LEAD_DETERMINER = frozenset("a an another each every her his its my no our some that the their these this those your".split())
+_AUTO_SPEAKER_NOUNS = _HUMAN_ROLE_NOUNS | _AUTO_VOCAL_SOURCES | frozenset(
+    "admiral announcer auctioneer audience bandit bosun boss captain chief choir chorus coach colonel commander conductor "
+    "corporal crier crowd demon doctor dragon driver dwarf elf enemy emperor empress ensemble ghost giant goblin guide "
+    "gunner headmaster headmistress helmsman herald hunter king knight lady leader lieutenant lifeguard lookout lord major "
+    "marshal messenger mob orc pilot player postman prince princess queen referee rider sentinel sentry signalman singer "
+    "skipper spirit stationmaster stranger thief troll umpire wizard witch".split())
+_AUTO_LEAD_MEDIUM = re.compile(
+    rf"(?!phones?\b)(?:{_AUTO_WRITTEN_MEDIUM}|{_AUTO_PHYSICAL_SURFACE}){_AUTO_MEDIUM_COMPOUND}(?![\w’'-])", re.I)
+_AUTO_SILENT_LEAD = re.compile(rf"(?<![\w’'-])(?:{_AUTO_SILENT_MEDIUM}|boards?)(?![\w’'-])", re.I)
+_AUTO_NAMED_TEXT = (
+    rf"(?:{_AUTO_DISPLAY_DETERMINER}|these|those)\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}?(?:{_AUTO_SILENT_MEDIUM}|boards?)(?![\w’'-])")
+# Whatever a person reads is a text, so "handbook" and "will" need no entry in the medium list.
+_AUTO_READING_VERB = re.compile(r"(?<![\w’'-])(?:re-?)?read(?:s|ing)?(?![\w’'-])", re.I)
+# Written modifiers and participial asides keep the medium as the subject of "giving".
+_AUTO_MARKED_MEDIUM_BEFORE_PARTICIPLE = re.compile(
+    rf"{_AUTO_SILENT_LEAD.pattern}"
+    r"(?:(?:,?\s+(?:which|that))?\s+(?:(?:he|she|they|i|we|you)\s+)?(?:was|were|is|are|had))?"
+    rf"\s+(?:{_AUTO_WRITTEN_ADVERB}\s+)?(?:{_AUTO_SURFACE_PARTICIPLE}|attached|fixed|"
+    rf"tilted(?=\s+(?:at|to|towards?)\s+{_AUTO_MEDIUM_DETERMINER}{_AUTO_NP_WORD}\s+and\s*$))\b"
+    rf"(?:\s+(?:black|blue|green|orange|red|white|yellow)|"
+    rf"\s+(?:{_AUTO_LOCATION_PREP}|to|towards?)\s+{_AUTO_MEDIUM_DETERMINER}{_AUTO_NP_WORD})?"
+    r"(?:\s+and)?\s*$", re.I,
+)
+_AUTO_TEXT_PARTICIPLE = re.compile(
+    rf"{_AUTO_NAMED_TEXT}\s+(?:advising|announcing|bearing|carrying|declaring|displaying|listing|proclaiming|reading|saying|"
+    r"showing|telling|warning)\b[^,;:]*$", re.I)
+_AUTO_TEXT_END = re.compile(rf"{_AUTO_NAMED_TEXT}\s*$", re.I)
+_AUTO_PARTICIPLE_ASIDE = re.compile(r"\s*(?:\w+ly\s+)?[a-z]+ed(?:\s+[\w’'-]+){0,4}\s*", re.I)
+_AUTO_ADJACENT_MEDIUM = re.compile(
+    rf"(?P<before>.*?)(?P<np>(?<![\w’'-])(?:(?!phones?\b){_AUTO_WRITTEN_MEDIUM}|{_AUTO_PHYSICAL_SURFACE}){_AUTO_MEDIUM_COMPOUND})"
+    rf"(?:\s+(?:{_AUTO_LOCATION_PREP}|of)\s+(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD})?"
+    r"(?P<relative>\s+(?:that|which))?\s*$", re.I | re.S)
+# "The man on the poster" and "the voice in the letter" are part of the text.
+_AUTO_PICTURED_SPEAKER = re.compile(
+    rf"\s*(?:\w+ly\s+)?(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD}\s+(?:in|on)\s+"
+    rf"{_AUTO_MEDIUM_DETERMINER}{_AUTO_SILENT_MEDIUM}\s*", re.I)
+_AUTO_PARTITIVE_END = re.compile(
+    r"\b(?:all|any|both|each|first|half|last|many|most|none|one|rest|several|some|three|two|"
+    r"back|bottom|corner|cover|end|front|inside|side|top)\s+of$", re.I)
+# Nobody hears a cry that is only seen, found, or pointed at.
+_AUTO_SEEN_LEAD = re.compile(
+    rf"\b(?:sees?|saw|seen|seeing|spot(?:s|ted)?|notic(?:es?|ed|ing)|f(?:inds?|ound)|stud(?:ies|ied)|examin(?:es?|ed)|"
+    rf"uses?|used|(?:blink|gap|gawk|gaz|glanc|look|peek|peer|point|squint|star)(?:e?s|ed?|ing)?\s+(?:up\s+|down\s+|back\s+)?(?:at|to)|"
+    rf"(?:flick|leaf|scroll|thumb)(?:s|ed|ing)?\s+(?:past|through|to)|"
+    rf"(?:go(?:es)?|read|went)\s+(?:over|through)|"
+    rf"(?:shows?|showed)\s+{_AUTO_NP_WORD}|t(?:ears?|ore)\s+(?:down|off|out|up))\s+{_AUTO_ARTICLE.pattern}",
+    re.I,
+)
+# In "made him look up from his book", the medium belongs to the listener.
+_AUTO_LISTENER_CLAUSE = re.compile(
+    r"\s(?:(?:brought|called|drove|led|let|made|pulled|saved|sent|startled|stopped|woke)\s+"
+    r"(?:me|you|him|her|us|them|everybody|everyone|[A-Z][a-z]+)\b|(?:drove|made|woke)\s+(?:the|an?)\b"
+    r"|from\s+(?:the|an?)\s+(?:[\w’'-]+\s+){0,2}(?:boy|child|girl|guard|lady|man|men|woman|women)\b)")
+_AUTO_HEARD_QUOTE = re.compile(rf"\b(?:hears?|heard|hearing|overhears?|overheard)\s+{_AUTO_ARTICLE.pattern}", re.I)
+_AUTO_VOCAL_DELIVERY_LEAD = re.compile(
+    rf"\b(?:shouts?|shouted|shouting|cries|cried|yells?|yelled|screams?|screamed|whispers?|whispered|"
+    rf"mutters?|muttered|murmurs?|murmured|barks?|barked|roars?|roared|utters?|uttered|"
+    rf"bellow(?:s|ed)?|hiss(?:es|ed)?|growl(?:s|ed)?|snap(?:s|ped)?|sob(?:s|bed)?|call(?:s|ed)?\s+out|"
+    rf"gives?|gave|giving)(?:\s+(?:back|out))?\s+{_AUTO_ARTICLE.pattern}",
+    re.I,
+)
+_AUTO_SPOKEN_LEAD = re.compile(
+    rf"\b(?:answers?|answered|answering|ignor(?:es?|ed|ing)|remember(?:s|ed|ing)?|dread(?:s|ed|ing)?|"
+    rf"follow(?:s|ed|ing)?|obey(?:s|ed|ing)?|heeds?|heeded)\s+{_AUTO_ARTICLE.pattern}",
+    re.I,
+)
+_AUTO_MENTAL_DISMISS_LEAD = re.compile(
+    rf"\b(?:push(?:es|ed|ing)\s+away|brush(?:es|ed|ing)\s+aside|shook\s+off|shak(?:es?|ing)\s+off)"
+    rf"\s+{_AUTO_ARTICLE.pattern}",
+    re.I,
+)
+_AUTO_TITLE_MEDIA_ACTION = re.compile(
+    r"\b(?:hums?|hummed|humming|plays?|played|playing|sings?|sang|singing|"
+    rf"loves?|loved|likes?|liked|enjoys?|enjoyed|watches?|watched|prefers?|preferred)\s+{_AUTO_ARTICLE.pattern}",
+    re.I,
+)
+_AUTO_SPOKEN_VERB = (
+    r"(?:answered|barked|bellowed|burst|called|came|carried|chanted|come|cried|died|drifted|echoed|escaped|"
+    r"fade|fall|fell(?!\s+(?:apart|down|in|into|onto|out|over|through|to)\b)|flung|gave|given|go|grew|grow|heard|"
+    r"hissed|hurled|ignored|issued|kept(?=\s+(?:coming|echoing|ringing|me|you|him|her|it|us|them)\b)|lingered|"
+    r"made(?!\s+(?:from|of|out|up)\b)|murmured|muttered|overheard|persisted|pierced?|played|rang|reached?|repeated|resounded|reverberated|"
+    r"ring\s+out|rise|roared|rose|screamed|sent|shouted|snarled|spoke|spoken|startled|stopped|sung|"
+    r"troubled|uttered|whispered|woke|yelled|"
+    r"faded(?=\s*(?:[,.;:!?]|$|away|out|off|down|up|into|through|across|over|from|as|"
+    r"before|after|until|while|when|and|but|or|to|too|soon|slowly|quickly|fast|\w+ly\b)))"
+)
+_AUTO_ACTIVE_IMPACT_TAIL = re.compile(r"\s+(?:pinned|nailed)\s+(?:me|you|him|her|it|us|them)\b", re.I)
+_AUTO_SPOKEN_PREDICATE = re.compile(
+    rf"\s+(?:(?:(?:was|were|is|are|(?:had|has|have)\s+been)\s+)?(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_SPOKEN_VERB}"
+    r"|made\s+(?:me|you|him|her|it|us|them))\b",
+    re.I,
+)
+_AUTO_SPOKEN_RELATIVE = re.compile(
+    rf"\s+(?:(?i:which|that|who|whom|whose)\s+(?:(?:{_REPORTING_SUBJECT}|(?i:someone|somebody|a\s+[a-z]+))\s+"
+    rf"(?:(?i:had|has|have)\s+)?(?:{_AUTO_MODIFIER}\s+){{0,2}}"
+    rf"(?i:{_AUTO_SPOKEN_VERB}|recorded|said|remembered|recalled|dreaded|feared)|"
+    rf"(?:(?i:was|were|is|are|(?:had|has|have)\s+been)\s+)?(?:{_AUTO_MODIFIER}\s+){{0,2}}"
+    rf"(?i:{_AUTO_SPOKEN_VERB}|recorded))|"
+    rf"(?:{_REPORTING_SUBJECT}|(?i:someone|somebody|a\s+[a-z]+))\s+(?:(?i:had|has|have)\s+)?"
+    rf"(?i:{_AUTO_SPOKEN_VERB}|recorded|said|remembered|recalled|dreaded|feared)|"
+    rf"(?:{_AUTO_MODIFIER}\s+)?(?i:{_AUTO_SPOKEN_VERB}|recorded|said)\s+(?i:by|from))(?![\w’'-])"
+)
+_AUTO_UTTERANCE_END = re.compile(r"\s*(?:[,.;!?]|$)")
+_AUTO_UTTERANCE_ATTACHMENT = re.compile(
+    rf"\s+(?:{_AUTO_PLACEMENT_PREP}|of|with|through|across|towards?|into|for|about|down|up|out|"
+    r"as|so|if|when|while|before|after|until|because|though|again)(?![\w’'-])",
+    re.I,
+)
+_AUTO_UTTERANCE_PROGRESS = re.compile(
+    r"\s+(?:coming|drifting|dying|echoing|fading|floating|growing|rising|ringing)(?![\w’'-])", re.I)
+_AUTO_UTTERANCE_BARE_VERB = re.compile(
+    r"\s+(?:burst|come|die|echo|fade|fall|go|grow|pierce|reach|ring\s+out|rise|woke)(?![\w’'-])", re.I)
+_AUTO_THOUGHT_CROSS = re.compile(
+    r"\s+cross(?:ed|es|ing)?\s+(?:my|your|his|her|its|our|their|the)\s+(?:mind|face)\b", re.I)
+_AUTO_HEARD_DUAL_ATTACHMENT = re.compile(
+    r"\s+(?:(?:from|of|in|at|by|through|across|towards?|into|for|about|down|up|out|again|"
+    r"as|while|when|before|after|until|because|though|behind|outside|inside|above|below|beneath|under|near|beside)"
+    r"(?![\w’'-])|on\s+(?:the|an?)\s+(?:radio|intercom|loudspeaker|speaker|phone|line|recording|broadcast|air|wind|"
+    r"breeze)\b)",
+    re.I,
+)
+_AUTO_DELIVERY_DUAL_ATTACHMENT = re.compile(
+    r"\s+(?:at|to|towards?|across|into|through|over|down|up|out|back|from|of|in|again|"
+    r"as|while|when|before|after|until|because|though|about)(?![\w’'-])",
+    re.I,
+)
+_AUTO_SPOKEN_DUAL_ATTACHMENT = re.compile(
+    r"\s+(?:from|of|again|at\s+once|as|while|when|before|after|until|because|though|about)(?![\w’'-])", re.I)
+_AUTO_THOUGHT_PRONOUN = r"(?i:i|you|he|she|it|we|they|there|this|that)"
+_AUTO_THOUGHT_INDEFINITE = r"(?i:nobody|no\s+one|everyone|everybody|someone|somebody|nothing|everything|anyone|anybody)"
+_AUTO_THOUGHT_SUBJECT = rf"(?:{_AUTO_THOUGHT_PRONOUN}|{_AUTO_THOUGHT_INDEFINITE}|{_REPORTING_SUBJECT})"
+_AUTO_THOUGHT_AUX = (
+    rf"(?i:(?:{_AUTO_AUXILIARY}|am|do|does|did|have)(?:n[’']t)?|can[’']t|won[’']t|shan[’']t|ain[’']t)"
+)
+_AUTO_QUOTED_THOUGHT_CLAUSE = re.compile(
+    rf"^\s*(?:{_AUTO_THOUGHT_PRONOUN}[’'](?:m|re|s|ve|ll|d)\b\s+\S"
+    rf"|{_AUTO_THOUGHT_SUBJECT}\s+{_AUTO_THOUGHT_AUX}\b"
+    rf"|(?:{_PERSONAL_PRONOUN_SUBJECT}|(?i:it)|{_AUTO_THOUGHT_INDEFINITE})\s+(?-i:[a-z])"
+    rf"|(?i:what if)\s+{_AUTO_THOUGHT_SUBJECT}(?:[’'](?:m|re|s|ve|ll|d)\b|\s+\w+)"
+    rf"|(?i:don[’']t|do not|never)\s+(?-i:[a-z])[a-z’'-]*)")
+_AUTO_LABEL_RELATIVE = re.compile(
+    r"\s+(?:[a-z]+\s+)?(?:(?:button|lever|mode|sign|label|icon|field|experiment)s?|box(?:es)?)"
+    r"\s+(?:that|which)\b", re.I)
+_AUTO_NONVERB_ED_NOUN = frozenset({
+    "bed", "breed", "creed", "deed", "feed", "med", "need", "red", "reed", "seed", "shed", "shred",
+    "sled", "speed", "steed", "thread", "weed",
+})
+_AUTO_NONADV_LY_NOUN = frozenset({
+    "alley", "assembly", "family", "folly", "rally", "reply", "supply", "tally",
+})
+# Verbs that write, read, mark, or remove words are an open class ("captioned",
+# "graffitied"). A cry or thought that is the object of a regular verb needs one
+# that voices, hears, stops, or feels it. An unlisted one keeps narration.
+_AUTO_VOICE_OBJECT_STEM = (
+    r"(?:abandon|absorb|accept|acknowledg|admitt|adopt|amplifi|amplify|answer|anticipat|appreciat|applaud|avoid|await|"
+    r"banish|bark|battl|bear|beat|believ|bellow|block|blurt|bring|broadcast|brush|buri|bury|call|calm|carri|carry|catch|caus|chant|chas|"
+    r"check|cheer|cherish|chok|chorus|confess|confront|conjur|conquer|consider|contain|contemplat|continu|counter|cri|croak|croon|crush|cry|curs|"
+    r"cutt|defi|defy|deliver|deni|deny|describ|deserv|despis|detect|detest|digest|discard|discuss|disguis|dislik|dismiss|"
+    r"disregard|dodg|doubt|dread|driv|drown|earn|echo|elicit|emitt|encounter|encourag|end|endur|enjoy|entertain|escap|"
+    r"evok|exchang|exclaim|expect|explain|express|fac|fak|fear|feel|feign|fight|finish|fling|follow|forc|forgett|gasp|giv|"
+    r"greet|groan|growl|gulp|hail|hammer\s+home|harbou?r|hat|hav|hear|heed|hid|hiss|hold|holler|howl|hurl|hush|identifi|identify|ignor|"
+    r"imagin|imitat|inspir|intercept|interrupt|inton|issu|jeer|join|keep|kill|laugh|launch|lead|lett|lift|lik|loath|loos|los|lov|lower|mak|manag|mask|"
+    r"meet|mention|mimick|miss|moan|mock|mouth|muffl|mumbl|murmur|mutter|need|nurs|obey|overcom|overhear|pant|parrot|pass|"
+    r"pick|pictur|play|ponder|prais|preferr|process|prolong|prompt|provok|push|quell|question|rais|recall|receiv|recogni[sz]|refus|"
+    r"rehears|reject|relay|releas|relish|reliv|remember|renew|repeat|replay|repress|resent|resist|restrain|resum|"
+    r"return|ridicul|roar|sav(?:ou)?r|scream|screech|send|sens|shak|shar|shout|shov|shriek|sigh|silenc|sing|smother|snapp|snarl|"
+    r"sobb|sound|spark|spread|squash|squeal|stammer|start|stifl|stopp|stutter|suffer|suppress|surviv|swallow|tak|"
+    r"tell|thrust|tolerat|trigger|trust|tun|turn|understand|unleash|utter|voic|wail|want|wav|welcom|whimper|whisper|yell)"
+)
+_AUTO_UNVOICED_OBJECT = re.compile(
+    r"(?<![\w’'-])(?<!\bthe )(?<!\ba )(?<!\ban )(?<!\bthat )(?<!\bthis )(?<!\bone )(?<!\bmy )(?<!\bhis )(?<!\bher )"
+    r"(?<!\bour )(?<!\btheir )(?<!['’]s )(?!(?:bled|bred|ceiling|concerning|during|evening|fled|following|hundred|indeed|king|led|"
+    rf"morning|spring|{'|'.join(sorted(_AUTO_NONVERB_ED_NOUN))})\b)"
+    rf"(?:(?!{_AUTO_VOICE_OBJECT_STEM}(?:ed|ing)\b)(?:[a-z]+-)?[a-z]+(?:ed|ing)|hung|knit|laid|set|spun|stuck|typeset|wove|"
+    r"put(?=\s+(?:down|in|on|up)\s)|took(?=\s+down\s))"
+    r"(?:\s+(?:aloud|back|down|in|off|on|out|over|up))?(?:\s+(?:only|just|even|all|both|half|merely|simply))?"
+    rf"\s+{_AUTO_ARTICLE.pattern}")
+_AUTO_PRENOMINAL_WORD = (
+    r"(?!(?i:the|an?|his|her|its|my|our|their|this|that|these|those|"
+    r"he|she|they|we|you|i|him|her|me|us|them|it|"
+    r"everyone|everybody|someone|somebody|nobody|nothing|everything|"
+    r"to|into|off|out|in|on|at|by|for|from|with|through|across|over|under|away|back|down|up|"
+    r"as|and|or|but|so|too|very|still|again|once|now|then|"
+    r"when|while|before|after|until|if|because|though|although|which|who|whom|whose)\b)[a-z][\w'-]*"
+)
+_AUTO_PRENOMINAL_MODIFIER_HEAD = re.compile(
+    rf"\s+[a-z]+ed\s+(?:{_AUTO_PRENOMINAL_WORD}\s+){{1,3}}(?:{_AUTO_MODIFIER}\s+){{0,2}}(?i:{_AUTO_FINITE_VERB})\b"
+)
+
+
+def _is_auto_utterance_subject_position(prefix, article_start):
+    """True when the article opens a clause subject rather than a verb or preposition object."""
+    before = prefix[:article_start].rstrip()
+    if not before or not before[-1].isalpha():
+        return True
+    last_word = re.search(r"([a-zA-Z]+)$", before)
+    return bool(last_word and last_word[1].casefold() in _AUTO_CLAUSE_INTRODUCER)
+
+
+def _is_auto_vocal_subject_predicate(tail):
+    """True when a subject-position vocal or mental noun takes a real finite predicate."""
+    first = re.match(r"\s+([a-zA-Z]+)(?![\w’'-])", tail)
+    if not first:
+        return False
+    word_cf = first[1].casefold()
+    if word_cf in _AUTO_NONVERB_ED_NOUN or word_cf in _AUTO_NONADV_LY_NOUN:
+        return False
+    if word_cf in {"set", "led"} and not re.match(
+            r"\s+(?:to|into|off|out|in|about|away|back|down|up|him|her|them|me|us|it|the|an?)\b",
+            tail[first.end():], re.I):
+        return False
+    if _AUTO_PRENOMINAL_MODIFIER_HEAD.match(tail):
+        return False
+    return bool(_AUTO_FINITE_PREDICATE.match(tail))
+
+
+def _is_auto_speaker_word(word):
+    word = word.casefold()
+    return (word in _HUMAN_AGENT_SUBJECT_WORDS or word in _IRREGULAR_HUMAN_PLURALS
+            or word == "nobody" or _matches_noun_set(word, _AUTO_SPEAKER_NOUNS)
+            or bool(re.search(r"\w{2}(?:man|men|women)$", word)))
+
+
+def _is_auto_proper_name_token(words, i, *, opens_sentence, in_det_np=False):
+    """Is a capital evidence of a name? Not inside a determined NP, and hardly at sentence start."""
+    word = words[i][0]
+    word_cf = word.casefold()
+    prev_cf = words[i - 1][0].casefold() if i > 0 else ""
+    # "Step 3" and "Line 6" name a part of a text.
+    if re.match(r"\s+\d", words[i].string[words[i].end():]):
+        return False
+    if (in_det_np or word_cf in _NON_SUBJECT_TAG_WORDS or not _is_valid_proper_name_words([word])
+            or prev_cf in _AUTO_LEAD_DETERMINER):
+        return False
+    if i > 0 and words[i - 1][0][0].isupper() and not _is_valid_proper_name_words([words[i - 1][0]]):
+        return False
+    if i == 0 and opens_sentence:
+        if word_cf in _AUTO_SENTENCE_OPENERS:
+            return False
+        if i + 1 < len(words):
+            next_word = words[i + 1][0]
+            next_cf = next_word.casefold()
+            if next_cf in _AUTO_LEAD_DETERMINER or next_cf in _AUTO_LEAD_PREP:
+                return False
+            if not next_word[0].isupper() and not _AUTO_AFTER_NAME.fullmatch(next_cf):
+                return False
+    return True
+
+
+def _get_first_auto_subject(clause, *, opens_sentence):
+    """-> "speaker" or "medium" for the first noun of `clause` that no preposition governs."""
+    governed = pp_det = named = unlisted = False
+    det_idx = None
+    words = list(re.finditer(r"[^\W\d_][\w’'-]*", clause))
+    for i, match in enumerate(words):
+        word, word_cf = match[0], match[0].casefold()
+        following = words[i + 1][0].casefold() if i + 1 < len(words) else ""
+        prev_cf = words[i - 1][0].casefold() if i > 0 else ""
+        if word_cf in {"i", "he", "she", "we", "they"}:
+            return "speaker"
+        if word_cf in _AUTO_LEAD_PREP:
+            governed = not _AUTO_PARTITIVE_END.search(clause[:match.end()])
+            pp_det = False
+            continue
+        is_poss = bool(re.search(r"[’']s$", word_cf))
+        if word_cf in _AUTO_LEAD_DETERMINER or is_poss:
+            # A determiner right after the preposition still belongs to its phrase.
+            governed = governed and prev_cf in _AUTO_LEAD_PREP
+            pp_det = governed
+            if not governed:
+                # "The boy's sign" is one possessive determiner; "the runner dropped the letter"
+                # has a second determiner after an earlier noun phrase.
+                if not (is_poss and det_idx is not None and i - det_idx <= 2 and not any(
+                        _AUTO_AFTER_NAME.fullmatch(words[j][0].casefold()) for j in range(det_idx + 1, i))):
+                    unlisted, named = named, True
+                det_idx = i
+            continue
+        after_pp_noun = (
+            governed and pp_det and prev_cf not in _AUTO_LEAD_PREP and prev_cf not in _AUTO_LEAD_DETERMINER
+            and not words[i - 1][0][0].isupper()
+        )
+        if (_AUTO_LEAD_MEDIUM.match(clause, match.start())
+                and not (not governed and (following in _IRREGULAR_HUMAN_PLURALS
+                                           or _matches_noun_set(following, _AUTO_SPEAKER_NOUNS)))):
+            if after_pp_noun and word_cf.endswith("s"):
+                tail_words = words[i + 1:]
+                last_cf = tail_words[-1][0].casefold() if tail_words else ""
+                if (following in {"that", "which"} or len(tail_words) >= 2
+                        and (following in {"i", "he", "she", "we", "they"}
+                             or bool(re.search(r"(?:ed|ing)$", following))
+                             or bool(_AUTO_AFTER_NAME.fullmatch(last_cf))
+                             or last_cf in {"up", "down", "out", "in", "off", "away", "back"})):
+                    return None if unlisted else "medium"
+            if not governed:
+                return None if unlisted else "medium"
+            governed = pp_det = False
+            continue
+        is_speaker = _is_auto_speaker_word(word)
+        is_name = _is_auto_proper_name_token(words, i, opens_sentence=opens_sentence, in_det_np=named)
+        if is_speaker or is_name:
+            if not governed or (after_pp_noun and (is_name or i == len(words) - 1
+                                                   or bool(_AUTO_AFTER_NAME.fullmatch(following)))):
+                return "speaker"
+            # Multi-word proper nouns inside a PP ("In New York a sign...") stay governed
+            # until the final capitalized word before a lowercase token or the clause subject.
+            if not pp_det and word[0].isupper() and i + 1 < len(words) - 1 and words[i + 1][0][0].isupper():
+                continue
+            governed = pp_det = False
+    return None
+
+
+def _is_auto_text_described(clause):
+    """Can the "that", "which", or "giving" after `clause` describe a text that the clause names?"""
+    texts = list(_AUTO_SILENT_LEAD.finditer(clause))
+    if not texts:
+        return False
+    # "A poster stuck to the wall giving" describes the poster, and "from the notice to a
+    # guard giving" the guard. In "a note left by the guard giving" the guard only wrote it.
+    # A finite auxiliary after the text ("the guard beside the sign was leaning and giving")
+    # belongs to the preceding clause subject rather than modifying the sign.
+    after = re.findall(r"[^\W\d_][\w’'-]*", clause[texts[-1].end():])
+    if after and after[0].casefold() in {"was", "were", "is", "are", "had", "has", "have"}:
+        return False
+    return not (after and _is_auto_speaker_word(after[-1]) and "by" not in map(str.casefold, after[:-1]))
+
+
+_AUTO_DISPLAY_DEVICE_PARTICIPLE = re.compile(
+    r"\b(?:apps?|computers?|laptops?|monitors?|phones?|videos?)\s+"
+    r"(?=(?:displaying|showing)\b)", re.I)
+_AUTO_ABILITY_TO = re.compile(
+    rf"\b(?:am|are|be|been|is|was|were)\s+(?:{_AUTO_LEAD_ADV}\s+){{0,2}}able\s+to\b", re.I)
+_AUTO_LOOK_INFINITIVE = re.compile(
+    r"\bto\s+(?:glance|look|peer|stare)(?:\s+(?:back|down|over|up))?\s+at\b", re.I)
+_AUTO_PROGRESSIVE_WORD = re.compile(r"am|are|be|been|is|was|were|[a-z]+ing", re.I)
+_AUTO_HUMAN_ING_AFTER_MEDIUM = re.compile(
+    r"\s+[a-z]+ing(?:\s*$|\s+(?:his|her|my|our|their|your)\b)", re.I)
+
+# The first participle describes the medium even when it gives a person's
+# location. Keep a bare location phrase open to either attachment.
+_AUTO_TEXT_LOCATION_END = re.compile(
+    r"\s+(?:hanging|standing|swaying|mounted)\s+"
+    rf"(?:above|behind|below|beneath|beside|beyond|near|next\s+to|under)\s+"
+    rf"(?:{_AUTO_DISPLAY_DETERMINER}\s+)?(?:{_AUTO_NP_WORD}\s+){{0,2}}?{_AUTO_NP_WORD}\s*$", re.I)
+
+
+def _is_auto_text_joined_to_participle(sentence):
+    """In "he passed a sign on the gate and giving", does "giving" describe the sign?"""
+    joined = re.search(r"\s+and\s*$", sentence, re.I)
+    if not joined:
+        return False
+    clause = _AUTO_LEAD_BREAK.split(sentence[:joined.start()])[-1]
+    text = _AUTO_SILENT_LEAD.search(clause)
+    device = _AUTO_DISPLAY_DEVICE_PARTICIPLE.search(clause)
+    if device and (not text or device.start() < text.start()):
+        text = device
+    elif not text or not (_is_auto_text_described(clause)
+                          or _AUTO_TEXT_LOCATION_END.fullmatch(clause, text.end())):
+        return False
+    lead = _AUTO_LOOK_INFINITIVE.sub("", _AUTO_ABILITY_TO.sub("", clause[:text.start()]))
+    before = re.findall(r"[^\W\d_][\w’'-]*", lead)
+    words = [word.casefold() for word in before]
+    if any(_AUTO_PROGRESSIVE_WORD.fullmatch(word) and not (i and words[i - 1] in _AUTO_LEAD_DETERMINER)
+           for i, word in enumerate(words)):
+        return False
+    if _AUTO_HUMAN_ING_AFTER_MEDIUM.match(clause[text.end():]) and any(
+            word in _AUTO_LEAD_PREP for word in words[-4:]):
+        return False
+    # "The guard at the gate read a sign ... and giving": a determined noun that opens the clause is the subject.
+    opens = 2 if before and words[0] in _AUTO_LEAD_DETERMINER else 0
+    return not any(
+        following in _AUTO_LEAD_PREP and (
+            _is_auto_speaker_word(word) or i and word[0].isupper() or words[i] in {"him", "her", "me", "them", "us", "you"}
+        )
+        for i, (word, following) in enumerate(zip(before, words[1:], strict=False)) if i >= opens)
+
+
+def _get_auto_verb_subject(before_verb, *, participle=False):
+    """-> "speaker", "medium", or None for what governs the verb that follows `before_verb`.
+
+    A `participle` describes the noun beside it: in "he stared at a sign giving the order", the sign gives it.
+    """
+    sentence = _get_auto_lead_sentence(before_verb[-_AUTO_LEAD_WINDOW:])
+    if participle and (
+        _AUTO_MARKED_MEDIUM_BEFORE_PARTICIPLE.search(sentence) or _is_auto_text_joined_to_participle(sentence)
+    ):
+        return "medium"
+    clauses = _AUTO_LEAD_BREAK.split(sentence)
+    clause = _AUTO_LEAD_AUXILIARY.sub("", clauses[-1]).rstrip()
+    pointer = re.search(r"(?:^|\s)(?:that|which)$", clause, re.I)
+    if pointer:
+        # A clause that names no speaker, as in "a sign, painted red, that gave", leans on the one before it.
+        near = clause[:pointer.start()]
+        if not any(map(_is_auto_speaker_word, re.findall(r"[^\W\d_][\w’'-]*", near))):
+            near = sentence[:sentence.rindex(clause) + pointer.start()]
+        if _is_auto_text_described(near):
+            return "medium"
+    if participle and clause == clauses[-1].rstrip() and _is_auto_text_described(clause):
+        return "medium"
+    if _AUTO_PICTURED_SPEAKER.fullmatch(clause):
+        return "medium"
+    relative = clause.strip().casefold()
+    if relative == "who":
+        return "speaker"
+    if relative in {"that", "which"}:
+        # "The letter, which held the cry": the pronoun points back to its noun.
+        return "medium" if len(clauses) > 1 and _AUTO_ADJACENT_MEDIUM.match(clauses[-2]) else None
+    if relative:
+        if clause.split()[-1].casefold() in {"i", "he", "she", "we", "they"}:
+            return "speaker"
+        # "He passed a sign that gave the order": the nearest noun phrase governs
+        # the verb, unless it is only part of a speaker's description.
+        near = _AUTO_ADJACENT_MEDIUM.match(clause)
+        if near and (near["relative"] or not re.search(r"\bwho\b", clause, re.I)):
+            before = re.sub(
+                rf"(?:^|\s+){_AUTO_DISPLAY_DETERMINER}(?:\s+{_AUTO_NP_WORD}){{0,2}}\s*$", "",
+                near["before"], flags=re.I)
+            words = before.split()
+            prep = bool(words) and words[-1].casefold() in _AUTO_LEAD_PREP
+            if near["relative"] or participle and _AUTO_SILENT_LEAD.match(near["np"]) or not (
+                    prep and not _AUTO_PARTITIVE_END.search(before)
+                                        or words and words[-1].casefold().endswith("ing")):
+                return "medium"
+        return _get_first_auto_subject(clause, opens_sentence=len(clauses) == 1)
+    if participle and len(clauses) > 1:
+        aside = len(clauses) > 2 and _AUTO_PARTICIPLE_ASIDE.fullmatch(clauses[-2])
+        if _AUTO_TEXT_END.search(clauses[-3]) if aside else _AUTO_TEXT_PARTICIPLE.search(clauses[-2]):
+            return "medium"
+    for i in range(len(clauses) - 2, -1, -1):
+        # A relative or participle aside describes the subject and does not replace it.
+        if not re.match(r"\s*(?:which|that|who|whom|whose|[a-z]+(?:ing|ed))\b", clauses[i], re.I):
+            if subject := _get_first_auto_subject(clauses[i], opens_sentence=i == 0):
+                return subject
+    return None
+
+
+_AUTO_APPOSITIVE_LEAD = re.compile(
+    r"\s*,\s*(?!(?:and|but|or|nor|so|yet|after|although|as|because|before|if|though|until|"
+    r"when|where|while|he|she|they|we|i|it|his|her|my|our|their|its)\b)[a-z]",
+    re.I,
+)
+
+
+def _get_auto_lead_sentence(lead):
+    """-> the sentence that `lead` ends in, without the periods of "Mr. Vane" or "No. 5"."""
+    return _AUTO_LEAD_SENTENCE.split(_get_auto_plain_text(lead))[-1]
+
+
+def _get_auto_plain_text(text):
+    """-> `text` without `_italic_` marks and without the stops that end no sentence ("Rev. Vane", "(He left. I stayed.)")."""
+    text = _AUTO_BRACKETED.sub(lambda aside: re.sub(r"[.!?]", "", aside[0]), text.replace("_", ""))
+    return _mask_auto_abbreviation_dots(_AUTO_TITLE_DOT.sub(r"\1", text), spans=True).replace("\x00", "")
+
+
+def _is_auto_text_named(lead):
+    """Does the sentence before the quote name a text, or say that somebody reads?
+
+    A text that the reader folded or put down still counts: "he folded the note and obeyed the order"
+    says nothing about a voice.
+    """
+    sentence = _get_auto_lead_sentence(lead)
+    return bool(_AUTO_SILENT_LEAD.search(sentence) or _AUTO_READING_VERB.search(sentence))
+
+
+def _has_auto_readability_clause(clause, *, subject_position):
+    match = _AUTO_QUOTE_READABILITY.match(clause)
+    if not match:
+        return False
+    rest = clause[match.end():]
+    return not rest.strip() or bool(subject_position and _AUTO_FINITE_PREDICATE.match(rest))
+
+
+def _is_auto_written_context(prefix, tail, *, subject_position):
+    """Does the clause around the quote put the words on a page, a screen, or a sign?"""
+    lead, tail = _get_auto_plain_text(prefix[-_AUTO_LEAD_WINDOW:]), _get_auto_plain_text(tail)
+    sent_prefix = _AUTO_SENT_CLAUSE_BREAK.split(tail, maxsplit=1)[0]
+    if (_AUTO_MEDIUM_HOLDER.search(lead) or _AUTO_SENT_AS_TEXT.search(sent_prefix) or _AUTO_VISIBLE_WORDS.match(tail)
+            or _AUTO_WORDS_IN_VIEW.match(tail) or _AUTO_WORDS_IN_MEDIUM.match(tail) or _AUTO_WORDS_ARE_MEDIUM.match(tail)):
+        return True
+    scans = []
+    if _AUTO_APPOSITIVE_LEAD.match(tail):
+        inner = " " + tail[tail.index(",") + 1:].lstrip()
+        scans.append(inner)
+        if "," in inner:
+            after_comma = inner[inner.index(","):]
+            if _AUTO_APPOSITIVE_LEAD.match(after_comma):
+                scans.append(" " + after_comma[1:].lstrip())
+    else:
+        scans.append(tail)
+    clauses = []
+    for scan in scans:
+        end = _AUTO_CLAUSE_END.search(scan)
+        clauses.append(scan[:end.start()] if end else scan)
+    if any(
+        _AUTO_PASSIVE_WRITTEN.search(clause) or _AUTO_UNVOICED_PASSIVE.match(clause)
+        or _AUTO_FIXED_PASSIVE.match(clause) or _AUTO_WRITTEN_PREDICATE.match(clause)
+        or _has_auto_readability_clause(clause, subject_position=subject_position)
+        or _AUTO_TEXT_PREDICATE.match(clause)
+        for clause in clauses
+    ):
+        return True
+    if _AUTO_APPOSITIVE_LEAD.match(tail) and any(_AUTO_FIXED_ASIDE.match(clause) for clause in clauses):
+        return True
+    medium_lead = _AUTO_MEDIUM_LEAD.search(lead)
+    if medium_lead and medium_lead.group("subject_lead"):
+        return True
+    if any(_AUTO_AUDIBLE_VERB.search(clause) for clause in clauses):
+        return False
+    if medium_lead:
+        return True
+    for clause in clauses:
+        listener = _AUTO_LISTENER_CLAUSE.search(clause)
+        tail_scan = clause[:listener.start()] if listener else clause
+        if (_AUTO_ON_SURFACE.match(clause)
+                or _PRINTED_MEDIUM_PHRASE_RE.search(clause)
+                or _AUTO_WRITTEN_CONTEXT.search(tail_scan)):
+            return True
+    return False
+
+
+_AUTO_TITLE_CASE_MINOR_WORDS = _AUTO_TITLE_MINOR_WORDS | frozenset({
+    "as", "into", "over", "per", "so", "up", "upon", "via", "yet",
+})
+
+
+def _is_title_case_phrase(body, *, allow_final_punct=False, allow_single_word=False):
+    """True for titles such as 'I, Robot' and 'Don't Stop Me Now!', but not for "It's Tom"."""
+    words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", body)
+    min_words = 1 if allow_single_word else (2 if "," in body else 3)
+    if len(words) < min_words or body.isupper():
+        return False
+    if not allow_final_punct and not body.rstrip()[-1:].isalnum():
+        return False
+    return (words[0][0].isupper() and words[-1][0].isupper()
+            and all(word[0].isupper() or word in _AUTO_TITLE_CASE_MINOR_WORDS for word in words[1:-1]))
+
+
+def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lead=None):
+    """Can the quote supply the words of the following cry or thought?
+
+    `quoted_lead` reaches past an earlier quotation in the same sentence, where `prefix` stops.
+    """
+    match = _AUTO_UTTERANCE_HEAD.match(suffix)
+    if not match or not (noun := _canonical_role_stem(match["head"], _AUTO_UTTERANCE_NOUNS)):
+        return False
+    tail = suffix[match.end():]
+    # In "warning cry", "warning yell", and "warning call", the second noun heads the phrase.
+    if match["head"].casefold() == "warning" and (second := _AUTO_UTTERANCE_HEAD.match(tail)):
+        if vocal := _canonical_role_stem(second["head"], _AUTO_VOCAL_NOUNS):
+            noun, tail = vocal, tail[second.end():]
+        elif second["head"].casefold() in {"call", "calls"}:
+            noun, tail = "call", tail[second.end():]
+    # A written description outranks a relative clause or predicate. An
+    # acronym such as LED after "warning" is not a past-tense verb.
+    if _AUTO_UTTERANCE_WRITTEN_TAIL.match(tail) or re.match(r"\s+[A-Z]{2,}\b", tail):
+        return False
+    subject_position = _is_auto_utterance_subject_position(prefix, article_start)
+    heard = bool(_AUTO_HEARD_QUOTE.search(prefix))
+    if not heard and _is_auto_written_context(prefix, tail, subject_position=subject_position):
+        return False
+    lead = prefix[:article_start][-_AUTO_LEAD_WINDOW:]
+    named_lead = lead if quoted_lead is None else quoted_lead
+    given = _AUTO_GIVE_LEAD.search(lead)
+    if not heard and (verb := given or _AUTO_OBJECT_VERB_END.search(lead)):
+        subject = _get_auto_verb_subject(
+            lead[:verb.start()], participle=bool(re.match(r"[a-z]+ing\b", verb[0], re.I)))
+        if subject == "medium" or given and noun in _AUTO_DUAL_USE_NOUNS and subject != "speaker":
+            return False
+    if noun in _AUTO_MENTAL_NOUNS and _is_title_case_phrase(body):
+        return False
+    if noun in _AUTO_MEDIA_NOUNS:
+        # A named sound effect or message can also have a quoted title.
+        if not heard or not (
+                _AUTO_UTTERANCE_END.match(tail) or _AUTO_UTTERANCE_ATTACHMENT.match(tail)
+                or _AUTO_UTTERANCE_BARE_VERB.match(tail) or _AUTO_RELATIVE_ASIDE.match(tail)
+                or _HISTORY_SUBJECT.match(tail)):
+            return False
+        speech = _AUTO_CLAUSE_SHAPED_BODY.search(body) if noun == "voice" else _has_auto_speech_structure(body)
+        return bool(speech)
+    if noun in _AUTO_DUAL_USE_NOUNS:
+        # Dual-use nouns require positive spoken context and tail structure.
+        if heard:
+            tail_ok = bool(
+                _AUTO_UTTERANCE_END.match(tail) or _AUTO_HEARD_DUAL_ATTACHMENT.match(tail)
+                or _AUTO_UTTERANCE_PROGRESS.match(tail)
+                or _AUTO_SPOKEN_RELATIVE.match(tail) or _AUTO_SPOKEN_PREDICATE.match(tail)
+                or _AUTO_ACTIVE_IMPACT_TAIL.match(tail))
+        elif _AUTO_VOCAL_DELIVERY_LEAD.search(prefix):
+            tail_ok = bool(
+                _AUTO_UTTERANCE_END.match(tail) or _AUTO_DELIVERY_DUAL_ATTACHMENT.match(tail)
+                or _AUTO_SPOKEN_RELATIVE.match(tail) or _AUTO_ACTIVE_IMPACT_TAIL.match(tail))
+        elif _AUTO_SPOKEN_LEAD.search(prefix) or (noun == "question" and _AUTO_MENTAL_DISMISS_LEAD.search(prefix)):
+            # In "he read the sign but ignored the warning", the sentence names the text.
+            if _is_auto_text_named(named_lead):
+                return False
+            tail_ok = bool(
+                _AUTO_UTTERANCE_END.match(tail) or _AUTO_SPOKEN_DUAL_ATTACHMENT.match(tail)
+                or _AUTO_SPOKEN_RELATIVE.match(tail) or _AUTO_ACTIVE_IMPACT_TAIL.match(tail))
+        elif subject_position:
+            # "He read the sign, and the warning made him pause" names the text too. Only an
+            # sound in the open ("the order rang out") shows that a voice interrupts the reader.
+            end = _AUTO_CLAUSE_END.search(tail)
+            clause = tail[:end.start()] if end else tail
+            if _is_auto_text_named(named_lead) and (
+                    not _AUTO_VOICE_INTERRUPTS.match(clause) or _AUTO_SILENT_LEAD.search(clause)):
+                return False
+            tail_ok = bool(_AUTO_SPOKEN_PREDICATE.match(tail) or _AUTO_ACTIVE_IMPACT_TAIL.match(tail))
+        else:
+            return False
+        if not tail_ok:
+            return False
+    else:
+        if not heard and (_AUTO_TEXT_ACTION.search(prefix)
+                          or noun in _AUTO_VOCAL_NOUNS and _AUTO_SEEN_LEAD.search(prefix)
+                          or not subject_position and not _AUTO_SPOKEN_PREDICATE.match(tail)
+                          and _AUTO_UNVOICED_OBJECT.search(prefix)):
+            return False
+        if not (_AUTO_UTTERANCE_END.match(tail) or _AUTO_UTTERANCE_ATTACHMENT.match(tail)
+                or _AUTO_UTTERANCE_PROGRESS.match(tail)
+                or ((subject_position or heard) and _AUTO_UTTERANCE_BARE_VERB.match(tail))
+                or (noun in _AUTO_MENTAL_NOUNS and _AUTO_THOUGHT_CROSS.match(tail))
+                or _AUTO_ACTIVE_IMPACT_TAIL.match(tail)
+                or _AUTO_RELATIVE_ASIDE.match(tail) or _HISTORY_SUBJECT.match(tail)
+                or _AUTO_SPOKEN_RELATIVE.match(tail)
+                or (subject_position and _is_auto_vocal_subject_predicate(tail))
+                or (not subject_position and _AUTO_SPOKEN_PREDICATE.match(tail))):
+            return False
+    if (not heard and noun in (_AUTO_VOCAL_NOUNS | _AUTO_MENTAL_NOUNS)
+            and _is_title_case_phrase(body, allow_final_punct=True, allow_single_word=True)
+            and _AUTO_TITLE_MEDIA_ACTION.search(prefix)):
+        # A bare title can name a show, song, or topic when a media or preference verb governs it.
+        return False
+    return bool(_AUTO_CLAUSE_SHAPED_BODY.search(body)
+                or noun in _AUTO_MENTAL_NOUNS and _AUTO_QUOTED_THOUGHT_CLAUSE.match(body))
 
 
 def _compile_auto_modified_noun(location):
