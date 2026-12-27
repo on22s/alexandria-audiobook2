@@ -126,6 +126,8 @@ _NAMES_IN_PROSE = (
     ("es", "El gato de Els estaba en el jardín de Amb. El tío de Pau la vio en el patio."),
     ("pt", "Na sala da casa do guia, os nomes Peirao e Xente estavam no mapa da vila."),
     ("pt", "Na sala da casa do guia, os nomes Iraq e Qatar brilhavam na margem do mapa."),
+    ("es", "El padre de «Amb» vive en el barrio. El abuelo de «Els» va en el tren."),
+    ("it", "Il padre di “Amb” era sotto il balcone. Il nonno di “Els” era dietro la porta."),
 )
 
 _FORBIDDEN_RULE7_RE = re.compile(
@@ -599,6 +601,13 @@ class AutoDetectorTests(unittest.TestCase):
             "it", "Il gatto di Amb dormiva. Il gatto di Els vegliava. Il cane di Pel era sotto il tavolo.",
         )
         self._assert_auto_variants(
+            "es", "El padre de “Amb” vive en el valle. El abuelo de “Els” vuelve en el tren.",
+        )
+        self._assert_auto_variants("es", "El padre de « Amb » vive en el valle. El abuelo de «\u00a0Els\u00a0» vuelve en el tren.")
+        self._assert_auto_variants(
+            "off", "El gat de «Amb» va al poble amb el nen. El gat de «Els» va al forn amb un amic.",
+        )
+        self._assert_auto_variants(
             "off", "Ella va a comprar un pa amb el gat i amb el gos. Muñoz va a passar el dia al jardí amb ella.",
         )
         self._assert_auto_variants(
@@ -620,6 +629,15 @@ class AutoDetectorTests(unittest.TestCase):
         self.assertEqual("off", lpp.resolve_book_prompt_language("auto", lean))
         self._assert_auto_variants("pt", (lean + "\n") * 2)
         self._assert_auto_variants("off", "Os rapaces da vila saen á praza ás cinco e volven pola beira do río.")
+        self._assert_auto_variants("off", "Ela estaba na casa da vila ás doce e foi á feira cando saíu o sol.")
+        self._assert_auto_variants("pt", "Ela estava na casa ás doze. Ela estava no campo quando o viu ao longe.")
+
+    def test_galician_spelling_survives_uppercase_and_shared_contractions(self):
+        self._assert_auto_variants("off", "Os nenos van á escola ás oito da mañá, mais non comen nada no patio.")
+        self._assert_auto_variants(
+            "off", "Na aldea ninguén sabía que o vello pescador gardaba unha carta no fondo do baúl.",
+        )
+        self._assert_auto_variants("pt", "O barco partiu ás onze da manhã e voltou á vila ao cair da noite.")
 
     def test_portuguese_plural_loans_and_hausa_consonants(self):
         for text in (
@@ -813,7 +831,9 @@ class AutoDetectorTests(unittest.TestCase):
         for code, text in (
             ("ru", "Она спокойна, она молчалива, она сосредоточена, она собрана."),
             ("ru", "Она внимательна, она собрана."),
+            ("ru", "Она после болезни бодра и здорова."),
             ("off", "Она мирна, она тиха, она сталожена."),
+            ("off", "Она после одмора бодра и здрава."),
         ):
             for sample in (text, text.upper()):
                 with self.subTest(sample=sample):
@@ -949,6 +969,7 @@ class AutoDetectorTests(unittest.TestCase):
             "Она после урока дома готовит обед.",
             "Она после болезни слаба и худа.",
             "Она после болезни бледна и слаба.",
+            "Они после урока учат слова.",
             "Они после прогулки шли к реке.",
             "Они после обеда спешат в школу.",
             "Она после дождя сидела у гуру.",
@@ -999,13 +1020,61 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             self._assert_auto_variants("off", text)
         # No known Serbian predicate or locative to rule these objects out.
-        for noun in ("интернет", "билет", "пакет", "кабинет", "букет", "комитет", "лимит", "магнит", "депозит"):
+        for noun in ("интернет", "билет", "пакет", "кабинет", "букет", "комитет", "лимит", "магнит", "депозит", "портрет"):
             self._assert_auto_variants("off", f"Она {noun} не жели да види.")
         self._assert_auto_variants("off", "Они плакат не желе да виде.")
+
+    def test_russian_imperatives_and_homographs_are_not_serbian_vetoes(self):
+        for text in (
+            "Она говорит: носи новую шляпу, она тебе идёт.",
+            "Она говорит: носи новый плащ, он тебе идёт.",
+            "Носи новую шляпу, она тебе идёт.",
+            "Она говорит: носи новую шапку.",
+            "Она просит: носи новый плащ.",
+            "Она шепчет: носи новую шапку.",
+            "Она носит новые очки на носе.",
+            "Она поёт высокую ноту си.",
+            "Она нашла старую монету в один су.",
+            "Она прочла: се человек. Она закрыла книгу.",
+            "Она говорит: сам выбирай шляпу.",
+            "Она говорит: ходи в школу, води сестру за руку.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Она се после вратила у град.")
+        self._assert_auto_variants("off", "Он и она су отишли после у град.")
+
+    def test_loan_noun_families_and_russian_verb_stems(self):
+        for text in (
+            "Она балет уопште не воли.",
+            "Она балет не гледа често.",
+            "Она тоалет не чисти често.",
+            "Она омлет уопште не воли.",
+            "Она жилет уопште не пере.",
+            "Она рулет уопште не воли.",
+            "Они квадрат уопште не користе.",
+            "Она квалитет не цени високо.",
+            "Она не гледа балет често.",
+            "Она слаба и бледна после тешке болести.",
+        ):
+            self._assert_auto_variants("off", text)
+        for predicate in (
+            "колет дрова", "проколет шину", "мелет зерно", "перемелет кофе", "полет огород",
+            "стелет ковер", "постелет плед", "грозит кулаком", "возит сестру", "победит в споре",
+        ):
+            self._assert_auto_variants("ru", f"Она после обеда {predicate}.")
 
     def test_soft_sign_distinguishes_russian_from_bulgarian_only(self):
         self._assert_auto_variants("ru", "Как горько в пустом доме, как тихо и тускло за окном.")
         self._assert_auto_variants("ru", "Как тихо за окном, как светла ночь.")
+        self._assert_auto_variants("ru", "Как тихо, как горько и пусто.")
+        self._assert_auto_variants("off", "Как вика името Игорь на снимката, как го произнася?")
+        self._assert_auto_variants("off", "Как се пишат имената «Игорь» и «Любовь»? Как ги произнася?")
+        self._assert_auto_variants("off", "Как е на руски «горько»? Как звучи на глас?")
+        self._assert_auto_variants("off", "Как се пише думата « горько » на руски?")
+        # A sample starts between the opening quote and the quoted word.
+        self._assert_auto_variants("off", "Как се пише думата « горько » на руски?\n" * 317)
+        self._assert_auto_variants("off", "Как се пише думата „горько“ на руски?")
+        self._assert_auto_variants("off", "Как да кажа «горько!» на руски?")
         self._assert_auto_variants("off", "Как там нощем пеят, Доньо? Как там по тихите улици се прибираш?")
         self._assert_auto_variants("off", "Там малий хлопчик спить у саду.")
 
@@ -1016,10 +1085,21 @@ class AutoDetectorTests(unittest.TestCase):
             "Ты там с\nбратом, а мы с утра дома.",
             "Она после обеда сидела у какаду.",
             "Он после обеда сидел у кенгуру.",
+            "Она после урока сидела у Том и пила молоко.",
+            "Она после урока пила чай у Том.",
+            "Она после урока читала у Чжу.",
+            "Она после урока говорила у фрау.",
+            "Она после урока тихо сидела у Нацу.",
+            "Она после урока сидела у Чжу. Она после обеда читала роман у Чжу.",
+            "Она после урока сидела у фрау. Она после обеда читала у фрау.",
         ):
             self._assert_auto_variants("ru", text)
         self._assert_auto_variants("off", "Ты там з сястрой, а мы каля дома.")
         self._assert_auto_variants("off", "Они после певали у хору.")
+        self._assert_auto_variants("off", "Она чита реч «сидела» у старом дому.")
+        self._assert_auto_variants("off", "Она после рада читала реч «сидела» у дому.")
+        self._assert_auto_variants("off", "Она после рада седела у том парку.")
+        self._assert_auto_variants("off", "Она после наставе седела у великом стану.")
 
     def test_short_russian_clauses_only_activate_above_the_letter_minimum(self):
         for text in ("Она после обеда молчит.", "Ты там босиком, а мы дома.", "Вы там с тётей, а мы дома."):
@@ -1104,6 +1184,9 @@ class AutoDetectorTests(unittest.TestCase):
         self.assertEqual("zh", lpp.detect_book_language("天空" * 8000))
         aligned = "word " * (lpp.DETECT_SLICE_CHARS // 5)
         self.assertEqual("\n".join([aligned] * 3), lpp._get_detection_sample(aligned * 4))
+        # Separate Spanish excerpts cannot supply the Catalan phrase "va arribar".
+        for gap in ("\n", "\r", ". ", ", "):
+            self._assert_auto_variants("es", f"El tren va{gap}arribar al puerto en el centro de la ciudad.")
         # A slice ending in "va" followed by one starting with "a"
         # must not invent the Spanish construction "va a".
         phrase = "EL PARE VA ARRIBAR A CASA AMB EL NEN DEL CARRER EN UN COTXE."
@@ -1639,12 +1722,26 @@ class LanguagePackPropertyTests(unittest.TestCase):
             text = f"Она {obj} {predicate}."
             self.assertEqual("", lpp.detect_book_language(text.upper() if upper else text))
 
+    @given(st.sampled_from(("балет", "буклет", "браслет", "пистолет", "скелет", "омлет", "жилет", "квалитет")),
+           st.sampled_from(("апарат", "квадрат", "плакат", "формат", "сертификат", "аутомат")),
+           st.sampled_from(("не воле", "не цене", "не користе")), st.booleans())
+    @hyp_example("квалитет", "квадрат", "не цене", True)
+    @hyp_example("буклет", "формат", "не воле", False)
+    @hyp_example("скелет", "плакат", "не воле", True)
+    @hyp_example("браслет", "апарат", "не користе", False)
+    @hyp_example("пистолет", "аутомат", "не цене", True)
+    def test_serbian_loan_nouns_do_not_agree_with_a_subject(self, singular, plural, predicate, upper):
+        for text in (f"Она {singular} не жели да види.", f"Они {plural} уопште {predicate}."):
+            self.assertEqual("", lpp.detect_book_language(text.upper() if upper else text))
+
     @given(st.sampled_from(_NAMES_IN_PROSE), st.integers(min_value=1, max_value=12))
     @hyp_example(_NAMES_IN_PROSE[0], 1)
     @hyp_example(_NAMES_IN_PROSE[1], 1)
     @hyp_example(_NAMES_IN_PROSE[2], 1)
     @hyp_example(_NAMES_IN_PROSE[3], 1)
     @hyp_example(_NAMES_IN_PROSE[4], 1)
+    @hyp_example(_NAMES_IN_PROSE[5], 1)
+    @hyp_example(_NAMES_IN_PROSE[6], 1)
     def test_capitalized_names_preserve_the_pack_in_uppercase_prose(self, case, copies):
         code, passage = case
         text = (passage + " ") * copies
