@@ -1,5 +1,6 @@
 """Finished-byte binding, distinct confirmation and explicit unavailable/cancel paths."""
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -155,6 +156,76 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                 self.assertEqual(2, self.transcribe.call_count)
                 self.assertEqual('corroborated_content_difference' if agreed else 'review', report['status'])
                 self.assertEqual(int(agreed), len(report['corroborated_regions']))
+
+    def test_sound_notes_are_diagnostic_only_when_judging_inserted_speech(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The auction ended after lunch {} and the guests left the hall.'
+        text = line.format('')
+        for first, second, note, calls, regions in (
+                ('[door creaks and soft footsteps echo]', '(door creaks and soft footsteps echo)', 'door', 1, 0),
+                ('[music. 5] broken window', 'broken window [pause. 7]', 'music', 2, 1),
+                ('[music. 5] broken window', 'shattered vase [pause. 7]', 'music', 2, 0)):
+            with self.subTest(first=first, second=second):
+                self.transcribe.reset_mock()
+                report = self.run_case(line.format(first), line.format(second), text=text)
+                self.assertEqual(calls, self.transcribe.call_count)
+                self.assertEqual(regions, len(report.get('corroborated_regions', [])))
+                self.assertEqual('corroborated_content_difference' if regions else 'review', report['status'])
+                self.assertIn(note,
+                              report['primary']['comparison']['differences'][0]['observed_tokens'])
+
+    def test_currency_confirmation_matches_the_unit_across_notation(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for source, first, second, calls, regions in (
+                ('£5', '€5', '5 euros', 2, 1),
+                ('£5', '5 (euros)', '€5', 2, 1),
+                ('€5', '5 British pounds', '£5', 2, 1),
+                ('£5', 'CAD$5', '5 C.A dollars', 2, 1),
+                ('£5', '5 [dollars]', '$5', 2, 1),
+                ('£5', '€5', '5 Canadian dollars', 2, 0),
+                ('£5', '€5', '6 euros', 2, 0),
+                ('£5 million', '€5 million', '6 million euros', 2, 0),
+                ('£5', '€5', '5. Euros', 2, 0),
+                ('£5', '5 British pounds', '€5', 1, 0),
+                ('£5 and £5', '€5 and £5', '£5 and 5 euros', 2, 0),
+                ('£-5', '$- 5', '$ - 5', 2, 1)):
+            with self.subTest(source=source, first=first, second=second):
+                self.transcribe.reset_mock()
+                report = self.run_case(line.format(first), line.format(second), text=line.format(source))
+                self.assertEqual(calls, self.transcribe.call_count)
+                self.assertEqual(regions, len(report.get('corroborated_regions', [])))
+                self.assertEqual('corroborated_content_difference' if regions else 'review', report['status'])
+
+    def test_cross_format_currency_evidence_round_trips_through_report_and_receipt(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        from editor_poll_snapshot import get_snapshot_digest
+        from speech_verification_compare import get_corroborated_regions
+        from speech_verification_receipt import (get_current_speech_verification_receipt,
+                                                  get_speech_verification_receipt)
+
+        self._prepare_render_verification()
+        line = 'The broker earned {} at the market that afternoon.'
+        source = line.format('£5')
+        report = self.run_case(line.format('€5'), line.format('5 euros'), text=source)
+        self.assertEqual('corroborated_content_difference', report['status'])
+        replay = json.loads(json.dumps(report, allow_nan=False))
+        regions = get_corroborated_regions(replay['primary']['comparison'], replay['confirmation']['comparison'])
+        self.assertEqual([dict(kind='replace', expected_from=3, expected_to=4,
+                               expected_tokens=['£5'], observed_tokens=['€5'])], regions)
+        self.assertEqual(report['corroborated_regions'], regions)
+        chunk = dict(uid='line', text=source, audio_revision='take')
+        speech_input = dict(text=source, language='English', provenance='fixture')
+        receipt = get_speech_verification_receipt(report, chunk, 'a'*64, 'take', speech_input)
+        self.assertEqual(get_snapshot_digest(replay), receipt['report_sha256'])
+        self.assertEqual(1, receipt['corroborated_region_count'])
+        saved = json.dumps(receipt, allow_nan=False)
+        self.assertNotIn('currency_conflict', saved)
+        decoded = json.loads(saved)
+        self.assertEqual(decoded, get_current_speech_verification_receipt(dict(chunk, speech_verification=decoded)))
 
     def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
         if not is_close_owned_cpu_asr_supported(): return

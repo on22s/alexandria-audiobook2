@@ -1,4 +1,5 @@
 """Ordered transcript evidence retains source, ambiguity and authored repeats."""
+import json
 import sys
 import time
 import unittest
@@ -1050,6 +1051,31 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 self.assertEqual([], get_corroborated_regions(first, compare('[music.] tulip')))
                 self.assertEqual([], get_corroborated_regions(first, compare('[pause]')))
 
+    def test_only_spoken_words_count_toward_the_extra_passage_threshold(self):
+        line = 'The calm guide closed the quiet garden gate before leaving'
+        for source, extra, material in ((line, '', False), (line, 'broken window', False),
+                                        (line, 'broken window outside', True),
+                                        (line + ' today', 'broken window outside', False)):
+            with self.subTest(source=source, extra=extra):
+                first = get_speech_comparison(source, f'{source} [door creaks and soft footsteps echo] {extra}')
+                second = get_speech_comparison(source, f'{source} {extra} (music. 7)')
+                self.assertIn('footsteps', first['differences'][0]['observed_tokens'])
+                for left, right in ((first, second), (second, first)):
+                    regions = get_material_regions(left)
+                    self.assertEqual([extra.split()] if material else [], [r['observed_tokens'] for r in regions])
+                    self.assertEqual(regions, get_corroborated_regions(left, right))
+
+    def test_a_number_in_a_sound_note_does_not_change_numeric_ambiguity(self):
+        line = 'The auction ended after lunch {} and the guests left the hall.'
+        for number in ('5', 'five'):
+            for extra, numeric in (('broken window', False), (f'broken {number} windows', True)):
+                with self.subTest(extra=extra, number=number):
+                    result = get_speech_comparison(line.format(''), line.format(f'[music. {number}] {extra}'))
+                    block, = result['differences']
+                    self.assertEqual(['music', number] + extra.split(), block['observed_tokens'])
+                    self.assertEqual(numeric, 'numeric_normalization' in block['ambiguity'])
+                    self.assertEqual(not numeric, bool(get_material_regions(result)))
+
     def test_an_authored_cue_cannot_move_the_spoken_insertion_boundary(self):
         line = 'The auction ended at {} before the meeting began.'
 
@@ -1112,6 +1138,44 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         for regions, material in (([(3, 4)], False), ([(2, 3)], True)):
             result = get_speech_comparison(line.format('£5'), line.format('€5'), ambiguous_expected_regions=regions)
             self.assertEqual(material, bool(get_material_regions(result)))
+
+    def test_a_currency_unit_cannot_confirm_a_separate_phrase_with_the_same_words(self):
+        line = 'I paid {} before the market closed.'
+
+        def compare(reading):
+            return get_speech_comparison(line.format('£5'), line.format(reading))
+
+        unit = compare('5 Hong Kong dollars')
+        self.assertEqual(get_material_regions(unit), get_corroborated_regions(unit, compare('HK$5')))
+        self.assertEqual(1, len(get_material_regions(unit)))
+        for phrase in ('5. Hong Kong dollars', '5 bright Hong Kong dollars'):
+            other = compare(phrase)
+            self.assertEqual(1, len(get_corroborated_regions(other, other)))
+            self.assertEqual([], get_corroborated_regions(unit, other))
+            self.assertEqual([], get_corroborated_regions(other, unit))
+
+    def test_a_partial_amount_cannot_confirm_a_currency_change(self):
+        line = 'I paid {} before the market closed.'
+        for amount, other in (('5.50', '5.40'), ('5 million', '5 thousand'), ('5.50', '5'), ('5', '5.40')):
+            with self.subTest(amount=amount, other=other):
+                source = line.format('£' + amount)
+                unit = get_speech_comparison(source, line.format(amount + ' euros'))
+                same = get_speech_comparison(source, line.format('€' + amount))
+                changed = get_speech_comparison(source, line.format('€' + other))
+                self.assertEqual(1, len(get_corroborated_regions(unit, same)))
+                self.assertEqual([], get_corroborated_regions(unit, changed))
+                self.assertEqual([], get_corroborated_regions(changed, unit))
+
+    def test_currency_conflicts_respect_the_projected_amount_and_signed_spacing(self):
+        line = 'I paid {} before the market closed.'
+        for sign in ('-', '−'):
+            source = line.format(f'£ {sign} 5')
+            same = get_speech_comparison(source, line.format('5 pounds'))
+            self.assertIn('numeric_normalization', same['differences'][0]['ambiguity'])
+            for reading in (f'$ {sign} 5', '5 dollars'):
+                for regions, material in (([(2, 3)], False), ([(1, 2)], True)):
+                    result = get_speech_comparison(source, line.format(reading), ambiguous_expected_regions=regions)
+                    self.assertEqual(material, bool(get_material_regions(result)), (sign, reading, regions))
 
     def test_article_starts_an_amount_only_before_a_scale_or_fraction(self):
         for amount in ('a hundred', 'a quarter million', 'a half', 'a thousand'):
@@ -1570,6 +1634,24 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(amount=st.integers(1, 999), currency=st.sampled_from((
+        ('€', 'euros'), ('$', 'dollars'), ('CAD$', 'C.A dollars'), ('US$', 'United States dollars'),
+        ('HK$', 'Hong Kong dollars'))))
+    @example(amount=5, currency=('€', 'euros'))
+    def test_currency_agreement_survives_json_in_either_order(self, amount, currency):
+        sign, name = currency
+        line = 'I paid {} before the market closed.'
+        source = line.format(f'£{amount}')
+        symbol = get_speech_comparison(source, line.format(f'{sign}{amount}'))
+        unit = get_speech_comparison(source, line.format(f'{amount} [music.] {name}'))
+        for left, right in ((symbol, unit), (unit, symbol)):
+            first, second = json.loads(json.dumps([left, right], allow_nan=False))
+            regions = get_corroborated_regions(first, second)
+            self.assertEqual(1, len(regions))
+            self.assertEqual(get_material_regions(left), regions)
+            self.assertEqual(regions, get_corroborated_regions(left, second))
+            self.assertEqual((left, right), (first, second))
+
     @given(comma=st.sampled_from((',', '，', '،', '、')), pos=st.integers(min_value=1, max_value=9))
     @example(comma=',', pos=5)
     def test_only_the_aligned_projected_break_can_turn_a_comma_into_an_insertion(self, comma, pos):

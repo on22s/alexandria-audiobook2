@@ -316,6 +316,11 @@ class _ReadingSide(NamedTuple):
     prefixes: dict[int, tuple[int, str | None]]
 
 
+class _CurrencyConflict(NamedTuple):
+    amount: int
+    observed_sign: str
+
+
 def _get_reading_side(text, rows, notes):
     """Keep comparison offsets while excluding punctuation inside silent cues."""
     def mask_note(match):
@@ -381,8 +386,10 @@ def _get_reading_keys(words, prefixes):
 def _get_amount_prefix(text, rows, index):
     previous_end = rows[index - 1][2] if index else 0
     gap = text[previous_end:rows[index][1]]
-    if gap.endswith(('-', '−')):
-        gap = gap[:-1]
+    # The sign can be spaced on either side of a minus, in both notations.
+    prefix = gap.rstrip(' \t\u00a0\u202f')
+    if prefix.endswith(('-', '−')):
+        gap = prefix[:-1]
     return gap, gap.rstrip()
 
 
@@ -396,6 +403,19 @@ def _get_currency_symbol(side, index):
     return symbol if symbol in _CURRENCY_SIGNS else None
 
 
+def _is_currency_conflict(expected, observed):
+    if not expected or not observed or expected == observed:
+        return False
+    # A bare dollar sign leaves the country unspecified.
+    return not ('$' in (expected, observed) and expected.endswith('$') and observed.endswith('$'))
+
+
+def _is_partial_amount(side, index, end):
+    # The alignment can end inside an amount, e.g. at the 5 in 5.50 vs 5.40.
+    return (end < len(side.rows) and not side.notes[end]
+            and _get_currency_amount_start(side.text, side.rows, end + 1, ()) == index)
+
+
 def _get_currency_symbol_conflicts(expected, heard, left, right, start):
     # Inspect the signs attached to amounts the word alignment already matched.
     for i in range(left, right):
@@ -404,12 +424,23 @@ def _get_currency_symbol_conflicts(expected, heard, left, right, start):
             continue
         expected_sign = _get_currency_symbol(expected, i)
         heard_sign = _get_currency_symbol(heard, j)
-        if not expected_sign or not heard_sign or expected_sign == heard_sign:
-            continue
-        # A bare dollar sign leaves the country unspecified.
-        if '$' in (expected_sign, heard_sign) and expected_sign.endswith('$') and heard_sign.endswith('$'):
-            continue
-        yield i, j, expected_sign, heard_sign
+        if (_is_currency_conflict(expected_sign, heard_sign)
+                and not _is_partial_amount(expected, i, right)
+                and not _is_partial_amount(heard, j, start + right - left)):
+            yield i, j, expected_sign, heard_sign
+
+
+def _get_spoken_currency_symbol(unit, name):
+    if unit in ('dollar', 'dollars'):
+        if not name:
+            return '$'
+        if name in _DOLLAR_CODES:
+            return _DOLLAR_CODES[name] + '$'
+    if unit in ('pound', 'pounds') and name in ('', 'british'):
+        return '£'
+    if unit in ('euro', 'euros') and not name:
+        return '€'
+    return None
 
 
 def _get_reading_opcodes(wanted, observed, expected, heard):
@@ -453,11 +484,13 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
     symbol = prefix[-1:]
     # Walk back over just the aligned amount, skipping transcript notes.
     begin = first
+    matched_amount = True
     for pos in reversed(range(amount, index)):
         prior = begin - 1
         while prior >= 0 and unit_notes[prior]:
             prior -= 1
         if prior < 0 or unit_rows[prior][0] != rows[pos][0]:
+            matched_amount = False
             break
         begin = prior
     # A separator lost during preparation counts only inside the authored reading.
@@ -503,6 +536,13 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
              or _has_reading_break(written, 0, len(written), currency_unit_at=len(written))
              or _has_reading_break(unit_reading, 0, len(unit_reading), currency_unit_at=unit_at))
     reading = 'reading_break' if split else 'numeric_normalization'
+    spoken_sign = _get_spoken_currency_symbol(words[-1], name)
+    # A symbol and a spelled denomination can independently report the same
+    # wrong currency. Bind the observation to the first aligned amount word.
+    if from_transcript and matched_amount and not split and (amount not in prefixes or prefixes[amount][1]):
+        expected_sign = _get_currency_symbol(symbol_side, amount)
+        if _is_currency_conflict(expected_sign, spoken_sign):
+            return _CurrencyConflict(amount, spoken_sign)
     if symbol == '$' and words[-1] in ('dollar', 'dollars'):
         if amount in prefixes or (amount and prefix == '$'):
             named_dollar = prefixes.get(amount, (None, None))[1]
@@ -512,9 +552,7 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
         # Only ASR may omit the qualifier when writing a bare dollar sign.
         elif not name or (not from_transcript and name in _DOLLAR_NAMES):
             return reading
-    if symbol == '£' and words[-1] in ('pound', 'pounds') and name in ('', 'british'):
-        return reading
-    if symbol == '€' and not name and words[-1] in ('euro', 'euros'):
+    if symbol in ('£', '€') and symbol == spoken_sign:
         return reading
     if words[-1] in ('dollar', 'dollars') and name in _DOLLAR_NAMES:
         return 'unverified_dollar_qualifier'
@@ -894,6 +932,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                     observed_from=j, observed_to=j + 1, expected=written_amount[:MAX_SNIPPET],
                     observed=heard_amount[:MAX_SNIPPET], expected_tokens=[written_amount],
                     observed_tokens=[heard_amount], transcript_repetition=False,
+                    currency_conflict=_CurrencyConflict(i, spoken_sign)._asdict(),
                     ambiguity=['pronunciation_projection'] if is_pronunciation_projection(i, i + 1) else [],
                     internal_defect='currency_symbol_mismatch'))
                 matched -= 1
@@ -903,6 +942,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
         reasons = []
         # An aligned amount can leave its unit as a separate insertion or deletion.
         reading = None
+        currency_conflict = None
         spoken = []
         if kind == 'insert':
             spoken_indices = [index for index in range(start, end) if not heard.notes[index]]
@@ -910,6 +950,9 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             if spoken:
                 reading = _get_currency_reading(spoken, authored, left, heard, spoken_indices[0], spoken_indices[-1],
                     reading_break_positions=reading_break_positions, from_transcript=True)
+                if isinstance(reading, _CurrencyConflict):
+                    currency_conflict = reading
+                    reading = 'currency_unit_mismatch'
             if _is_dollar_prefix(heard, start, end):
                 reading = 'numeric_normalization'
             if (left < len(wanted) and end < len(observed)
@@ -928,9 +971,11 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                 reading = 'numeric_normalization'
         currency = reading == 'numeric_normalization'
         # A digit in a sound note cannot turn an unrelated spoken unit into a number.
-        if currency or (reading is None and _is_numeric(reference + hypothesis)):
+        numeric_tokens = spoken if kind == 'insert' else reference + hypothesis
+        if currency or (reading is None and _is_numeric(numeric_tokens)):
             reasons.append('numeric_normalization')
-        if is_pronunciation_projection(left, right):
+        if (is_pronunciation_projection(left, right) or
+                currency_conflict and is_pronunciation_projection(currency_conflict.amount, currency_conflict.amount + 1)):
             reasons.append('pronunciation_projection')
         if any(expected_counts[word] > 1 for word in reference):
             reasons.append('repeated_occurrence_anchor')
@@ -945,22 +990,22 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             ambiguity=reasons, transcript_repetition=bool(repeated))
         blocks.append(block)
         if kind == 'insert':
-            if silent_cue:
-                block['material_observed_tokens'] = []
-                continue
-            if currency or reading == 'word_boundary_normalization':
+            # Keep raw evidence while assessing only the spoken insertion.
+            block['material_observed_tokens'] = spoken
+            block['material_expected_from'] = _get_boundary_before_cues(authored, left)
+            if not spoken or currency or reading == 'word_boundary_normalization':
                 continue
             # A nearby digit must not hide words from a different sentence.
-            if reading in ('unverified_dollar_qualifier', 'reading_break'):
+            if currency_conflict:
+                block['currency_conflict'] = currency_conflict._asdict()
+                defect = 'currency_unit_mismatch'
+            elif reading in ('unverified_dollar_qualifier', 'reading_break'):
                 defect = 'junk_insertion'
             else:
                 defect = _get_internal_insert_defect(spoken, left, wanted,
                     start, end, observed, expected_counts, function_words)
             if defect:
                 block['internal_defect'] = defect
-                # Keep raw evidence. The same words can fall on either side of a silent cue.
-                block['material_observed_tokens'] = spoken
-                block['material_expected_from'] = _get_boundary_before_cues(authored, left)
         if kind == 'delete':
             if currency or silent_cue:
                 block['unambiguous_deletions'] = []
@@ -1002,16 +1047,20 @@ def get_material_regions(comparison):
     dropped phrases, repeated phrases and junk insertions are candidates too,
     so the distinct confirmation model still decides whether a defect is real.
     """
+    return [region for region, _ in _iter_material_evidence(comparison)]
+
+
+def _iter_material_evidence(comparison):
+    """Keep currency matching keys local to corroboration and out of reported regions."""
     if comparison['empty_transcript'] or comparison['expected_words'] < 6:
-        return []
-    result = []
+        return
     for block in comparison['differences']:
         if block['kind'] == 'delete':
             for region in block['unambiguous_deletions']:
                 missing=len(region['expected_tokens'])
                 if ((missing >= 3 and missing / comparison['expected_words'] >= .3)
                         or region in block.get('dropped_phrases', ())):
-                    result.append(region)
+                    yield region, None
             continue
         # Shared ASR respelling of names can produce long replacement blocks.
         # Retain them as review evidence, without promoting them to content loss.
@@ -1025,18 +1074,30 @@ def get_material_regions(comparison):
                 or block.get('internal_defect')):
             first = block.get('material_expected_from', block['expected_from'])
             last = first if block['kind'] == 'insert' else block['expected_to']
-            result.append(dict(kind=block['kind'], expected_from=first, expected_to=last,
-                expected_tokens=list(block['expected_tokens']), observed_tokens=list(observed)))
-    return result
+            region = dict(kind=block['kind'], expected_from=first, expected_to=last,
+                          expected_tokens=list(block['expected_tokens']), observed_tokens=list(observed))
+            conflict = block.get('currency_conflict')
+            yield region, _CurrencyConflict(**conflict) if conflict else None
 
 
 def get_corroborated_regions(primary, confirmation):
     """Compare regions only; provider distinctness/qualification is mandatory upstream."""
     if primary['expected_sha256'] != confirmation['expected_sha256']:
         raise ValueError('Confirmation expected speech changed')
-    other = get_material_regions(confirmation)
+    other = []
+    confirmed_currencies = set()
+    for region, conflict in _iter_material_evidence(confirmation):
+        if conflict:
+            confirmed_currencies.add(conflict)
+        else:
+            other.append(region)
     corroborated = []
-    for region in get_material_regions(primary):
+    for region, conflict in _iter_material_evidence(primary):
+        # A common phrase across a sentence break cannot confirm a denomination.
+        if conflict:
+            if conflict in confirmed_currencies:
+                corroborated.append(region)
+            continue
         if region in other:
             corroborated.append(region)
             continue
