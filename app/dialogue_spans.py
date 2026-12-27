@@ -4374,6 +4374,12 @@ def get_dash_line_reading(text, start, end):
         a, b = spans[0]
         stopped = get_inner_stop(line, a, b) in tuple(".,!?…")
         settled = _get_quote_first_reading(masked, b, stopped, parts, later_quotes=spans[1:])
+        if settled is None and not stopped and len(spans) == 1:
+            gap = _QUOTE_TURN_GAP.match(line, b)
+            limit = len(line.rstrip(HORIZONTAL_SPACE + "\r"))
+            if (gap.end() < limit and not _DASH_MARK_RE.search(line, gap.end(), limit)
+                    and is_quote_reporting_tag(line[gap.end():limit])):
+                settled = [("SPOKEN", a, gap.end(1)), ("NARRATOR", gap.end(), limit)]
         if settled is None:
             return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
         parts = settled

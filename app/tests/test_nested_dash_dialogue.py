@@ -855,6 +855,10 @@ class ReplyRangeTests(unittest.TestCase):
            st.sampled_from(["", "It was dark.\n", "“Hello,” said Ann.\n"]), st.sampled_from(["", "\nIt was dark."]))
     @example("——", "", "“Let’s go,”", "{d}said Tom.", "", "")
     @example("——", "", "« Va ! »", "{d}said Tom.", "", "\nIt was dark.")
+    @example("——", "", "«Va»", " dit Paul.", "", "")
+    @example("———", "", "«Иди»", " сказал он.", "", "")
+    @example("––", " ", "«Vete»", " dijo Ana.", "", "")
+    @example("– —", "", "« Va ! »", " dit Paul.", "", "")
     @example("——", "", "“Let’s go”", "", "", "")
     @example("——", "", "“Let’s go,”", "{d}said Tom,{d}“now.”", "“Hello,” said Ann.\n", "\nIt was dark.")
     def test_a_doubled_dash_turn_reads_like_a_single_dash(self, dash, gap, quote, tail, above, below):
@@ -866,6 +870,35 @@ class ReplyRangeTests(unittest.TestCase):
                     [first for _, _, first in analysis.get("reply_ranges", ())])
 
         self.assertEqual(read("—"), read(dash))
+
+    def test_ambiguous_padded_guillemets_after_repeated_dashes_defer(self):
+        params = _auto_params()
+        for dash in ("—", "–", "——", "———", "––", "– —"):
+            source = f"{dash}« Va ! » Tom said."
+            with self.subTest(source=source):
+                self.assertEqual([None], tp.get_step1_quote_resolutions([source], params))
+
+    def test_a_reporting_clause_keeps_an_unpunctuated_quote_spoken(self):
+        from fastapi import HTTPException
+        from routers import script
+
+        params = _auto_params()
+        for dash in ("—", "–", "——", "———", "––", "– —"):
+            source = f"{dash}“Let’s go” said Tom."
+            correct = _rows(("S", "“Let’s go”"), ("N", "said Tom."))
+            swapped = _rows(("N", dash), ("N", "Let’s go"), ("S", "said Tom."))
+            with self.subTest(dash=dash):
+                labels = []
+                self.assertEqual(correct, tp.segment_chunk_adaptively(
+                    _stub_client([swapped]), "stub", source, params, resolution_sink=labels))
+                self.assertEqual(["quote_presegmented"], labels)
+                records = [{"text": source}]
+                spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                            **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+                checkpoint = dict(stage="segment", chunks_done=1, segmented=swapped, resolutions=["clean"])
+                with self.assertRaises(HTTPException) as error:
+                    script._get_verified_checkpoint_cut(checkpoint, records, spec)
+                self.assertEqual(409, error.exception.status_code)
 
     def test_a_doubled_dash_save_with_only_the_turn_swapped_is_refused(self):
         """The neighbouring narration keeps its role, so only the turn itself can show the fault."""
@@ -921,28 +954,74 @@ class ReplyRangeTests(unittest.TestCase):
                     script._get_verified_checkpoint_cut(checkpoint, records, spec)
                 self.assertEqual(409, error.exception.status_code)
 
-    def test_earlier_doubled_dash_model_rows_keep_the_tag_with_the_next_sentence(self):
+    @given(st.sampled_from(("—", "–", "——", "———", "––", "– —")), st.sampled_from(("——", " ", " – ")))
+    @example("—", " ")
+    @example("———", "——")
+    @example("– —", " ")
+    def test_earlier_doubled_dash_model_rows_keep_the_tag_with_the_next_sentence(self, dash, join):
         from fastapi import HTTPException
         from routers import script
 
         params = _llm_params()
-        for join in ("——", " "):
-            source = f"——“Wait here,”{join}said Tom.\nThe lantern fell."
-            old = _rows(("N", "——"), ("S", "Wait here,"), ("N", f"{join.strip()}said Tom.\nThe lantern fell."))
-            with self.subTest(join=join):
-                labels = []
-                self.assertEqual(old, tp.segment_chunk_adaptively(
-                    _stub_client([old]), "stub", source, params, resolution_sink=labels))
-                self.assertEqual(["clean"], labels)
-                records = [{"text": source}]
-                spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
-                            **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
-                checkpoint = dict(stage="segment", chunks_done=1, segmented=old, resolutions=labels)
-                self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
-                checkpoint["segmented"] = [old[0], dict(old[1], type="NARRATOR"), old[2]]
-                with self.assertRaises(HTTPException) as error:
-                    script._get_verified_checkpoint_cut(checkpoint, records, spec)
+        source = f"{dash}“Wait here,”{join}said Tom.\nThe lantern fell."
+        old = _rows(("N", dash), ("S", "Wait here,"), ("N", f"{join.strip()}said Tom.\nThe lantern fell."))
+        labels = []
+        self.assertEqual(old, tp.segment_chunk_adaptively(
+            _stub_client([old]), "stub", source, params, resolution_sink=labels))
+        self.assertEqual(["clean"], labels)
+        records = [{"text": source}]
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        checkpoint = dict(stage="segment", chunks_done=1, segmented=old, resolutions=labels)
+        self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+        checkpoint["segmented"] = [old[0], dict(old[1], type="NARRATOR"), old[2]]
+        with self.assertRaises(HTTPException) as error:
+            script._get_verified_checkpoint_cut(checkpoint, records, spec)
+        self.assertEqual(409, error.exception.status_code)
+
+    @given(st.sampled_from(("—", "–", "——", "———", "––", "– —")), st.sampled_from(("{d}", " {d} ", " ")),
+           st.sampled_from((("“Wait here,”", "said Tom."), ("« Va ! »", "dit Paul."), ("«Иди!»", "сказал он."))),
+           st.sampled_from(("\n", "\n\n")), st.booleans(), st.sampled_from(("auto", "lexical", "llm")))
+    @example("—", " {d} ", ("“Wait here,”", "said Tom."), "\n", True, "llm")
+    @example("———", "{d}", ("“Wait here,”", "said Tom."), "\n", True, "llm")
+    @example("– —", " {d} ", ("“Wait here,”", "said Tom."), "\n", False, "llm")
+    @example("———", "{d}", ("“Wait here,”", "said Tom."), "\n", False, "auto")
+    def test_model_rows_can_keep_the_tag_with_the_next_sentence_behind_any_dash(self, dash, join, turn, gap, keep, mode):
+        """One narrator row holds the tag and the narration below it across all dash styles and modes."""
+        from fastapi import HTTPException
+        from routers import script
+
+        (quote, tag), join = turn, join.format(d=dash)
+        source = f"{dash} {quote}{join}{tag}{gap}The lantern fell."
+        speech = quote.strip("“”«» ")
+        rows = (_rows(("N", dash), ("S", speech), ("N", f"{join}{tag}{gap}The lantern fell.".strip())) if keep
+                else _rows(("S", speech), ("N", f"{tag}{gap}The lantern fell.")))
+        params = _llm_params() if mode == "llm" else _auto_params()
+        if mode == "lexical":
+            params.three_pass_segmentation = "lexical"
+        labels = []
+        if mode == "llm":
+            self.assertEqual(rows, tp.segment_chunk_adaptively(
+                _stub_client([rows]), "stub", source, params, resolution_sink=labels))
+            self.assertEqual(["clean"], labels)
+            spec = dict(chunk_digests=tp.get_segment_chunk_digests([{"text": source}]), params=vars(params),
+                        **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+            checkpoint = dict(stage="segment", chunks_done=1, segmented=rows, resolutions=labels)
+            self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, [{"text": source}], spec))
+            for role, wrong in (("SPOKEN", "NARRATOR"), ("NARRATOR", "SPOKEN")):
+                at = max(index for index, row in enumerate(rows) if row["type"] == role)
+                checkpoint["segmented"] = [*rows[:at], dict(rows[at], type=wrong), *rows[at + 1:]]
+                with self.subTest(swapped=role), self.assertRaises(HTTPException) as error:
+                    script._get_verified_checkpoint_cut(checkpoint, [{"text": source}], spec)
                 self.assertEqual(409, error.exception.status_code)
+        else:
+            analysis = tp.get_segment_analysis(source, params)
+            self.assertTrue(pq.get_segment_chunk_quality(source, rows, analysis, params)["passed"], (mode, source, rows))
+            # Auto/Lexical base saves keep the leading dash row (`keep=True`); `keep=False` drops it (LLM-only).
+            if keep:
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    rows, [source], 1, auto_quote_roles=tp.get_segment_auto_quote_policy(params),
+                    segment_controls=params, quote_resolutions=["clean"]))
 
     def test_earlier_doubled_dash_rows_resume_beside_a_title_the_reply_decides(self):
         title = 'She read “The Blue Lantern” aloud.'
@@ -2139,6 +2218,24 @@ class InterruptedGuillemetTests(unittest.TestCase):
             pq.analyze_outer_quote_regions("— Wait here. “The Gate”\nAnn stood up.")["regions"],
         )
 
+    def test_russian_title_credits_with_a_publisher_or_alias_can_resume(self):
+        from routers import script
+
+        params = _auto_params()
+        for source in ("— Финч, «Ворота», издательство «Маяк».",
+                       "— Стихи под псевдонимом «Ночь», она же «Тень»."):
+            with self.subTest(source=source):
+                truth = _rows(("N", source))
+                labels = []
+                self.assertEqual(truth, tp.segment_chunk_adaptively(
+                    _stub_client([truth]), "stub", source, params, resolution_sink=labels))
+                self.assertEqual(["clean"], labels)
+                records = [{"text": source}]
+                spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                            **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+                checkpoint = dict(stage="segment", chunks_done=1, segmented=truth, resolutions=labels)
+                self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+
     def test_a_list_item_above_a_new_sentence_is_left_to_the_reply(self):
         for source in ("— a copy of “The Times”\nAnn closed the door.",
                        "He carried:\n— a copy of “The Times”\nAnn closed the door."):
@@ -2149,12 +2246,13 @@ class InterruptedGuillemetTests(unittest.TestCase):
         self.assertTrue(_passes_step_one(unpunct, _rows(("N", unpunct))))
         self.assertTrue(_passes_step_one(unpunct, _rows(("S", "Did you read “The Times”"), ("N", "Ann closed the door."))))
 
-    @given(st.sampled_from(("Stop.", "Go on.", "Wait here.", "Stay back.", "The room went dark.")),
+    @given(st.sampled_from(("Stop.", "No.", "Go on.", "Wait here.", "Stay back.", "The room went dark.")),
            st.sampled_from(("Paul.", "Paul said.", "Nora whispered.")),
            st.sampled_from((("“", "”"), ("«", "»"))))
     @example("Wait here.", "Paul.", ("“", "”"))
     @example("Stop.", "Paul said.", ("“", "”"))
     @example("Go on.", "Paul.", ("“", "”"))
+    @example("No.", "Paul said.", ("“", "”"))
     def test_a_stopped_line_before_its_own_quotation_keeps_the_speech_roles(self, lead, tail, marks):
         from fastapi import HTTPException
         from routers import script
@@ -2178,8 +2276,30 @@ class InterruptedGuillemetTests(unittest.TestCase):
             script._get_verified_checkpoint_cut(checkpoint, records, spec)
         self.assertEqual(409, error.exception.status_code)
 
+    def test_a_stopped_line_beside_a_proven_dash_turn_is_not_certified_as_narration(self):
+        """`— ¿Leíste «Emma»? —preguntó Luis.` proves dash dialogue, so the dash above it speaks `Se fue.` too."""
+        for stopped, tag, proof, proof_tag in (
+                ("Wait here. “Go,”", "said Tom.", "Did you read “Emma” yet?", "asked Ann."),
+                ("Se fue. «Vete»,", "dijo Ana.", "¿Leíste «Emma»?", "—preguntó Luis."),
+                ("Il est parti. « Va ! »", "dit Paul.", "J’ai lu « Emma » hier,", "dit Luc."),
+                ("Он ушёл. «Иди!»", "сказал Иван.", "Я читал «Чайку» вчера,", "— сказал Олег.")):
+            turns = ((stopped, tag), (proof, proof_tag))
+            for order in (turns, turns[::-1]):
+                source = "\n".join(f"— {speech} {clause}" for speech, clause in order)
+                truth = _rows(*[row for speech, clause in order for row in (("S", speech), ("N", clause.lstrip("— ")))])
+                with self.subTest(source=source):
+                    params, labels = _auto_params(), []
+                    kept = tp.segment_chunk_adaptively(
+                        _stub_client([truth]), "stub", source, params, resolution_sink=labels)
+                    self.assertEqual(["clean"], labels)
+                    # The worker can trim a quote mark at the edge of a row.
+                    self.assertEqual([row["type"] for row in truth], [row["type"] for row in kept])
+                    for rows in (truth, kept):
+                        self.assertTrue(_resumes(source, rows, params, "clean"))
+
     def test_abbreviations_before_a_quote_stay_inside_the_dash_turn(self):
-        for source in ("— Dr. “Go,” Paul.", "— Mr. “Go,” Paul.", "— A. “Go,” Paul."):
+        for source in ("— Dr. “Go,” Paul.", "— Mr. “Go,” Paul.", "— A. “Go,” Paul.",
+                       "— The sign read No. “Go,” Paul."):
             with self.subTest(source=source):
                 parts, _, _, _, nested = ds.get_dash_line_reading(source, 1, len(source))
                 self.assertEqual([("SPOKEN", 2, len(source))], parts)
