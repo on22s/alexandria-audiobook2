@@ -1053,7 +1053,8 @@ class QuotedExclamationTests(unittest.TestCase):
 
     def test_words_of_doubt_before_a_name_are_no_first_name(self):
         for marks in MARKS:
-            for word in ("Arguably", "Doubtless", "Evidently", "Granted", "Hopefully", "Potentially", "Reputedly"):
+            for word in ("Arguably", "Doubtless", "Evidently", "Granted", "Hopefully", "Potentially", "Reputedly",
+                         "Once", "Whenever", "Wherever"):
                 with self.subTest(marks=marks, word=word):
                     self.assert_step1(f"{word} Nora heard the", "Get back!", "cry.", marks, spoken=False)
 
@@ -1105,3 +1106,97 @@ class QuotedExclamationTests(unittest.TestCase):
             ):
                 with self.subTest(marks=marks, body=body):
                     self.assert_step1("The", body, tail, marks, spoken=spoken)
+
+    def test_explicit_corrections_can_retract_delivery(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("warning, but it was only in her head.", False),
+                ("warning, but only in a dream.", False),
+                ("warning, but she did so only in her imagination.", False),
+                ("warning, but only to herself, in her head.", False),
+                ("warning, which never left her head.", False),
+                ("warning, but it was only in her head that she could hear the answer.", True),
+                ("warning and slipped through the door without a whisper.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("Nora whispered the", "Keep still!", tail, marks, spoken=spoken)
+
+    def test_restrictions_on_an_unspecified_order_need_audible_evidence(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("order, but only by tracing the words on my palm.", False),
+                ("order, and only by squeezing my wrist twice.", False),
+                ("order, and did it without a whisper.", False),
+                ("order, but not with her voice.", False),
+                ("order, quickly tracing the words on my palm.", False),
+                ("order, quietly whispering to the guard.", True),
+                ("order, but only by shouting through the hatch.", True),
+                ("order, but only by radio.", True),
+                ("order, saying not a word.", False),
+                ("order, and the guard moved without a whisper.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("Nora gave the", "Keep still!", tail, marks, spoken=spoken)
+
+    @given(marks=st.sampled_from(MARKS), separator=st.sampled_from((",", ";", " —", " --")))
+    @example(marks='""', separator=";")
+    def test_a_finite_followup_needs_a_hedge_to_retract_audible_delivery(self, marks, separator):
+        for aside, spoken in (
+            ("it echoed.", True),
+            ("she flinched.", True),
+            ("it seemed.", False),
+            ("then again, perhaps.", False),
+        ):
+            self.assert_step1("The", "Help!", f"cry rang out{separator} {aside}", marks, spoken=spoken)
+
+    def test_the_speaker_stays_silent_past_a_time_clause(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Nora gave the", "order as she always did, without a word.", False),
+                ("Nora gave the", "order as he passed, silently.", False),
+                ("Nora gave the", "order before anyone moved, without a sound.", False),
+                ("Nora gave the", "order until they obeyed, using gestures.", False),
+                ("Nora gave the", "order when they reached the gate, without a word.", False),
+                ("The captain gave the", "order while he smoked, never moving his lips.", False),
+                ("The", "order came from the captain as he stood there, without a word.", False),
+                ("Nora heard the", "cry when she woke, or did she?", False),
+                ("Nora gave the", "order as she always did, and the men stood still.", True),
+                ("Nora heard the", "cry as he ran, without a sound.", True),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=spoken)
+
+    def test_a_comparison_or_choice_does_not_doubt_the_cry(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Nora shouted the", "order, as if she meant it.", True),
+                ("Nora gave a", "cry, as if she had seen a ghost.", True),
+                ("The", "cry rang out, even if nobody listened.", True),
+                ("The", "cry rang out, though no one came.", True),
+                ("Nora heard the", "cry again, once or twice.", True),
+                ("Nora heard the", "cry as she wondered if she should go.", True),
+                ("The", "cry rang out, if it was a cry.", False),
+                ("The", "cry rang out, evidently.", False),
+                ("The", "cry rang out, seemingly.", False),
+                ("The", "cry rang out, though no one had cried.", False),
+                ("The", "cry rang out, though no sound came.", False),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=spoken)
+
+    def test_an_adverb_before_a_silent_gesture_names_no_voice(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("order, quickly raising two fingers.", False),
+                ("order, just by raising two fingers.", False),
+                ("order, just a wave of the hand.", False),
+                ("order, again with a wave.", False),
+                ("order, but silently.", False),
+                ("order, and silently they stopped.", True),
+                ("order, calmly and without a word.", False),
+                ("order, loudly and clearly.", True),
+                ("order, quickly shouting it twice.", True),
+                ("order, then the men stood still.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("Nora gave the", "Get back!", tail, marks, spoken=spoken)

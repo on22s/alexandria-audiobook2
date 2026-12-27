@@ -13011,7 +13011,9 @@ _AUTO_FIGURATIVE_VETO = re.compile(
     r"nightmares?|skulls?|souls?|thoughts?|years|childhood|the\s+past)\b",
     re.I,
 )
-_AUTO_UNCERTAIN_ADVERBS = "allegedly apparently hypothetically maybe perhaps possibly probably presumably reportedly supposedly"
+_AUTO_UNCERTAIN_ADVERBS = (
+    "allegedly apparently arguably evidently hypothetically maybe perhaps possibly probably presumably purportedly "
+    "reportedly seemingly supposedly")
 _AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | frozenset(_AUTO_UNCERTAIN_ADVERBS.split()) | frozenset(
     "all another any anything both each either every everything few first second third fourth fifth sixth seventh "
     "eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth "
@@ -13036,6 +13038,7 @@ _AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | froze
     "imagine assuming provided providing pretend wish lest whether nearly almost hardly scarcely barely rarely "
     "seldom never can cannot assume conceivably purportedly theoretically ideally let likely say seemingly "
     "arguably doubtful doubtless evidently granted hopefully potentially reputedly "
+    "once whenever wherever "
     "android chrome excel firefox linux outlook safari slack reuters variety vogue punch".split())
 _AUTO_WRITTEN_WORD_RE = re.compile(
     rf"(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_TEXT_PART_WORDS}|{_AUTO_WRITTEN_VERB_WORDS}|"
@@ -13122,6 +13125,7 @@ _AUTO_SILENT_DELIVERY_START = re.compile(
     r"(?:making|saying|uttering)\s+(?:anything|a\s+(?:single\s+)?(?:noise|sound|thing|word)))|"
     rf"(?:without|never)\s+(?:(?:even|ever)\s+)?(?:opening|moving)\s+{_POSSESSIVE}\s+(?:lips|mouth)|"
     rf"(?:and\s+)?{_POSSESSIVE}\s+(?:lips|mouth)\s+never\s+(?:moved|moving|opened|opening)|"
+    rf"(?:but\s+)?not\s+(?:in|with)\s+{_POSSESSIVE}\s+voice(?=\s*[.!?…]?\s*$)|"
     r"mouthing\s+(?:it|the\s+words)|using\s+gestures?|"
     r"by\s+(?:blinking|flashing\s+a\s+light|(?:raising|holding\s+up)\s+(?:a|one|two|three|four|five)\s+fingers?|"
     rf"shaking\s+{_POSSESSIVE}\s+head))\b",
@@ -13187,6 +13191,10 @@ _AUTO_ALOUD_PHRASE = re.compile(
     r"(?!(?:0|and|as|because|but|few|if|neither|never|no|nobody|none|nor|not|nowhere|only|or|so|than|that|though|unless|until|"
     r"when|which|while|without|yet|zero)\b)[\w’'-]+)){0,8}(?:\s*(?P<stop>[.!?…]|$))?", re.I)
 _AUTO_HEDGE_ADVERB = "|".join(_AUTO_UNCERTAIN_ADVERBS.split())
+_AUTO_HEDGE_ASIDE_VERB = (
+    r"(?:appears?|appeared|believes?|believed|claims?|claimed|guess(?:ed|es)?|hope[ds]?|"
+    r"imagine[ds]?|seems?|seemed|suppose[ds]?|thinks?|thought)"
+)
 _AUTO_UNCONFIRMED_READ = re.compile(
     rf"\b(?:{_AUTO_HEDGE_ADVERB}|but\b(?!\s+only\s+(?:once|twice)\b)|"
     r"if|in\s+(?:principle|theory)|or\s+(?:so|(?:was|were|is|are)\s+(?:it|they))|"
@@ -13199,21 +13207,46 @@ _AUTO_UNCONFIRMED_READ = re.compile(
 # A comment right after the clause can take it back: "or did it?", "it seemed", "unless it was the wind".
 # "Or rather" and "if only faintly" keep it.
 _AUTO_UNCERTAIN_ASIDE = re.compile(
-    rf"\s*(?:or\b(?!\s+(?:even|rather)\b)|if\b(?!\s+(?:only|you)\b)|unless\b|not\s+that\b|though\s+(?:no|nobody)\b|"
+    rf"\s*(?:or\b(?!\s+(?:even|rather)\b)|if\b(?!\s+(?:only|you)\b)|unless\b|not\s+that\b|"
+    r"though\s+(?:no\s+(?:sound|voice|word)|(?:nobody|no\s+one)\s+(?:had\s+)?(?:called|cried|made|said|spoke|spoken))\b|"
     r"(?:is|are|was|were|do|does|did|has|had|would|could)(?:n[’']t)?\s+(?:he|i|it|she|that|there|they|we|you)\b|"
-    rf"(?:{_AUTO_HEDGE_ADVERB}|(?:he|i|it|she|they|we|you)\s+[\w’'-]+)(?=\s*[,!.?…]|\s*$))", re.I)
-_AUTO_QUALIFIER_BOUNDARY = re.compile(r"[,;:—–…]|--|\b(?=(?:and|but|if|only|or|then|when|while)\b)", re.I)
+    rf"(?:(?:then\s+again\s*,\s*)?(?:{_AUTO_HEDGE_ADVERB})|"
+    rf"(?:he|i|it|she|they|we|you)\s+{_AUTO_HEDGE_ASIDE_VERB})(?=\s*[,!.?…]|\s*$))", re.I)
+# "As if she meant it", "even if nobody heard", and "once or twice" doubt nothing.
+_AUTO_QUALIFIER_BOUNDARY = re.compile(
+    r"[,;:—–…]|--|\b(?=(?:and|but|only|then)\b)|(?<!\bas\s)(?<!\beven\s)\b(?=if\b)|"
+    r"\b(?=or\s+(?:not|so|thought|imagined|is|are|was|were|do|does|did|has|had|would|could)\b)", re.I)
 _AUTO_NEXT_CLAUSE = re.compile(r"\s(?:and|as|before|but|until|when|while)\b", re.I)
-_AUTO_FURTHER_CLAUSE = re.compile(r"\s*(?:and|but|then|when|while)\b", re.I)
+_AUTO_FURTHER_CLAUSE = re.compile(r"\s*(?:and|but|then)\b", re.I)
+_AUTO_JOINED_MANNER = re.compile(r"\s*(?:and|but)\s+", re.I)
+_AUTO_CLAUSE_STOP = re.compile(r"\s*(?:[,.;:!?…—–]|$)")
+_AUTO_SAME_DELIVERY = re.compile(
+    r"\s*(?:(?:and|but)\s+)?(?:(?:he|i|she|they|we|you)\s+)?(?:do|does|did)\s+(?:it|so)\s+",
+    re.I,
+)
+_AUTO_IMAGINED_PLACE = rf"(?:an?|the|{_POSSESSIVE})\s+(?:dreams?|head|imagination|mind)"
 _AUTO_IMAGINED_DELIVERY = re.compile(
-    rf"\s*(?:but\s+)?only\s+(?:in|inside)\s+(?:the|{_POSSESSIVE})\s+(?:dreams?|head|imagination|mind)\b", re.I)
+    r"\s*(?:(?:and|but)\s+)?(?:(?:it|that)\s+(?:is|was)\s+)?"
+    rf"(?:only\s+(?:to\s+(?:herself|himself|myself|ourselves|themselves|yourself|yourselves)\s*,\s*)?"
+    rf"(?:in|inside)\s+{_AUTO_IMAGINED_PLACE}\b"
+    rf"(?!\s+that\b)|(?:which|that)\s+never\s+(?:left|leaves)\s+{_AUTO_IMAGINED_PLACE}\b)", re.I)
+_AUTO_SPOKEN_PARTICIPLE = (
+    r"adding|barking|calling|crying|declaring|hissing|murmuring|saying(?!\s+(?:not|nothing)\b)|shouting|speaking|warning|whispering|yelling"
+)
+_AUTO_EXCLUSIVE_METHOD = re.compile(r"\s*(?:(?:,|--|[—–…])\s*)?(?:(?:and|but)\s+)?only\s+by\s+", re.I)
+_AUTO_SPOKEN_CHANNEL_PATTERN = "|".join(sorted(_AUTO_SPOKEN_CHANNEL))
+_AUTO_SPOKEN_METHOD = re.compile(
+    rf"(?:{_AUTO_SPOKEN_PARTICIPLE}|(?:the\s+)?(?:{_AUTO_SPOKEN_CHANNEL_PATTERN}))\b", re.I)
 # "Gave the order" does not say that anybody spoke. After a comma or dash, a new clause or a voice keeps it spoken.
 # "With a curt nod", "by lamp", and "signed and sealed" do not.
 _AUTO_SPOKEN_ASIDE = re.compile(
     r"\s*(?:,|--|[—–…])\s*(?:(?![\w\s])|(?!only\b)"
-    rf"(?:and|as|because|but|for|however|loud|so|then|until|when|which|while|who|{_AUTO_DELIVERY_ADVERB}|"
-    r"adding|calling|declaring|shouting|warning|not\s+(?:he|her|him|i|me|she|them|they|us|we|you)|saying\s+nothing\s+(?:else|more)|without\s+a\s+(?:sound|word)\s+(?:from|of)|"
-    rf"(?:by|over|through)\s+(?:the\s+)?(?:{'|'.join(sorted(_AUTO_SPOKEN_CHANNEL))})|"
+    r"(?:and|as|because|but|for|however|loud|so|then|until|when|which|while|who|"
+    # "Quickly raising a fist" and "just by lamp" name no voice.
+    rf"(?:{_AUTO_DELIVERY_ADVERB})(?!\s+(?:an?|by|with|(?!calling|declaring|shouting|warning)[\w’'-]+ing)\b)|"
+    rf"(?:(?:{_AUTO_DELIVERY_ADVERB})\s+)?(?:{_AUTO_SPOKEN_PARTICIPLE})|"
+    r"not\s+(?:he|her|him|i|me|she|them|they|us|we|you)|saying\s+nothing\s+(?:else|more)|without\s+a\s+(?:sound|word)\s+(?:from|of)|"
+    rf"(?:by|over|through)\s+(?:the\s+)?(?:{_AUTO_SPOKEN_CHANNEL_PATTERN})|"
     r"(?:[\w’'-]+\s+){0,2}(?:his|her|my|our|their|your)\s+voices?|(?:in|with)\s+(?:an?|his|her)\s+(?:[\w’'-]+\s+){0,2}(?:roar|shout|tone|voice|whisper))\b|"
     rf"(?:he|i|she|they|we|you|the\s+[\w’'-]+|(?-i:[A-Z])[\w’'-]*)\s+{_HISTORY_PAST_VERB}\b)", re.I)
 _AUTO_VOCATIVE_CLAUSE = re.compile(
@@ -13314,6 +13347,8 @@ def _is_auto_open_delivery(tail, *, named=True, audible=False):
     while True:
         if _AUTO_SILENT_DELIVERY_START.match(tail, pos):
             return False
+        if not audible and (method := _AUTO_EXCLUSIVE_METHOD.match(tail, pos)):
+            return bool(_AUTO_SPOKEN_METHOD.match(tail, method.end()))
         if nod := _AUTO_NOD_DELIVERY.match(tail, pos):
             if not audible:
                 return False
@@ -13374,13 +13409,27 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
         return False
     # A location or nod may come before a qualification. Stop at a later
     # action before its silence or uncertainty can change this event.
+    # "Nora gave the order as she always did, without a word": Nora is silent.
+    # "Nora heard the cry as he ran, without a sound": the cry is not.
+    heard = _AUTO_HEARD_LEAD.match(sentence)
+    issued = _AUTO_ISSUING_VERB.match(sentence)
     for boundary in _AUTO_QUALIFIER_BOUNDARY.finditer(tail):
         pos = boundary.end()
-        if (_AUTO_UNCERTAIN_ASIDE.match(tail, pos)
-                or noun not in _AUTO_MENTAL_NOUNS and (
-                    not _AUTO_NEXT_CLAUSE.search(tail[:boundary.start()]) and _AUTO_SILENT_DELIVERY_START.match(tail, pos)
-                    or _AUTO_IMAGINED_DELIVERY.match(tail, pos))):
+        in_next_clause = _AUTO_NEXT_CLAUSE.search(tail[:boundary.start()])
+        # "As she wondered if she should go" doubts the going.
+        if (boundary[0] or not in_next_clause) and _AUTO_UNCERTAIN_ASIDE.match(tail, pos):
             return False
+        if noun not in _AUTO_MENTAL_NOUNS:
+            same_delivery = _AUTO_SAME_DELIVERY.match(tail, pos)
+            manner = same_delivery.end() if same_delivery else pos
+            silent = (same_delivery or not (heard and in_next_clause)) and (
+                _AUTO_SILENT_DELIVERY_START.match(tail, manner)
+                # "But silently" ends the giving. "And silently they stopped" is about the others.
+                or issued and (joined := _AUTO_JOINED_MANNER.match(tail, pos))
+                and (manner2 := _AUTO_SILENT_DELIVERY_START.match(tail, joined.end()))
+                and _AUTO_CLAUSE_STOP.match(tail, manner2.end()))
+            if silent or _AUTO_IMAGINED_DELIVERY.match(tail, manner):
+                return False
         if _AUTO_FURTHER_CLAUSE.match(tail, pos):
             break
     if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS:
@@ -13405,7 +13454,6 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
     if noun == "voice" and not _AUTO_CLAUSE_SHAPED_BODY.search(body):
         return False
     # Rule 1a: heard lead with a clean audible tail.
-    heard = _AUTO_HEARD_LEAD.match(sentence)
     if (heard and _is_auto_plain_speaker_subject(heard["subject"])
             and not _AUTO_FIGURATIVE_VETO.search(tail)
             and (_AUTO_HEARD_RELATIVE.match(tail) or _is_auto_open_delivery(tail, audible=True))):
@@ -13426,9 +13474,8 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
                         tail[moved.end():], named=False, audible=noun not in _AUTO_DUAL_USE_NOUNS))
     # Rule 2: plain immediate animate/human subject + vocal/issuing verb.
     if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS:
-        issuing = _AUTO_ISSUING_VERB.match(sentence)
-        if (issuing and _is_auto_plain_speaker_subject(issuing["subject"])
-                and _is_auto_open_delivery(tail, audible=noun not in _AUTO_DUAL_USE_NOUNS or issuing["unspecified"] is None)):
+        if (issued and _is_auto_plain_speaker_subject(issued["subject"])
+                and _is_auto_open_delivery(tail, audible=noun not in _AUTO_DUAL_USE_NOUNS or issued["unspecified"] is None)):
             return True
     return False
 
