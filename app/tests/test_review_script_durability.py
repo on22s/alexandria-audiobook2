@@ -16,10 +16,10 @@ from unittest.mock import patch
 from hypothesis import example, given, strategies as st
 
 import core
-import review_checkpoint
+import cliff_review_checkpoint
 import review_script
-import review_source_order
-import speaker_dedupe
+import cliff_review_source_order
+import cliff_speaker_dedupe
 import voice_config_store
 from tests.refactor_patch_helpers import patch_family
 import tests.hypothesis_profile  # noqa: F401 - activates shared CI profile
@@ -65,7 +65,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
                     name = _target_name_for_platform(root, requested)
                     target = root / name
                     payload = f'{{"len": {len(name)}}}'.encode("utf-8")
-                    review_source_order._atomic_write_bytes(str(target), payload)
+                    cliff_review_source_order._atomic_write_bytes(str(target), payload)
                     self.assertEqual(payload, target.read_bytes())
 
             self.assertEqual(2, len(seen_temp_names))
@@ -82,7 +82,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             payloads = [f'{{"worker": {idx}, "pad": "{idx:04d}"}}'.encode("utf-8") for idx in range(24)]
 
             def write_one(data):
-                review_source_order._atomic_write_bytes(str(target), data)
+                cliff_review_source_order._atomic_write_bytes(str(target), data)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 futures = [pool.submit(write_one, data) for data in payloads]
@@ -99,7 +99,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             target.write_bytes(b"original")
             with patch.object(review_script.os, "replace", side_effect=OSError(errno.ENOSPC, "disk full")):
                 with self.assertRaisesRegex(OSError, "disk full"):
-                    review_source_order._atomic_write_bytes(str(target), b"new")
+                    cliff_review_source_order._atomic_write_bytes(str(target), b"new")
             self.assertEqual(b"original", target.read_bytes())
             self.assertEqual(["fail.json"], [p.name for p in root.iterdir()])
 
@@ -109,7 +109,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             target = root / "fsync_fail.json"
             with patch.object(review_script.os, "fsync", side_effect=OSError(errno.EIO, "fsync failed")):
                 with self.assertRaisesRegex(OSError, "fsync failed"):
-                    review_source_order._atomic_write_bytes(str(target), b"new")
+                    cliff_review_source_order._atomic_write_bytes(str(target), b"new")
             self.assertFalse(target.exists())
             self.assertEqual([], list(root.iterdir()))
 
@@ -118,7 +118,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             root = Path(tmp)
             target = root / "write_fail.json"
             with self.assertRaises(TypeError):
-                review_source_order._atomic_write_bytes(str(target), "not-bytes")
+                cliff_review_source_order._atomic_write_bytes(str(target), "not-bytes")
             self.assertFalse(target.exists())
             self.assertEqual([], list(root.iterdir()))
 
@@ -137,7 +137,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             with patch.object(review_script.os, "fdopen", side_effect=OSError("fdopen failed")), \
                     patch.object(review_script.os, "close", side_effect=fail_close):
                 with self.assertRaisesRegex(OSError, "fdopen failed"):
-                    review_source_order._atomic_write_bytes(str(target), b"data")
+                    cliff_review_source_order._atomic_write_bytes(str(target), b"data")
 
             self.assertEqual(1, len(closed))
             self.assertFalse(target.exists())
@@ -150,7 +150,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             with patch.object(review_script.os, "replace", side_effect=OSError("primary error")), \
                     patch.object(review_script.os, "unlink", side_effect=OSError("unlink failed")) as mock_unlink:
                 with self.assertRaisesRegex(OSError, "primary error"):
-                    review_source_order._atomic_write_bytes(str(target), b"data")
+                    cliff_review_source_order._atomic_write_bytes(str(target), b"data")
             mock_unlink.assert_called_once()
 
     def test_parent_directory_fsync_runs_with_o_directory_and_closes_fd(self):
@@ -218,7 +218,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
                     patch.object(review_script.os, "replace", side_effect=spy_replace), \
                     patch.object(review_script.os, "close", side_effect=spy_close), \
                     patch.object(review_script.os, "unlink") as mock_unlink:
-                review_source_order._atomic_write_bytes(str(target), b'{"ok":true}')
+                cliff_review_source_order._atomic_write_bytes(str(target), b'{"ok":true}')
 
             mock_unlink.assert_not_called()
             self.assertEqual(b'{"ok":true}', target.read_bytes())
@@ -266,7 +266,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
                     patch.object(review_script.os, "open", side_effect=fake_open), \
                     patch.object(review_script.os, "fsync", side_effect=fake_fsync), \
                     patch.object(review_script.os, "close", side_effect=fake_close):
-                review_source_order._atomic_write_bytes(str(target), b"payload")
+                cliff_review_source_order._atomic_write_bytes(str(target), b"payload")
 
             self.assertEqual(b"payload", target.read_bytes())
             self.assertEqual([fake_dir_fd], closed)
@@ -277,7 +277,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
                     patch.object(review_script.os, "open", return_value=0), \
                     patch.object(review_script.os, "fsync", side_effect=zero_synced.append), \
                     patch.object(review_script.os, "close", side_effect=zero_closed.append):
-                review_source_order._fsync_directory(str(root))
+                cliff_review_source_order._fsync_directory(str(root))
             self.assertEqual([0], zero_synced)
             self.assertEqual([0], zero_closed)
 
@@ -299,7 +299,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
 
             with patch.object(review_script.os, "name", "posix"), \
                     patch.object(review_script.os, "open", side_effect=fail_dir_open):
-                review_source_order._atomic_write_bytes(str(target1), b"one")
+                cliff_review_source_order._atomic_write_bytes(str(target1), b"one")
             self.assertEqual(1, len(dir_open_calls))
             self.assertEqual(b"one", target1.read_bytes())
 
@@ -327,7 +327,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
                     patch.object(review_script.os, "open", side_effect=open_fake_dir), \
                     patch.object(review_script.os, "fsync", side_effect=fake_fsync), \
                     patch.object(review_script.os, "close", side_effect=fail_dir_close):
-                review_source_order._atomic_write_bytes(str(target2), b"two")
+                cliff_review_source_order._atomic_write_bytes(str(target2), b"two")
             self.assertEqual([fake_dir_fd], dir_close_calls)
             self.assertEqual(b"two", target2.read_bytes())
 
@@ -344,7 +344,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
 
             with patch.object(review_script.os, "name", "nt"), \
                     patch.object(review_script.os, "open", side_effect=reject_dir_open):
-                review_source_order._atomic_write_bytes(str(target), b"win")
+                cliff_review_source_order._atomic_write_bytes(str(target), b"win")
             self.assertEqual(b"win", target.read_bytes())
 
     def test_atomic_write_bytes_handles_bare_filename_in_cwd(self):
@@ -368,7 +368,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
                 os.chdir(tmp)
                 with patch.object(review_script.os, "open", side_effect=spy_open), \
                         patch.object(review_script.os, "fsync", side_effect=spy_fsync):
-                    review_source_order._atomic_write_bytes("bare.json", b"bare-payload")
+                    cliff_review_source_order._atomic_write_bytes("bare.json", b"bare-payload")
             finally:
                 os.chdir(old_cwd)
             self.assertEqual(b"bare-payload", (Path(tmp) / "bare.json").read_bytes())
@@ -388,7 +388,7 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             root = Path(tmp)
             name = _target_name_for_platform(root, length)
             target = root / name
-            review_source_order._atomic_write_bytes(str(target), payload)
+            cliff_review_source_order._atomic_write_bytes(str(target), payload)
             self.assertEqual(payload, target.read_bytes())
             self.assertEqual([name], [p.name for p in root.iterdir()])
 
@@ -416,7 +416,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             # RecursionError from fingerprint calculation also degrades to None
             valid = root / "valid.json"
             valid.write_text('[{"speaker":"NARRATOR","text":"hi","instruct":""}]', encoding="utf-8")
-            with patch_family((review_source_order, review_checkpoint), "get_review_entries_fingerprint", side_effect=RecursionError("fp")):
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint), "get_review_entries_fingerprint", side_effect=RecursionError("fp")):
                 self.assertIsNone(review_script.get_coherent_output_snapshot(str(valid)))
 
     def test_get_coherent_output_snapshot_preserves_bom_rejection_on_output(self):
@@ -445,7 +445,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                 {"speaker": "BOB", "text": "Yo.", "instruct": ""},
             ]
             staging = {}
-            with patch.object(speaker_dedupe, "call_llm_for_object", return_value={}), \
+            with patch.object(cliff_speaker_dedupe, "call_llm_for_object", return_value={}), \
                     patch("project_scope_files.capture_scope_file", return_value=({}, DEEP_OBJ.encode("utf-8"))):
                 with self.assertRaisesRegex(ValueError, "Invalid alias registry"):
                     review_script.dedupe_speakers(
@@ -463,7 +463,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                     {"speaker": "BOB", "text": "Yo.", "instruct": ""},
                 ]
                 staging = {} if use_staging else None
-                with patch.object(speaker_dedupe, "call_llm_for_object", return_value={}):
+                with patch.object(cliff_speaker_dedupe, "call_llm_for_object", return_value={}):
                     mapping, renamed, changes = review_script.dedupe_speakers(
                         None, "m", entries, registry_path=str(reg), registry_staging=staging
                     )
@@ -489,7 +489,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                 {"speaker": variant, "text": "Hello.", "instruct": ""},
                 {"speaker": "OTHER", "text": "Hi.", "instruct": ""},
             ]
-            with patch.object(speaker_dedupe, "call_llm_for_object", return_value={}):
+            with patch.object(cliff_speaker_dedupe, "call_llm_for_object", return_value={}):
                 mapping, renamed, _changes = review_script.dedupe_speakers(
                     None, "m", entries, registry_path=str(reg)
                 )
@@ -616,7 +616,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                     observed_output_bytes=inp_bytes,
                 )
             with patch.object(
-                review_source_order,
+                cliff_review_source_order,
                 "load_generation_checkpoint_document",
                 side_effect=RecursionError("deep ckpt"),
             ):
@@ -659,7 +659,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                 return real_validate(*args, **kwargs)
 
             over_limit_arr = "[" * (review_script.MAX_REVIEW_JSON_DEPTH + 1) + "0" + "]" * (review_script.MAX_REVIEW_JSON_DEPTH + 1)
-            with patch.object(review_checkpoint, "is_review_checkpoint_evidence_valid", side_effect=spy_validate):
+            with patch.object(cliff_review_checkpoint, "is_review_checkpoint_evidence_valid", side_effect=spy_validate):
                 for bad_bytes in (
                     DEEP_ARR.encode("utf-8"),
                     over_limit_arr.encode("utf-8"),
@@ -673,19 +673,19 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             # Python 3.10 and Python 3.14 (where json.load parses depth 1500).
             small_ckpt = root / "small_ckpt.json"
             small_ckpt.write_text('{"a": [1]}', encoding="utf-8")
-            self.assertEqual({"a": [1]}, review_source_order._load_bounded_checkpoint_document(str(small_ckpt), limit=2))
+            self.assertEqual({"a": [1]}, cliff_review_source_order._load_bounded_checkpoint_document(str(small_ckpt), limit=2))
             small_ckpt.write_text('{"a": [[1]]}', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "maximum supported depth"):
-                review_source_order._load_bounded_checkpoint_document(str(small_ckpt), limit=2)
+                cliff_review_source_order._load_bounded_checkpoint_document(str(small_ckpt), limit=2)
 
             # A script at the limit must keep a checkpoint that can be resumed.
             limit = review_script.MAX_REVIEW_JSON_DEPTH
             at_limit = "[" * limit + "0" + "]" * limit
             small_ckpt.write_text('{"all_corrected":' + at_limit + "}", encoding="utf-8")
-            self.assertIn("all_corrected", review_source_order._load_bounded_checkpoint_document(str(small_ckpt)))
+            self.assertIn("all_corrected", cliff_review_source_order._load_bounded_checkpoint_document(str(small_ckpt)))
             small_ckpt.write_text('{"all_corrected":[' + at_limit + "]}", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "maximum supported depth"):
-                review_source_order._load_bounded_checkpoint_document(str(small_ckpt))
+                cliff_review_source_order._load_bounded_checkpoint_document(str(small_ckpt))
 
             deep_extra = "[" * 1500 + "0" + "]" * 1500
             out.write_text(json.dumps(rows), encoding="utf-8")
@@ -703,7 +703,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             )
             ckpt.write_text(deep_ckpt_text, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "maximum supported depth"):
-                review_source_order._load_bounded_checkpoint_document(str(ckpt))
+                cliff_review_source_order._load_bounded_checkpoint_document(str(ckpt))
             self.assertIsNone(review_script.get_verified_checkpoint(str(out), "e", src_sha, deep_out_sha))
             self.assertIsNone(review_script.load_checkpoint(str(out), 1, 1, 0, rows, execution_sha256="e"))
             matching_fact = {
@@ -717,7 +717,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                 "entries_before": 1,
                 "entries_after": 1,
             }
-            with patch.object(review_checkpoint, "get_durable_review_fact", return_value=matching_fact):
+            with patch.object(cliff_review_checkpoint, "get_durable_review_fact", return_value=matching_fact):
                 matched_deep, *_ = review_script.get_reusable_review_completion(
                     str(out), str(out), src_sha, deep_out_sha, "e", (), "forward", {}
                 )
@@ -725,7 +725,7 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
 
             # get_reusable_review_completion handles RecursionError from checkpoint load
             with patch.object(
-                review_source_order,
+                cliff_review_source_order,
                 "load_generation_checkpoint_document",
                 side_effect=RecursionError("deep ckpt"),
             ):

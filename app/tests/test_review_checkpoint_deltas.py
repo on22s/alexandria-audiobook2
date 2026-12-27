@@ -10,10 +10,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import review_checkpoint
+import cliff_review_checkpoint
 import review_script as review
-import review_source_order
-import speaker_dedupe
+import cliff_review_source_order
+import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
 import generation_checkpoint_deltas as deltas
 from routers import editor, scripts_library
@@ -82,9 +82,9 @@ class ReviewCheckpointDeltaTests(unittest.TestCase):
                     serialized += len(change.get('entries', change.get('value', [])))
                 return atomic_json_write(data, path, *args, **kwargs)
 
-            with patch_family((review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write', side_effect=capture), \
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=capture), \
                  patch.object(deltas, 'atomic_json_write', side_effect=capture), \
-                 patch_family((review, review_source_order, review_checkpoint), '_entries_fingerprint', return_value='source'):
+                 patch_family((review, cliff_review_source_order, cliff_review_checkpoint), '_entries_fingerprint', return_value='source'):
                 for batch in range(1, 21):
                     corrected.extend({'speaker': 'ANN', 'text': f'証拠 {i}', 'instruct': 'Plain.'}
                                      for i in range((batch - 1) * 10, batch * 10))
@@ -135,7 +135,7 @@ class ReviewCheckpointDeltaTests(unittest.TestCase):
             rows = [{'speaker': 'ANN', 'text': str(i)} for i in range(20)]
             save(output, rows[:10], 1, writer)
             save(output, rows, 2, writer, failed=[2])
-            with patch_family((review, review_source_order, review_checkpoint), '_entries_fingerprint', return_value='source'):
+            with patch_family((review, cliff_review_source_order, cliff_review_checkpoint), '_entries_fingerprint', return_value='source'):
                 resumed = review.load_checkpoint(str(output), 20, 10, 0, rows)
             self.assertEqual(rows[:10], resumed['all_corrected'])
             self.assertEqual(1, resumed['completed_batches'])
@@ -232,7 +232,7 @@ class ReviewCheckpointDeltaTests(unittest.TestCase):
             data = json.loads(record.read_text());data['sha256'] = 'tampered'
             record.write_text(json.dumps(data))
             before = record.read_bytes()
-            with patch_family((review, review_source_order, review_checkpoint), '_entries_fingerprint', return_value='source'):
+            with patch_family((review, cliff_review_source_order, cliff_review_checkpoint), '_entries_fingerprint', return_value='source'):
                 self.assertIsNone(review.load_checkpoint(str(output), 20, 10, 0, []))
             self.assertIsNone(editor._summarize_review_checkpoint(str(path)))
             self.assertEqual(before, record.read_bytes())
@@ -274,7 +274,7 @@ class ReviewResumeCoordinateTests(unittest.TestCase):
                 with contextlib.ExitStack() as stack:
                     for name, value in [('get_runtime_data_dir', tmp), ('load_app_config', {'generation': {'review_batch_size': 2}, 'llm_mode': 'remote'}), ('get_active_llm_config', {'model_name': 'fixture'}), ('ensure_ideal_settings', (True, {}, 'fixture')), ('make_run_client', object()), ('ensure_cached_or_benchmarked_concurrency', 1), ('get_current_status', {'loaded': False})]:
                         stack.enter_context(patch.object(review, name, return_value=value))
-                    stack.enter_context(patch_family((review, review_checkpoint), 'get_completed_review_fingerprint', return_value='fixture'))
+                    stack.enter_context(patch_family((review, cliff_review_checkpoint), 'get_completed_review_fingerprint', return_value='fixture'))
                     stack.enter_context(patch.object(review, 'get_vram_usage', return_value=(50, 100)))
                     run = stack.enter_context(patch.object(review, 'review_batch', side_effect=lambda client, model, batch, *args, **kwargs: batch))
                     stack.enter_context(patch.object(review, 'save_checkpoint', side_effect=save_and_read))

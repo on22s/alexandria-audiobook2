@@ -1707,7 +1707,7 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
     def test_review_dedupe_merges_a_fold_pair_in_both_directions(self):
         from unittest import mock
         import review_script
-        import speaker_dedupe
+        import cliff_speaker_dedupe
         for index, alias, canonical in (
                 (0, "JOSÉ", "JOSE"), (1, "JOSE", "JOSÉ")):
             with self.subTest(alias=alias, canonical=canonical):
@@ -1715,7 +1715,7 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
                            {"speaker": "JOSE", "text": "Good morning to you."},
                            {"speaker": "ALICE", "text": "Hi."}]
                 with contextlib.redirect_stdout(io.StringIO()), \
-                        mock.patch.object(speaker_dedupe, "call_llm_for_object",
+                        mock.patch.object(cliff_speaker_dedupe, "call_llm_for_object",
                                           return_value={alias: canonical}):
                     mapping, renamed, changes = review_script.dedupe_speakers(
                         None, "CPU stand-in", entries)
@@ -1896,11 +1896,11 @@ class SilentLabelSiteBranchTests(unittest.TestCase):
     def test_review_dedupe_drops_a_silent_only_alias_target(self):
         from unittest import mock
         import review_script
-        import speaker_dedupe
+        import cliff_speaker_dedupe
         entries = [{"speaker": "ALICE", "text": "Hello."},
                    {"speaker": "BOB", "text": "Hi."}]
         with contextlib.redirect_stdout(io.StringIO()), \
-                mock.patch.object(speaker_dedupe, "call_llm_for_object",
+                mock.patch.object(cliff_speaker_dedupe, "call_llm_for_object",
                                   return_value={"ALICE": "\u200b"}):
             mapping, renamed, changes = review_script.dedupe_speakers(
                 None, "CPU stand-in", entries)
@@ -1909,8 +1909,8 @@ class SilentLabelSiteBranchTests(unittest.TestCase):
         self.assertEqual([], changes)
 
     def test_speaker_samples_drop_a_silent_only_speaker(self):
-        import speaker_dedupe
-        samples = speaker_dedupe._collect_speaker_samples([
+        import cliff_speaker_dedupe
+        samples = cliff_speaker_dedupe._collect_speaker_samples([
             {"speaker": "\u200b", "text": "Hidden."},
             {"speaker": "ALICE", "text": "Hello."},
         ])
@@ -2086,8 +2086,8 @@ class UnifiedSpeakerEmptinessTests(unittest.TestCase):
                 self.assertFalse(field_report["passed"])
                 self.assertIn("invalid_field",
                               [f["code"] for f in field_report["findings"]])
-                import speaker_dedupe
-                samples = speaker_dedupe._collect_speaker_samples([
+                import cliff_speaker_dedupe
+                samples = cliff_speaker_dedupe._collect_speaker_samples([
                     {"speaker": label, "text": "Hidden."},
                     {"speaker": "ALICE", "text": "Hello."},
                 ])

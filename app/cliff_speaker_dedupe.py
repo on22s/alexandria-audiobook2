@@ -1,6 +1,6 @@
 """Speaker deduplication and voice_config remapping helpers for script review.
 
-Third layer of the review_script split (#4261); depends on review_source_order and review_checkpoint.
+Third layer of the review_script split (#4261); depends on cliff_review_source_order and cliff_review_checkpoint.
 """
 import errno
 import os
@@ -31,8 +31,8 @@ from speaker_identity import (
 from review_startup import record_failure, get_safe_file_name, get_safe_error
 from bracket_roles import is_bracket_system_row
 
-from review_source_order import _loads_bounded_json
-from review_checkpoint import SPEAKER_DEDUPE_SYSTEM_PROMPT
+from cliff_review_source_order import _loads_bounded_json
+from cliff_review_checkpoint import SPEAKER_DEDUPE_SYSTEM_PROMPT
 
 
 def _collect_speaker_samples(entries, max_per_speaker=4):

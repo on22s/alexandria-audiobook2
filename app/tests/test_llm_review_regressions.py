@@ -12,7 +12,7 @@ import tempfile
 import generate_script
 import core
 import review_script
-import speaker_dedupe
+import cliff_speaker_dedupe
 from lmstudio_settings import (get_effective_max_tokens, get_next_retry_max_tokens,
                                TokenBudgetError)
 
@@ -1960,7 +1960,7 @@ class ReviewAliasPublicationSafetyTests(unittest.TestCase):
                     with review_script.file_lock(str(path)):
                         review_script.atomic_json_write(late,str(path))
                     return proposal
-                with patch.object(speaker_dedupe,'call_llm_for_object',side_effect=response):
+                with patch.object(cliff_speaker_dedupe,'call_llm_for_object',side_effect=response):
                     mapping,count,changes=review_script.dedupe_speakers(object(),'fixture',entries,registry_path=str(path))
                 self.assertEqual(expected_file,json.loads(path.read_text()))
                 self.assertEqual(expected_map,mapping)
@@ -1978,7 +1978,7 @@ class ReviewAliasPublicationSafetyTests(unittest.TestCase):
                     def response(*args,**kwargs):
                         path.write_bytes(raw)
                         return {'ALICE':'BETTY'}
-                    with patch.object(speaker_dedupe,'call_llm_for_object',side_effect=response) as model:
+                    with patch.object(cliff_speaker_dedupe,'call_llm_for_object',side_effect=response) as model:
                         with self.assertRaises(ValueError):
                             review_script.dedupe_speakers(object(),'fixture',entries,registry_path=str(path))
                     self.assertEqual(raw,path.read_bytes())
@@ -1993,7 +1993,7 @@ class ReviewAliasPublicationSafetyTests(unittest.TestCase):
                 ({'ALICE':'BETTY','BETTY':'HUMAN ROOT'},{},{'ALICE':'HUMAN ROOT','BETTY':'HUMAN ROOT'})):
             with self.subTest(initial=initial),tempfile.TemporaryDirectory() as tmp:
                 path=Path(tmp,'aliases.json');raw=json.dumps(initial,indent=3).encode();path.write_bytes(raw)
-                with patch.object(speaker_dedupe,'call_llm_for_object',return_value=proposal):
+                with patch.object(cliff_speaker_dedupe,'call_llm_for_object',return_value=proposal):
                     mapping,_,_=review_script.dedupe_speakers(object(),'fixture',entries,registry_path=str(path))
                 self.assertEqual(expected,mapping)
                 saved=json.loads(path.read_text())
@@ -2002,5 +2002,5 @@ class ReviewAliasPublicationSafetyTests(unittest.TestCase):
 
     def test_normalized_conflicting_model_proposals_do_not_choose_a_winner(self):
         entries=[{'speaker':name,'text':'A line of dialogue.'} for name in ('ALICE','BETTY','CAROL')]
-        with patch.object(speaker_dedupe,'call_llm_for_object',return_value={'ALICE':'BETTY','alice':'CAROL'}):
+        with patch.object(cliff_speaker_dedupe,'call_llm_for_object',return_value={'ALICE':'BETTY','alice':'CAROL'}):
             self.assertEqual(({},0,[]),review_script.dedupe_speakers(object(),'fixture',entries))

@@ -195,12 +195,12 @@ class SavedPublicationSourceTests(unittest.TestCase):
 
     def test_dedupe_stages_new_alias_without_writing_before_publication(self):
         import review_script as review
-        import speaker_dedupe
+        import cliff_speaker_dedupe
         with self.fixture() as (root, client):
             registry = root/'character_aliases.json'; registry.write_bytes(b'{}')
             entries = [{'speaker':'ALICE','text':'One line.'}, {'speaker':'BETTY','text':'Another line.'}]
             stage = {}
-            with patch.object(speaker_dedupe, 'call_llm_for_object', return_value={'ALICE':'BETTY'}):
+            with patch.object(cliff_speaker_dedupe, 'call_llm_for_object', return_value={'ALICE':'BETTY'}):
                 mapping, count, changes = review.dedupe_speakers(
                     object(), 'fixture', entries, registry_path=str(registry), registry_staging=stage)
             self.assertEqual({'ALICE':'BETTY'}, mapping)

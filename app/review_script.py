@@ -105,7 +105,7 @@ from review_startup import (
 )
 from bracket_roles import SYSTEM_SPEAKER, is_bracket_system_row
 
-from review_source_order import (
+from cliff_review_source_order import (
     MAX_REVIEW_JSON_DEPTH,
     MAX_REVIEW_SAVED_SOURCE_HOPS,
     REVIEW_ANNOTATION_SCHEMA,
@@ -145,7 +145,7 @@ from review_source_order import (
     normalize_text,
     verify_review_source_spans,
 )
-from review_checkpoint import (
+from cliff_review_checkpoint import (
     CONTEXT_CHAR_MAX,
     CONTEXT_ENTRY_MAX,
     CONTEXT_MODE_CHARS,
@@ -183,7 +183,7 @@ from review_checkpoint import (
     publish_standalone_review,
     save_checkpoint,
 )
-from speaker_dedupe import (
+from cliff_speaker_dedupe import (
     DedupeResult,
     _is_voice_usable,
     _remap_voice_config,

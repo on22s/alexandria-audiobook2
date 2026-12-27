@@ -1,6 +1,6 @@
 """Review checkpointing, fingerprints, accounting, and standalone publication.
 
-Second layer of the review_script split (#4261); depends only on review_source_order.
+Second layer of the review_script split (#4261); depends only on cliff_review_source_order.
 """
 import errno
 import os
@@ -43,7 +43,7 @@ from utils import file_lock, atomic_json_write
 from review_startup import record_failure, get_safe_file_name, get_safe_error
 from bracket_roles import BRACKET_ROLE_FIELD
 
-from review_source_order import (
+from cliff_review_source_order import (
     _atomic_write_bytes,
     _checkpoint_path,
     _entries_fingerprint,

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import core
-import review_checkpoint
+import cliff_review_checkpoint
 import review_script as review
 from tests.refactor_patch_helpers import patch_family
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
@@ -45,7 +45,7 @@ class ReviewAccountingTests(unittest.TestCase):
                                 ('make_run_client', client),
                                 ('get_current_status', {'loaded': False}), ('is_llm_on_this_gpu', False)]:
                 stack.enter_context(patch.object(review, name, return_value=value))
-            stack.enter_context(patch_family((review, review_checkpoint),
+            stack.enter_context(patch_family((review, cliff_review_checkpoint),
                                              'get_completed_review_fingerprint', return_value='fixture'))
             stack.enter_context(patch.object(review, 'ensure_cached_or_benchmarked_concurrency',
                 side_effect=benchmark if benchmark else lambda *a, **kw: concurrency))

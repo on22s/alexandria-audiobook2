@@ -13,7 +13,7 @@ import completed_review_receipt as receipts
 import core
 import generate_script
 import review_script as review
-import review_source_order
+import cliff_review_source_order
 from tests.refactor_patch_helpers import patch_family
 
 
@@ -67,7 +67,7 @@ class DirectionalResumeTests(unittest.TestCase):
                                              return_value=({}, 0, [])))
             stack.enter_context(patch.object(review, 'merge_consecutive_narrators',
                                              side_effect=lambda rows, **kw: (rows, 0)))
-            stack.enter_context(patch_family((review, review_source_order), 'ensure_review_not_cancelled', return_value=None))
+            stack.enter_context(patch_family((review, cliff_review_source_order), 'ensure_review_not_cancelled', return_value=None))
             stack.enter_context(patch.object(__import__('sys'), 'argv', argv))
             review.main()
         return out.getvalue() if out is not None else ''

@@ -13,10 +13,10 @@ from unittest.mock import patch
 
 from dialogue_spans import mark_entries, _normalize
 from generate_script import LLMGenParams
-import review_checkpoint
+import cliff_review_checkpoint
 import review_script as review
-import review_source_order
-import speaker_dedupe
+import cliff_review_source_order
+import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
 from script_selection_binding import make_script_selection_binding
 from book_state_transaction import get_book_operation_token
@@ -215,7 +215,7 @@ class ReviewSourceSpanTests(unittest.TestCase):
             # Recreate the historical receipt that a child-selected witness
             # would have published, then check the corrected code refuses it
             # even when the reply only edits annotations.
-            with patch_family((review, review_source_order), 'get_review_source_snapshot',
+            with patch_family((review, cliff_review_source_order), 'get_review_source_snapshot',
                               return_value={**parent_snapshot, 'text': laundered}):
                 with self.cli(directory, client):
                     review.main()
@@ -704,7 +704,7 @@ class ReviewSourceSpanTests(unittest.TestCase):
                                     if key != 'review_source_sha256'}
                         identity['algorithm'] = 11
                         return fingerprint_identity(identity)
-                    with patch.object(review_checkpoint, 'get_run_fingerprint_identity', side_effect=legacy_identity):
+                    with patch.object(cliff_review_checkpoint, 'get_run_fingerprint_identity', side_effect=legacy_identity):
                         review.main()
                     self.assertEqual(1, len(calls))
                     receipt_path = Path(str(script) + '.review_completed.json')
@@ -764,7 +764,7 @@ class ReviewSourceSpanTests(unittest.TestCase):
                         if version == 11:
                             identity.pop('review_source_sha256', None)
                         return fingerprint_identity(identity)
-                    with patch.object(review_checkpoint, 'get_run_fingerprint_identity', side_effect=legacy_identity):
+                    with patch.object(cliff_review_checkpoint, 'get_run_fingerprint_identity', side_effect=legacy_identity):
                         review.main()
                     self.assertEqual(1, len(calls))
                     review.main()
@@ -961,7 +961,7 @@ class ReviewSourceSpanTests(unittest.TestCase):
                 client, calls = client_for([(context, 'stop'), *((REPLY, 'stop'),) * 3])
                 with self.cli(directory, client, script=None if loaded else saved), \
                         patch.multiple('core', BASE_DIR=str(app_dir), ROOT_DIR=directory), \
-                        patch_family((review, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure') as diagnostic:
+                        patch_family((review, cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'record_failure') as diagnostic:
                     review.sys.argv.extend(['--context-window', '1'])
                     review.main()
                 diagnostic.assert_not_called()

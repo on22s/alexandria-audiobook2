@@ -32,9 +32,9 @@ def _base_python():
 class WindowsHeadlessCleanupEscalationTests(unittest.TestCase):
     def _cancel_review_tree(self, cooperative, fail_force=False):
         import core
-        import review_checkpoint
+        import cliff_review_checkpoint
         import review_script as review
-        import review_source_order
+        import cliff_review_source_order
         from tests.refactor_patch_helpers import patch_family
         from windows_subprocess_job import WindowsSubprocessJob
         with tempfile.TemporaryDirectory() as temporary:
@@ -139,7 +139,7 @@ class WindowsHeadlessCleanupEscalationTests(unittest.TestCase):
                     if not fail_force:
                         self.assertIn('force-terminated', '\n'.join(state['logs']))
                 self.assertEqual(before, {path: path.read_bytes() for path in before})
-                with patch_family((review, review_source_order, review_checkpoint), '_entries_fingerprint', return_value='source'):
+                with patch_family((review, cliff_review_source_order, cliff_review_checkpoint), '_entries_fingerprint', return_value='source'):
                     resumed = review.load_checkpoint(str(output), 2, 1, 0, rows)
                 self.assertEqual(1, resumed['completed_batches'])
                 self.assertEqual(rows, resumed['all_corrected'])

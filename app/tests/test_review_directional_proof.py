@@ -14,7 +14,7 @@ import completed_review_receipt as receipts
 import core
 import generation_checkpoint_deltas as gd
 import review_script as review
-import review_source_order
+import cliff_review_source_order
 from tests.refactor_patch_helpers import patch_family
 import script_selection_binding as binding
 
@@ -68,7 +68,7 @@ class ProofHarness(unittest.TestCase):
                     self.calls.append((self.model, [row['text'] for row in rows]))
                     return batch_transform(rows, index)
                 stack.enter_context(patch.object(review, 'review_batch', side_effect=batch))
-            stack.enter_context(patch_family((review, review_source_order), 'ensure_review_not_cancelled', return_value=None))
+            stack.enter_context(patch_family((review, cliff_review_source_order), 'ensure_review_not_cancelled', return_value=None))
             stack.enter_context(patch.object(review.sys, 'argv',
                 ['review', '--input', str(target), '--output', str(target),
                  '--review-pass', direction, *extra]))
