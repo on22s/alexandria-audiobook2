@@ -553,7 +553,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn('content="__APP_BUILD__"', body)
         self.assertNotIn("?v=__APP_BUILD__", body)
         # The JS placeholder literal the frontend compares against now lives in
-        # app-workbench.js (not index.html at all, since the split moved it out
+        # app-kishirika-system-stats.js (not index.html at all, since the split moved it out
         # of the file read_index() touches) and MUST survive untouched — a
         # blanket replace would rewrite the guard (PAGE_BUILD !== '<placeholder>')
         # and permanently disable detection on served pages.

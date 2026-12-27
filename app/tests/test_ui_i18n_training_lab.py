@@ -1,9 +1,10 @@
 """The Training, Preparer, Voice Lab, Dataset and Designer surfaces render in every locale.
 
 P8 keyed the training, preparer, voicelab, dataset-builder and designer panes
-and the user-facing text of app-training.js, app-voicelab.js and the
-non-Dataset-Builder sections of app-workbench.js (Preparer outputs, the system
-status/ETA strip, the LM Studio toggle and task-control restoration), plus the
+and the user-facing text of app-training.js, app-voicelab.js,
+app-kishirika-preparer.js (Preparer outputs), app-kishirika-system-stats.js (the
+system status/ETA strip and the LM Studio toggle) and app-workbench.js
+(task-control restoration), plus the
 one task-status label map those panes share. These tests run the real catalogs
 and real module code against the existing dependency-free Node DOM harness, so
 they verify what a reader actually sees:

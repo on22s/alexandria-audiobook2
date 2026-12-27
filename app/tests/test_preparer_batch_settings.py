@@ -1,6 +1,6 @@
 """A batch from the Preparer page runs every book with the settings of a single start (#3963).
 
-The page is the real index.html and app-workbench.js, the server is the real route. Only the Preparer is a stand-in.
+The page is the real index.html and app-kishirika-preparer.js, the server is the real route. Only the Preparer is a stand-in.
 """
 from contextlib import ExitStack
 from html.parser import HTMLParser

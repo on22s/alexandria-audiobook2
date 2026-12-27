@@ -232,6 +232,7 @@ assert.strictEqual(plain.label.textContent, '', 'a plain bar still takes its lab
         core = CORE.read_text(encoding='utf-8')
         training = (CORE.parent / 'app-training.js').read_text(encoding='utf-8')
         dataset = (CORE.parent / 'app-kishirika-dataset.js').read_text(encoding='utf-8')
+        stats = (CORE.parent / 'app-kishirika-system-stats.js').read_text(encoding='utf-8')
         preparer = (CORE.parent / 'app-kishirika-preparer.js').read_text(encoding='utf-8')
         workbench = (CORE.parent / 'app-workbench.js').read_text(encoding='utf-8')
         voicelab = (CORE.parent / 'app-voicelab.js').read_text(encoding='utf-8')
@@ -246,6 +247,7 @@ assert.strictEqual(plain.label.textContent, '', 'a plain bar still takes its lab
         for name, text in (('index.html', markup), ('app-core.js', core),
                            ('app-training.js', training),
                            ('app-kishirika-dataset.js', dataset),
+                           ('app-kishirika-system-stats.js', stats),
                            ('app-kishirika-preparer.js', preparer),
                            ('app-workbench.js', workbench),
                            ('app-voicelab.js', voicelab), ('app-casting.js', casting)):

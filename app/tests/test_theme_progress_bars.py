@@ -6,7 +6,7 @@ Verifies:
      internal `.tp-layer`/`.tp-frontier` structure, backwards-compatible ARIA
      attributes, and VFD ruler/status bay on `#full-progress-bar`.
   2. All 4 compact `tp-sm` inline shuttle sites in `app-core.js` and
-     `app-workbench.js` remain wired with accessible status semantics.
+     `app-kishirika-dataset.js` remain wired with accessible status semantics.
   3. Every 1-bit indexed PNG alpha mask referenced in `progress-bars.css`
      exists on disk, is served by FastAPI `StaticFiles`, has a valid 1-bit
      indexed PNG header, stays within the tight byte budget, and matches
@@ -42,6 +42,8 @@ CORE_JS = (build_frontend_js_dir() / 'app-core.js')
 VOICELAB_JS = STATIC / "js" / "app-voicelab.js"
 WORKBENCH_DATASET_JS = STATIC / "js" / "app-kishirika-dataset.js"
 WORKBENCH_PREPARER_JS = STATIC / "js" / "app-kishirika-preparer.js"
+WORKBENCH_STATS_JS = STATIC / "js" / "app-kishirika-system-stats.js"
+WORKBENCH_JS = STATIC / "js" / "app-workbench.js"
 TRAINING_JS = STATIC / "js" / "app-training.js"
 
 THEMES = (
@@ -157,8 +159,11 @@ class SevenBarMarkupAndCompactSitesTests(unittest.TestCase):
         wb = WORKBENCH_DATASET_JS.read_text(encoding="utf-8")
         core_hits = core.count("tp tp-dither tp-sm tp-indeterminate")
         wb_hits = wb.count("tp tp-dither tp-sm tp-indeterminate")
+        other_hits = sum(path.read_text(encoding="utf-8").count("tp tp-dither tp-sm tp-indeterminate")
+                         for path in (WORKBENCH_STATS_JS, WORKBENCH_PREPARER_JS, WORKBENCH_JS))
         self.assertEqual(3, core_hits, "app-core.js must keep all 3 inline tp-sm sites")
         self.assertEqual(1, wb_hits, "app-kishirika-dataset.js must keep its inline tp-sm site")
+        self.assertEqual(0, other_hits, "the other workbench scripts must not add a tp-sm site")
         css = _strip_comments(CSS_PATH.read_text(encoding="utf-8"))
         self.assertIn(".tp.tp-sm {", css)
         self.assertIn("height: 20px;", css)

@@ -2,7 +2,7 @@
 
 P5 keyed the Script pane's text nodes and title/placeholder/aria-label
 attributes, the task-guide copy in app-guides.js and the Dataset Builder
-(Workbench) copy in app-workbench.js. These tests run the real modules in the
+(Workbench) copy in app-kishirika-dataset.js. These tests run the real modules in the
 existing Node DOM harness against the real catalogs, so they verify what a
 reader or a rendered row actually shows:
 
