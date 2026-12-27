@@ -78,8 +78,15 @@ _DASH_MARK_PATTERN = "(?:" + "|".join(
 _DASH_SEPS = frozenset(mark for mark, _length, _strength in DASH_MARKS)
 # Longest first, so a later `-` entry cannot shadow `--`.
 _DASH_BY_LENGTH = tuple(sorted(DASH_MARKS, key=lambda row: row[1], reverse=True))
-HORIZONTAL_SPACE = " \t\xa0\u202f"
+# The whole-book convention, and with it the chunk cuts, counts dash lines with these spaces only.
+_BOOK_DASH_SPACE = " \t\xa0\u202f"
 DASH_LINE = re.compile(
+    rf"^[{_BOOK_DASH_SPACE}]*{_DASH_MARK_PATTERN}[{_BOOK_DASH_SPACE}]*(\S.*)$", re.M)
+# A chunk also knows the typographic spaces beside a dash: Russian Wikisource prints
+# `—\u2007Не думаю,\u202f—\u2009ответил он.` The CJK indent U+3000 is not one of them.
+HORIZONTAL_SPACE = (_BOOK_DASH_SPACE + "\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
+                    "\u2007\u2008\u2009\u200a\u205f")
+_CHUNK_DASH_LINE = re.compile(
     rf"^[{HORIZONTAL_SPACE}]*{_DASH_MARK_PATTERN}[{HORIZONTAL_SPACE}]*(\S.*)$", re.M)
 
 # An epigraph attribution or signature line opens with the same dash as
@@ -469,7 +476,7 @@ def iter_dash_lines(text, convention=None, weak_dash=None):
     if weak_dash is None:
         weak_dash = _weak_dash_dialogue_established(text)
     weak_certified = convention == "dash_lines" and weak_dash
-    for match in DASH_LINE.finditer(text):
+    for match in _CHUNK_DASH_LINE.finditer(text):
         strength = _line_dash_mark(match.group(0))[1]
         if strength == "weak" and not (
                 weak_certified
@@ -506,7 +513,7 @@ def has_strong_dash_line(text):
     here at all? Only the strong forms, exactly as on main (#2447 r5 nit 3).
     Drawn from the one dash table, so a new strong form is covered once.
     """
-    for match in DASH_LINE.finditer(text):
+    for match in _CHUNK_DASH_LINE.finditer(text):
         if _line_dash_mark(match.group(0))[1] == "strong":
             return True
     return False

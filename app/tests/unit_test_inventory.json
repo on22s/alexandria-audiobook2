@@ -15956,6 +15956,7 @@
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_a_title_can_be_the_subject_of_a_french_perfect"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_a_title_in_the_narrators_clause_keeps_the_role_of_the_reply"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_a_turn_with_its_own_clause_goes_on_behind_a_stop"
+    , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_a_typographic_space_behind_a_dash_reads_like_a_plain_one"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_a_year_or_exclamation_before_a_quotation_ends_the_first_sentence"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_an_inscription_after_a_reporting_clause_stays_narrated"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_an_unlisted_russian_verb_before_an_alias_stays_spoken"

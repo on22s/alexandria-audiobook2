@@ -2874,6 +2874,25 @@ class ContextualDashResumeTests(unittest.TestCase):
                         self.assertEqual(truth, tp.segment_chunk_adaptively(_stub_client([wrong]), "stub", source, params))
                     self.check_worker_and_resume(mode, source, truth, wrong)
 
+    def test_a_typographic_space_behind_a_dash_reads_like_a_plain_one(self):
+        # Russian Wikisource prints `—\u2007Не думаю,\u202f—\u2009ответил он.`
+        for lines in (
+                [("—_Не думаю,\u202f—~", "S", "Не думаю,", "ответил Бернет."), ("—_Хорошо, идите.", "S", "Хорошо, идите.", "")],
+                [("—_Je ne crois pas, ", "S", "Je ne crois pas,", "dit Paul."), ("—_Allez-y.", "S", "Allez-y.", "")],
+                [("—_Повтори: «Стрекоза!»\u202f—~", "S", "Повтори: «Стрекоза!»", "сказала Гусеница.")],
+                [("—_«Стой!»\u202f—~", "S", "«Стой!»", "крикнул он."), ("—_Хорошо, идите.", "S", "Хорошо, идите.", "")]):
+            rows = [row for _, role, speech, tag in lines for row in ((role, speech), ("N", tag)) if row[1]]
+            truth = _rows(*rows)
+            swapped = _rows(*(("N" if role == "S" else "S", text) for role, text in rows))
+            for space, mode in itertools.product(" \u2002\u2003\u2007\u2009\u200a", ("auto", "lexical", "llm")):
+                source = "\n".join(line + tag for line, _, _, tag in lines).replace("_", space).replace("~", space)
+                with self.subTest(source=source, mode=mode):
+                    params = _auto_params() if mode == "auto" else _llm_params()
+                    params.segmentation = mode
+                    if mode != "llm":
+                        self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], params))
+                    self.check_worker_and_resume(mode, source, truth, swapped)
+
     def test_words_outside_a_quoted_speech_are_left_to_the_reply_when_unsettled(self):
         for source, truth in (
                 # A later dash can go on with the narration or with the speech.
