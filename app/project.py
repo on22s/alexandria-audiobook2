@@ -2717,6 +2717,7 @@ class ProjectManager:
             report=verify_finished_speech(staged_path,speech_input['text'],speech_input['language'],
                 get_verification_runtime(runtime_root),get_verification_runtime(runtime_root,confirmation=True),
                 is_audio_generation_cancelled,
+                source_text=chunk.get('text',''),transformations=preparation.get('transformations',()),
                 ambiguous_expected_regions=regions)
         ensure_audio_generation_active()
         if retry_budget is not None:
@@ -2732,7 +2733,8 @@ class ProjectManager:
         if report.get('audio') is not None and report['audio'] != binding:
             raise ValueError('Finished audio differs from the speech verification capture')
         report={**report,'audio':binding}
-        receipt=get_speech_verification_receipt(report,chunk,admission['book_token'],revision,speech_input)
+        receipt=get_speech_verification_receipt(report,chunk,admission['book_token'],revision,speech_input,
+                                                preparation=preparation)
         if report['status']=='corroborated_content_difference' and report.get('stage')=='complete':
             raise SpeechContentMismatchError(receipt)
         if retry_budget is not None:

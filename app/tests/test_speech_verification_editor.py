@@ -36,6 +36,26 @@ class SpeechVerificationEditorTests(unittest.TestCase):
         self.assertEqual(200,response.status_code,response.text)
         return response.json()
 
+    def test_poll_transfers_only_changed_receipts_and_hides_invalid_positions(self):
+        with self.fixture() as (_, manager, client), patch('speech_verification_receipt._ctime_attests_change',
+                                                         return_value=True):
+            first = client.get('/api/chunks/status').json()
+            row = first['chunks'][0]
+            for positions in ([2, 4], [], [4, 2]):
+                saved = dict(row['speech_verification'], reading_break_positions=positions)
+                manager._update_chunk_fields_by_uid(row['uid'], speech_verification=saved)
+                delta = client.get('/api/chunks/status', params={'revision': first['revision']}).json()
+                self.assertFalse(delta['full'])
+                self.assertEqual([0], delta['changed_ids'])
+                changed, = delta['chunks']
+                self.assertEqual(changed, client.get('/api/chunks').json()[0])
+                if positions == [4, 2]:
+                    self.assertEqual('invalid', changed['recorded_input_state'])
+                    self.assertIsNone(changed['speech_verification'])
+                else:
+                    self.assertEqual(saved, changed['speech_verification'])
+                first = delta
+
     def test_status_listing_and_review_agree_without_audio_hash_or_provider_work(self):
         with self.fixture() as (root,manager,client):
             first=client.get('/api/chunks/status').json()

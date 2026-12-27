@@ -9,7 +9,7 @@ import re
 import sys
 
 from editor_poll_snapshot import get_snapshot_digest
-from speech_verification_compare import get_comparison_tokens
+from speech_verification_compare import get_comparison_tokens, is_valid_reading_break_positions
 from speech_verification_runtime import get_verifier_file_identity
 from word_timing import MAX_AUDIO_BYTES
 from audio_validation import GeneratedAudioError
@@ -96,12 +96,25 @@ def _get_compact_identity(identity):
         options=list(identity['options']), language=identity['language'], device=identity['device'])
 
 
-def get_speech_verification_receipt(report, chunk, book_token, revision, speech_input):
+def get_speech_verification_receipt(report, chunk, book_token, revision, speech_input, *, preparation=None):
     """Retain complete counts/identities and labeled bounded diagnostic excerpts.
 
     Exact API input is separate from authored text. Full raw report identity is
     retained without creating another unbounded on-disk history/cache.
     """
+    # The Editor can recheck a proven input even if render admission stopped
+    # before the first pass. Keep the original projection while it is available.
+    if (preparation and speech_input and report.get('stage') == 'input_admission'
+            and (report.get('audio') or {}).get('sha256')):
+        from speech_verification import get_speech_expectation
+        report = report.copy()
+        try:
+            _, positions = get_speech_expectation(speech_input['text'], chunk.get('text',''),
+                                                  preparation.get('transformations', ()))
+        except ValueError as error:
+            report.setdefault('reason', str(error)[:240])
+        else:
+            report.update(expected_text=speech_input['text'], reading_break_positions=list(positions))
     result = dict(version=1, uid=chunk['uid'], book_token=book_token, audio_revision=revision,
         input_digest=get_speech_verification_chunk_digest(chunk),
         report_sha256=get_snapshot_digest(report), status=report['status'],
@@ -114,6 +127,10 @@ def get_speech_verification_receipt(report, chunk, book_token, revision, speech_
         ambiguous_expected_regions=copy.deepcopy(report.get('ambiguous_expected_regions',[])),
         short_acoustic=copy.deepcopy(report.get('short_acoustic')),
         notice='Bound to this generated take. ASR/acoustic evidence is not pronunciation certification.')
+    if 'reading_break_positions' in report and speech_input:
+        if report.get('expected_text') != result['expected_text']:
+            raise ValueError('Separator positions belong to a different speech input.')
+        result['reading_break_positions'] = list(report['reading_break_positions'])
     for name in ('primary','confirmation'):
         if name not in report:
             continue
@@ -229,6 +246,17 @@ def _is_receipt_schema(receipt):
         return False
     for role in ('primary','confirmation'):
         if role in receipt and not _is_compact_pass(receipt[role],role):return False
+    if 'reading_break_positions' in receipt:
+        if not text:
+            return False
+        try:
+            token_count = len(get_comparison_tokens(text))
+        except ValueError:
+            return False
+        if (not is_valid_reading_break_positions(receipt['reading_break_positions'], token_count)
+                or any(receipt[role]['expected_words'] != token_count
+                       for role in ('primary', 'confirmation') if role in receipt)):
+            return False
     if receipt['status'] != 'unavailable' and 'primary' not in receipt:return False
     count=receipt['corroborated_region_count']
     if type(count) is not int or not 0 <= count <= 2048:return False
