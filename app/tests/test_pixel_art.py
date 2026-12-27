@@ -1,6 +1,7 @@
 """The animated pictures of static/css/pixel-art.css (#3997, #3998, #4000), checked in installed Chromium.
 
-The rendered cases use the real index.html, Bootstrap and the page styles without scripts. Each case
+The rendered cases use the real index.html, Bootstrap and the page styles. The preference tests
+also run the head script and Setup controls. Each picture case
 changes the page the way the app does (a Cancel button appears, a message arrives) and reads which
 picture the stylesheet then shows. Set AA2_TEST_BROWSER if no browser is on PATH.
 """
@@ -16,8 +17,10 @@ import subprocess
 import tempfile
 import unittest
 
+from hypothesis import example, given, strategies as st
 from PIL import Image
 
+from tests import hypothesis_profile  # noqa: F401 - register the bounded CI profile
 from tests.test_dropdown_layers import find_browser
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -310,21 +313,32 @@ parent.postMessage(result, '*');
 '''
 
 
-def render_page(reduced_motion=False, widths=(1280, 1120, 1119, 390)):
-    page = re.sub(r'<script\b[^>]*>.*?</script>|<link\b[^>]*>', '', INDEX, flags=re.S | re.I)
+def get_styled_page(*, keep_head_script=False):
+    page = re.sub(r'<script\b[^>]*src=[^>]*>.*?</script>|<link\b[^>]*>', '', INDEX, flags=re.S | re.I)
+    if not keep_head_script:
+        page = re.sub(r'<script>.*?</script>', '', page, flags=re.S | re.I)
     bootstrap = (STATIC / 'vendor/bootstrap-5.3.0/bootstrap.min.css').read_text(encoding='utf-8')
     others = ''.join((STATIC / f'css/{name}.css').read_text(encoding='utf-8') for name in ('phone-layout', 'advanced-intros', 'pc98-theme'))
     page = page.replace('<style>', f'<style>{bootstrap}</style><style>', 1)
-    page = page.replace('</head>', f'<style>{others}</style><style id="pixel-art">{CSS}</style></head>', 1)
+    return page.replace('</head>', f'<style>{others}</style><style id="pixel-art">{CSS}</style></head>', 1)
+
+
+def render_page(reduced_motion=False, widths=(1280, 1120, 1119, 390)):
+    page = get_styled_page()
     checks = CHECKS.replace('__CASES__', json.dumps(CASES)).replace('__THEMES__', json.dumps(THEMES))
     page = page.replace('</body>', f'<script>{checks}</script></body>')
+    results = render_frames([(width, page) for width in widths], reduced_motion)
+    return {result['width']: result for result in results}
+
+
+def render_frames(pages, reduced_motion=False):
     # An iframe gives the exact width, also below the smallest browser window.
-    frames = ''.join(f'<iframe style="border:0;width:{width}px;height:900px" srcdoc="{html.escape(page, quote=True)}"></iframe>' for width in widths)
+    frames = ''.join(f'<iframe style="border:0;width:{width}px;height:900px" srcdoc="{html.escape(page, quote=True)}"></iframe>' for width, page in pages)
     collect = ("<script>const all = []; addEventListener('message', e => { all.push(e.data); if (all.length === %d) {"
                "const out = document.createElement('pre'); out.id = 'pixel-art-results'; out.textContent = JSON.stringify(all); document.body.append(out); } });</script>")
     with tempfile.TemporaryDirectory(prefix='pixel-art-page-') as directory:
         fixture = Path(directory) / 'page.html'
-        fixture.write_text(f'<!DOCTYPE html><html><body>{collect % len(widths)}{frames}</body></html>', encoding='utf-8')
+        fixture.write_text(f'<!DOCTYPE html><html><body>{collect % len(pages)}{frames}</body></html>', encoding='utf-8')
         done = subprocess.run([
             find_browser(), '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking',
             '--no-first-run', '--no-default-browser-check', f'--user-data-dir={directory}/profile', '--window-size=1400,1000',
@@ -337,7 +351,7 @@ def render_page(reduced_motion=False, widths=(1280, 1120, 1119, 390)):
     for result in results:
         if result.get('error'):
             raise RuntimeError(result['error'])
-    return {result['width']: result for result in results}
+    return results
 
 
 class RenderedPictureTests(unittest.TestCase):
@@ -483,6 +497,161 @@ class RenderedPictureTests(unittest.TestCase):
                 with self.subTest(width=width, place=place):
                     self.assertGreater(elements, 20)
                     self.assertEqual(0, moved)
+
+
+PREFERENCE_BOOT = r'''
+const errors = [], writes = [];
+addEventListener('error', event => errors.push(event.message));
+// Each frame starts a new page with its own browser preferences.
+Object.defineProperty(window, 'localStorage', {get() {
+    if (mode === 'blocked') { throw new DOMException('Blocked', 'SecurityError'); }
+    return {
+        getItem(key) {
+            if (key === 'alex-theme') { return 'cyberpunk'; }
+            return key === 'alex-pixel-art' ? saved : null;
+        },
+        setItem(key, value) {
+            if (mode === 'full') { throw new DOMException('Full', 'QuotaExceededError'); }
+            writes.push([key, value]);
+        },
+    };
+}});
+'''
+
+PREFERENCE_CHECKS = r'''
+const result = {mode, beforeBody, errors, writes};
+try {
+    const $ = selector => document.querySelector(selector);
+    const tools = $('#setup-phone-tools'), toggle = $('#setup-pixel-toggle');
+    if (toggle) {
+        $('#setup-tab').style.display = '';
+        result.disclosed = tools.open;
+        tools.open = true;
+        const label = toggle.labels[0], hint = document.getElementById(toggle.getAttribute('aria-describedby'));
+        result.control = [tools.contains(toggle), toggle.form === null, toggle.type, toggle.getAttribute('role'),
+                          toggle.defaultChecked, toggle.getClientRects().length > 0,
+                          label.matches('label.form-check.form-switch'), label.textContent.trim(), hint?.textContent || ''];
+        applyUiLocale('qps-ploc');
+        result.pseudo = [label.textContent.trim(), hint?.textContent || '', getItemHelpText(toggle)];
+        $('#setup-settings-search').value = 'pixel art mascots';
+        renderSetupSettingsSearch();
+        $('#setup-settings-results button')?.click();
+        result.found = document.activeElement === toggle && $('#setup-settings-results').hidden;
+        result.status = $('#setup-settings-search-status').textContent;
+        applyUiLocale('en');
+
+        $('#setup-tab').style.display = 'none';
+        $('#training-tab').style.display = '';
+        $('#lora-progress-section').style.display = 'block';
+        $('#btn-lora-cancel').style.display = '';
+        $('#lora-progress-bar').classList.add('tp-indeterminate');
+        $('#script-ingest-feedback').dataset.state = 'accepted';
+        const slots = [...document.querySelectorAll('.pixel-art')];
+        const snapshot = () => ({
+            checked: toggle.checked, off: document.documentElement.classList.contains('pa-off'),
+            visible: slots.filter(e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible')
+                          .map(e => e.dataset.pixelArt).sort(),
+            stopped: slots.every(e => getComputedStyle(e).display === 'none'
+                    && getComputedStyle(e, '::before').animationName === 'none' && !e.getAnimations({subtree: true}).length),
+            bar: getComputedStyle($('#lora-progress-bar .tp-fill')).animationName,
+            state: $('#script-ingest-feedback').dataset.state,
+        });
+        result.start = snapshot();
+        label.click();
+        result.changed = snapshot();
+        toggle.click();
+        result.restored = snapshot();
+        if (toggle.checked) { toggle.click(); }
+        const layout = () => [...$('#training-tab').querySelectorAll('*:not(.pixel-art)')].map(e => {
+            const r = e.getBoundingClientRect();
+            return [r.x, r.y, r.width, r.height].join();
+        });
+        const before = layout();
+        for (const slot of slots) { slot.remove(); }
+        result.moved = layout().filter((box, i) => box !== before[i]).length;
+    }
+} catch (error) { result.error = String(error.stack || error); }
+parent.postMessage(result, '*');
+'''
+
+
+def render_preferences():
+    page = get_styled_page(keep_head_script=True)
+    bars = (STATIC / 'css/progress-bars.css').read_text(encoding='utf-8')
+    page = page.replace('<style id="pixel-art">', f'<style>{bars}</style><style id="pixel-art">')
+    page = page.replace('</head>', '<script>const beforeBody = document.documentElement.classList.contains("pa-off");</script></head>')
+    # Run the real Setup script without the unrelated locale selector's network preload.
+    scripts = ["document.getElementById('setup-ui-locale').remove();"]
+    for file, name in [('core', 'setLocalStorageValue'), ('core', 'openConfigField'), ('workbench', 'applySystemStatusText')]:
+        source = (STATIC / f'js/app-{file}.js').read_text(encoding='utf-8')
+        start = source.index(f'function {name}(')
+        scripts.append(source[start:source.index('\n        }', start) + 10])
+    scripts.extend((STATIC / f'js/app-{name}.js').read_text(encoding='utf-8')
+                   for name in ('i18n', 'phone-layout', 'help', 'settings'))
+    scripts.append(PREFERENCE_CHECKS)
+    page = page.replace('</body>', ''.join(f'<script>{script}</script>' for script in scripts) + '</body>')
+    frames = []
+    for width, mode, saved in [(1280, 'default', None), (390, 'reload', 'false'), (1280, 'blocked', None), (390, 'full', '0')]:
+        bootstrap = f'const mode = "{mode}", saved = {json.dumps(saved)};\n{PREFERENCE_BOOT}'
+        frames.append((width, page.replace('<head>', f'<head><script>{bootstrap}</script>')))
+    return {row['mode']: row for row in render_frames(frames)}
+
+
+class PixelPreferenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pages = render_preferences()
+
+    def test_switch_and_finder_use_the_original_local_control(self):
+        for mode, page in self.pages.items():
+            with self.subTest(mode=mode):
+                self.assertIn('control', page)
+                self.assertEqual(mode in ('default', 'blocked'), page['disclosed'])
+                self.assertEqual([True, True, 'checkbox', 'switch', True, True, True, 'Show pixel art and theme mascots'],
+                                 page['control'][:-1])
+                for word in ('theme', 'mascot', 'scenes', 'browser', 'jobs', 'saved books'):
+                    self.assertIn(word, page['control'][-1].lower())
+                self.assertTrue(all(text.startswith('[') for text in page['pseudo']))
+                self.assertTrue(page['found'])
+                self.assertEqual('', page['status'])
+
+    def test_switch_hides_and_restores_pictures_without_affecting_progress(self):
+        for mode, page in self.pages.items():
+            with self.subTest(mode=mode):
+                self.assertEqual([], page['errors'])
+                self.assertIn('start', page)
+                off = mode in ('reload', 'full')
+                self.assertEqual(off, page['beforeBody'])
+                self.assertEqual(page['start'], page['restored'])
+                for state, hidden in [(page['start'], off), (page['changed'], not off)]:
+                    self.assertEqual((not hidden, hidden, hidden), (state['checked'], state['off'], state['stopped']))
+                    self.assertEqual([] if hidden else ['mascot', 'training'], state['visible'])
+                    self.assertEqual(('tp-craft-shuttle', 'accepted'), (state['bar'], state['state']))
+                self.assertEqual(0, page['moved'])
+                expected = {'default': ['false', 'true', 'false'], 'reload': ['true', 'false']}
+                self.assertEqual([['alex-pixel-art', value] for value in expected.get(mode, [])], page['writes'])
+
+    @given(st.one_of(st.none(), st.text()))
+    @example('0')
+    @example('false')
+    @example('False')
+    @example('true')
+    @example('')
+    def test_only_explicit_off_values_hide_art_before_the_body(self, stored):
+        head = INDEX.split('</head>')[0]
+        script = re.search(r'<script>(.*?)</script>', head, re.S)[1]
+        probe = r'''
+const stored = JSON.parse(process.argv[1]);
+const document = {documentElement: {classList: new Set(), setAttribute() {}}};
+const localStorage = {getItem(key) {
+    if (key !== 'alex-pixel-art') { throw Error('unavailable'); }
+    return stored;
+}};
+'''
+        probe += script + "\nconsole.log(document.documentElement.classList.has('pa-off'));"
+        result = subprocess.run(['node', '-e', probe, json.dumps(stored)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(str(stored in ('false', '0')).lower(), result.stdout.strip())
 
 
 class VisibilityHookJsTests(unittest.TestCase):

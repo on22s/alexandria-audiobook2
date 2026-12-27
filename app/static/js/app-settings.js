@@ -49,11 +49,22 @@ function renderSetupSearchStatus() {
     applySystemStatusText('setup-settings-search-status', text);
 }
 
+// The head script has already applied the preference before the first paint.
+const setupPixelToggle = document.getElementById('setup-pixel-toggle');
+if (setupPixelToggle) {
+    setupPixelToggle.checked = !document.documentElement.classList.contains('pa-off');
+}
+
+function setPixelArtVisibility(shown) {
+    document.documentElement.classList.toggle('pa-off', !shown);
+    setLocalStorageValue('alex-pixel-art', String(shown));
+}
+
 // Setup discovery reads labels and help, never configuration values.
 function isSetupSettingAvailable(control) {
-    const form = document.getElementById('config-form');
-    if (!form?.contains(control) || control.disabled || control.type === 'hidden') { return false; }
-    for (let node = control; node && node !== form; node = node.parentElement) {
+    const scope = document.getElementById(control === setupPixelToggle ? 'setup-phone-tools' : 'config-form');
+    if (!scope?.contains(control) || control.disabled || control.type === 'hidden') { return false; }
+    for (let node = control; node && node !== scope; node = node.parentElement) {
         // An inactive workspace category is navigable; conditional backend groups are not.
         if (node.matches('[data-settings-section]')) { continue; }
         if (node.hidden || node.classList.contains('collapsing')) { return false; }
@@ -74,7 +85,9 @@ function getSetupSettingsMatches(query) {
     const terms = normalizeSetupSearchText(query).trim().slice(0, 120).split(' ').filter(Boolean);
     if (!terms.length) { return []; }
     const matches = [];
-    for (const control of document.querySelectorAll('#config-form input, #config-form select, #config-form textarea')) {
+    const controls = Array.from(document.querySelectorAll('#config-form input, #config-form select, #config-form textarea'));
+    if (setupPixelToggle) { controls.push(setupPixelToggle); }
+    for (const control of controls) {
         if (!control.id || !isSetupSettingAvailable(control)) { continue; }
         const label = Array.from(control.labels || []).map(node => node.textContent.trim()).join(' ').replace(/\s+/g, ' ');
         if (!label) { continue; }
@@ -131,7 +144,8 @@ function openSetupSetting(id) {
     const results = document.getElementById('setup-settings-results');
     results.replaceChildren();
     results.hidden = true;
-    setupSearchStatus = [{form: 'opened', values: {}}];
+    // A browser preference takes effect without Save Configuration.
+    setupSearchStatus = control === setupPixelToggle ? [] : [{form: 'opened', values: {}}];
     renderSetupSearchStatus();
     revealExpertSettingsFor(control);
     openConfigField(control);
