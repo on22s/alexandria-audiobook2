@@ -23,7 +23,7 @@ from fastapi import FastAPI, UploadFile
 import httpx
 from routers import script
 from tests.test_support import HANG_SECONDS
-import upload_store
+import ruijerd_upload_store
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -259,7 +259,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
                     retained = uploads / 'book.source.epub'
                     # The shared dedupe cache may already hold the original
                     # version; authority must read bytes independently of it.
-                    upload_store._get_upload_hash(str(retained))
+                    ruijerd_upload_store._get_upload_hash(str(retained))
                     before = retained.stat()
                     if replacement:
                         staging = uploads / 'restored.epub'

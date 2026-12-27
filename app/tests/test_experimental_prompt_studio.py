@@ -11,7 +11,7 @@ import three_pass_generate as tp
 from default_prompts import load_instruct_prompts
 from routers import system
 from tests import test_prompt_preset_transactions_js as js_fixtures
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 
 FAMILIES = ('pass1_compact', 'pass3_gaps', 'pass3_directed')
 
@@ -204,7 +204,7 @@ for(const pass of ['pass1_compact','pass3_gaps','pass3_directed']){
             config['generation'] = {'three_pass_pass1_format': mode, 'three_pass_segmentation': 'llm'} if mode == 'compact' else {'three_pass_delivery_direction': mode, 'three_pass_segmentation': 'quotes'}
             settings = tp.resolve_three_pass_generation_settings(config)
             source = '"A synthetic line."'
-            first = batch_script_jobs.get_batch_script_sizing_identity(source, settings, [1000], 32000)
+            first = ruijerd_batch_script_jobs.get_batch_script_sizing_identity(source, settings, [1000], 32000)
             if mode == 'compact':
                 with patch.object(compact, 'build_compact_prompt', wraps=compact.build_compact_prompt) as builder:
                     report = tp.build_three_pass_request_preflight(source, settings, 32000, 1)
@@ -219,7 +219,7 @@ for(const pass of ['pass1_compact','pass3_gaps','pass3_directed']){
                 self.assertEqual('Synthetic system {literal braces}', builder.call_args.args[1].instruct_system_prompt)
             config['prompts'][family + '_prompt_presets'][0]['system_prompt'] += ' changed'
             changed = tp.resolve_three_pass_generation_settings(config)
-            self.assertNotEqual(first, batch_script_jobs.get_batch_script_sizing_identity(source, changed, [1000], 32000))
+            self.assertNotEqual(first, ruijerd_batch_script_jobs.get_batch_script_sizing_identity(source, changed, [1000], 32000))
 
     def test_cli_samples_and_full_run_receive_selected_experimental_prompts(self):
         import tempfile

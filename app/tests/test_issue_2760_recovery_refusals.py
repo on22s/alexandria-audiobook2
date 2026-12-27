@@ -32,7 +32,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from routers import script
 from utils import atomic_json_write
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -493,7 +493,7 @@ class SettingNameTests(unittest.TestCase):
         return {'model_name': 'model-one', 'settings': dict(base, **settings)}
 
     def test_each_changed_setting_is_named_by_its_setup_label_saved_value_first(self):
-        self.assertEqual([], script_recovery_admission.get_changed_setup_settings(self.spec(), self.spec()))
+        self.assertEqual([], ruijerd_script_recovery_admission.get_changed_setup_settings(self.spec(), self.spec()))
         for changes, wanted in (
                 ({'chunk_size': 50000}, 'Step 1: text per request (was 3000, now 50000)'),
                 ({'segmentation': 'quotes'}, 'Step 1: dialogue detection (was auto, now quotes)'),
@@ -501,18 +501,18 @@ class SettingNameTests(unittest.TestCase):
                 ({'max_tokens': 2000}, 'max_tokens (was 10000, now 2000)'),
                 ({'model_profile': {'chunk_size': 6000}}, 'model_profile')):
             with self.subTest(wanted):
-                self.assertEqual([wanted], script_recovery_admission.get_changed_setup_settings(
+                self.assertEqual([wanted], ruijerd_script_recovery_admission.get_changed_setup_settings(
                     self.spec(), self.spec(**changes)))
 
     def test_a_model_change_is_named_without_its_value(self):
         current = dict(self.spec(), model_name='/models/private/model-two.gguf')
-        self.assertEqual(['Model Name'], script_recovery_admission.get_changed_setup_settings(self.spec(), current))
+        self.assertEqual(['Model Name'], ruijerd_script_recovery_admission.get_changed_setup_settings(self.spec(), current))
 
     def test_a_setting_only_one_side_has_is_named(self):
         saved = self.spec()
         current = self.spec(new_setting=1)
         self.assertEqual(['new_setting (was blank, now 1)'],
-                         script_recovery_admission.get_changed_setup_settings(saved, current))
+                         ruijerd_script_recovery_admission.get_changed_setup_settings(saved, current))
 
 
 class ReceiptMismatchTests(unittest.TestCase):
@@ -559,13 +559,13 @@ class SelectionUnchangedLogTests(unittest.TestCase):
                 'script_generation_selection': saved}), \
                 patch_family(SCRIPT_ROUTER_FAMILY, 'record_recovery_refusal') as recorded, \
                 self.assertRaises(HTTPException) as raised:
-            script_recovery_admission.ensure_recovery_selection_unchanged(admitted)
+            ruijerd_script_recovery_admission.ensure_recovery_selection_unchanged(admitted)
         self.assertEqual('safety.generation.recovery_selection_changed', raised.exception.message_key)
         recorded.assert_called_once_with('selection', 'selection', saved, admitted)
         with patch_family(SCRIPT_ROUTER_FAMILY, 'get_recovery_state', return_value={
                 'script_generation_selection': saved}), \
                 patch_family(SCRIPT_ROUTER_FAMILY, 'record_recovery_refusal') as recorded:
-            script_recovery_admission.ensure_recovery_selection_unchanged(dict(saved))
+            ruijerd_script_recovery_admission.ensure_recovery_selection_unchanged(dict(saved))
         recorded.assert_not_called()
 
 

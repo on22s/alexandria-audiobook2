@@ -26,7 +26,7 @@ from speaker_identity import (build_speaker_consistency_report,
                               _main_identity_key,
                               _is_extended_person_name, _is_identity_mark,
                               _uncertain_candidates)
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 
 
 def _entry(speaker):
@@ -2146,7 +2146,7 @@ class UnifiedSpeakerEmptinessTests(unittest.TestCase):
                 from fastapi import HTTPException
                 from routers import script as script_router
                 with self.assertRaises(HTTPException):
-                    script_recovery_admission._ensure_failed_unit_shape({
+                    ruijerd_script_recovery_admission._ensure_failed_unit_shape({
                         "failed": {
                             "pass": "attribute",
                             "entries": [{"type": "SPOKEN", "text": "Hello."}],

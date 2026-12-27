@@ -28,8 +28,8 @@ from default_prompts import load_segment_prompts, load_attribute_prompts, load_i
 from core import CONFIG_PATH, DATA_DIR, SCRIPTS_DIR, UPLOADS_DIR
 from utils import secure_filename
 
-from upload_store import SELECTABLE_SOURCE_EXTENSIONS, _is_single_link_regular_file
-from script_recovery_admission import get_resume_sizing_settings
+from ruijerd_upload_store import SELECTABLE_SOURCE_EXTENSIONS, _is_single_link_regular_file
+from ruijerd_script_recovery_admission import get_resume_sizing_settings
 
 
 BATCH_SOURCE_EXTENSIONS = SELECTABLE_SOURCE_EXTENSIONS | {'.epub'}

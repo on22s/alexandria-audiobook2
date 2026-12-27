@@ -13,7 +13,7 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import epub_text_import
+import ruijerd_epub_text_import
 import numpy as np
 import soundfile as sf
 from fastapi import HTTPException
@@ -38,7 +38,7 @@ from tests.test_frontend_regressions import _read_frontend_source
 import hf_utils
 import project as project_module
 from tests.test_support import _Upload, use_private_cpu_fixture_lock
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -92,7 +92,7 @@ class RuntimeTests(unittest.TestCase):
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr("first.xhtml", "one")
                 archive.writestr("second.xhtml", "two")
-            with patch.dict(epub_text_import.validate_epub_archive.__globals__,
+            with patch.dict(ruijerd_epub_text_import.validate_epub_archive.__globals__,
                             {"EPUB_MAX_MEMBERS": 1}):
                 with self.assertRaisesRegex(ValueError, "too many entries"):
                     script_module.extract_epub_text(path)
@@ -382,7 +382,7 @@ class RuntimeTests(unittest.TestCase):
             Path(script).write_text("old", encoding="utf-8")
             Path(tmp, "book_2.json").write_text("version", encoding="utf-8")
 
-            versioned = batch_script_jobs._get_versioned_script_path(script)
+            versioned = ruijerd_batch_script_jobs._get_versioned_script_path(script)
             backup = utils.backup_file_with_timestamp(script)
 
             self.assertEqual(os.path.join(tmp, "book_3.json"), versioned)

@@ -10,7 +10,7 @@ from llm_request_budget import get_inherited_profile_limits, get_request_limits,
 from llm_provider import ConfiguredOpenAI, make_llm_client
 from lmstudio_settings import get_active_llm_config, get_effective_max_tokens, TokenBudgetError
 import three_pass_generate as tp
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -175,7 +175,7 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
             # Both callers size with the one planned-context answer.
             context=script.get_planned_request_context(config)['context']
             report=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
-            job['prepared_source']['preflight']={'identity':batch_script_jobs.get_batch_script_sizing_identity('Narration. "Hello."',settings,None,32000),'report':report}
+            job['prepared_source']['preflight']={'identity':ruijerd_batch_script_jobs.get_batch_script_sizing_identity('Narration. "Hello."',settings,None,32000),'report':report}
             cached=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
             self.assertEqual(32000,cached['context_length'])
             probe.assert_not_called()

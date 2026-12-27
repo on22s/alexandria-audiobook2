@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from routers import script
 from three_pass_generate import build_three_pass_request_preflight
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -29,7 +29,7 @@ class BatchScriptSizingReuseTests(unittest.TestCase):
 
     def test_preparation_and_dispatch_scan_once_without_mutating_input(self):
         original = self.request.model_dump()
-        with patch.object(batch_script_jobs, 'build_three_pass_request_preflight',
+        with patch.object(ruijerd_batch_script_jobs, 'build_three_pass_request_preflight',
                           wraps=build_three_pass_request_preflight) as scan:
             jobs = script.get_prepared_batch_script_jobs(self.request)
             before = copy.deepcopy(jobs)
@@ -51,20 +51,20 @@ class BatchScriptSizingReuseTests(unittest.TestCase):
         self.assertEqual({'incremental': True, 'source_chars': 1234, 'max_tokens': 12000}, controls)
         settings = script.resolve_three_pass_generation_settings(self.config)
         cast_path = script.get_cast_list_path(self.path, self.tmp.name)
-        bound = batch_script_jobs.get_cast_sizing_settings(settings, cast_path, controls)
+        bound = ruijerd_batch_script_jobs.get_cast_sizing_settings(settings, cast_path, controls)
         self.assertTrue(bound['cast_aliases'])
         self.assertEqual(controls, bound['cast_discovery_settings'])
         before = jobs[0]['prepared_source']['preflight']['identity']
         self.request.cast_list_settings = script.CastListBuildRequest(incremental=False)
         off_jobs = script.get_prepared_batch_script_jobs(self.request)
         self.assertNotEqual(before, off_jobs[0]['prepared_source']['preflight']['identity'])
-        self.assertNotIn('cast_aliases', batch_script_jobs.get_cast_sizing_settings({'cast_aliases': True}, cast_path, off_jobs[0]['cast_list_settings']))
+        self.assertNotIn('cast_aliases', ruijerd_batch_script_jobs.get_cast_sizing_settings({'cast_aliases': True}, cast_path, off_jobs[0]['cast_list_settings']))
 
     def test_live_capacity_reduces_workers_without_rescanning(self):
         jobs = script.get_prepared_batch_script_jobs(self.request)
         jobs = [jobs[0], {**jobs[0], 'filename': 'second.txt'}]
         worst = jobs[0]['prepared_source']['preflight']['report']['worst_predicted_tokens']
-        with patch.object(batch_script_jobs, 'build_three_pass_request_preflight',
+        with patch.object(ruijerd_batch_script_jobs, 'build_three_pass_request_preflight',
                           side_effect=AssertionError('unexpected rescan')):
             with patch('lmstudio_settings.get_planned_ideal_settings', return_value={
                     'context_length': worst * 2 + 1, 'parallel': 2}):
@@ -85,11 +85,11 @@ class BatchScriptSizingReuseTests(unittest.TestCase):
                     self.config['generation']['three_pass_chunk_size'] = 1500
                 elif changed == 'windows':
                     self.config['generation']['context_rescue_windows'] = [100, 200]
-                context = (patch.object(batch_script_jobs, 'load_instruct_prompts',
+                context = (patch.object(ruijerd_batch_script_jobs, 'load_instruct_prompts',
                                          return_value=('changed', '{batch}'))
                            if changed == 'prompts' else patch.object(
-                               batch_script_jobs, 'load_instruct_prompts', wraps=batch_script_jobs.load_instruct_prompts))
-                with context, patch.object(batch_script_jobs, 'build_three_pass_request_preflight',
+                               ruijerd_batch_script_jobs, 'load_instruct_prompts', wraps=ruijerd_batch_script_jobs.load_instruct_prompts))
+                with context, patch.object(ruijerd_batch_script_jobs, 'build_three_pass_request_preflight',
                                            wraps=build_three_pass_request_preflight) as scan:
                     script.build_batch_script_preflight(jobs)
                     self.assertEqual(scan.call_count, 1)

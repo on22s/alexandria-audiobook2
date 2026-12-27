@@ -25,7 +25,7 @@ from tests import test_bracket_setup_js as setup
 from tests import test_ui_api_error_js as ui
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 from utils import atomic_json_write
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -410,9 +410,9 @@ class ModelSystemTests(unittest.TestCase):
             flipped = get_rows(("NARRATOR", "Run home,"), ("NARRATOR", "Mara said."),
                                ("NARRATOR", "Bob nodded."), ("SYSTEM", message))
             views = []
-            real = script_recovery_admission.get_system_mask_views
+            real = ruijerd_script_recovery_admission.get_system_mask_views
             with self.subTest(message=message), patch.object(
-                    script_recovery_admission, "get_system_mask_views",
+                    ruijerd_script_recovery_admission, "get_system_mask_views",
                     side_effect=lambda a, views=views, real=real: views.append(len(real(a))) or real(a)):
                 self.assertEqual(422, harness.api("post", "/api/generate_script/inject",
                                                   {"chunk": 1, "entries": flipped}).status_code)
@@ -2985,10 +2985,10 @@ class ModelSystemTests(unittest.TestCase):
             schedule.call_args.args[-1]()
             self.assertIn("--model-system", launch.call_args.args[0])
         current = {"settings": {"model_system": True}}
-        change, = script_recovery_admission.get_setup_changes({}, current)
+        change, = ruijerd_script_recovery_admission.get_setup_changes({}, current)
         self.assertEqual(("setup.strategy.tp-bracket-model-system.label", False, True),
                          (change["label_key"], change["was"], change["now"]))
-        self.assertIn("SYSTEM (was on, now off)", script_recovery_admission.format_setup_change(script_recovery_admission.get_setup_changes(current, {})[0]))
+        self.assertIn("SYSTEM (was on, now off)", ruijerd_script_recovery_admission.format_setup_change(ruijerd_script_recovery_admission.get_setup_changes(current, {})[0]))
         self.assertEqual(200, harness.api("post", url, dict(body, model_system=False)).status_code)
         self.assertNotIn("model_system", harness.api("get", url).json())
         self.assertNotIn("model_system", json.loads((harness.root / "state.json").read_bytes()))

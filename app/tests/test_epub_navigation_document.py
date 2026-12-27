@@ -28,7 +28,7 @@ from routers.script import extract_epub_text
 from tests.test_epub_readaloud import (_make_source_epub, _put_member, _replace_declaration,
                                        _script_entries)
 from tests.test_epub_readaloud_title_prefix import _build, _clips
-import epub_text_import
+import ruijerd_epub_text_import
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -347,7 +347,7 @@ class EpubNavigationDocumentTests(unittest.TestCase):
               b'encoding="idna"?>')
         self.assertEqual((None, False, False),
                          get_epub_declared_encoding(pi + b'<html/>'))
-        visible = epub_text_import.get_epub_xhtml_text(pi + b'<html/>')
+        visible = ruijerd_epub_text_import.get_epub_xhtml_text(pi + b'<html/>')
         self.assertIn('encoding="idna"', visible)
         self.assertNotIn('encoding="utf-8"', visible)
         # The declaration normaliser applies the same rule when it rewrites an

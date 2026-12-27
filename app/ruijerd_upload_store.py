@@ -19,7 +19,7 @@ from core import (
 from utils import secure_filename
 from voice_storage import raise_book_record_fault
 
-from epub_text_import import MAX_SCRIPT_UPLOAD_BYTES
+from ruijerd_epub_text_import import MAX_SCRIPT_UPLOAD_BYTES
 
 
 MAX_UPLOAD_HASH_CACHE_ENTRIES = 512

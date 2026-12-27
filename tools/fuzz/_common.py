@@ -26,7 +26,7 @@ _ZIPFILE_PATH = Path(zipfile.__file__).resolve()
 # startup stays fast (~1 s) and coverage feedback stays focused instead of
 # instrumenting FastAPI, Pydantic, NumPy, or stdlib networking.
 EPUB_INSTRUMENT_MODULES = [
-    "epub_text_import",
+    "ruijerd_epub_text_import",
     "routers.script",
     "epub_package",
     "epub_extraction_report",
@@ -37,7 +37,7 @@ EPUB_INSTRUMENT_MODULES = [
 
 TXT_INSTRUMENT_MODULES = [
     "source_encoding",
-    "epub_text_import",
+    "ruijerd_epub_text_import",
     "routers.script",
     "three_pass_generate",
     "repair_source_encoding",
@@ -49,7 +49,7 @@ TXT_INSTRUMENT_MODULES = [
 ]
 
 PARITY_INSTRUMENT_MODULES = [
-    "epub_text_import",
+    "ruijerd_epub_text_import",
     "routers.script",
     "epub_package",
     "epub_extraction_report",
@@ -417,7 +417,7 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
 )
 
 
-_EPUB_TEXT_IMPORT = APP_DIR / "epub_text_import.py"
+_EPUB_TEXT_IMPORT = APP_DIR / "ruijerd_epub_text_import.py"
 _SCRIPT = APP_DIR / "routers" / "script.py"
 _ALIGNMENT = REPO_ROOT / "alexandria_alignment.py"
 _PACKAGE = APP_DIR / "epub_package.py"

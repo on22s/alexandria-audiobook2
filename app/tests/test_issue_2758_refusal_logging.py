@@ -39,8 +39,8 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams, _build_retry_feedback_message
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from validation_reporting import get_text_fingerprint
-import script_recovery_admission
-import skip_source_check
+import ruijerd_script_recovery_admission
+import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -359,22 +359,22 @@ class RefusalLogCase(unittest.TestCase):
 
 class IdentityValueTests(unittest.TestCase):
     def test_prefixes_hide_paths_and_text(self):
-        self.assertEqual("a" * 12, skip_source_check.get_identity_prefix("a" * 64))
-        self.assertEqual(hashed(SAVED_PATH), skip_source_check.get_identity_prefix(SAVED_PATH))
-        self.assertEqual(hashed({"b": 1, "a": "x"}), skip_source_check.get_identity_prefix({"a": "x", "b": 1}))
-        self.assertEqual((None, True, 7), tuple(map(skip_source_check.get_identity_prefix, (None, True, 7))))
+        self.assertEqual("a" * 12, ruijerd_skip_source_check.get_identity_prefix("a" * 64))
+        self.assertEqual(hashed(SAVED_PATH), ruijerd_skip_source_check.get_identity_prefix(SAVED_PATH))
+        self.assertEqual(hashed({"b": 1, "a": "x"}), ruijerd_skip_source_check.get_identity_prefix({"a": "x", "b": 1}))
+        self.assertEqual((None, True, 7), tuple(map(ruijerd_skip_source_check.get_identity_prefix, (None, True, 7))))
 
     def test_difference_names_identifier_members_only(self):
-        self.assertEqual(("selection.book_token", "t1", "t2"), skip_source_check.get_identity_difference(
+        self.assertEqual(("selection.book_token", "t1", "t2"), ruijerd_skip_source_check.get_identity_difference(
             "selection", {"book_token": "t1", "source_sha256": "a"}, {"book_token": "t2", "source_sha256": "a"}))
         self.assertEqual(("chunk_digests.1", "b", "c"),
-                         skip_source_check.get_identity_difference("chunk_digests", ["a", "b"], ["a", "c"]))
+                         ruijerd_skip_source_check.get_identity_difference("chunk_digests", ["a", "b"], ["a", "c"]))
         names = ({"Mara": 1}, {"Mara": 2})
-        self.assertEqual(("cast", *names), skip_source_check.get_identity_difference("cast", *names))
+        self.assertEqual(("cast", *names), ruijerd_skip_source_check.get_identity_difference("cast", *names))
 
     def test_a_failed_log_write_never_changes_the_refusal(self):
-        with patch.object(skip_source_check, "record_run_event", side_effect=RuntimeError("sink")), \
-                patch.object(skip_source_check, "report_diagnostic_sink_failure") as reported:
+        with patch.object(ruijerd_skip_source_check, "record_run_event", side_effect=RuntimeError("sink")), \
+                patch.object(ruijerd_skip_source_check, "report_diagnostic_sink_failure") as reported:
             with self.assertRaises(HTTPException) as raised:
                 script._refuse_recovery_identity(field="run_id", expected="a", found="b")
         self.assertEqual(IDENTITY_DETAIL, raised.exception.detail)
@@ -389,7 +389,7 @@ class SelectionRefusalTests(RefusalLogCase):
         live = dict(SAVED_SELECTION, **{key: live_value})
         state = {"input_file_path": SAVED_PATH, "script_generation_selection": SAVED_SELECTION}
         with patch_family(SCRIPT_ROUTER_FAMILY, "capture_generation_selection", return_value=live):
-            self.assert_refusal(lambda: script_recovery_admission._ensure_current_recovery_selection(state),
+            self.assert_refusal(lambda: ruijerd_script_recovery_admission._ensure_current_recovery_selection(state),
                                 f"selection.{key}", expected, found)
 
     def test_source_hash(self):
@@ -446,7 +446,7 @@ class VerifiedSourceRefusalTests(RefusalLogCase):
         def call():
             with patch_family(SCRIPT_ROUTER_FAMILY, "get_prepared_source", return_value=(prepared, None)), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "resolve_authoritative_run_spec", return_value=recomputed):
-                return script_recovery_admission._get_verified_recovery_source(state, receipt)
+                return ruijerd_script_recovery_admission._get_verified_recovery_source(state, receipt)
         return call
 
     def test_each_receipt_field(self):
@@ -527,7 +527,7 @@ class BoundaryGuardRefusalTests(RefusalLogCase):
         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_run_cast_path", return_value="cast"))
         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_get_regular_file_sha256", side_effect=digests.get))
         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "is_task_running", return_value=live["running"]))
-        return skip_source_check._recovery_boundary_guard(snapshot)
+        return ruijerd_skip_source_check._recovery_boundary_guard(snapshot)
 
     def test_each_snapshot_field(self):
         self.guard()()
@@ -558,7 +558,7 @@ class BoundaryGuardRefusalTests(RefusalLogCase):
 class EvidenceRefusalTests(RefusalLogCase):
     def test_changed_chunk_is_named_by_index(self):
         spec = {"chunk_digests": ["1" * 64, "2" * 64], "params": {}}
-        with patch.object(script_recovery_admission, "get_segment_chunk_digests", return_value=["1" * 64, "3" * 64]):
+        with patch.object(ruijerd_script_recovery_admission, "get_segment_chunk_digests", return_value=["1" * 64, "3" * 64]):
             self.assert_refusal(
                 lambda: script._get_verified_checkpoint_cut({"chunks_done": 1}, [], spec),
                 "chunk_digests.1", "2" * 12, "3" * 12, refusal="evidence",
@@ -620,9 +620,9 @@ class SiblingRefusalTests(TableRefusalCase):
     """Every refusal helper writes a recovery_refused record of its own kind (F1)."""
 
     def test_each_helper_records_its_kind(self):
-        for helper, refusal in ((skip_source_check._refuse_recovery_proof, "proof"),
-                                (script_recovery_admission._refuse_recovery_destination, "destination"),
-                                (script_recovery_admission._refuse_recovery_shape, "shape"),
+        for helper, refusal in ((ruijerd_skip_source_check._refuse_recovery_proof, "proof"),
+                                (ruijerd_script_recovery_admission._refuse_recovery_destination, "destination"),
+                                (ruijerd_script_recovery_admission._refuse_recovery_shape, "shape"),
                                 (script._refuse_recovery_identity, "identity"),
                                 (script._refuse_recovery_evidence, "evidence")):
             with self.subTest(refusal=refusal):
@@ -631,13 +631,13 @@ class SiblingRefusalTests(TableRefusalCase):
 
     def test_a_real_call_site_of_each_kind(self):
         failed = {"pass": "attribute", "indices": [0], "entries": [spoken("We leave at dawn,")]}
-        with patch.object(script_recovery_admission, "_worker_reopens", return_value=False):
-            self.assert_named(lambda: script_recovery_admission.ensure_recovered_checkpoint_shape({}, None, 1),
+        with patch.object(ruijerd_script_recovery_admission, "_worker_reopens", return_value=False):
+            self.assert_named(lambda: ruijerd_script_recovery_admission.ensure_recovered_checkpoint_shape({}, None, 1),
                               "checkpoint.reopen", refusal="shape")
-        self.assert_named(lambda: script_recovery_admission.get_pass2_recovery_destination(
+        self.assert_named(lambda: ruijerd_script_recovery_admission.get_pass2_recovery_destination(
             {"failed": failed, "named": None}, failed["entries"]), "checkpoint.named.shape",
             refusal="destination")
-        self.assert_named(lambda: script_recovery_admission.get_pass2_recovery_source(
+        self.assert_named(lambda: ruijerd_script_recovery_admission.get_pass2_recovery_source(
             {"failed": {"pass": "attribute", "entries": []}, "segmented": []}),
             "checkpoint.failed.entries.text", refusal="proof")
 
@@ -662,14 +662,14 @@ def _row(path, value):
 class AdmissionRefusalTests(TableRefusalCase):
     def test_checkpoint_and_failed_unit_shape(self):
         attribute = {"pass": "attribute", "entries": [spoken(DAWN)], "indices": [0]}
-        script_recovery_admission._ensure_checkpoint_admission_shape({"stage": "attribute_failed", "failed": attribute})
+        ruijerd_script_recovery_admission._ensure_checkpoint_admission_shape({"stage": "attribute_failed", "failed": attribute})
         for checkpoint, field, *values in (
                 ([], "checkpoint.shape"),
                 ({"stage": 1}, "checkpoint.stage"),
                 ({"stage": "segment_failed", "failed": attribute}, "checkpoint.failed.pass",
                  hashed("segment"), hashed("attribute"))):
             with self.subTest(field=field):
-                self.assert_named(partial(script_recovery_admission._ensure_checkpoint_admission_shape, checkpoint),
+                self.assert_named(partial(ruijerd_script_recovery_admission._ensure_checkpoint_admission_shape, checkpoint),
                                   field, *values)
         for changes, field in (
                 ({"chunk": 0}, "chunk.shape"),
@@ -683,7 +683,7 @@ class AdmissionRefusalTests(TableRefusalCase):
                 ({"indices": [True]}, "indices.shape")):
             with self.subTest(field=field):
                 checkpoint = {"failed": dict(attribute, **changes)}
-                self.assert_named(partial(script_recovery_admission._ensure_failed_unit_shape, checkpoint),
+                self.assert_named(partial(ruijerd_script_recovery_admission._ensure_failed_unit_shape, checkpoint),
                                   "checkpoint.failed." + field, refusal="evidence")
 
     def test_source_identity_and_read_errors(self):
@@ -694,7 +694,7 @@ class AdmissionRefusalTests(TableRefusalCase):
                                    ({"script_generation_options": []}, "options.shape"),
                                    ({}, "prepared_source.read")):
                 with self.subTest(field=field):
-                    self.assert_named(partial(script_recovery_admission._get_verified_recovery_source,
+                    self.assert_named(partial(ruijerd_script_recovery_admission._get_verified_recovery_source,
                                               dict(state, **changes), None), field)
         with patch_family(SCRIPT_ROUTER_FAMILY, "_read_selection_state", side_effect=ValueError):
             self.assert_named(script.get_recovery_state, "state", refusal="proof")
@@ -704,8 +704,8 @@ class AdmissionRefusalTests(TableRefusalCase):
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_recovery_state", return_value=state), \
                 patch.object(script, "get_recovery_admission",
                              return_value=(None, {"failed": {"pass": "attribute"}})):
-            for call in (lambda: script_recovery_admission._ensure_current_recovery_selection(state),
-                         script_recovery_admission.ensure_recovery_selection_unchanged,
+            for call in (lambda: ruijerd_script_recovery_admission._ensure_current_recovery_selection(state),
+                         ruijerd_script_recovery_admission.ensure_recovery_selection_unchanged,
                          lambda: script._require_failed_unit(None)):
                 self.assert_named(call, "selection.read")
         self.assert_named(lambda: script.get_native_checkpoint_plan(
@@ -726,13 +726,13 @@ class AdmissionRefusalTests(TableRefusalCase):
         with patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(Path(self.root, "script.json"))), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_checkpoint_path", return_value=str(path)), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "capture_generation_selection", return_value=SAVED_SELECTION), \
-                patch.object(script_recovery_admission, "_get_verified_recovery_source", return_value=(PREPARED, verified)):
+                patch.object(ruijerd_script_recovery_admission, "_get_verified_recovery_source", return_value=(PREPARED, verified)):
             self.assert_named(read, "checkpoint.read")
             path.write_text(json.dumps(checkpoint), encoding="utf-8")
             self.assert_named(read, "checkpoint.invalid", refusal="evidence")
-            with patch.object(script_recovery_admission, "validate_three_pass_checkpoint"), \
+            with patch.object(ruijerd_script_recovery_admission, "validate_three_pass_checkpoint"), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "_get_admitted_chunk_records", return_value=[]), \
-                    patch.object(script_recovery_admission, "get_interrupted_checkpoint_cut", side_effect=ValueError):
+                    patch.object(ruijerd_script_recovery_admission, "get_interrupted_checkpoint_cut", side_effect=ValueError):
                 self.assert_named(read, "checkpoint.segmented.cut", refusal="evidence")
 
 
@@ -741,10 +741,10 @@ class Pass2RefusalTests(TableRefusalCase):
         digest = hashlib.sha256(PREPARED.encode()).hexdigest()
 
         def read(value):
-            return script_recovery_admission.get_pass2_recovery_source({"fingerprint": {"source_sha256": value}})
+            return ruijerd_script_recovery_admission.get_pass2_recovery_source({"fingerprint": {"source_sha256": value}})
 
         with patch_family(SCRIPT_ROUTER_FAMILY, "get_recovery_state", return_value={}), \
-                patch.object(script_recovery_admission, "get_source_preparation", return_value=(SAVED_PATH, False)), \
+                patch.object(ruijerd_script_recovery_admission, "get_source_preparation", return_value=(SAVED_PATH, False)), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_prepared_source", return_value=(PREPARED, None)) as prepare:
             self.assertEqual(PREPARED, read(digest))
             self.assert_named(lambda: read("bad"), "fingerprint.source_sha256", refusal="proof")
@@ -754,7 +754,7 @@ class Pass2RefusalTests(TableRefusalCase):
 
     def test_destination_fields(self):
         frozen = [spoken(DAWN)]
-        self.assert_table(lambda case: script_recovery_admission.get_pass2_recovery_destination(case, frozen),
+        self.assert_table(lambda case: ruijerd_script_recovery_admission.get_pass2_recovery_destination(case, frozen),
                           lambda: {"failed": {"indices": [0]}, "segmented": frozen, "named": [None],
                                    "fingerprint": RUN_FP}, [
             (_row(("failed", "indices"), [1]), "checkpoint.failed.indices.destination", "destination"),
@@ -765,9 +765,9 @@ class Pass2RefusalTests(TableRefusalCase):
         ])
 
     def test_failed_roster_and_entry_evidence(self):
-        self.assert_named(lambda: script_recovery_admission.get_pass2_recovery_evidence({"failed": {"roster": [1]}}),
+        self.assert_named(lambda: ruijerd_script_recovery_admission.get_pass2_recovery_evidence({"failed": {"roster": [1]}}),
                           "checkpoint.failed.roster.type", refusal="evidence")
-        self.assert_named(lambda: script_recovery_admission.ensure_pass2_evidence_shape([spoken(DAWN)], [{"n": 0}]),
+        self.assert_named(lambda: ruijerd_script_recovery_admission.ensure_pass2_evidence_shape([spoken(DAWN)], [{"n": 0}]),
                           "entries.evidence", refusal="evidence")
 
     def test_injection_refuses_malformed_rows_before_publication(self):
@@ -1213,8 +1213,8 @@ class StartRouteRefusalTests(TableRefusalCase):
         checkpoint = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
         manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         with patch_family(SCRIPT_ROUTER_FAMILY, "get_current_generation_checkpoint", return_value=dict(checkpoint, stage=1)):
-            self.assert_named(lambda: script_recovery_admission._read_failure_admission(manifest), "checkpoint.stage")
-        with patch.object(script_recovery_admission, "_read_failure_admission", return_value=(checkpoint, True, None)):
+            self.assert_named(lambda: ruijerd_script_recovery_admission._read_failure_admission(manifest), "checkpoint.stage")
+        with patch.object(ruijerd_script_recovery_admission, "_read_failure_admission", return_value=(checkpoint, True, None)):
             self.assert_named(lambda: script.ensure_script_recovery_response(detail_only=True),
                               "mode.detail_only")
 
@@ -1223,7 +1223,7 @@ class StartRouteRefusalTests(TableRefusalCase):
         changed = dict(saved, source_sha256="b" * 64)
         for action, call in (
                 ("generation", self.retry),
-                ("recovery", lambda: script_recovery_admission.ensure_recovery_selection_unchanged(changed))):
+                ("recovery", lambda: ruijerd_script_recovery_admission.ensure_recovery_selection_unchanged(changed))):
             with self.subTest(action=action), patch.object(
                     script_selection_binding, "capture_generation_selection", return_value=changed):
                 self.clear_logs()
@@ -1347,7 +1347,7 @@ class StartRouteRefusalTests(TableRefusalCase):
                 for item in value:
                     walk(item)
         walk(self.receipt)
-        self.assertEqual(set(), keys - skip_source_check._IDENTITY_KEYS)
+        self.assertEqual(set(), keys - ruijerd_skip_source_check._IDENTITY_KEYS)
 
     def test_a_setup_change_names_the_setting(self):
         """N8, the #2760 Setup case: the spec member is named, not the settings digest."""
@@ -1542,10 +1542,10 @@ class CheckpointCursorTests(TableRefusalCase):
     def run_cut(self, checkpoint, *, prefix_matches=True):
         spec = {"chunk_digests": ["1" * 64, "2" * 64],
                 "params": {"quoted_must_be_spoken": True, "unquoted_must_be_narrator": True}}
-        with patch.object(script_recovery_admission, "get_segment_chunk_digests", return_value=spec["chunk_digests"]), \
-                patch.object(script_recovery_admission, "_completed_prefix_matches", return_value=prefix_matches), \
-                patch.object(script_recovery_admission, "get_spec_auto_quote_policy", return_value=False), \
-                patch.object(script_recovery_admission, "get_checkpoint_segment_cut", return_value=None):
+        with patch.object(ruijerd_script_recovery_admission, "get_segment_chunk_digests", return_value=spec["chunk_digests"]), \
+                patch.object(ruijerd_script_recovery_admission, "_completed_prefix_matches", return_value=prefix_matches), \
+                patch.object(ruijerd_script_recovery_admission, "get_spec_auto_quote_policy", return_value=False), \
+                patch.object(ruijerd_script_recovery_admission, "get_checkpoint_segment_cut", return_value=None):
             return script._get_verified_checkpoint_cut(checkpoint, [{"text": "a"}, {"text": "b"}], spec)
 
     def test_cursor_fields(self):
@@ -1598,7 +1598,7 @@ class FieldNameTests(TableRefusalCase):
                 yield from get_local_calls(child)
 
         trees = [ast.parse(Path(path).read_text(encoding="utf-8"))
-                 for path in (script.__file__, skip_source_check.__file__, script_recovery_admission.__file__)]
+                 for path in (script.__file__, ruijerd_skip_source_check.__file__, ruijerd_script_recovery_admission.__file__)]
         for function in (node for tree in trees for node in ast.walk(tree)):
             if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -1647,12 +1647,12 @@ class FieldNameTests(TableRefusalCase):
     def test_differences_are_named_only_by_known_keys(self):
         """N7: a key from the data never becomes part of a field name."""
         self.assertEqual(("cast", {"mara": 1}, {"mara": 2}),
-                         skip_source_check.get_identity_difference("cast", {"mara": 1}, {"mara": 2}))
+                         ruijerd_skip_source_check.get_identity_difference("cast", {"mara": 1}, {"mara": 2}))
         self.assertEqual(("receipt.spec.attribution.attribute_target_chars", 0, 1500),
-                         skip_source_check.get_identity_difference(
+                         ruijerd_skip_source_check.get_identity_difference(
                              "receipt", {"spec": {"attribution": {"attribute_target_chars": 0}}},
                              {"spec": {"attribution": {"attribute_target_chars": 1500}}}))
-        self.assertNotIn("mara", skip_source_check._IDENTITY_KEYS)
+        self.assertNotIn("mara", ruijerd_skip_source_check._IDENTITY_KEYS)
 
     def test_a_member_one_side_lacks_is_shown_as_absent(self):
         self.assert_named(lambda: script._refuse_recovery_identity(

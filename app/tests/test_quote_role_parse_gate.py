@@ -22,7 +22,7 @@ import pass_quality as pq
 import quote_role_parser
 import three_pass_generate as worker
 from generate_script import LLMGenParams
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -1715,7 +1715,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             {"relocate_source_cuts": worker.REPORT_SUBJECT_QUOTE_CUT_PLAN},
             worker.get_saved_plan_fields(worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, params=auto_on),
         )
-        self.assertIs(True, script_recovery_admission.get_spec_auto_quote_policy({
+        self.assertIs(True, ruijerd_script_recovery_admission.get_spec_auto_quote_policy({
             "params": auto_spec_params, "relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN}))
 
         for label, params in (
@@ -1727,7 +1727,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertFalse(worker.get_segment_auto_quote_policy(params, True))
                 self.assertFalse(worker.get_segment_auto_quote_policy(vars(params), worker.AUTO_QUOTE_CUT_PLAN))
-                self.assertFalse(script_recovery_admission.get_spec_auto_quote_policy({
+                self.assertFalse(ruijerd_script_recovery_admission.get_spec_auto_quote_policy({
                     "params": vars(params), "relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN}))
                 self.assertEqual(
                     {"relocate_source_cuts": worker.EVENT_PHRASE_RANK_CUT_PLAN},
@@ -2062,14 +2062,14 @@ class ParseGatePolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", os.path.join(tmp, "annotated_script.json")), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "_strict_artifact"), \
-                patch.object(script_recovery_admission, "_ensure_checkpoint_admission_shape"), \
-                patch.object(script_recovery_admission, "_ensure_current_recovery_selection"), \
+                patch.object(ruijerd_script_recovery_admission, "_ensure_checkpoint_admission_shape"), \
+                patch.object(ruijerd_script_recovery_admission, "_ensure_current_recovery_selection"), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_prepared_source", return_value=("Text.", None)), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "resolve_authoritative_run_spec", side_effect=Rebuilt) as rebuild:
             with self.assertRaises(Rebuilt):
                 script._get_interrupted_legacy_cut(checkpoint, state)
             with self.assertRaises(Rebuilt):
-                script_recovery_admission._get_verified_recovery_source(state, None, legacy_runtime=True,
+                ruijerd_script_recovery_admission._get_verified_recovery_source(state, None, legacy_runtime=True,
                                                      native_checkpoint=checkpoint)
         for call in rebuild.call_args_list:
             self.assertTrue(call.kwargs["legacy_runtime"])

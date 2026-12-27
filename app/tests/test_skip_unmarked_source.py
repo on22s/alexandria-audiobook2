@@ -21,7 +21,7 @@ from routers import script
 from tests import test_issue_2713_recovery_quote_depth as depth
 from tests.test_recovery_validation_matrix import _factory
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
-import skip_source_check
+import ruijerd_skip_source_check
 
 
 def _validate_fsync_fd(fd):
@@ -140,7 +140,7 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
         )
         for label, source in allowed_cases:
             with self.subTest(case=label, source=source):
-                self.assertTrue(skip_source_check._is_unmarked_skip_source(source), source)
+                self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
         # Edges of the context rules, checked on the classifier itself.
@@ -167,7 +167,7 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("ellipsis_only", "…"),
         ):
             with self.subTest(case=label, source=source):
-                self.assertTrue(skip_source_check._is_unmarked_skip_source(source), source)
+                self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
 
     def test_issue_3398_still_refuses_quoted_cjk_devanagari_and_greek_mu_in_latin(self):
         # Genuine paired quotes never collapse to a single NARRATOR row via unmarked Skip.
@@ -178,7 +178,7 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("hi_curly_quotes", "उसने कहा “अंदर आओ।”"),
         ):
             with self.subTest(case=label, source=source):
-                self.assertFalse(skip_source_check._is_unmarked_skip_source(source), source)
+                self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
                 harness, path, checkpoint = self._failed_segment(source)
                 response = self._skip(checkpoint)
                 if response.status_code == 200:
@@ -275,14 +275,14 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
         )
         for label, source in refused_cases:
             with self.subTest(case=label, source=source):
-                self.assertFalse(skip_source_check._is_unmarked_skip_source(source), source)
+                self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
                 self._assert_refused_unchanged(source)
                 self.doCleanups()
         # Pin ordinal helper boundaries directly (M35, M36) independent of the script-run check.
-        self.assertFalse(skip_source_check._is_skip_ordinal_in_context("\u00aa 1", 0))
-        self.assertFalse(skip_source_check._is_skip_ordinal_in_context(".\u00aa 1", 1))
-        self.assertFalse(skip_source_check._is_skip_ordinal_in_context("她\u00aa", 1))
-        self.assertFalse(skip_source_check._is_skip_ordinal_in_context("她n\u00aa", 2))
+        self.assertFalse(ruijerd_skip_source_check._is_skip_ordinal_in_context("\u00aa 1", 0))
+        self.assertFalse(ruijerd_skip_source_check._is_skip_ordinal_in_context(".\u00aa 1", 1))
+        self.assertFalse(ruijerd_skip_source_check._is_skip_ordinal_in_context("她\u00aa", 1))
+        self.assertFalse(ruijerd_skip_source_check._is_skip_ordinal_in_context("她n\u00aa", 2))
         # Edges of the context rules, checked on the classifier itself.
         for label, source in (
             ("micro_unit_first_digit_last", "\u00b5A reads 2"),
@@ -323,7 +323,7 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("year_line_ends", "她走了\n）"),
         ):
             with self.subTest(case=label, source=source):
-                self.assertFalse(skip_source_check._is_unmarked_skip_source(source), source)
+                self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
 
     def test_issue_3397_refuses_same_script_look_alike_letters_through_skip_route(self):
         refused_cases = (
@@ -349,11 +349,11 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
         )
         for label, source in refused_cases:
             with self.subTest(case=label, source=source):
-                self.assertFalse(skip_source_check._is_unmarked_skip_source(source), source)
+                self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(source), source)
                 self._assert_refused_unchanged(source)
                 self.doCleanups()
         # Pin the structural " AFFIX " role guard independently of the Duployan script check (M26).
-        self.assertTrue(skip_source_check._is_excluded_skip_letter("\U0001bc70", "Lo", unicodedata.name("\U0001bc70")))
+        self.assertTrue(ruijerd_skip_source_check._is_excluded_skip_letter("\U0001bc70", "Lo", unicodedata.name("\U0001bc70")))
 
 
 if __name__ == "__main__":

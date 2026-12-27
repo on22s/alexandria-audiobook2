@@ -26,7 +26,7 @@ from three_pass_generate import (get_prepared_source, get_segment_chunk_records,
                                  three_pass_checkpoint_path, three_pass_fingerprint,
                                  three_pass_manifest_path, validate_three_pass_checkpoint)
 from utils import atomic_json_write
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -121,7 +121,7 @@ def _write_fingerprinted_attribute_run(tmp, source_text, entries, roster=('HOLME
     chunk_texts = [row['text'] for row in script_module._get_admitted_chunk_records(prepared, receipt['spec'])]
     resolutions = [
         label or 'clean' for label in get_step1_quote_resolutions(
-            chunk_texts, script_recovery_admission.get_spec_segment_controls(receipt['spec']), done)
+            chunk_texts, ruijerd_script_recovery_admission.get_spec_segment_controls(receipt['spec']), done)
     ]
     atomic_json_write({
         'fingerprint': fingerprint, 'run_id': receipt['run_id'],
@@ -223,7 +223,7 @@ def _write_fingerprinted_pass_run(tmp, pass_name):
         chunk_texts = [row['text'] for row in script_module._get_admitted_chunk_records(prepared, receipt['spec'])]
         resolutions = [
             label or 'clean' for label in get_step1_quote_resolutions(
-                chunk_texts, script_recovery_admission.get_spec_segment_controls(receipt['spec']), 1)
+                chunk_texts, ruijerd_script_recovery_admission.get_spec_segment_controls(receipt['spec']), 1)
         ]
     atomic_json_write({'fingerprint': fingerprint, 'run_id': receipt['run_id'],
                        'run_spec_sha256': receipt['sha256'], 'status': 'failed',
@@ -1707,7 +1707,7 @@ class RecoveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "instruct LLM unavailable"):
                     three_pass.run_three_pass(
                         client, "m", source,
-                        script_recovery_admission.LLMGenParams(max_tokens=500, delivery_direction="gaps"),
+                        ruijerd_script_recovery_admission.LLMGenParams(max_tokens=500, delivery_direction="gaps"),
                         chunk_size=6000,
                         cast=_load_orchestration_fixture_cast(("ANNA",)),
                         output_path=output)

@@ -22,7 +22,7 @@ from routers import script
 from tests.test_issue_3250_3098_step1_recovery import (_CancelRun, _exact_regions, _Step1CancelHarness,
                                                        worker)
 from utils import atomic_json_write
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -46,7 +46,7 @@ def _planned_before_3433():
     with patch.object(worker, "resolve_completion_ceiling", old_ceiling), \
             patch.object(worker, "get_output_estimate_fields", return_value={}), \
             patch.object(three_pass_run_spec, "get_output_estimate_fields", return_value={}), \
-            patch.object(script_recovery_admission, "get_output_estimate_fields", return_value={}):
+            patch.object(ruijerd_script_recovery_admission, "get_output_estimate_fields", return_value={}):
         yield
 
 

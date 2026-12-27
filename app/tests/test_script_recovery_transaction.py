@@ -21,7 +21,7 @@ from routers import script
 from tests.test_script_recovery import _write_first_chunk_failed_run, _write_run_receipt, SOURCE
 from tests.test_support import HANG_SECONDS, capture_script_worker_starts, intercept_book_publications
 from pass_quality import split_outer_quote_regions
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -75,8 +75,8 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
     def test_all_passes_filter_provider_finish_reasons_via_shared_helper(self):
         import generate_script
         import inspect
-        self.assertIs(script_recovery_admission.get_display_finish_reason, generate_script.get_display_finish_reason)
-        self.assertNotIn('tool_calls', inspect.getsource(script_recovery_admission.build_recovery_detail))
+        self.assertIs(ruijerd_script_recovery_admission.get_display_finish_reason, generate_script.get_display_finish_reason)
+        self.assertNotIn('tool_calls', inspect.getsource(ruijerd_script_recovery_admission.build_recovery_detail))
         marker = 'SYNTHETIC_REJECTED_REPLY'
         supported = ['stop', 'length', 'tool_calls', 'content_filter', 'function_call']
         unrecognized = [marker, 'STOP', '', [marker], {'reason': 'stop'}, 7, True]
@@ -121,10 +121,10 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             def __eq__(self, other):
                 return other == 'error.llm.auth'
 
-        self.assertEqual({}, script_recovery_admission.get_recovery_error_message('not-a-dict'))
-        self.assertEqual({}, script_recovery_admission.get_recovery_error_message({'message_key': _StringLikeKey()}))
-        self.assertEqual({}, script_recovery_admission.get_recovery_error_message({'message_key': _EvilStrSubclass('EVIL_CANARY')}))
-        self.assertEqual({}, script_recovery_admission.get_recovery_error_message({'message_key': 'unknown'}))
+        self.assertEqual({}, ruijerd_script_recovery_admission.get_recovery_error_message('not-a-dict'))
+        self.assertEqual({}, ruijerd_script_recovery_admission.get_recovery_error_message({'message_key': _StringLikeKey()}))
+        self.assertEqual({}, ruijerd_script_recovery_admission.get_recovery_error_message({'message_key': _EvilStrSubclass('EVIL_CANARY')}))
+        self.assertEqual({}, ruijerd_script_recovery_admission.get_recovery_error_message({'message_key': 'unknown'}))
         secret_body = 'SYNTHETIC_SECRET_PROVIDER_BODY'
         secret_value = 'SYNTHETIC_SECRET_VALUE'
         xss = '<img src=x onerror=alert(1)>'
@@ -244,7 +244,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             after={str(p):p.read_bytes() for p in root.rglob('*')
                    if p.is_file() and not p.name.endswith('.lock')}
             self.assertEqual(before,after)
-            self.assertEqual(script_recovery_admission.ensure_failed_checkpoint()['failed']['reason'],'updated failed unit')
+            self.assertEqual(ruijerd_script_recovery_admission.ensure_failed_checkpoint()['failed']['reason'],'updated failed unit')
             self.assertTrue(script.apply_manual_recovery(self.entries(),'manual')['accepted'])
             self.assertEqual(get_generation_checkpoint_artifacts(checkpoint_path),[checkpoint_path])
             self.assertIsNone(json.loads(Path(checkpoint_path).read_text())['failed'])

@@ -17,7 +17,7 @@ from llm_provider import SERVING_EFFORT_LEVELS
 from lmstudio_settings import TokenBudgetError
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -1034,7 +1034,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
              patch_family(SCRIPT_ROUTER_FAMILY, "get_active_llm_config", return_value={"context_length": 4096}), \
              patch_family(SCRIPT_ROUTER_FAMILY, "get_three_pass_run_params", return_value=params), \
              patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
-             patch.object(script_recovery_admission, "get_segment_chunk_records", side_effect=lambda *a, **kw: live_seen.append(kw.get("context_windows")) or []):
+             patch.object(ruijerd_script_recovery_admission, "get_segment_chunk_records", side_effect=lambda *a, **kw: live_seen.append(kw.get("context_windows")) or []):
             script._get_admitted_chunk_records(book, None)
         self.assertEqual(live_seen, [(500,)])
 

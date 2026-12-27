@@ -23,7 +23,7 @@ from lmstudio_settings import TokenBudgetError
 from routers import script
 from three_pass_run_spec import canonical_spec
 from tests.test_step1_plan_and_reasoning import _synthetic_cjk_book, _synthetic_english_book
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -811,31 +811,31 @@ class BatchReasoningPreflightTests(unittest.TestCase):
 
         text = "A lamp stood on the north pier."
         self.assertNotEqual(
-            batch_script_jobs.get_batch_script_sizing_identity(text, plain, [500], 2126),
-            batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 2126),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, plain, [500], 2126),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 2126),
         )
         self.assertNotEqual(
-            batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 2126),
-            batch_script_jobs.get_batch_script_sizing_identity(text, extra, [500], 2126),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 2126),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, extra, [500], 2126),
         )
         self.assertNotEqual(
-            batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 0),
-            batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 2126),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 0),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, high, [500], 2126),
         )
         # A target as large as the book can still need a smaller cut or lose a rescue.
         eq_settings = {"chunk_size": len(text)}
         gt_settings = {"chunk_size": len(text) - 1}
         self.assertNotEqual(
-            batch_script_jobs.get_batch_script_sizing_identity(text, eq_settings, [500], 4096),
-            batch_script_jobs.get_batch_script_sizing_identity(text, eq_settings, [500], 32768),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, eq_settings, [500], 4096),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, eq_settings, [500], 32768),
         )
         self.assertNotEqual(
-            batch_script_jobs.get_batch_script_sizing_identity(text, gt_settings, [500], 4096),
-            batch_script_jobs.get_batch_script_sizing_identity(text, gt_settings, [500], 32768),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, gt_settings, [500], 4096),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, gt_settings, [500], 32768),
         )
         self.assertNotEqual(
-            batch_script_jobs.get_batch_script_sizing_identity(text, {"instruct_context_chars": 25000}, [500], 4096),
-            batch_script_jobs.get_batch_script_sizing_identity(text, {"instruct_context_chars": 25000}, [500], 32768),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, {"instruct_context_chars": 25000}, [500], 4096),
+            ruijerd_batch_script_jobs.get_batch_script_sizing_identity(text, {"instruct_context_chars": 25000}, [500], 32768),
         )
         # Speaker traits flag is forwarded only when enabled on the active prompt.
         self.assertNotIn("speaker_traits", plain)
@@ -876,7 +876,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         _, checkpoint, cancelled = harness.run_and_cancel(_exact_regions)
         self.assertTrue(cancelled)
         self.assertEqual(1, checkpoint["chunks_done"])
-        with patch.object(batch_script_jobs, "build_three_pass_request_preflight",
+        with patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                           wraps=tp.build_three_pass_request_preflight) as preview:
             script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
         self.assertTrue(preview.call_args.args[1].get("saved_layout"))
@@ -885,7 +885,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
     def test_partial_sizing_inputs_bind_context_only_for_active_controls(self):
         def identity(settings, context):
             try:
-                return batch_script_jobs.get_batch_script_sizing_identity("Text.", settings, None, context)
+                return ruijerd_batch_script_jobs.get_batch_script_sizing_identity("Text.", settings, None, context)
             except TypeError as error:
                 self.fail(f"Optional sizing fields should have numeric defaults: {error}")
 
@@ -905,7 +905,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         settings = script.get_script_sizing_settings(self._config())
         text = "A bell rang."
         checkpoint = {"fingerprint": {}, "stage": "segment", "chunks_done": 0, "segmented": []}
-        with patch.object(batch_script_jobs, "get_output_source_cut_plan", return_value=(False, checkpoint, "a" * 64)):
+        with patch.object(ruijerd_batch_script_jobs, "get_output_source_cut_plan", return_value=(False, checkpoint, "a" * 64)):
             try:
                 _, identity = script.get_batch_script_sizing(
                     {"output_path": "book.json"}, text, settings, 8192, [500], None)
@@ -918,7 +918,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         text = "A bell rang."
         report, identity = script.get_batch_script_sizing({}, text, settings, 8192, [500], None)
         job = {"prepared_source": {"preflight": {"report": report, "identity": identity}}}
-        with patch.object(batch_script_jobs, "build_three_pass_request_preflight",
+        with patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                           wraps=tp.build_three_pass_request_preflight) as scan:
             cached, key = script.get_batch_script_sizing(job, text, settings, 8192, [500], None)
             self.assertEqual((report, identity), (cached, key))
@@ -936,7 +936,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
             report, key = script.get_batch_script_sizing({}, source, settings, 0, old_windows, None)
             context = report["worst_predicted_tokens"] + delta
             job = {"prepared_source": {"preflight": {"report": report, "identity": key}}}
-            with patch.object(batch_script_jobs, "build_three_pass_request_preflight",
+            with patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                               wraps=tp.build_three_pass_request_preflight) as scan:
                 try:
                     result, _ = script.get_batch_script_sizing(job, source, settings, context, new_windows, None)
@@ -1616,7 +1616,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         fake_receipt = {"spec": {"relocate_source_cuts": tp.BINARY_TAIL_RANK_CUT_PLAN}}
         with patch_family(SCRIPT_ROUTER_FAMILY, "_load_recovery_receipt", return_value=fake_receipt), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "_get_recovery_provenance"), \
-                patch.object(batch_script_jobs, "build_three_pass_request_preflight",
+                patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                              wraps=tp.build_three_pass_request_preflight) as preview, \
                 contextlib.suppress(script.AppError):
             script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
@@ -1629,7 +1629,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_current_generation_checkpoint", return_value=fake_cp), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "_get_recovery_provenance"), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "_get_interrupted_legacy_cut", return_value=None), \
-                patch.object(batch_script_jobs, "build_three_pass_request_preflight",
+                patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                              wraps=tp.build_three_pass_request_preflight) as preview, \
                 contextlib.suppress(script.AppError):
             script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)

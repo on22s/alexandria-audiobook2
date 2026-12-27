@@ -7,7 +7,7 @@ on:
       - 'app/publication_source.py'
       - 'app/adapter_publication.py'
       - 'app/routers/script.py'
-      - 'app/upload_store.py'
+      - 'app/ruijerd_upload_store.py'
       - 'app/book_state_transaction.py'
       - 'app/tests/test_book_state_transaction.py'
       - 'app/tests/test_book_state_transaction_1660_compensation_race.py'

@@ -22,7 +22,7 @@ OWNERS = {
     'book_state_transaction.py': {'_held_books', '_book_reader', '_warn_missing_saved_binding'},
     'core.py': {'_gpu_lock', '_gpu_leases', '_task_claims', '_saved_book_publications',
                 '_request_task_claims', '_script_launch_guard', '_llm_client_cache'},
-    'upload_store.py': {'_upload_hash_cache', '_upload_hash_lock', '_upload_dedupe_lock'},
+    'ruijerd_upload_store.py': {'_upload_hash_cache', '_upload_hash_lock', '_upload_dedupe_lock'},
     'routers/script.py': {'_calibre_services', '_calibre_services_lock', '_batch_destination_lock'},
     'routers/editor.py': {'_deleted_chunk_receipts', '_deleted_chunk_receipts_lock'},
     'project.py': {'_chunks_lock', '_config_lock', '_engine_lock', '_literal_policy_lock'},

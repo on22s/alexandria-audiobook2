@@ -22,7 +22,7 @@ from xml.parsers import expat
 from routers import script
 from tests import test_upload_publication_source as uploads
 from tests.test_epub_extraction_report import archive as report_archive
-import epub_text_import
+import ruijerd_epub_text_import
 
 
 def make_epub(middle_body, *, before_last_manifest='', before_last_spine='',
@@ -342,7 +342,7 @@ class UnclosedSkipTagTests(unittest.TestCase):
             with self.subTest(source=source):
                 ET.fromstring(source.encode('utf-8'))
                 self.assertEqual(
-                    expected, epub_text_import._omit_xml_ignored_subtrees(source))
+                    expected, ruijerd_epub_text_import._omit_xml_ignored_subtrees(source))
         # The serious form: deleting a following </textarea> would leave
         # HTMLParser's raw mode open and swallow the whole chapter.
         source = ('<html><body><textarea>Preface<script/></textarea>'
@@ -351,7 +351,7 @@ class UnclosedSkipTagTests(unittest.TestCase):
         self.assertEqual(
             '<html><body><textarea>Preface</textarea>'
             '<p>Middle readable chapter.</p></body></html>',
-            epub_text_import._omit_xml_ignored_subtrees(source))
+            ruijerd_epub_text_import._omit_xml_ignored_subtrees(source))
         # <textarea> is not a skipped element, so its text is ordinary
         # narration; the regression was losing the whole following
         # chapter, not exposing "Preface".
@@ -468,7 +468,7 @@ class UnclosedSkipTagTests(unittest.TestCase):
         # return a truncated or original string for the strict path.
         broken = '<?note </script><style> ?><html><body><p>Middle tolerant'
         with self.assertRaisesRegex(ValueError, r'invalid XML'):
-            epub_text_import._omit_xml_ignored_subtrees(broken)
+            ruijerd_epub_text_import._omit_xml_ignored_subtrees(broken)
 
     def test_python_only_codec_declaration_is_invalid_and_imports_safely(self):
         # L1 rev2: Python-only transform codecs (unicode_escape and friends)
@@ -481,7 +481,7 @@ class UnclosedSkipTagTests(unittest.TestCase):
                    b'var u = "</script><style>";]]></script>'
                    b'<p>Middle readable chapter.</p>'
                    b'<style>p{}</style></body></html>')
-        decoded = epub_text_import.get_epub_xhtml_text(payload)
+        decoded = ruijerd_epub_text_import.get_epub_xhtml_text(payload)
         self.assertFalse(any(0xD800 <= ord(char) <= 0xDFFF for char in decoded))
         self.assertIn('encoding="utf-8"', decoded.split('?>', 1)[0])
         expected = ('First readable chapter.\n\nMiddle readable chapter.\n\n'
@@ -496,7 +496,7 @@ class UnclosedSkipTagTests(unittest.TestCase):
         # pass must still refuse a resource whose text carries one rather
         # than drop the chapter the cut would otherwise hide.
         with self.assertRaisesRegex(ValueError, r'invalid Unicode'):
-            epub_text_import._omit_xml_ignored_subtrees(
+            ruijerd_epub_text_import._omit_xml_ignored_subtrees(
                 '<html><body><p hidden="">SECRET</p>'
                 '<p>Before.\ud800After.</p></body></html>')
 
@@ -564,10 +564,10 @@ class UnclosedSkipTagTests(unittest.TestCase):
                     self.assertEqual(
                         '<html><body><p>Middle readable chapter.</p>'
                         '</body></html>',
-                        epub_text_import._omit_xml_ignored_subtrees(body))
+                        ruijerd_epub_text_import._omit_xml_ignored_subtrees(body))
                 # A failure-path call must detach its parser too.
                 with self.assertRaises(ValueError):
-                    epub_text_import._omit_xml_ignored_subtrees(
+                    ruijerd_epub_text_import._omit_xml_ignored_subtrees(
                         '<html><body><script>never closed')
                 after = {id(obj) for obj in gc.get_objects()
                          if type(obj) is parser_type}
@@ -797,7 +797,7 @@ class UnclosedSkipTagTests(unittest.TestCase):
         source = '<p id="anchor">Before.</p><textarea>Tail &amp; more.'
         for accessor in ('get_text', 'get_text_with_anchor_positions'):
             with self.subTest(accessor=accessor):
-                extractor = epub_text_import._HTMLTextExtractor(
+                extractor = ruijerd_epub_text_import._HTMLTextExtractor(
                     ['anchor'], html_rcdata=True)
                 extractor.feed(source)
                 result = getattr(extractor, accessor)()
@@ -864,7 +864,7 @@ class UnclosedSkipTagTests(unittest.TestCase):
             extract(make_epub(broken))
         self.assertIn('invalid XML', str(caught.exception))
         with self.assertRaisesRegex(ValueError, r'invalid XML'):
-            epub_text_import._omit_xml_ignored_subtrees(broken)
+            ruijerd_epub_text_import._omit_xml_ignored_subtrees(broken)
         text = extract(make_epub(broken, middle_media_type='text/html'))
         self.assertIn('Middle tolerant words & 10', text)
         self.assertIn('First readable chapter.', text)
@@ -875,11 +875,11 @@ class UnclosedSkipTagTests(unittest.TestCase):
         # feeds (the original extraction shape) still fails on an open
         # skipped element instead of receiving narration with the rest of
         # the resource swallowed.
-        extractor = epub_text_import._HTMLTextExtractor()
+        extractor = ruijerd_epub_text_import._HTMLTextExtractor()
         extractor.feed('<html><body><p>Before.</p><title>never closed')
         with self.assertRaisesRegex(ValueError, r'unclosed <title>'):
             extractor.get_text()
-        extractor = epub_text_import._HTMLTextExtractor()
+        extractor = ruijerd_epub_text_import._HTMLTextExtractor()
         extractor.feed('<html><body><p>Before.</p><title>never closed')
         with self.assertRaisesRegex(ValueError, r'unclosed <title>'):
             extractor.get_text_with_anchor_positions()

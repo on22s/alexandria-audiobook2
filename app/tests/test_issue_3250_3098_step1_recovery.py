@@ -22,8 +22,8 @@ from generation_completion import get_generation_completion_error
 from pass_quality import split_outer_quote_regions
 from routers import script
 from utils import atomic_json_write
-import script_recovery_admission
-import skip_source_check
+import ruijerd_script_recovery_admission
+import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -360,7 +360,7 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
                 self.addCleanup(harness.close)
                 receipt, checkpoint, cancelled = harness.run_and_cancel(responder, cancel_after_chunks=1)
                 self.assertEqual(2, receipt["chunk_count"])
-                self.assertFalse(script_recovery_admission.get_spec_auto_quote_policy(receipt["spec"]))
+                self.assertFalse(ruijerd_script_recovery_admission.get_spec_auto_quote_policy(receipt["spec"]))
                 self.assertTrue(cancelled)
                 self.assertEqual(1, checkpoint["chunks_done"])
                 self.assertEqual([expected_res], checkpoint["resolutions"])
@@ -472,7 +472,7 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
             refusals = []
             real_record = script.record_recovery_refusal
 
-            def spy(kind, field, expected=skip_source_check._NOT_COMPARED, found=skip_source_check._NOT_COMPARED):
+            def spy(kind, field, expected=ruijerd_skip_source_check._NOT_COMPARED, found=ruijerd_skip_source_check._NOT_COMPARED):
                 refusals.append((kind, field))
                 return real_record(kind, field, expected, found)
 
@@ -576,7 +576,7 @@ def _refusal_fields(harness, checkpoint):
     refusals = []
     real_record = script.record_recovery_refusal
 
-    def spy(kind, field, expected=skip_source_check._NOT_COMPARED, found=skip_source_check._NOT_COMPARED):
+    def spy(kind, field, expected=ruijerd_skip_source_check._NOT_COMPARED, found=ruijerd_skip_source_check._NOT_COMPARED):
         refusals.append(field)
         return real_record(kind, field, expected, found)
 
@@ -695,9 +695,9 @@ class Step1RecoveryEvidenceTests(unittest.TestCase):
         prepared, _ = script.get_prepared_source(
             str(harness.source), (state.get("script_generation_options") or {}).get("strip_front_matter"),
             owning_root=str(harness.root))
-        chunk_texts = script_recovery_admission._admitted_chunk_texts(prepared, receipt["spec"])
+        chunk_texts = ruijerd_script_recovery_admission._admitted_chunk_texts(prepared, receipt["spec"])
         expected = worker.get_step1_quote_resolutions(
-            chunk_texts, script_recovery_admission.get_spec_segment_controls(receipt["spec"]), checkpoint["chunks_done"])
+            chunk_texts, ruijerd_script_recovery_admission.get_spec_segment_controls(receipt["spec"]), checkpoint["chunks_done"])
         self.assertEqual([None, "quote_presegmented", None], expected)
         self.assertEqual([], _refusal_fields(harness, checkpoint))
 
@@ -771,7 +771,7 @@ class Step1RecoveryEvidenceTests(unittest.TestCase):
         dropped["segmented"][-1]["text"] = _drop_words(dropped["segmented"][-1]["text"], 5, 6)
         self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, dropped))
         self.assertEqual({"literal_source_preserving": True},
-                         {key: value for key, value in script_recovery_admission.get_spec_segment_controls(receipt["spec"]).items()
+                         {key: value for key, value in ruijerd_script_recovery_admission.get_spec_segment_controls(receipt["spec"]).items()
                           if key == "literal_source_preserving"})
         # The run's options decide, as they do for the resumed worker, even
         # where the spec's params record the other value.
@@ -781,7 +781,7 @@ class Step1RecoveryEvidenceTests(unittest.TestCase):
                 spec["params"]["literal_source_preserving"] = in_params
                 spec["options"]["literal_source_preserving"] = in_options
                 self.assertIs(in_options, worker.is_spec_literal_source_preserving(spec))
-                self.assertIs(in_options, script_recovery_admission.get_spec_segment_controls(spec)["literal_source_preserving"])
+                self.assertIs(in_options, ruijerd_script_recovery_admission.get_spec_segment_controls(spec)["literal_source_preserving"])
 
     def test_without_a_recomputed_quote_decision_only_exact_rows_match(self):
         # Proves: the gate path needs the caller's per-chunk quote decision. A
@@ -1018,7 +1018,7 @@ class Step1SystemBracketHolderGateTests(unittest.TestCase):
         refusals = []
         real_record = script.record_recovery_refusal
 
-        def spy(kind, field, expected=skip_source_check._NOT_COMPARED, found=skip_source_check._NOT_COMPARED):
+        def spy(kind, field, expected=ruijerd_skip_source_check._NOT_COMPARED, found=ruijerd_skip_source_check._NOT_COMPARED):
             refusals.append(field)
             return real_record(kind, field, expected, found)
 
@@ -1558,7 +1558,7 @@ class ManualRecoveryAgreementTests(unittest.TestCase):
             command = harness.scheduled[-1][4]
             receipt = script.run_spec_receipt.load_receipt_file(
                 command[command.index("--run-spec-receipt") + 1])
-            controls = script_recovery_admission.get_spec_segment_controls(receipt["spec"])
+            controls = ruijerd_script_recovery_admission.get_spec_segment_controls(receipt["spec"])
             chunk = checkpoint["failed"]["source"]
             self.assertEqual([None], worker.get_step1_quote_resolutions([chunk], controls))
             analysis = pass_quality.classify_lexical_quote_regions(
@@ -1651,7 +1651,7 @@ class ManualRecoveryLegacyGateTests(unittest.TestCase):
         ]
         root, script_path = self._legacy(source)
         result = self._apply(root, script_path, rows, extra_patches=[
-            patch.object(script_recovery_admission, "get_spec_auto_quote_policy", return_value=True)])
+            patch.object(ruijerd_script_recovery_admission, "get_spec_auto_quote_policy", return_value=True)])
         self.assertTrue(result["accepted"], result)
 
     def test_receiptless_failed_unit_unquoted_control_is_used(self):

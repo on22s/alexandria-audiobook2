@@ -41,7 +41,7 @@ from script_selection_binding import (
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
 from utils import atomic_json_write
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -964,13 +964,13 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
             self.assertEqual(8, fresh_report["segmentation"]["chunks"])
             self.assertEqual(8, fresh_report["segmentation"]["llm_chunks"])
             self.assertEqual(
-                batch_script_jobs.get_batch_script_sizing_identity(
+                ruijerd_batch_script_jobs.get_batch_script_sizing_identity(
                     cjk, {**settings, "relocate_source_cuts": True}, None, 4500,
                 ),
                 fresh_identity,
             )
             self.assertNotEqual(
-                batch_script_jobs.get_batch_script_sizing_identity(cjk, settings, None, 4500),
+                ruijerd_batch_script_jobs.get_batch_script_sizing_identity(cjk, settings, None, 4500),
                 fresh_identity,
             )
 
@@ -1155,7 +1155,7 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
                     patch.object(core, "_task_claims", {}), \
                     patch.object(core, "_gpu_leases", {}), \
                     patch.object(core, "acquire_gpu_lock", return_value=None), \
-                    patch.object(batch_script_jobs, "build_three_pass_request_preflight", side_effect=spy_preflight):
+                    patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight", side_effect=spy_preflight):
                 # A server exception becomes a 500 response, which the caller's status check fails.
                 response = TestClient(api, raise_server_exceptions=False).post("/api/generate_script")
             return seen, response, scheduled
@@ -1281,7 +1281,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 patch.object(core, "_task_claims", {}), \
                 patch.object(core, "_gpu_leases", {}), \
                 patch.object(core, "acquire_gpu_lock", return_value=None), \
-                patch.object(batch_script_jobs, "build_three_pass_request_preflight", side_effect=spy_preflight):
+                patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight", side_effect=spy_preflight):
             # A server exception becomes a 500 response, which every status check fails.
             yield TestClient(api, raise_server_exceptions=False), scheduled
 

@@ -14,7 +14,7 @@ import zipfile
 from fastapi import FastAPI, UploadFile
 import httpx
 from routers import script
-import upload_store
+import ruijerd_upload_store
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -264,8 +264,8 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(script, 'apply_publication_source_update', side_effect=fail_after_replace):
                 self.assertEqual(500, (await self.upload(client, raw, 'book.epub')).status_code)
             self.assertEqual(visible, {p.name: p.read_bytes() for p in uploads.iterdir()})
-            with patch.object(upload_store, 'ensure_book_switch_allowed', return_value=nullcontext()), \
-                 patch.object(upload_store, 'apply_book_input_selection', side_effect=ValueError('fixture selection refusal')):
+            with patch.object(ruijerd_upload_store, 'ensure_book_switch_allowed', return_value=nullcontext()), \
+                 patch.object(ruijerd_upload_store, 'apply_book_input_selection', side_effect=ValueError('fixture selection refusal')):
                 response = await self.upload(client, raw, 'book.epub', select=True)
                 self.assertEqual(409, response.status_code, response.text)
                 self.assertNotIn('fixture selection refusal', response.text)

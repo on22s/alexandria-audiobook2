@@ -39,7 +39,7 @@ from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _
 from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS, get_deep_json_array
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -667,7 +667,7 @@ class RecoveryTests(unittest.TestCase):
         harness, _ = self._failed(source)
         failed = self._checkpoint(harness)
         self.assertEqual([3, 5], failed["failed"].get("html_hints"))
-        self.assertIn("HTML markup is NARRATOR", script_recovery_admission.build_recovery_detail(failed)["prompt"]["system"])
+        self.assertIn("HTML markup is NARRATOR", ruijerd_script_recovery_admission.build_recovery_detail(failed)["prompt"]["system"])
         self._change_book_choice(harness, {"angle": "speech"})
         paste = [{"type": "NARRATOR", "text": "MIRA waited."},
                  {"type": "SPOKEN", "text": "<input disabled>"},

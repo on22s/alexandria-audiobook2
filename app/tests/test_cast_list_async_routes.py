@@ -16,7 +16,7 @@ from routers import script
 from tests.test_support import get_deep_json_array
 from three_pass_generate import get_cast_from_data
 from utils import atomic_json_write, file_lock
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -344,12 +344,12 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         command = script.build_generate_script_command(str(self.root / 'book.txt'), cast_file=str(self.cast_path), cast_aliases=True)
         self.assertIn('--cast-aliases', command)
         settings = {'cast_aliases': True}
-        first = batch_script_jobs.get_cast_sizing_settings(settings, self.cast_path)
+        first = ruijerd_batch_script_jobs.get_cast_sizing_settings(settings, self.cast_path)
         self.assertEqual([['ALICE']], first['cast']['alias_groups'])
         save_cast_list(str(self.cast_path), [{'name': 'ALICE', 'aliases': ['THE PILOT']}])
-        second = batch_script_jobs.get_cast_sizing_settings(settings, self.cast_path)
+        second = ruijerd_batch_script_jobs.get_cast_sizing_settings(settings, self.cast_path)
         self.assertNotEqual(first['cast']['sha256'], second['cast']['sha256'])
-        ordinary = batch_script_jobs.get_cast_sizing_settings({}, self.cast_path)
+        ordinary = ruijerd_batch_script_jobs.get_cast_sizing_settings({}, self.cast_path)
         self.assertNotIn('cast_aliases', ordinary)
         self.assertEqual(['ALICE'], ordinary['cast']['names'])
         self.assertEqual(second['cast']['sha256'], ordinary['cast']['sha256'])

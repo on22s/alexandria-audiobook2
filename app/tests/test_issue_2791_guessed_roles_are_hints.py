@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pass_quality as pq
 import three_pass_generate as tp
 from generate_script import LLMGenParams
-import script_recovery_admission
+import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -179,7 +179,7 @@ class RecoveryPolicyTests(unittest.TestCase):
                 patch.object(script.three_pass_run_spec, "canonical_spec",
                              side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=plan))):
             command, _, _, receipt = harness.admit()
-        self.assertEqual(tp.get_auto_quote_policy(plan), script_recovery_admission.get_spec_auto_quote_policy(receipt["spec"]))
+        self.assertEqual(tp.get_auto_quote_policy(plan), ruijerd_script_recovery_admission.get_spec_auto_quote_policy(receipt["spec"]))
         with redirect_stdout(io.StringIO()):
             harness.worker(command, _factory({}, fail=("segment", "attribute", "instruct")), policy="fail")
         checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(str(harness.script_path))).read_text())

@@ -12,7 +12,7 @@ from fastapi import BackgroundTasks
 from tests.test_batch_script_concurrency import OwnedScriptTestCase
 from routers import script
 import core
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -108,7 +108,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             before=copy.deepcopy(jobs);old=path.stat()
             path.write_text('Nobody Nobody Nobody');os.utime(path,ns=(old.st_atime_ns,old.st_mtime_ns))
             with self.assertRaisesRegex(ValueError,'at least three times'):
-                batch_script_jobs.get_validated_batch_script_source(jobs[0])
+                ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0])
             self.assertEqual(before,jobs)
 
     def test_source_replacement_and_removal_cannot_reuse_cached_text(self):
@@ -118,9 +118,9 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             with patch_family(SCRIPT_ROUTER_FAMILY,'UPLOADS_DIR',tmp),patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}):
                 jobs=script.get_prepared_batch_script_jobs(request)
             replacement=Path(tmp)/'replacement';replacement.write_text('Other source');os.replace(replacement,path)
-            self.assertEqual(('Other source',[]),batch_script_jobs.get_validated_batch_script_source(jobs[0]))
+            self.assertEqual(('Other source',[]),ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0]))
             path.unlink()
-            with self.assertRaises(FileNotFoundError):batch_script_jobs.get_validated_batch_script_source(jobs[0])
+            with self.assertRaises(FileNotFoundError):ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0])
 
     def test_cache_hit_reuses_decoded_text_without_rereading(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,7 +130,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                 jobs=script.get_prepared_batch_script_jobs(request)
                 with patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',side_effect=AssertionError('cache hit must not re-read')) as reread:
                     self.assertEqual((jobs[0]['prepared_source']['text'],jobs[0]['prepared_source']['normalizations']),
-                                     batch_script_jobs.get_validated_batch_script_source(jobs[0]))
+                                     ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0]))
                     reread.assert_not_called()
 
     def test_hardlinked_and_missing_sources_are_refused_not_cached(self):
@@ -141,10 +141,10 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                 jobs=script.get_prepared_batch_script_jobs(request)
                 os.link(path, Path(tmp)/'alias.txt')
                 with self.assertRaises(ValueError):
-                    batch_script_jobs.get_validated_batch_script_source(jobs[0])
+                    ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0])
                 path.unlink();(Path(tmp)/'alias.txt').unlink()
                 with self.assertRaises(FileNotFoundError):
-                    batch_script_jobs.get_validated_batch_script_source(jobs[0])
+                    ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0])
 
     def test_source_changed_during_preparation_is_refused_before_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -293,7 +293,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                 jobs=script.get_prepared_batch_script_jobs(request)
             expected='Alexis Alexis Alexis.\nSecond line.\nThird line.\nFourth.'
             self.assertEqual(expected,jobs[0]['prepared_source']['text'])
-            self.assertEqual(expected,batch_script_jobs.get_validated_batch_script_source(jobs[0])[0])
+            self.assertEqual(expected,ruijerd_batch_script_jobs.get_validated_batch_script_source(jobs[0])[0])
             # Identity is the original raw-byte SHA, source unchanged.
             self.assertEqual(hashlib.sha256(raw).hexdigest(),jobs[0]['prepared_source']['identity'][0])
             self.assertEqual(raw,path.read_bytes())

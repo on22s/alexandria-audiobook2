@@ -198,8 +198,8 @@ from calibre_catalog import CatalogError as _CalibreCatalogError
 from calibre_import import ImportRefused as _CalibreImportRefused
 from fastapi import Query as _CalibreQuery
 
-import upload_store
-from epub_text_import import (
+import ruijerd_upload_store
+from ruijerd_epub_text_import import (
     MAX_SCRIPT_UPLOAD_BYTES,
     _get_epub_toc_title_decisions,
     extract_epub_text,
@@ -207,7 +207,7 @@ from epub_text_import import (
     logger,
     normalize_extracted_text,
 )
-from upload_store import (
+from ruijerd_upload_store import (
     SELECTABLE_SOURCE_EXTENSIONS,
     _apply_upload_selection,
     _encode_epub_text,
@@ -216,7 +216,7 @@ from upload_store import (
     _reuse_duplicate_upload,
     _select_upload,
 )
-from skip_source_check import (
+from ruijerd_skip_source_check import (
     _get_regular_file_sha256,
     _load_recovery_receipt,
     _refuse_recovery_identity,
@@ -225,7 +225,7 @@ from skip_source_check import (
     get_run_cast_path,
     record_recovery_refusal,
 )
-from script_recovery_admission import (
+from ruijerd_script_recovery_admission import (
     _can_retry_pending_checkpoint,
     _can_upgrade_failed_legacy,
     _get_admitted_chunk_records,
@@ -251,7 +251,7 @@ from script_recovery_admission import (
     get_script_recovery_token,
     resolve_authoritative_run_spec,
 )
-from batch_script_jobs import (
+from ruijerd_batch_script_jobs import (
     BATCH_SOURCE_EXTENSIONS,
     _ExcessiveFormatWidthError,
     _capture_and_validate_batch_script_source,
@@ -1045,7 +1045,7 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
             safe_name = os.path.splitext(safe_name)[0] + '.txt'
             text_sha256 = hashlib.sha256(text_bytes).hexdigest()
             def find_duplicate_text():
-                with upload_store._upload_dedupe_lock:
+                with ruijerd_upload_store._upload_dedupe_lock:
                     for entry in sorted(os.scandir(UPLOADS_DIR), key=lambda item: item.name):
                         try:
                             facts = os.lstat(entry.path)

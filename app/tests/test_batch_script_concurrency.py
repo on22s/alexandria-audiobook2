@@ -11,7 +11,7 @@ from unittest.mock import patch
 from routers import script, scripts_library
 from tests.test_support import capture_script_worker_starts
 import three_pass_generate as tp
-import batch_script_jobs
+import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -59,7 +59,7 @@ class BatchScriptConcurrencyTests(OwnedScriptTestCase):
                     "llm": {"model_name": "model"}, "generation": {}, "prompts": {}}), \
                  patch('lmstudio_settings.get_planned_ideal_settings', return_value={
                     "context_length": context, "parallel": parallel}), \
-                 patch.object(batch_script_jobs, "build_three_pass_request_preflight",
+                 patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                     return_value={"chunk_count": 1, "worst_predicted_tokens": worst,
                                   "p95_predicted_tokens": worst,
                                   "average_predicted_tokens": float(worst)}):
@@ -207,7 +207,7 @@ class BatchScriptConcurrencyTests(OwnedScriptTestCase):
             with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value=config), \
                  patch('lmstudio_settings.get_planned_ideal_settings', return_value={
                      "context_length": 32768, "parallel": 1}), \
-                 patch.object(batch_script_jobs, "build_three_pass_request_preflight",
+                 patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                               side_effect=estimate):
                 script.build_batch_script_preflight(jobs)
 

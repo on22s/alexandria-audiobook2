@@ -108,7 +108,7 @@ from utils import file_lock
 from core import AppError, is_task_running, CONFIG_PATH, DATA_DIR, SCRIPT_PATH, process_state
 from utils import atomic_json_write
 
-from skip_source_check import (
+from ruijerd_skip_source_check import (
     _NOT_COMPARED,
     _get_regular_file_sha256,
     _is_unmarked_skip_source,

@@ -21,7 +21,7 @@ import core
 import delivery_review
 from experimental_prompts import PromptTemplateBraceError, validate_prompt_template_braces
 from routers import script as script_router
-import skip_source_check
+import ruijerd_skip_source_check
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -223,14 +223,14 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     @example(words=["她推开木门", "走了进去"], sep="\u3001", end="\u3002")
     def test_plain_cjk_narration_with_cjk_punctuation_is_allowed(self, words, sep, end):
         text = sep.join(words) + end
-        self.assertTrue(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(words=_DEVANAGARI_WORDS, end=st.sampled_from(("\u0964", "\u0965")))
     @example(words=["वह", "दरवाजा", "खोलकर", "अंदर", "गई"], end="\u0964")
     @example(words=["वह", "दरवाजा", "खोलकर", "अंदर", "गई"], end="\u0965")
     def test_plain_devanagari_narration_with_danda_is_allowed(self, words, end):
         text = " ".join(words) + end
-        self.assertTrue(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(
         words=_LATIN_WORDS,
@@ -243,15 +243,15 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     def test_latin_ordinals_and_micro_sign_units_are_allowed(self, words, num, ordinal, unit):
         ord_text = f"{words[0]} {num}{ordinal} {words[1]}."
         micro_text = f"{words[0]} {num} \u00b5{unit} {words[1]}."
-        self.assertTrue(skip_source_check._is_unmarked_skip_source(ord_text), ord_text)
-        self.assertTrue(skip_source_check._is_unmarked_skip_source(micro_text), micro_text)
+        self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(ord_text), ord_text)
+        self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(micro_text), micro_text)
 
     @given(words=_LATIN_WORDS, mark=_BICAMERAL_LO)
     @example(words=["Nia", "called", "Bring", "rope"], mark="\u01c0")
     @example(words=["Nia", "called", "Bring", "rope"], mark="\u01c1")
     def test_bicameral_lo_look_alikes_are_always_refused(self, words, mark):
         text = f"{words[0]} {mark}{words[1]}.{mark}"
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(words=_LATIN_WORDS, open_affix=_DUPLOYAN_AFFIXES, close_affix=_DUPLOYAN_AFFIXES)
     @example(words=["Nia", "called", "Bring"], open_affix="\U0001bc70", close_affix="\U0001bc71")
@@ -259,22 +259,22 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     def test_duployan_affix_pairs_are_always_refused(self, words, open_affix, close_affix):
         text_duployan = f"\U0001bc00\U0001bc01 {open_affix}\U0001bc02\U0001bc03{close_affix}"
         text_latin = f"{words[0]} {open_affix}{close_affix} {words[1]} {open_affix}{close_affix}"
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(text_duployan))
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(text_latin))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(text_duployan))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(text_latin))
 
     @given(words=_CJK_WORDS, punct=_ASCII_PUNCT)
     @example(words=["他说", "走开了"], punct=",")
     @example(words=["他说", "走开了"], punct=".")
     def test_cjk_one_beside_ascii_punctuation_is_always_refused(self, words, punct):
         text = f"{words[0]}{punct}\u4e00{words[-1]}{punct}\u4e00"
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(words=_CJK_WORDS, count=st.integers(min_value=1, max_value=4))
     @example(words=["他说", "走开了"], count=2)
     def test_spaced_cjk_one_runs_are_always_refused(self, words, count):
         dashes = "\u4e00" * count
         text = f"{words[0]} {dashes} {words[-1]}。"
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(
         words=_LATIN_WORDS,
@@ -285,8 +285,8 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     def test_spaced_cjk_and_devanagari_marks_wrapping_latin_are_refused(self, words, cjk_mark, dev_mark):
         cjk_text = f"她走了进去。 {words[0]} {cjk_mark} {words[1]} {cjk_mark} {words[-1]}."
         dev_text = f"मीरा ने देखा। {words[0]} {dev_mark} {words[1]} {dev_mark} {words[-1]}."
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(cjk_text), cjk_text)
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(dev_text), dev_text)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(cjk_text), cjk_text)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(dev_text), dev_text)
 
     @given(
         word=st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=5, max_size=10).filter(lambda w: len(set(w)) >= 2),
@@ -294,9 +294,9 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     )
     @example(word="called", ordinal="\u00aa")
     def test_non_abbrev_ordinals_and_prose_micro_wrapping_are_refused(self, word, ordinal):
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(f"Nia {word}{ordinal} Bring it{ordinal}"))
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(f"Nia called \u00b5{word.title()} it\u00b5"))
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(f"Nia called \u00b5a\u0301{word} \u00b5a\u0301{word}."))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(f"Nia {word}{ordinal} Bring it{ordinal}"))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(f"Nia called \u00b5{word.title()} it\u00b5"))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(f"Nia called \u00b5a\u0301{word} \u00b5a\u0301{word}."))
 
     @given(
         words=_LATIN_WORDS,
@@ -306,7 +306,7 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     @example(words=["Bring", "rope"], ascii_punct="!")
     def test_fullwidth_paren_with_ascii_punct_wrapping_latin_is_refused(self, words, ascii_punct):
         text = f"她走了进去\uff08{ascii_punct}{' '.join(words)}{ascii_punct}\uff08她笑了。"
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(
         words=_CJK_WORDS,
@@ -316,7 +316,7 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     @example(words=["门开了", "她走了进去"], stack="\uff01\uff1f", indent="\u3000")
     def test_indented_and_stacked_cjk_narration_is_allowed(self, words, stack, indent):
         text = f"{indent}{words[0]}{stack}\n{indent}{words[-1]}\u3002"
-        self.assertTrue(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertTrue(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(
         non_ascii_digit=st.sampled_from(("\u0967", "\uff11", "\u0661")),
@@ -326,8 +326,8 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     @example(non_ascii_digit="\u0967", ordinal="\u00aa", digit_unit="A")
     @example(non_ascii_digit="\uff11", ordinal="\u00aa", digit_unit="A")
     def test_non_ascii_digits_before_ordinals_and_micro_digit_units_are_refused(self, non_ascii_digit, ordinal, digit_unit):
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(f"Alice {non_ascii_digit}{ordinal} waited."))
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(f"Alice {non_ascii_digit} \u00b5{digit_unit} waited."))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(f"Alice {non_ascii_digit}{ordinal} waited."))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(f"Alice {non_ascii_digit} \u00b5{digit_unit} waited."))
 
     @given(
         words=_LATIN_WORDS,
@@ -340,7 +340,7 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     def test_newline_wrapped_fullwidth_parens_around_latin_are_refused(self, words, nl, pair):
         open_p, close_p = pair
         text = f"她走了进去{open_p}{nl}{' '.join(words)}.{nl}{close_p}她笑了。"
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(text), text)
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(text), text)
 
     @given(headstroke=_HEADSTROKES)
     @example(headstroke="\ua8fb")
@@ -352,7 +352,7 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
             "\U000111dc": f"\U00011183\U00011184 {headstroke}\U00011185\U00011186{headstroke}",
             "\U000119e3": f"\U000119a0\U000119a1 {headstroke}\U000119a2\U000119a3{headstroke}",
         }
-        self.assertFalse(skip_source_check._is_unmarked_skip_source(samples[headstroke]))
+        self.assertFalse(ruijerd_skip_source_check._is_unmarked_skip_source(samples[headstroke]))
 
 
 class DeliveryReviewPropertyTests(unittest.TestCase):

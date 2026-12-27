@@ -16,22 +16,22 @@ from fastapi import FastAPI
 import httpx
 
 from routers import script
-import upload_store
+import ruijerd_upload_store
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class UploadHashCacheTests(unittest.TestCase):
     def setUp(self):
-        with upload_store._upload_hash_lock:
-            self.saved = upload_store._upload_hash_cache.copy()
-            upload_store._upload_hash_cache.clear()
+        with ruijerd_upload_store._upload_hash_lock:
+            self.saved = ruijerd_upload_store._upload_hash_cache.copy()
+            ruijerd_upload_store._upload_hash_cache.clear()
         self.addCleanup(self.restore_cache)
 
     def restore_cache(self):
-        with upload_store._upload_hash_lock:
-            upload_store._upload_hash_cache.clear()
-            upload_store._upload_hash_cache.update(self.saved)
+        with ruijerd_upload_store._upload_hash_lock:
+            ruijerd_upload_store._upload_hash_cache.clear()
+            ruijerd_upload_store._upload_hash_cache.update(self.saved)
 
     def test_native_versions_replace_historical_digest_for_the_same_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -39,32 +39,32 @@ class UploadHashCacheTests(unittest.TestCase):
             for index in range(24):
                 data = b'source' * (index + 1)
                 path.write_bytes(data)
-                self.assertEqual(hashlib.sha256(data).hexdigest(), upload_store._get_upload_hash(str(path)))
-                self.assertEqual(1, len(upload_store._upload_hash_cache))
+                self.assertEqual(hashlib.sha256(data).hexdigest(), ruijerd_upload_store._get_upload_hash(str(path)))
+                self.assertEqual(1, len(ruijerd_upload_store._upload_hash_cache))
 
     def test_capacity_and_access_recency_evict_oldest_without_changing_file_bytes(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(upload_store, 'MAX_UPLOAD_HASH_CACHE_ENTRIES', 3, create=True):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ruijerd_upload_store, 'MAX_UPLOAD_HASH_CACHE_ENTRIES', 3, create=True):
             paths = [Path(tmp) / f'{index}.txt' for index in range(4)]
             for index, path in enumerate(paths):
                 path.write_bytes(bytes([index]) * (index + 1))
             for path in paths[:3]:
-                upload_store._get_upload_hash(str(path))
+                ruijerd_upload_store._get_upload_hash(str(path))
             # A hit refreshes recency without reopening the native file.
             with patch('builtins.open', side_effect=AssertionError('cache hit reopened file')):
-                upload_store._get_upload_hash(str(paths[0]))
-            upload_store._get_upload_hash(str(paths[3]))
-            self.assertEqual(3, len(upload_store._upload_hash_cache))
-            self.assertEqual([str(paths[2]), str(paths[0]), str(paths[3])], list(upload_store._upload_hash_cache))
+                ruijerd_upload_store._get_upload_hash(str(paths[0]))
+            ruijerd_upload_store._get_upload_hash(str(paths[3]))
+            self.assertEqual(3, len(ruijerd_upload_store._upload_hash_cache))
+            self.assertEqual([str(paths[2]), str(paths[0]), str(paths[3])], list(ruijerd_upload_store._upload_hash_cache))
             real_open = open
             opened = []
             def observe(path, *args, **kwargs):
                 opened.append(str(path))
                 return real_open(path, *args, **kwargs)
             with patch('builtins.open', side_effect=observe):
-                digest = upload_store._get_upload_hash(str(paths[1]))
+                digest = ruijerd_upload_store._get_upload_hash(str(paths[1]))
             self.assertEqual([str(paths[1])], opened)
             self.assertEqual(hashlib.sha256(b'\x01\x01').hexdigest(), digest)
-            self.assertEqual(3, len(upload_store._upload_hash_cache))
+            self.assertEqual(3, len(ruijerd_upload_store._upload_hash_cache))
             for index, path in enumerate(paths):
                 self.assertEqual(bytes([index]) * (index + 1), path.read_bytes())
 
@@ -125,30 +125,30 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
     CHANGED = b'BBBB' * 10
 
     def setUp(self):
-        with upload_store._upload_hash_lock:
-            self.saved = upload_store._upload_hash_cache.copy()
-            upload_store._upload_hash_cache.clear()
+        with ruijerd_upload_store._upload_hash_lock:
+            self.saved = ruijerd_upload_store._upload_hash_cache.copy()
+            ruijerd_upload_store._upload_hash_cache.clear()
         self.addCleanup(self.restore_cache)
 
     def restore_cache(self):
-        with upload_store._upload_hash_lock:
-            upload_store._upload_hash_cache.clear()
-            upload_store._upload_hash_cache.update(self.saved)
+        with ruijerd_upload_store._upload_hash_lock:
+            ruijerd_upload_store._upload_hash_cache.clear()
+            ruijerd_upload_store._upload_hash_cache.update(self.saved)
 
     def _setup_uploads(self, tmp, canonical_name='canonical.txt'):
         uploads = Path(tmp)
         canonical = uploads / canonical_name
         canonical.write_bytes(self.ORIGINAL)
         before = canonical.stat()
-        primed = upload_store._get_upload_hash(str(canonical))
+        primed = ruijerd_upload_store._get_upload_hash(str(canonical))
         self.assertEqual(hashlib.sha256(self.ORIGINAL).hexdigest(), primed)
         return uploads, canonical, before
 
     def test_same_size_restored_mtime_inplace_canonical_not_reused(self):
         for suffix in ('.txt', '.md'):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
-                with upload_store._upload_hash_lock:
-                    upload_store._upload_hash_cache.clear()
+                with ruijerd_upload_store._upload_hash_lock:
+                    ruijerd_upload_store._upload_hash_cache.clear()
                 uploads, canonical, before = self._setup_uploads(
                     tmp, f'canonical{suffix}')
                 _rewrite_inplace(canonical, self.CHANGED, before)
@@ -192,11 +192,11 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             uploads = Path(tmp)
             canonical = uploads / 'canonical.txt'
             canonical.write_bytes(self.ORIGINAL)
-            upload_store._get_upload_hash(str(canonical))
+            ruijerd_upload_store._get_upload_hash(str(canonical))
             incoming = uploads / 'incoming.txt'
             incoming.write_bytes(self.ORIGINAL)
             before = incoming.stat()
-            upload_store._get_upload_hash(str(incoming))
+            ruijerd_upload_store._get_upload_hash(str(incoming))
             _rewrite_inplace(incoming, self.CHANGED, before)
             # Cached incoming digest still says ORIGINAL; current bytes are
             # CHANGED, so discarding it against the ORIGINAL canonical
@@ -291,7 +291,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
                 incoming.write_bytes(self.ORIGINAL)
                 if variant == 'different_size':
                     (uploads / 'other.txt').write_bytes(b'x' * (len(self.ORIGINAL) + 5))
-                real_fresh = upload_store._get_fresh_upload_hash
+                real_fresh = ruijerd_upload_store._get_fresh_upload_hash
                 fresh_calls = []
 
                 def recording_fresh(path):
@@ -299,7 +299,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
                     return real_fresh(path)
 
                 with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
-                        patch.object(upload_store, '_get_fresh_upload_hash',
+                        patch.object(ruijerd_upload_store, '_get_fresh_upload_hash',
                                      side_effect=recording_fresh):
                     selected, reused = script._reuse_duplicate_upload(str(incoming))
                 self.assertFalse(reused)
@@ -315,7 +315,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             canonical.write_bytes(self.ORIGINAL)
             incoming = uploads / 'incoming.txt'
             incoming.write_bytes(self.ORIGINAL)
-            real_fresh = upload_store._get_fresh_upload_hash
+            real_fresh = ruijerd_upload_store._get_fresh_upload_hash
             fresh_calls = []
 
             def recording_fresh(path):
@@ -323,7 +323,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
                 return real_fresh(path)
 
             with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
-                    patch.object(upload_store, '_get_fresh_upload_hash',
+                    patch.object(ruijerd_upload_store, '_get_fresh_upload_hash',
                                  side_effect=recording_fresh):
                 selected, reused = script._reuse_duplicate_upload(str(incoming))
             self.assertTrue(reused)
@@ -403,7 +403,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             incoming = uploads / 'incoming.txt'
             incoming.write_bytes(self.ORIGINAL)
             real_capture = script.capture_scope_file
-            real_hash = upload_store._get_upload_hash
+            real_hash = ruijerd_upload_store._get_upload_hash
             hash_calls = []
 
             def oserror_capture(root, relative, **kwargs):
@@ -418,7 +418,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
                     patch_family(SCRIPT_ROUTER_FAMILY, 'capture_scope_file',
                                  side_effect=oserror_capture), \
-                    patch.object(upload_store, '_get_upload_hash',
+                    patch.object(ruijerd_upload_store, '_get_upload_hash',
                                  side_effect=recording_hash):
                 selected, reused = script._reuse_duplicate_upload(str(incoming))
             self.assertFalse(reused)
@@ -437,7 +437,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             candidate = uploads / 'canonical.txt'
             candidate.write_bytes(self.ORIGINAL)
             digest = hashlib.sha256(self.ORIGINAL).hexdigest()
-            real_fresh = upload_store._get_fresh_upload_hash
+            real_fresh = ruijerd_upload_store._get_fresh_upload_hash
             fresh_calls = []
 
             def recording_fresh(path):
@@ -447,8 +447,8 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             def advisory_oserror(path):
                 raise PermissionError('simulated advisory candidate read failure')
 
-            with patch.object(upload_store, '_get_upload_hash', side_effect=advisory_oserror), \
-                    patch.object(upload_store, '_get_fresh_upload_hash', side_effect=recording_fresh):
+            with patch.object(ruijerd_upload_store, '_get_upload_hash', side_effect=advisory_oserror), \
+                    patch.object(ruijerd_upload_store, '_get_fresh_upload_hash', side_effect=recording_fresh):
                 self.assertFalse(script._is_candidate_upload_hash_match(str(candidate), digest))
             self.assertEqual([], fresh_calls,
                              'advisory failure must short-circuit before fresh capture')
@@ -456,7 +456,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             def fresh_oserror(path):
                 raise OSError('simulated fresh candidate read failure')
 
-            with patch.object(upload_store, '_get_fresh_upload_hash', side_effect=fresh_oserror):
+            with patch.object(ruijerd_upload_store, '_get_fresh_upload_hash', side_effect=fresh_oserror):
                 self.assertFalse(script._is_candidate_upload_hash_match(str(candidate), digest))
 
             sentinel = asyncio.CancelledError('advisory cancelled')
@@ -464,7 +464,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             def advisory_cancelling(path):
                 raise sentinel
 
-            with patch.object(upload_store, '_get_upload_hash', side_effect=advisory_cancelling):
+            with patch.object(ruijerd_upload_store, '_get_upload_hash', side_effect=advisory_cancelling):
                 with self.assertRaises(asyncio.CancelledError) as caught:
                     script._is_candidate_upload_hash_match(str(candidate), digest)
             self.assertIs(sentinel, caught.exception)
@@ -479,7 +479,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             uploads, canonical, _before = self._setup_uploads(tmp)
             incoming = uploads / 'incoming.txt'
             incoming.write_bytes(self.ORIGINAL)
-            real_hash = upload_store._get_upload_hash
+            real_hash = ruijerd_upload_store._get_upload_hash
             real_capture = script.capture_scope_file
             capture_calls = []
 
@@ -493,7 +493,7 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
                 return real_capture(root, relative, **kwargs)
 
             with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', str(uploads)), \
-                    patch.object(upload_store, '_get_upload_hash', side_effect=advisory_permission_error), \
+                    patch.object(ruijerd_upload_store, '_get_upload_hash', side_effect=advisory_permission_error), \
                     patch_family(SCRIPT_ROUTER_FAMILY, 'capture_scope_file', side_effect=recording_capture):
                 selected, reused = script._reuse_duplicate_upload(str(incoming))
             self.assertFalse(reused, 'unreadable candidate must be skipped, not reused')
@@ -510,8 +510,8 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
         # into a false successful "no duplicate" (path, False) result.
         for target in ('candidate', 'incoming'):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
-                with upload_store._upload_hash_lock:
-                    upload_store._upload_hash_cache.clear()
+                with ruijerd_upload_store._upload_hash_lock:
+                    ruijerd_upload_store._upload_hash_cache.clear()
                 uploads, canonical, _before = self._setup_uploads(tmp)
                 incoming = uploads / 'incoming.txt'
                 incoming.write_bytes(self.ORIGINAL)
@@ -551,21 +551,21 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
             self.assertEqual(self.ORIGINAL, incoming.read_bytes(),
                              'incoming upload must be retained, not discarded')
             self.assertEqual(self.CHANGED, canonical.read_bytes())
-            with upload_store._upload_hash_lock:
-                self.assertNotIn(str(canonical), upload_store._upload_hash_cache,
+            with ruijerd_upload_store._upload_hash_lock:
+                self.assertNotIn(str(canonical), ruijerd_upload_store._upload_hash_cache,
                                  'disproven stale hint must be evicted')
             # A later advisory lookup warms current bytes without fresh I/O,
             # and a repeat check for the old digest then short-circuits.
-            real_fresh = upload_store._get_fresh_upload_hash
+            real_fresh = ruijerd_upload_store._get_fresh_upload_hash
             fresh_calls = []
 
             def recording_fresh(path):
                 fresh_calls.append(path)
                 return real_fresh(path)
 
-            with patch.object(upload_store, '_get_fresh_upload_hash',
+            with patch.object(ruijerd_upload_store, '_get_fresh_upload_hash',
                              side_effect=recording_fresh):
-                warmed = upload_store._get_upload_hash(str(canonical))
+                warmed = ruijerd_upload_store._get_upload_hash(str(canonical))
                 self.assertEqual(changed_digest, warmed)
                 self.assertEqual([], fresh_calls,
                                  'advisory rewarming must not call fresh capture')
@@ -577,93 +577,93 @@ class UploadHashDedupeFreshTests(unittest.TestCase):
                     str(canonical), changed_digest))
                 self.assertEqual([str(canonical)], fresh_calls,
                                  'advisory match must still run the fresh authority')
-            with upload_store._upload_hash_lock:
+            with ruijerd_upload_store._upload_hash_lock:
                 self.assertLessEqual(
-                    len(upload_store._upload_hash_cache),
-                    upload_store.MAX_UPLOAD_HASH_CACHE_ENTRIES)
-                self.assertIn(str(canonical), upload_store._upload_hash_cache)
+                    len(ruijerd_upload_store._upload_hash_cache),
+                    ruijerd_upload_store.MAX_UPLOAD_HASH_CACHE_ENTRIES)
+                self.assertIn(str(canonical), ruijerd_upload_store._upload_hash_cache)
             self.assertEqual(self.CHANGED, canonical.read_bytes())
 
     def test_interleaved_new_cache_entry_preserved_on_stale_eviction(self):
         for variant in ('same_valued_aba', 'different_value', 'absent'):
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as tmp:
-                with upload_store._upload_hash_lock:
-                    upload_store._upload_hash_cache.clear()
+                with ruijerd_upload_store._upload_hash_lock:
+                    ruijerd_upload_store._upload_hash_cache.clear()
                 uploads, canonical, before = self._setup_uploads(tmp)
                 _rewrite_inplace(canonical, self.CHANGED, before)
                 original_digest = hashlib.sha256(self.ORIGINAL).hexdigest()
                 changed_digest = hashlib.sha256(self.CHANGED).hexdigest()
-                with upload_store._upload_hash_lock:
-                    original_entry = upload_store._upload_hash_cache[str(canonical)]
+                with ruijerd_upload_store._upload_hash_lock:
+                    original_entry = ruijerd_upload_store._upload_hash_cache[str(canonical)]
                 installed = []
-                real_fresh = upload_store._get_fresh_upload_hash
+                real_fresh = ruijerd_upload_store._get_fresh_upload_hash
 
                 def interleaving_fresh(path):
                     if Path(path) == canonical:
-                        with upload_store._upload_hash_lock:
+                        with ruijerd_upload_store._upload_hash_lock:
                             if variant == 'same_valued_aba':
                                 # New tuple object, equal values: ABA must
                                 # still be preserved (identity, not equality).
                                 new_entry = (original_entry[0], original_entry[1])
-                                upload_store._upload_hash_cache[str(canonical)] = new_entry
+                                ruijerd_upload_store._upload_hash_cache[str(canonical)] = new_entry
                                 installed.append(new_entry)
                             elif variant == 'different_value':
                                 new_entry = (original_entry[0], changed_digest)
-                                upload_store._upload_hash_cache[str(canonical)] = new_entry
+                                ruijerd_upload_store._upload_hash_cache[str(canonical)] = new_entry
                                 installed.append(new_entry)
                             else:
-                                upload_store._upload_hash_cache.pop(str(canonical), None)
+                                ruijerd_upload_store._upload_hash_cache.pop(str(canonical), None)
                                 installed.append(None)
                         return real_fresh(path)
                     return real_fresh(path)
 
-                with patch.object(upload_store, '_get_fresh_upload_hash',
+                with patch.object(ruijerd_upload_store, '_get_fresh_upload_hash',
                                  side_effect=interleaving_fresh):
                     self.assertFalse(script._is_candidate_upload_hash_match(
                         str(canonical), original_digest))
-                with upload_store._upload_hash_lock:
+                with ruijerd_upload_store._upload_hash_lock:
                     if variant == 'absent':
-                        self.assertNotIn(str(canonical), upload_store._upload_hash_cache,
+                        self.assertNotIn(str(canonical), ruijerd_upload_store._upload_hash_cache,
                                          'absent hint must stay absent')
                     else:
                         self.assertIs(installed[0],
-                                      upload_store._upload_hash_cache[str(canonical)],
+                                      ruijerd_upload_store._upload_hash_cache[str(canonical)],
                                       'interleaved/newer entry must be preserved')
                         self.assertIsNot(original_entry,
-                                         upload_store._upload_hash_cache[str(canonical)])
+                                         ruijerd_upload_store._upload_hash_cache[str(canonical)])
 
     def test_failed_or_cancelled_fresh_read_preserves_hint(self):
         with tempfile.TemporaryDirectory() as tmp:
             uploads, canonical, before = self._setup_uploads(tmp)
             _rewrite_inplace(canonical, self.CHANGED, before)
             original_digest = hashlib.sha256(self.ORIGINAL).hexdigest()
-            with upload_store._upload_hash_lock:
-                original_entry = upload_store._upload_hash_cache[str(canonical)]
+            with ruijerd_upload_store._upload_hash_lock:
+                original_entry = ruijerd_upload_store._upload_hash_cache[str(canonical)]
             failures = [
                 OSError('simulated fresh candidate read failure'),
                 ValueError('Scope file changed while reading.'),
             ]
             for failure in failures:
                 with self.subTest(failure=type(failure).__name__), \
-                        patch.object(upload_store, '_get_fresh_upload_hash',
+                        patch.object(ruijerd_upload_store, '_get_fresh_upload_hash',
                                      side_effect=failure):
                     self.assertFalse(script._is_candidate_upload_hash_match(
                         str(canonical), original_digest),
                         'unverifiable candidate is a conservative non-match')
-                with upload_store._upload_hash_lock:
+                with ruijerd_upload_store._upload_hash_lock:
                     self.assertIs(original_entry,
-                                  upload_store._upload_hash_cache[str(canonical)],
+                                  ruijerd_upload_store._upload_hash_cache[str(canonical)],
                                   'failed fresh read must not evict the hint')
             sentinel = asyncio.CancelledError('fresh candidate cancelled')
-            with patch.object(upload_store, '_get_fresh_upload_hash',
+            with patch.object(ruijerd_upload_store, '_get_fresh_upload_hash',
                              side_effect=sentinel):
                 with self.assertRaises(asyncio.CancelledError) as caught:
                     script._is_candidate_upload_hash_match(
                         str(canonical), original_digest)
             self.assertIs(sentinel, caught.exception)
-            with upload_store._upload_hash_lock:
+            with ruijerd_upload_store._upload_hash_lock:
                 self.assertIs(original_entry,
-                              upload_store._upload_hash_cache[str(canonical)],
+                              ruijerd_upload_store._upload_hash_cache[str(canonical)],
                               'cancelled fresh read must not evict the hint')
 
     def test_fixture_invariant_guard_active_under_optimize(self):
@@ -772,7 +772,7 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
                         canonical.write_bytes(self.ORIGINAL)
                         before = canonical.stat()
                         original_digest = hashlib.sha256(self.ORIGINAL).hexdigest()
-                        self.assertEqual(original_digest, upload_store._get_upload_hash(str(canonical)))
+                        self.assertEqual(original_digest, ruijerd_upload_store._get_upload_hash(str(canonical)))
                         first = await client.get('/api/uploads')
                         self.assertEqual(200, first.status_code, first.text)
                         self.assertEqual(original_digest, first.json()[0]['sha256'])
@@ -792,8 +792,8 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
                 async with self.environment() as (_root, uploads, client):
                     canonical = uploads / 'book.txt'
                     canonical.write_bytes(self.ORIGINAL)
-                    upload_store._get_upload_hash(str(canonical))
-                    with patch.object(upload_store, '_get_fresh_upload_hash', side_effect=failure):
+                    ruijerd_upload_store._get_upload_hash(str(canonical))
+                    with patch.object(ruijerd_upload_store, '_get_fresh_upload_hash', side_effect=failure):
                         response = await client.get('/api/uploads')
                     self.assertEqual(200, response.status_code, response.text)
                     rows = response.json()
@@ -832,7 +832,7 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
                     canonical = uploads / f'book{suffix}'
                     self.assertEqual(self.ORIGINAL, canonical.read_bytes())
                     before = canonical.stat()
-                    upload_store._get_upload_hash(str(canonical))
+                    ruijerd_upload_store._get_upload_hash(str(canonical))
                     _rewrite_inplace(canonical, self.CHANGED, before)
                     second = await self._upload_txt(
                         client, self.ORIGINAL, f'again{suffix}')
@@ -861,7 +861,7 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
             canonical = uploads / 'book.txt'
             self.assertEqual(self.ORIGINAL, canonical.read_bytes())
             before = canonical.stat()
-            upload_store._get_upload_hash(str(canonical))
+            ruijerd_upload_store._get_upload_hash(str(canonical))
             _rewrite_inplace(canonical, self.CHANGED, before)
             second = await self._upload_epub(client, raw, 'again.epub')
             self.assertEqual(200, second.status_code, second.text)
@@ -883,7 +883,7 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
             canonical = uploads / 'book.txt'
             self.assertEqual(self.ORIGINAL, canonical.read_bytes())
             before = canonical.stat()
-            upload_store._get_upload_hash(str(canonical))
+            ruijerd_upload_store._get_upload_hash(str(canonical))
             _rewrite_replacement(canonical, self.CHANGED, before)
             second = await self._upload_epub(client, raw, 'again.epub')
             self.assertEqual(200, second.status_code, second.text)
@@ -900,14 +900,14 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
                     canonical = uploads / f'book{suffix}'
                     self.assertEqual(self.ORIGINAL, canonical.read_bytes())
                     before = {path.name: path.read_bytes() for path in uploads.iterdir()}
-                    real_hash = upload_store._get_upload_hash
+                    real_hash = ruijerd_upload_store._get_upload_hash
 
                     def advisory_permission_error(path):
                         if Path(path) == canonical:
                             raise PermissionError('simulated advisory candidate read failure')
                         return real_hash(path)
 
-                    with patch.object(upload_store, '_get_upload_hash', side_effect=advisory_permission_error):
+                    with patch.object(ruijerd_upload_store, '_get_upload_hash', side_effect=advisory_permission_error):
                         second = await self._upload_txt(client, self.ORIGINAL, f'again{suffix}')
                     self.assertEqual(200, second.status_code, second.text)
                     self.assertFalse(second.json()['reused'])
@@ -929,14 +929,14 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
             canonical = uploads / 'book.txt'
             self.assertEqual(self.ORIGINAL, canonical.read_bytes())
             before = {path.name: path.read_bytes() for path in uploads.iterdir()}
-            real_hash = upload_store._get_upload_hash
+            real_hash = ruijerd_upload_store._get_upload_hash
 
             def advisory_permission_error(path):
                 if Path(path) == canonical:
                     raise PermissionError('simulated advisory candidate read failure')
                 return real_hash(path)
 
-            with patch.object(upload_store, '_get_upload_hash', side_effect=advisory_permission_error):
+            with patch.object(ruijerd_upload_store, '_get_upload_hash', side_effect=advisory_permission_error):
                 second = await self._upload_epub(client, raw, 'again.epub')
             self.assertEqual(200, second.status_code, second.text)
             self.assertFalse(second.json()['reused'])
@@ -976,7 +976,7 @@ class UploadHandlerFreshDedupeTests(unittest.IsolatedAsyncioTestCase):
             first = await self._upload_txt(client, self.ORIGINAL)
             self.assertEqual(200, first.status_code, first.text)
             canonical = uploads / 'book.txt'
-            upload_store._get_upload_hash(str(canonical))
+            ruijerd_upload_store._get_upload_hash(str(canonical))
             uploads_before = {path.name: path.read_bytes()
                               for path in uploads.iterdir()}
             root_before = {path.name: path.read_bytes()
