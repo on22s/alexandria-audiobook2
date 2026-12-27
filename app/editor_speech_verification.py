@@ -3,6 +3,7 @@ import copy
 
 from audio_generation_owner import (ensure_audio_generation_active,ensure_audio_generation_book,
     ensure_audio_generation_commit_active,is_audio_generation_cancelled)
+from speech_text import get_prelexicon_speech_normalization
 from speech_verification import verify_finished_speech
 from speech_verification_receipt import (get_current_speech_verification_receipt,
     get_speech_verification_receipt)
@@ -41,8 +42,15 @@ def recheck_editor_speech(manager,index,request,primary_runtime,confirmation_run
     binding={key:before[key] for key in ('sha256','size')}
     if binding != previous['audio']:
         raise ValueError('The selected audio bytes changed. Regenerate the line before checking it.')
+    reading_break_positions=previous.get('reading_break_positions')
+    source_text=chunk.get('text','')
+    # Legacy receipts lack the projection. The bound source can still supply
+    # pre-lexicon separators that align with the saved exact speech input.
+    transformations=(get_prelexicon_speech_normalization(source_text)['transformations']
+        if reading_break_positions is None else ())
     report=verify_finished_speech(path,previous['expected_text'],previous['language'],
         primary_runtime,confirmation_runtime,is_audio_generation_cancelled,
+        source_text=source_text,transformations=transformations,reading_break_positions=reading_break_positions,
         ambiguous_expected_regions=previous['ambiguous_expected_regions'])
     ensure_audio_generation_active()
     current=get_verifier_file_identity(path,MAX_AUDIO_BYTES,is_audio_generation_cancelled)

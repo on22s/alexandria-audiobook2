@@ -2730,7 +2730,8 @@ class ProjectManager:
         if report.get('audio') is not None and report['audio'] != binding:
             raise ValueError('Finished audio differs from the speech verification capture')
         report={**report,'audio':binding}
-        receipt=get_speech_verification_receipt(report,chunk,admission['book_token'],revision,speech_input)
+        receipt=get_speech_verification_receipt(report,chunk,admission['book_token'],revision,speech_input,
+                                                preparation=preparation)
         if report['status']=='corroborated_content_difference' and report.get('stage')=='complete':
             raise SpeechContentMismatchError(receipt)
         if retry_budget is not None:

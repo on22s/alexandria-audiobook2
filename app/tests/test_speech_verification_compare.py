@@ -956,6 +956,55 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                              f' {dash} British pounds', f' [applause] British{dash}pounds'):
                     self._assert_currency_reading('£' + amount, amount + unit, split=True)
 
+    def test_a_comma_needs_a_break_on_the_other_side_of_the_aligned_amount(self):
+        for comma in ',，،、':
+            for note in ('', ' [music.]', ' [pause]'):
+                for gap in ('.', '·', '', ' [music.]', ' [pause].', '. [music.]', ' [music.] [pause]',
+                            ' [music.] [pause].'):
+                    full = f'The auction ended at five{comma}{note} British pounds were all she carried home.'
+                    symbol = f'The auction ended at £five{gap} Were all she carried home.'
+                    for a, b, kind in ((full, symbol, 'delete'), (symbol, full, 'insert')):
+                        with self.subTest(source=a, transcript=b):
+                            p = get_speech_normalization(a)
+                            positions = comparison_module.get_reading_break_positions(a, p['text'], p['transformations'])
+                            for result in (get_speech_comparison(a, b),
+                                           get_speech_comparison(p['text'], b, reading_break_positions=positions)):
+                                expected = [] if gap in ('', ' [music.]', ' [music.] [pause]') else [kind]
+                                self.assertEqual(expected, [r['kind'] for r in get_corroborated_regions(result, result)])
+        full = 'The auction ended at five, British pounds were all she carried home.'
+        short = 'The auction ended at £five were all she carried home.'
+        for a, b, pos, split in ((short, full, 5, True), (short, full, 4, False), (short, full, 6, False),
+                                 (full, short, 5, True), (full, short, 6, True), (full, short, 7, False),
+                                 (short, full.replace(',', ''), 5, False)):
+            result = get_speech_comparison(a, b, reading_break_positions=[pos])
+            self.assertEqual(split, bool(get_corroborated_regions(result, result)), (a,b,pos))
+
+    def test_currency_initials_are_contiguous_and_match_the_dollar_code(self):
+        from speech_numbers import _SPOKEN_CURRENCIES
+        for code, name in _SPOKEN_CURRENCIES.items():
+            dotted = ''.join(letter + '.' for letter in code)
+            prefixes = [code] if len(code) == 1 else [code, dotted, dotted + ' ']
+            units = [name] if len(code) == 1 else [name, code, dotted, dotted.lower()]
+            for prefix in prefixes:
+                for unit in units:
+                    self._assert_currency_reading(prefix + '$5 million', '5 million ' + unit + ' dollars', split=False)
+        for symbol, unit in (('U.S.$5', '5 US dollars'), ('U.S. $5', '5 U.S. dollars'),
+                             ('US$5', '5 [pause] U.S. dollars'), ('H.K.$5', '5 Hong Kong dollars'),
+                             ('US$5', '5 (U.S. dollars)'), ('US$five', 'five [United States dollars]'),
+                             ('H.K.$5', '5 [Hong Kong dollars]'),
+                             ('US$5 million', '5 million United States dollars')):
+            self._assert_currency_reading(symbol, unit, split=False)
+        for symbol, unit in (('US$5', '5. U.S. dollars'), ('US$5', '5 U. S. dollars'),
+                             ('US$5', '5 U.S.. dollars'), ('US$5', '5 U.K. dollars'),
+                             ('U.S.$5', '5. U.S. dollars'), ('U.S. $5', '5 U. S. dollars'),
+                             ('U.S.$5', '5 Canadian dollars'), ('U.S. $5', '5. US dollars'),
+                             ('CAD$5', '5 U.S. dollars'), ('£5', '5 U.S. dollars'),
+                             ('£5', '5 US dollars'), ('£5', '5 Hong Kong dollars'),
+                             ('US$5', '5. (U.S. dollars)'), ('CAD$5', '5 [U.S. dollars]'),
+                             ('US$5', '5 C.A.D. dollars'), ('H.K.$5', '5 N.Z. dollars'),
+                             ('U. S.$5', '5 U.S. dollars'), ('CAD$5', '5 United States dollars')):
+            self._assert_currency_reading(symbol, unit, split=True)
+
     def test_signed_amounts_ranges_and_compounds_still_allow_the_unit(self):
         line = 'She collected {} before lunch at the market.'
         for amount in ('-500 million', '−500 million', '−five million', '20-30 million', '20‐30 million',
@@ -1387,6 +1436,14 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(comma=st.sampled_from((',', '，', '،', '、')), pos=st.integers(min_value=1, max_value=9))
+    @example(comma=',', pos=5)
+    def test_only_the_aligned_projected_break_can_turn_a_comma_into_an_insertion(self, comma, pos):
+        source = 'The auction ended at £five were all she carried home.'
+        heard = f'The auction ended at five{comma} [music.] British pounds were all she carried home.'
+        result = get_speech_comparison(source, heard, reading_break_positions=[pos])
+        self.assertEqual(['insert'] if pos == 5 else [], [r['kind'] for r in get_corroborated_regions(result,result)])
+
     @given(isolates=st.lists(st.sampled_from(('\u2066','\u2067','\u2068')), min_size=1, max_size=8),
            inner=st.sampled_from(('\u202a','\u202b','\u202d','\u202e')),
            mark=st.sampled_from(('\u061c','\u200e','\u200f')))

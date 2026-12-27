@@ -73,6 +73,35 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.assertEqual(text, receipt['expected_text'])
         self.assertEqual(self.audio_identity, receipt['audio'])
 
+    def test_render_currency_qualifier_and_comma_readings(self):
+        if not is_close_owned_cpu_asr_supported(): return
+        from speech_text import get_speech_normalization
+
+        self._prepare_render_verification()
+        amount = 'The broker earned {} at the market that afternoon.'
+        comma = 'The auction ended at five, British pounds were all she carried home.'
+        stopped = 'The auction ended at £five. Were all she carried home.'
+        mismatch = 'corroborated_content_difference'
+        for source, heard, status in (
+                (amount.format('US$5 million'), amount.format('5 million U.S. dollars'), 'review'),
+                (amount.format('US$5 million'), amount.format('5 million u.s. dollars'), 'review'),
+                (amount.format('5 million U.S. dollars'), amount.format('US$5 million'), 'review'),
+                (amount.format('CAD$5 million'), amount.format('5 million U.S. dollars'), mismatch),
+                (amount.format('£5 million'), amount.format('5 million U.S. dollars'), mismatch),
+                (amount.format('5 million U.S. dollars'), amount.format('CAD$5 million'), mismatch),
+                (amount.format('US$5 million'), amount.format('5 million. U.S. dollars'), mismatch),
+                (amount.format('US$5 million'), amount.format('5 million U. S. dollars'), mismatch),
+                (amount.format('5 million, British pounds'), amount.format('£5 million'), 'review'),
+                (amount.format('£5 million'), amount.format('5 million, British pounds'), 'review'),
+                (comma, stopped, mismatch), (stopped, comma, mismatch),
+                (comma.replace(', British', ', [music.] British'), stopped, mismatch),
+                (stopped, comma.replace(', British', ', [music.] British'), mismatch)):
+            for prepared in (False, True):
+                with self.subTest(source=source, heard=heard, prepared=prepared):
+                    preparation = (get_speech_normalization(source) if prepared else
+                                   {'text': source, 'transformations': []})
+                    self._assert_render_verdict(source, preparation, heard, status)
+
     def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
         if not is_close_owned_cpu_asr_supported(): return
         from pronunciation import get_pronunciation_result
@@ -131,6 +160,28 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.assertEqual(exact, prepared['text'])
         self._assert_render_verdict(source, prepared, exact, 'no_content_candidate')
         self._assert_render_verdict(source, prepared, missing, 'corroborated_content_difference')
+
+    def test_unavailable_render_keeps_the_break_for_a_later_recheck(self):
+        from pronunciation import get_pronunciation_result
+        from speech_text import get_speech_normalization
+        from speech_verification_receipt import get_current_speech_verification_receipt
+
+        self._prepare_render_verification()
+        source = 'The guide collected five mil·British pounds filled the sack.'
+        with patch('pronunciation.apply_pronunciation', side_effect=lambda text:
+                   get_pronunciation_result(text, {'mil': 'million'})):
+            prepared = get_speech_normalization(source)
+        chunk = dict(uid='line', text=source, audio_revision='take',
+            _speech_verification_admission=dict(policy={}, book_token='a'*64, reason='Settings changed.'),
+            _speech_input=dict(version=1,text=prepared['text'],language='English',provenance='fixture',
+                               audio=self.audio_identity))
+        receipt, _ = self.manager._verify_generated_chunk_speech(chunk, self.audio, self.audio, prepared, 'take')
+        self.assertEqual('unavailable', receipt['status'])
+        self.assertEqual('Settings changed.', receipt['reason'])
+        self.assertNotIn('primary', receipt)
+        self.assertEqual([5], receipt.get('reading_break_positions'))
+        self.assertEqual(receipt, get_current_speech_verification_receipt(dict(chunk, speech_verification=receipt)))
+        self.transcribe.assert_not_called()
 
     def test_good_long_take_needs_no_confirmation_and_binds_finished_bytes(self):
         if not is_close_owned_cpu_asr_supported(): return
@@ -277,6 +328,21 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.assertIn('audio',result)
         import json
         self.assertLessEqual(len(json.dumps(result).encode('utf-8')),1024)
+
+    def test_replay_rejects_invalid_breaks_before_asr_and_keeps_them_on_diagnostic_overflow(self):
+        if not is_close_owned_cpu_asr_supported(): return
+        for positions in ([2, 1], [2, 2], [True], [0], [10]):
+            result = verify_finished_speech(self.audio, TEXT, 'en', {}, {}, reading_break_positions=positions)
+            self.assertEqual('expectation', result['stage'])
+            self.assertEqual('invalid_reading_break_positions', result['reason'])
+            self.assertNotIn('reading_break_positions', result)
+        self.transcribe.assert_not_called()
+        self.transcribe.return_value = {'transcription': [{'text': TEXT}]}
+        with patch('speech_verification.MAX_RESULT_BYTES', 1024):
+            result = verify_finished_speech(self.audio, TEXT, 'en', {}, {}, reading_break_positions=[2, 4])
+        self.assertEqual('evidence_limit', result['stage'])
+        self.assertEqual([2, 4], result['reading_break_positions'])
+        self.assertNotIn('primary', result)
 
 
 if __name__ == '__main__':
