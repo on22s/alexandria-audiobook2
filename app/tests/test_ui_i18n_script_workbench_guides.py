@@ -159,7 +159,7 @@ class WorkbenchRowRenderTests(LocaleTestCase):
                 'workbench.row.status.pending', 'workbench.row.generate', 'workbench.row.regenerate')
 
     def slice_source(self):
-        text = (STATIC / 'js' / 'app-workbench.js').read_text(encoding='utf-8')
+        text = (STATIC / 'js' / 'app-kishirika-dataset.js').read_text(encoding='utf-8')
         start = text.index('function isDatasetRowGenerationRunning()')
         end = text.index('function applyDatasetTrainingSaveFeedback()')
         return text[start:end]
@@ -267,7 +267,7 @@ class ScriptPaneKeyingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.markup = (STATIC / 'index.html').read_text(encoding='utf-8')
-        cls.workbench = (STATIC / 'js' / 'app-workbench.js').read_text(encoding='utf-8')
+        cls.workbench = (STATIC / 'js' / 'app-kishirika-dataset.js').read_text(encoding='utf-8')
         cls.guides = (STATIC / 'js' / 'app-guides.js').read_text(encoding='utf-8')
 
     def test_script_nodes_and_attributes_are_keyed(self):

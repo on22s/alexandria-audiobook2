@@ -6,7 +6,7 @@ import unittest
 
 class WorkbenchStatusJsTests(unittest.TestCase):
     def test_remote_optimize_toggle_tracks_actual_status_after_endpoint_switch(self):
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-workbench.js'
+        source = Path(__file__).resolve().parent.parent / 'static/js/app-kishirika-system-stats.js'
         code = r"""
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8');
@@ -88,13 +88,12 @@ for (const mode of ['running','idle','unavailable']) {
     vm.runInContext(core.slice(core.indexOf('// --- Textured progress bars (#2042) ---'),core.indexOf('// --- End textured progress bars ---')),context);
     const start = workbench.indexOf('function reattachTaskActivity(');
     const init = workbench.indexOf('// Init',start);
-    const end = workbench.indexOf('// ── Preparer',init);
-    assert(start >= 0 && init > start && end > init);
+    assert(start >= 0 && init > start);
     vm.runInContext(workbench.slice(start,init),context);
     const actual = context.reattachRunningPollers;
     context.reattachRunningPollers = () => { startup = actual(); return startup; };
     // Execute actual page init before the later Voice Lab script has loaded.
-    vm.runInContext(workbench.slice(init,end),context);
+    vm.runInContext(workbench.slice(init),context);
     assert(calls.includes('/api/status'));
     assert(!calls.includes('/api/status/voicelab'),'registry is gated until the later script loads');
     assert.strictEqual(pollers.length,0);

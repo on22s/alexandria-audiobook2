@@ -22,7 +22,7 @@ class WorkspaceSchemaForwardCompatJsTests(unittest.TestCase):
     def run_js(self, script, payload=None):
         args = ['node', '-e', DOM_FIXTURE + SETUP + script,
                 str(STATIC / 'app-workspace.js'), str((build_frontend_js_dir() / 'app-core.js')),
-                str(STATIC / 'app-workbench.js')]
+                str(STATIC / 'app-kishirika-system-stats.js')]
         if payload is not None:
             args.append(json.dumps(payload))
         result = subprocess.run(args, capture_output=True, text=True, timeout=15)

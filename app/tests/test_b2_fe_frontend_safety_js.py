@@ -610,10 +610,10 @@ const callerChecks = [
     ['app-take-history.js', "_startPolling('take_restore', () => API.get('/api/status/audio', {timeoutMs: 10000})"],
     ['app-training.js', "_startPolling('lora_training', () => API.get('/api/status/lora_training', {timeoutMs: 10000})"],
     ['app-voicelab.js', "_startPolling('voicelab', () => API.get('/api/status/voicelab?include_health=true', {timeoutMs: 10000})"],
-    ['app-workbench.js', "dsbPolling = _startPolling(`dataset_builder:${name}`, () => datasetFetchStatus(name, { timeoutMs: 10000 })"],
-    ['app-workbench.js', "const refresh = datasetFetchStatus(name, { timeoutMs: 10000 }).then(fresh => {"],
+    ['app-kishirika-dataset.js', "dsbPolling = _startPolling(`dataset_builder:${name}`, () => datasetFetchStatus(name, { timeoutMs: 10000 })"],
+    ['app-kishirika-dataset.js', "const refresh = datasetFetchStatus(name, { timeoutMs: 10000 }).then(fresh => {"],
     ['app-workbench.js', "stopPolling = _startPolling(`reattach:${taskName}`, () => API.get(`/api/status/${encodeURIComponent(taskName)}`, {timeoutMs: 10000})"],
-    ['app-workbench.js', "_startPolling(taskName, () => API.get(`/api/status/${taskName}`, {timeoutMs: 10000})"],
+    ['app-kishirika-preparer.js', "_startPolling(taskName, () => API.get(`/api/status/${taskName}`, {timeoutMs: 10000})"],
 ];
 for (const [file, snippet] of callerChecks) {
     const src = fs.readFileSync(path.join(JS_DIR, file), 'utf8');
@@ -1417,7 +1417,7 @@ class WorkbenchLocalizationAndSpacingTests(unittest.TestCase):
             + r'''
 (async () => {
 const i18n = fs.readFileSync(path.join(JS_DIR, 'app-i18n.js'), 'utf8');
-const wb = fs.readFileSync(path.join(JS_DIR, 'app-workbench.js'), 'utf8');
+const wb = fs.readFileSync(path.join(JS_DIR, 'app-kishirika-dataset.js'), 'utf8');
 const elements = {};
 const getEl = id => (elements[id] ||= { innerHTML: '', textContent: '', value: '', style: {} });
 const ctx = {
@@ -1465,6 +1465,8 @@ finished = true;
 (async () => {
 const i18n = fs.readFileSync(path.join(JS_DIR, 'app-i18n.js'), 'utf8');
 const core = fs.readFileSync(path.join(JS_DIR, 'app-core.js'), 'utf8');
+const sysStats = fs.readFileSync(path.join(JS_DIR, 'app-kishirika-system-stats.js'), 'utf8');
+const prep = fs.readFileSync(path.join(JS_DIR, 'app-kishirika-preparer.js'), 'utf8');
 const wb = fs.readFileSync(path.join(JS_DIR, 'app-workbench.js'), 'utf8');
 
 for (const loc of ['es-419', 'ja', 'zh-CN']) {
@@ -1544,8 +1546,9 @@ for (const loc of ['es-419', 'ja', 'zh-CN']) {
     vm.runInContext(sliceBetween(core, 'function showActionError(', 'function showConfirm('), ctx);
     vm.runInContext(sliceBetween(core, 'let docxPreviewCandidate =', 'document.getElementById(\'file-upload\').addEventListener'), ctx);
     vm.runInContext(sliceBetween(core, 'window.clearSynthesisRecoveryWindows =', 'window.differentTake ='), ctx);
-    vm.runInContext(sliceBetween(wb, 'async function toggleLmStudioOptimize()', '// ── Preparer'), ctx);
-    vm.runInContext(sliceBetween(wb, 'let prepBatchQueue =', 'window.startPreparer ='), ctx);
+    vm.runInContext(sysStats.slice(sysStats.indexOf('async function toggleLmStudioOptimize()')), ctx);
+    vm.runInContext(wb, ctx);
+    vm.runInContext(sliceBetween(prep, 'let prepBatchQueue =', 'window.startPreparer ='), ctx);
 
     // Wait for Init's loadConfig().then(loadVoices).catch() toast
     await turn();

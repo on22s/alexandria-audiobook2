@@ -12,7 +12,7 @@ from tests.frontend_source import build_frontend_js_dir
 
 
 from tests.frontend_source import build_frontend_js_dir
-SOURCE = build_frontend_js_dir() / "app-workbench.js"
+SOURCE = build_frontend_js_dir() / "app-kishirika-dataset.js"
 
 
 class _NeverStartingNode:
@@ -134,7 +134,7 @@ assert.deepStrictEqual(contents, [{emotion:'',text:'C row'}]);
     def test_status_responses_cannot_overwrite_pending_or_completed_optimization(self):
         self.run_scenario(r'''
 let finished=false;process.on('beforeExit',()=>assert(finished,'status assertions must finish'));
-run(source.slice(source.indexOf('async function refreshLmStudioStatus()'),source.indexOf('function reattachTaskActivity(')));
+run(statsSource.slice(statsSource.indexOf('async function refreshLmStudioStatus()')));
 const pending=[];let finish;context.API.get=()=>new Promise((resolve,reject)=>pending.push({resolve,reject}));context.API.post=()=>new Promise(resolve=>finish=resolve);context.showToast=()=>{};
 const toggle=context.document.getElementById('lmstudio-optimize-toggle'),badge=context.document.getElementById('lmstudio-status-badge');toggle.checked=true;
 const old=context.refreshLmStudioStatus();const optimizing=context.toggleLmStudioOptimize();const count=pending.length;await context.refreshLmStudioStatus();assert.strictEqual(pending.length,count,'poll must not release a pending optimization');pending[0].resolve({available:true,loaded:true,optimized:false});await old;assert.strictEqual(badge.textContent,'Applying...');assert.strictEqual(toggle.disabled,true);
@@ -562,9 +562,8 @@ assert.strictEqual(clickCount,1);
 
     def test_optimize_failure_and_failed_status_refresh_leave_retry_enabled(self):
         self.run_scenario(r"""
-const start=source.indexOf('async function refreshLmStudioStatus()');
-const end=source.indexOf('function reattachTaskActivity(',start);
-assert(start>=0 && end>start);run(source.slice(start,end));
+const start=statsSource.indexOf('async function refreshLmStudioStatus()');
+assert(start>=0);run(statsSource.slice(start));
 context.showToast=()=>{};
 context.API.post=async()=>{throw new Error('optimization failed');};
 context.API.get=async()=>{throw new Error('status unavailable');};
@@ -639,8 +638,8 @@ const path=require('path');
 const core=fs.readFileSync(path.join(path.dirname(process.argv[1]),'app-core.js'),'utf8');
 const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('function getTaskLogUpdate(',apiStart);
 assert(apiStart>=0 && apiEnd>apiStart);run(core.slice(apiStart,apiEnd));
-const start=source.indexOf('let prepBatchQueue ='),end=source.indexOf('// List/download the dataset ZIPs',start);
-assert(start>=0 && end>start);run(source.slice(start,end));
+const start=preparerSource.indexOf('let prepBatchQueue ='),end=preparerSource.indexOf('// List/download the dataset ZIPs',start);
+assert(start>=0 && end>start);run(preparerSource.slice(start,end));
 const audio={name:'fixture.wav'};
 elements['prep-batch-mode']={checked:false};elements['prep-model']={value:'model.gguf'};context.setFieldFeedback=()=>{};
 elements['prep-audio-file']={removeAttribute(name){delete this[name];},files:[audio]};
@@ -685,8 +684,8 @@ const {File}=require('buffer');
 const core=fs.readFileSync(path.join(path.dirname(process.argv[1]),'app-core.js'),'utf8');
 const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('function getTaskLogUpdate(',apiStart);
 run(core.slice(apiStart,apiEnd));
-const start=source.indexOf('let prepBatchQueue ='),end=source.indexOf('// List/download the dataset ZIPs',start);
-assert(start>=0 && end>start);run(source.slice(start,end));
+const start=preparerSource.indexOf('let prepBatchQueue ='),end=preparerSource.indexOf('// List/download the dataset ZIPs',start);
+assert(start>=0 && end>start);run(preparerSource.slice(start,end));
 context.document.createElement=()=>({innerHTML:'',firstElementChild:{appendChild(){}}});
 context.createAudioChannelPicker=()=>({getSelection:()=>({channel:'mix',token:null}),dispose(){}});
 elements['prep-batch-queue-body']={innerHTML:'',appendChild(){}};
@@ -838,8 +837,12 @@ function setScenarioPhase(name) {
 }
 setScenarioPhase('setup');
 const fs = require('fs');
+const path = require('path');
 const vm = require('vm');
 const source = fs.readFileSync(process.argv[1], 'utf8');
+const jsDir = path.dirname(process.argv[1]);
+const statsSource = fs.readFileSync(path.join(jsDir, 'app-kishirika-system-stats.js'), 'utf8');
+const preparerSource = fs.readFileSync(path.join(jsDir, 'app-kishirika-preparer.js'), 'utf8');
 const core = fs.readFileSync(process.argv[2], 'utf8');
 const queueStart = core.indexOf('function createSerializedSaveQueue(');
 const queueEnd = core.indexOf('// --- API Helpers ---', queueStart);

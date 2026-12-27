@@ -40,7 +40,8 @@ MASK_DIR = STATIC / "img" / "progress"
 MASK_TOOL = ROOT / "tools" / "progress_bars" / "make_masks.py"
 CORE_JS = (build_frontend_js_dir() / 'app-core.js')
 VOICELAB_JS = STATIC / "js" / "app-voicelab.js"
-WORKBENCH_JS = STATIC / "js" / "app-workbench.js"
+WORKBENCH_DATASET_JS = STATIC / "js" / "app-kishirika-dataset.js"
+WORKBENCH_PREPARER_JS = STATIC / "js" / "app-kishirika-preparer.js"
 TRAINING_JS = STATIC / "js" / "app-training.js"
 
 THEMES = (
@@ -153,11 +154,11 @@ class SevenBarMarkupAndCompactSitesTests(unittest.TestCase):
 
     def test_four_compact_inline_tp_sm_sites_remain_intact(self):
         core = CORE_JS.read_text(encoding="utf-8")
-        wb = WORKBENCH_JS.read_text(encoding="utf-8")
+        wb = WORKBENCH_DATASET_JS.read_text(encoding="utf-8")
         core_hits = core.count("tp tp-dither tp-sm tp-indeterminate")
         wb_hits = wb.count("tp tp-dither tp-sm tp-indeterminate")
         self.assertEqual(3, core_hits, "app-core.js must keep all 3 inline tp-sm sites")
-        self.assertEqual(1, wb_hits, "app-workbench.js must keep its inline tp-sm site")
+        self.assertEqual(1, wb_hits, "app-kishirika-dataset.js must keep its inline tp-sm site")
         css = _strip_comments(CSS_PATH.read_text(encoding="utf-8"))
         self.assertIn(".tp.tp-sm {", css)
         self.assertIn("height: 20px;", css)
@@ -594,7 +595,7 @@ assert.strictEqual(bare.innerText, '60%');
     def test_js_callsites_wire_semantic_state_for_full_script_preparer_and_voicelab(self):
         core_js = CORE_JS.read_text(encoding="utf-8")
         vl_js = VOICELAB_JS.read_text(encoding="utf-8")
-        wb_js = WORKBENCH_JS.read_text(encoding="utf-8")
+        wb_js = WORKBENCH_PREPARER_JS.read_text(encoding="utf-8")
 
         def _call_snippet(src: str, bar_id: str) -> str:
             needle = f"renderTexturedProgress(document.getElementById('{bar_id}')"

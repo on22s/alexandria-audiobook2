@@ -120,7 +120,7 @@ class SystemGpuAvailabilityTests(unittest.TestCase):
     def test_workbench_uses_actual_status_to_clear_false_mps_warning(self):
         unavailable, _ = self.get_status(get_torch_fixture())
         mps, _ = self.get_status(get_torch_fixture(mps=True))
-        source = Path(__file__).resolve().parent.parent / 'static/js/app-workbench.js'
+        source = Path(__file__).resolve().parent.parent / 'static/js/app-kishirika-system-stats.js'
         script = r'''const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8'),reports=JSON.parse(process.argv[2]);
 const elements={};const el=id=>elements[id]||(elements[id]={style:{},textContent:'',title:'',classList:{values:new Set(),add(v){this.values.add(v);},remove(v){this.values.delete(v);},contains(v){return this.values.has(v);}}});

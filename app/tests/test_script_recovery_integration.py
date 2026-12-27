@@ -8,11 +8,12 @@ from tests.frontend_source import build_frontend_js_dir
 RESULTS = []
 CORE = (build_frontend_js_dir() / 'app-core.js')
 WORKBENCH = Path(__file__).resolve().parent.parent / 'static/js/app-workbench.js'
+SYSTEM_STATS = WORKBENCH.with_name('app-kishirika-system-stats.js')
 RECOVERY = CORE.with_name('app-script-recovery.js')
 
-HARNESS = 'const recoveryPath = ' + json.dumps(str(RECOVERY)) + ';\n' + r'''
+HARNESS = 'const recoveryPath = ' + json.dumps(str(RECOVERY)) + ';\nconst systemStatsPath = ' + json.dumps(str(SYSTEM_STATS)) + ';\n' + r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const core=fs.readFileSync(process.argv[1],'utf8'), wb=fs.readFileSync(process.argv[2],'utf8');
+const core=fs.readFileSync(process.argv[1],'utf8'), wb=fs.readFileSync(process.argv[2],'utf8'), stats=fs.readFileSync(systemStatsPath,'utf8');
 const elements={}, effects={notifications:[],logWrites:[],requests:[],responses:[],posts:[],polls:[],reads:[],releases:[],events:[]};
 const event=(type,detail)=>effects.events.push({type,detail,epoch:context?._bookSelectionEpoch});
 function el(id){if(id==='toast-container'){return elements[id]||(elements[id]={insertAdjacentHTML(){},addEventListener(){}});}return elements[id]||(elements[id]={disabled:false,style:{display:'none'},innerText:'',textContent:'',replaceChildren(){},classList:{add(){},remove(){},contains(){return false;}},addEventListener(name,fn){this.listeners=this.listeners||{};this.listeners[name]=fn;}});}
@@ -57,6 +58,7 @@ vm.createContext(context);
 vm.runInContext('let currentBookFilename="book-A";window._bookSelectionEpoch=0;window._scriptRecoveryBookEpoch=0;window._selectedUploadIdentity=null;let toastSequence=0;let scriptBatchPoller=null;',context);
 function coreSlice(start,end){const a=core.indexOf(start);const b=core.indexOf(end,a);assert(a>=0&&b>a,'missing core slice '+start);vm.runInContext(core.slice(a,b),context);}
 function wbSlice(start,end){const a=wb.indexOf(start);const b=wb.indexOf(end,a);assert(a>=0&&b>a,'missing workbench slice '+start);vm.runInContext(wb.slice(a,b),context);}
+function statsSlice(start,end){const a=stats.indexOf(start);const b=stats.indexOf(end,a);assert(a>=0&&b>a,'missing system-stats slice '+start);vm.runInContext(stats.slice(a,b),context);}
 vm.runInContext(fs.readFileSync(recoveryPath, 'utf8'), context);
 context.t=(key,english,values={})=>String(english).replace(/\{(\w+)\}/g,(m,n)=>Object.hasOwn(values,n)?String(values[n]):m);
 coreSlice('function _resetPauseBtn(', '// Same "unknown error"');
@@ -346,8 +348,8 @@ assert(html.includes('id="script-recovery-retry"') && html.includes('id="script-
 coreSlice('function syncSnapshotButton(', 'async function copyManualPrompt(');
 coreSlice('window.cancelScript =', 'window.pauseResumeScript');
 coreSlice('const API = {', 'function getTaskLogUpdate(');
-wbSlice('function applySystemStatusText(', 'let _systemStatsPending');
-wbSlice('function formatDuration(', 'function pollLmStudioStatus()');
+statsSlice('function applySystemStatusText(', 'let _systemStatsPending');
+statsSlice('function formatDuration(', 'function pollLmStudioStatus()');
 Object.assign(el('sys-eta-size'), {
     setAttribute(name, value) { this[name] = String(value); },
     removeAttribute(name) { delete this[name]; },

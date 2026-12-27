@@ -558,7 +558,7 @@ class RuntimeTests(unittest.TestCase):
         # blanket replace would rewrite the guard (PAGE_BUILD !== '<placeholder>')
         # and permanently disable detection on served pages.
         workbench_js = (Path(__file__).resolve().parent.parent / "static" / "js"
-                        / "app-workbench.js").read_text(encoding="utf-8")
+                        / "app-kishirika-system-stats.js").read_text(encoding="utf-8")
         self.assertIn("'__APP_BUILD__'", workbench_js)
         self.assertNotIn("'__APP_BUILD__'", body)
 
