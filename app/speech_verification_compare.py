@@ -27,6 +27,7 @@ _DROPPED_PHRASE_MIN_LETTERS = 8
 _DROPPED_DIGIT_GAP_MAX_WORDS = 4
 _JUNK_WORD_MIN_LETTERS = 3
 _AMOUNT_SCALES = frozenset(('hundred', 'thousand', 'million', 'billion', 'trillion'))
+_RANGE_DASH = re.compile(r'(?<=\d)\s*([-‐‑‒–])\s*(?=\d)')
 _UNIT_FRACTIONS = frozenset(('half', 'quarter'))
 _CURRENCY_UNITS = frozenset((
     'dollar', 'dollars', 'cent', 'cents', 'pound', 'pounds', 'pence',
@@ -213,12 +214,21 @@ def _is_after_scaled_amount(wanted, index):
 def _get_reading_text(text):
     """Fold silent notation before assigning comparison offsets. Keep unpaired controls."""
     text = map_word_boundaries_to_spaces(remove_silent_word_characters(text)).translate(_SILENT_FORMAT)
-    pending, paired = [], set()
+    pending, isolates, paired = [], [], set()
     for match in _DIRECTION_SPAN_CONTROLS.finditer(text):
         char = match[0]
         closer = _DIRECTION_SPAN_END.get(char)
         if closer:
+            if closer == '\u2069':
+                isolates.append(len(pending))
             pending.append((match.start(), closer))
+        elif char == '\u2069':
+            if isolates:
+                # A PDI closes its isolate and every embedding inside it.
+                start = isolates.pop()
+                paired.add(match.start())
+                paired.update(position for position, _ in pending[start:])
+                del pending[start:]
         elif pending and pending[-1][1] == char:
             start, _ = pending.pop()
             paired.update((start, match.start()))
@@ -227,28 +237,33 @@ def _get_reading_text(text):
     return _ATTACHED_REFERENCE_MARK.sub('', _ELONGATION.sub('', text))
 
 
-def _has_reading_break(text, start, stop, *, skip_sound_notes=False):
+def _has_reading_break(text, start, stop, *, skip_sound_notes=False, currency_unit_at=None):
     """Only known reading characters may join the words of a spoken unit or hashtag."""
     gap = text[start:stop]
     if skip_sound_notes:
-        gap = _SOUND_NOTE.sub(' ', gap)
+        gap = _SOUND_NOTE.sub(lambda m: ' ' * len(m[0]), gap)
     gap = map_word_boundaries_to_spaces(gap)
+    range_dashes = {m.start(1) for m in _RANGE_DASH.finditer(gap)}
     for index, char in enumerate(gap):
         category = unicodedata.category(char)
         if category[0] in 'LNM' or category in ('Zs', 'Sc') or char in "\t,，،、'’ʼ#":
             continue
         if 0 < index < len(gap) - 1:
             left, right = gap[index - 1], gap[index + 1]
-            if char == '.' and left.isdecimal() and right.isdecimal():
+            if index in range_dashes or (char == '.' and left.isdecimal() and right.isdecimal()):
                 continue
-            if char in '-‐‑‒–' and left.isalnum() and right.isalnum():
-                continue
+            if left.isalnum() and right.isalnum():
+                if currency_unit_at is None and char == '–':
+                    continue
+                # Allow "twenty-five" inside the amount. A dash into the denomination separates clauses.
+                if char in '-‐‑' and (currency_unit_at is None or index + 1 < currency_unit_at):
+                    continue
         return True
     return False
 
 
-def _get_currency_amount_start(text, rows, index):
-    """Walk left over one amount, keeping punctuation and prose as boundaries."""
+def _get_currency_amount_start(text, rows, index, break_positions):
+    """Locate the amount before deciding whether a dash breaks the reading."""
     if not index:
         return None
     amount = index - 1
@@ -263,8 +278,18 @@ def _get_currency_amount_start(text, rows, index):
         if gap in ('.', ',') and word.isdigit() and prior.isdigit():
             amount -= 1
             continue
-        if not (gap.isspace() or gap in ('-', '\u2010', '\u2011')):
+        dash = gap.strip()
+        if any(c != '−' and unicodedata.category(c) != 'Pd' for c in dash):
             break
+        if word.isdecimal():
+            if prior.isdecimal() and (dash or amount in break_positions):
+                amount -= 1
+                continue
+            # Speech preparation can spell a digit range with "to".
+            if (prior == 'to' and amount >= 2 and rows[amount - 2][0].isdecimal()
+                    and gap.isspace() and text[rows[amount - 2][2]:rows[amount - 1][1]].isspace()):
+                amount -= 2
+                continue
         if prior == 'a':
             if word not in _AMOUNT_SCALES and word not in _UNIT_FRACTIONS:
                 break
@@ -291,11 +316,13 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
     """Classify an aligned unit, excluding notes on the side spelling out the unit."""
     if not first or not 1 <= len(words) <= 3 or words[-1] not in _CURRENCY_UNITS:
         return None
-    amount = _get_currency_amount_start(text, rows, index)
+    amount = _get_currency_amount_start(text, rows, index, reading_break_positions if from_transcript else ())
     if amount is None:
         return None
     end = rows[amount - 1][2] if amount else 0
     gap = text[end:rows[amount][1]]
+    if gap.endswith(('-', '−')):
+        gap = gap[:-1]
     prefix = gap.rstrip()
     symbol = prefix[-1:]
     # Walk back over just the aligned amount, skipping transcript notes.
@@ -323,10 +350,13 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
         if closer and unit_text.startswith(closer, end):
             opener = previous_end + len(gap_before_unit) - 1
             unit_reading = unit_text[unit_start:opener] + ' ' + unit_text[opener + 1:unit_stop]
+    # A singular unit can complete a compound like "five-million-pound".
+    unit_at = len(unit_reading) if words in (['pound'], ['dollar'], ['euro']) else unit_rows[first][1] - unit_start
     split = (any(left < pos < right for pos in reading_break_positions)
              or _has_reading_break(gap, len(prefix), len(gap))
-             or _has_reading_break(written, 0, len(written))
-             or _has_reading_break(unit_reading, 0, len(unit_reading), skip_sound_notes=from_transcript))
+             or _has_reading_break(written, 0, len(written), currency_unit_at=len(written))
+             or _has_reading_break(unit_reading, 0, len(unit_reading),
+                                   skip_sound_notes=from_transcript, currency_unit_at=unit_at))
     reading = 'reading_break' if split else 'numeric_normalization'
     name = ' '.join(words[:-1])
     if symbol == '$' and words[-1] in ('dollar', 'dollars'):
@@ -343,7 +373,8 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
         return reading
     if symbol == '€' and not name and words[-1] in ('euro', 'euros'):
         return reading
-    return None
+    # A nearby digit alone cannot excuse a unit across a clause break.
+    return 'reading_break' if split else None
 
 
 def _get_internal_insert_defect(spoken, expected_index, wanted,
@@ -410,7 +441,7 @@ def _get_point_group(char):
     return char
 
 
-def _get_marked_word_tokens(text):
+def _get_marked_word_tokens(text, *, validate_marks):
     # Keep word_timing's apostrophe, silent-character and offset rules. Its
     # \w skips marks, so mask them as word characters and restore in order,
     # including literal underscores.
@@ -425,6 +456,10 @@ def _get_marked_word_tokens(text):
             seen_groups.clear()
             if char == '_':
                 replacements.append(char)
+            continue
+        replacements.append(char)
+        masked[index] = '_'
+        if not validate_marks:
             continue
         name = unicodedata.name(char, '')
         script = name.partition(' ')[0]
@@ -451,21 +486,19 @@ def _get_marked_word_tokens(text):
                 or group in seen_groups):
             raise SpeechComparisonUnavailable('unsupported_combining_notation')
         seen_groups.add(group)
-        replacements.append(char)
-        masked[index] = '_'
     original = iter(replacements)
     return [(''.join(next(original) if char == '_' else char for char in word), start, end)
             for word, start, end in get_word_tokens(''.join(masked))]
 
 
-def _get_validated_tokens_with_offsets(text):
+def _get_validated_tokens_with_offsets(text, *, validate_marks=True):
     if not isinstance(text, str) or len(text) > MAX_TEXT:
         raise SpeechComparisonUnavailable('text_limit')
     if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
         raise SpeechComparisonUnavailable('invalid_unicode')
     normalized = unicodedata.normalize('NFC', _get_reading_text(text))
     if any(unicodedata.category(char).startswith('M') for char in normalized):
-        token_rows = _get_marked_word_tokens(normalized)
+        token_rows = _get_marked_word_tokens(normalized, validate_marks=validate_marks)
     else:
         token_rows = get_word_tokens(normalized)
     if len(token_rows) > MAX_TOKENS:
@@ -499,7 +532,9 @@ def get_reading_break_positions(source_text, actual_text, transformations):
             substitutions.extend(change['substitutions'])
     if not dropped or dropped.isdisjoint(source_text):
         return ()
-    source, rows = _get_validated_tokens_with_offsets(source_text)
+    # Authored marks can belong to a name replaced before synthesis.
+    # Keep those marks for matching the trace. Validate spoken text as usual.
+    source, rows = _get_validated_tokens_with_offsets(source_text, validate_marks=False)
     positions = tuple(i for i in range(1, len(rows))
                       if not dropped.isdisjoint(source[rows[i - 1][2]:rows[i][1]]))
     words = [word for word, _, _ in rows]
@@ -518,7 +553,9 @@ def get_reading_break_positions(source_text, actual_text, transformations):
     # Verify each recorded phrase in order at an already aligned edge.
     cursor = 0
     for row in substitutions:
-        name, spoken = (get_comparison_tokens(row.get(key, '')) for key in ('name', 'spoken'))
+        _, name_rows = _get_validated_tokens_with_offsets(row.get('name', ''), validate_marks=False)
+        name = [word for word, _, _ in name_rows]
+        spoken = get_comparison_tokens(row.get('spoken', ''))
         if not name or not spoken:
             continue
         for left in range(cursor, len(words) - len(name) + 1):

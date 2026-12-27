@@ -936,6 +936,90 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 result = get_speech_comparison(source, 'The guide paid £500 at the shop.')
                 self.assertEqual(['delete'], [row['kind'] for row in get_corroborated_regions(result, result)])
 
+    def _assert_currency_reading(self, short, full, *, split):
+        line = 'The trader collected {} before leaving the hall.'
+        for a, b, kind in ((short, full, 'insert'), (full, short, 'delete')):
+            source, transcript = line.format(a), line.format(b)
+            with self.subTest(source=source, transcript=transcript):
+                p = get_speech_normalization(source)
+                positions = comparison_module.get_reading_break_positions(source, p['text'], p['transformations'])
+                for result in (get_speech_comparison(source, transcript),
+                               get_speech_comparison(p['text'], transcript, reading_break_positions=positions)):
+                    if not split:
+                        self.assertIn('numeric_normalization', result['differences'][-1]['ambiguity'])
+                    self.assertEqual([kind] if split else [], [r['kind'] for r in get_corroborated_regions(result,result)])
+
+    def test_currency_does_not_cross_a_dash_into_another_clause(self):
+        for dash in '-‐‑‒–—―−':
+            for amount in ('five million', '500'):
+                for unit in (f'{dash}British pounds', f' British{dash}pounds',
+                             f' {dash} British pounds', f' [applause] British{dash}pounds'):
+                    self._assert_currency_reading('£' + amount, amount + unit, split=True)
+
+    def test_signed_amounts_ranges_and_compounds_still_allow_the_unit(self):
+        line = 'She collected {} before lunch at the market.'
+        for amount in ('-500 million', '−500 million', '−five million', '20-30 million', '20‐30 million',
+                       '20‑30 million', '20‒30 million', '20–30 million', '20 – 30 million',
+                       '20 to 30 million', '20.5–30.5 million', '20,000–30,000', 'twenty-five', 'five‑million'):
+            self._assert_currency_reading('£' + amount, amount + ' British pounds', split=False)
+        for symbol, full in (('£5', '5-pound'), ('£five million', 'five-million-pound'),
+                             ('£20–30 million', '20 to 30 million British pounds')):
+            result = get_speech_comparison(line.format(symbol), line.format(full))
+            self.assertEqual([], get_corroborated_regions(result, result))
+        for split in ('20–30 million–British pounds', '−500 million-British pounds',
+                      '20 to 30 million. British pounds', '20–30 million [music]–British pounds'):
+            symbol = '£' + split.split(' million')[0] + ' million'
+            result = get_speech_comparison(line.format(symbol), line.format(split))
+            self.assertEqual(['insert'], [r['kind'] for r in get_corroborated_regions(result, result)])
+
+    def test_figure_dashes_only_join_digits_and_not_hashtags(self):
+        line = 'She posted {} before lunch at the market.'
+        for dash in ('‒', '—', '―', '−', ' - ', ' ‑ ', ' – '):
+            for tag in ('winning', '7'):
+                for full in (f'hash{dash}tag {tag}', f'hashtag{dash}{tag}'):
+                    with self.subTest(full=full):
+                        result = get_speech_comparison(line.format('#' + tag), line.format(full))
+                        self.assertEqual(['insert'], [r['kind'] for r in get_corroborated_regions(result, result)])
+
+    def test_a_nearby_digit_cannot_hide_a_dash_in_the_written_amount(self):
+        for dash in ('—', '―', '−', '--', ' - ', '–', '‒'):
+            self._assert_currency_reading(f'£5{dash}million', '5 million British pounds', split=True)
+            self._assert_currency_reading('500', f'500{dash}British pounds', split=True)
+        for dash in ('—', '―', '−', '--'):
+            self._assert_currency_reading(f'£20{dash}30', '20 30 British pounds', split=True)
+
+    def test_closing_an_isolate_also_closes_its_nested_embeddings(self):
+        for isolate in ('\u2066', '\u2067', '\u2068'):
+            for inner in ('\u202a', '\u202b', '\u202d\u202e', '\u202d\u202c',
+                          '\u202b\u2067\u202e\u2069\u202c'):
+                self.assertEqual(['british'], comparison_module.get_comparison_tokens(f'Brit{isolate}{inner}i\u2069sh'))
+                for punctuation in ('', '.'):
+                    with self.subTest(isolate=isolate, inner=inner, punctuation=punctuation):
+                        text = f'The guide paid {isolate}{inner}500\u2069{punctuation} British pounds at lunch.'
+                        heard = 'The guide paid £500 at lunch.'
+                        prepared = get_speech_normalization(text)
+                        for expected in (text, prepared['text']):
+                            result = get_speech_comparison(expected, heard)
+                            self.assertEqual(bool(punctuation), bool(get_corroborated_regions(result, result)))
+        for controls in ('\u202a500\u2069', '\u2066500\u202c\u2069', '\u202a\u2066500\u202c\u2069\u202c'):
+            result = get_speech_comparison(f'The guide paid {controls} British pounds at lunch.',
+                                           'The guide paid £500 at lunch.')
+            self.assertEqual(['delete'], [r['kind'] for r in get_corroborated_regions(result, result)])
+
+    def test_source_spelling_can_be_projected_but_speech_must_still_be_valid(self):
+        locate = comparison_module.get_reading_break_positions
+        for name in ('За́ря', 'Za̸ra', 'a⃝', 'میِنا'):
+            with self.subTest(name=name):
+                trace = [dict(type='structural_break'), dict(type='pronunciation_lexicon',
+                         substitutions=[dict(name=name, spoken='five million')])]
+                self.assertEqual((2,), locate(name + '·British pounds', 'five million British pounds', trace))
+                self.assertEqual((), locate('Other·British pounds', 'five million British pounds', trace))
+        for bad in ('За́ря', 'Za̸ra', 'a⃝'):
+            with self.assertRaisesRegex(SpeechComparisonUnavailable, 'unsupported_combining_notation'):
+                locate(bad + '·British pounds', bad + ' British pounds', [dict(type='structural_break')])
+            with self.assertRaisesRegex(SpeechComparisonUnavailable, 'unsupported_combining_notation'):
+                get_speech_comparison('Zara', bad)
+
     def test_preparation_preserves_only_recorded_separator_gaps(self):
         from speech_policy import SCENE_BREAK_CHARS
         locate=comparison_module.get_reading_break_positions
@@ -1303,6 +1387,21 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(isolates=st.lists(st.sampled_from(('\u2066','\u2067','\u2068')), min_size=1, max_size=8),
+           inner=st.sampled_from(('\u202a','\u202b','\u202d','\u202e')),
+           mark=st.sampled_from(('\u061c','\u200e','\u200f')))
+    @example(isolates=['\u2066','\u2068','\u2067'], inner='\u202d', mark='\u061c')
+    def test_nested_direction_controls_preserve_words_and_real_mismatches(self, isolates, inner, mark):
+        start = '\u202a' + ''.join(isolate + inner + mark for isolate in isolates)
+        end = '\u2069' * len(isolates) + '\u202c'
+        for word in ('500', 'British', 'शाम', 'กี่', 'كَتَبَ', 'שׁוֹן'):
+            self.assertEqual([word.casefold()], comparison_module.get_comparison_tokens(
+                word[0] + start + word[1] + end + word[2:]))
+        for extra in ('', ' quiet evening'):
+            expected = f'The guide posted #{start}winning{end}{extra} on the sign today.'
+            result = get_speech_comparison(expected, 'The guide posted hashtag winning on the sign today.')
+            self.assertEqual(['delete'] if extra else [], [r['kind'] for r in get_corroborated_regions(result,result)])
+
     @given(value=st.integers(min_value=1, max_value=9999),
            mark=st.sampled_from(('†', '‡', '\u061c', '\u200e', '\u200f')))
     @example(value=500, mark='†')

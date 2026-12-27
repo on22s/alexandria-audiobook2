@@ -39,13 +39,9 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                                        [primary, confirmation if confirmation is not None else primary]]
         return verify_finished_speech(self.audio, text, 'English', {}, {})
 
-    def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
-        if not is_close_owned_cpu_asr_supported(): return
+    def _prepare_render_verification(self):
         import hashlib
         from project import ProjectManager
-        from pronunciation import get_pronunciation_result
-        from speech_text import get_speech_normalization
-        from speech_verification_receipt import SpeechContentMismatchError
         from tests.test_speech_verification_receipt import get_identity
 
         def identity(runtime, role, cancel):
@@ -53,9 +49,36 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
             result['decoder']['resolved_path'] = shutil.which('ffmpeg')
             return result
         self.identity.side_effect = identity
-        manager = ProjectManager(self.root)
+        self.manager = ProjectManager(self.root)
         data = self.audio.read_bytes()
-        audio = dict(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+        self.audio_identity = dict(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+
+    def _assert_render_verdict(self, source, preparation, transcript, status):
+        from speech_verification_receipt import SpeechContentMismatchError
+        text = preparation['text']
+        chunk = dict(uid='line', text=source, _speech_verification_admission=dict(policy={}, book_token='a'*64),
+            _speech_input=dict(version=1,text=text,language='English',provenance='fixture',audio=self.audio_identity))
+        self.transcribe.reset_mock()
+        self.transcribe.return_value = {'transcription': [{'text': transcript}]}
+        if status == 'corroborated_content_difference':
+            with self.assertRaises(SpeechContentMismatchError) as rejected:
+                self.manager._verify_generated_chunk_speech(chunk, self.audio, self.audio, preparation, 'take')
+            receipt = rejected.exception.receipt
+            self.assertEqual(1, receipt['corroborated_region_count'])
+            self.assertEqual(2, self.transcribe.call_count)
+        else:
+            receipt, _ = self.manager._verify_generated_chunk_speech(chunk, self.audio, self.audio, preparation, 'take')
+            self.assertEqual(1, self.transcribe.call_count)
+        self.assertEqual(status, receipt['status'])
+        self.assertEqual(text, receipt['expected_text'])
+        self.assertEqual(self.audio_identity, receipt['audio'])
+
+    def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
+        if not is_close_owned_cpu_asr_supported(): return
+        from pronunciation import get_pronunciation_result
+        from speech_text import get_speech_normalization
+
+        self._prepare_render_verification()
         transcript = 'The guide collected £five million. Filled the sack.'
         plain = 'The guide collected five million British pounds filled the sack.'
         for source, prepared, missing in (
@@ -87,27 +110,27 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                            side_effect=lambda text: get_pronunciation_result(
                                text, {'mil':'million','fiveM':'five million'})):
                     preparation = get_speech_normalization(source) if prepared else {'text':source}
-                text = preparation['text']
                 if prepared:
-                    self.assertEqual(plain, text)
-                chunk = dict(uid='line', text=source,
-                    _speech_verification_admission=dict(policy={}, book_token='a'*64),
-                    _speech_input=dict(version=1,text=text,language='English',provenance='fixture',audio=audio))
-                self.transcribe.reset_mock()
-                self.transcribe.return_value = {'transcription':[{'text':transcript}]}
-                if missing:
-                    with self.assertRaises(SpeechContentMismatchError) as rejected:
-                        manager._verify_generated_chunk_speech(chunk,self.audio,self.audio,preparation,'take')
-                    receipt = rejected.exception.receipt
-                    self.assertEqual('corroborated_content_difference',receipt['status'])
-                    self.assertEqual(1,receipt['corroborated_region_count'])
-                    self.assertEqual(2,self.transcribe.call_count)
-                else:
-                    receipt,_ = manager._verify_generated_chunk_speech(chunk,self.audio,self.audio,preparation,'take')
-                    self.assertEqual('review',receipt['status'])
-                    self.assertEqual(1,self.transcribe.call_count)
-                self.assertEqual(text,receipt['expected_text'])
-                self.assertEqual(audio,receipt['audio'])
+                    self.assertEqual(plain, preparation['text'])
+                self._assert_render_verdict(source, preparation, transcript,
+                                            'corroborated_content_difference' if missing else 'review')
+
+    def test_render_projects_a_divider_next_to_a_respelled_marked_word(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        from pronunciation import get_pronunciation_result
+        from speech_text import get_speech_normalization
+
+        self._prepare_render_verification()
+        source = 'The guide collected five ми́л·British pounds filled the sack.'
+        exact = 'The guide collected five million British pounds filled the sack.'
+        missing = 'The guide collected £five million. Filled the sack.'
+        with patch('pronunciation.apply_pronunciation', side_effect=lambda text:
+                   get_pronunciation_result(text, {'ми́л': 'million'})):
+            prepared = get_speech_normalization(source)
+        self.assertEqual(exact, prepared['text'])
+        self._assert_render_verdict(source, prepared, exact, 'no_content_candidate')
+        self._assert_render_verdict(source, prepared, missing, 'corroborated_content_difference')
 
     def test_good_long_take_needs_no_confirmation_and_binds_finished_bytes(self):
         if not is_close_owned_cpu_asr_supported(): return
