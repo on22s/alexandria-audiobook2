@@ -12,9 +12,13 @@ import xml.etree.ElementTree as ET
 
 import alexandria_alignment as alignment
 import epub_readaloud as er
+import norn_epub_structure
+import norn_epub_xml_safety
+import norn_readaloud_navigation
 from epub_readaloud import (build_epub_readaloud, map_spine_to_chunks,
                             validate_epub_readaloud, get_xhtml_segments,
                             get_ncx_points, get_spine_documents)
+from tests.refactor_patch_helpers import patch_family
 
 
 def _make_source_epub():
@@ -559,8 +563,9 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
             with self.subTest(declaration=declaration):
                 raw = _replace_declaration(
                     source, 'META-INF/container.xml', declaration)
-                with mock.patch.object(er, 'get_epub_package',
-                                       return_value=(opf_path, package)):
+                with patch_family((norn_epub_xml_safety, norn_readaloud_navigation),
+                                  'get_epub_package',
+                                  return_value=(opf_path, package)):
                     with self.assertRaisesRegex(
                             ValueError, 'Retained EPUB container is malformed'):
                         build_epub_readaloud(
@@ -4288,8 +4293,9 @@ class MalformedHrefReaderTests(unittest.TestCase):
         item.set('id', 'bad-smil')
         item.set('href', 'http://[')
         item.set('media-type', er.SMIL_MEDIA_TYPE)
-        with mock.patch.object(
-                er, 'get_spine_documents',
+        with patch_family(
+                (norn_epub_structure, er),
+                'get_spine_documents',
                 return_value=(opf_path, package, namespace, manifest, spine, meta)):
             with self.assertRaisesRegex(
                     ValueError,

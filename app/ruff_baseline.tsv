@@ -116,9 +116,8 @@ app/device_utils.py	BLE001	f67885c5c63d84e6	observe - Optional hardware metric s
 app/dialogue_spans.py	B007	d51e5ceb9ad770dc	Retain the existing loop unpacking.
 app/docx_publication.py	B904	3bdf2dc749da3cb1	Preserve exception chains and existing error reporting.
 app/docx_publication.py	BLE001	d02f4d14bda0c3a6	publish_docx_upload - Close failure retained for the caller.
-app/epub_readaloud.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a871 884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719 4893c2885d8ffbe8	Retain the existing loop unpacking.
+app/epub_readaloud.py	B007	4893c2885d8ffbe8	Retain the existing loop unpacking.
 app/epub_readaloud.py	B023	17ef71a1af150b48 935054e34e03be59 1f6cefea3892a173 8d42c96e1c01a553 9d8e11539a8572fd	next_id uses counter and assigned only during synchronous sentence and fragment allocation for the current chapter.
-app/epub_readaloud.py	B905	e2a77637f409908e 823717b656b86007 4330db4be7ff8141 09840b6cb04533a3	Preserve zip truncation until input lengths are checked.
 app/epub_readaloud.py	BLE001	c36b585d56a13400	build_epub_readaloud - Any failure on the converted book falls back to the original book. Cancel passes through.
 app/evaluation_reviews.py	B904	dea1ed892e1c8f48	Preserve exception chains and existing error reporting.
 app/experiments/_ecapa_batch.py	BLE001	1b927228b8847326 c2fbd13e0b2178d7	main - Boundary reports failure or records an unavailable result.
@@ -396,6 +395,10 @@ app/macos_subprocess_owner.py	B905	374155ce6a1ff883	Preserve zip truncation unti
 app/media_process.py	BLE001	1a7259e859ccc79c 1a7259e859ccc79c	read_errors, read_output - Boundary reports failure or records an unavailable result.
 app/mlx_tts_worker.py	B007	af91109c925f0b21	Retain the existing loop unpacking.
 app/mlx_tts_worker.py	BLE001	d4a7fb3d7a61b84d	main - Boundary reports failure or records an unavailable result.
+app/norn_epub_structure.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a871	Retain the existing loop unpacking.
+app/norn_readaloud_alignment.py	B905	e2a77637f409908e 823717b656b86007	Preserve zip truncation until input lengths are checked.
+app/norn_readaloud_markup.py	B905	4330db4be7ff8141 09840b6cb04533a3	Preserve zip truncation until input lengths are checked.
+app/norn_readaloud_navigation.py	B007	884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719	Retain the existing loop unpacking.
 app/pass_quality.py	B007	c3e05204644d8b9f 55b0d674d3464348	Retain the existing loop unpacking.
 app/pass_quality.py	B905	3af0365bdbf5549c e4cc6028a4809bd4 1487bdd6744d0360 8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1 eb5ae7a33a08fe40 66bde38c26b80f6f	Preserve zip truncation until input lengths are checked.
 app/pass_quality.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.

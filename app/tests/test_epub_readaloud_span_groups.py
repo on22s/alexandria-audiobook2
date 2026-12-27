@@ -568,7 +568,7 @@ class StructuredChunkTests(unittest.TestCase):
         raw = _make_epub(_chapter(body), media_type='text/html')
         parser = ET.XMLParser(target=ET.TreeBuilder(element_factory=TrackedElement))
         root = ET.fromstring(_chapter(body), parser)
-        with patch('epub_readaloud.parse_epub_xhtml_chapter', return_value=root):
+        with patch('norn_epub_xml_safety.parse_epub_xhtml_chapter', return_value=root):
             _, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         self.assertEqual([('tag', XHTML + name) for name in ('tr', 'td') * 8], writes)
         mapping, _, _ = map_spine_to_chunks(segments, _script_entries(['North South'] * 8), allow_span=True)
