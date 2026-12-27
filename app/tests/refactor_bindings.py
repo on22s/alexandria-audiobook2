@@ -65,6 +65,28 @@ def get_literal_truth(node):
     return None
 
 
+def _get_guard_truth(node):
+    """Test a match guard's result after visiting its side effects."""
+    if isinstance(node, ast.NamedExpr):
+        return _get_guard_truth(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        truth = _get_guard_truth(node.operand)
+        return None if truth is None else not truth
+    if isinstance(node, ast.IfExp):
+        test = _get_guard_truth(node.test)
+        if test is not None:
+            return _get_guard_truth(node.body if test else node.orelse)
+        yes = _get_guard_truth(node.body)
+        return yes if yes is _get_guard_truth(node.orelse) else None
+    if isinstance(node, ast.BoolOp):
+        stopping_value = isinstance(node.op, ast.Or)
+        values = [_get_guard_truth(value) for value in node.values]
+        if stopping_value in values:
+            return stopping_value
+        return None if None in values else not stopping_value
+    return get_literal_truth(node)
+
+
 def get_copy_source(call):
     """The source object for dict.copy and the copy module's copy functions."""
     if call.args:
@@ -75,7 +97,7 @@ def get_copy_source(call):
 def get_operands(node, *, nonempty=False, results_only=False):
     """Yield evaluated operands or possible results of the expression."""
     if isinstance(node, ast.IfExp):
-        truth = get_literal_truth(node.test)
+        truth = _get_guard_truth(node.test)
         if truth is not False:
             yield node.body
         if truth is not True:
@@ -83,7 +105,7 @@ def get_operands(node, *, nonempty=False, results_only=False):
         return
     stop_when = isinstance(node.op, ast.Or)
     for value in node.values[:-1]:
-        truth = get_literal_truth(value)
+        truth = _get_guard_truth(value)
         can_return = truth is None or truth is stop_when
         # A false 'and' operand is empty on an immediate read of its keys.
         if (not results_only or can_return) and (not nonempty or stop_when):
@@ -263,7 +285,6 @@ class WriteVisitor(BindingVisitor):
         self.breaks = []
         self.continues = []
         self.interrupted = None
-        self.match_subject = None
 
     def _get_choice(self, sources):
         if len(sources) == 1:
@@ -320,10 +341,51 @@ class WriteVisitor(BindingVisitor):
         exits = []
         for value in get_operands(node):
             self.visit(value)
-            if value is not node.values[-1] and get_literal_truth(value) is None:
+            if value is not node.values[-1] and _get_guard_truth(value) is None:
                 exits.append(self._snapshot())
         if exits:
             self._join_paths([*exits, self._snapshot()])
+
+    def _visit_guard(self, node):
+        """Keep the effects of operands evaluated on each way out of a guard."""
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            passed, failed = self._visit_guard(node.operand)
+            return failed, passed
+        if isinstance(node, ast.BoolOp):
+            stop_on_true = isinstance(node.op, ast.Or)
+            stops = []
+            for value in node.values:
+                passed, failed = self._visit_guard(value)
+                stops.extend(passed if stop_on_true else failed)
+                onward = failed if stop_on_true else passed
+                if not onward:
+                    break
+                self._join_paths(onward)
+            return (stops, onward) if stop_on_true else (onward, stops)
+        if isinstance(node, ast.IfExp):
+            passed, failed = [], []
+            for paths, arm in zip(self._visit_guard(node.test), (node.body, node.orelse), strict=True):
+                if paths:
+                    self._join_paths(paths)
+                    yes, no = self._visit_guard(arm)
+                    passed.extend(yes)
+                    failed.extend(no)
+            return passed, failed
+        self.visit(node)
+        truth = _get_guard_truth(node)
+        state = self._snapshot()
+        if truth is not None:
+            return ([state], []) if truth else ([], [state])
+        # A known dictionary that tested false cannot contribute any keys
+        # on that path. Keep its original contents on the successful path.
+        target = node.target if isinstance(node, ast.NamedExpr) else node
+        if isinstance(target, ast.Name):
+            owner = self.get_dotted(target)
+            if owner in self.mappings:
+                empty = self.mappings.copy()
+                empty[owner] = set()
+                return [state], [(state[0], empty)]
+        return [state], [state]
 
     def visit_Match(self, node):
         def irrefutable(pattern):
@@ -332,30 +394,36 @@ class WriteVisitor(BindingVisitor):
             return isinstance(pattern, ast.MatchOr) and any(irrefutable(p) for p in pattern.patterns)
 
         self.visit(node.subject)
-        outer = self.match_subject
-        self.match_subject = self.get_dotted(node.subject)
-        paths = []
+        subject = self.get_dotted(node.subject)
+        exits = []
         for case in node.cases:
-            paths.append((case,))
-            if case.guard is None and irrefutable(case.pattern):
+            remaining = []
+            if not irrefutable(case.pattern):
+                remaining.append(self._snapshot())
+            self._bind_match_pattern(case.pattern, subject)
+            if case.guard is None:
+                passed = [self._snapshot()]
+            else:
+                passed, failed = self._visit_guard(case.guard)
+                remaining.extend(failed)
+            if passed:
+                self._join_paths(passed)
+                for stmt in case.body:
+                    self.visit(stmt)
+                exits.append(self._snapshot())
+            if not remaining:
                 break
+            self._join_paths(remaining)
         else:
-            paths.append(())
-        self._visit_paths(*paths)
-        self.match_subject = outer
+            exits.append(self._snapshot())
+        self._join_paths(exits)
 
-    def visit_match_case(self, node):
-        self.visit(node.pattern)
-        for pattern in ast.walk(node.pattern):
+    def _bind_match_pattern(self, node, subject):
+        self.visit(node)
+        for pattern in ast.walk(node):
             if name := get_binding(pattern):
-                capture = pattern is node.pattern and isinstance(pattern, ast.MatchAs)
-                self.aliases[name] = self.match_subject if capture else ''
-        if node.guard:
-            self.visit(node.guard)
-            if get_literal_truth(node.guard) is False:
-                return
-        for stmt in node.body:
-            self.visit(stmt)
+                capture = pattern is node and isinstance(pattern, ast.MatchAs)
+                self.aliases[name] = subject if capture else ''
 
     def _bind_iteration(self, target, iterable):
         bindings = {}

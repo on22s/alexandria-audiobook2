@@ -285,3 +285,26 @@ class PatchFamilyTests(unittest.TestCase):
             with self.subTest(module=module):
                 sites = find_dead_patches(module, 'from moved import helper', tests)
                 self.assertEqual([(len(tests.splitlines()), 'helper')], sites)
+
+    def test_failed_guard_keeps_the_selected_patch_target(self):
+        for subject, pattern, guard, dead in (
+            ('subject', '_', '(target := facade) and False', True),
+            ('subject', '_', '(target := facade) or True', False),
+            ('subject', '_', 'not ((target := facade) or True)', True),
+            ('subject', '_', 'not ((target := facade) and False)', False),
+            ('subject', '_', '((target := facade) and False) if active else False', True),
+            ('subject', '_', '((target := facade) or True) if active else False', False),
+            ('facade', 'target', 'False', True),
+            ('worker', 'target', 'False', False),
+            ('facade', 'target', '(target := worker) and False', False),
+        ):
+            source = ('from unittest.mock import patch\nimport facade\nimport worker\n'
+                      'target = worker\n'
+                      f'match {subject}:\n'
+                      f'    case {pattern} if {guard}:\n'
+                      '        pass\n'
+                      '    case _:\n'
+                      '        patch.object(target, "helper")\n')
+            with self.subTest(subject=subject, pattern=pattern, guard=guard):
+                expected = [(9, 'helper')] if dead else []
+                self.assertEqual(expected, find_dead_patches('facade', 'from worker import helper', source))

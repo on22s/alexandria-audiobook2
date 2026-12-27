@@ -21,8 +21,19 @@ SUPPORTS_SCRIPTING = 'scripting' in signature(HTMLParser).parameters
 class _Scripts(HTMLParser):
     """Read the page's active script elements, retaining their original spelling."""
 
-    TEXT_ELEMENTS = ('textarea', 'title', 'noscript', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext')
+    TEXT_ELEMENTS = ('textarea', 'title', 'noscript', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext', 'style')
     FOREIGN_HTML = {'svg': {'foreignobject', 'desc'}, 'math': {'mi', 'mo', 'mn', 'ms', 'mtext'}}
+    MATH_TEXT_EXCEPTIONS = {'mglyph', 'malignmark'}
+    FOREIGN_CONTEXTS = {'svg', 'math'} | MATH_TEXT_EXCEPTIONS
+    MATH_CONTEXTS = {'math'} | FOREIGN_HTML['math'] | MATH_TEXT_EXCEPTIONS
+    # HTML tree construction, "The rules for parsing tokens in foreign content".
+    # A breakout before <style/> makes the slash ineffective again.
+    HTML_BREAKOUT = {
+        'body', 'head', 'meta', 'div', 'span', 'p', 'br', 'hr', 'img', 'embed', 'table',
+        'blockquote', 'center', 'listing', 'pre', 'menu', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'b', 'i', 'u', 's', 'tt', 'em', 'code', 'var',
+        'sub', 'sup', 'strong', 'strike', 'small', 'big', 'ruby', 'nobr',
+    }
 
     def __init__(self, html):
         # Some Python maintenance releases backported the scripting flag.
@@ -57,7 +68,11 @@ class _Scripts(HTMLParser):
             self.unknown_decl(decl)
 
     def in_foreign_content(self):
-        return bool(self.foreign) and self.foreign[-1] in {'svg', 'math'}
+        return bool(self.foreign) and self.foreign[-1] in self.FOREIGN_CONTEXTS
+
+    def leave_foreign_content(self):
+        while self.in_foreign_content():
+            self.foreign.pop()
 
     def unknown_decl(self, data):
         if not (self.in_foreign_content() and data.startswith('CDATA[')):
@@ -85,6 +100,8 @@ class _Scripts(HTMLParser):
         if not self.foreign:
             return False
         parent = self.foreign[-1]
+        if parent in self.MATH_TEXT_EXCEPTIONS:
+            parent = 'math'
         if parent == 'math' and tag == 'annotation-xml':
             encoding = dict(attrs).get('encoding') or ''
             return encoding.lower() in {'text/html', 'application/xhtml+xml'}
@@ -94,6 +111,8 @@ class _Scripts(HTMLParser):
         if self.text_element:
             if tag == self.text_element and (tag != 'plaintext' or self.in_foreign_content()):
                 self.text_element = None
+        elif tag in {'br', 'p'}:
+            self.leave_foreign_content()
         elif self.foreign and tag == self.foreign[-1]:
             self.foreign.pop()
         elif tag == 'template' and self.templates:
@@ -102,8 +121,14 @@ class _Scripts(HTMLParser):
             self.script_body = False
 
     def handle_startendtag(self, tag, attrs):
-        if tag in {'script', 'template', 'noscript', 'textarea', 'title', 'plaintext', 'frameset'}:
-            raise ValueError('Invalid core script context')
+        if tag in self.TEXT_ELEMENTS or tag in {'script', 'template', 'frameset'}:
+            # HTML ignores the slash. SVG and MathML acknowledge it, so
+            # there is no body to consume and no open element to pop.
+            if not self.in_foreign_content():
+                raise ValueError('Invalid core script context')
+            if self.text_element or (tag == 'script' and attrs):
+                raise ValueError('Unexpected markup in foreign text element')
+            return
         super().handle_startendtag(tag, attrs)
 
     def handle_starttag(self, tag, attrs):
@@ -111,7 +136,9 @@ class _Scripts(HTMLParser):
             if self.in_foreign_content():
                 raise ValueError('Unexpected markup in foreign text element')
             return
-        if tag in self.TEXT_ELEMENTS or tag == 'style':
+        if tag in self.HTML_BREAKOUT or (tag == 'font' and {'color', 'face', 'size'}.intersection(dict(attrs))):
+            self.leave_foreign_content()
+        if tag in self.TEXT_ELEMENTS:
             self.text_element = tag
         elif tag == 'frameset' and not self.templates:
             raise ValueError('Unexpected frameset for core scripts')
@@ -121,7 +148,8 @@ class _Scripts(HTMLParser):
                 # Treating its contents as inert can hide a script or base.
                 raise ValueError('Unexpected template in foreign content')
             self.templates += 1
-        elif tag in {'svg', 'math'} or self.is_html_integration_point(tag, attrs):
+        elif (tag in {'svg', 'math'} or self.is_html_integration_point(tag, attrs)
+              or (tag in self.MATH_TEXT_EXCEPTIONS and self.foreign and self.foreign[-1] in self.MATH_CONTEXTS)):
             self.foreign.append(tag)
         elif tag == 'base' and not self.templates and any(key == 'href' for key, _ in attrs):
             raise ValueError('Unexpected base URL for script tags')

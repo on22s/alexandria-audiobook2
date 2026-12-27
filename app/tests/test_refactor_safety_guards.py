@@ -698,3 +698,54 @@ class RefactorSafetyTests(unittest.TestCase):
                     with self.subTest(grouped=text), self.assertRaisesRegex(AssertionError, 'namespace write'):
                         guard = NamespaceWrites({key}, 'writer', module_only=key == '__getattr__')
                         guard.visit(ast.parse(text.replace('except Error:', 'except* Error:')))
+
+    def test_match_guard_effects_reach_later_cases(self):
+        for key, destination in (('__getattr__', 'globals()'), ('_gpu_lock', 'vars(owner)')):
+            for body, should_refuse in (
+                ("case _ if (edits := {KEY: replacement}) and False: pass\n"
+                 "    case _: DEST.update(edits)", True),
+                ("case _ if (edits := {KEY: replacement}) and True: pass\n"
+                 "    case _: DEST.update(edits)", False),
+                ("case _ if (edits := {'ordinary': replacement}) and False: pass\n"
+                 "    case _: DEST.update(edits)", False),
+                ("case alias if (edits := {KEY: replacement}) and False: pass\n"
+                 "DEST.update(edits)", True),
+                ("case _ if edits.update(payload) and False: pass\n"
+                 "    case _: DEST.update(edits)", True),
+                ("case _ if (edits := payload) and (True if active else True): pass\n"
+                 "    case _: DEST.update(edits)", False),
+                ("case _ if (edits := payload) and (False if active else False): pass\n"
+                 "    case _: DEST.update(edits)", True),
+                ("case _ if not ((edits := payload) or True): pass\n"
+                 "    case _: DEST.update(edits)", True),
+                ("case _ if not ((edits := payload) and False): pass\n"
+                 "    case _: DEST.update(edits)", False),
+                ("case _ if ((edits := {KEY: replacement}) if active else False): pass\n"
+                 "    case _: DEST.update(edits)", False),
+                ("case _ if (flag := (not (ready := False) if active else True)): pass\n"
+                 "    case _: DEST.update(payload)", False),
+                ("case _ if (flag := (active or True)): pass\n"
+                 "    case _: DEST.update(payload)", False),
+                ("case _ if (flag := (active and False)): DEST.update(payload)", False),
+                ("case _ if (flag := (False if (ready := True) else True)): pass\n"
+                 "    case _: DEST.update(payload)", True),
+                ("case _ if active and (edits := {KEY: replacement}): pass\n"
+                 "    case _: DEST.update(edits)", False),
+                ("case _ if ((flag := True) or (edits := payload)) and False: pass\n"
+                 "    case _: DEST.update(edits)", False),
+                ("case alias if False: pass\n    case _: DEST.update(alias)", True),
+                ("case alias if alias.clear() or False: pass\n    case _: DEST.update(alias)", False),
+                ("case {'ordinary': value} if payload.clear() or True: pass\n"
+                 "    case _: DEST.update(payload)", True),
+                ("case _ if (edits := payload) and False: pass\n"
+                 "    case _ if edits.clear() or False: pass\n    case _: DEST.update(edits)", False),
+            ):
+                text = ('payload = {KEY: replacement}\nedits = {}\nmatch payload:\n    ' + body).replace('KEY', repr(key))
+                text = text.replace('DEST', destination)
+                with self.subTest(key=key, body=body):
+                    guard = NamespaceWrites({key}, 'writer', module_only=key == '__getattr__')
+                    if should_refuse:
+                        with self.assertRaisesRegex(AssertionError, 'namespace write'):
+                            guard.visit(ast.parse(text))
+                    else:
+                        guard.visit(ast.parse(text))

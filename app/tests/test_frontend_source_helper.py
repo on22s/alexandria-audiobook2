@@ -386,3 +386,46 @@ class FrontendSourceTests(unittest.TestCase):
                 except ValueError as exc:
                     self.fail(f'Harmless text in {suffix} was rejected: {exc}')
                 self.run_node("assert.equal(readCoreSource(dir), 'let x;');")
+
+    def test_html_raw_text_and_mathml_exceptions_preserve_script_visibility(self):
+        core = tag('app-core')
+        self.write_page(core)
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        index = self.static / 'index.html'
+        page = index.read_text(encoding='utf-8')
+
+        def check(html, reason=None):
+            with self.subTest(html=html):
+                index.write_text(html, encoding='utf-8')
+                for native in {False, frontend_source.SUPPORTS_SCRIPTING}:
+                    with patch.object(frontend_source, 'SUPPORTS_SCRIPTING', native):
+                        if reason:
+                            with self.assertRaisesRegex(ValueError, reason):
+                                read_core_source(self.static)
+                        else:
+                            try:
+                                self.assertEqual('let x;', read_core_source(self.static))
+                            except ValueError as exc:
+                                self.fail(f'Valid script block rejected: {exc}')
+                if reason:
+                    self.run_node(f'assert.throws(() => readCoreSource(dir), /{reason}/);')
+                else:
+                    self.run_node("assert.equal(readCoreSource(dir), 'let x;');")
+
+        for element in ('style', 'iframe', 'xmp', 'noembed', 'noframes', 'script',
+                        'template', 'noscript', 'textarea', 'title', 'plaintext', 'frameset'):
+            check(f'<{element}/>{page}</{element}>', 'context')
+            check(f'<svg><{element}/></svg>' + page)
+        for breakout in ('<p>', '<font color="red">', '</br>'):
+            check(f'<svg>{breakout}<style/></svg>{page}</style>', 'context')
+        style = f'<style><p>{core}</p></style>'
+        for element, other in (('mglyph', 'malignmark'), ('malignmark', 'mglyph')):
+            start = page + '<math><mtext>'
+            end = '</mtext></math>'
+            check(start + f'<{element}/>' + end)
+            check(start + f'<{element}/>' + style + end)
+            check(start + f'<{element}></{element}>' + style + end)
+            check(start + f'<{element}></{other}>' + style + end, 'foreign')
+            check(start + f'<{element}><mi>{style}</mi></{element}>' + end)
+            for parent in ('mi', 'mn', 'mo', 'ms', 'mtext'):
+                check(page + f'<math><{parent}><{element}>' + style, 'foreign')
