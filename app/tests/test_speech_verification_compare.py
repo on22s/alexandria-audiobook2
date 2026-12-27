@@ -1155,8 +1155,10 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('BZ$500', '500 Belize dollars', 0), ('NT$500', '500 Taiwan dollars', 0),
                 ('S$500', '500 Singaporean dollars', 0), ('500 Jamaican dollars', 'J$500', 0),
                 ('500 American dollars', '$500', 0), ('500 American dollars', 'US$500', 0),
+                ('USD 500', '500 US dollars', 0), ('CAD 5 million', '5 million Canadian dollars', 0),
                 # A currency the table knows is evidence of a change, and so is a lost code.
                 ('US$500', '500 Canadian dollars', 1), ('J$500', '500 Canadian dollars', 1),
+                ('USD 500', '500 Canadian dollars', 1), ('usher 500', 'usher 500 US dollars', 1),
                 ('J$500', '500 dollars', 1), ('J$500', '500. Jamaican dollars', 1)):
             with self.subTest(written=written, heard=heard):
                 result = get_speech_comparison(line.format(written), line.format(heard))
@@ -2258,6 +2260,26 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
             added=get_speech_comparison(line.format('$'+gap+str(amount)+scale),
                                         line.format(f'{amount}{scale} {name} {unit}'))
             self.assertEqual(1,len(get_corroborated_regions(added,added)))
+
+    @given(place=st.sampled_from([('US','US'),('US','U.S.'),('CAD','CAD'),('HK','Hong Kong'),
+                                  ('A','Australian'),('J','Jamaican')]),
+           amount=st.integers(2,9999),scale=st.sampled_from(['',' million']),
+           rate=st.sampled_from([('/day','a day'),('/hour','an hour'),('/week','per week'),('+','or more')]))
+    @example(place=('US','US'),amount=7,scale='',rate=('+','or more'))
+    @example(place=('US','US'),amount=500,scale='',rate=('/week','a week'))
+    @example(place=('HK','Hong Kong'),amount=500,scale='',rate=('/week','a week'))
+    def test_a_rate_read_with_its_currency_name_is_not_a_repeated_phrase(self, place, amount, scale, rate):
+        code,name=place
+        written,spoken=rate
+        for line in ('He earns {} at the inn.',
+                     'The captain earns {} and a bed or an extra meal per man at the inn.'):
+            text=get_speech_normalization(line.format(f'{code}${amount}{scale}{written}'))['text']
+            result=get_speech_comparison(text,line.format(f'{amount}{scale} {name} dollars {spoken}'))
+            self.assertEqual('review',result['status'])
+            self.assertEqual([],get_corroborated_regions(result,result))
+            repeated=get_speech_comparison(text,
+                line.format(f'{amount}{scale} {name} dollars earns at the inn {spoken}'))
+            self.assertTrue(get_corroborated_regions(repeated,repeated))
 
     @given(words=st.lists(st.sampled_from(('ฟ้า','น้ำ','क्षेत्र','हिंदी','بيت','שיר','abc_def')),
                           min_size=1,max_size=10))

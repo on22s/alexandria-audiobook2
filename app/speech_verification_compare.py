@@ -36,6 +36,7 @@ _UNIT_FRACTIONS = frozenset(('half', 'quarter'))
 _DENOMINATIONS = frozenset(('dollar', 'dollars', 'cent', 'cents', 'pound', 'pounds', 'pence', 'euro', 'euros'))
 _WRAPPED_DENOMINATIONS = _DENOMINATIONS | {'british pound', 'british pounds'}
 _CURRENCY_UNITS = _DENOMINATIONS | {'percent', 'degree', 'degrees'}
+_RATE_WORDS = ('per', 'every', 'plus')
 # Use the longest known code per denomination so CA$, C$ and CAD$ agree.
 _DOLLAR_CODES = {_SPOKEN_CURRENCIES[code].casefold(): code for code in sorted(_SPOKEN_CURRENCIES, key=len)}
 _DOLLAR_NAMES = frozenset(_DOLLAR_CODES)
@@ -738,6 +739,10 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
     if symbol in ('£', '€') and symbol == spoken_sign:
         return reading, None
     if words[-1] in ('dollar', 'dollars') and name in _DOLLAR_NAMES:
+        # "USD 500" names its currency in front of the amount.
+        code = text[rows[amount - 1][1]:rows[amount - 1][2]] if amount and not prefix else ''
+        if not split and _DOLLAR_PREFIX_NAMES.get(_get_spaced_dollar_code(code), '').casefold() == name:
+            return reading, None
         return 'unverified_dollar_qualifier', None
     # A nearby digit alone cannot excuse a unit across a clause break.
     return ('reading_break' if split else None), None
@@ -1143,6 +1148,15 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                 reading, unit_mismatch = _get_currency_reading(
                     spoken, authored, left, heard, spoken_indices[0], spoken_indices[-1],
                     reading_break_positions=reading_break_positions, from_transcript=True)
+                # "US$5/day" can come back as "5 US dollars a day". The unit is not part of a repeated phrase.
+                unit = next((i for i, word in enumerate(spoken, 1) if word in _CURRENCY_UNITS), 0)
+                if (unit and unit < len(spoken) < unit + _REPEATED_PHRASE_MIN_WORDS
+                        and all(word in function_words or word in _RATE_WORDS for word in spoken[unit:])):
+                    leading, _ = _get_currency_reading(
+                        spoken[:unit], authored, left, heard, spoken_indices[0], spoken_indices[unit - 1],
+                        reading_break_positions=reading_break_positions, from_transcript=True)
+                    if leading in ('numeric_normalization', 'unknown_currency_prefix'):
+                        spoken, spoken_indices = spoken[unit:], spoken_indices[unit:]
             reading = _get_dollar_code_reading(heard, start, end) or reading
             if (left < len(wanted) and end < len(observed)
                     and spoken in (['hashtag'], ['hash', 'tag'], ['hash'])):

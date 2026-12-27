@@ -25434,7 +25434,8 @@
     , "tests.test_speech_verification_asr.SpeechVerificationASRTests.test_raw_text_keeps_authored_repeat_and_ignores_unusable_timestamps"
   ]
   , "test_speech_verification_compare": [
-    "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_an_amount_read_with_its_currency_word_is_never_material"
+    "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_a_rate_read_with_its_currency_name_is_not_a_repeated_phrase"
+    , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_an_amount_read_with_its_currency_word_is_never_material"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_currency_amounts_keep_their_scale_across_sound_notes"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_currency_confirmation_ignores_minor_amounts_but_keeps_the_unit"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_currency_confirmation_requires_the_full_amount"
