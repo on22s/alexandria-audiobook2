@@ -1,5 +1,6 @@
 """Step 1 keeps quoted words inside a dash turn and defers interrupted guillemets."""
 import re
+import time
 import unittest
 
 from hypothesis import example, given, strategies as st
@@ -723,6 +724,95 @@ class ReplyRangeTests(unittest.TestCase):
     def get_words(self, rows):
         return [(row["type"], re.findall(r"\w+", row["text"])) for row in rows]
 
+    def assert_router_accepts_saved_rows(self, source, rows, rejected):
+        from fastapi import HTTPException
+        from routers import script
+
+        records = [{"text": source}]
+        params = _auto_params()
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        for label in ("clean", "quote_presegmented"):
+            with self.subTest(label=label):
+                checkpoint = dict(stage="segment", chunks_done=1, segmented=rows, resolutions=[label],
+                                  segment_chunk_counts=[len(rows)])
+                self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+                checkpoint.update(segmented=rejected, segment_chunk_counts=[len(rejected)])
+                with self.assertRaises(HTTPException) as error:
+                    script._get_verified_checkpoint_cut(checkpoint, records, spec)
+                self.assertEqual(409, error.exception.status_code)
+
+    @given(st.sampled_from(("제목", "标题", "表紙")), st.sampled_from(("app store", "help desk", "café notes")),
+           st.booleans())
+    @example("제목", "app store", True)
+    @example("제목", "café notes", False)
+    def test_mixed_labels_accept_multiword_and_accented_borrowings(self, cjk, latin, latin_first):
+        label = f"{latin} {cjk}" if latin_first else f"{cjk} {latin}"
+        source = f"— {label}: “Hello.”"
+        rows = _rows(("N", f"— {label}:"), ("S", "Hello."))
+        inverted = _rows(("S", f"— {label}:"), ("N", "Hello."))
+        self.assert_certified(source, rows, inverted)
+        self.assert_router_accepts_saved_rows(source, rows, inverted)
+        western = f"— We copied {cjk}: “Hello.”"
+        self.assertTrue(_passes_step_one(western, _rows(("S", western))))
+        self.assertFalse(_passes_step_one(western, _rows(("N", f"— We copied {cjk}:"), ("S", "Hello."))))
+
+    def test_latin_first_particle_labels_and_trailing_tags_split_cleanly(self):
+        for lead, quote in (("eBay seller 김씨가", "Hello."), ("eBay seller 김씨:", "Hello."),
+                            ("eBay seller 王先生:", "Hello."), ("eBay seller 田中さん:", "Hello."),
+                            ("eBay seller Kim 씨가", "가자."), ("van Gogh 씨는", "Hello.")):
+            with self.subTest(lead=lead):
+                source = f"— {lead} “{quote}”"
+                truth = _rows(("N", f"— {lead}"), ("S", quote))
+                wrong = _rows(("S", source[2:]))
+                self.assertTrue(_passes_step_one(source, truth))
+                self.assertFalse(_passes_step_one(source, wrong))
+                self.assert_router_accepts_saved_rows(source, truth, wrong)
+        for lead, quote, tag in (("제목 e-mail:", "Hello.", "he said."),
+                                 ("表紙 back cover:", "Hello.", "he said.")):
+            with self.subTest(lead=lead, tag=tag):
+                source = f"— {lead} “{quote}” {tag}"
+                truth = _rows(("N", f"— {lead}"), ("S", quote), ("N", tag))
+                wrong = _rows(("S", source[2:]))
+                self.assertTrue(_passes_step_one(source, truth))
+                self.assertFalse(_passes_step_one(source, wrong))
+
+    def test_a_russian_editorial_credit_can_resume_as_narration(self):
+        for lead in ("Указатель", "Предисловие", "Примечания"):
+            source = f"— {lead} к «Северным огням», русский перевод."
+            rows = _rows(("N", source))
+            self.assertEqual([None], tp.get_step1_quote_resolutions([source], _auto_params()))
+            self.assertEqual(rows, tp.segment_chunk_adaptively(_stub_client([rows]), "stub", source, _auto_params()))
+            wrong_title = _rows(("N", f"— {lead} к «Маленькой деревне», русский перевод."))
+            self.assertFalse(_passes_step_one(source, wrong_title))
+            self.assert_router_accepts_saved_rows(source, rows, wrong_title)
+        source = "Nobody spoke.\n— Указатель к «Северным огням».\nIt was cold."
+        truth = _rows(("N", "Nobody spoke."), ("N", "— Указатель к «Северным огням»."), ("N", "It was cold."))
+        self.assertTrue(_passes_step_one(source, truth))
+        self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+
+    def test_cjk_naming_and_reference_verbs_do_not_split_out_speech(self):
+        for line in ("— ‘서울’이라고 부른다.", "— ‘가자’라고 적혀 있다.", "— ‘별’이라고 불러.",
+                     "— ‘別’と言う名前。", "— ‘別’と言われている。", "— ‘英雄’说的是谁？"):
+            with self.subTest(line=line):
+                narrated = _rows(("N", line))
+                self.assertTrue(_passes_step_one(line, narrated))
+                self.assertTrue(_resumes(line, narrated, _auto_params(), "clean"))
+
+    def test_a_glued_japanese_reporting_clause_defers_to_the_reply(self):
+        source = "雨が降った。\n— ‘Please wait’と彼女が言った。\n誰も動かなかった。"
+        split = _rows(("N", "雨が降った。"), ("S", "Please wait"), ("N", "と彼女が言った。\n誰も動かなかった。"))
+        old = _rows(("N", "雨が降った。"), ("S", "‘Please wait’と彼女が言った。"), ("N", "誰も動かなかった。"))
+        self.assertEqual([None], tp.get_step1_quote_resolutions([source], _auto_params()))
+        self.assertTrue(_passes_step_one(source, split))
+        self.assert_router_accepts_saved_rows(source, old, _rows(("N", source)))
+
+    def test_doubled_dash_quote_preserves_the_older_narrator_rows(self):
+        source = "——“Let’s go”——said Tom。"
+        old = _rows(("N", "——"), ("S", "Let’s go"), ("N", "——said Tom。"))
+        swapped = _rows(("N", "——"), ("N", "Let’s go"), ("S", "——said Tom。"))
+        self.assert_router_accepts_saved_rows(source, old, swapped)
+
     def check(self, source, truth, *wrong, certified=False, modes=("auto", "lexical", "llm")):
         for mode in modes:
             auto = mode == "auto"
@@ -870,7 +960,24 @@ class ReplyRangeTests(unittest.TestCase):
                        "— The opening of “Emma,” 1815.", "— From a letter in “The Times,” 1905.",
                        "— The first chapter of “Genesis,” 1:3.",
                        "— The first chapter of “Beowulf” (anonymous).",
-                       "— From a letter in “Beowulf” (anonymous)."):
+                       "— From a letter in “Beowulf” (anonymous).",
+                       "— The opening of “Emma” 1815.", "— The first chapter of “Genesis” 1:3.",
+                       "— Das erste Kapitel von „Faust“, 1808.", "— Первая глава «Войны и мира», 1869.",
+                       "— Primer capítulo de «Don Quijote», 1605.",
+                       "— Primo capitolo di «I promessi sposi», 1840.",
+                       "— Primeiro capítulo de “Dom Casmurro”, 1899.",
+                       "— Pierwszy rozdział „Lalki”, 1890.", "— Premier chapitre de «Germinal», 1885.",
+                       "— Vorwort zu „Faust“, Goethe.", "— Goethe, „Faust“, am Anfang.",
+                       "— Heine, „Die Lorelei“, was jeder kennt.",
+                       "— Prefácio do “Dom Casmurro”, primeira edição.", "— Pessoa, “Mensagem”, poema do mar.",
+                       "— Motto do „Lalki”, Bolesław Prus.", "— Początek powieści „Lalka”, Prus.",
+                       "— Prólogo a «Don Quijote», Cervantes.", "— Prefazione a «Pinocchio», Collodi.",
+                       "— Manzoni, «I promessi sposi», come nella prima edizione.",
+                       "— Эпиграф к «Капитанской дочке», глава первая.", "— Начало повести «Нос», Гоголь.",
+                       "— Voorwoord bij “Max Havelaar”, Eduard Dekker.",
+                       "— Chap. IV of “Emma,” by Jane Austen.", "— Prof. Huxley, “Evolution and Ethics,” 1893.",
+                       "— Don Quixote in “Don Quixote,” chapter the first.",
+                       "— From “The Raven,” as it was first printed."):
             with self.subTest(credit=credit):
                 source = f"Nobody spoke.\n{credit}\nIt was cold."
                 truth = _rows(("N", "Nobody spoke."), ("N", credit), ("N", "It was cold."))
@@ -879,9 +986,42 @@ class ReplyRangeTests(unittest.TestCase):
                 self.assertTrue(_passes_step_one(source, truth))
                 self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
         for speech in ("Paul, “The Gate,” is it yours?", "Mary, “The Gate,” come and see.", "Paul, “The Gate,” I think.",
-                       "He said, “Go,” and left.", "de Gaulle said “Go.”", "Dear Paul said “Go.”"):
+                       "He said, “Go,” and left.", "de Gaulle said “Go.”", "Dear Paul said “Go.”",
+                       "Come, “The Gate,” now.", "Don’t say, “Go,” Paul.", "Yelled “Go,” and left.", "Say “Go,” Paul.",
+                       "Il a lu « Le Petit Prince » de Saint-Exupéry.", "Czytałem „Lalkę”, Jan.",
+                       "Leggo il primo capitolo di «I promessi sposi» di Manzoni."):
             with self.subTest(speech=speech):
                 self.assertEqual(_rows(("S", speech)), pq.analyze_outer_quote_regions(f"— {speech}")["regions"])
+
+    def test_what_stands_below_a_credit_does_not_make_it_speech(self):
+        for below in ("1. The arrival", "* * *", "1845 was a hard year.", "(The curtain rises.)", "[Exit Ann.]",
+                      "’Twas the night before Christmas."):
+            for credit in ("— Shakespeare, “Hamlet,” III. i.", "— From “The Raven,” a poem by Edgar Allan Poe."):
+                with self.subTest(below=below, credit=credit):
+                    source = f"{credit}\n{below}"
+                    truth = _rows(("N", credit), ("N", below))
+                    self.assertIsNone(tp.quote_regions_decision(
+                        "auto", source, tp.get_segment_analysis(source, _auto_params()))[0])
+                    self.assertTrue(_passes_step_one(source, truth))
+                    self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+        self.assertFalse(_passes_step_one("— I read “The Times” and\nthen went home.",
+                                          _rows(("N", "— I read “The Times” and\nthen went home."))))
+
+    @given(st.sampled_from((
+        "Vorwort zu", "Schluss von", "Aus dem Vorwort zu", "Prefácio do", "Começo do romance", "Wstęp do", "Koniec",
+        "Prólogo a", "Portada de", "Prefazione a", "Inizio del romanzo", "Предисловие к", "Конец", "Voorwoord bij",
+        "Chap. II of", "Hfdst. II van", "Préface à", "Début du roman")),
+        st.sampled_from(("“{}”", "„{}“", "«{}»")),
+        st.sampled_from(("Prus", "Goethe", "1890", "Л. Н. Толстой", "primeira edição")),
+        st.sampled_from(("It was cold.", "1. The arrival", "* * *")))
+    @example("Vorwort zu", "„{}“", "Goethe", "It was cold.")
+    @example("Prefácio do", "“{}”", "primeira edição", "1. The arrival")
+    def test_a_named_part_of_a_work_never_becomes_speech_without_a_reply(self, part, marks, tail, below):
+        source = f"Nobody spoke.\n— {part} {marks.format('Emma')}, {tail}.\n{below}"
+        truth = _rows(*(("N", line) for line in source.split("\n")))
+        self.assertIsNone(tp.quote_regions_decision("auto", source, tp.get_segment_analysis(source, _auto_params()))[0])
+        self.assertTrue(_passes_step_one(source, truth))
+        self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
 
     @given(st.sampled_from(("Homer", "Old song", "Л. Н. Толстой", "Mark Twain (Samuel Clemens)")),
            st.lists(st.sampled_from(("III", "i", "first", "published", "in", "1855", "гл", "cap", "the", "lines", "by")),
@@ -1238,6 +1378,22 @@ class ReplyRangeTests(unittest.TestCase):
 
 
 class DashTurnGrowthTests(unittest.TestCase):
+    def test_a_long_tail_of_roman_numerals_is_read_once(self):
+        def get_seconds(count):
+            text = "act I scene " * count
+            times = []
+            for _ in range(3):
+                start = time.process_time()
+                self.assertFalse(pq._has_clause_word(text))
+                times.append(time.process_time() - start)
+            return min(times)
+
+        # Four times the text takes about 4 times as long, and 16 times as long when each numeral reads the line again.
+        self.assertLess(get_seconds(8000), 9 * get_seconds(2000))
+        self.assertTrue(pq._has_clause_word("book I introduction, I think"))
+        self.assertTrue(pq._has_clause_word("book is open"))
+        self.assertFalse(pq._has_clause_word("book I introduction, act I scene i"))
+
     def test_a_quotation_that_closes_in_a_later_dash_turn_is_walked_once(self):
         def find_all(text):
             find_close = ds.get_nested_quote_matcher(text)
