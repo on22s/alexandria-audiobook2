@@ -17,6 +17,7 @@ verbatim and quoted-thought/mimicry contracts.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 import hashlib
@@ -51,21 +52,70 @@ _CODE_LINE_RE = re.compile(
 # Any Cyrillic letter outside the 33-letter Russian alphabet belongs to another language
 # (Ukrainian, Belarusian, Serbian, Macedonian, Mongolian, Kazakh, Kyrgyz, etc.).
 _RUSSIAN_LETTERS = frozenset("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
-_RU_EXCLUSIVE_LETTERS = frozenset("ыэёЫЭЁ")
-_RU_STOPWORDS = frozenset({
-    "что", "это", "как", "его", "она", "они", "было", "был", "была", "были",
-    "для", "или", "при", "уже", "если", "сказал", "сказала", "подумал",
-    "подумала", "ответил", "ответила", "только", "чтобы", "потом", "здесь",
-    "там", "очень", "пока", "сейчас", "себя", "меня", "тебя", "него", "нее",
-    "неё", "них", "этого", "этом", "тоже", "надо", "нет", "даже", "когда",
-    "через", "после", "перед", "между", "можно", "нужно", "сказать",
-})
-_BG_STOPWORDS = frozenset({
-    "че", "съм", "беше", "трябва", "това", "като", "през", "дали", "към",
-    "след", "преди", "каза", "отговори", "попита", "замисли", "той", "тя",
-    "със", "ако", "още", "само", "много", "тук", "всички", "няма", "може",
-    "са", "ще", "докато", "защото", "когато", "нейната", "неговата",
-})
+# Count different words, not occurrences. A few common pronouns and adverbs
+# need another clue because they can form a whole clause in a related language.
+_RU_STOPWORDS = frozenset(
+    "что это его было был была были уже если сказал сказала подумал подумала ответил ответила "
+    "только чтобы потом здесь очень пока сейчас себя меня тебя нее неё них этого этом тоже надо "
+    "нет даже когда через можно нужно сказать я мы вы ты оно ее всё все мне ему ей этот эта эти "
+    "тот ну вот тогда ведь где кто никто сам еще ещё вместе дома домой сюда тихо сегодня вчера "
+    "утром теперь совсем опять тут будет есть ни же бы уж давай раз вдруг всегда потому который "
+    "которой кого нам вас вокруг мой три два шёл шла шло шли прошла говорит пишет сидит живёт "
+    "письмо сразу думает говорить может всем своим песни голоса дети держат кричат лежат "
+    "стоят спустя сильно время впереди недалеко звёзды далеко отвечал дождь вечер лес светлый "
+    "вышла посмотрела посмотрел вышел снова также родной дочь стоял хорошо рядом около долго весь самого "
+    "пришла ушла стал стала стали ждал ждала спросил спросила читала говорили проговорил работает "
+    "ночь день слово речь голос свет будут должны должен многих всех людей "
+    "говорил говорила передал работал работала остались ждали увидела увидел "
+    "сын думал думала давно часто стояла поёт поют лежит стоит висит читает читают "
+    "написал шепнула спросили прошептала ест готовит начал играет летит звонит "
+    "видит бежит идёт гремит стучит чинит заказал купил ушёл пришёл роятся воробей "
+    "видел эту написано написала зачем крикнула ребята пишут хочет хочешь каждый почти какой какие".split()
+)
+# Mongolian uses он (year) and их (much). Leave их out of the Russian evidence.
+_RU_SHARED = frozenset("как там она они он после перед между".split())
+_RU_PARTICLES = frozenset(
+    "не а и с из к у на в за по во о от до под над об со но без для при или него да так того".split()
+)
+# Russian я with a verb that agrees within a few words. A noun after a
+# preposition can end like a verb, as in Bulgarian с приятел.
+_RU_FIRST_PERSON_RE = re.compile(
+    r"\bя\s+(?:[а-я]+\s+){0,4}?(?<!\b[скву]\s)(?<!\b(?:до|за|от|на|по)\s)(?<!\b(?:при|без|под)\s)"
+    r"[а-я]{2,}(?:[аеиоуя]ла?|ла?с[ья]|[ую])\b"
+)
+_RU_VERB_END_RE = re.compile(r"(?:[аеёиоуыя]л[аои]?|[зрсш]л[аои]|[еёиуюя]т|[аи]ть|с[яь])$")
+# Mongolian has ы only in the endings -ын, -ыг and -ны. Apart from loans it lacks
+# щ, ё after a consonant, э in a word with а, о, у or я, and these verb and case endings.
+_RU_SPELLING_RE = re.compile(
+    r"ы[^\Wнг]|[^\Wн]ы$|щ|[бвгджзклмнпрстфхцчш]ё|[аоуиеюя]э|^э.*[аоуя]|ть(?:ся)?$|..(?:с[ья]|[ая]ми|[ое](?:го|му))$"
+)
+# Russian has these only in a few loans and surnames such as Голицын.
+_MN_SPELLING_RE = re.compile(r"[бвгджзйклмнпрстфхцчшщ]э|аа|ээ|оо|уу|..(?:ын|ыг)$")
+_BG_SHARED = frozenset("само много дали след".split())
+_RU_BG_SHARED_STOPS = frozenset("вчера вечер около дома тихо почти".split())
+# Whole words only. Russian genitives and locatives can look like Bulgarian
+# articles, and Су and Рада can both be names in Russian.
+_OTHER_CYRILLIC_WORDS = frozenset(
+    # Bulgarian
+    "съм работеше дойде беше трябва това като през към преди каза отговори попита тя със ако още "
+    "тук всички няма може ще докато защото когато нейната неговата който която което които днес "
+    "сутрин пише руски вечерта какво както защо този тези тази вече работят знам казаха всеки "
+    "че е се си ние никой нямало било бяха думата думите песента адвокатите хората децата "
+    "живеят казват четат пишат знаят наричат произнасят са "
+    # Serbian and Macedonian
+    "није који која које зашто већ још смо сте данас нешто писмо уопште апарат одлази отишли "
+    "сви брзо полако врло седи спава деца дуго седели свирала веома соби поново након таа тоа "
+    "таму читаа пишува што дека радили ходали гледали позориште продавницу цркву "
+    # Ukrainian and Belarusian
+    "вона вони було була але працювала прийде каже щоб гэта яны ужо каля котка сасна чалавек "
+    "кожны таксама пасля вельмі сястра працуе працавала сядзела стаяла "
+    # Kyrgyz
+    "жана менен "
+    # Mongolian also uses ы and э.
+    "тэр энэ дээр байна гэж байлаа байсан болон нэг түүний юм биш тэгээд хэмээн "
+    "маань минь намайг бид байв манай танай миний бидний тэдний".split()
+)
+_SHORT_QUOTE_RE = re.compile(r'«[^«»]{1,160}»|„[^„“]{1,160}“|“[^“”]{1,160}”|"[^"]{1,160}"')
 # Project Gutenberg wraps every book, whatever its language, in English notices.
 _BOILERPLATE_START_RE = re.compile(r"\*\*\* ?START OF[^\n]*\n")
 _BOILERPLATE_END_RE = re.compile(r"\*\*\* ?END OF")
@@ -780,20 +830,60 @@ _LATIN_CHAR_CUES: dict[str, tuple[str, float]] = {
     "it": ("ìòè", 0.35),
 }
 
-# Reject-only competitor stopword sets for close unsupported Latin languages so
-# Catalan or Dutch text is not mislabeled as Spanish or German.
-_UNSUPPORTED_LATIN_STOPWORDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
-    "ca": (frozenset({"es"}), frozenset({
-        "amb", "els", "dels", "és", "però", "això", "aquest", "aquesta",
-        "perquè", "més", "hem", "abans", "encara", "només", "també",
-        "molt", "seva", "sense", "pel", "vora", "i",
-    })),
-    "nl": (frozenset({"de", "en"}), frozenset({
-        "het", "van", "een", "dat", "niet", "met", "voor", "hij", "maar",
-        "aan", "uit", "door", "over", "naar", "bij", "zijn", "werd", "nog",
-        "haar", "zei",
-    })),
+# Compare the winner only with languages that share its frequent words.
+# Shared articles (les, una, os, da...) cannot settle that comparison.
+_CATALAN = frozenset(
+    "amb els dels és però això aquest aquesta aquests aquestes perquè més hem abans encara només també "
+    "gat gos llop pastís comunitat qualitat molt seva seves sense pel pels vora eren havia "
+    "forn nen nens nena nenes jardí plaça carrer "
+    "així quan digué vaig són hi avui jo als què tot tota tots totes aquell aquella seus "
+    "pertanyi estatut deixar avis avi àvia vespre menja arribi demà prop viu pati poble llibertat "
+    "drets humans persones ningú éssers tothom dret qualsevol sigui podrà altra cap mena altre "
+    "mateix cadascú article homes tenen mateixos tenir fer nacions món fonament llei "
+    "lliure lliurement durant dins segons nivell tant serà estat seu mai pare mare van i".split()
+)
+_CATALAN_SHARED = {
+    "es": frozenset("el un una del al en es son sobre ella van les pare aquella".split()),
+    "fr": frozenset("les des que qui elles pas dit demanda est cap mare mai article avis durant tant".split()),
+    "it": frozenset("una per era lo i però mare pare ben del mai altra".split()),
 }
+_GALICIAN = frozenset(
+    "dun dunha duns dunhas nunha nunhas cun cunha cuns cunhas coa coas máis xa tamén aínda quen "
+    "nun moi moito tiña súa súas dixo preguntou sen peirao peiraos ningunha moitas moitos "
+    "teñen teño dende nin mentres despois xunto xente mulleres nenos nenas tódolos tódalas "
+    "persoa persoas pobo xeral xerais "
+    "praza prazas homes nais saen volven cando ninguén estaba aldea xardín tiñan xusto "
+    "había dereito dereitos deberá traballo calquera ningún veciños atopou mañá rúa "
+    "nacemento crecemento mercou tellado vello libre progreso palabra ventá saíu crenzas".split()
+)
+# These can also be Portuguese nouns or names. Count them only alongside
+# an independent indication of Galician, never as a veto on their own.
+_GL_AMBIGUOUS = frozenset("unha unhas non muller".split())
+_HAUSA = frozenset(
+    "ya ta ba ko kuma yana shi cikin wanda wannan kasuwa gida gidan kayan zuwa dawo abinci littafi yamma "
+    "su ne za ke ga yi yin duk duka suna kowa kowane mutum yake daga sai sayi shiga tafi suka wasa yara".split()
+)
+_TOBA = frozenset("huo qataq otaq mayi nache ñi qom".split())
+_PORTUGUESE_CONTEXT = (_LATIN_STOPWORDS["pt"] - {"da", "na", "do", "no"}) | {
+    "naquele", "minha", "meu", "você", "vocês", "de", "que", "com", "para", "se", "por", "o", "e",
+    "casa", "janela", "rua", "noite", "luz", "escola", "sala", "pessoa", "trabalho",
+}
+_WINNER_CUES = {
+    "es": frozenset("con mientras desde antes hasta hijo hija padre abuelo tío vive barrio "
+                    "pueblo tenía jardín cuando niño también".split()),
+    "fr": frozenset("au aux du et ont très où là être avait fait encore pense croit sait clefs "
+                    "restent viennent vont ce cet étaient".split()),
+    "it": frozenset("nella nelle dalla dall perché dietro alla aveva sotto nonno padre gatto".split()),
+    "pt": frozenset("com depois ninguém guia estavam sai saem saiu muito uma não são quando então também".split()),
+}
+# Ignore balanced names after a linking preposition, including initials
+# or a line wrap. Do not discard quoted dialogue across the book.
+_WRAPPED_NAME_RE = re.compile(
+    r"""\b(?:de|di|du|da)\s*(?:\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|«[^«»]{1,80}»|“[^“”]{1,80}”|"[^"]{1,80}")"""
+)
+_NL_STOPWORDS = frozenset(
+    "het van een dat niet met voor hij maar aan uit door over naar bij zijn werd nog haar zei".split()
+)
 
 
 def get_language_pack(code: str | None) -> LanguagePromptPack | None:
@@ -890,6 +980,15 @@ def is_default(text: str | None, shipped_defaults: Iterable[str] = ()) -> bool:
     return any(normalized == _normalize_ws(candidate) for candidate in shipped_defaults if isinstance(candidate, str))
 
 
+def _splits_detection_word(text: str, offset: int) -> bool:
+    """Only the Latin and Cyrillic detectors use individual words."""
+    left, right = text[offset - 1], text[offset]
+    if not left.isalpha() or not right.isalpha():
+        return False
+    script = _classify_letter(left)
+    return script in {"latin", "cyrillic"} and script == _classify_letter(right)
+
+
 def _get_detection_sample(text: str) -> str:
     """Sample inside the book: its first and last pages are often notices, titles, or an index."""
     head = _BOILERPLATE_START_RE.search(text, 0, _BOILERPLATE_WINDOW_CHARS)
@@ -899,10 +998,16 @@ def _get_detection_sample(text: str) -> str:
     if end - start <= DETECT_SAMPLE_CHARS:
         return text[start:end]
     step = (end - start) // 4
-    return "\n".join(
-        text[middle - DETECT_SLICE_CHARS // 2:middle + DETECT_SLICE_CHARS // 2]
-        for middle in (start + step, start + 2 * step, start + 3 * step)
-    )
+    slices = []
+    for middle in (start + step, start + 2 * step, start + 3 * step):
+        # Trim inward so a cut through "sushi" cannot create the Hausa word "shi".
+        left, right = middle - DETECT_SLICE_CHARS // 2, middle + DETECT_SLICE_CHARS // 2
+        while left < right and _splits_detection_word(text, left):
+            left += 1
+        while left < right and _splits_detection_word(text, right):
+            right -= 1
+        slices.append(text[left:right])
+    return "\n".join(slices)
 
 
 def _classify_letter(ch: str) -> str:
@@ -939,6 +1044,176 @@ def _sanitize_detection_sample(sample: str) -> str:
     return cleaned
 
 
+def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
+    tokens = _WORD_RE.findall(sample)
+    words = set(tokens)
+    if including_quotes:
+        # A slice can clip a quotation. When judging the narration, ignore
+        # words that occur mostly inside complete quotations.
+        total = Counter(_WORD_RE.findall(including_quotes))
+        words = {w for w, n in Counter(tokens).items() if 2 * n >= total[w]}
+        # Both languages use написано to introduce quoted text.
+        words.discard("написано")
+    stops = words & _RU_STOPWORDS
+    shared = words & _RU_SHARED
+    third_person = shared & {"он", "она", "они"}
+    particles = words & _RU_PARTICLES
+    russian_prepositions = particles & {"в", "из", "от"}
+    marked = {w for w in words if re.search("[ыэё]", w) and re.search("[бвгджзклмнпрстфхцчшщ]", w)}
+    verbs = {w for w in words if len(w) >= 3 and _RU_VERB_END_RE.search(w)}
+    subjects = third_person | (words & {"я", "мы", "ты", "вы"})
+    # Bulgarian я follows a host, often той. Russian я can begin a clause or
+    # agree with a first-person or singular past verb.
+    initial_ya = "я" in words and re.search(r'(?:^|[.!?…,:;«„“"—–])\s*я\b', sample)
+    if "я" in words and not (initial_ya or marked or _RU_FIRST_PERSON_RE.search(sample)) and re.search(
+        r"\bтой\s+я\b|\bя\s+[а-я]{3,}(?:[ие]|(?<!л)а|(?<!с)я)\b", sample
+    ):
+        subjects.discard("я")
+        stops.discard("я")
+    rivals = words & _OTHER_CYRILLIC_WORDS
+    # Bulgarian first-person plural past forms help distinguish shared
+    # adverbs and pronouns from their Russian uses.
+    rivals.update(w for w in words if w.endswith("хме"))
+    bulgarian_forms = set(re.findall(r"\bе\s+(написано|казано)\b", sample)) if "е" in words else set()
+    # Discount these shared words when Russian spelling or clause evidence
+    # supports their Russian uses.
+    if not (subjects or marked or (shared and russian_prepositions and stops & verbs)):
+        rivals.update(words & _BG_SHARED)
+    if not subjects:
+        # Bulgarian той is a subject pronoun. In Russian it can modify
+        # a noun, as in у той двери стояла сестра.
+        if "той" in words and not (marked or verbs):
+            bulgarian_forms.add("той")
+    # In modern Russian ъ separates a consonant from е, ё, ю or я.
+    # Bulgarian also uses it as a vowel before е and ю in these families.
+    bulgarian_forms.update(w for w in words if "ъ" in w and re.search(r"ъ(?![еёюя])|^съ(?:юз|един)", w))
+    if bulgarian_forms:
+        stops -= _RU_BG_SHARED_STOPS
+        if not rivals and not _SHORT_QUOTE_RE.search(sample):
+            # A known Russian verb can introduce a location with a local qualifier.
+            if len(bulgarian_forms) == 2 and third_person and russian_prepositions and verbs & marked & stops:
+                return True
+            if len(bulgarian_forms) == 1:
+                if len(marked & stops) >= 2 or (verbs and stops and marked):
+                    return True
+                if marked and subjects and particles and verbs - stops:
+                    return True
+                if "в" in particles and (
+                    (third_person and verbs) or (initial_ya and (verbs or re.search(r"\bя\s+[а-я]+[ую]\b", sample)))
+                ):
+                    return True
+                # Other prepositions need an agreeing third-person past verb.
+                if particles and any(
+                    pronoun in third_person and any(v.endswith(ending) for v in verbs - stops)
+                    for pronoun, ending in (("он", "л"), ("она", "ла"), ("они", "ли"))
+                ):
+                    return True
+    elif len(rivals) == 1:
+        # Russian also has the note си, the verb било, initials and names.
+        # Count these ambiguous words only alongside another Bulgarian cue.
+        rivals -= {"е", "се", "си", "че", "било"} | _BG_SHARED
+    # Bulgarian spellings carry more weight than shared vocabulary. Require
+    # extra Russian vocabulary as well, so a short mixed clause stays off.
+    # A lone stopword can be shared too. Require more lexical evidence
+    # unless the rival is a shared form used in Russian dialogue.
+    if (
+        len(rivals) == 1 and stops and "и" in sample
+        and (len(stops) >= 2 or stops & marked or rivals <= {"што", "нешто"})
+        and not _SHORT_QUOTE_RE.search(sample)
+        and any(_RU_SPELLING_RE.search(w) for w in marked)
+    ):
+        rivals.clear()
+    rival_hits = len(rivals) + 2 * len(bulgarian_forms)
+    min_stops = 5 if bulgarian_forms else 3
+    if rival_hits and (
+        len(stops) < min_stops
+        or len(stops | shared) <= 2 * rival_hits
+        or not (marked or stops - _RU_BG_SHARED_STOPS)
+    ):
+        return False
+    if stops and len(stops | shared | particles) >= 2:
+        return True
+    if len(shared) >= 2:
+        return True
+    # Bulgarian also uses the two prepositions между and от together.
+    if shared and russian_prepositions and (shared - {"между"} or russian_prepositions - {"от"}):
+        return True
+    if third_person and (len(particles) >= 2 or particles & {"при", "для", "него"}):
+        return True
+    if including_quotes and subjects and len(verbs) >= 2:
+        return True
+    # Bulgarian, Serbian and Macedonian have no ы, э or ё.
+    if not marked:
+        return False
+    # Ask for two Russian signs, at least one of which Mongolian lacks, and
+    # let words with Mongolian spelling outvote them.
+    mongolian = {w for w in words if _MN_SPELLING_RE.search(w)}
+    russian = (stops | shared) - {"он"} | {w for w in words - mongolian if _RU_SPELLING_RE.search(w)}
+    signs = (russian | verbs | marked) - mongolian
+    # Belarusian shares these short words but writes і instead of и.
+    if "и" in sample:
+        signs |= particles - {"за"}
+    return bool(russian) and len(signs) >= max(2, len(mongolian))
+
+
+def _has_latin_competitor(sample: str, words: list[str], winner: str, score: float) -> bool:
+    if winner in {"en", "de"}:
+        hits = sum(word in _NL_STOPWORDS for word in words)
+        return hits >= 3 and hits / len(words) >= 0.08 and score < 2.2 * hits
+    if winner not in _WINNER_CUES:
+        return False
+
+    prose = _WRAPPED_NAME_RE.sub(" ", sample)
+    tokens = words if prose == sample else _WORD_RE.findall(prose)
+    vocab = set(tokens)
+    support = vocab & _WINNER_CUES[winner]
+    if winner == "pt":
+        # Hausa and Toba can reach the Portuguese score with da and na
+        # alone. Look for Portuguese function words beyond those overlaps.
+        context_hits = sum(w in _PORTUGUESE_CONTEXT for w in tokens)
+        if context_hits < 0.02 * len(words) and not re.search("[ãõç]", prose):
+            return True
+        foreign = vocab & (_HAUSA | _TOBA)
+        foreign.update(w for w in vocab if re.search(r"[ɓɗƙƴỹ]|[a-z]q(?!u)", w))
+        if len(foreign) >= 2 and len(foreign) > len(support):
+            return True
+        inflected = {w for w in vocab if re.search(r"(?:ións?|aban|ían|cementos?|[áéí]ronse)$", w)}
+        palatals = {w for w in vocab if "ñ" in w or "ll" in w}
+        rivals = (vocab & _GALICIAN) | inflected | {w for w in vocab if w.endswith("án")}
+        # A surname ending in -án cannot corroborate another foreign name.
+        # The Galician article in é un can corroborate a palatal spelling.
+        article_with_copula = bool(palatals and re.search(r"\bé\s+un\b", prose))
+        if inflected or article_with_copula:
+            rivals.update(palatals)
+        if article_with_copula:
+            rivals.add("un")
+        if rivals:
+            rivals.update(vocab & _GL_AMBIGUOUS)
+        support.update(w for w in vocab - palatals if re.search(r"[ãõç]|lh|(?:[aei]ram|[ai]am)$", w))
+    else:
+        shared = _CATALAN_SHARED[winner]
+        rivals = vocab & (_CATALAN - shared)
+        if winner != "es":
+            rivals.update(w for w in vocab if re.search(r"(?:ció|cions|eixen|íssim)$", w))
+        elif rivals:
+            # Corroborate Catalan vocabulary with spellings outside
+            # standard Spanish. A foreign name alone is insufficient.
+            rivals.update(w for w in vocab if re.search(r"[àèòç]|(?:ació|cions)$", w))
+        support.update(vocab & (_LATIN_STOPWORDS[winner] - shared - rivals))
+        if winner == "es":
+            # Pare can be a Spanish verb. The noun with an article is
+            # useful in combination with another Catalan word.
+            rivals.update(re.findall(r"\b(?:el|la)\s+(pare|mare)\b", prose))
+    # A Galician article can be a Portuguese noun, and many of the common
+    # words overlap. Give distinctive Portuguese words extra weight.
+    support_weight = 2 if winner == "pt" else 1
+    if len(rivals) < 2 or len(rivals) <= support_weight * len(support):
+        return False
+    # Clipped names at the edges of a slice can leave a few foreign words.
+    hits = sum(w in rivals for w in tokens)
+    return hits >= 0.01 * len(words) and hits > sum(w in support for w in tokens)
+
+
 def detect_book_language(text: str | None) -> str:
     """Detect a supported pack code from a bounded sample of ``text``.
 
@@ -952,8 +1227,6 @@ def detect_book_language(text: str | None) -> str:
         return ""
     counts = {"hangul": 0, "kana": 0, "han": 0, "cyrillic": 0, "latin": 0, "other": 0}
     non_russian_cyrillic = 0
-    ru_exclusive_cyrillic = 0
-    hard_sign_cyrillic = 0
     for ch in sample:
         if not ch.isalpha():
             continue
@@ -963,10 +1236,6 @@ def detect_book_language(text: str | None) -> str:
             letter = ch.lower()
             if letter not in _RUSSIAN_LETTERS:
                 non_russian_cyrillic += 1
-            elif ch in _RU_EXCLUSIVE_LETTERS:
-                ru_exclusive_cyrillic += 1
-            elif letter == "ъ":
-                hard_sign_cyrillic += 1
 
     total = sum(counts.values())
     if total < MIN_SCRIPT_LETTERS:
@@ -1015,18 +1284,28 @@ def detect_book_language(text: str | None) -> str:
     if counts["cyrillic"] >= MIN_SCRIPT_LETTERS and counts["cyrillic"] / total >= 0.60:
         if non_russian_cyrillic / counts["cyrillic"] > 0.005:
             return ""
-        if (hard_sign_cyrillic > ru_exclusive_cyrillic and ru_exclusive_cyrillic == 0) or (
-            hard_sign_cyrillic / counts["cyrillic"] >= 0.015 and ru_exclusive_cyrillic == 0
-        ):
-            return ""
-        cyr_words = _WORD_RE.findall(sample.lower())
-        ru_hits = sum(1 for word in cyr_words if word in _RU_STOPWORDS)
-        bg_hits = sum(1 for word in cyr_words if word in _BG_STOPWORDS)
-        if bg_hits > ru_hits or (bg_hits >= 2 and ru_exclusive_cyrillic == 0 and ru_hits < 2):
-            return ""
-        if ru_hits < 2 and not (ru_exclusive_cyrillic >= 2 and bg_hits == 0):
-            return ""
-        return "ru"
+        # The е in т. е. is not a Bulgarian verb.
+        lowered = re.sub(r"\bт\.\s*[едп]\.", " ", sample.lower())
+        if _has_russian_evidence(lowered):
+            return "ru"
+        # A short foreign quotation may outweigh its Russian introduction.
+        # The surrounding prose must qualify independently.
+        narration = _SHORT_QUOTE_RE.sub(" ", lowered)
+        # An inscription after a colon need not have quotation marks.
+        if narration == lowered:
+            after_colon = r":[^:!?.]{1,160}(?=[!?.]|$)"
+            outside_colon = re.sub(after_colon, " ", lowered)
+            outside_words = set(_WORD_RE.findall(outside_colon))
+            # A colon can also introduce the narrator's explanation.
+            if len(outside_words & (_RU_STOPWORDS - _RU_BG_SHARED_STOPS)) >= 3:
+                narration = outside_colon
+            else:
+                narration = re.sub(
+                    r"(\bнаписано\b[^:!?.]{0,160})" + after_colon,
+                    r"\1 ",
+                    lowered,
+                )
+        return "ru" if narration != lowered and _has_russian_evidence(narration, including_quotes=lowered) else ""
 
     if counts["latin"] / total < 0.75:
         return ""
@@ -1078,12 +1357,8 @@ def detect_book_language(text: str | None) -> str:
         return ""
     if second_score / word_count >= 0.08 and best_score < 2.2 * second_score:
         return ""
-    for targets, comp_words in _UNSUPPORTED_LATIN_STOPWORDS.values():
-        if best_code not in targets:
-            continue
-        comp_hits = sum(1 for word in words if word in comp_words)
-        if comp_hits >= 3 and comp_hits / word_count >= 0.08 and best_score < 2.2 * comp_hits:
-            return ""
+    if _has_latin_competitor(lowered, words, best_code, best_score):
+        return ""
     return best_code
 
 
