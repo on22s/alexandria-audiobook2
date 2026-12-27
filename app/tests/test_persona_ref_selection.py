@@ -146,6 +146,17 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             with self.subTest(advanced=advanced):
                 self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
 
+    def test_preview_keeps_sentence_context_when_a_cut_backs_up_over_a_mark(self):
+        name = "Please wait. Follow Mr.E\u0301mile"
+        for line, cap, expected in ((name, 24, "Please wait."),
+                                    (name, 23, "Please wait. Follow Mr."),
+                                    ("Stay close. Take route 3.1\u0301 until the bend.", 26, "Stay close.")):
+            script = [{"speaker": "ALICE", "text": line}]
+            config = {"tts": {"design_text_max_chars": cap}}
+            for advanced in (False, True):
+                with self.subTest(cap=cap, advanced=advanced):
+                    self.assert_preview(script, expected, {"ref_choice": 1}, advanced=advanced, config=config)
+
     def test_numbered_preview_keeps_sentence_before_closing_quote_at_cap(self):
         for advanced in (False, True):
             for opener, closer in (('"', '"'), ("“", "”"), ("'", "'")):

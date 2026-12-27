@@ -99,16 +99,17 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
     """Cut at the first sentence end, or the last one that fits when requested."""
     if len(text) <= max_chars:
         return text.rstrip()
+    # Keep the character window for sentence detection when a spoken or
+    # combining-mark cut moves the output boundary earlier.
+    if sentence_limit is None:
+        sentence_limit = max_chars
     # Keep a base character and its combining marks together on a hard cut.
     while max_chars > 0 and unicodedata.category(text[max_chars]).startswith("M"):
         max_chars -= 1
     if max_chars <= 0:
         return ""
     prefix = text[:max_chars]
-    # Keep the character window for sentence detection when the spoken cut is
-    # shorter, so the lookahead still sees what follows that cut.
-    sentence_text = prefix if sentence_limit is None else text[:sentence_limit]
-    matches = re.finditer(r"[.!?](?:[\"’”])?(?=\s|$)|[。！？](?:[」』”])?", sentence_text)
+    matches = re.finditer(r"[.!?](?:[\"’”])?(?=\s|$)|[。！？](?:[」』”])?", text[:sentence_limit])
     ends = [min(match.end(), max_chars) for match in matches if match.start() < max_chars]
     if ends:
         return prefix[:ends[-1] if latest_boundary else ends[0]].rstrip()

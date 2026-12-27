@@ -17121,6 +17121,7 @@
     , "tests.test_persona_ref_selection.PersonaRefChoiceValidationTests.test_numbered_preview_keeps_sentence_before_closing_quote_at_cap"
     , "tests.test_persona_ref_selection.PersonaRefChoiceValidationTests.test_numbered_preview_keeps_the_passage_with_reordered_combining_marks"
     , "tests.test_persona_ref_selection.PersonaRefChoiceValidationTests.test_preview_keeps_a_latin_title_with_its_name_at_a_script_boundary"
+    , "tests.test_persona_ref_selection.PersonaRefChoiceValidationTests.test_preview_keeps_sentence_context_when_a_cut_backs_up_over_a_mark"
     , "tests.test_persona_ref_selection.PersonaRefChoiceValidationTests.test_preview_keeps_the_sentence_when_the_cap_splits_terminal_punctuation"
     , "tests.test_persona_ref_selection.PersonaRefChoiceValidationTests.test_ref_choice_accepts_generator_candidates_once"
     , "tests.test_persona_ref_selection.PersonaRefChoiceValidationTests.test_ref_choice_copies_exact_candidate_and_overrides_drifted_text"
