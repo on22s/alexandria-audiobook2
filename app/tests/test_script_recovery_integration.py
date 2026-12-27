@@ -70,7 +70,7 @@ coreSlice('function captureScriptRecoveryOwnership()', 'async function onCopyRec
 coreSlice('function getTaskOwnershipMessage(', 'function renderActivity(');
 Object.assign(context,{getLoadedScriptSourceFilename:()=> 'book-A',ensureScriptStartConfirmed:async()=>true,_scriptStartOver:false,_isStripFrontMatterChecked:()=>false,_isLiteralSourcePreservingChecked:()=>false});
 coreSlice("document.getElementById('btn-gen-script').addEventListener('click',", '// Pause is SIGSTOP');
-coreSlice('window.retryScriptGeneration =', '// --- Script Batch Mode ---');
+coreSlice('window.retryScriptGeneration =', 'let existingUploadsLoadRequest =');
 coreSlice('const taskStartButtons =', '// --- API Helpers ---');
 wbSlice('function reattachTaskActivity(', '// Init');
 const originalRelease=context.releaseTaskStart;
@@ -427,7 +427,7 @@ assert.strictEqual(timers.length, 0);
     def test_nickname_completion_shows_only_matching_reasons_on_start_and_reattach(self):
         self.run_js(r'''
 coreSlice('async function findNicknames()', '// Cast list (#653)');
-coreSlice('let characterAliasesLoaded', '// One-line "N changes:');
+coreSlice('let characterAliasesLoaded', '// --- Persona Generation ---');
 const panel = el('nickname-aliases-panel');
 let done;
 context.pollScriptLogs = (task, callback) => { assert.strictEqual(task, 'nicknames'); done = callback; };
@@ -583,7 +583,7 @@ console.log('RESULT '+JSON.stringify({expected:{personaObservers:1,duplicates:0}
   notifications:[...effects.notifications],releases:[...effects.releases]},failures:[]}));
 '''
         script = (HARNESS.replace("pollPersonaStatus:()=>effects.polls.push(['persona','persona']),", "")
-                  + "\nvm.runInContext(core.slice(core.indexOf('        async function pollPersonaStatus('), core.indexOf('        // --- Voices Tab ---')), context);\n"
+                  + "\nvm.runInContext(core.slice(core.indexOf('        async function pollPersonaStatus('), core.indexOf('        // Voice roster dropdowns:')), context);\n"
                   + '\n(async()=>{\n' + scenario + '\n})().catch(e=>{console.error(e);process.exitCode=1;});\n')
         captured = []
         original = subprocess.run

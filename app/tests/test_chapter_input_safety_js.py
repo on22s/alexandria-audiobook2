@@ -119,7 +119,7 @@ const saved=storage.get(key);ctx.importChapterTemplatePresets({files:[new File([
         self.run_js(r'''
 for(const name of ['__proto__','constructor','toString']){prompt=name;el('chapter-template').value='template '+name;await ctx.saveChapterTemplatePreset();const saved=JSON.parse(storage.get(key));assert(Object.hasOwn(saved,name));assert.strictEqual(saved[name].template,'template '+name);ctx.loadChapterTemplatePreset(name);assert.strictEqual(el('chapter-template').value,'template '+name);}
 el('chapter-template-preset').value='__proto__';await ctx.deleteChapterTemplatePreset();assert(!Object.hasOwn(JSON.parse(storage.get(key)),'__proto__'));
-load('let characterAliasesLoaded', '// One-line "N changes:');run('characterAliasesLoaded=true');ctx.document.querySelectorAll=()=>['__proto__','constructor','toString'].map(name=>({querySelector:selector=>({value:selector==='.nick-alias'?name:'Alice'})}));
+load('let characterAliasesLoaded', '// --- Persona Generation ---');run('characterAliasesLoaded=true');ctx.document.querySelectorAll=()=>['__proto__','constructor','toString'].map(name=>({querySelector:selector=>({value:selector==='.nick-alias'?name:'Alice'})}));
 await ctx.saveCharacterAliases();const saved=JSON.parse(JSON.stringify(requests.at(-1).data));assert.deepStrictEqual(Object.keys(saved),['__proto__','constructor','toString']);assert.strictEqual(saved.__proto__,'Alice');assert.strictEqual({}.Alice,undefined);
 ''')
 

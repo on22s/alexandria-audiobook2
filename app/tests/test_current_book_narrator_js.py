@@ -17,7 +17,7 @@ vm.createContext(ctx),ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(v
 function load(start,end){const a=core.indexOf(start),b=core.indexOf(end,a);assert(a>=0&&b>a);run(core.slice(a,b));}
 load('function escapeHtml(', '// Parse a numeric input');
 load('function showActionError(', 'function showConfirm(');
-if(core.includes('let currentBookFilename =')){load('let currentBookFilename =','async function loadConfig()');}
+if(core.includes('let currentBookFilename =')){load('let currentBookFilename =','// --- Script Tab ---');}
 load('window.selectExistingScriptUpload =', '// Generate resumes saved progress');
 load('window.snapshotScript =','window.cancelScript =');
 load('function _keepCastName()', 'function onVoicesScopeChange(');

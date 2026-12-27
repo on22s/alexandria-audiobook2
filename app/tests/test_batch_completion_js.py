@@ -62,7 +62,7 @@ const el=id=>fields[id]||(fields[id]={style:{},disabled:true,innerHTML:''});
 const ctx={document:{getElementById:el},API:{},createTaskLogRenderer:()=>()=>{},_startPolling:(key,fetch,options)=>{assert.strictEqual(key,'batch_review');poll=options;},_showTaskRecoveryPanel:(...args)=>recovery.push(args),notifyJobDone:task=>notifications.push(task)};
 ctx.refreshReviewRestart=refreshReviewRestart;
 vm.createContext(ctx),ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),ctx.formatUiSafetyText=ctx.formatUiSafetyText||((key,english,values=Object())=>ctx.t(key,english,values)),ctx.tSafety=ctx.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',ctx.t(key,english,values)],['secondary',null]]));Object.assign(ctx,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en',escapeHtml:value=>String(value)});const begin=source.includes('function getBatchOutcome(')?source.indexOf('function getBatchOutcome('):source.indexOf('function pollReviewBatch()');
-vm.runInContext(source.slice(begin,source.indexOf('// --- Persona Generation ---',begin)),ctx);
+vm.runInContext(source.slice(begin,source.indexOf('// --- Nickname discovery + alias editor ---',begin)),ctx);
 '''
         self.run_js(r'''
 ctx.pollReviewBatch();
@@ -83,7 +83,7 @@ assert.strictEqual(recovery.length,5);assert.strictEqual(notifications.length,5)
     def test_batch_option_checkboxes_keep_merge_and_discovery_consistent(self):
         setup = SETUP + r'''
 run(source.slice(source.indexOf('function _isReviewDedupeChecked()'), source.indexOf('function _isLiteralSourcePreservingChecked()')));
-run(source.slice(source.indexOf('let reviewBatchSelected ='), source.indexOf('// --- Shared helpers for saved-script checkbox pickers')));
+run(source.slice(source.indexOf('let reviewBatchSelected ='), source.indexOf('async function startBatchReview(')));
 run(source.slice(source.indexOf('async function startBatchReview('), source.indexOf('// --- Nickname discovery + alias editor ---')));
 Object.assign(ctx, {
     loadReviewBatchScripts: () => {}, refreshReviewRestart: () => {},

@@ -336,7 +336,7 @@ const toggleLink={dataset:{},classList:{remove(){},add(){}},removeAttribute(){},
 c.ctx.document.querySelectorAll=selector=>selector==='.nav-link'?[link,toggleLink]:[{style:{}}];c.ctx.document.getElementById=id=>id==='skip-main-link'?null:id==='advancedNavDropdown'?dropdown:{style:{},classList:{contains:()=>false}};c.ctx.rememberTab=()=>{};c.ctx.loadVoices=(...args)=>loads.push(args);
 c.ctx.window=c.ctx;c.ctx.location={hash:'#setup'};c.ctx.history={pushState:(_s,_t,hash)=>c.ctx.location.hash=hash};c.ctx.addEventListener=()=>{};
 c.ctx.toggleEditorTools=open=>{assert.strictEqual(open,false);drawerCloses++;};
-const a=source.indexOf('const TAB_STORAGE_KEY =');const b=source.indexOf('// --- LLM model picker:',a);assert(a>=0&&b>a);vm.runInContext(source.slice(a,b),c.ctx);c.ctx.bindTabNavigationListeners();
+const a=source.indexOf('const TAB_STORAGE_KEY =');const b=source.indexOf('// --- Theme ---',a);assert(a>=0&&b>a);vm.runInContext(source.slice(a,b),c.ctx);c.ctx.bindTabNavigationListeners();
 handler({preventDefault(){},currentTarget:link});assert.strictEqual(loads.length,1);assert.strictEqual(loads[0][0],false,'navigation must request refreshResources=false (reuse)');assert(loads[0][1]==null,'ordinary navigation passes neutral absent/null options');
 assert.strictEqual(drawerCloses,1,'leaving Editor releases the drawer background');
 assert(!dropdownClasses.has('active'));

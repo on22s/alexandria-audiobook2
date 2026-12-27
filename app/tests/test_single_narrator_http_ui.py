@@ -86,7 +86,7 @@ const core=fs.readFileSync(process.argv[1],'utf8'),voice=fs.readFileSync(process
 const base=process.argv[3],artifact=process.argv[4];
 const helper=core.slice(core.indexOf('function createSerializedSaveQueue('),core.indexOf('// --- API Helpers ---'));
 const api=core.slice(core.indexOf('const API = {'),core.indexOf('// --- Setup Tab ---'));
-const saves=core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
+const saves='let _voiceSaveSnapshot = null;\n'+core.slice(core.indexOf('let _voiceStatusClearTimer ='),core.indexOf('// Auto-save on any change inside the voices list'));
 const refresh=core.slice(core.indexOf('async function refreshVoiceMetadata()'),core.indexOf('let _voiceResourcesRefreshedAt'));
 const literalStart=core.indexOf('function _isLiteralSourcePreservingChecked()');
 assert.notStrictEqual(literalStart,-1,'canonical literal accessor must exist');

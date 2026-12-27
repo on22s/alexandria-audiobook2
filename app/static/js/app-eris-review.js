@@ -1,305 +1,3 @@
-        // --- Script Batch Mode ---
-        let scriptBatchQueue = [];
-        let scriptBatchUploads = [];
-        let scriptBatchPoller = null;
-
-        // Checkboxes instead of a native <select multiple> - selecting a
-        // subset of a multi-select normally requires ctrl/shift-click, which
-        // doesn't work over a remote-desktop session with no modifier keys.
-        // Reuses _renderScriptCheckboxList (also used by the review-batch and
-        // cast-bulk pickers) via its keyField/renderLabel/onchange/emptyMessage
-        // options instead of a parallel duplicate implementation.
-        function renderScriptBatchUploads() {
-            _renderScriptCheckboxList(scriptBatchUploads, {
-                containerId: 'script-existing-uploads',
-                checkClass: 'script-batch-upload-check',
-                idPrefix: 'script-batch-upload-',
-                keyField: 'filename',
-                onchange: 'onScriptBatchFilesChange()',
-                emptyMessage: t('script.batch.no-uploads', 'No existing uploads found.'),
-                renderLabel: (item) => `${escapeHtml(item.filename)} (${Math.ceil(item.size / 1024)} KB)`,
-            });
-        }
-
-        window.toggleScriptBatchMode = () => {
-            const isBatch = document.getElementById('script-batch-mode').checked;
-            document.getElementById('script-single-area').style.display = isBatch ? 'none' : 'block';
-            document.getElementById('script-batch-area').style.display  = isBatch ? 'block' : 'none';
-            document.getElementById('script-batch-status-msg').style.display = isBatch ? '' : 'none';
-            renderBookPreflightVisibility();
-        };
-
-        window.onScriptBatchFilesChange = () => {
-            const files = document.getElementById('script-batch-files').files;
-            const existing = [...document.querySelectorAll('.script-batch-upload-check:checked')];
-            const tbody = document.getElementById('script-batch-queue-body');
-            const narratorDrafts = new Map(scriptBatchQueue.map((item, index) => [
-                item.file || item.storedFilename,
-                document.getElementById(`script-batch-narrator-${index}`)?.value || ''
-            ]));
-            tbody.innerHTML = '';
-            scriptBatchQueue = [];
-            document.getElementById('script-batch-selected-count').textContent =
-                t('script.batch.selected-count', '{count} selected', {count: files.length + existing.length});
-
-            if (!files.length && !existing.length) {
-                document.getElementById('script-batch-queue-container').style.display = 'none';
-                return;
-            }
-            document.getElementById('script-batch-queue-container').style.display = 'block';
-
-            [...files].forEach((file, i) => {
-                const row = document.createElement('tr');
-                row.innerHTML = `
-                    <td title="${escapeHtml(file.name)}" style="max-width:350px;overflow-wrap:anywhere;white-space:normal;">${escapeHtml(file.name)}</td>
-                    <td><input class="form-control form-control-sm" id="script-batch-narrator-${i}" maxlength="100" placeholder="${escapeHtml(t('script.batch.narrator-placeholder', 'Exact character name'))}"></td>
-                    <td id="script-batch-status-${i}"><span class="badge bg-secondary">${t('core.task-status.pending', 'pending')}</span></td>
-                `;
-                tbody.appendChild(row);
-                document.getElementById(`script-batch-narrator-${i}`).value = narratorDrafts.get(file) || '';
-                scriptBatchQueue.push({ file });
-            });
-            existing.forEach((checkbox) => {
-                const i = scriptBatchQueue.length;
-                const row = document.createElement('tr');
-                row.innerHTML = `
-                    <td title="${escapeHtml(checkbox.dataset.name)}" style="max-width:350px;overflow-wrap:anywhere;white-space:normal;">${escapeHtml(checkbox.dataset.name)} <span class="text-muted">${t('script.batch.existing', '(existing)')}</span></td>
-                    <td><input class="form-control form-control-sm" id="script-batch-narrator-${i}" maxlength="100" placeholder="${escapeHtml(t('script.batch.narrator-placeholder', 'Exact character name'))}"></td>
-                    <td id="script-batch-status-${i}"><span class="badge bg-secondary">${t('core.task-status.pending', 'pending')}</span></td>
-                `;
-                tbody.appendChild(row);
-                document.getElementById(`script-batch-narrator-${i}`).value = narratorDrafts.get(checkbox.dataset.name) || '';
-                scriptBatchQueue.push({ storedFilename: checkbox.dataset.name });
-            });
-        };
-
-        window.scriptBatchSelectAll = (on) => _selectAllCheckboxes(
-            'script-batch-upload-check', on, onScriptBatchFilesChange);
-
-        window.scriptBatchSort = (mode) => {
-            // `name` is only needed transiently for _sortScriptList's
-            // comparator (it ignores the upload extension and duplicate
-            // suffix when finding a book's volume number - "Volume
-            // 10_3.txt" is volume 10) - dropped again before persisting
-            // back into scriptBatchUploads since nothing else reads it.
-            const sortable = scriptBatchUploads.map(item => ({
-                name: item.filename.replace(/\.[^.]+$/, '').replace(/_\d+$/, ''),
-                filename: item.filename,
-                size: item.size,
-            }));
-            _sortScriptList(sortable, mode);
-            scriptBatchUploads = sortable.map(({ filename, size }) => ({ filename, size }));
-            renderScriptBatchUploads();
-            onScriptBatchFilesChange();
-        };
-
-        let scriptBatchStartOperation = null;
-        window.cancelBatchScript = () => {
-            if (scriptBatchStartOperation && !['started', 'unconfirmed'].includes(scriptBatchStartOperation.phase)) {
-                scriptBatchStartOperation.cancelled = true;
-                document.getElementById('script-batch-status-msg').innerHTML =
-                    `<span class="text-muted">${t('script.batch.cancelling-prep', 'Cancelling batch preparation…')}</span>`;
-                return;
-            }
-            return requestScriptCancellation('batch_script', '/api/generate_script/batch/cancel',
-                'btn-cancel-batch-script', 'btn-pause-batch-script', t('script.cancel.task-batch-script', 'batch script generation'));
-        };
-
-        window.pauseResumeBatchScript = _batchPauseResume;
-
-
-        async function _startBatchScript() {
-            if (scriptBatchStartOperation) { return; }
-            if (!scriptBatchQueue.length) { showToast(t('script.batch.no-files', 'No files selected'), 'warning'); return; }
-            if (!(await ensureScriptStartConfirmed(t('core.remote.task.batch-script', 'this batch script generation')))) { return; }
-            if (scriptBatchStartOperation) { return; }
-            const queue = scriptBatchQueue;
-            const narratorValues = queue.map((_, index) => document.getElementById(`script-batch-narrator-${index}`).value);
-            const collisionPolicy = document.getElementById('script-collision-policy').value;
-            const operation = { cancelled: false, phase: 'preparing' };
-            const isCurrentQueue = () => !operation.cancelled && scriptBatchQueue === queue
-                && collisionPolicy === document.getElementById('script-collision-policy').value
-                && queue.every((_, index) => narratorValues[index] === document.getElementById(`script-batch-narrator-${index}`)?.value);
-            const ensureCurrentQueue = () => {
-                if (!isCurrentQueue() && !operation.cancelled) {
-                    operation.cancelled = true;
-                    showToast(t('safety.script.batch_selection_changed', 'The batch selection changed during preparation. Check the queue and start again.'), 'warning');
-                }
-                return !operation.cancelled;
-            };
-            scriptBatchStartOperation = operation;
-            let started = false;
-            let startUnconfirmed = false;
-
-            const btn = document.getElementById('btn-gen-script');
-            const pauseBtn = document.getElementById('btn-pause-batch-script');
-            const statusMsg = document.getElementById('script-batch-status-msg');
-            btn.disabled = true;
-            pauseBtn.style.display = 'none';
-            _resetPauseBtn('btn-pause-batch-script');
-            document.getElementById('btn-cancel-batch-script').style.display = 'inline-block';
-            statusMsg.innerHTML = `<span class="text-info"><i class="fas fa-spinner fa-spin me-1"></i>${t('script.batch.uploading', 'Uploading files…')}</span>`;
-            statusMsg.style.display = '';
-
-            const logEl = document.getElementById('script-logs');
-            logEl.innerHTML = '';
-
-            try {
-                // Upload files in parallel; map preserves queue order for `tasks`.
-                const tasks = await Promise.all(queue.map(async (item, index) => {
-                    const firstPersonNarrator =
-                        document.getElementById(`script-batch-narrator-${index}`).value.trim() || null;
-                    if (item.storedFilename) {
-                        return {
-                            filename: item.storedFilename,
-                            first_person_narrator: firstPersonNarrator,
-                        };
-                    }
-                    const res = await API.upload(item.file, {selectActive: false});
-                    // Use stored_filename if provided (handles epub→txt), otherwise fall back
-                    return {
-                        filename: res.stored_filename || res.filename,
-                        first_person_narrator: firstPersonNarrator,
-                    };
-                }));
-                if (!ensureCurrentQueue()) { return; }
-
-                const batchRequest = {
-                    tasks, collision_policy: collisionPolicy,
-                    strip_front_matter: _isStripFrontMatterChecked(),
-                    ...(_isLiteralSourcePreservingChecked() ? {literal_source_preserving: true} : {}),
-                    build_cast_lists: document.getElementById('script-batch-build-cast-lists').checked
-                };
-                const preflight = await API.post('/api/generate_script/batch/preflight', batchRequest);
-                if (!ensureCurrentQueue()) { return; }
-                const scripts = [...new Set(preflight.books.flatMap(book => book.scripts))];
-                const fallback = preflight.fallback_reason
-                    ? '\n' + t('script.batch.safety-adjustment', 'Safety adjustment: {reason}', {reason: preflight.fallback_reason}) : '';
-                const overCeiling = preflight.books.filter(book => book.exceeds_output_ceiling);
-                if (overCeiling.length) {
-                    const suggested = Math.min(...overCeiling.map(book => book.suggested_chunk_size));
-                    showToast(t('script.batch.over-ceiling', '"Step 1: text per request" ({size} characters) is more than this model can write back in one reply ({books}). Set it to {suggested} or below in Setup, or raise the profile Output ceiling / Baseline Response Tokens.', {size: preflight.chunk_size, books: overCeiling.map(book => book.filename).join(', '), suggested}), 'error');
-                    statusMsg.innerHTML = `<span class="text-danger">${t('script.batch.over-ceiling-status', 'Not started: the text-per-request setting is more than this model can write back in one reply.')}</span>`;
-                    btn.disabled = false;
-                    pauseBtn.style.display = 'none';
-                    document.getElementById('btn-cancel-batch-script').style.display = 'none';
-                    return;
-                }
-                const preflightHeading = preflight.book_count === 1
-                    ? t('script.batch.preflight-heading.one', 'Batch preflight ({count} book):', {count: preflight.book_count})
-                    : t('script.batch.preflight-heading.many', 'Batch preflight ({count} books):', {count: preflight.book_count});
-                const approved = await showConfirm(
-                    preflightHeading + '\n' +
-                    t('script.batch.preflight-concurrency', 'Concurrency: {workers} (LM Studio loaded for {loaded})', {workers: preflight.workers, loaded: preflight.loaded_parallel}) + '\n' +
-                    t('script.batch.preflight-context', 'Context per worker: {tokens} tokens', {tokens: preflight.per_slot_context.toLocaleString()}) + '\n' +
-                    t('script.batch.preflight-largest', 'Largest predicted request: {tokens} tokens', {tokens: preflight.worst_request_tokens.toLocaleString()}) + '\n' +
-                    t('script.batch.preflight-scripts', 'Writing systems detected: {systems}', {systems: scripts.join(', ') || t('script.batch.preflight-none', 'none')}) + fallback + '\n\n' +
-                    t('script.batch.preflight-start', 'Start generation?'),
-                    {title: t('script.batch.start-title', 'Start batch generation?'), actionLabel: t('script.batch.start-action', 'Start generation'), danger: false});
-                if (!ensureCurrentQueue()) { return; }
-                if (!approved) {
-                    statusMsg.innerHTML = `<span class="text-muted">${t('script.batch.cancelled-after-preflight', 'Batch cancelled after preflight.')}</span>`;
-                    btn.disabled = false;
-                    pauseBtn.style.display = 'none';
-                    document.getElementById('btn-cancel-batch-script').style.display = 'none';
-                    return;
-                }
-
-                statusMsg.innerHTML = `<span class="text-info"><i class="fas fa-spinner fa-spin me-1"></i>${t('script.batch.processing', 'Processing…')}</span>`;
-                operation.phase = 'starting';
-                await API.post('/api/generate_script/batch/start', batchRequest);
-                started = true;
-                operation.phase = 'started';
-                pauseBtn.style.display = 'inline-block';
-                _pollScriptBatchLogs();
-                if (operation.cancelled) { await cancelBatchScript(); }
-            } catch (e) {
-                if (operation.phase === 'starting') {
-                    const refused = Number.isInteger(e.status) && e.status >= 400 && e.status < 500 && e.status !== 408;
-                    operation.phase = refused ? 'refused' : 'unconfirmed';
-                    statusMsg.innerHTML = refused
-                        ? `<span class="text-danger">${t('script.batch.start-refused', 'Batch start was refused. Review the error before trying again.')}</span>`
-                        : `<span class="text-warning">${t('safety.script.batch_start_unconfirmed', 'Batch start is unconfirmed. Checking task activity; generation may have started.')}</span>`;
-                    showActionError(t('script.batch.start-unconfirmed', 'Batch start was not confirmed'), e, t('script.batch.start-recovery', 'Check the batch task activity before starting another batch; work may still be running.'));
-                    if (!refused) {
-                        startUnconfirmed = true;
-                        _pollScriptBatchLogs();
-                        if (operation.cancelled) { await cancelBatchScript(); }
-                    }
-                } else if (!operation.cancelled) {
-                    statusMsg.innerHTML = `<span class="text-danger">${t('script.batch.prep-failed', 'Batch preparation failed before generation started. Review the error and try again.')}</span>`;
-                    showActionError(t('script.batch.start-failed', 'Failed to start batch'), e, t('script.batch.start-failed-recovery', 'Check the batch task state, selected books and Test Connection in Setup before starting another batch.'));
-                }
-            } finally {
-                if (scriptBatchStartOperation === operation) { scriptBatchStartOperation = null; }
-                if (!started && !startUnconfirmed) {
-                    btn.disabled = false;
-                    pauseBtn.style.display = 'none';
-                    document.getElementById('btn-cancel-batch-script').style.display = 'none';
-                    if (operation.cancelled && operation.phase === 'preparing') {
-                        statusMsg.innerHTML = `<span class="text-muted">${t('script.batch.cancelled-before-start', 'Batch cancelled before generation started.')}</span>`;
-                    }
-                }
-            }
-        }
-
-        loadExistingScriptUploads();
-
-        function _pollScriptBatchLogs() {
-            const logEl = document.getElementById('script-logs');
-            const renderLogs = createTaskLogRenderer(logEl);
-            // scriptBatchPoller is read elsewhere (pollLogs('script', ...)'s
-            // onDone callbacks) to decide whether the single-script Generate
-            // button should re-enable - it's a plain "is batch_script
-            // currently polling" flag, not the timer id; the actual poll
-            // loop is owned by _startPolling.
-            scriptBatchPoller = true;
-
-            _startPolling('batch_script', () => API.get('/api/status/batch_script', {timeoutMs: 10000}), {
-                doneCheck: state => !state.running,
-                onTick: state => {
-                    renderLogs(state);
-
-                    syncPauseButton('batch_script', state);
-                    // manual transport: a batch (its cast lists included) waits on
-                    // the user too; pollLogs does this for the single-book tasks
-                    renderManualRequest(state, 'batch_script');
-                    if (state.tasks) {
-                        state.tasks.forEach((taskStatus, i) => {
-                            const el = document.getElementById(`script-batch-status-${i}`);
-                            if (!el) { return; }
-                            const colours = { pending: 'secondary', running: 'primary', done: 'success', skipped: 'secondary', failed: 'danger', cancelled: 'warning' };
-                            el.innerHTML = `<span class="badge bg-${colours[taskStatus.status] || 'secondary'}">${escapeHtml(taskStatusLabel(taskStatus.status))}</span>`;
-                        });
-                    }
-                },
-                onDone: (state) => {
-                    scriptBatchPoller = null;
-                    clearScriptCancellation('batch_script');
-                    renderManualRequest({ running: false }, 'batch_script');
-                    _showTaskRecoveryPanel('script-batch-recovery-panel', 'batch_script', state,
-                        t('script.batch.recovery-hint', 'Inspect the log. If a failed book has a validated checkpoint, resume it from there.'));
-                    notifyJobDone('batch_script', '', 'finished', state);
-                    document.getElementById('btn-gen-script').disabled = false;
-                    document.getElementById('btn-pause-batch-script').style.display = 'none';
-                    document.getElementById('btn-cancel-batch-script').style.display = 'none';
-                    const tasks = state.tasks || [];
-                    const done = tasks.filter(task => task.status === 'done').length;
-                    const failed = tasks.filter(task => task.status === 'failed').length;
-                    const cancelled = tasks.filter(task => task.status === 'cancelled').length;
-                    // A collision skip never attempted the book, so count it separately.
-                    const skipped = tasks.filter(task => task.status === 'skipped').length;
-                    const tone = failed ? 'text-warning' : 'text-muted';
-                    const summary = failed
-                        ? t('script.batch.finished', 'Batch finished — {done} completed, {skipped} skipped, {failed} failed, {cancelled} cancelled. Failed books may have validated checkpoints.', {done, skipped, failed, cancelled})
-                        : t('script.batch.finished-clean', 'Batch finished — {done} completed, {skipped} skipped, {failed} failed, {cancelled} cancelled.', {done, skipped, failed, cancelled});
-                    document.getElementById('script-batch-status-msg').innerHTML =
-                        `<span class="${tone}">${escapeHtml(summary)}</span>`;
-                    loadSavedScripts();
-                }
-            });
-        }
-
         // --- Single review (with pause/cancel + character-name merging) ---
         function _isReviewDedupeChecked() {
             const cb = document.getElementById('review-dedupe-speakers');
@@ -654,91 +352,6 @@
             }
         }
 
-        // --- Shared helpers for saved-script checkbox pickers (Batch Review,
-        // Cast bulk-apply) so the fetch/render/sort logic isn't duplicated. ---
-
-        // Fetch /api/scripts into `containerId`'s picker, handing the result to
-        // `onLoaded` (which should store it and call the matching render function).
-        async function _loadScriptList(containerId, onLoaded) {
-            const container = document.getElementById(containerId);
-            const request = {};
-            container._scriptListRequest = request;
-            const isCurrent = () => container._scriptListRequest === request
-                && container === document.getElementById(containerId);
-            try {
-                const scripts = await API.get('/api/scripts');
-                if (!isCurrent()) { return; }
-                onLoaded(scripts);
-            } catch (e) {
-                if (!isCurrent()) { return; }
-                container.innerHTML = `<span class="text-danger small">${escapeHtml(getActionErrorMessage(t('script.saved.load-failed', 'Could not load saved scripts'), e, t('script.saved.load-recovery', 'Check that Alexandria is running, then refresh the saved-script list before choosing a book.')))}</span>`;
-            }
-        }
-
-        // Render `scripts` into a saved-script checkbox picker, preserving any
-        // checkboxes the user already ticked (re-rendering rebuilds the inputs,
-        // so capture selection first). `extra(i)` optionally renders trailing
-        // per-row markup (e.g. a status indicator).
-        function _renderScriptCheckboxList(items, { containerId, checkClass, idPrefix, extra,
-                                                     keyField = 'name', renderLabel, onchange,
-                                                     emptyMessage }) {
-            const container = document.getElementById(containerId);
-            if (!items.length) {
-                container.innerHTML = `<span class="text-muted small">${escapeHtml(emptyMessage ||
-                    t('script.saved.none', 'No saved scripts found. Generate or save scripts first.'))}</span>`;
-                return;
-            }
-            const checked = new Set(
-                Array.from(document.querySelectorAll(`.${checkClass}:checked`)).map(cb => cb.dataset.name)
-            );
-            container.innerHTML = items.map((item, i) => {
-                const key = item[keyField];
-                const label = renderLabel ? renderLabel(item)
-                    : `${escapeHtml(item.name)} ${item.has_voice_config ? `<span class="badge bg-info ms-1">${t('script.saved.voices-badge', 'voices')}</span>` : ''}`;
-                return `
-                <div class="form-check${extra ? ' d-flex align-items-center justify-content-between' : ''}">
-                    <div>
-                        <input class="form-check-input ${checkClass}" type="checkbox" id="${idPrefix}${i}" data-name="${escapeHtml(key)}"${onchange ? ` onchange="${onchange}"` : ''} ${checked.has(key) ? 'checked' : ''}>
-                        <label class="form-check-label small" for="${idPrefix}${i}">${label}</label>
-                    </div>
-                    ${extra ? extra(i) : ''}
-                </div>`;
-            }).join('');
-        }
-
-        // Shared by every checkbox-list picker's "Select all"/"Clear" pair
-        // (script-batch-uploads, review-batch, cast-bulk). `onchange` is
-        // optional - programmatically setting `.checked` doesn't fire a
-        // checkbox's own inline onchange handler, so callers that need a
-        // refresh after a bulk toggle (script-batch-uploads) pass one; the
-        // others don't need it, same as before this helper existed.
-        function _selectAllCheckboxes(checkClass, on, onchange) {
-            document.querySelectorAll(`.${checkClass}`).forEach(cb => { cb.checked = on; });
-            if (onchange) { onchange(); }
-        }
-
-        // Trailing number in a script name for numeric ("1→10") sorting,
-        // e.g. "arc_8_-_volume_37" → 37. Names without a number sort last.
-        function _getScriptVolumeNum(name) {
-            const m = String(name).match(/(\d+)(?!.*\d)/);
-            return m ? parseInt(m[1], 10) : Number.POSITIVE_INFINITY;
-        }
-
-        // Sort `list` (array of {name, ...}) in place per the A→Z / Z→A / 1→10 /
-        // 10→1 / Reverse sort buttons shared by the saved-script pickers.
-        function _sortScriptList(list, mode) {
-            if (!list.length) { return; }
-            const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-            const byNum  = (a, b) => _getScriptVolumeNum(a.name) - _getScriptVolumeNum(b.name) || byName(a, b);
-            switch (mode) {
-                case 'az':       list.sort(byName); break;
-                case 'za':       list.sort(byName).reverse(); break;
-                case 'num-asc':  list.sort(byNum); break;
-                case 'num-desc': list.sort(byNum).reverse(); break;
-                case 'reverse':  list.reverse(); break;
-            }
-        }
-
         async function loadReviewBatchScripts() {
             if (!document.getElementById('review-batch-list')) { return; }
             await _loadScriptList('review-batch-list', (scripts) => {
@@ -814,5 +427,118 @@
                 cancelBtn.style.display = 'none';
                 statusMsg.innerHTML = `<span class="text-danger">${escapeHtml(getActionErrorMessage(t('script.review.batch.start-unconfirmed', 'Batch review start was not confirmed'), e, t('script.review.batch.start-recovery', 'Check the batch review task state, selected books and Test Connection in Setup before starting again.')))}</span>`;
             }
+        }
+
+
+        // One-line "N changes: X text, Y speaker, ..." breakdown for a finished book's badge tooltip.
+        function _formatBookStats(stats) {
+            const changes = t('script.review.stats.changes', '{changes} changes: {text} text, {speaker} speaker, {instruct} instruct, +{added}/-{removed} entries', {changes: stats.total_changes, text: stats.text_changed, speaker: stats.speaker_changed, instruct: stats.instruct_changed, added: stats.entries_added, removed: stats.entries_removed});
+            let txt = stats.partial ? joinUiSentences([t('script.review.stats.partial', '(partial — not every pass completed)'), changes]) : changes;
+            if (stats.annotations_changed) { txt += t('script.review.stats.annotations', ', {count} annotation correction(s)', {count: stats.annotations_changed}); }
+            if (stats.narrators_merged) { txt += t('script.review.stats.narrators-merged', ', {count} narrators merged', {count: stats.narrators_merged}); }
+            if (stats.speakers_merged) { txt += t('script.review.stats.speakers-merged', ', {count} speakers merged', {count: stats.speakers_merged}); }
+            if (stats.batches_failed) { txt += t('script.review.stats.batches-failed', ', {count} batch(es) failed', {count: stats.batches_failed}); }
+            if (stats.batches_skipped_vram) { txt += t('script.review.stats.batches-skipped', ', {count} batch(es) skipped (VRAM)', {count: stats.batches_skipped_vram}); }
+            if (stats.accounting_warning) { txt += ` — ${stats.accounting_warning}`; }
+            return txt;
+        }
+
+        function _formatTotalsLine(label, totals) {
+            if (!totals || !totals.books_done) { return t('script.review.totals.none', '{label}: no books finished yet', {label}); }
+            let txt = t('script.review.totals.line', '{label}: {books} book(s), {changes} total change(s) ({text} text, {speaker} speaker, {instruct} instruct, +{added}/-{removed} entries)', {label, books: totals.books_done, changes: totals.total_changes, text: totals.text_changed, speaker: totals.speaker_changed, instruct: totals.instruct_changed, added: totals.entries_added, removed: totals.entries_removed});
+            if (totals.annotations_changed) { txt += t('script.review.stats.annotations', ', {count} annotation correction(s)', {count: totals.annotations_changed}); }
+            if (totals.batches_failed) { txt = joinUiSentences([txt, t('script.review.totals.batches-failed', '— {count} batch(es) failed', {count: totals.batches_failed})]); }
+            if (totals.accounting_warning) { txt += ` — ${totals.accounting_warning}`; }
+            return txt;
+        }
+
+        function _updateReviewBatchTotals(state) {
+            const el = document.getElementById('review-batch-totals');
+            if (!el) { return; }
+            const fwd = state.totals_fwd, bwd = state.totals_bwd;
+            const aliasesBwd = state.aliases_bwd || [];
+            if (!(fwd && fwd.books_done) && !(bwd && bwd.books_done) && !aliasesBwd.length) {
+                el.style.display = 'none';
+                return;
+            }
+            let html = '';
+            if (state.bidirectional) {
+                html += `<div>${escapeHtml(_formatTotalsLine(t('script.review.totals.forward', 'Forward pass'), fwd))}</div>`;
+                html += `<div>${escapeHtml(_formatTotalsLine(t('script.review.totals.backward', 'Backward pass (hindsight)'), bwd))}</div>`;
+            } else {
+                html += `<div>${escapeHtml(_formatTotalsLine(t('script.review.totals.all', 'Totals'), fwd))}</div>`;
+            }
+            if (aliasesBwd.length) {
+                html += `<div class="mt-1"><strong>${escapeHtml(t('script.review.totals.new-characters', 'New characters found on the backward pass ({count}):', {count: aliasesBwd.length}))}</strong></div>`;
+                html += '<ul class="mb-0 ps-3">' + aliasesBwd.map(a =>
+                    `<li>'${escapeHtml(a.variant)}' &rarr; '${escapeHtml(a.canonical)}' <span class="text-muted">(${escapeHtml(a.book)})</span></li>`
+                ).join('') + '</ul>';
+            }
+            el.innerHTML = html;
+            el.style.display = '';
+        }
+
+        function _showTaskRecoveryPanel(panelId, taskName, status, action) {
+            const panel = document.getElementById(panelId);
+            const logs = status?.logs || [];
+            const failed = isTaskFailed(status);
+            if (!panel) { return; }
+            panel.style.display = failed ? '' : 'none';
+            if (failed) {
+                const last = logs.filter(Boolean).slice(-1)[0] || t('script.task.unknown-error', 'Unknown {task} error', {task: getTaskLabel(taskName)});
+                panel.innerHTML = `${escapeHtml(t('script.task.stopped', '{task} stopped with an error: {log}.', {task: getTaskLabel(taskName), log: last}))} ` +
+                    `<a href="/api/logs/${encodeURIComponent(taskName)}?download=true" target="_blank" rel="noopener">${t('script.task.download-log', 'Download full log.')}</a> ${escapeHtml(action)}`;
+            }
+        }
+
+        function getBatchOutcome(items, expectedCount = items.length) {
+            const completed = items.filter(item => item.status === 'done').length;
+            const failed = items.filter(item => ['failed', 'error'].includes(item.status)).length;
+            const cancelled = items.filter(item => item.status === 'cancelled').length;
+            const unfinished = Math.max(0, expectedCount - completed - failed - cancelled);
+            return { completed, failed, cancelled, unfinished,
+                complete: expectedCount > 0 && completed === expectedCount };
+        }
+
+        function pollReviewBatch() {
+            const logEl = document.getElementById('script-logs');
+            const renderLogs = createTaskLogRenderer(logEl);
+            _startPolling('batch_review', () => API.get('/api/status/batch_review', {timeoutMs: 10000}), {
+                doneCheck: state => !state.running,
+                onTick: state => {
+                    renderLogs(state);
+                    syncPauseButton('batch_review', state);
+                    const colours = { pending: 'secondary', running: 'primary', done: 'success', incomplete: 'warning', failed: 'danger', cancelled: 'warning' };
+                    (state.tasks || []).forEach(taskStatus => {
+                        // Map by name (the list shows all scripts; only selected ones are tasks)
+                        const cb = document.querySelector(`.review-batch-check[data-name="${CSS.escape(taskStatus.name)}"]`);
+                        if (!cb) { return; }
+                        const el = document.getElementById(cb.id.replace('rb-check-', 'rb-status-'));
+                        if (el) {
+                            el.innerHTML = `<span class="badge bg-${colours[taskStatus.status] || 'secondary'}">${escapeHtml(taskStatusLabel(taskStatus.status))}</span>`;
+                            el.title = taskStatus.stats ? _formatBookStats(taskStatus.stats) : '';
+                            if (taskStatus.failure_message && typeof el.insertAdjacentText === 'function') {
+                                el.title = (el.title ? el.title + ' — ' : '') + taskStatus.failure_message;
+                                el.insertAdjacentText('beforeend', ' ' + taskStatus.failure_message);
+                            }
+                        }
+                    });
+                    _updateReviewBatchTotals(state);
+                },
+                onDone: (state) => {
+                    _showTaskRecoveryPanel('review-batch-recovery-panel', 'batch_review', state,
+                        t('script.review.batch.recovery-hint', 'Inspect the failed books and retry the batch.'));
+                    notifyJobDone('batch_review', '', 'finished', state);
+                    document.getElementById('btn-review-batch-start').disabled = false;
+                    refreshReviewRestart();
+                    document.getElementById('btn-pause-batch-review').style.display = 'none';
+                    document.getElementById('btn-cancel-batch-review').style.display = 'none';
+                    const outcome = getBatchOutcome(state.tasks || []);
+                    const stateLabel = outcome.complete ? t('script.review.batch.state.complete', 'complete') : state.status === 'cancelled' || outcome.cancelled ? t('script.review.batch.state.stopped', 'stopped') : t('script.review.batch.state.incomplete', 'incomplete');
+                    const tone = outcome.complete ? 'text-success' : 'text-warning';
+                    document.getElementById('review-batch-status-msg').innerHTML =
+                        `<span class="${tone}">${escapeHtml(t('script.review.batch.finished', 'Batch review {state}: {completed} completed, {failed} failed, {cancelled} cancelled, {unfinished} unfinished.', {state: stateLabel, completed: outcome.completed, failed: outcome.failed, cancelled: outcome.cancelled, unfinished: outcome.unfinished}))}</span>`;
+                }
+            });
         }
 

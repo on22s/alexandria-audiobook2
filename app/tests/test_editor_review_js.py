@@ -63,6 +63,7 @@ Object.assign(context, {
     setTimeout(callback, delay) { assert.equal(delay, 2000); poll = callback; return 1; },
     clearTimeout() {}, updateChunkRow() {}, _driftKey:JSON.stringify,
 });
+run(core.slice(core.indexOf('// --- Textured progress bars (#2042) ---'), core.indexOf('// --- End textured progress bars ---')));
 run(core.slice(core.indexOf('let editorIntegrityView ='), core.indexOf('async function refreshRuntimeEstimate(')));
 run(core.slice(core.indexOf('const pendingChunkEdits ='), core.indexOf('async function flushChunkEdits(')));
 run(core.slice(core.indexOf('function ensureChunkRefresh('), core.indexOf('window.toggleChunkExpand =')));

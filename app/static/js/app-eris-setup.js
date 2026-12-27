@@ -1,5 +1,59 @@
         // --- Setup Tab ---
 
+        // --- LLM model picker: ask the Base URL what it serves ---
+        let llmModelRequestSequence = 0;
+        async function refreshLlmModels() {
+            const hint = document.getElementById('llm-model-hint');
+            const list = document.getElementById('llm-model-options');
+            const baseUrl = document.getElementById('llm-url').value.trim();
+            const sequence = ++llmModelRequestSequence;
+            const mode = currentLlmMode;
+            let profile;
+            const isCurrent = () => {
+                if (sequence !== llmModelRequestSequence || mode !== currentLlmMode) { return false; }
+                try { return !profile || JSON.stringify(profile) === JSON.stringify(getEditedLlmProfile()); }
+                catch (e) { return false; }
+            };
+            if (!baseUrl) { hint.textContent = t('setup.llm.models.base-url-first', 'Set the Base URL first.'); return; }
+            hint.textContent = t('setup.llm.models.fetching', 'Fetching model list...');
+            try {
+                profile = getEditedLlmProfile();
+                const r = await API.post('/api/llm/models', profile);
+                if (!isCurrent()) { return; }
+                list.innerHTML = '';
+                (r.models || []).forEach(id => {
+                    const opt = document.createElement('option');
+                    opt.value = id;
+                    list.appendChild(opt);
+                });
+                if (r.error) {
+                    hint.textContent = t('setup.llm.models.error', 'Could not list models: {error}', {error: r.error});
+                } else if (pluralForm(r.models.length) === 'one') {
+                    hint.textContent = t('setup.llm.models.available-one', '{count} model available - start typing to pick one.', {count: r.models.length});
+                } else if (r.models.length) {
+                    hint.textContent = t('setup.llm.models.available', '{count} models available - start typing to pick one.', {count: r.models.length});
+                } else {
+                    hint.textContent = t('setup.llm.models.none', 'Server reports no models loaded.');
+                }
+            } catch (e) {
+                if (isCurrent()) { hint.textContent = t('setup.llm.models.error', 'Could not list models: {error}', {error: e.message}); }
+            }
+        }
+        function bindLlmModelPickerListeners() {
+            document.getElementById('llm-model-refresh').addEventListener('click', refreshLlmModels);
+            document.getElementById('llm-model').addEventListener('focus', () => {
+                if (!document.getElementById('llm-model-options').children.length) { refreshLlmModels(); }
+            });
+        }
+        function toggleLlmKeyVisibility() {
+            const input = document.getElementById('llm-key');
+            const button = document.getElementById('llm-key-toggle');
+            const visible = input.type === 'password';
+            input.type = visible ? 'text' : 'password';
+            button.textContent = visible ? t('setup.llm.key.hide', 'Hide key') : t('setup.llm.llm-key-toggle.button', 'Show key');
+            button.setAttribute('aria-pressed', String(visible));
+        }
+
         function toggleTTSMode() {
             window.applyTtsCapabilityGuidance?.();
         }
@@ -1064,6 +1118,11 @@
             'tp-pass1-format': 'three_pass_pass1_format',
             'tp-delivery-direction': 'three_pass_delivery_direction',
         };
+
+        // generation.chunk_size drives only the legacy generate_script.py CLI;
+        // the UI no longer shows it, but the saved value round-trips so the
+        // config stays valid for that path.
+        let legacyChunkSize = 3000;
         function applyGenerationSettings(g) {
             window.invalidateSetupPreview?.();
             document.getElementById('max-input-tokens').value = g.max_input_tokens ?? '';
@@ -1081,70 +1140,6 @@
             document.getElementById('tp-group-rule').checked = g.three_pass_group_rule === true;
             document.getElementById('cast-list-incremental').checked = g.cast_list_incremental === true;
             document.getElementById('tp-speaker-traits').checked = g.three_pass_speaker_traits === true;
-        }
-
-        let currentBookFilename = '';
-        window._bookSelectionEpoch = 0;
-        function applyCurrentBookFilename(filename) {
-            window.resetDocxPreview?.();
-            window.renderEpubExtractionReport?.(null);
-            window.retirePlaybackSequence?.();
-            window._selectedUploadIdentity = null;
-            currentBookFilename = typeof filename === 'string' ? filename : '';
-            window._scriptRecoveryBookEpoch = (window._scriptRecoveryBookEpoch || 0) + 1;
-            window._scriptRecoveryGeneration = (window._scriptRecoveryGeneration || 0) + 1;
-            window._scriptRecoveryPending = false;
-            window._scriptRecoveryConfirmed = null;
-            window._scriptRetryAction = null;
-            window._scriptRecoveryDetail = null;
-            const recoveryRetryBtn = document.getElementById('btn-retry-script');
-            if (recoveryRetryBtn) { recoveryRetryBtn.style.display = 'none'; }
-            const recoveryPanel = document.getElementById('script-recovery-panel');
-            if (recoveryPanel) { recoveryPanel.style.display = 'none'; recoveryPanel.innerHTML = ''; }
-            window.refreshScriptRetryToolbar?.();
-            const acceptedEpoch = window._bookSelectionEpoch;
-            Promise.resolve().then(() => {
-                if (window._bookSelectionEpoch === acceptedEpoch && !window._scriptRecoveryRunActive) {
-                    window.refreshScriptRecovery?.();
-                }
-            });
-            window.resetScriptIngestFacts?.();
-            window.renderPendingCount?.(null);
-            window.invalidateEditorIntegrity?.();
-            window.resetEditorReview?.();
-            window.resetPronunciationBook?.();
-            window.loadBracketRoles?.();
-            // A reloaded script can change even when its filename stays the same.
-            window.resetSpeakerLabelReview?.();
-            window.clearCharacterAliases?.();
-            window.resetCharacterRosterBook?.();
-            window.resetExportMasteringView?.(); window.resetExportQualityView?.(); window.resetAbsPreview?.();
-            window.resetEditorRepairPreview?.();
-            window.resetCalibreSourceView?.();
-            window.resetReadalongViews?.();
-            window.invalidateBookWorkspace?.();
-            window.resetSourceScopeBook?.();
-            window.resetM4bPublicationBook?.();
-            window.resetSingleVoiceBook?.();
-            window.resetTranslatedEditionBook?.();
-            window.refreshReviewRestart?.();
-        }
-        function enqueueBookSelection(request, action) {
-            const previous = window._existingUploadSelectionPending || Promise.resolve();
-            const pending = (async () => {
-                await previous.catch(() => {});
-                if (window._existingUploadSelectionRequest !== request) { return; }
-                return action();
-            })();
-            window._existingUploadSelectionPending = pending;
-            const clearPending = () => {
-                if (window._existingUploadSelectionPending === pending) { window._existingUploadSelectionPending = null; }
-            };
-            pending.then(clearPending, clearPending);
-            return pending;
-        }
-        function getCurrentBookName(fallback = 'book') {
-            return currentBookFilename.trim().replace(/\.[^.]+$/, '') || fallback;
         }
 
         let promptDefaultsLoadPending = false;
