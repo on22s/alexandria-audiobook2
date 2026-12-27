@@ -2,7 +2,8 @@
 import json
 import unittest
 
-from generate_script import LLMGenParams, _build_retry_feedback_message, process_chunk
+from generate_script import LLMGenParams, process_chunk
+from badigadi_llm import _build_retry_feedback_message
 from tests.test_two_step import CHUNK, FREEFORM_REPLY, FULL_JSON, _ScriptedClient, run_two_step
 
 

@@ -20,6 +20,10 @@ import review_script as review
 import cliff_speaker_dedupe
 from tests.test_support import skip_unless_symlink
 from tests.frontend_source import build_frontend_js_dir
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 def _cfg(values):
@@ -545,7 +549,7 @@ class ChosenVoiceTests(unittest.TestCase):
                                     "wait_for_vram_headroom": True, "ensure_cached_or_benchmarked_concurrency": 1,
                                     "dedupe_speakers": review.DedupeResult({"Al": "Alice"}, 1, [(1, "speaker", "Alice")])}.items():
                     stack.enter_context(unittest.mock.patch.object(review, name, return_value=value))
-                stack.enter_context(unittest.mock.patch("generate_script.get_response_log_path", return_value=folder + "/response.log"))
+                stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=folder + "/response.log"))
                 stack.enter_context(unittest.mock.patch("sys.argv", ["review", "--input", str(script), "--dedupe-speakers", "--alias-registry", str(aliases),
                                                                      "--remap-voice-config", str(voices)]))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))

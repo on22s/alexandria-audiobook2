@@ -17,6 +17,10 @@ import generate_personas as personas
 import elinalise_advanced_personas
 import generate_script as gs
 from benchmark_fixtures import build_persona_generation_manifest
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 if os.environ.get('PERSONA_BENCHMARK_SOURCE'):
     spec = importlib.util.spec_from_file_location('saved_persona_benchmark', os.environ['PERSONA_BENCHMARK_SOURCE'])
@@ -50,7 +54,7 @@ class PersonaBenchmarkIsolationTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp, \
                  patch.object(elinalise_advanced_personas, '_discover_batch_characters',side_effect=discover), \
-                 patch.object(gs,'get_response_log_path',side_effect=lambda *args,**kwargs:str(Path(tmp)/f'{threading.get_ident()}.log')), \
+                 patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda *args,**kwargs:str(Path(tmp)/f'{threading.get_ident()}.log')), \
                  ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(run,fixtures))
             for fixture,result in zip(fixtures,results):

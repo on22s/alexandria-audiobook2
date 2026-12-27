@@ -24,6 +24,9 @@ from tests.three_pass_family import THREE_PASS_FAMILY
 import sylphiette_segment_cut_plan
 import sylphiette_segment_step
 import sylphiette_three_pass_preflight
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 
 def _synthetic_mixed_dialogue_book(speakers, unquoted_run, rounds):
@@ -2068,7 +2071,7 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
             lambda _u, _n: [{"type": "NARRATOR", "text": self.CHUNK}]
         )
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(gs, "get_response_log_path", side_effect=lambda name: str(Path(tmp) / name)), \
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), \
              patch_family(THREE_PASS_FAMILY, "attribute_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK}]), \
              patch_family(THREE_PASS_FAMILY, "instruct_batch", return_value=[{"speaker": "NARRATOR", "text": self.CHUNK, "instruct": "Calm."}]), \
              contextlib.redirect_stdout(io.StringIO()):

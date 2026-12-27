@@ -397,7 +397,7 @@ class FrontendTests(unittest.TestCase):
         html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
         js = _read_frontend_source()
         pipeline = (Path(__file__).resolve().parent.parent / "three_pass_generate.py").read_text(encoding="utf-8")
-        retry = (Path(__file__).resolve().parent.parent / "generate_script.py").read_text(encoding="utf-8")
+        retry = (Path(__file__).resolve().parent.parent / "badigadi_llm.py").read_text(encoding="utf-8")
         self.assertIn('id="script-activity"', html)
         self.assertIn("function renderActivity(", js)
         self.assertEqual({"script", "review", "nicknames", "cast_list"},

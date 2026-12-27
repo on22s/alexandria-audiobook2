@@ -13,6 +13,8 @@ import three_pass_generate as tp
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+import badigadi_llm
+import generate_script
 
 
 class RequestBudgetTests(unittest.TestCase):
@@ -127,7 +129,7 @@ class RequestBudgetTests(unittest.TestCase):
         source='The gardener watered the flowers beside the wall.'
         entries=[{'speaker':'NARRATOR','text':source,'instruct':'Neutral.'}]
         params=LLMGenParams(max_input_tokens=10000)
-        with patch.object(gs,'call_llm_for_entries',return_value=entries):
+        with patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', return_value=entries):
             result=gs.process_chunk(None,'fixture',source,1,1,params)
         self.assertEqual(entries,result)
 

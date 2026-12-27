@@ -46,6 +46,7 @@ def main():
     args = parser.parse_args()
 
     from openai import OpenAI
+    import badigadi_llm
     import generate_script
     from chunk_quality import validate_chunk_quality
     from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT
@@ -86,7 +87,7 @@ def main():
                 client, llm.get("model_name"), source, args.chunk, len(chunks),
                 params, attempt_observer=attempts.append)
         else:
-            context = generate_script._build_chunk_context(
+            context = badigadi_llm._build_chunk_context(
                 args.chunk, len(chunks), None)
             entries = generate_script.call_llm_for_entries(
                 client, llm.get("model_name"), DEFAULT_SYSTEM_PROMPT,

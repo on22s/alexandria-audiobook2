@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from dataclasses import replace
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
@@ -17,6 +18,9 @@ from lmstudio_settings import TokenBudgetError
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
 import sylphiette_segment_step
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 
 class SegmentOutputBudgetTests(unittest.TestCase):
@@ -24,10 +28,9 @@ class SegmentOutputBudgetTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.logs = Path(temporary.name)
-        redirect = patch.object(gs, "get_response_log_path",
-                                return_value=str(self.logs / "responses.log"))
-        redirect.start()
-        self.addCleanup(redirect.stop)
+        stack = ExitStack()
+        stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(self.logs / "responses.log")))
+        self.addCleanup(stack.close)
         self.source = "\n".join(f"Leaf{i} grows." for i in range(140))
         self.entries = [{"type": "NARRATOR", "text": line}
                         for line in self.source.splitlines()]

@@ -23,6 +23,11 @@ from hypothesis import example, given, strategies as st
 
 import generate_script as gs
 from tests import hypothesis_profile
+import badigadi_json_repair
+import badigadi_llm
+import badigadi_artifacts
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 PY310_DEPTH = 1500
 # Python 3.14 checks remaining C stack (~8 MB) instead of sys.getrecursionlimit().
@@ -136,14 +141,14 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
         for depth in REFUSED_REPLY_DEPTHS:
             with self.subTest(depth=depth):
                 deep_obj = _make_deep_object_text(depth)
-                extracted = gs._extract_valid_json_objects(deep_obj)
+                extracted = badigadi_json_repair._extract_valid_json_objects(deep_obj)
                 salvaged = gs.salvage_json_entries(deep_obj)
                 self.assertEqual([], extracted)
                 self.assertIsNone(salvaged)
 
                 # All-or-nothing: a valid object followed by a deep object returns [].
                 mixed = '{"speaker":"ALICE","text":"Hello."} ' + deep_obj
-                mixed_extracted = gs._extract_valid_json_objects(mixed)
+                mixed_extracted = badigadi_json_repair._extract_valid_json_objects(mixed)
                 self.assertEqual([], mixed_extracted)
                 self.assertIsNone(gs.salvage_json_entries(mixed))
 
@@ -252,7 +257,7 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
 
         # Large escaped string scans linearly in O(1) extra memory without regex backtracking.
         big_escaped = '{"t":"' + '\\"' * 200_000 + '"}'
-        self.assertFalse(gs._json_text_nesting_exceeds(big_escaped, gs.MAX_REPLY_JSON_DEPTH))
+        self.assertFalse(badigadi_json_repair._json_text_nesting_exceeds(big_escaped, gs.MAX_REPLY_JSON_DEPTH))
         self.assertEqual(200_000, len(gs.load_reply_json(big_escaped)["t"]))
 
     def test_process_chunk_retries_leading_deep_array_with_comma_glitches(self):
@@ -553,12 +558,12 @@ class TransformMetadataAndHelpersRecursionSafetyTests(unittest.TestCase):
         quality = {
             "findings": [{"code": "custom_deep_issue", "detail": _make_deep_list(CROSS_VERSION_DEPTH)}]
         }
-        self.assertEqual("findings: custom_deep_issue", gs._build_retry_feedback_message(quality))
+        self.assertEqual("findings: custom_deep_issue", badigadi_llm._build_retry_feedback_message(quality))
 
     def test_build_chunk_context_maps_recursion_error_to_value_error(self):
         deep_entry = {"speaker": "ALICE", "text": "Hi.", "meta": _make_deep_list(CROSS_VERSION_DEPTH)}
         with self.assertRaises(ValueError):
-            gs._build_chunk_context(2, 3, [deep_entry])
+            badigadi_llm._build_chunk_context(2, 3, [deep_entry])
 
     def test_publish_completed_generation_maps_recursion_error_to_value_error(self):
         with tempfile.TemporaryDirectory(prefix="aa2_gs_pub_") as tmp_dir:
@@ -612,12 +617,12 @@ class TransformMetadataAndHelpersRecursionSafetyTests(unittest.TestCase):
             saved_dir = root / "scripts"
             saved_dir.mkdir()
             saved_output = saved_dir / "saved.json"
-            with patch.object(gs, "atomic_json_write", side_effect=RecursionError("deep entries")):
+            with patch_family((badigadi_artifacts, generate_script), 'atomic_json_write', side_effect=RecursionError("deep entries")):
                 with self.assertRaisesRegex(ValueError, "entries exceed maximum JSON nesting depth"):
                     gs.publish_completed_generation(
                         str(saved_output), valid_entries, valid_manifest,
                         str(input_path), input_sha, data_dir=str(root))
-            with patch.object(gs, "save_generation_quality_manifest", side_effect=RecursionError("deep manifest")):
+            with patch_family((badigadi_artifacts, generate_script), 'save_generation_quality_manifest', side_effect=RecursionError("deep manifest")):
                 with self.assertRaisesRegex(ValueError, "manifest exceeds maximum JSON nesting depth"):
                     gs.publish_completed_generation(
                         str(saved_output), valid_entries, valid_manifest,
@@ -692,7 +697,7 @@ class LLMJsonSafetyPropertyTests(unittest.TestCase):
             self.assertIsInstance(provenance, dict)
             repaired = gs.repair_json_array(payload)
             self.assertTrue(repaired is None or isinstance(repaired, list))
-            objects = gs._extract_valid_json_objects(payload)
+            objects = badigadi_json_repair._extract_valid_json_objects(payload)
             self.assertIsInstance(objects, list)
             salvaged = gs.salvage_json_entries(payload)
             self.assertTrue(salvaged is None or isinstance(salvaged, list))

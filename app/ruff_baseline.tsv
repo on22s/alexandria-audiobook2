@@ -52,6 +52,7 @@ app/audiobookshelf_delivery.py	BLE001	aa853fe32f7c5bd5	get_library_items - Best-
 app/audiobookshelf_delivery.py	BLE001	023dca4ab2cd0597	send_preview - Boundary reports failure or records an unavailable result.
 app/audiobookshelf_delivery.py	S110	60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf	_download_candidate_digest, _fetch_item_detail, _post_snapshot, _read_json_limited, get_libraries - Best-effort cleanup preserves the primary outcome.
 app/audiobookshelf_delivery.py	S110	7c4a99582b096ae4	get_library_items - Best-effort cleanup preserves the primary outcome.
+app/badigadi_llm.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/benchmark_runner.py	B905	a36eaa5868d83685 a36eaa5868d83685	Preserve zip truncation until input lengths are checked.
 app/benchmark_runner.py	BLE001	4c12f35b2130f7df 4c12f35b2130f7df	_measure_llm_network_rtt, _rtt_probe_seconds - Optional network measurement uses a missing value.
 app/benchmark_worker_protocol.py	BLE001	22a825fcbe4edb5e	emit_benchmark_worker_result - Boundary reports failure or records an unavailable result.
@@ -371,7 +372,6 @@ app/geese_export_journals.py	B904	d3cd3b508ff30ba9	Preserve exception chains and
 app/geese_export_publish.py	BLE001	daaa6f3b0f718c87	publish_export_with_receipt - Recovery failure leaves publication unconfirmed.
 app/generate_personas.py	B023	7799b4b0a5b6d607	Keep loop closure binding pending a lifetime review.
 app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
-app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
 app/ghislaine_book_exchange.py	BLE001	f986ec2b8a0bd440	holds - Failure denies a match or access.
 app/ghislaine_book_path_identity.py	B905	d7f71d84e2f75389 80c442860bb89490 80c442860bb89490	Preserve zip truncation until input lengths are checked.

@@ -13,6 +13,10 @@ from openai import OpenAI
 import generate_script as gs
 from llm_provider import FailoverClient
 import three_pass_generate as tp
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class OrderedIndexSchemaTests(unittest.TestCase):
@@ -46,11 +50,9 @@ class OrderedIndexSchemaTests(unittest.TestCase):
         # Negotiation fixtures explicitly opt in; default fixtures exercise the
         # unpatched production selector on every native retry.
         selector = gs.get_response_format
-        explicit_positional = (patch.object(gs, 'get_response_format',
-            side_effect=lambda params, client, *, portable=False: selector(
+        explicit_positional = (patch_family((badigadi_llm, generate_script), 'get_response_format', side_effect=lambda params, client, *, portable=False: selector(
                 params, client, portable=portable)) if positional else nullcontext())
-        with explicit_positional, tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
-                side_effect=lambda name: os.path.join(tmp, name)):
+        with explicit_positional, tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: os.path.join(tmp, name)):
             return tp.attribute_batch(client, 'fixture', deepcopy(self.frozen), params,
                 ['ALICE', 'BOB'], max_retries=retries,
                 attempt_observer=attempts.append if attempts is not None else None)

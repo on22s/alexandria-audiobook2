@@ -17,6 +17,8 @@ from tests import test_generation_model_binding as fixtures
 from tests.test_support import write_three_pass_completion_manifest
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
+import badigadi_llm
+import generate_script
 
 CONFIG = {'llm_mode': 'local', 'llm_local': {'model_name': 'fixture', 'base_url': 'http://fixture/v1'},
           'generation': {'max_tokens': 4096}}
@@ -61,7 +63,7 @@ class ActiveScriptChunkRetirementTests(unittest.TestCase):
              patch.object(gs, 'ensure_ideal_settings',
                           return_value=(False, {'context_length': 8192, 'parallel': 1}, 'fixture')), \
              patch('llm_provider.make_llm_client', return_value=SimpleNamespace()), \
-             patch.object(gs, 'process_chunk_adaptively', side_effect=work), \
+             patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=work), \
              patch.object(gs, 'passes_final_generation_gate', return_value=quality_ok), \
              contextlib.redirect_stdout(io.StringIO()):
             if quality_ok:

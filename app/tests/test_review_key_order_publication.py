@@ -19,6 +19,9 @@ from literal_policy import SCRIPT_POLICY_KEY, bind_literal_policy
 from tests.test_pass_boundary_retry_regressions import client_for
 from tests import test_review_source_spans as spans
 from utils import atomic_json_write, file_lock
+import badigadi_artifacts
+import badigadi_llm
+from tests.refactor_patch_helpers import patch_family
 
 
 def write(path, thing):
@@ -47,8 +50,7 @@ class ReviewKeyOrderPublicationTests(unittest.TestCase):
         argv = ['review_script.py', '--input', str(src), '--output', str(out), *flags]
         with spans.ReviewSourceSpanTests().cli(str(root), client, script=src), \
                 patch.object(review.sys, 'argv', argv), \
-                patch.object(generate_script, 'get_response_log_path',
-                             return_value=str(Path(root) / 'responses.log')), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(root) / 'responses.log')), \
                 redirect_stdout(io.StringIO()):
             review.main()
         return len(calls)
@@ -162,8 +164,7 @@ class ReviewKeyOrderPublicationTests(unittest.TestCase):
                 return original(**request)
             client.chat.completions.create = writer
             with spans.ReviewSourceSpanTests().cli(str(root), client, script=src), \
-                    patch.object(generate_script, 'get_response_log_path',
-                                 return_value=str(root / 'responses.log')), \
+                    patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(root / 'responses.log')), \
                     redirect_stdout(io.StringIO()):
                 with self.assertRaises(ValueError):
                     review.main()

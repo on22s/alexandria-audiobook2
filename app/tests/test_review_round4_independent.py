@@ -16,6 +16,9 @@ from completed_review_receipt import get_review_progress_paths, get_review_entri
 from tests.test_pass_boundary_retry_regressions import client_for
 from tests import test_review_source_spans as spans
 from utils import atomic_json_write, file_lock
+import badigadi_artifacts
+import badigadi_llm
+from tests.refactor_patch_helpers import patch_family
 
 HERE = Path(__file__).resolve().parent
 LAYOUTS = list(itertools.permutations(['text','speaker','instruct','custom']))
@@ -64,7 +67,7 @@ class Independent(unittest.TestCase):
             return answer
         with spans.ReviewSourceSpanTests().cli(str(self.root), client) as log, contextlib.ExitStack() as hooks:
             hooks.enter_context(patch.object(rev.sys, 'argv', ['review', '--input', str(self.src), '--output', str(self.out), *options]))
-            hooks.enter_context(patch.object(generate_script, 'get_response_log_path', return_value=str(self.root/'responses.log')))
+            hooks.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(self.root/'responses.log')))
             if on_match:
                 hooks.enter_context(patch.object(rev,'get_reusable_review_completion',side_effect=matched))
             try:

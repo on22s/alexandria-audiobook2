@@ -21,6 +21,9 @@ from take_retention import make_retained_take
 from tests.test_generation_model_binding import config
 from tests.test_support import write_three_pass_completion_manifest
 import three_pass_generate as three
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 MODES = ('app', 'review', 'single', 'three', 'batch')
@@ -117,8 +120,8 @@ class PublicationTests(unittest.TestCase):
              patch.object(module, 'ensure_ideal_settings',
                           return_value=(False, {'context_length': 32768, 'parallel': 1}, 'fixture')), \
              patch('llm_provider.make_llm_client', return_value=SimpleNamespace()), \
-             patch.object(single, 'process_chunk_adaptively', return_value=(entries, False)), \
-             patch.object(single, 'validate_chunk_quality', return_value={'passed': True}), \
+             patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', return_value=(entries, False)), \
+             patch_family((badigadi_llm, generate_script), 'validate_chunk_quality', return_value={'passed': True}), \
              patch.object(single, 'build_final_generation_repair',
                           return_value=dict(entries=entries, unresolved=[], changes=[])), \
              patch.object(single, 'apply_dialogue_map', return_value=dict(entries=entries, convention=None)), \

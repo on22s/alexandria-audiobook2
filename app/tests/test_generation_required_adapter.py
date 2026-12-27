@@ -10,6 +10,10 @@ from unittest.mock import patch
 
 from attribution_adapter import AdapterError
 import generate_script as generation
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class ClientBoundaryReached(RuntimeError):
@@ -41,7 +45,7 @@ class RequiredGenerationAdapterTests(unittest.TestCase):
                       for path in root.rglob('*') if path.is_file()}
             stack.enter_context(patch.object(generation.sys, 'argv', [
                 'generate_script.py', str(source), '--output', str(output)]))
-            stack.enter_context(patch.object(generation, 'get_runtime_data_dir', return_value=directory))
+            stack.enter_context(patch_family((badigadi_artifacts, generate_script), 'get_runtime_data_dir', return_value=directory))
             stack.enter_context(patch.object(generation, 'load_app_config', return_value=config))
             stack.enter_context(patch('attribution_adapter.served_adapters', return_value=served,
                                       side_effect=probe_error))
@@ -49,7 +53,7 @@ class RequiredGenerationAdapterTests(unittest.TestCase):
                 return_value=(True, {}, 'Synthetic settings boundary')))
             client = stack.enter_context(patch.object(generation, 'make_run_client',
                 side_effect=ClientBoundaryReached('No model requests allowed')))
-            work = stack.enter_context(patch.object(generation, 'process_chunk'))
+            work = stack.enter_context(patch_family((badigadi_llm, generate_script), 'process_chunk'))
             log = io.StringIO()
             error = None
             with contextlib.redirect_stdout(log):

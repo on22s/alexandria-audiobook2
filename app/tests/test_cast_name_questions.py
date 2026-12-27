@@ -21,6 +21,10 @@ from speaker_identity import get_speaker_identity_key
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_cast_chance_joins import write_passage
 from tests.test_incremental_cast import Client
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 GUARD, CROWD, TALL = "THE GUARD", "A MAN IN THE CROWD", "THE TALL MAN"
 JOINED = "only a description joins the two names"
@@ -71,7 +75,7 @@ class NameQuestionTests(unittest.TestCase):
             parts = [f"Window {index}. {text}\n\n" for index in range(len(windows))]
             source.write_text("".join(parts), encoding="utf-8")
             self.log, self.responses = io.StringIO(), Path(directory) / "responses.log"
-            with patch("generate_script.get_response_log_path", return_value=str(self.responses)):
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(self.responses)):
                 self.code = inc_fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, "--incremental", "--source-chars", str(len(parts[0])),
                     "--no-strip-front-matter", output=self.log, **options)

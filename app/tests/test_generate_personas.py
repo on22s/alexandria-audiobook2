@@ -32,6 +32,11 @@ from hypothesis import strategies as st
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
+
 from elinalise_speaker_aliases import _resolve_to_canonical, _token_jaccard
 from generate_personas import (get_exact_alias_match,
                                honorifics_are_distinguishing,
@@ -67,7 +72,7 @@ class NormalizationTest(unittest.TestCase):
         records = []
         with tempfile.TemporaryDirectory() as tmp:
             log_path = Path(tmp) / "persona_responses.log"
-            with patch.object(gs, "get_response_log_path", return_value=str(log_path)) as log:
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(log_path)) as log:
                 result = gs.call_llm_for_object(
                     client, "test-model", "Return a persona object.", "NARRATOR",
                     gs.LLMGenParams(), label="PERSONA NARRATOR",
