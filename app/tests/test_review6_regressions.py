@@ -23,6 +23,8 @@ import three_pass_generate as worker
 from llm_provider import FailoverClient, make_run_client
 from utils import atomic_json_write
 
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.test_recovery_validation_matrix import (
     SOURCE, _Harness, _config, _digest, _factory, _payloads, script)
 from tests.test_support import intercept_book_publications
@@ -251,7 +253,7 @@ class Review6Regressions(unittest.TestCase):
         config['llm']['context_length'] = 32768
         h = _Harness({'case': 'context'}, config=config)
         self.addCleanup(h.close)
-        with patch.object(script, 'get_planned_request_context',
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_planned_request_context',
                           return_value={'known': True, 'context': 2048, 'parallel': 1}):
             command, _, _, receipt = h.admit()
         seen = {}
@@ -291,7 +293,7 @@ class Review6Regressions(unittest.TestCase):
                         guard()
                     return original(*args, **kwargs)
                 before = self._protected(h)
-                with patch.object(script, 'apply_book_state_locked', side_effect=racing):
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_book_state_locked', side_effect=racing):
                     _route(h, 'post', 'skip', {}, status=409)
                 h.states['script']['running'] = False
                 self.assertEqual(before, self._protected(h))
