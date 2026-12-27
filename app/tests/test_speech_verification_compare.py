@@ -761,6 +761,47 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(SpeechComparisonUnavailable,'comparison_limit'):
             locate('a|b '+'c '*1024,'a b '+'d '*1024,dropped)
 
+    def test_preparation_preserves_only_recorded_separator_gaps(self):
+        from speech_policy import SCENE_BREAK_CHARS
+        locate=comparison_module.get_reading_break_positions
+        for sign in (*sorted(SCENE_BREAK_CHARS),'†','‡','☆☆','🦋🦋','❤️❤️','⭐️⭐️','❤⭐️',
+                     '★\u00ad☆','🦋\u2060🦋','★~☆'):
+            with self.subTest(sign=sign):
+                source=f'Five million{sign}British pounds.'
+                prepared=get_speech_normalization(source)
+                self.assertEqual((2,),locate(source,prepared['text'],prepared['transformations']))
+                self.assertEqual((),locate(source,prepared['text'],[]))
+        for source,positions in (
+                ('Five†million·British‡pounds|today.',(1,2,3,4)),
+                ('♪ Five mil~lion†British pounds ♪',(2,)),
+                ('Five mil\u00adlion‡British pounds.',(2,)),
+                ('Five million~ British pounds.',()),
+                ('Five million *British* _pounds_ today.',()),
+                ('*Five* million _British_ pounds·today.',(4,)),
+                ('Five million *** british pounds.',(2,)),
+                ('Five million _ _ _ british pounds.',(2,)),
+                ('Five million,*** british pounds.',(2,)),
+                ('Five million ❤ British pounds.',()),
+                ('Five million ❤️ heart pounds·today.',(5,)),
+                ('They sang one more ❤️ heart.',()),
+                ('Five million & British pounds.',()),
+                ('She paid CAD$5.50 on 12/31/2020.',()),
+                ('Copyright © five million British pounds.',())):
+            with self.subTest(source=source):
+                prepared=get_speech_normalization(source)
+                self.assertEqual(positions,locate(source,prepared['text'],prepared['transformations']))
+        scene=[dict(type='structural_break')]
+        self.assertEqual((),locate(None,'a b',[]))
+        self.assertEqual((),locate('a†b','a b',[dict(type='dropped_reference_mark',symbol='‡')]))
+        self.assertEqual((),locate('a·b','a b',[dict(type='collapsed_spacing')]))
+        self.assertEqual((),locate('a|b','a b',scene))
+        self.assertEqual((),locate('a *b* _c_','a b c',scene))
+        self.assertEqual((),locate('a·b','c d',scene))
+        # An unrelated sign or an unchanged token sequence needs no alignment grid.
+        self.assertEqual((),locate('a '*(MAX_TOKENS+1),'a',scene))
+        self.assertEqual((),locate('·'+'a '*1024,'b '*1024,scene))
+        self.assertEqual((1,),locate('a·'+'a '*1023,'a '*1024,scene))
+
     def test_internal_checks_keep_the_short_line_and_uncertain_number_limits(self):
         for expected, heard, regions in [
                 ('Close the old garden gate.','Close the old banana garden gate.',0),
@@ -1087,6 +1128,26 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(mark=st.sampled_from(('·','•','‣','∙','■')),
+           prefix=st.sampled_from(('', 'She had paid $5.50. ',
+                                   'She had counted five million British pounds. ')))
+    @example(mark='·',prefix='')
+    @example(mark='•',prefix='She had paid $5.50. ')
+    def test_prepared_inline_scene_sign_keeps_the_later_unit_deletion_material(self,mark,prefix):
+        frame=prefix+'The guide collected five million{}British pounds filled the sack.'
+        heard=get_speech_normalization(
+            prefix+'The guide collected £five million. Filled the sack.')['text']
+        for separator,material in ((mark,True),(' ',False)):
+            source=frame.format(separator)
+            prepared=get_speech_normalization(source)
+            self.assertEqual(get_speech_normalization(frame.format(' '))['text'],prepared['text'])
+            positions=comparison_module.get_reading_break_positions(
+                source,prepared['text'],prepared['transformations'])
+            result=get_speech_comparison(prepared['text'],heard,reading_break_positions=positions)
+            regions=get_corroborated_regions(result,result)
+            self.assertEqual([['british','pounds']] if material else [],
+                             [region['expected_tokens'] for region in regions])
+
     @given(mark=st.characters(categories=('Po','Pd','Sm')).filter(
         lambda char: char not in ",，،、'#"))
     @example(mark='⸺')

@@ -39,7 +39,7 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                                        [primary, confirmation if confirmation is not None else primary]]
         return verify_finished_speech(self.audio, text, 'English', {}, {})
 
-    def test_render_keeps_dropped_pipe_breaks_through_both_verifier_passes(self):
+    def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
         if not is_close_owned_cpu_asr_supported(): return
         import hashlib
         from project import ProjectManager
@@ -60,11 +60,21 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         for source, prepared, missing in (
                 (plain, True, False),
                 (plain.replace('guide collected','guide|collected'), True, False),
+                (plain.replace('guide collected','guide·collected'), True, False),
                 (plain.replace('million British','million | British'), False, True),
                 (plain.replace('million British','million|British'), False, True),
                 (plain.replace('million British','million | British'), True, True),
                 (plain.replace('million British','million|British'), True, True),
-                (plain.replace('British pounds','British|pounds'), True, True)):
+                (plain.replace('British pounds','British|pounds'), True, True),
+                (plain.replace('million British','million·British'), True, True),
+                (plain.replace('million British','million•British'), True, True),
+                (plain.replace('British pounds','British‣pounds'), True, True),
+                (plain.replace('million British','million†British'), True, True),
+                (plain.replace('British pounds','British ‡ pounds'), True, True),
+                (plain.replace('million British','million⭐️⭐️British'), True, True),
+                (plain.replace('British pounds','British *** pounds'), True, True),
+                (plain.replace('British pounds','British ___ pounds'), True, True),
+                (plain.replace('guide collected','guide†collected'), True, False)):
             with self.subTest(source=source, prepared=prepared):
                 preparation = get_speech_normalization(source) if prepared else {'text':source}
                 text = preparation['text']

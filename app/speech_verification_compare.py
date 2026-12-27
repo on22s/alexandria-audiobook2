@@ -7,6 +7,7 @@ import unicodedata
 
 from silent_word_characters import map_word_boundaries_to_spaces, remove_silent_word_characters
 from speech_numbers import _SPOKEN_CURRENCIES
+from speech_policy import SCENE_BREAK_CHARS, SCENE_BREAK_MARKER, _ROW_OR_HEART_RE, extract_delivery_cues, get_divider_text
 from word_timing import get_word_tokens
 
 # Exact word-boundary resplit and internal repeated/dropped/junk candidate checks
@@ -263,13 +264,11 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
     amount = _get_currency_amount_start(text, rows, index)
     if amount is None:
         return None
-    # Token offsets refer to the original text, including silent characters.
     end = rows[amount - 1][2] if amount else 0
     gap = map_word_boundaries_to_spaces(remove_silent_word_characters(text[end:rows[amount][1]]))
     prefix = gap.rstrip()
     symbol = prefix[-1:]
-    # Check both renderings of the amount, up to the last spoken unit.
-    # Do not include punctuation before the amount or after the unit.
+    # Walk back over just the aligned amount, skipping transcript notes.
     begin = first
     for pos in reversed(range(amount, index)):
         prior = begin - 1
@@ -278,8 +277,7 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
         if prior < 0 or unit_rows[prior][0] != rows[pos][0]:
             break
         begin = prior
-    # The original chunk may have contained a separator that became a space
-    # before synthesis. Only use breaks internal to the authored reading.
+    # A separator lost during preparation counts only inside the authored reading.
     left, right = (amount, index) if transcript_notes is not None else (begin, last + 1)
     written = remove_silent_word_characters(text[rows[amount][1]:rows[index - 1][2]])
     split = (any(left < pos < right for pos in reading_break_positions)
@@ -296,8 +294,7 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
                 return 'unknown_dollar_prefix'
             if not name or named_dollar.casefold() == name:
                 return reading
-        # ASR may omit a qualifier when it writes a bare dollar sign. An
-        # inserted qualifier must have a corresponding code in the source.
+        # Only ASR may omit the qualifier when writing a bare dollar sign.
         elif not name or (transcript_notes is None and name in _DOLLAR_NAMES):
             return reading
     if symbol == '£' and words[-1] in ('pound', 'pounds') and name in ('', 'british'):
@@ -439,22 +436,31 @@ def get_comparison_tokens(text):
 
 
 def get_reading_break_positions(source_text, actual_text, transformations):
-    """Project dropped symbols only where both neighboring words still align."""
-    dropped = {char for change in transformations if change.get('type') == 'dropped_unspeakable'
-               for char in change['symbols'] if _has_reading_break(char, 0, 1)}
-    if not dropped:
+    """Project separators between aligned words, keeping emphasis and single hearts out of scene breaks."""
+    dropped = set()
+    for change in transformations:
+        kind = change.get('type')
+        if kind == 'delivery_cues':
+            source_text, _ = extract_delivery_cues(source_text)
+        elif kind == 'structural_break':
+            dropped.update(SCENE_BREAK_CHARS)
+            source_text = get_divider_text(_ROW_OR_HEART_RE.sub(
+                lambda m: SCENE_BREAK_MARKER if m[1] else m[0][0], source_text))
+        elif kind == 'dropped_reference_mark':
+            dropped.add(change['symbol'])
+        elif kind == 'dropped_unspeakable':
+            dropped.update(c for c in change['symbols'] if _has_reading_break(c, 0, 1))
+        elif kind in ('removed_silent_word_characters', 'dropped_emoji_joiners'):
+            source_text = source_text.translate(dict.fromkeys(map(ord, change['symbols'])))
+    if not dropped or dropped.isdisjoint(source_text):
         return ()
-    # Preparation can also remove emoji variation selectors. They must not
-    # reach the validator for combining marks in spoken words.
-    removed = {ord(char): None for change in transformations if change.get('type') == 'dropped_emoji_joiners'
-               for char in change['symbols']}
-    source, rows = _get_validated_tokens_with_offsets(source_text.translate(removed))
-    positions = [i for i in range(1, len(rows))
-                 if not dropped.isdisjoint(source[rows[i - 1][2]:rows[i][1]])]
+    source, rows = _get_validated_tokens_with_offsets(source_text)
+    positions = tuple(i for i in range(1, len(rows))
+                      if not dropped.isdisjoint(source[rows[i - 1][2]:rows[i][1]]))
     words = [word for word, _, _ in rows]
     actual = get_comparison_tokens(actual_text)
-    if words == actual:
-        return tuple(positions)
+    if not positions or words == actual:
+        return positions
     if (len(words) + 1) * (len(actual) + 1) > MAX_CELLS:
         raise SpeechComparisonUnavailable('comparison_limit')
     return tuple(start + pos - left
@@ -607,9 +613,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             raise SpeechComparisonUnavailable('diagnostic_block_limit')
         reference, hypothesis = wanted[left:right], observed[start:end]
         reasons = []
-        # An amount can align exactly while its unit appears as a separate
-        # insertion or deletion. Exclude only that unit from both the phrase
-        # checks and the length threshold, even on a six-word line.
+        # An aligned amount can leave its unit as a separate insertion or deletion.
         reading = None
         spoken = []
         if kind == 'insert':
