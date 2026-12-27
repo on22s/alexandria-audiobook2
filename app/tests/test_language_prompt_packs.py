@@ -492,6 +492,38 @@ class AutoDetectorTests(unittest.TestCase):
                 with self.subTest(sample=sample):
                     self.assertEqual("off", lpp.resolve_book_prompt_language("auto", sample))
 
+    def test_french_verbs_confirm_names_at_sentence_starts(self):
+        for text in (
+            "Amb sait que les clefs que les voisines cherchent sont les clefs que les voisins ont prises. "
+            "Els croit que les clefs sont ici.",
+            "Els pense que les arbres étaient vieux. Amb croit que les voisins avaient raison.",
+            "Amb pense que les livres sont là. Els dit que les enfants sont partis.",
+        ):
+            for sample in (text, text.upper()):
+                with self.subTest(sample=sample):
+                    self.assertEqual("fr", lpp.resolve_book_prompt_language("auto", sample))
+
+    def test_shared_romance_words_and_portuguese_loans_preserve_the_pack(self):
+        for code, text in (
+            ("fr", "Les habitats que les guides montrent sont les habitats que les voisins ont décrits. "
+                   "Les guides parlent de leur habitat."),
+            ("fr", "Les constats que les experts ont faits sur l'état de cet habitat sont sur la table."),
+            ("fr", "Les microhabitats que les guides décrivent sont les refuges que ce microhabitat protège."),
+            ("fr", "Les habitats et les microhabitats que les voisins ont découverts sont dans les bois."),
+            ("fr", "Les visiteurs que les guides ont salués parlent du comitat et des comitats du pays."),
+            ("off", "Les cases que les dones de la comunitat han triat tenen la qualitat que les famílies volen."),
+            ("es", "El barco va a arribar al puerto antes de que el té esté listo."),
+            ("es", "El niño va a pedir que pare antes del té en el patio de la casa."),
+            ("pt", "O show da cidade sai da praça e vai para o teatro do bairro."),
+            ("pt", "O show do bairro e os shows da praça fazem parte da festa."),
+            ("pt", "O ônibus do shopping sai da praça e volta ao centro da cidade."),
+            ("pt", "O rapaz sai da sala de shiatsu na hora da festa do bairro."),
+            ("pt", "O show da cidade e o shopping do bairro ficam na rua da escola."),
+        ):
+            for sample in (text, text.upper()):
+                with self.subTest(sample=sample):
+                    self.assertEqual(code, lpp.resolve_book_prompt_language("auto", sample))
+
     def test_grammar_distinguishes_passages_with_shared_articles(self):
         for text in (
             "Na beira do mar, as luces da vila reflectían nas ondas e os barcos do porto voltaban no luscofusco.",
@@ -657,6 +689,63 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text))
+
+    def test_belarusian_instrumental_and_adverb_endings_are_ambiguous(self):
+        for text in (
+            "На двары стаяла малая хата, а кругом сад.",
+            "На двары стаяла малая хата за сталом.",
+            "На двары за акном стаяла высокая сасна.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text))
+        self.assertEqual("ru", lpp.detect_book_language("На небе звёзды, над домом дым."))
+
+    def test_russian_short_predicates_and_serbian_adjectives(self):
+        for code, text in (
+            ("ru", "Она спокойна, она молчалива, она сосредоточена, она собрана."),
+            ("ru", "Она внимательна, она собрана."),
+            ("off", "Она мирна, она тиха, она сталожена."),
+        ):
+            for sample in (text, text.upper()):
+                with self.subTest(sample=sample):
+                    self.assertEqual(code, lpp.resolve_book_prompt_language("auto", sample))
+
+    def test_russian_past_agreement_and_serbian_auxiliaries(self):
+        for text in (
+            "Они после говорили о погоде.",
+            "Они после говорили с другом.",
+            "Они после говорили тихо.",
+            "Они после говорили о поезде.",
+            "Она не говорила с соседом о погоде.",
+            "Он сам говорил о погоде за ужином.",
+            "Я сам открыл своё окно на шумной улице.",
+            "Сам старик открыл тяжёлую дверь.",
+            "Он и сам молчал после обеда.",
+            "Оно лежало на полу у двери.",
+            "Она взглянула на него и кивнула.",
+            "Они долго пели на берегу моря.",
+            "Она до утра пела у двери дома.",
+            "Они не сразу поняли друг друга.",
+            "Он после захода солнца ждал у двери.",
+            "Они при свете лампы говорили негромко.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text))
+        for text in (
+            "Они су после говорили тихо.",
+            "Они нису после говорили тихо.",
+            "Она се после вратила кући.",
+            "Она се после вратила у град.",
+            "После се она вратила у град.",
+            "Они после модел градили.",
+            "Он и она радили, ходали и певали.",
+            "Он и она радили, ходали и певали. " * 3,
+            "Она данас мирно чека хотел.",
+            "Он данас мирно чека хотел.",
+            "Она данас чека испред хотела.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("off", lpp.resolve_book_prompt_language("auto", text))
 
     def test_bulgarian_and_ukrainian_shared_words_do_not_select_russian(self):
         for text in (
@@ -1207,6 +1296,15 @@ class LanguagePackPropertyTests(unittest.TestCase):
     def test_repeating_shared_cyrillic_grammar_cannot_activate_a_pack(self, text, copies, upper):
         sample = (text + " ") * copies
         self.assertEqual("", lpp.detect_book_language(sample.upper() if upper else sample))
+
+    @given(st.sampled_from(("Он", "Она", "Они")),
+           st.sampled_from(("говорил", "спорил", "шептал", "повторял")),
+           st.sampled_from(("о погоде", "с другом", "о поезде", "тихо у окна")), st.booleans())
+    @hyp_example("Они", "говорил", "о погоде", False)
+    def test_russian_past_tense_does_not_depend_on_the_topic(self, pronoun, verb, complement, upper):
+        ending = {"Он": "", "Она": "а", "Они": "и"}[pronoun]
+        text = f"{pronoun} после {verb}{ending} {complement}."
+        self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
 
     @given(st.sampled_from(_NAMES_IN_PROSE), st.integers(min_value=1, max_value=12))
     @hyp_example(_NAMES_IN_PROSE[0], 1)
