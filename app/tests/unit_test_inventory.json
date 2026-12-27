@@ -7996,6 +7996,7 @@
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_action_error_toast_checks_in_flight_book_token"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_action_suppresses_toasts_and_refresh_during_book_switch_before_load_chunks"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_queue_routes_to_read_only_candidates_and_rejects_old_revision"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_running_batch_does_not_flash_the_review_as_rows_finish"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_serialized_latest_request_wins_and_late_book_reply_cannot_paint"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_single_line_poll_retries_only_transient_failures_for_the_same_selection"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_speech_evidence_separates_selected_take_and_rejected_attempt_without_html"

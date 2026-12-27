@@ -12251,7 +12251,8 @@
                         if (typeof audio.running !== 'boolean') { throw new Error(t('core.audio.status-unavailable', 'Audio task status is unavailable.')); }
                         const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});
                         if (!ownsPoll()) { return; }
-                        window.refreshEditorReview?.({background: true});
+                        // Each finished row would flash the review stale, then saved.
+                        if (!audio.running) { window.refreshEditorReview?.({background: true}); }
                         return { audio, chunks };
                     } catch (error) {
                         if (!ownsPoll()) { return; }

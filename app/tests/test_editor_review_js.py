@@ -496,12 +496,12 @@ assert(!next(), 'a finished batch must not poll again');
         self.run_js(POLL_SETUP + r'''
 run(core.slice(core.indexOf('async function _runBatchRender('), core.indexOf("document.getElementById('btn-merge').addEventListener")));
 for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
-let fetchState;
+let fetchState, running = true;
 context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
 context._startPolling = (name, fetch) => { assert.equal(name, 'render_batch'); fetchState = fetch; };
 context.API.post = async () => ({total_chunks:1, workers:1});
 const getStatus = context.API.get;
-context.API.get = async url => url === '/api/status/audio' ? {running:true} : getStatus(url);
+context.API.get = async url => url === '/api/status/audio' ? {running} : getStatus(url);
 await context.renderBatchFast(false);
 const before = display();
 await fetchState(); await tick();
@@ -510,6 +510,7 @@ let finish;
 const slow = new Promise(resolve => { finish = resolve; });
 review = () => slow.then(savedFacts);
 delta = {revision:'d'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'new.wav'}]};
+running = false;
 await fetchState();
 assert.match(get('line-quality').textContent, /unavailable or stale/);
 finish(); await tick();
@@ -519,6 +520,32 @@ context.API.get = async () => { throw Error('batch status failed'); };
 await assert.rejects(fetchState(), /batch status failed/);
 assert.match(get('quality-binding').textContent, /^Stale/);
 assert.equal(badge.textContent, 'Source check pending');
+''')
+
+    def test_running_batch_does_not_flash_the_review_as_rows_finish(self):
+        self.run_js(POLL_SETUP + r'''
+run(core.slice(core.indexOf('async function _runBatchRender('), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+let fetchState, running = true;
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context._startPolling = (name, fetch) => { fetchState = fetch; };
+context.API.post = async () => ({total_chunks:2, workers:1});
+const getStatus = context.API.get;
+context.API.get = async url => url === '/api/status/audio' ? {running} : getStatus(url);
+await context.renderBatchFast(false);
+const shown = [];
+for (const [index, revision] of ['c', 'd', 'e'].entries()) {
+    delta = {revision:revision.repeat(64), changed_ids:[1], chunks:[{...saved, status:'done', audio_path:index + '.wav'}]};
+    review = () => ({...savedFacts(), revision:revision.repeat(64)});
+    await fetchState();
+    shown.push(display());
+    await tick();
+    shown.push(display());
+}
+for (const state of shown) { assert.deepEqual(state, shown[0], 'the review text must hold still while rows finish'); }
+running = false;
+await fetchState(); await tick();
+assert.match(get('quality-binding').textContent, /^Saved snapshot/);
 ''')
 
     def test_dismissal_confirms_the_displayed_warnings_and_refreshes_review(self):
