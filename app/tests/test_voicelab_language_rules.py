@@ -14,6 +14,8 @@ from hypothesis import example, given, strategies as st
 import lora_evidence
 from routers import lora as lora_router
 from routers import voicelab as voicelab_router
+import pursena_lora_promotion
+import pursena_lora_serving
 import train_lora
 import voicelab_language as vl
 from voicelab_settings import get_deduped_zip_name
@@ -391,12 +393,12 @@ class FinishedVoiceTests(unittest.TestCase):
                 return self._language
 
         engine = Engine()
-        spoken = lora_router._get_engine_in_language(engine, "Japanese")
+        spoken = pursena_lora_serving._get_engine_in_language(engine, "Japanese")
         self.assertEqual("Japanese", spoken.load())
         self.assertIsNotNone(engine._model)
         self.assertIs(engine._model, spoken._model)
         self.assertEqual("English", engine._language)
-        self.assertIs(engine, lora_router._get_engine_in_language(engine, "English"))
+        self.assertIs(engine, pursena_lora_serving._get_engine_in_language(engine, "English"))
         engine.__dict__["_language"] = "German"  # Setup changed meanwhile
         self.assertEqual("Japanese", spoken._language)
 
@@ -466,7 +468,7 @@ class EvaluationTests(unittest.TestCase):
 
         def summarize(language):
             settings = lora_evidence.get_tts_model_settings({"tts": {"language": language}})
-            return lora_router._get_candidate_summary(
+            return pursena_lora_promotion._get_candidate_summary(
                 voice, str(lab.models / voice["id"]), settings, dict(first["evidence"].get("serving_identity") or {}))
 
         for setup, reason in (("Auto", None), ("Japanese", "evaluated with TTS Language Auto. It is now tested in English")):

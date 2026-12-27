@@ -9,6 +9,11 @@ import numpy as np
 import soundfile as sf
 from fastapi import HTTPException
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 import evaluation_reviews
 from voice_manifest import validate_adapter_name
 from tests.test_support import skip_unless_symlink
@@ -44,9 +49,9 @@ class LoraAdapterLocationTests(unittest.TestCase):
                 manifest=models/'manifest.json';manifest.write_text(json.dumps([] if builtin else [row]))
                 for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(manifest)),
                                    ('BUILTIN_LORA_DIR',str(builtins)),('EVALUATION_REVIEWS_DIR',str(root/'reviews'))):
-                    stack.enter_context(patch.object(lora,name,value))
-                stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[row] if builtin else []))
-                stack.enter_context(patch.object(lora,'_load_voice_library',return_value={'favorites':[]}))
+                    stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[row] if builtin else []))
+                stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={'favorites':[]}))
                 listed=asyncio.run(lora.lora_list_models());cached=asyncio.run(lora.lora_preview(identity))
                 prefix='/builtin_lora/' if builtin else '/lora_models/'
                 expected=prefix+'voice%23one%26two%25three/preview_sample.wav'
@@ -64,10 +69,10 @@ class LoraAdapterLocationTests(unittest.TestCase):
             before={p.name:p.read_bytes() for p in other.iterdir()}
             for name,value in (('LORA_MODELS_DIR',tmp),('LORA_MODELS_MANIFEST',str(manifest)),
                                ('EVALUATION_REVIEWS_DIR',str(root/'reviews'))):
-                stack.enter_context(patch.object(lora,name,value))
-            stack.enter_context(patch.object(lora,'_load_builtin_lora_manifest',return_value=[]))
-            stack.enter_context(patch.object(lora,'_load_voice_library',return_value={'favorites':[]}))
-            journal=stack.enter_context(patch.object(lora,'_get_checkpoint_swap_journal',wraps=lora._get_checkpoint_swap_journal))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={'favorites':[]}))
+            journal=stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving),'_get_checkpoint_swap_journal',wraps=lora._get_checkpoint_swap_journal))
             with self.assertRaises(HTTPException) as raised:asyncio.run(lora.lora_list_models())
             self.assertEqual(400,raised.exception.status_code);journal.assert_not_called()
             self.assertEqual(before,{p.name:p.read_bytes() for p in other.iterdir()})

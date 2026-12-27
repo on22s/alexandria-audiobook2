@@ -42,6 +42,11 @@ import dedup_benchmark
 import export_benchmark
 import lmstudio_settings
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 import subprocess_ownership as ownership
 from tests.test_support import write_test_adapter
 from tests.test_voicelab_pipeline_scripts import batch_train, load_script
@@ -208,7 +213,14 @@ class TrainingTests(TextFolderCase):
                             ('schedule_claimed_background_task',
                              lambda tasks, _name, work, *args: tasks.add_task(work, *args)),
                             ('check_global_gpu_lock', lambda *_args, **_options: None)):
-            self.patch(lora, name, value)
+            if name in ('LORA_DATASETS_DIR', 'LORA_MODELS_DIR', 'LORA_MODELS_MANIFEST', 'project_manager', 'check_global_gpu_lock'):
+                patcher = patch_family(
+                    (lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),
+                    name, value)
+                patcher.__enter__()
+                self.addCleanup(patcher.__exit__, None, None, None)
+            else:
+                self.patch(lora, name, value)
         state = copy.deepcopy(core.process_state)
         self.patch(lora, 'process_state', state)
         self.patch(core, 'process_state', state)
@@ -259,7 +271,7 @@ class TrainingTests(TextFolderCase):
         self.manifest.write_text(json.dumps(rows), encoding='utf-8')
         meta = self.models / 'new_voice' / 'training_meta.json'
         trained = meta.read_bytes()
-        self.patch(lora, '_require_current_candidate_evidence', lambda *_args, **_options: None)
+        self.patch(pursena_lora_promotion, '_require_current_candidate_evidence', lambda *_args, **_options: None)
         try:
             lora._promote_lora_candidate('new_voice', str(self.models), str(self.manifest))
             self.assertEqual('epoch_001', json.loads(meta.read_bytes())['candidate_id'])

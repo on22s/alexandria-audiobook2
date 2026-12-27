@@ -27,6 +27,11 @@ from lora_evidence import (
     get_tts_model_settings,
 )
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import get_deep_json_array, use_private_cpu_fixture_lock, write_test_serving_adapter
 
 BAD_UTF8 = b"\xff\xfe\x80\x81"
@@ -144,7 +149,7 @@ class LoraDatasetsCorruptFilesTests(unittest.TestCase):
                 os.mkfifo(fifo_dir / "metadata.jsonl")
                 expected_ids.add("ds_fifo_meta")
 
-            with patch.object(lora, "LORA_DATASETS_DIR", str(root)), \
+            with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(root)), \
                  TestClient(_build_lora_app(), raise_server_exceptions=False) as client:
                 response = client.get("/api/lora/datasets")
 
@@ -170,7 +175,7 @@ class LoraDatasetsCorruptFilesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             not_a_dir = Path(tmp) / "not_a_dir"
             not_a_dir.write_text("plain file", encoding="utf-8")
-            with patch.object(lora, "LORA_DATASETS_DIR", str(not_a_dir)), \
+            with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(not_a_dir)), \
                  TestClient(_build_lora_app(), raise_server_exceptions=False) as client:
                 response = client.get("/api/lora/datasets")
             self.assertEqual(200, response.status_code, response.text)
@@ -182,7 +187,7 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             adapter_dir = Path(tmp) / "voice"
             adapter_dir.mkdir()
-            journal_path = adapter_dir / lora.CHECKPOINT_SWAP_JOURNAL
+            journal_path = adapter_dir / pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL
 
             self.assertIsNone(lora._get_checkpoint_swap_journal(str(adapter_dir)))
 
@@ -252,16 +257,16 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            stack.enter_context(patch.object(lora, "LORA_MODELS_DIR", str(models_dir)))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest_path)))
-            stack.enter_context(patch.object(lora, "EVALUATION_REVIEWS_DIR", str(reviews_dir)))
-            stack.enter_context(patch.object(lora, "CONFIG_PATH", str(config_path)))
-            stack.enter_context(patch.object(lora, "_load_builtin_lora_manifest", return_value=[]))
-            stack.enter_context(patch.object(lora, "_load_voice_library", return_value={"favorites": []}))
-            stack.enter_context(patch.object(lora, "project_manager", SimpleNamespace(engine=None)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest_path)))
+            stack.enter_context(patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", str(reviews_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "CONFIG_PATH", str(config_path)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving), "_load_builtin_lora_manifest", return_value=[]))
+            stack.enter_context(patch.object(pursena_lora_serving, "_load_voice_library", return_value={"favorites": []}))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=None)))
             client = stack.enter_context(TestClient(_build_lora_app(), raise_server_exceptions=False))
 
-            swap_path = adapter_dir / lora.CHECKPOINT_SWAP_JOURNAL
+            swap_path = adapter_dir / pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL
             for label, writer in (
                 ("bad_utf8_swap", lambda: swap_path.write_bytes(BAD_UTF8)),
                 ("deep_json_swap", lambda: swap_path.write_text(DEEP_OBJ, encoding="utf-8")),
@@ -346,7 +351,7 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
                 tmeta_path.unlink()
 
             # Non-dict builtin manifest rows are skipped cleanly.
-            with patch.object(lora, "_load_builtin_lora_manifest", return_value=[123]):
+            with patch_family((lora, pursena_lora_catalog, pursena_lora_serving), "_load_builtin_lora_manifest", return_value=[123]):
                 resp_bad_builtin = client.get("/api/lora/models")
                 self.assertEqual(200, resp_bad_builtin.status_code, resp_bad_builtin.text)
                 self.assertEqual(["ad1"], [row["id"] for row in resp_bad_builtin.json()])
@@ -358,7 +363,7 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
             self.assertEqual("Application configuration could not be read", resp_deep_cfg.json()["detail"])
             self.assertNotIn(tmp, resp_deep_cfg.text)
             with self.assertRaises(HTTPException) as raised_cfg:
-                lora._get_candidate_summary({}, str(adapter_dir))
+                pursena_lora_promotion._get_candidate_summary({}, str(adapter_dir))
             self.assertEqual(409, raised_cfg.exception.status_code)
             self.assertEqual("Application configuration could not be read", raised_cfg.exception.detail)
             config_path.write_text("{}", encoding="utf-8")
@@ -391,12 +396,12 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
             stack.enter_context(patch.object(core, "process_state", state))
             stack.enter_context(patch.object(lora, "process_state", state))
             stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_DIR", str(models_dir)))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest_path)))
-            stack.enter_context(patch.object(lora, "project_manager", SimpleNamespace(engine=None)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest_path)))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=None)))
             client = stack.enter_context(TestClient(_build_lora_app(), raise_server_exceptions=False))
 
-            swap_path = adapter_dir / lora.CHECKPOINT_SWAP_JOURNAL
+            swap_path = adapter_dir / pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL
             for label, payload in (
                 ("bad_utf8", BAD_UTF8),
                 ("deep_json", DEEP_OBJ.encode("utf-8")),
@@ -435,14 +440,14 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
                 with self.subTest(label=label):
                     eval_path.write_bytes(payload)
                     with self.assertRaises(HTTPException) as raised:
-                        lora._load_comparison_evaluation(str(eval_path))
+                        pursena_lora_promotion._load_comparison_evaluation(str(eval_path))
                     self.assertEqual(409, raised.exception.status_code)
                     self.assertNotIn(tmp, str(raised.exception.detail))
 
             eval_path.unlink()
             eval_path.mkdir()
             with self.assertRaises(HTTPException) as raised:
-                lora._load_comparison_evaluation(str(eval_path))
+                pursena_lora_promotion._load_comparison_evaluation(str(eval_path))
             self.assertEqual(409, raised.exception.status_code)
             self.assertNotIn(tmp, str(raised.exception.detail))
             eval_path.rmdir()
@@ -451,20 +456,20 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
             outside.write_text(json.dumps({"probes": [{"id": "p1"}]}), encoding="utf-8")
             if _try_symlink(self, outside, eval_path):
                 with self.assertRaises(HTTPException) as raised:
-                    lora._load_comparison_evaluation(str(eval_path))
+                    pursena_lora_promotion._load_comparison_evaluation(str(eval_path))
                 self.assertEqual(409, raised.exception.status_code)
                 eval_path.unlink()
 
             if hasattr(os, "mkfifo"):
                 os.mkfifo(eval_path)
                 with self.assertRaises(HTTPException) as raised:
-                    lora._load_comparison_evaluation(str(eval_path))
+                    pursena_lora_promotion._load_comparison_evaluation(str(eval_path))
                 self.assertEqual(409, raised.exception.status_code)
                 eval_path.unlink()
 
             valid = {"probes": [{"id": "p1"}]}
             eval_path.write_text(json.dumps(valid), encoding="utf-8")
-            self.assertEqual(valid, lora._load_comparison_evaluation(str(eval_path)))
+            self.assertEqual(valid, pursena_lora_promotion._load_comparison_evaluation(str(eval_path)))
 
     def test_http_comparison_and_review_session_reject_corrupt_evaluation_and_manifest_shapes(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -488,10 +493,10 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            stack.enter_context(patch.object(lora, "LORA_MODELS_DIR", str(models_dir)))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest_path)))
-            stack.enter_context(patch.object(lora, "EVALUATION_REVIEWS_DIR", str(reviews_dir)))
-            stack.enter_context(patch.object(lora, "CONFIG_PATH", str(config_path)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest_path)))
+            stack.enter_context(patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", str(reviews_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "CONFIG_PATH", str(config_path)))
             client = stack.enter_context(TestClient(_build_lora_app(), raise_server_exceptions=False))
 
             eval_path = adapter_dir / "evaluation.json"
@@ -533,7 +538,7 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
                 ([{"id": "p1", "audio_file": 5}], "Evaluation audio is missing: p1"),
             ):
                 with self.subTest(bad_probes=bad_probes), self.assertRaises(HTTPException) as raised:
-                    lora._get_probe_comparison({"probes": bad_probes}, str(root), "/lora_models/ad1")
+                    pursena_lora_promotion._get_probe_comparison({"probes": bad_probes}, str(root), "/lora_models/ad1")
                 self.assertEqual(409, raised.exception.status_code)
                 self.assertEqual(expected_detail, raised.exception.detail)
 
@@ -554,8 +559,8 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
             )
             config_path = root / "config.json"
             config_path.write_text("{}", encoding="utf-8")
-            with patch.object(lora, "CONFIG_PATH", str(config_path)):
-                comparison, _prod, _cand = lora._load_candidate_comparison_full(
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "CONFIG_PATH", str(config_path)):
+                comparison, _prod, _cand = pursena_lora_promotion._load_candidate_comparison_full(
                     "ad1", str(models_dir), str(manifest_path)
                 )
             self.assertEqual("", comparison["reason"])
@@ -577,9 +582,9 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
             stack.enter_context(patch.object(core, "process_state", state))
             stack.enter_context(patch.object(lora, "process_state", state))
             stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_DIR", str(models_dir)))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest_path)))
-            stack.enter_context(patch.object(lora, "project_manager", SimpleNamespace(engine=None)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest_path)))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=None)))
             client = stack.enter_context(TestClient(_build_lora_app(), raise_server_exceptions=False))
 
             manifest_path.write_text(
@@ -638,7 +643,7 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "datasets"
             root.mkdir()
-            with patch.object(lora, "LORA_DATASETS_DIR", str(root)), \
+            with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(root)), \
                  TestClient(_build_lora_app(), raise_server_exceptions=False) as client:
                 resp_bad_zip = client.post(
                     "/api/lora/upload_dataset",
@@ -669,7 +674,7 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
                 self.assertEqual(400, resp_nul.status_code, resp_nul.text)
                 self.assertNotIn(tmp, resp_nul.text)
 
-                with patch.object(lora, "_safe_extractall", side_effect=zlib.error("corrupt stream")):
+                with patch.object(pursena_lora_catalog, "_safe_extractall", side_effect=zlib.error("corrupt stream")):
                     resp_zlib = client.post(
                         "/api/lora/upload_dataset",
                         files={"file": ("bad_zlib.zip", buf.getvalue(), "application/zip")},
@@ -701,29 +706,29 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
             # Deeply nested, symlinked, or FIFO training_meta.json falls back to default preview text.
             tmeta_path = adapter_dir / "training_meta.json"
             tmeta_path.write_text(DEEP_OBJ, encoding="utf-8")
-            self.assertEqual(lora.LORA_PREVIEW_TEXT, lora._get_lora_preview_text(str(adapter_dir), None))
+            self.assertEqual(lora.LORA_PREVIEW_TEXT, pursena_lora_serving._get_lora_preview_text(str(adapter_dir), None))
             tmeta_path.unlink()
             outside_ref = root / "outside_ref_meta.json"
             outside_ref.write_text(json.dumps({"ref_sample_text": "Should not read outside"}), encoding="utf-8")
             if _try_symlink(self, outside_ref, tmeta_path):
-                self.assertEqual(lora.LORA_PREVIEW_TEXT, lora._get_lora_preview_text(str(adapter_dir), None))
+                self.assertEqual(lora.LORA_PREVIEW_TEXT, pursena_lora_serving._get_lora_preview_text(str(adapter_dir), None))
                 tmeta_path.unlink()
             if hasattr(os, "mkfifo"):
                 os.mkfifo(tmeta_path)
-                self.assertEqual(lora.LORA_PREVIEW_TEXT, lora._get_lora_preview_text(str(adapter_dir), None))
+                self.assertEqual(lora.LORA_PREVIEW_TEXT, pursena_lora_serving._get_lora_preview_text(str(adapter_dir), None))
                 tmeta_path.unlink()
 
             stack.enter_context(patch.object(core, "process_state", state))
             stack.enter_context(patch.object(lora, "process_state", state))
             stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_DIR", str(models_dir)))
-            stack.enter_context(patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest_path)))
-            stack.enter_context(patch.object(lora, "EVALUATION_REVIEWS_DIR", str(reviews_dir)))
-            stack.enter_context(patch.object(lora, "VOICE_CONFIG_PATH", str(data_dir / "voice_config.json")))
-            stack.enter_context(patch.object(lora, "VOICE_LIBRARY_PATH", str(data_dir / "voice_library.json")))
-            stack.enter_context(patch.object(lora, "SCRIPTS_DIR", str(scripts_dir)))
-            stack.enter_context(patch.object(lora, "_load_builtin_lora_manifest", return_value=[]))
-            stack.enter_context(patch.object(lora, "project_manager", SimpleNamespace(engine=None)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest_path)))
+            stack.enter_context(patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", str(reviews_dir)))
+            stack.enter_context(patch.object(pursena_lora_catalog, "VOICE_CONFIG_PATH", str(data_dir / "voice_config.json")))
+            stack.enter_context(patch.object(pursena_lora_catalog, "VOICE_LIBRARY_PATH", str(data_dir / "voice_library.json")))
+            stack.enter_context(patch.object(pursena_lora_catalog, "SCRIPTS_DIR", str(scripts_dir)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving), "_load_builtin_lora_manifest", return_value=[]))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=None)))
             client = stack.enter_context(TestClient(_build_lora_app(), raise_server_exceptions=False))
 
             # Malformed / deeply nested review history does not 500 reviews list or cleanup.
@@ -755,7 +760,7 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
             ds_root = root / "datasets"
             (ds_root / "ds_dup").mkdir(parents=True)
             (models_dir / "dup_1").mkdir(exist_ok=True)
-            with patch.object(lora, "LORA_DATASETS_DIR", str(ds_root)), \
+            with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(ds_root)), \
                  patch.object(lora, "get_unique_id", return_value="dup_1"):
                 resp_dup = client.post("/api/lora/train", json={"name": "dup", "dataset_id": "ds_dup", "language": "english"})
             self.assertEqual(409, resp_dup.status_code, resp_dup.text)
@@ -775,7 +780,7 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            with patch.object(lora, "LORA_DATASETS_DIR", str(ds_root)):
+            with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(ds_root)):
                 resp_unhash_train = client.post("/api/lora/train", json={"name": "ut", "dataset_id": "ds_unhash_train"})
             self.assertEqual(400, resp_unhash_train.status_code, resp_unhash_train.text)
             self.assertNotIn(tmp, resp_unhash_train.text)
@@ -783,7 +788,7 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
             if hasattr(os, "mkfifo"):
                 (ds_root / "ds_f").mkdir(parents=True)
                 os.mkfifo(ds_root / "ds_f/metadata.jsonl")
-                with patch.object(lora, "LORA_DATASETS_DIR", str(ds_root)), \
+                with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(ds_root)), \
                      patch.object(lora, "schedule_claimed_background_task", return_value=None):
                     resp_tf = client.post("/api/lora/train", json={"name": "tf", "dataset_id": "ds_f", "language": "english"})
                 self.assertEqual(200, resp_tf.status_code, resp_tf.text)
@@ -795,11 +800,11 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
                 (data_dir / "voice_config.json").unlink()
 
             # Non-dict builtin manifest entry does not raise AttributeError.
-            with patch.object(lora, "_load_builtin_lora_manifest", return_value=[123]):
+            with patch_family((lora, pursena_lora_catalog, pursena_lora_serving), "_load_builtin_lora_manifest", return_value=[123]):
                 resp_nd = client.delete("/api/lora/models/missing")
                 self.assertEqual(404, resp_nd.status_code, resp_nd.text)
                 with self.assertRaises(HTTPException) as raised_srv:
-                    lora._get_lora_serving_entry("missing")
+                    pursena_lora_catalog._get_lora_serving_entry("missing")
                 self.assertEqual(404, raised_srv.exception.status_code)
 
             # Deleting ad1 succeeds even with a missing-id sibling row in manifest.json.
@@ -836,9 +841,9 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
             "VOICE_LIBRARY_PATH": str(self.data_dir / "voice_library.json"),
             "SCRIPTS_DIR": str(self.data_dir / "scripts"), "project_manager": SimpleNamespace(engine=None),
         }.items():
-            stack.enter_context(patch.object(lora, name, value))
-        stack.enter_context(patch.object(lora, "_load_builtin_lora_manifest", return_value=[]))
-        stack.enter_context(patch.object(lora, "_load_voice_library", return_value={"favorites": []}))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving), name, value))
+        stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving), "_load_builtin_lora_manifest", return_value=[]))
+        stack.enter_context(patch.object(pursena_lora_serving, "_load_voice_library", return_value={"favorites": []}))
         stack.enter_context(use_private_cpu_fixture_lock())
         self.client = stack.enter_context(TestClient(_build_lora_app(), raise_server_exceptions=False))
 
@@ -867,7 +872,7 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
                 self.assert_response(404, "DELETE", "/api/lora/models/ad1/rollback-backup")
 
     def test_recovery_folder_that_cannot_exist_or_is_gone_is_refused(self):
-        journal = self.adapter_dir / lora.CHECKPOINT_SWAP_JOURNAL
+        journal = self.adapter_dir / pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL
         for name in ("a\x00b", "promotion_backups/gone"):
             with self.subTest(name=ascii(name)):
                 journal.write_text(json.dumps({"operation": "promotion", "recovery_dir": name,
@@ -897,7 +902,7 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
                 self.assert_response(400, "POST", "/api/lora/upload_dataset",
                                      files={"file": (label + ".zip", payload, "application/zip")})
                 self.assertFalse((self.datasets_dir / label).exists())
-        with patch.object(lora, "_safe_extractall", side_effect=OSError(28, "No space left on device")):
+        with patch.object(pursena_lora_catalog, "_safe_extractall", side_effect=OSError(28, "No space left on device")):
             response = self.client.post("/api/lora/upload_dataset",
                                         files={"file": ("full.zip", uploads["lzma"], "application/zip")})
         self.assertNotEqual(400, response.status_code)  # a full disk does not mean a damaged ZIP
@@ -926,7 +931,7 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
             lora.list_adapters_needing_recovery(str(self.models_dir), str(self.manifest_path))
         self.assertEqual(409, raised.exception.status_code)
         # OSError from catalog reads maps to 409 without leaking local paths.
-        with patch.object(lora, "get_adapter_manifest_rows",
+        with patch_family((pursena_lora_promotion, pursena_lora_serving), "get_adapter_manifest_rows",
                           side_effect=PermissionError(str(self.root / "secret_manifest.json"))):
             err_resp = self.assert_response(409, "GET", "/api/lora/models")
             self.assertEqual("Adapter catalog could not be read", err_resp.json()["detail"])
@@ -998,7 +1003,7 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
                 self.assertEqual("Application configuration could not be read", response.json()["detail"])
         # Preview refuses a deep config.json with 409 and ignores symlink/deep training_meta.json.
         stub_engine = SimpleNamespace(generate_voice=lambda **_kw: None)
-        with patch.object(lora, "project_manager", SimpleNamespace(get_engine=lambda: stub_engine)):
+        with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(get_engine=lambda: stub_engine)):
             prev_cfg_resp = self.assert_response(409, "POST", "/api/lora/preview/ad1")
             self.assertEqual("Application configuration could not be read", prev_cfg_resp.json()["detail"])
         (self.root / "config.json").write_text("{}", encoding="utf-8")
@@ -1016,7 +1021,7 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
                     tmeta.unlink()
                 if setup() is False:
                     continue
-                with patch.object(lora, "validate_generated_audio", return_value=None):
+                with patch.object(pursena_lora_serving, "validate_generated_audio", return_value=None):
                     prev_resp = self.assert_response(200, "POST", "/api/lora/preview/ad1")
                 self.assertEqual("cached", prev_resp.json()["status"])
                 self.assertTrue(prev_resp.json()["audio_url"].endswith("/preview_sample_french.wav"))

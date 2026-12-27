@@ -13,6 +13,11 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from core import process_state
 from lora_evidence import (EVALUATION_EVIDENCE_VERSION,
                            get_adapter_generation_sha256, get_tts_model_settings,
@@ -50,7 +55,7 @@ def _crash_http_checkpoint(models, operation, point):
         journal(root,data)
         if point=='committed' and data['phase']=='committed':os._exit(87)
     # A spawn child does not inherit LoraCandidatePromotionTests.setUp's patch.
-    with patch.object(lora,'_require_current_candidate_evidence'), \
+    with patch.object(pursena_lora_promotion,'_require_current_candidate_evidence'), \
             patch.object(checkpoint_transaction,'_move',side_effect=moved), \
             patch.object(checkpoint_transaction,'_save_journal',side_effect=recorded):
         getattr(lora,operation)('voice',str(models),str(Path(models)/'manifest.json'))
@@ -78,7 +83,7 @@ class LoraCandidatePromotionTests(unittest.TestCase):
         data_dir = patch("core.DATA_DIR", self._data_dir.name)
         data_dir.start()
         self.addCleanup(data_dir.stop)
-        admission = patch.object(lora, "_require_current_candidate_evidence")
+        admission = patch.object(pursena_lora_promotion, "_require_current_candidate_evidence")
         admission.start()
         self.addCleanup(admission.stop)
 
@@ -254,7 +259,7 @@ class LoraCandidatePromotionTests(unittest.TestCase):
             manifest_path = models / "manifest.json"
             self._write_checkpoint(backup, "backup")
             adapter.mkdir(parents=True, exist_ok=True)
-            (adapter / lora.CHECKPOINT_SWAP_JOURNAL).write_text("{}")
+            (adapter / pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL).write_text("{}")
             manifest_path.write_text(json.dumps([{
                 "id": "voice",
                 "promotion": {"status": "promoted", "backup_id": "backup-1"},
@@ -424,7 +429,7 @@ class LoraCandidatePromotionTests(unittest.TestCase):
                 },
             }))
 
-            summary = lora._get_candidate_summary(entry, str(adapter))
+            summary = pursena_lora_promotion._get_candidate_summary(entry, str(adapter))
 
             self.assertEqual("candidate_recommended", summary["state"])
             self.assertEqual(1, summary["evaluated_count"])
@@ -440,7 +445,7 @@ class LoraCandidatePromotionTests(unittest.TestCase):
             adapter.mkdir()
             (adapter / "evaluation.json").write_text("{broken")
 
-            summary = lora._get_candidate_summary({
+            summary = pursena_lora_promotion._get_candidate_summary({
                 "evaluation_candidates": "invalid",
                 "promotion": {"status": "promoted"},
             }, str(adapter))
@@ -464,7 +469,7 @@ class LoraCheckpointSwapRouteClaimTests(unittest.TestCase):
         data_dir = patch("core.DATA_DIR", self._data_dir.name)
         data_dir.start()
         self.addCleanup(data_dir.stop)
-        admission = patch.object(lora, "_require_current_candidate_evidence")
+        admission = patch.object(pursena_lora_promotion, "_require_current_candidate_evidence")
         admission.start()
         self.addCleanup(admission.stop)
         self._script_running = process_state["script"]["running"]
@@ -498,8 +503,8 @@ class LoraCheckpointSwapRouteClaimTests(unittest.TestCase):
                 "evaluation_candidates": [{"id": "epoch_002"}],
             }]))
 
-            with patch.object(lora, "LORA_MODELS_DIR", str(models)), \
-                 patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest_path)):
+            with patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models)), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest_path)):
                 result = asyncio.run(lora.lora_promote_candidate("voice"))
 
         self.assertEqual("promoted", result["status"])
@@ -514,8 +519,8 @@ class LoraCheckpointSwapRouteClaimTests(unittest.TestCase):
                 "id": "voice", "evaluation": {"recommended_candidate": "production"},
             }]))
 
-            with patch.object(lora, "LORA_MODELS_DIR", str(models)), \
-                 patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest_path)):
+            with patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_DIR", str(models)), \
+                 patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), "LORA_MODELS_MANIFEST", str(manifest_path)):
                 with self.assertRaises(HTTPException) as raised:
                     asyncio.run(lora.lora_promote_candidate("voice"))
 
@@ -573,7 +578,7 @@ class PromotionCleanupFailureTests(unittest.TestCase):
                     if target in (candidate, old_backup):
                         # Both cleanup operations occur after publication and journal completion.
                         self.assertEqual("promoted", json.loads(manifest_path.read_text())[0]["promotion"]["status"])
-                        self.assertFalse((adapter / lora.CHECKPOINT_SWAP_JOURNAL).exists())
+                        self.assertFalse((adapter / pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL).exists())
                         attempts.append(target)
                         if ((target == candidate and failed_cleanup in ("candidate", "both")) or
                                 (target == old_backup and failed_cleanup in ("backup", "both"))):
@@ -636,7 +641,7 @@ class NativeCheckpointHttpArtifactTests(unittest.TestCase):
                     running=process_state['lora_training']['running']
                     try:
                         process_state['lora_training']['running']=False
-                        with patch('core.DATA_DIR',tmp),patch.object(lora,'LORA_MODELS_DIR',str(models)),patch.object(lora,'LORA_MODELS_MANIFEST',str(manifest)),patch.object(lora,'project_manager',SimpleNamespace(engine=object())),TestClient(app) as client:
+                        with patch('core.DATA_DIR',tmp),patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving),'LORA_MODELS_DIR',str(models)),patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving),'LORA_MODELS_MANIFEST',str(manifest)),patch_family((lora, pursena_lora_promotion, pursena_lora_serving),'project_manager',SimpleNamespace(engine=object())),TestClient(app) as client:
                             if operation=='rollback':
                                 response=client.post('/api/lora/models/voice/promote');self.assertEqual(200,response.status_code)
                                 self.assertEqual('promoted',response.json()['status']);self.assertFalse(process_state['lora_training']['running'])
@@ -659,13 +664,13 @@ class NativeCheckpointHttpArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             models=Path(tmp)/'models';adapter,candidate,manifest,entries=_promotion_fixture(self,models)
             backup=adapter/'promotion_backups'/'legacy';self._write_checkpoint(backup,'production')
-            lora._copy_promotion_files(candidate,adapter)
-            (adapter/lora.CHECKPOINT_SWAP_JOURNAL).write_text(json.dumps({'operation':'promotion','recovery_dir':'promotion_backups/legacy','manifest_entry':entries[0],'keep_recovery':True}))
+            pursena_lora_promotion._copy_promotion_files(candidate,adapter)
+            (adapter/pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL).write_text(json.dumps({'operation':'promotion','recovery_dir':'promotion_backups/legacy','manifest_entry':entries[0],'keep_recovery':True}))
             result=lora._recover_checkpoint_swap('voice',str(models),str(manifest))
             self.assertEqual('recovered',result['status'])
             self.assertEqual(_checkpoint_bytes('production'),{f:(adapter/f).read_bytes() for f in lora.PROMOTION_FILES})
             self.assertTrue(backup.is_dir());self.assertEqual(entries,json.loads(manifest.read_text()))
-            self.assertFalse((adapter/lora.CHECKPOINT_SWAP_JOURNAL).exists())
+            self.assertFalse((adapter/pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL).exists())
             self.assertFalse(checkpoint_transaction.get_adapter_checkpoint_journal(adapter).exists())
 
 

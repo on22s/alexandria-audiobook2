@@ -11,6 +11,11 @@ import unittest
 from unittest.mock import patch
 from fastapi import HTTPException
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from utils import file_lock
 
 
@@ -28,10 +33,10 @@ class LoraDeletionReferencesTests(unittest.TestCase):
             for name, value in (('VOICE_CONFIG_PATH', str(config)), ('VOICE_LIBRARY_PATH', str(library)),
                                 ('SCRIPTS_DIR', str(scripts)), ('LORA_MODELS_DIR', str(models)),
                                 ('LORA_MODELS_MANIFEST', str(manifest)), ('project_manager', manager)):
-                stack.enter_context(patch.object(lora, name, value))
-            stack.enter_context(patch.object(lora, '_load_builtin_lora_manifest', return_value=[]))
-            claim = stack.enter_context(patch.object(lora, 'claim_gpu_task', return_value='claim'))
-            release = stack.enter_context(patch.object(lora, 'release_gpu_task_claim'))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving), name, value))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving), '_load_builtin_lora_manifest', return_value=[]))
+            claim = stack.enter_context(patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='claim'))
+            release = stack.enter_context(patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim'))
             yield root, config, library, scripts, adapter, manifest, manager, claim, release
 
     def test_rejects_current_saved_nested_cast_shared_favorite_and_historical_references(self):

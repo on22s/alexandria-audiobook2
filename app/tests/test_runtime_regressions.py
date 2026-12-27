@@ -32,6 +32,8 @@ from routers import voice_design as voice_design_module
 from routers import scripts_library as scripts_library_module
 from routers import system as system_module
 from routers import voicelab as voicelab_module
+import pursena_lora_catalog
+from tests.refactor_patch_helpers import patch_family
 import utils
 from tests.test_frontend_regressions import _read_frontend_source
 import hf_utils
@@ -49,7 +51,7 @@ class RuntimeTests(unittest.TestCase):
             was_running = state["running"]
             try:
                 with patch.object(core_module, "DATA_DIR", root), \
-                     patch.object(lora_module, "LORA_DATASETS_DIR", root):
+                     patch_family((lora_module, pursena_lora_catalog), "LORA_DATASETS_DIR", root):
                     state["running"] = True
                     with self.assertRaises(HTTPException) as raised:
                         asyncio.run(lora_module.lora_delete_dataset("book"))
@@ -463,7 +465,7 @@ class RuntimeTests(unittest.TestCase):
             with patch.object(archive_utils.shutil, "disk_usage",
                               return_value=SimpleNamespace(free=5)), \
                  self.assertRaises(HTTPException) as raised:
-                lora_module._safe_extractall(archive, tmp)
+                pursena_lora_catalog._safe_extractall(archive, tmp)
 
             self.assertEqual(400, raised.exception.status_code)
             self.assertIn("available extraction disk", raised.exception.detail)

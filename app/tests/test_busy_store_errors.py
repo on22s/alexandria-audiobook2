@@ -18,6 +18,10 @@ import utils
 import voice_storage
 from routers import editor, scripts_library, speaker_review
 from routers import lora, pronunciation_panel as panel, script, voice_design, voice_library, voices
+import pursena_lora_catalog
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests import test_voice_library_transactions as transactions
 from tests.test_delivery_clip_design import DESCRIPTION, SAMPLE, design_book
 from utils import file_lock
@@ -61,9 +65,12 @@ def lora_client():
         models.mkdir()
         manifest = models / 'manifest.json'
         manifest.write_text('[{"id":"demo"}]')
-        with patch.multiple(lora, VOICE_CONFIG_PATH=core.VOICE_CONFIG_PATH, VOICE_LIBRARY_PATH=core.VOICE_LIBRARY_PATH,
-                            SCRIPTS_DIR=core.SCRIPTS_DIR, LORA_MODELS_DIR=str(models), LORA_MODELS_MANIFEST=str(manifest),
-                            file_lock=short_lock), patch.object(lora, '_load_builtin_lora_manifest', return_value=[]):
+        lora_family = (lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving)
+        with patch.multiple(pursena_lora_catalog, VOICE_CONFIG_PATH=core.VOICE_CONFIG_PATH,
+                            VOICE_LIBRARY_PATH=core.VOICE_LIBRARY_PATH, SCRIPTS_DIR=core.SCRIPTS_DIR,
+                            file_lock=short_lock), \
+                patch_family(lora_family, 'LORA_MODELS_DIR', str(models)), \
+                patch_family(lora_family, 'LORA_MODELS_MANIFEST', str(manifest)), patch_family((lora, pursena_lora_catalog, pursena_lora_serving), '_load_builtin_lora_manifest', return_value=[]):
             yield root, client, manifest
 
 
@@ -552,7 +559,7 @@ class BusyStoreTests(unittest.TestCase):
                 self.assertNotIn('lora_training', core._task_claims)
 
             error = PermissionError(errno.EACCES, 'private', str(root / 'library.json'))
-            with self.subTest(cause='denied'), patch.object(lora, 'open', side_effect=error, create=True):
+            with self.subTest(cause='denied'), patch.object(pursena_lora_catalog, 'open', side_effect=error, create=True):
                 check_refusal(PermissionError)
             for content, kind in [('{broken', json.JSONDecodeError), ('[]', ValueError)]:
                 with self.subTest(content=content):

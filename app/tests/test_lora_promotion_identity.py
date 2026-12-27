@@ -14,6 +14,7 @@ import core
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import lora
+import pursena_lora_promotion
 from tests import test_lora_candidate_promotion as fixture
 from tests import test_training_ui_contract as ui
 
@@ -28,7 +29,7 @@ class PromotionIdentityTests(unittest.TestCase):
         manifest = models / 'manifest.json'
         manifest.write_text(json.dumps([{'id': 'voice', 'evaluation': {'recommended_candidate': 'epoch_002'},
                                         'evaluation_candidates': [{'id': 'epoch_002'}, {'id': 'epoch_003'}]}]))
-        stack.enter_context(patch.object(lora, "_require_current_candidate_evidence"))
+        stack.enter_context(patch.object(pursena_lora_promotion, "_require_current_candidate_evidence"))
         state = copy.deepcopy(core.process_state)
         for row in state.values():
             row['running'] = False

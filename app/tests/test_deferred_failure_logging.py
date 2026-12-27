@@ -19,6 +19,8 @@ import core
 import review_startup
 from project import ProjectManager
 from routers import lora, system
+import pursena_lora_catalog
+import pursena_lora_promotion
 
 
 PRIVATE = 'SECRET_TOKEN_968314 SYNTHETIC_PRIVATE_BOOK_TEXT'
@@ -207,11 +209,11 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
     def test_optional_evaluation_missing_is_normal_but_corruption_is_recorded(self):
         directory = self.root / PRIVATE
         directory.mkdir()
-        missing = lora._get_candidate_summary({}, str(directory), synthesis_settings={})
+        missing = pursena_lora_promotion._get_candidate_summary({}, str(directory), synthesis_settings={})
         self.assertEqual([], self.records())
         (directory / 'evaluation.json').write_text('{' + PRIVATE, encoding='utf-8')
         for _index in range(30):
-            self.assertEqual(missing, lora._get_candidate_summary({}, str(directory), synthesis_settings={}))
+            self.assertEqual(missing, pursena_lora_promotion._get_candidate_summary({}, str(directory), synthesis_settings={}))
         self.assert_record('candidate_evaluation_load_failed', 'JSONDecodeError', directory / 'evaluation.json')
 
     def test_evaluation_unreadable_encoding_and_shapes_keep_fallback(self):
@@ -222,14 +224,14 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
                     review_startup._failure_limits.clear()
                 review_startup.get_failure_log_path().unlink(missing_ok=True)
                 path.write_bytes(value)
-                result = lora._get_candidate_summary({}, str(self.root), synthesis_settings={})
+                result = pursena_lora_promotion._get_candidate_summary({}, str(self.root), synthesis_settings={})
                 self.assertEqual('no_candidates', result['state'])
                 self.assertEqual(0, result['evaluated_count'])
                 self.assertEqual(1, len(self.records()))
         review_startup._failure_limits.clear()
         review_startup.get_failure_log_path().unlink()
-        with patch.object(lora, 'open', side_effect=PermissionError(PRIVATE), create=True):
-            result = lora._get_candidate_summary({}, str(self.root), synthesis_settings={})
+        with patch.object(pursena_lora_catalog, 'open', side_effect=PermissionError(PRIVATE), create=True):
+            result = pursena_lora_promotion._get_candidate_summary({}, str(self.root), synthesis_settings={})
         self.assertEqual('no_candidates', result['state'])
         self.assert_record('candidate_evaluation_load_failed', 'PermissionError', path)
 

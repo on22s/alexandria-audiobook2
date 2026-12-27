@@ -27,6 +27,10 @@ from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter
                                 can_symlink, get_fixture_process_context,
                                 start_adapter_fixture_process)
 from tests.test_support import HANG_SECONDS
+import pursena_lora_catalog
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -364,7 +368,7 @@ class NamingTransactionTests(unittest.TestCase):
             state=copy.deepcopy(core.process_state)
             for entry in state.values():entry['running']=False
             app=FastAPI();app.include_router(lora.router)
-            with patch.object(core,'DATA_DIR',tmp),patch.object(core,'process_state',state),patch.object(lora,'process_state',state),patch.object(lora,'LORA_MODELS_DIR',str(models)),patch.object(lora,'LORA_MODELS_MANIFEST',str(models/'manifest.json')),TestClient(app) as client:
+            with patch.object(core,'DATA_DIR',tmp),patch.object(core,'process_state',state),patch.object(lora,'process_state',state),patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving),'LORA_MODELS_DIR',str(models)),patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving),'LORA_MODELS_MANIFEST',str(models/'manifest.json')),TestClient(app) as client:
                 response=client.post('/api/lora/models/raw_b/promote')
                 self.assertEqual(409,response.status_code,response.text)
                 self.assertIn('name_voices.py --recover',response.json()['detail'])

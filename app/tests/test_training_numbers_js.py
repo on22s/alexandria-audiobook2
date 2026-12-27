@@ -6,6 +6,8 @@ import unittest
 
 from pydantic import ValidationError
 from routers.lora import LoraTrainingRequest
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 
 SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-training.js'
 
@@ -26,7 +28,8 @@ class TrainingNumericRequestJsTests(unittest.TestCase):
 
     def assert_api_rejects_before_gpu_claim(self, request, field):
         from unittest.mock import patch
-        with patch('routers.lora.claim_gpu_task') as claim, \
+        from routers import lora
+        with patch_family((lora, pursena_lora_serving), 'claim_gpu_task') as claim, \
              patch('routers.lora.run_process') as process:
             response = self.client.post('/api/lora/train', json=request)
         self.assertEqual(422, response.status_code, response.text)
