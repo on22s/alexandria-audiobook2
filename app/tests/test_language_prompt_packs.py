@@ -655,6 +655,127 @@ class AutoDetectorTests(unittest.TestCase):
             self._assert_auto_variants("pt", f"Ela falou {phrase} na sala de Non e foi ao balcão da casa.")
         self._assert_auto_variants("off", "Unha nena estaba na porta da casa e non saíu ata a mañá.")
 
+    def test_russian_cafe_and_serbian_after_e(self):
+        for passage in (
+            "Она после кафе пошла домой и долго спала.",
+            "Она после кофе читала газету.",
+            "Она после кофе пошла на прогулку.",
+            "Они после кафе пришли в театр.",
+            "Он после карате готовил ужин.",
+            "Он после кофе пошёл домой.",
+            "Она после дефиле снимала макияж и собирала вещи.",
+            "Они после шоссе повернули к станции и встали у ворот.",
+        ):
+            self._assert_auto_variants("ru", passage)
+        self._assert_auto_variants("off", "Она после кафе спрема собу и пази на сат.")
+        self._assert_auto_variants("off", "Она у клубу разгледала плакат до мрака.")
+        self._assert_auto_variants("off", "Она после наставе читала новине.")
+        self._assert_auto_variants("off", "Она после вечере читала новине.")
+        self._assert_auto_variants("off", "После смене нашли торбу или капут.")
+
+    def test_russian_verb_endings_and_case_after_shared_words(self):
+        for passage in (
+            "Она не читала при свечах.", "Они не обедали дома при всех.", "Она смотрит строго при всех.",
+            "Она не пишет заметки при свечах.", "Она много читает после обеда.", "Они много читают после обеда.",
+            "Она не читает газету дома.", "Они не ужинают дома вместе с мамой.", "Они работают дома допоздна.",
+            "Они не ехали на работу или на дачу.", "Она на работу ехала утром.",
+            "Он не читал газету дома вечером.", "Она не видит доску около дома.",
+            "Она не думала о Ким при всех.", "Она не сидела у Ким при свечах.",
+            "Она читала газету у Ким дома.", "Она тихо думала о Ким дома.",
+            "Она после урока стояла у Су и ждала подругу.",
+            "Они давно рисуют портрет.", "Они давно умеют танцевать.",
+        ):
+            self._assert_auto_variants("ru", passage)
+        for passage in (
+            "Она макет не стави на сто.", "Они салют на столу не виде.", "Она много пази на сат.",
+            "Она писала на столу или на поду.",
+        ):
+            self._assert_auto_variants("off", passage)
+
+    def test_serbian_noun_subjects_and_russian_fixed_nouns(self):
+        for passage in (
+            "Деца су се нашла у дворишту или у стану.", "Жена се нашла у селу или у дворишту.",
+            "Деца су нашла нешто или га изгубила.", "Гости су на столу нашли нешто или га изгубили.",
+            "Жена се одмах нашла на спрату или на тргу.", "Она после часа певала у селу.",
+            "Деца су одмах на трави нашла нешто или га сакрила.", "Жена се потом нашла на тргу или у парку.",
+            "Она после часа читала у стану.", "Она после часа читала у дворишту.",
+        ):
+            self._assert_auto_variants("off", passage)
+        for passage in (
+            "Она певала песни о шоу у него.", "Она певала песни о шоу каждый вечер.",
+            "Она певала песни у него дома.", "Она певала песни о кенгуру.",
+            "Она спела ноту си при всех.", "Она нашла два су на полу дома.",
+        ):
+            self._assert_auto_variants("ru", passage)
+
+    def test_quoted_russian_words_do_not_veto_russian_prose(self):
+        for passage in (
+            "Он не произнёс «Носи пальто» вслух.",
+            "Она не расслышала «Носи шарф» из-за шума.",
+            "Она «се» прочла не сразу и замолчала.",
+            "Он не прокричал «Носи этот шарф!», а прошептал.",
+        ):
+            self._assert_auto_variants("ru", passage)
+        self._assert_auto_variants("off", "Она носи торбу на посао и пази на сат.")
+
+    def test_shared_context_needs_evidence_outside_bulgarian_quotes(self):
+        for passage in (
+            "Как в селските училища превеждате „дочь“?",
+            "Как в селските училища превеждате «Моя\nдочь»?",
+            "Как в малките градове изписвате „печь“?",
+            "Как Игорь купи билет за влака?",
+            "Как «мне больно» звучи в интернет?",
+            "Как «он уже сказал» звучи в интернет?",
+            "В интернет пишат „Она уже пришла домой“.",
+            "Как звучи „Как там\nзвучит слово дождь?“ в интернет?",
+        ):
+            self._assert_auto_variants("off", passage)
+        for passage in (
+            "Как в стихах звучит слово «ночь»?", "Как там слово «дождь» звучало?",
+            "Как там «дождь» шумел за окном?", "Как там «дождь» стучал по окну?",
+            "Как там слово «договор» звучит по-русски?", "Как там звучит «Как се пише договор?» по-русски?",
+            "Как в комнате пахнет елью. Там после дождя стало прохладно.",
+            "Как сегодня произносят слово «дождь»?", "Как в стихах пишут слово «дождь»?",
+            "Как там «дождь» шумит за окном?", "Как там «дождь» стучит по окну?",
+            "Как там будет «завтра» по-русски?",
+            "Он сказал: «Тя беше тук вчера, когато той пристигна.»",
+            "Было написано «Скорый поезд проехал станцию».",
+        ):
+            self._assert_auto_variants("ru", passage)
+
+    def test_bare_parentheses_and_wrapped_closers_in_surnames(self):
+        for code, passage in (
+            ("es", "El padre de {amb} vive en el valle. El abuelo de {els} vuelve en el tren."),
+            ("it", "Il padre di {amb} era sotto il balcone. Il nonno di {els} era dietro la porta."),
+        ):
+            for before, after in (("(", ")"), ("\n(", ")"), ("(«", "\n»)"), ("( «", "» )")):
+                self._assert_auto_variants(code, passage.format(amb=f"{before}Amb{after}", els=f"{before}Els{after}"))
+        for invalid in ("DE (AMB", "DE (AMB»)", "DE («AMB\n\n»)", "DE (AMB\n\n)", "DE («AMB”)", "DE («AMB»"):
+            self.assertNotIn(("de", "amb"), list(lpp._get_adjacent_word_pairs(invalid, name_prefix="de")))
+        self._assert_auto_variants("off", "El pare de (Amb) va entrar al pati amb els nens. El cosí va pel carrer.")
+
+    def test_portuguese_unha_with_wrapping_or_a_modifier(self):
+        for noun in ("uma\nunha", "uma\u00a0unha", "uma pequena unha", "sem unha", "uma pequena\nunha", "uma grande unha"):
+            self._assert_auto_variants("pt", f"Ela ficou {noun} e foi ao balcão da casa de Non.")
+        self._assert_auto_variants("off", "Ela non viu a unha do gato. Unha nena gardou o gato na casa.")
+
+    def test_portuguese_determiners_and_galician_prepositional_articles(self):
+        for phrase in (
+            "passou o dedo pela", "tirou o esmalte desta", "tirou o esmalte dessa", "tirou o esmalte daquela",
+            "passou esmalte nesta", "passou esmalte nessa", "passou esmalte naquela", "não pintou nenhuma",
+            "pintou outra", "pintou cada",
+        ):
+            self._assert_auto_variants("pt", f"Ela {phrase} unha do pé e olhou as unhas da mão com cuidado.")
+        self._assert_auto_variants("pt", "O menino passou o dedo pela unha do polegar e olhou as unhas com cuidado.")
+        self._assert_auto_variants("pt", "Nenhuma unha do pé ficou sem cor e as unhas da outra ficaram lindas.")
+        self._assert_auto_variants("pt", "Ela cortou a unha partida do dedo e olhou as unhas da mão.")
+        self._assert_auto_variants("pt", "Ela viu uma unha e a unha do gato na sala de Non.")
+        self._assert_auto_variants("pt", "Ela olhou a unha quebrada e lavou as unhas com cuidado na sala.")
+        self._assert_auto_variants("off", "Ela foi a unha feira da aldea e mercou pan para a súa nai.")
+        self._assert_auto_variants("off", "Ela foi a unha\nfeira da aldea e mercou pan para a súa nai.")
+        self._assert_auto_variants("off", "Ela foi a unha casa da aldea e mercou unhas mazás para a súa nai.")
+        self._assert_auto_variants("off", "Ela viu a unha do gato. Unha nena foi á casa de Non e foi ao patio.")
+
     def test_galician_spelling_survives_uppercase_and_shared_contractions(self):
         self._assert_auto_variants("off", "Os nenos van á escola ás oito da mañá, mais non comen nada no patio.")
         self._assert_auto_variants(
@@ -1775,6 +1896,16 @@ class AutoPlanningTests(unittest.TestCase):
 
 
 class LanguagePackPropertyTests(unittest.TestCase):
+    @given(st.sampled_from((" ", "\n", "\r\n", "\u00a0")), st.sampled_from(("", "«", "“", '"')),
+           st.sampled_from((" ", "\n", "\r\n", "\u00a0")), st.booleans())
+    @hyp_example(" ", "«", "\n", True)
+    @hyp_example(" ", "", " ", False)
+    def test_balanced_surname_punctuation_preserves_the_pack(self, gap, opening, inner, upper):
+        closer = {"": "", "«": "»", "“": "”", '"': '"'}[opening]
+        names = [f"de{gap}({opening}{word}{inner}{closer})" for word in ("Amb", "Els")]
+        text = f"El padre {names[0]} vive en el valle. El abuelo {names[1]} vuelve en el tren."
+        self.assertEqual("es", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
     def test_hypothesis_profile_active(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
         self.assertTrue(configured)
